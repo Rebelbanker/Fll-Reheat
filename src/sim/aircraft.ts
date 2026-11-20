@@ -1,0 +1,257 @@
+import type { CountermeasureFitSpec } from './countermeasures';
+import type { Signatures } from './signatures';
+import type { LoadoutSpec, StationSpec } from './weapons';
+import type { Table } from './tables';
+
+// The shape of content/aircraft/<name>/aircraft.json after it has passed schema validation.
+// Units are SI (metres, kilograms, newtons, seconds, radians) unless a name says otherwise.
+// Axis conventions (see vec.ts): body x forward, y right, z down.
+// Control sign conventions: elevator positive = trailing edge down (nose-down moment),
+// aileron positive = roll right, rudder positive = trailing edge left (nose-left moment).
+
+export type Vec3Tuple = [number, number, number];
+
+export interface FlapSetting {
+  name: string;
+  /** Lift coefficient added by this setting. For TSR-2 this includes the engine-air blowing. */
+  dCl: number;
+  /** Extra profile drag coefficient. */
+  dCd: number;
+  /** Induced drag factor applied to dCl squared (blown flaps are efficient, so this is small). */
+  kInduced: number;
+  /** Pitching moment coefficient added (negative is nose down). */
+  dCm: number;
+  /** Fraction of engine thrust lost to blowing air. */
+  thrustLoss: number;
+}
+
+/** How a gear unit is drawn. The sim never reads this. */
+export interface GearDrawing {
+  /** Where the top of the leg is hinged inside the airframe, [forward, right, down] metres from the centre of gravity. */
+  rootM: Vec3Tuple;
+  wheelRadiusM: number;
+  wheelWidthM: number;
+  /** 1 = one axle; 2 = two axles in tandem on a bogie beam. */
+  axles: number;
+  axleSpacingM: number;
+  /** 1 = one tyre per axle; 2 = a twin pair side by side. */
+  wheelsPerAxle: number;
+  legRadiusM: number;
+  /** Which way the leg swings as it folds up. */
+  retract: 'aft' | 'aft-inboard' | 'forward' | 'forward-inboard';
+}
+
+export interface GearSpec {
+  name: string;
+  kind: 'wheel' | 'skid';
+  /** Where the strut meets the airframe, relative to the centre of gravity. */
+  attachM: Vec3Tuple;
+  /** Strut length from the attach point to the ground contact point when fully extended. */
+  freeLengthM: number;
+  strokeM: number;
+  springNPerM: number;
+  dampCompressNsPerM: number;
+  dampReboundNsPerM: number;
+  retractable: boolean;
+  steer: boolean;
+  brake: 'none' | 'left' | 'right';
+  rollingResistance: number;
+  lateralFriction: number;
+  drawing?: GearDrawing;
+}
+
+export interface CrashPoint {
+  name: string;
+  posM: Vec3Tuple;
+}
+
+export interface AircraftSpec {
+  schemaVersion: 1;
+  id: string;
+  name: string;
+  mass: {
+    emptyKg: number;
+    crewKg: number;
+    fuelCapacityKg: number;
+    defaultFuelKg: number;
+    /** Total mass at which the inertias below apply. Inertias are scaled with mass in flight. */
+    referenceMassKg: number;
+    inertiaKgM2: { ixx: number; iyy: number; izz: number; ixz: number };
+  };
+  geometry: {
+    wingAreaM2: number;
+    spanM: number;
+    meanChordM: number;
+    lengthM: number;
+    heightM: number;
+  };
+  aero: {
+    alphaZeroDeg: number;
+    clAlphaPerRad: Table;
+    alphaStallDeg: number;
+    stallBlendDeg: number;
+    cd0: Table;
+    inducedK: Table;
+    cdGear: number;
+    flaps: FlapSetting[];
+    cyBetaPerRad: number;
+    cyDeltaRPerRad: number;
+    cm0: number;
+    cmAlphaPerRad: Table;
+    cmQ: number;
+    cmDeltaEPerRad: Table;
+    clBetaPerRad: number;
+    clP: number;
+    clR: number;
+    clDeltaAPerRad: number;
+    clDeltaRPerRad: number;
+    cnBetaPerRad: Table;
+    cnR: number;
+    cnP: number;
+    cnDeltaRPerRad: number;
+  };
+  propulsion: {
+    engineCount: number;
+    lateralOffsetM: number;
+    dryThrustSeaLevelN: number;
+    reheatThrustSeaLevelN: number;
+    idleThrustFraction: number;
+    /** Intake total-pressure recovery against Mach (1 = no loss). Total pressure at the engine face = static x (1 + 0.2 M^2)^3.5 x this. */
+    intakeRecovery: Table;
+    /** Net thrust divided by (total pressure ratio at the engine face x sea-level static thrust), against Mach, at a sea-level standard inlet temperature. */
+    thrustPerPtDry: Table;
+    thrustPerPtReheat: Table;
+    /** Thrust per unit total pressure falls with compressor-inlet total temperature as (theta ^ -this), theta = Tt / 288.15 K. */
+    inletTempExponent: number;
+    /** Cold air cannot add thrust beyond this factor (the engine hits its speed limit). */
+    inletTempLapseMax: number;
+    /** Compressor-inlet total temperature (K): full thrust up to the start, falling to the floor fraction at the end. */
+    inletTempFadeStartK: number;
+    inletTempFadeEndK: number;
+    inletTempFadeFloor: number;
+    /** Fuel flow per unit thrust grows with Mach (the ram drag and nozzle losses): a multiplier on the sea-level sfc. */
+    sfcMachFactor: Table;
+    /** Kinetic-heating budget (the "45 minutes at Mach 2" limit). See thermal.ts. */
+    heatSoak: {
+      soakStartK: number;
+      refTempK: number;
+      budgetMinutes: number;
+      heatExponent: number;
+      coolTimeConstantS: number;
+      limiterDropK: number;
+    };
+    spoolUpS: number;
+    spoolDownS: number;
+    reheatLightS: number;
+    sfcDry: number;
+    sfcReheat: number;
+    /** Throttle lever position where dry power reaches its maximum. */
+    militaryDetent: number;
+    /** Lever position where reheat starts. */
+    reheatDetent: number;
+    /** The structural / skin-temperature dash Mach. Used for the OVERSPEED warning; the engine limiter works on temperature (inletTempFade*). */
+    machLimiter: number;
+  };
+  gear: {
+    retractTimeS: number;
+    wheelBrakeFriction: number;
+    maxSteerDeg: number;
+    steerFadeSpeedMs: number;
+    units: GearSpec[];
+    crashPoints: CrashPoint[];
+  };
+  controls: {
+    elevatorLimitDeg: number;
+    aileronLimitDeg: number;
+    rudderLimitDeg: number;
+    elevatorRateDegPerS: number;
+    aileronRateDegPerS: number;
+    rudderRateDegPerS: number;
+    flapRatePerS: number;
+  };
+  assist: {
+    nzMax: number;
+    nzMin: number;
+    alphaLimitDeg: number;
+    rollRateMaxDegPerS: number;
+    fullAuthorityMs: number;
+    blendStartMs: number;
+    gainAlpha: number;
+    gainPitchRate: number;
+    gainNzIntegral: number;
+    gainRollRate: number;
+    gainYawRate: number;
+    gainSideslip: number;
+    directElevatorFraction: number;
+    directAileronFraction: number;
+    directRudderFraction: number;
+    directPitchDamper: number;
+    directRollDamper: number;
+    directYawDamper: number;
+    /** With assist on, nose-up attitude is held below this while on the runway (tail-strike protection). */
+    groundPitchLimitDeg: number;
+    /** With assist on, the throttle is pulled back to keep under the indicated-airspeed limit, closing from full to idle over this many knots below it (0 = off). */
+    overspeedBandKt: number;
+    /** The throttle limiter looks this many seconds ahead along the present acceleration. */
+    overspeedLeadS: number;
+  };
+  limits: {
+    machMax: number;
+    /** Structural speed limit, knots indicated (calibrated), the same at every height. A placard limit a pilot can exceed in an emergency (structure.ts). */
+    vmoKias: number;
+    /** What happens past vmoKias: the airframe breaks up in `failTimeS` seconds at `excessFrac` over the limit, faster the further over. */
+    overstress: { excessFrac: number; failTimeS: number };
+    maxTouchdownSinkMs: number;
+    maxGearSpeedMs: number;
+  };
+  /** Places stores can hang (bomb bay, pylons, wingtip rails). Their weight, drag and position count in the flight model (W0). */
+  stations?: StationSpec[];
+  /** Named sets of stores for the quick-start screen. The first one is the default. */
+  loadouts?: LoadoutSpec[];
+  /** How it looks to radar, heat-seekers and eyes (claude/WEAPONS-PLAN.md section 4c). */
+  signatures?: Signatures;
+  /** Flare and chaff dispensers (build CM1). */
+  countermeasures?: CountermeasureFitSpec;
+  /** How to draw it. Only the renderer reads this; the flight model ignores it. */
+  visual?: VisualSpec;
+  provenance: ProvenanceEntry[];
+}
+
+export interface VisualSpec {
+  /** 3D model file (.glb) next to aircraft.json. */
+  model: string;
+  /** Turn about the vertical axis so the nose points forward. */
+  yawDeg: number;
+  /** Nose tip to centre of gravity, metres. */
+  noseToCgM: number;
+  /** Fin tip height above the centre of gravity, metres. */
+  topAboveCgM: number;
+  /** Where each engine's flame starts, the middle of its nozzle exit: [forward, right, down] metres from the centre of gravity. */
+  exhaustM: Vec3Tuple[];
+  /** Radius of the nozzle exit, metres: how wide the flame is where it leaves the pipe. Optional (0.68 if missing). */
+  exhaustRadiusM?: number;
+  /** The pilot's design eye point for the cockpit view: [forward, right, down] metres from the centre of gravity. */
+  cockpitEyeM?: Vec3Tuple;
+  /** Where the wing tips are, for the vapour that streams from them in a hard turn: [forward, right, down] metres from the centre of gravity. Optional. */
+  wingtipM?: Vec3Tuple[];
+  /** The cone of cloud that forms round the rear of the aircraft near Mach 1: the two ends of its axis ([forward, right, down] from the centre of gravity) and its radius at each. Optional. */
+  vaporConeM?: { fromM: Vec3Tuple; toM: Vec3Tuple; radiusFromM: number; radiusToM: number };
+}
+
+/** One store to draw on the airframe (from the loadout's stations). Only the renderer reads this. */
+export interface StoreSpec {
+  name: string;
+  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail. */
+  type: 'aim-9l';
+  /** Middle of the missile's length: [forward, right, down] metres from the centre of gravity. The sign of "right" says which wing it is on. */
+  mountM: Vec3Tuple;
+}
+
+export interface ProvenanceEntry {
+  /** Dotted field paths. A trailing ".*" covers everything below that path. */
+  fields: string[];
+  status: 'cited' | 'estimated';
+  /** For cited values, where the number comes from. For estimates, how it was reasoned. */
+  note: string;
+  url?: string;
+}

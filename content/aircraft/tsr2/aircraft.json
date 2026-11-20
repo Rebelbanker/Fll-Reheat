@@ -1,0 +1,495 @@
+{
+  "schemaVersion": 1,
+  "id": "tsr2",
+  "name": "BAC TSR-2",
+  "mass": {
+    "emptyKg": 24834,
+    "crewKg": 200,
+    "fuelCapacityKg": 11500,
+    "defaultFuelKg": 10150,
+    "referenceMassKg": 35184,
+    "inertiaKgM2": { "ixx": 75000, "iyy": 750000, "izz": 800000, "ixz": 0 }
+  },
+  "geometry": {
+    "wingAreaM2": 65.3,
+    "spanM": 11.33,
+    "meanChordM": 6.0,
+    "lengthM": 27.13,
+    "heightM": 7.24
+  },
+  "aero": {
+    "alphaZeroDeg": -1.0,
+    "clAlphaPerRad": [[0, 2.3], [0.6, 2.45], [0.9, 2.7], [1.05, 2.75], [1.3, 2.5], [1.6, 2.25], [2.0, 2.0], [2.4, 1.85]],
+    "alphaStallDeg": 24,
+    "stallBlendDeg": 3,
+    "cd0": [[0, 0.017], [0.6, 0.0175], [0.85, 0.0195], [0.95, 0.0235], [1.05, 0.029], [1.2, 0.03], [1.3, 0.033], [1.4, 0.0345], [1.5, 0.0345], [1.6, 0.034], [1.8, 0.0325], [2.0, 0.0295], [2.4, 0.0265], [3.0, 0.026]],
+    "inducedK": [[0, 0.27], [0.8, 0.3], [1.05, 0.31], [1.3, 0.33], [2.0, 0.375], [2.4, 0.39]],
+    "cdGear": 0.02,
+    "flaps": [
+      { "name": "UP", "dCl": 0, "dCd": 0, "kInduced": 0.08, "dCm": 0, "thrustLoss": 0 },
+      { "name": "TAKEOFF", "dCl": 1.2, "dCd": 0.02, "kInduced": 0.08, "dCm": -0.05, "thrustLoss": 0.03 },
+      { "name": "LAND", "dCl": 1.35, "dCd": 0.055, "kInduced": 0.08, "dCm": -0.09, "thrustLoss": 0.06 }
+    ],
+    "cyBetaPerRad": -0.8,
+    "cyDeltaRPerRad": 0.1,
+    "cm0": 0.02,
+    "cmAlphaPerRad": [[0, -0.45], [0.6, -0.5], [0.9, -0.6], [1.05, -0.85], [1.3, -1.0], [2.0, -1.2], [2.4, -1.3]],
+    "cmQ": -4.5,
+    "cmDeltaEPerRad": [[0, -1.0], [0.9, -1.05], [1.2, -0.85], [2.0, -0.65], [2.4, -0.6]],
+    "clBetaPerRad": -0.05,
+    "clP": -0.28,
+    "clR": 0.06,
+    "clDeltaAPerRad": 0.08,
+    "clDeltaRPerRad": 0.008,
+    "cnBetaPerRad": [[0, 0.1], [0.9, 0.12], [1.3, 0.14], [2.0, 0.12], [2.4, 0.1]],
+    "cnR": -0.4,
+    "cnP": -0.03,
+    "cnDeltaRPerRad": -0.07
+  },
+  "propulsion": {
+    "engineCount": 2,
+    "lateralOffsetM": 0.9,
+    "dryThrustSeaLevelN": 87230,
+    "reheatThrustSeaLevelN": 136160,
+    "idleThrustFraction": 0.04,
+    "intakeRecovery": [[0, 1.0], [1.0, 1.0], [1.2, 0.99], [1.5, 0.975], [1.8, 0.95], [2.0, 0.933], [2.2, 0.91], [2.35, 0.89], [2.6, 0.84], [3.0, 0.7]],
+    "thrustPerPtDry": [[0, 1.0], [0.4, 0.93], [0.8, 0.784], [1.0, 0.725], [1.2, 0.676], [1.5, 0.641], [2.0, 0.637], [2.4, 0.639], [3.0, 0.638]],
+    "thrustPerPtReheat": [[0, 1.0], [0.4, 0.953], [0.8, 0.844], [1.0, 0.813], [1.2, 0.788], [1.5, 0.789], [2.0, 0.837], [2.4, 0.859], [3.0, 0.858]],
+    "inletTempExponent": 1.5,
+    "inletTempLapseMax": 1.3,
+    "inletTempFadeStartK": 446,
+    "inletTempFadeEndK": 466,
+    "inletTempFadeFloor": 0.2,
+    "sfcMachFactor": [[0, 1.0], [0.9, 1.0], [2.0, 1.4], [3.0, 1.5]],
+    "heatSoak": { "soakStartK": 330, "refTempK": 426, "budgetMinutes": 45, "heatExponent": 2, "coolTimeConstantS": 1200, "limiterDropK": 100 },
+    "spoolUpS": 3.0,
+    "spoolDownS": 1.5,
+    "reheatLightS": 1.2,
+    "sfcDry": 0.000024,
+    "sfcReheat": 0.00006,
+    "militaryDetent": 0.8,
+    "reheatDetent": 0.85,
+    "machLimiter": 2.35
+  },
+  "gear": {
+    "retractTimeS": 8,
+    "wheelBrakeFriction": 0.55,
+    "maxSteerDeg": 55,
+    "steerFadeSpeedMs": 45,
+    "units": [
+      {
+        "name": "nose", "kind": "wheel", "attachM": [6.7, 0, 1.2], "freeLengthM": 2.8, "strokeM": 0.55,
+        "springNPerM": 190000, "dampCompressNsPerM": 23000, "dampReboundNsPerM": 35000,
+        "retractable": true, "steer": true, "brake": "none", "rollingResistance": 0.025, "lateralFriction": 0.8,
+        "drawing": { "rootM": [6.7, 0, 1.2], "wheelRadiusM": 0.36, "wheelWidthM": 0.24, "axles": 1, "axleSpacingM": 1.0, "wheelsPerAxle": 2, "legRadiusM": 0.11, "retract": "aft" }
+      },
+      {
+        "name": "main-left", "kind": "wheel", "attachM": [-1.2, -2.055, 1.0], "freeLengthM": 2.7, "strokeM": 0.6,
+        "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
+        "retractable": true, "steer": false, "brake": "left", "rollingResistance": 0.025, "lateralFriction": 0.8,
+        "drawing": { "rootM": [-1.2, -1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+      },
+      {
+        "name": "main-right", "kind": "wheel", "attachM": [-1.2, 2.055, 1.0], "freeLengthM": 2.7, "strokeM": 0.6,
+        "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
+        "retractable": true, "steer": false, "brake": "right", "rollingResistance": 0.025, "lateralFriction": 0.8,
+        "drawing": { "rootM": [-1.2, 1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+      },
+      {
+        "name": "tail-bumper", "kind": "skid", "attachM": [-14.0, 0, 0.9], "freeLengthM": 0.45, "strokeM": 0.2,
+        "springNPerM": 1200000, "dampCompressNsPerM": 100000, "dampReboundNsPerM": 100000,
+        "retractable": false, "steer": false, "brake": "none", "rollingResistance": 0.35, "lateralFriction": 0.35
+      }
+    ],
+    "crashPoints": [
+      { "name": "nose", "posM": [10.5, 0, 1.9] },
+      { "name": "left wingtip", "posM": [-9.5, -6.0, 0.4] },
+      { "name": "right wingtip", "posM": [-9.5, 6.0, 0.4] },
+      { "name": "left tailplane tip", "posM": [-13.0, -4.2, 1.15] },
+      { "name": "right tailplane tip", "posM": [-13.0, 4.2, 1.15] },
+      { "name": "fin", "posM": [-14.3, 0, -3.6] },
+      { "name": "belly forward", "posM": [4.0, 0, 2.4] },
+      { "name": "belly aft", "posM": [-4.0, 0, 2.45] },
+      { "name": "left nozzle", "posM": [-13.9, -1.0, 1.3] },
+      { "name": "right nozzle", "posM": [-13.9, 1.0, 1.3] }
+    ]
+  },
+  "controls": {
+    "elevatorLimitDeg": 25,
+    "aileronLimitDeg": 20,
+    "rudderLimitDeg": 25,
+    "elevatorRateDegPerS": 45,
+    "aileronRateDegPerS": 60,
+    "rudderRateDegPerS": 60,
+    "flapRatePerS": 0.15
+  },
+  "assist": {
+    "nzMax": 6.6,
+    "nzMin": -3.3,
+    "alphaLimitDeg": 15,
+    "rollRateMaxDegPerS": 110,
+    "fullAuthorityMs": 80,
+    "blendStartMs": 55,
+    "gainAlpha": 1.3,
+    "gainPitchRate": 0.55,
+    "gainNzIntegral": 0.25,
+    "gainRollRate": 0.3,
+    "gainYawRate": 0.25,
+    "gainSideslip": 0.8,
+    "directElevatorFraction": 0.8,
+    "directAileronFraction": 0.8,
+    "directRudderFraction": 0.6,
+    "directPitchDamper": 0.25,
+    "directRollDamper": 0.15,
+    "directYawDamper": 0.25,
+    "groundPitchLimitDeg": 9.2,
+    "overspeedBandKt": 15,
+    "overspeedLeadS": 3
+  },
+  "limits": {
+    "machMax": 2.35,
+    "vmoKias": 800,
+    "overstress": { "excessFrac": 0.1, "failTimeS": 30 },
+    "maxTouchdownSinkMs": 5.5,
+    "maxGearSpeedMs": 140
+  },
+  "stations": [
+    { "id": "bay-1", "name": "Bomb bay 1", "kind": "bay", "posM": [0.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-2", "name": "Bomb bay 2", "kind": "bay", "posM": [0.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-3", "name": "Bomb bay 3", "kind": "bay", "posM": [-1.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-4", "name": "Bomb bay 4", "kind": "bay", "posM": [-1.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-5", "name": "Bomb bay 5", "kind": "bay", "posM": [-3.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-6", "name": "Bomb bay 6", "kind": "bay", "posM": [-3.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "pylon-lo", "name": "Left outer pylon", "kind": "pylon", "posM": [-7.6, -4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025 },
+    { "id": "pylon-li", "name": "Left inner pylon", "kind": "pylon", "posM": [-6.6, -2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
+    { "id": "pylon-ri", "name": "Right inner pylon", "kind": "pylon", "posM": [-6.6, 2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
+    { "id": "pylon-ro", "name": "Right outer pylon", "kind": "pylon", "posM": [-7.6, 4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025 },
+    { "id": "tip-l", "name": "Left wingtip rail", "kind": "wingtip", "posM": [-9.22, -6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "tip-r", "name": "Right wingtip rail", "kind": "wingtip", "posM": [-9.22, 6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 }
+  ],
+  "loadouts": [
+    {
+      "id": "sidewinders",
+      "name": "Wingtip Sidewinders",
+      "blurb": "Two AIM-9L on the wingtip rails, for self-defence. Light and clean.",
+      "stores": [
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ]
+    },
+    { "id": "clean", "name": "Clean", "blurb": "Nothing carried at all: the lightest and fastest the TSR-2 gets.", "stores": [] },
+    {
+      "id": "strike-bay",
+      "name": "Bay strike",
+      "blurb": "Six 1000 lb bombs in the bomb bay and two AIM-9L. About 2.7 tonnes heavier: a longer take-off. The bombs cannot be dropped yet.",
+      "stores": [
+        { "station": "bay-1", "weapon": "mc-1000" },
+        { "station": "bay-2", "weapon": "mc-1000" },
+        { "station": "bay-3", "weapon": "mc-1000" },
+        { "station": "bay-4", "weapon": "mc-1000" },
+        { "station": "bay-5", "weapon": "mc-1000" },
+        { "station": "bay-6", "weapon": "mc-1000" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ]
+    },
+    {
+      "id": "strike-full",
+      "name": "Heavy strike",
+      "blurb": "Ten 1000 lb bombs: six in the bay, four on the wing pylons, and two AIM-9L.",
+      "stores": [
+        { "station": "bay-1", "weapon": "mc-1000" },
+        { "station": "bay-2", "weapon": "mc-1000" },
+        { "station": "bay-3", "weapon": "mc-1000" },
+        { "station": "bay-4", "weapon": "mc-1000" },
+        { "station": "bay-5", "weapon": "mc-1000" },
+        { "station": "bay-6", "weapon": "mc-1000" },
+        { "station": "pylon-lo", "weapon": "mc-1000" },
+        { "station": "pylon-li", "weapon": "mc-1000" },
+        { "station": "pylon-ri", "weapon": "mc-1000" },
+        { "station": "pylon-ro", "weapon": "mc-1000" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ],
+      "comingIn": "W1"
+    },
+    {
+      "id": "low-level",
+      "name": "Low-level retarded",
+      "blurb": "Six retarded 1000 lb bombs in the bay for very low drops, and two AIM-9L.",
+      "stores": [
+        { "station": "bay-1", "weapon": "mc-1000-ret" },
+        { "station": "bay-2", "weapon": "mc-1000-ret" },
+        { "station": "bay-3", "weapon": "mc-1000-ret" },
+        { "station": "bay-4", "weapon": "mc-1000-ret" },
+        { "station": "bay-5", "weapon": "mc-1000-ret" },
+        { "station": "bay-6", "weapon": "mc-1000-ret" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ],
+      "comingIn": "W2"
+    },
+    {
+      "id": "air-defence",
+      "name": "Air defence",
+      "blurb": "Two Sky Flash radar missiles on the inner pylons and two AIM-9L.",
+      "stores": [
+        { "station": "pylon-li", "weapon": "skyflash" },
+        { "station": "pylon-ri", "weapon": "skyflash" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ],
+      "comingIn": "W4"
+    },
+    {
+      "id": "laser",
+      "name": "Laser strike",
+      "blurb": "Two Paveway II on the inner pylons, a Pave Spike pod on the left outer pylon, two AIM-9L.",
+      "stores": [
+        { "station": "pylon-li", "weapon": "paveway-ii-1000" },
+        { "station": "pylon-ri", "weapon": "paveway-ii-1000" },
+        { "station": "pylon-lo", "weapon": "pave-spike" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ],
+      "comingIn": "W5"
+    }
+  ],
+  "signatures": {
+    "radar": {
+      "tables": [
+        {
+          "band": "x",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+        },
+        {
+          "band": "s",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+        },
+        {
+          "band": "vhf",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+        }
+      ],
+      "gearDownM2": 3.0,
+      "bayOpenM2": 15.0,
+      "flickerCorrelationDeg": 3.0
+    },
+    "infrared": {
+      "tailpipe": { "idle": 0.5, "military": 2.4, "reheat": 6.0 },
+      "plume": { "idle": 0.1, "military": 1.0, "reheat": 10.0 },
+      "skinPerMach2": 0.25
+    },
+    "visual": {
+      "presentedAreaM2": { "front": 14.4, "side": 66.0, "top": 105.0 }
+    }
+  },
+  "countermeasures": {
+    "dispensers": [
+      {
+        "id": "ale40-fl",
+        "name": "left flare dispenser (ALE-40)",
+        "kind": "flare",
+        "cartridge": "mju-7",
+        "count": 15,
+        "posM": [-11.0, -1.0, 1.7],
+        "ejectDir": [-0.5, -0.35, 0.8],
+        "ejectMs": 30
+      },
+      {
+        "id": "ale40-fr",
+        "name": "right flare dispenser (ALE-40)",
+        "kind": "flare",
+        "cartridge": "mju-7",
+        "count": 15,
+        "posM": [-11.0, 1.0, 1.7],
+        "ejectDir": [-0.5, 0.35, 0.8],
+        "ejectMs": 30
+      },
+      {
+        "id": "ale40-cl",
+        "name": "left chaff dispenser (ALE-40)",
+        "kind": "chaff",
+        "cartridge": "rr-170",
+        "count": 30,
+        "posM": [-11.4, -0.8, 1.7],
+        "ejectDir": [-1.0, -0.15, 0.25],
+        "ejectMs": 30
+      },
+      {
+        "id": "ale40-cr",
+        "name": "right chaff dispenser (ALE-40)",
+        "kind": "chaff",
+        "cartridge": "rr-170",
+        "count": 30,
+        "posM": [-11.4, 0.8, 1.7],
+        "ejectDir": [-1.0, 0.15, 0.25],
+        "ejectMs": 30
+      }
+    ]
+  },
+  "visual": {
+    "model": "tsr2.glb",
+    "yawDeg": 180,
+    "noseToCgM": 12.1,
+    "topAboveCgM": 3.6,
+    "exhaustM": [[-13.18, -0.6, 0.745], [-13.18, 0.6, 0.745]],
+    "exhaustRadiusM": 0.68,
+    "cockpitEyeM": [6.15, 0, 0.55],
+    "wingtipM": [[-9.5, -5.9, 0.4], [-9.5, 5.9, 0.4]],
+    "vaporConeM": { "fromM": [-5.5, 0, 0.5], "toM": [-11.8, 0, 0.5], "radiusFromM": 1.2, "radiusToM": 2.3 }
+  },
+  "provenance": [
+    {
+      "fields": ["geometry.wingAreaM2", "geometry.spanM", "geometry.lengthM", "geometry.heightM", "mass.emptyKg"],
+      "status": "cited",
+      "note": "Wing area 65.3 m2, span 11.33 m (some sources 11.28 m), length 27.13 m, height 7.24 m, empty weight 24,834 kg (54,750 lb). An older table gives 20,345 kg empty; the larger figure is used because it matches the 0.77 thrust-to-weight quoted at gross weight.",
+      "url": "https://migflug.com/aircraft/bac-tsr-2/"
+    },
+    {
+      "fields": ["propulsion.dryThrustSeaLevelN", "propulsion.reheatThrustSeaLevelN"],
+      "status": "cited",
+      "note": "Bristol Siddeley Olympus 22R Mk 320 rating: 19,610 lbf dry and 30,610 lbf with reheat, per engine, static sea level. Some sources print 22,000 lbf dry (a later projected rating) and 33,000 lbf reheat. The flown engines were de-rated below all of these.",
+      "url": "https://migflug.com/aircraft/bac-tsr-2/"
+    },
+    {
+      "fields": ["propulsion.machLimiter"],
+      "status": "cited",
+      "note": "Design dash limit Mach 2.35 set by a 140 C leading-edge skin temperature limit. Used for the OVERSPEED warning; the engine limiter itself works on compressor-inlet temperature (propulsion.inletTempFade*).",
+      "url": "https://migflug.com/aircraft/bac-tsr-2/"
+    },
+    {
+      "fields": ["limits.vmoKias"],
+      "status": "cited",
+      "note": "800 knots indicated airspeed at every height: a structural placard limit, not a drag limit, that a pilot can exceed in an emergency. The 800 knot low-level figure is the one from the brochure and Migflug (which gives about Mach 1.1 at sea level; 800 knots indicated is Mach 1.21 there). That it is structural, applies at all heights and can be exceeded was Alex's direction (2026-11-19). Indicated speed follows the impact pressure on the structure, so the same 800 knots is Mach 1.67 at 6,000 m and Mach 2.32 at 11,000 m; above that height the dash Mach (skin temperature, propulsion.machLimiter) is the limit instead.",
+      "url": "https://migflug.com/aircraft/bac-tsr-2/"
+    },
+    {
+      "fields": ["limits.overstress.excessFrac", "limits.overstress.failTimeS"],
+      "status": "estimated",
+      "note": "What happens past the limit is our own design choice. The airframe uses up an overstress budget at a rate that grows with the square of the excess speed, and never heals. At 10 percent over the limit (880 knots) it breaks up in 30 seconds; 5 percent over takes two minutes; 20 percent over takes under eight seconds. No published TSR-2 data exists. Chosen so a short emergency exceedance is survivable and holding full reheat at sea level is not."
+    },
+    {
+      "fields": ["assist.overspeedBandKt", "assist.overspeedLeadS"],
+      "status": "estimated",
+      "note": "The overspeed throttle limiter is Alex's direction (2026-11-19): with assist on the jet throttles back by itself to avoid overspeed; with assist off it does not. The numbers are our own design choice: the throttle closes from full to idle over the last 15 knots below 800 KIAS, judged 3 seconds ahead along the present acceleration. At full lever it settles about 13 knots under the limit with no overshoot (787 KIAS at sea level, 786 at 6,000 m); a wider band settles lower, a narrower one closer. It can only take power away, so a steep dive with the throttle already at idle can still go through the limit."
+    },
+    {
+      "fields": ["assist.nzMax", "assist.nzMin"],
+      "status": "cited",
+      "note": "+6.6 g and -3.3 g, quoted from the BAC TSR.2 Weapons System brochure in a public forum thread (secondary source).",
+      "url": "https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611"
+    },
+    {
+      "fields": ["mass.referenceMassKg", "mass.defaultFuelKg"],
+      "status": "estimated",
+      "note": "Derived: gross weight 36,094 kg minus empty 24,834 kg, a 907 kg internal store and about 200 kg of crew leaves about 10,150 kg of fuel for the standard mission weight. Internal fuel capacity is not reliably published."
+    },
+    {
+      "fields": ["mass.crewKg", "mass.fuelCapacityKg", "mass.inertiaKgM2.*", "geometry.meanChordM"],
+      "status": "estimated",
+      "note": "Not published. Inertias scaled from similar-size strike aircraft (radius of gyration about 0.17 of length in pitch). Mean chord from wing area over span, adjusted for the near-delta planform. Tune against handling tests."
+    },
+    {
+      "fields": ["aero.cd0", "aero.inducedK"],
+      "status": "estimated",
+      "note": "What-if 1980s drag, set by Alex's direction (2026-11-19): cut so that the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. Zero-lift drag is cut by about 30 percent at Mach 1.2, 21 percent at Mach 1.3 and 10 percent at Mach 0.95, and the supersonic induced-drag factor by about 25 percent. Second pass the same day: the hump at Mach 1.4 to 1.8 (0.0375, 0.0405, 0.033) is replaced by a plateau (0.0345 at Mach 1.4 and 1.5, 0.034 at 1.6, 0.0325 at 1.8). The hump had been there only to hold the sea-level top speed down, and Alex pointed out that the low-level speed limit is structural (800 knots indicated, limits.vmoKias), not drag. Below Mach 1.3 and from Mach 2 up nothing changed in the second pass, so the dry supercruise figures did not move. Checked with tools/drag-scan.ts: at 32 t standard day, dry thrust matches drag up to about Mach 1.16 at sea level, 1.25 at 9,000 m and 1.20 at 11,000 m (1.27 at 11,000 m at 28 t, none at 36 t), is about 83 percent of drag at Mach 1.5 at 11,000 m, and falls short above 12,000 m. Dry thrust stays below 92 percent of drag at Mach 1.8 to 2.2 at every height. No published TSR-2 drag data exists."
+    },
+    {
+      "fields": ["aero.*"],
+      "status": "estimated",
+      "note": "No aerodynamic data was ever published for the TSR-2 and only 24 test flights exist. Lift slope, drag polar, moment and damping coefficients are typical values for a thin, highly swept, low aspect ratio wing (aspect ratio about 2), tuned so that, at altitude, the jet is held by the Mach limiter and the inlet temperature (not by drag) and so that take-off ground roll falls between the 550 m original requirement and the 900 m revised requirement. Blown-flap lift increments are chosen to fit that take-off requirement."
+    },
+    {
+      "fields": ["propulsion.*"],
+      "status": "estimated",
+      "note": "Idle fraction, spool times and fuel flow are generic afterburning turbojet values (specific fuel consumption about 0.85 lb/lbf/h dry and 2.2 lb/lbf/h with reheat). Detents are a sim convention."
+    },
+    {
+      "fields": ["propulsion.intakeRecovery"],
+      "status": "estimated",
+      "note": "What-if 1980s: the TSR-2's semicircular side intakes with a movable half-cone shock diffuser (airvectors.net) work like Concorde's digitally controlled variable intake. Anchor, cited: Concorde's intake reached a total pressure ratio of 7.3 to 1 at Mach 2 cruise (Cumpsty, Jet Propulsion, via Wikipedia, Olympus 593) against an ideal 7.82, a recovery of 0.933. The other points follow the US MIL-E-5008B curve (0.925 at Mach 2, 0.888 at Mach 2.35) with the what-if improvement. The 1964 hardware would have been somewhat worse; this is Alex's what-if improvement.",
+      "url": "https://en.wikipedia.org/wiki/Rolls-Royce/Snecma_Olympus_593"
+    },
+    {
+      "fields": ["propulsion.thrustPerPtDry", "propulsion.thrustPerPtReheat", "propulsion.inletTempExponent", "propulsion.inletTempLapseMax"],
+      "status": "estimated",
+      "note": "Net thrust per unit of total pressure at the engine face, and its fall with compressor-inlet temperature. High-Mach anchor, cited: Concorde's Olympus 593 made about 10,000 lbf per engine at Mach 2.02 and 51,000 ft (Hooker and Gunston, via Wikipedia) from a static dry rating of 31,350 lbf, which is about 0.40 of (static thrust x total pressure ratio at the engine face). The temperature exponent 1.5 and the table values are fitted so that thrust up to 11 km stays close to the earlier flight model (which used static pressure ratio to the power 0.78) and sea-level top speed stays where the aerodynamic tuning put it (flight.test.ts), while the stratosphere carries the Concorde anchor. The reheat table assumes reheat adds 56 percent at static (the rated 19,610 to 30,610 lbf) rising to 105 percent at Mach 2. No published Mk 320 thrust against Mach and height table was found."
+    },
+    {
+      "fields": ["propulsion.inletTempFadeStartK", "propulsion.inletTempFadeEndK", "propulsion.inletTempFadeFloor"],
+      "status": "estimated",
+      "note": "Compressor-inlet total temperature limiter. 446 to 466 K is Mach 2.30 to 2.40 in the standard stratosphere (216.65 K), which reproduces the earlier Mach limiter on a standard day and moves with the air temperature on a hot or cold day. For comparison, the Olympus 22R was designed for 45 minutes at Mach 2.2 (426 K, 153 C; Hooker via Wikipedia, Olympus 593). The floor is a guess."
+    },
+    {
+      "fields": ["propulsion.sfcMachFactor"],
+      "status": "estimated",
+      "note": "Concorde's Olympus 593 burned 1.195 lb/lbf/h at Mach 2 cruise against 1.39 at sea level with reheat (engine data sheet). The dry sea-level sim value is about 0.85, so 1.4 times at Mach 2."
+    },
+    {
+      "fields": ["propulsion.heatSoak.budgetMinutes"],
+      "status": "cited",
+      "note": "The Olympus 22R was designed for 45 minutes of sustained flight at Mach 2.2 (Hooker, via Wikipedia, Olympus 593), and Alex states the 1964 heat limit was Mach 2.2 and that the aircraft could do it (2026-11-19). The sim therefore measures the 45 minutes at Mach 2.2 (426 K total temperature on a standard day). The planned flight profile table on Wikipedia (BAC TSR-2, uncited there) says 45 minutes at Mach 2.0, which is the planned cruise rather than the limit. A 1980s what-if could raise it.",
+      "url": "https://en.wikipedia.org/wiki/BAC_TSR-2"
+    },
+    {
+      "fields": ["propulsion.heatSoak.*"],
+      "status": "estimated",
+      "note": "Sim-lite heat model (thermal.ts): heat fills above 330 K total temperature (about Mach 1.62 in the stratosphere), at the budget rate at 426 K (Mach 2.2), and faster as the square of the excess above 330 K. It drains with a 20 minute time constant when below 330 K. At the limit the engine inlet-temperature window drops 100 K, so the jet cannot hold more than about Mach 1.7 until it has cooled (about 6 minutes below Mach 1.6). Cited fact for scale: leading-edge temperature limit 140 C at the Mach 2.35 dash (McLelland, via Wikipedia)."
+    },
+    {
+      "fields": ["gear.*"],
+      "status": "estimated",
+      "note": "Mostly estimated; a few figures come from secondary sources. Sourced: the main-wheel track of 13 ft 6 in (4.11 m), which a modeller quotes from F. Barnett-Jones's book on the TSR-2 as the maximum track (probably with the legs fully extended in the air, so parked it should be a little less, by about 0.1 m on my arithmetic); the outward leg splay of 18 degrees from vertical, measured by the same modeller by eye on the starboard leg of XR220 at RAF Cosford (plus or minus 0.5 degree, port leg not measured; the BAC drawings suggest 15 to 17 and one kit maker used 21). The main roots are placed high inside the fuselage on that same line so the parked angle comes out at 18. Tandem main wheels (Barnett-Jones, BAE Systems Heritage and Migflug all say tandem): drawn as one tyre on each of the two axles of a bogie. None of them gives a tyre count and Migflug's wording (tandem twin-wheel) could also mean four, so wheelsPerAxle in each main drawing block is the switch (1 or 2). The main legs retract forward into the fuselage sides (Migflug; a forum post quoting an engineer says the same and that the bogie turns about its ankle on the way up), drawn as a fold forward and inboard with the beam turned and tipped along the leg; the one word retract in each drawing block changes the direction. Estimated, not published: root positions, tyre sizes, the nose gear position (about 5.4 m behind the nose tip, under the front of the cockpit), its twin wheels and its fold direction, leg widths and bogie beam length, strut stroke, springs and dampers. Stroke, springs and dampers are chosen for a stance of about +2 degrees pitch and a tail-bumper contact at about 10 degrees nose-up on the ground. The crash points are measured off the supplied 3D model (nose cone, wing and tailplane tips, belly, nozzle rings, fin tip); the nozzle points are set just above the tail bumper's contact height so take-off rotation is unchanged.",
+      "url": "https://mail.hyperscale.com/2009/features/tsr2splaysn_2.htm"
+    },
+    {
+      "fields": ["controls.*", "assist.*", "limits.*"],
+      "status": "estimated",
+      "note": "Control surface limits and rates, stability-assist gains and structural and gear limits are sim-lite design choices, not published TSR-2 data."
+    },
+    {
+      "fields": ["visual.*"],
+      "status": "estimated",
+      "note": "Alex supplied the 3D model (Aircraft/TSR2). It is scaled to the cited 27.13 m length; its position is fitted by eye: the nose (including the pitot probe) 12.1 m ahead of the centre of gravity, the fin tip 3.6 m above it, which gives about 0.8 m of belly clearance on the wheels. Flame positions are fitted to the model's two exhaust rings (reheat plume build): both rings are circles about 0.76 m outside radius centred 0.60 m either side of the centreline and 0.745 m below the centre of gravity, their exit plane 13.18 m behind it (measured on the model's vertices after the same scaling and placing the game applies); the flame is drawn from a 0.68 m radius, a little inside the rim. The earlier values (1.0 m out, 0.8 m down, 13.9 m aft) started the flame 0.7 m behind the pipes and 0.4 m too far out. The cockpit eye point (cockpitEyeM, Build 10) is placed under the model's canopy glazing (which runs from about 6.0 to 7.0 m ahead of the centre of gravity) about 0.3 m under the inside of the canopy, which gives a view over the nose of about 14 degrees; it is an estimate, not a figure from a drawing."
+    },
+    {
+      "fields": ["stations.*"],
+      "status": "estimated",
+      "note": "W0. Six bomb-bay stations, four wing pylons and two wingtip rails. Cited: six 1000 lb bombs in the bay plus one on each of four wing pylons (forum thread quoting the book 'TSR2: Britain's Lost Bomber'; https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611). Estimated: the bay positions (three pairs in tandem in the lower fuselage), the pylon positions (measured off the supplied 3D model: the wing underside is at the centre of gravity's height, chord 4.2-10.0 m behind it at the inner pylon and 6.4-10.2 m at the outer), weight limits, pylon weights and drag. Wingtip rail positions are Build 12's."
+    },
+    {
+      "fields": ["loadouts.*"],
+      "status": "estimated",
+      "note": "W0. The loadouts offered on the quick-start screen are Claude's choices for the what-if 1980s TSR-2 (claude/WEAPONS-PLAN.md section 7). Ones marked comingIn are greyed until that build flies their weapons."
+    },
+    {
+      "fields": ["signatures.radar.*"],
+      "status": "estimated",
+      "note": "Computed by tools/rcs/rcs_po.py: physical optics (the method of the Naval Postgraduate School's POFACETS program) at 10 GHz on the supplied 3D model (119,998 triangles, 4,320 directions every 1.5 degrees round and 5 degrees up and down, each moved at random within its cell), summarised per table sector as 1.44 times the median (the average of a flickering echo, not ruled by rare mirror-like flashes), plus hand-set extras for what single-bounce physical optics misses: intakes 8 m2, exhausts 4 m2, cockpit 1 m2, corners 5 m2. Known limits: no multiple reflections, shadowing or edge diffraction, and a model made for looks. The S and VHF tables are copies (ordinary 1980s aircraft look about the same in every band). Gear-down and open-bay additions and the flicker angle are estimated. No published TSR-2 radar cross section exists to calibrate against, so this is an estimate (two significant figures at best)."
+    },
+    {
+      "fields": ["signatures.infrared.*"],
+      "status": "estimated",
+      "note": "W0. Two big afterburning Olympus engines: in reference units (1 = one fighter engine at military power seen from dead astern) about 2.4 at military power and 6 with reheat from the tail pipes, 1 to 10 from the plume; skin heating about 0.25 per Mach squared for a large airframe. Estimates."
+    },
+    { "fields": ["signatures.visual.*"], "status": "estimated", "note": "Computed by tools/rcs/rcs_po.py from the supplied 3D model: half the sum of |n.d| times area over its skin, seen from the front, the side and above." },
+    {
+      "fields": ["countermeasures.dispensers.count"],
+      "status": "cited",
+      "note": "AN/ALE-40 dispensers hold 15 MJU-7 flares or 30 RR-170 chaff cartridges each (Military Periscope, AN/ALE-40). The RAF fitted ALE-40 to its Phantoms around 1982 (David Gledhill). Two of each on this what-if 1980s TSR-2: 30 flares and 60 chaff.",
+      "url": "https://www.militaryperiscope.com/weapons/sensorselectronics/electronic-support-measureselectronic-warfare/anale-40/"
+    },
+    {
+      "fields": ["countermeasures.*"],
+      "status": "estimated",
+      "note": "What-if fit, Alex's choice (19 Nov 2026): four ALE-40 dispensers flush in the lower rear fuselage (an ALE-40 can be mounted flush or internally, Military Periscope), so every pylon stays free and they add no drag. Place measured off the 3D model (underside at 11 m behind the reference point). Flares go out down, back and outwards at 30 m/s, as through the Phantom's 45-degree adapter; chaff goes out straight back (David Gledhill). Ejection speed estimated."
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Strike Fighters 2 Modern — TSR-2 at Keflavik</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0f14; overflow: hidden; font-family: ui-monospace, Menlo, Consolas, monospace; color: #e8f0f4; }
+      #view { position: fixed; inset: 0; }
+      #view canvas { display: block; }
+      #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,0.85), 0 0 2px rgba(0,0,0,0.9); }
+      .panel { position: absolute; background: rgba(8,14,20,0.42); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(2px); }
+      .panel.left { left: 14px; top: 14px; min-width: 150px; }
+      .panel.right { right: 14px; top: 14px; min-width: 170px; }
+      .row { display: flex; align-items: baseline; gap: 8px; font-size: 15px; line-height: 1.55; }
+      .row.big { font-size: 26px; line-height: 1.2; }
+      .label { width: 44px; color: #9fb6c4; font-size: 11px; letter-spacing: 0.08em; }
+      .row > span:nth-child(2) { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+      .unit { color: #9fb6c4; font-size: 11px; }
+      #hud.cockpit .panel, #hud.cockpit #h-adi { display: none; }
+      #sensorpanel { position: fixed; bottom: 54px; left: 14px; max-width: min(560px, 46vw); margin: 0; padding: 9px 12px; pointer-events: none; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e8eef5; background: rgba(8, 14, 22, 0.62); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; white-space: pre-wrap; text-shadow: none; z-index: 5; }
+      #sensorpanel .st-tracking { color: #3cff6a; } #sensorpanel .st-memory { color: #ffb020; } #sensorpanel .st-lost { color: #ff4b4b; } #sensorpanel .st-decoyed { color: #c77dff; } #sensorpanel .st-search { color: #d9e2ec; }
+      #h-adi { position: absolute; right: 18px; bottom: 18px; width: 170px; height: 170px; opacity: 0.92; }
+      .panel.bottom { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 18px; align-items: center; padding: 6px 12px; }
+      .thr { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+      .thr-bar { position: relative; width: 120px; height: 10px; background: rgba(255,255,255,0.14); border-radius: 5px; overflow: hidden; }
+      #h-thr-fill { height: 100%; background: linear-gradient(90deg, #4fb0ff, #ffb347); width: 0; }
+      .mark { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(255,255,255,0.7); }
+      .mark.mil { left: 80%; } .mark.rh { left: 85%; background: #ff8a2a; }
+      .flags { display: flex; gap: 6px; flex-wrap: wrap; }
+      .flag { font-size: 11px; padding: 2px 7px; border-radius: 4px; background: rgba(255,255,255,0.08); color: #8aa0ae; }
+      .flag.on { background: rgba(70,190,110,0.28); color: #bff5cf; }
+      .flag.warn { background: rgba(255,170,60,0.3); color: #ffe0b0; }
+      #h-warn { position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-size: 34px; font-weight: bold; color: #ff5b4a; letter-spacing: 0.12em; animation: blink 0.7s steps(2) infinite; }
+      @keyframes blink { 50% { opacity: 0.25; } }
+      #h-banner { position: absolute; left: 0; right: 0; top: 12%; text-align: center; font-size: 16px; color: #ffe9a8; }
+      #h-banner.crash { top: 36%; font-size: 26px; color: #ff6b5a; }
+      #h-toast { position: absolute; left: 215px; right: 215px; top: 17%; text-align: center; font-size: 15px; color: #cfe8ff; }
+      #h-corner { position: absolute; left: 14px; bottom: 14px; font-size: 11px; color: #c4d4de; opacity: 0.85; }
+      .help { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(820px, 94vw); max-height: 90vh; overflow-y: auto; pointer-events: auto; background: rgba(8,14,20,0.9); border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; padding: 16px 22px; font-size: 13px; line-height: 1.5; }
+      .help[hidden] { display: none; }
+      .help h2 { margin: 0 0 8px; font-size: 17px; }
+      .help td { padding: 3px 14px 3px 0; vertical-align: top; } .help td:nth-child(odd) { color: #ffd24a; white-space: nowrap; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0f14; color: #9fb6c4; font-size: 15px; z-index: 5; }
+      #loading.done { display: none; }
+      #fatal { position: fixed; inset: 0; display: none; place-items: center; background: #0b0f14; color: #ffb4a8; padding: 30px; font-size: 15px; z-index: 6; white-space: pre-wrap; }
+
+      /* ---- Quick-start (mission) screen ---- */
+      #mission { position: fixed; inset: 0; z-index: 7; display: flex; flex-direction: column; background: radial-gradient(ellipse at 50% -10%, #1a2a3a 0%, #0b0f14 62%); color: #e8f0f4; transition: opacity 0.18s; }
+      #mission[hidden], #endmission[hidden] { display: none; }
+      #mission.leaving { opacity: 0; }
+      #mission .sheet { flex: 1; overflow-y: auto; padding: 26px max(18px, calc(50vw - 560px)) 18px; }
+      #mission header { margin-bottom: 8px; }
+      #mission .brand { font-size: 12px; letter-spacing: 0.22em; color: #ffd24a; }
+      #mission h1 { margin: 4px 0 6px; font-size: 32px; font-weight: 600; letter-spacing: 0.02em; }
+      #mission header p { margin: 0; color: #9fb6c4; font-size: 14px; max-width: 70ch; line-height: 1.5; }
+      #mission section { margin-top: 22px; }
+      #mission h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: #9fb6c4; font-weight: 600; }
+      #mission h3 { margin: 16px 0 8px; font-size: 12px; letter-spacing: 0.1em; color: #9fb6c4; font-weight: 500; }
+      #mission .shint { margin: -2px 0 10px; color: #7f95a3; font-size: 12px; }
+      #mission .group { display: grid; gap: 10px; }
+      #mission .group.weather { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #mission .group.places { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); }
+      #mission .group.loadouts { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+      #mission .group.row { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+      #mission .group.row.small { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+      #mission .group.wide { grid-template-columns: minmax(0, 560px); }
+      #mission .card { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 11px; cursor: pointer; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; background: rgba(255,255,255,0.04); font: inherit; color: inherit; transition: border-color 0.12s, background 0.12s, transform 0.12s; }
+      #mission .card:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.3); }
+      #mission .card:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+      #mission .card.on { border-color: #ffd24a; background: rgba(255,210,74,0.1); box-shadow: 0 0 0 1px #ffd24a inset; }
+      #mission .card.na { opacity: 0.38; cursor: not-allowed; }
+      #mission .card:disabled { cursor: not-allowed; }
+      #mission .ctitle { font-size: 15px; font-weight: 600; }
+      #mission .cline { font-size: 12px; line-height: 1.4; color: #c4d4de; }
+      #mission .cline.dim { color: #8aa0ae; }
+      #mission .thumb { aspect-ratio: 16 / 9; margin: -9px -11px 6px; border-radius: 9px 9px 0 0; background: linear-gradient(180deg, #3b5d82, #8aa5b8 60%, #5d6e66); background-size: cover; background-position: center; }
+      #mission .thumb.w-storm, #mission .thumb.w-rain { background-color: #3a4652; }
+      #mission .group.wide .card { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 16px; row-gap: 4px; align-content: start; }
+      #mission .group.wide .thumb { grid-column: 1; grid-row: 1 / span 2; margin: -9px 0 -11px -11px; aspect-ratio: auto; min-height: 135px; border-radius: 9px 0 0 9px; }
+      #mission .group.wide .ctitle { grid-column: 2; padding-top: 2px; font-size: 17px; }
+      #mission .group.wide .cline { grid-column: 2; font-size: 13px; }
+      #mission .airblock[hidden], #mission .shint[hidden] { display: none; }
+      #mission .airblock .shint { margin: 8px 0 0; }
+      #mission footer { display: flex; align-items: center; gap: 18px; justify-content: space-between; padding: 12px max(18px, calc(50vw - 560px)); border-top: 1px solid rgba(255,255,255,0.12); background: rgba(8,14,20,0.92); }
+      #mission .summary { color: #c4d4de; font-size: 13px; }
+      #mission .fly { all: unset; box-sizing: border-box; cursor: pointer; padding: 11px 38px; border-radius: 8px; background: #ffd24a; color: #1b1500; font: inherit; font-size: 17px; font-weight: 700; letter-spacing: 0.08em; text-align: center; white-space: nowrap; }
+      #mission .fly:hover:not(:disabled) { background: #ffe082; }
+      #mission .fly:focus-visible, #endmission .fly:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 3px; }
+      #mission .fly:disabled { background: #5a5430; color: #cfc38a; cursor: wait; }
+      #endmission { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(5,8,12,0.6); }
+      #endmission .box { width: min(420px, 90vw); background: #101820; border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; padding: 18px 22px; }
+      #endmission h2 { margin: 0 0 6px; font-size: 18px; }
+      #endmission p { margin: 0 0 14px; color: #9fb6c4; font-size: 13px; }
+      #endmission .buttons { display: flex; gap: 12px; justify-content: flex-end; }
+      #endmission .card { all: unset; box-sizing: border-box; cursor: pointer; padding: 9px 18px; border: 1px solid rgba(255,255,255,0.3); border-radius: 8px; font-size: 14px; }
+      #endmission .card:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+      #endmission .fly { all: unset; box-sizing: border-box; cursor: pointer; padding: 9px 18px; border-radius: 8px; background: #ff8a6a; color: #200a02; font-size: 14px; font-weight: 700; }
+      @media (max-width: 760px) { #mission .group.weather { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 520px) {
+        #mission h1 { font-size: 24px; }
+        #mission .group.weather { grid-template-columns: minmax(0, 1fr); }
+        #mission footer { flex-direction: column; align-items: stretch; }
+        #mission .group.wide .card { grid-template-columns: minmax(0, 1fr); }
+        #mission .group.wide .thumb { grid-column: 1; grid-row: auto; margin: -9px -11px 6px; min-height: 0; aspect-ratio: 16 / 9; border-radius: 9px 9px 0 0; }
+        #mission .group.wide .ctitle, #mission .group.wide .cline { grid-column: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="view"></div>
+    <div id="hud"></div>
+    <pre id="sensorpanel" hidden></pre>
+    <div id="mission" hidden></div>
+    <div id="endmission" hidden></div>
+    <div id="loading">Loading Iceland…</div>
+    <div id="fatal"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

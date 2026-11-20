@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "drone",
+  "name": "Target drone",
+  "kind": "drone",
+  "lengthM": 7.0,
+  "spanM": 6.3,
+  "cruiseMs": 200,
+  "power": { "power": 0.9, "reheat": 0 },
+  "signatures": {
+    "radar": {
+      "tables": [
+        {
+          "band": "x",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[0.8, 1.0, 2.0, 8.0, 2.0, 1.0, 0.8], [0.5, 0.7, 1.5, 6.0, 1.5, 0.7, 0.6], [0.8, 1.0, 2.0, 8.0, 2.0, 1.0, 0.8]]
+        }
+      ],
+      "gearDownM2": 0,
+      "bayOpenM2": 0,
+      "flickerCorrelationDeg": 6
+    },
+    "infrared": {
+      "tailpipe": { "idle": 0.1, "military": 0.35, "reheat": 0.35 },
+      "plume": { "idle": 0.03, "military": 0.12, "reheat": 0.12 },
+      "skinPerMach2": 0.03
+    },
+    "visual": {
+      "presentedAreaM2": { "front": 1.2, "side": 4.0, "top": 9.0 }
+    }
+  },
+  "provenance": [
+    {
+      "fields": ["lengthM", "spanM", "cruiseMs", "power.*", "signatures.*"],
+      "status": "estimated",
+      "note": "W0. A generic jet target drone (in the spirit of the RAF's Jindivik) for testing sensors: about 7 m long, a small turbojet, flown at about 200 m/s on a scripted circle. Radar cross section about half a square metre nose-on, a few from the side; heat in reference units about a third of a fighter engine at military power. All estimated; no 3D model of its own yet (a simple marker is drawn)."
+    }
+  ]
+}

@@ -1,0 +1,197 @@
+import {
+  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PCFSoftShadowMap, PerspectiveCamera, Quaternion, Raycaster, Scene, Vector2, Vector3,
+  type Texture, type WebGLRenderer,
+} from 'three';
+import { bodyToModel } from '../frames';
+import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
+import type { CockpitContext } from './mfd';
+
+// The cockpit view (SF2's F1, F2, F3 and Shift+F1). The cockpit lives in its own small scene in the aircraft's frame,
+// drawn after the world on top of it with a fresh depth buffer and its own camera. That gives three things:
+//  - the cockpit can sit a few centimetres from the eye without the world's depth buffer losing precision far away
+//    (the world camera keeps its 0.8 m near plane);
+//  - numbers stay small (the cockpit never moves in its own frame), so nothing shakes even 400 km from Keflavik;
+//  - the cockpit can have proper sun shadows (canopy frames across the panel) from a small shadow map.
+// The world is drawn from the same eye point and direction, so the two pictures line up exactly.
+
+export type CockpitPreset = 'front' | 'wide' | 'narrow' | 'tilted';
+
+const PRESETS: Record<CockpitPreset, { pitch: number; fov: number }> = {
+  front: { pitch: -11, fov: 68 },
+  wide: { pitch: -19, fov: 90 },
+  narrow: { pitch: -1.5, fov: 34 },
+  tilted: { pitch: 45, fov: 68 },
+};
+
+/** Where the Numpad look keys turn the head while held (degrees: yaw right, pitch up). */
+export const LOOK_DIRECTIONS: Record<string, { yaw: number; pitch: number }> = {
+  lookForward: { yaw: 0, pitch: 0 },
+  lookFrontLeft: { yaw: -45, pitch: 2 },
+  lookLeft: { yaw: -90, pitch: 0 },
+  lookRearLeft: { yaw: -145, pitch: 8 },
+  lookFrontRight: { yaw: 45, pitch: 2 },
+  lookRight: { yaw: 90, pitch: 0 },
+  lookRearRight: { yaw: 145, pitch: 8 },
+  lookDown: { yaw: 0, pitch: -38 },
+};
+
+export interface HeadInputs {
+  /** True while a hold key's action is held. */
+  held: (action: string) => boolean;
+}
+
+export class CockpitView {
+  readonly scene = new Scene();
+  readonly camera: PerspectiveCamera;
+  readonly build: CockpitBuild;
+  private sun: DirectionalLight;
+  private hemi: HemisphereLight;
+  /** Eye point in the aircraft model's axes (x right, y up, -z forward, metres from the centre of gravity). */
+  readonly eyeModel: Vector3;
+  preset: CockpitPreset = 'front';
+  /** Where the head rests (degrees), changed by the mouse and the pan keys; `yaw`, `pitch` are where it actually points. */
+  baseYaw = 0;
+  basePitch = PRESETS.front.pitch;
+  fov = PRESETS.front.fov;
+  yaw = 0;
+  pitch = PRESETS.front.pitch;
+  private sag = 0;
+  private headOffset = new Vector3();
+  private headQ = new Quaternion();
+  private raycaster = new Raycaster();
+  private tmp = new Vector3();
+  private tmpQ = new Quaternion();
+
+  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number }) {
+    this.build = buildTsr2Cockpit(eye, opts);
+    this.eyeModel = bodyToModel(eye.fwd, eye.right, eye.down);
+    this.scene.add(this.build.root);
+    this.camera = new PerspectiveCamera(this.fov, 16 / 9, 0.02, 30);
+    this.hemi = new HemisphereLight('#c3d6ee', '#5d594b', 1);
+    this.scene.add(this.hemi);
+    this.sun = new DirectionalLight('#fff0d8', 2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -1.4; sc.right = 1.4; sc.top = 1.4; sc.bottom = -1.4; sc.near = 0.05; sc.far = 8;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.012;
+    this.sun.shadow.radius = 3;
+    this.sun.target = new Object3D();
+    this.sun.target.position.set(0, -0.45, -0.35);
+    this.scene.add(this.sun, this.sun.target);
+  }
+
+  setPreset(p: CockpitPreset): void {
+    this.preset = p;
+    this.baseYaw = 0;
+    this.basePitch = PRESETS[p].pitch;
+    this.fov = PRESETS[p].fov;
+  }
+
+  reset(): void {
+    this.setPreset(this.preset === 'tilted' ? 'front' : this.preset);
+  }
+
+  drag(dx: number, dy: number): void {
+    this.baseYaw = MathUtils.clamp(this.baseYaw + dx * 0.16 * (this.fov / 68), -160, 160);
+    this.basePitch = MathUtils.clamp(this.basePitch - dy * 0.16 * (this.fov / 68), -70, 85);
+  }
+
+  zoom(delta: number): void {
+    this.fov = MathUtils.clamp(this.fov * Math.exp(delta * 0.0009), 20, 100);
+  }
+
+  /** Show or hide the cockpit itself (the HUD stays), SF2's Numpad "." key. */
+  get artVisible(): boolean { return this.build.art.visible; }
+  set artVisible(v: boolean) { this.build.art.visible = v; }
+
+  /**
+   * Turn the head, light the cockpit like the world, move the controls and redraw the instruments.
+   * `aircraftQ` is the aircraft model's orientation in three.js world axes; the lights come from the world's.
+   */
+  update(dt: number, input: HeadInputs, aircraftQ: Quaternion, worldSun: DirectionalLight, worldHemi: HemisphereLight, ctx: CockpitContext): void {
+    // Head: hold keys snap to a direction, pan keys and the mouse move the resting point, zoom keys change the field.
+    const k = input.held;
+    if (k('panLeft')) this.baseYaw -= 90 * dt;
+    if (k('panRight')) this.baseYaw += 90 * dt;
+    if (k('panUp')) this.basePitch += 70 * dt;
+    if (k('panDown')) this.basePitch -= 70 * dt;
+    this.baseYaw = MathUtils.clamp(this.baseYaw, -160, 160);
+    this.basePitch = MathUtils.clamp(this.basePitch, -70, 85);
+    if (k('zoomIn')) this.fov = Math.max(20, this.fov - 40 * dt);
+    if (k('zoomOut')) this.fov = Math.min(100, this.fov + 40 * dt);
+    let target = { yaw: this.baseYaw, pitch: this.basePitch };
+    for (const [action, dir] of Object.entries(LOOK_DIRECTIONS)) {
+      if (k(action)) { target = { ...dir }; break; }
+    }
+    if (k('lookTiltUp')) target.pitch = Math.min(85, target.pitch + 45);
+    const a = 1 - Math.exp(-dt * 14);
+    this.yaw += (target.yaw - this.yaw) * a;
+    this.pitch += (target.pitch - this.pitch) * a;
+    // The head sags a little under g and leans out when looking back over a shoulder.
+    const nz = ctx.s.data.nz;
+    this.sag += (MathUtils.clamp((nz - 1) * 0.011, -0.03, 0.06) - this.sag) * (1 - Math.exp(-dt * 6));
+    const yr = MathUtils.degToRad(this.yaw);
+    this.headOffset.set(Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4), -this.sag, (1 - Math.cos(yr)) * 0.035);
+    this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch), -yr, 0, 'YXZ'));
+
+    this.camera.position.copy(this.headOffset);
+    this.camera.quaternion.copy(this.headQ);
+    this.camera.fov = this.fov;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+
+    // Lights: the world's sun and sky turned into the aircraft's frame. The sun is cut when it is below the canopy sill
+    // (the fuselage would hide it), and the sky light is dimmer inside the cockpit than outside.
+    const inv = this.tmpQ.copy(aircraftQ).invert();
+    const sunDir = this.tmp.copy(worldSun.position).normalize().applyQuaternion(inv);
+    const lit = MathUtils.smoothstep(sunDir.y, -0.32, -0.12);
+    this.sun.position.copy(sunDir).multiplyScalar(4).add(this.sun.target.position);
+    this.sun.color.copy(worldSun.color);
+    this.sun.intensity = worldSun.intensity * 0.82 * lit;
+    this.hemi.color.copy(worldHemi.color);
+    this.hemi.groundColor.copy(worldHemi.groundColor);
+    this.hemi.intensity = worldHemi.intensity * 0.8;
+    this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
+
+    this.build.update(ctx);
+  }
+
+  /** Put the world camera at the same eye point and direction. */
+  applyToWorldCamera(cam: PerspectiveCamera, aircraftPos: Vector3, aircraftQ: Quaternion): void {
+    cam.position.copy(this.eyeModel).add(this.headOffset).applyQuaternion(aircraftQ).add(aircraftPos);
+    cam.quaternion.copy(aircraftQ).multiply(this.headQ);
+    cam.fov = this.fov;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+  }
+
+  setAspect(aspect: number): void {
+    this.camera.aspect = aspect;
+  }
+
+  /** Draw the cockpit over whatever the renderer has just drawn. */
+  render(renderer: WebGLRenderer): void {
+    if (!renderer.shadowMap.enabled) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = PCFSoftShadowMap;
+    }
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(this.scene, this.camera);
+    renderer.autoClear = auto;
+  }
+
+  /** A click at normalised screen coordinates (-1..1). Returns what the clicked control asks for, or null. */
+  click(ndcX: number, ndcY: number): string | null {
+    this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.build.pickables, false);
+    const hit = hits[0];
+    if (!hit) return null;
+    const local = hit.object.worldToLocal(hit.point.clone());
+    const fn = hit.object.userData.click as ((p: Vector3) => string | null) | undefined;
+    return fn ? fn(local) : null;
+  }
+}

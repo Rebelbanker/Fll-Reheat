@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "id": "tu-95",
+  "name": "Tu-95 Bear",
+  "kind": "bomber",
+  "lengthM": 46.2,
+  "spanM": 50.1,
+  "cruiseMs": 103,
+  "speedKias": 200,
+  "heightsFt": [1000, 10000, 25000, 35000],
+  "power": { "power": 0.85, "reheat": 0 },
+  "enginesM": [[3.5, -10.6, 0.3], [3.5, -5.55, 0.4], [3.5, 5.55, 0.4], [3.5, 10.6, 0.3]],
+  "visual": { "model": "tu-95.glb", "credit": "\"Tu-95 BEAR\" by meminbiyikli (https://sketchfab.com/meminbiyikli), CC-BY-4.0, https://sketchfab.com/3d-models/tu-95-bear-8b535275901f421086bbd9fe7626878e" },
+  "signatures": {
+    "radar": {
+      "tables": [
+        {
+          "band": "x",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[37.0, 30.0, 28.0, 180.0, 24.0, 12.0, 24.0], [110.0, 59.0, 25.0, 160.0, 17.0, 14.0, 32.0], [52.0, 34.0, 41.0, 130.0, 20.0, 19.0, 19.0]]
+        },
+        {
+          "band": "s",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[37.0, 30.0, 28.0, 180.0, 24.0, 12.0, 24.0], [110.0, 59.0, 25.0, 160.0, 17.0, 14.0, 32.0], [52.0, 34.0, 41.0, 130.0, 20.0, 19.0, 19.0]]
+        },
+        {
+          "band": "vhf",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [[37.0, 30.0, 28.0, 180.0, 24.0, 12.0, 24.0], [110.0, 59.0, 25.0, 160.0, 17.0, 14.0, 32.0], [52.0, 34.0, 41.0, 130.0, 20.0, 19.0, 19.0]]
+        }
+      ],
+      "gearDownM2": 0,
+      "bayOpenM2": 0,
+      "flickerCorrelationDeg": 2
+    },
+    "infrared": {
+      "tailpipe": { "idle": 0.4, "military": 1.6, "reheat": 1.6 },
+      "plume": { "idle": 0.15, "military": 0.6, "reheat": 0.6 },
+      "skinPerMach2": 0.6
+    },
+    "visual": { "presentedAreaM2": { "front": 73.4, "side": 227.2, "top": 386.2 } }
+  },
+  "countermeasures": {
+    "dispensers": [
+      {
+        "id": "app50-fl",
+        "name": "left gear fairing, flares (APP-50)",
+        "kind": "flare",
+        "cartridge": "app-50-flare",
+        "count": 32,
+        "posM": [-1.0, -5.55, 1.0],
+        "ejectDir": [-0.3, -0.3, 0.9],
+        "ejectMs": 25
+      },
+      {
+        "id": "app50-fr",
+        "name": "right gear fairing, flares (APP-50)",
+        "kind": "flare",
+        "cartridge": "app-50-flare",
+        "count": 32,
+        "posM": [-1.0, 5.55, 1.0],
+        "ejectDir": [-0.3, 0.3, 0.9],
+        "ejectMs": 25
+      },
+      {
+        "id": "app50-cl",
+        "name": "left gear fairing, chaff (APP-50)",
+        "kind": "chaff",
+        "cartridge": "app-50-chaff",
+        "count": 32,
+        "posM": [-1.2, -5.55, 1.0],
+        "ejectDir": [-0.6, -0.2, 0.75],
+        "ejectMs": 25
+      },
+      {
+        "id": "app50-cr",
+        "name": "right gear fairing, chaff (APP-50)",
+        "kind": "chaff",
+        "cartridge": "app-50-chaff",
+        "count": 32,
+        "posM": [-1.2, 5.55, 1.0],
+        "ejectDir": [-0.6, 0.2, 0.75],
+        "ejectMs": 25
+      }
+    ],
+    "crew": {
+      "seeRangeM": 8000,
+      "seeRatePerS": 1.5,
+      "aspect": { "rear": 1.0, "side": 0.3, "front": 0.05 },
+      "minVisibility": 0.3,
+      "trailS": 10,
+      "reactionS": 1.5,
+      "program": { "salvos": 6, "intervalS": 0.5, "flaresPerSalvo": 2, "chaffPerSalvo": 1 }
+    }
+  },
+  "damage": {
+    "pointsPerM3": 4,
+    "minEnginesRunning": 2,
+    "fireExplodeChancePerS": 0.03,
+    "parts": [
+      { "id": "nose", "name": "nose and cockpit", "kind": "structure", "box": [[14, -1.3, -1.4], [23.1, 1.3, 1.5]], "structuralFactor": 5, "onDestroyed": "kill" },
+      { "id": "fuselage-fwd", "name": "forward fuselage", "kind": "structure", "box": [[4, -1.4, -1.5], [14, 1.4, 1.5]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "fuselage-centre", "name": "centre fuselage", "kind": "structure", "box": [[-6, -1.4, -1.5], [4, 1.4, 1.5]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "fuselage-aft", "name": "rear fuselage", "kind": "structure", "box": [[-15, -1.3, -1.5], [-6, 1.3, 1.5]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "tail-cone", "name": "tail cone and gun turret", "kind": "structure", "box": [[-23.1, -1.2, -1.4], [-19.5, 1.2, 1.4]], "structuralFactor": 5, "onDestroyed": "none" },
+      { "id": "tail", "name": "tail section under the fin", "kind": "structure", "box": [[-19.5, -1.2, -1.4], [-15, 1.2, 1.4]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-22.9, -0.6, -8.7], [-11, 0.6, -1.4]], "structuralFactor": 5, "onDestroyed": "kill" },
+      { "id": "tailplane-l", "name": "left tailplane", "kind": "control", "box": [[-23.1, -6.5, -2.2], [-15, -1.2, -1.3]], "structuralFactor": 5, "onDestroyed": "none" },
+      { "id": "tailplane-r", "name": "right tailplane", "kind": "control", "box": [[-23.1, 1.2, -2.2], [-15, 6.5, -1.3]], "structuralFactor": 5, "onDestroyed": "none" },
+      { "id": "wing-l-inner", "name": "left inner wing", "kind": "structure", "box": [[2, -8, -0.6], [9.5, -1.4, 0.7]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "wing-l-mid", "name": "left middle wing", "kind": "structure", "box": [[-1.5, -14, -0.5], [6.7, -8, 0.6]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "wing-l-outer", "name": "left outer wing", "kind": "structure", "box": [[-5.2, -21.8, -0.5], [2.5, -14, 0.4]], "structuralFactor": 6, "onDestroyed": "kill" },
+      { "id": "wing-r-inner", "name": "right inner wing", "kind": "structure", "box": [[2, 1.4, -0.6], [9.5, 8, 0.7]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "wing-r-mid", "name": "right middle wing", "kind": "structure", "box": [[-1.5, 8, -0.5], [6.7, 14, 0.6]], "structuralFactor": 8, "onDestroyed": "kill" },
+      { "id": "wing-r-outer", "name": "right outer wing", "kind": "structure", "box": [[-5.2, 14, -0.5], [2.5, 21.8, 0.4]], "structuralFactor": 6, "onDestroyed": "kill" },
+      { "id": "engine-lo", "name": "left outer engine", "kind": "engine", "box": [[0.4, -11.6, -1.0], [10.5, -9.7, 0.9]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 0 },
+      { "id": "engine-li", "name": "left inner engine", "kind": "engine", "box": [[4, -6.5, -0.9], [13.9, -4.6, 1.8]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 1 },
+      { "id": "engine-ri", "name": "right inner engine", "kind": "engine", "box": [[4, 4.6, -0.9], [13.9, 6.5, 1.8]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 2 },
+      { "id": "engine-ro", "name": "right outer engine", "kind": "engine", "box": [[0.4, 9.7, -1.0], [10.5, 11.6, 0.9]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 3 },
+      { "id": "fuel-centre", "name": "centre fuel tank", "kind": "fuel", "box": [[-5, -1.2, -0.8], [3, 1.2, 1.0]], "hp": 200, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "fuel-l-inner", "name": "left inner wing tank", "kind": "fuel", "box": [[2.5, -8, -0.4], [8.5, -1.5, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "fuel-l-outer", "name": "left outer wing tank", "kind": "fuel", "box": [[-1, -14, -0.4], [6, -8, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "fuel-r-inner", "name": "right inner wing tank", "kind": "fuel", "box": [[2.5, 1.5, -0.4], [8.5, 8, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "fuel-r-outer", "name": "right outer wing tank", "kind": "fuel", "box": [[-1, 8, -0.4], [6, 14, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "crew-front", "name": "flight deck crew", "kind": "crew", "box": [[15, -1.1, -1.2], [21, 1.1, 1.2]], "hp": 60, "onDestroyed": "kill" },
+      { "id": "crew-tail", "name": "tail gunner", "kind": "crew", "box": [[-23, -0.9, -1.0], [-20, 0.9, 1.0]], "hp": 40, "onDestroyed": "none" }
+    ]
+  },
+  "provenance": [
+    {
+      "fields": ["lengthM", "spanM", "power.*"],
+      "status": "cited",
+      "note": "Tu-95MS: length 46.2 m, span 50.1 m, four Kuznetsov NK-12 turboprops of about 11,000 kW each driving contra-rotating propellers (Wikipedia, Tupolev Tu-95). The NATO name is Bear. Power setting is estimated.",
+      "url": "https://en.wikipedia.org/wiki/Tupolev_Tu-95"
+    },
+    {
+      "fields": ["cruiseMs", "speedKias", "heightsFt"],
+      "status": "estimated",
+      "note": "Alex asked for 200 knots indicated at different heights, for test shots (slower than a real Bear's cruise of about 710 km/h true). cruiseMs is 200 knots at sea level, used only if the indicated speed cannot be worked out."
+    },
+    {
+      "fields": ["visual.*", "enginesM"],
+      "status": "estimated",
+      "note": "Alex's model, converted by tools/targets/usdz_to_glb.py with the landing gear left off, scaled to the cited 46.2 m length. The model's wings are short for a Bear (43.6 m across at that scale, against the real 50.1 m), so the damage boxes and radar cross section follow the model, not the real aircraft. Engine exhaust positions measured off the model."
+    },
+    {
+      "fields": ["signatures.radar.*"],
+      "status": "estimated",
+      "note": "Computed by tools/rcs/rcs_po.py: physical optics (the method of the Naval Postgraduate School's POFACETS program) at 10 GHz on the supplied 3D model (65,941 triangles, 4,320 directions every 1.5 degrees round and 5 degrees up and down, each moved at random within its cell), summarised per table sector as 1.44 times the median (the average of a flickering echo, not ruled by rare mirror-like flashes), plus hand-set extras for what single-bounce physical optics misses (Estimated. The four contra-rotating propeller pairs (eight 4-blade propellers about 5.6 m across; spinning metal blades give a strong, flickering echo over most of the front half), the four annular engine intakes behind the spinners, the glazed nose and the flight deck, the tail gunner's position, and the right-angle corners where the wing meets the body and the fin meets the tailplane.): propellers 40 m2, intakes 8 m2, cockpit 3 m2, tail gunner 1 m2, corners 15 m2. Known limits: no multiple reflections, shadowing or edge diffraction, and a model made for looks. The S and VHF tables are copies (ordinary 1980s aircraft look about the same in every band). Gear-down and open-bay additions and the flicker angle are estimated. No published measurement of this aircraft's radar cross section was used to calibrate it, so this is an estimate (two significant figures at best)."
+    },
+    {
+      "fields": ["signatures.infrared.*"],
+      "status": "estimated",
+      "note": "Four big turboprops: most of their power goes into the propellers, so each exhaust is cooler and slower than a jet's. In reference units (1 = one fighter engine at military power seen from dead astern) about 0.4 per engine from the exhaust pipes and 0.15 from the plume at cruise power, and a large but slow airframe (skin heating 0.6 x Mach squared). All estimated."
+    },
+    {
+      "fields": ["signatures.visual.*"],
+      "status": "estimated",
+      "note": "Computed by tools/rcs/rcs_po.py from the supplied 3D model: half the sum of |n.d| times area over its skin, seen from the front, the side and above."
+    },
+    {
+      "fields": ["damage.*"],
+      "status": "estimated",
+      "note": "Damage boxes measured off the model in its own axes (forward, right, down from the middle of the length): nose, four fuselage sections, fin, tailplanes, three wing panels a side, four engines, five fuel tanks, the flight deck and the tail gunner. Hit points, structural factors, fire chances and the rule that it cannot stay up on fewer than two engines are estimates, tuned so a single Sidewinder rarely brings a Bear down straight away but often takes out an engine and may start a fire. Losing the tail cone (with the gun turret) or half the tailplane does not bring it down by itself: big aircraft have flown home with worse."
+    },
+    {
+      "fields": ["countermeasures.dispensers.*"],
+      "status": "estimated",
+      "note": "The Tu-95MS (Bear-H, early 1980s) carries APP-50 chaff and flare dispensers (Airforce Technology) in the undercarriage fairings on the wings (The War Zone). Four dispensers of 32 rounds, half flares and half chaff (128 in all), is an estimate: a wargame database lists 128 rounds for the Tu-95. Placed at the back of the inner engine nacelles of Alex's model (measured: they end 1.3 m behind the reference point); ejection estimated.",
+      "url": "https://www.twz.com/41481/watch-a-russian-tu-95ms-bear-bomber-unleash-its-cold-war-era-tail-guns"
+    },
+    {
+      "fields": ["countermeasures.crew.*"],
+      "status": "estimated",
+      "note": "1980s Bears had no missile-approach warning: the tail gunner (with the 23 mm turret) watches the rear. Alex's choice (19 Nov 2026): the crew drops flares and chaff when it sees the missile. It notices a smoke trail within 8 km, by chance (1.5 a second close in and straight behind, falling off with the square of the range), less than a third as well from the sides (0.3) and hardly at all from ahead (0.05: a trail coming straight at you is a dot), not through cloud or terrain (visible light through the air at least 30 %), for 10 s after launch (the motor's smoke). It reacts in 1.5 s (give or take 30 %), then throws out 6 salvos half a second apart, each 2 flares and 1 chaff. Game estimates."
+    }
+  ]
+}

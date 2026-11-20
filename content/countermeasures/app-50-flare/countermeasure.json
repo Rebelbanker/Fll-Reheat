@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "app-50-flare",
+  "name": "Soviet flare round (APP-50)",
+  "kind": "flare",
+  "flare": { "peakHeat": 12, "riseS": 0.25, "burnS": 5, "fadeS": 1.5, "dragPerM": 0.008, "pressureExponent": 0.4 },
+  "provenance": [
+    {
+      "fields": ["name", "kind"],
+      "status": "cited",
+      "note": "The Tu-95MS (Bear-H, from the early 1980s) has APP-50 chaff and flare dispensers (Airforce Technology, Tu-95MS); its countermeasure dispensers are in the big undercarriage fairings on the wings (The War Zone). The round itself is not named in those sources: this is a generic Soviet flare round.",
+      "url": "https://www.airforce-technology.com/projects/tu-95ms-strategic-bomber/"
+    },
+    {
+      "fields": ["flare.peakHeat"],
+      "status": "estimated",
+      "note": "12 on the game's heat scale: about 6 times a Bear's four turboprops seen from behind (about 2). Game estimate."
+    },
+    {
+      "fields": ["flare.riseS", "flare.burnS", "flare.fadeS", "flare.dragPerM", "flare.pressureExponent"],
+      "status": "estimated",
+      "note": "A slightly bigger, slower-lighting round than the MJU-7: lights in 0.25 s, burns 5 s, a little less drag for its weight. Game estimates."
+    }
+  ]
+}

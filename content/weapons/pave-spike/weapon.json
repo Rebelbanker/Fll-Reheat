@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "pave-spike",
+  "name": "Pave Spike laser designator pod",
+  "class": "pod",
+  "inServiceYear": 1979,
+  "physical": { "massKg": 190.5, "lengthM": 3.7, "diameterM": 0.25, "spanM": 0.25, "carriageDragAreaM2": 0.08, "rcsM2": 0.4, "drawing": "none" },
+  "carriage": { "stations": ["pylon"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
+  "seeker": {
+    "kind": "tv",
+    "band": "visible",
+    "fovDeg": 6,
+    "gimbalDeg": 150,
+    "trackRateDegS": 30,
+    "memoryS": 5,
+    "settleS": 0.2,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.6,
+    "noiseDeg": 0.05,
+    "refRangeM": 15000
+  },
+  "pod": {
+    "gimbal": { "azDeg": 150, "elMinDeg": -160, "elMaxDeg": 15 },
+    "fovDeg": { "wide": 6, "narrow": 1.7 },
+    "laserRangeM": 15000,
+    "daylightOnly": true
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "pod.daylightOnly", "inServiceYear"],
+      "status": "cited",
+      "note": "A 420 lb electro-optical laser designator pod for daylight, visual conditions: a TV camera with a laser lined up with it, picture on a cockpit screen; on RAF Buccaneers from 1979; practically useless at night, in haze or bad weather (US Air Force museum; Wikipedia Pave Spike and TIALD).",
+      "url": "https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/195741/anavq-23-pave-spike/"
+    },
+    {
+      "fields": ["physical.lengthM", "physical.diameterM", "physical.spanM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.*", "pod.gimbal.*", "pod.fovDeg.*", "pod.laserRangeM"],
+      "status": "estimated",
+      "note": "Size, drag, the camera's views, turning limits and laser range estimated. Used in W5."
+    }
+  ]
+}

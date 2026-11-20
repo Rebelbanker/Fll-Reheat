@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/countermeasures.schema.json",
+  "title": "An aircraft's flares and chaff",
+  "description": "Used inside aircraft and target files (build CM1). Dispensers hold cartridges from content/countermeasures/; a target's crew decides when to use them. Positions are [forward, right, down] metres from the aircraft's reference point.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dispensers"
+  ],
+  "$defs": {
+    "pos": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "nonneg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "frac": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "vec3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    }
+  },
+  "properties": {
+    "dispensers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "cartridge",
+          "count",
+          "posM",
+          "ejectDir",
+          "ejectMs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "flare",
+              "chaff"
+            ]
+          },
+          "cartridge": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$",
+            "description": "A folder in content/countermeasures/."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "posM": {
+            "$ref": "#/$defs/vec3"
+          },
+          "ejectDir": {
+            "$ref": "#/$defs/vec3",
+            "description": "Which way it throws a cartridge, aircraft axes (forward, right, down); it does not need to be unit length."
+          },
+          "ejectMs": {
+            "$ref": "#/$defs/nonneg"
+          }
+        }
+      }
+    },
+    "crew": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Targets only: how the crew notices a missile coming and what it then throws out. The player uses keys instead.",
+      "required": [
+        "seeRangeM",
+        "seeRatePerS",
+        "aspect",
+        "minVisibility",
+        "trailS",
+        "reactionS",
+        "program"
+      ],
+      "properties": {
+        "seeRangeM": {
+          "$ref": "#/$defs/pos"
+        },
+        "seeRatePerS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "aspect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rear",
+            "side",
+            "front"
+          ],
+          "properties": {
+            "rear": {
+              "$ref": "#/$defs/frac"
+            },
+            "side": {
+              "$ref": "#/$defs/frac"
+            },
+            "front": {
+              "$ref": "#/$defs/frac"
+            }
+          }
+        },
+        "minVisibility": {
+          "$ref": "#/$defs/frac"
+        },
+        "trailS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "reactionS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "program": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "salvos",
+            "intervalS",
+            "flaresPerSalvo",
+            "chaffPerSalvo"
+          ],
+          "properties": {
+            "salvos": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "intervalS": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "flaresPerSalvo": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "chaffPerSalvo": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

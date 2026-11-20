@@ -1,0 +1,11 @@
+node_modules/
+dist/
+shots/
+*.log
+.DS_Store
+.vite/
+__pycache__/
+preview/
+Play-SF2-Modern.html
+world/
+world-preview/

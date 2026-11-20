@@ -1,0 +1,429 @@
+import {
+  CLOUD_LAYERS, cloudDensity, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
+} from './clouds';
+import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
+
+// Weather for the North Atlantic around Iceland: one state that says what the wind is doing, what the sea is doing, where the clouds are
+// and whether it is raining. The sea shader, the sky shader and the flight model all read this one state, so the waves, the cloud shadows
+// and the wind that pushes the jet always agree. No graphics and no clock in here (the caller says how much time has passed), so it runs
+// in tests and could run on a server.
+//
+// What is modelled: a wind that blows faster and turns clockwise with height, gusts that ride along with it, cloud layers that drift at
+// the wind of their own height, and rain that falls from the thick parts of the cloud. What is not: fronts that move in over time,
+// mountain waves and rotors, thunderstorms, icing, snow, changing temperature.
+
+export interface WeatherState {
+  /** Short key used in the address (`?weather=showers`) and a plain-English name for the screen. */
+  id: string;
+  label: string;
+  /** Wind 10 m above the sea (m/s) and the compass bearing it blows FROM (degrees). */
+  windMs: number;
+  windFromDeg: number;
+  /** Degrees the wind has turned clockwise by 1,500 m up (friction turns it back near the ground), and its speed at about 9,000 m (m/s). */
+  veerDeg: number;
+  upperWindMs: number;
+  /** 0..1: how much stronger the gusts and lulls are than usual for that wind. */
+  gustiness: number;
+  /** 0..1: general bumpiness of the air. */
+  turbulence: number;
+  /** Long ocean swell, which does not depend on the local wind: height (m), period (s), bearing it comes FROM (degrees). */
+  swellHsM: number;
+  swellPeriodS: number;
+  swellFromDeg: number;
+  /** Cloud layers, low, middle and high. */
+  layers: CloudLayer[];
+  /** Strongest rain, 0 (dry) to 1 (very heavy), where cloud that gives rain stands overhead. */
+  rain: number;
+  /** Haze: multiplier on the thickness of the air (1 normal, 3 poor visibility). */
+  haze: number;
+  /** Where on the cloud picture the layers sit at the start (metres), so the airfield starts in a chosen part of the pattern. */
+  originEastM: number;
+  originNorthM: number;
+}
+
+const layer = (l: Partial<CloudLayer>): CloudLayer => ({ ...emptyLayer(), ...l });
+const NONE = (baseM: number, thicknessM: number) => layer({ baseM, thicknessM, cover: 0, density: 0.3 });
+
+/** The weather you can pick. Wind forces and bearings are typical of Iceland; `showers` matches the sea state used until now (force 6 from 250). */
+export const WEATHER_PRESETS: WeatherState[] = [
+  {
+    id: 'clear', label: 'Clear and bright', windMs: 4.4, windFromDeg: 320, veerDeg: 20, upperWindMs: 24, gustiness: 0.2, turbulence: 0.35,
+    swellHsM: 1.4, swellPeriodS: 11, swellFromDeg: 260,
+    layers: [NONE(900, 500), NONE(3200, 500), layer({ baseM: 8200, thicknessM: 800, cover: 0.22, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 })],
+    rain: 0, haze: 0.6, originEastM: 0, originNorthM: 0,
+  },
+  {
+    id: 'fair', label: 'Fair, scattered cumulus', windMs: 6.7, windFromDeg: 290, veerDeg: 22, upperWindMs: 28, gustiness: 0.4, turbulence: 0.55,
+    swellHsM: 2.0, swellPeriodS: 11, swellFromDeg: 255,
+    layers: [
+      layer({ baseM: 900, thicknessM: 800, cover: 0.34, puff: 0.95, cellM: 9000, density: 0.55 }),
+      NONE(3200, 500),
+      layer({ baseM: 8200, thicknessM: 800, cover: 0.3, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 }),
+    ],
+    rain: 0, haze: 0.8, originEastM: -24000, originNorthM: -13500,
+  },
+  {
+    id: 'showers', label: 'Westerly showers', windMs: 12.5, windFromDeg: 250, veerDeg: 25, upperWindMs: 34, gustiness: 0.7, turbulence: 0.85,
+    swellHsM: 3.4, swellPeriodS: 12, swellFromDeg: 215,
+    layers: [
+      layer({ baseM: 650, thicknessM: 1700, cover: 0.62, puff: 0.8, cellM: 13000, density: 0.8, precip: 1 }),
+      layer({ baseM: 3300, thicknessM: 500, cover: 0.2, puff: 0.2, cellM: 22000, density: 0.3 }),
+      layer({ baseM: 8300, thicknessM: 800, cover: 0.35, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 }),
+    ],
+    rain: 0.85, haze: 1.2, originEastM: 10500, originNorthM: 12000,
+  },
+  {
+    id: 'overcast', label: 'Overcast and drizzle', windMs: 9.3, windFromDeg: 240, veerDeg: 18, upperWindMs: 30, gustiness: 0.35, turbulence: 0.45,
+    swellHsM: 3.0, swellPeriodS: 12, swellFromDeg: 205,
+    layers: [
+      layer({ baseM: 420, thicknessM: 900, cover: 0.97, puff: 0.1, cellM: 28000, density: 0.75, precip: 0.5 }),
+      layer({ baseM: 2800, thicknessM: 600, cover: 0.5, puff: 0, cellM: 30000, density: 0.35 }),
+      NONE(8300, 800),
+    ],
+    rain: 0.3, haze: 1.6, originEastM: 1000, originNorthM: 9000,
+  },
+  {
+    id: 'rain', label: 'Frontal rain', windMs: 15.5, windFromDeg: 235, veerDeg: 30, upperWindMs: 38, gustiness: 0.75, turbulence: 0.7,
+    swellHsM: 4.6, swellPeriodS: 13, swellFromDeg: 190,
+    layers: [
+      layer({ baseM: 300, thicknessM: 2600, cover: 1, puff: 0.05, cellM: 30000, density: 1, precip: 1 }),
+      layer({ baseM: 3600, thicknessM: 500, cover: 0.9, puff: 0, cellM: 30000, density: 0.4 }),
+      NONE(8300, 800),
+    ],
+    rain: 0.75, haze: 2.2, originEastM: 5000, originNorthM: 2000,
+  },
+  {
+    id: 'storm', label: 'Atlantic storm', windMs: 23, windFromDeg: 245, veerDeg: 30, upperWindMs: 46, gustiness: 1, turbulence: 1.3,
+    swellHsM: 6, swellPeriodS: 14, swellFromDeg: 215,
+    layers: [
+      layer({ baseM: 250, thicknessM: 3000, cover: 1, puff: 0.3, cellM: 20000, density: 1, precip: 1 }),
+      layer({ baseM: 4200, thicknessM: 600, cover: 0.8, puff: 0, cellM: 30000, density: 0.4 }),
+      NONE(8300, 800),
+    ],
+    rain: 1, haze: 3, originEastM: 2000, originNorthM: 7000,
+  },
+];
+
+export const DEFAULT_WEATHER_ID = 'showers';
+
+export function weatherPreset(id: string): WeatherState | null {
+  const p = WEATHER_PRESETS.find((w) => w.id === id);
+  return p ? cloneWeather(p) : null;
+}
+
+export function cloneWeather(w: WeatherState): WeatherState {
+  return { ...w, layers: w.layers.map((l) => ({ ...l })) };
+}
+
+/** The next preset after `id` (wraps round), for the key that steps through the weather. */
+export function nextWeatherId(id: string): string {
+  const i = WEATHER_PRESETS.findIndex((w) => w.id === id);
+  return WEATHER_PRESETS[(i + 1) % WEATHER_PRESETS.length]!.id;
+}
+
+/** Halfway between two bearings (degrees), going the short way round. */
+function lerpBearing(a: number, b: number, t: number): number {
+  const d = ((((b - a) % 360) + 540) % 360) - 180;
+  return (((a + d * t) % 360) + 360) % 360;
+}
+
+/** A state part-way from `a` to `b` (t 0..1). Numbers blend smoothly; the two names switch halfway. */
+export function blendWeather(a: WeatherState, b: WeatherState, t: number): WeatherState {
+  const n = (x: number, y: number) => lerp(x, y, t);
+  const layers = a.layers.map((la, i) => {
+    const lb = b.layers[i]!;
+    // A layer that is fading in or out keeps the other one's height and shape, so cloud grows and thins in place instead of sliding.
+    const grow = la.cover < 0.02;
+    const fade = lb.cover < 0.02;
+    const shape = grow ? lb : la;
+    return {
+      baseM: fade || grow ? shape.baseM : n(la.baseM, lb.baseM),
+      thicknessM: fade || grow ? shape.thicknessM : n(la.thicknessM, lb.thicknessM),
+      cover: n(la.cover, lb.cover),
+      puff: fade || grow ? shape.puff : n(la.puff, lb.puff),
+      cellM: fade || grow ? shape.cellM : n(la.cellM, lb.cellM),
+      density: n(la.density, lb.density),
+      streak: fade || grow ? shape.streak : n(la.streak, lb.streak),
+      precip: n(la.precip, lb.precip),
+      alignRad: la.alignRad,
+    };
+  });
+  return {
+    id: t < 0.5 ? a.id : b.id,
+    label: t < 0.5 ? a.label : b.label,
+    windMs: n(a.windMs, b.windMs),
+    windFromDeg: lerpBearing(a.windFromDeg, b.windFromDeg, t),
+    veerDeg: n(a.veerDeg, b.veerDeg),
+    upperWindMs: n(a.upperWindMs, b.upperWindMs),
+    gustiness: n(a.gustiness, b.gustiness),
+    turbulence: n(a.turbulence, b.turbulence),
+    swellHsM: n(a.swellHsM, b.swellHsM),
+    swellPeriodS: n(a.swellPeriodS, b.swellPeriodS),
+    swellFromDeg: lerpBearing(a.swellFromDeg, b.swellFromDeg, t),
+    layers,
+    rain: n(a.rain, b.rain),
+    haze: n(a.haze, b.haze),
+    originEastM: a.originEastM,
+    originNorthM: a.originNorthM,
+  };
+}
+
+// ---- Wind ----
+
+export interface Wind {
+  /** Wind vector (m/s): the way the air is moving, east and north. */
+  east: number;
+  north: number;
+  speed: number;
+  /** Compass bearing the wind blows FROM, degrees. */
+  fromDeg: number;
+}
+
+/** East and north components of wind blowing FROM `fromDeg` (compass bearing) at `speed`. */
+export function windVector(speed: number, fromDeg: number): { east: number; north: number } {
+  const r = fromDeg * DEG;
+  return { east: -speed * Math.sin(r), north: -speed * Math.cos(r) };
+}
+
+/** Wind speed profile: the surface layer follows a power law, then a smooth climb to the jet-stream wind, then back down above the tropopause. */
+export function windSpeedAt(w: WeatherState, zMsl: number): number {
+  const z = Math.max(zMsl, 10);
+  const surface = w.windMs * Math.pow(Math.min(z, 900) / 10, 0.11);
+  const atTop = w.windMs * Math.pow(90, 0.11);
+  const aloft = lerp(atTop, Math.max(w.upperWindMs, atTop), smoothstep(900, 9000, z));
+  return z <= 900 ? surface : aloft * (1 - 0.45 * smoothstep(11000, 16000, z));
+}
+
+/** The wind that is blowing at a height, without gusts. */
+export function meanWindAt(w: WeatherState, zMsl: number): Wind {
+  const z = Math.max(zMsl, 10);
+  const from = w.windFromDeg + w.veerDeg * smoothstep(10, 1500, z) + 12 * smoothstep(1500, 9000, z);
+  const speed = windSpeedAt(w, z);
+  const v = windVector(speed, from);
+  return { ...v, speed, fromDeg: ((from % 360) + 360) % 360 };
+}
+
+// Gusts and turbulence: a sum of waves of many sizes (45 m to 3 km) that the mean wind carries along. Fixed numbers, so every run is the same,
+// and a smooth function of position and time, so the flight model's integrator never sees a jump.
+const GUST_N = 8;
+const GUST = Array.from({ length: GUST_N }, (_, i) => {
+  const lambda = 45 * Math.pow(1.7, i);
+  const k = (2 * Math.PI) / lambda;
+  const amp = Math.pow(lambda, 1 / 3);
+  const angle = i * 2.399963229728653;
+  return { k, amp, dx: Math.cos(angle), dy: Math.sin(angle), boil: 0.04 + 0.11 * ((i * 0.6180339887) % 1), phase: [0, 1, 2].map((a) => ((i * 0.6180339887 + a * 0.3247179572) % 1) * 2 * Math.PI) };
+});
+const GUST_NORM = 1 / Math.sqrt(GUST.reduce((a, g) => a + (g.amp * g.amp) / 2, 0));
+
+/** Unit-size turbulence at a place and time: three components with an RMS of about 1 each. `adv` is the speed the field is carried along at (m/s). */
+export function turbulenceUnit(x: number, y: number, z: number, t: number, advEast: number, advNorth: number): Vec3 {
+  const out = [0, 0, 0];
+  for (const g of GUST) {
+    for (let a = 0; a < 3; a++) {
+      // Each axis looks along a slightly different direction, so the three components are not copies of each other.
+      const ca = Math.cos(a * 0.9);
+      const sa = Math.sin(a * 0.9);
+      const dx = g.dx * ca - g.dy * sa;
+      const dy = g.dx * sa + g.dy * ca;
+      const ph = g.k * (dx * (x - advEast * t) + dy * (y - advNorth * t) + 0.35 * z) - g.boil * t + g.phase[a]!;
+      out[a]! += g.amp * Math.sin(ph);
+    }
+  }
+  return { x: out[0]! * GUST_NORM, y: out[1]! * GUST_NORM, z: out[2]! * GUST_NORM };
+}
+
+/** What the ground under the aircraft does to the wind (the simulation passes it in; the weather does not know about terrain). */
+export interface GroundContext {
+  /** Height above the ground, metres. */
+  aglM: number;
+  /** True over land, false over the sea. */
+  land: boolean;
+}
+
+// ---- The weather system: current state, clouds that drift, queries ----
+
+export class WeatherSystem {
+  state: WeatherState;
+  readonly noise: Uint8Array;
+  /** How far each layer's pattern has been carried by the wind so far, metres east and north. */
+  readonly drift: Array<[number, number]>;
+  private from: WeatherState;
+  private to: WeatherState;
+  private blendS = 1;
+  private blendLenS = 1;
+
+  constructor(initial: WeatherState, noise = makeCloudNoise()) {
+    this.state = cloneWeather(initial);
+    this.from = cloneWeather(initial);
+    this.to = cloneWeather(initial);
+    this.noise = noise;
+    this.drift = Array.from({ length: CLOUD_LAYERS }, () => [initial.originEastM, initial.originNorthM]);
+    this.align();
+  }
+
+  /** Start changing to another weather over `seconds`. Gradual, so the wind and cloud do not jump. */
+  setTarget(next: WeatherState, seconds = 8): void {
+    this.from = cloneWeather(this.state);
+    this.to = cloneWeather(next);
+    this.blendLenS = Math.max(seconds, 1e-3);
+    this.blendS = 0;
+  }
+
+  /** Make a change take effect at once (start-up, tests). */
+  set(next: WeatherState): void {
+    this.state = cloneWeather(next);
+    this.from = cloneWeather(next);
+    this.to = cloneWeather(next);
+    this.blendS = this.blendLenS;
+    this.align();
+  }
+
+  get changing(): boolean {
+    return this.blendS < this.blendLenS;
+  }
+
+  /** The state we are heading for (equal to `state` when nothing is changing). */
+  get target(): WeatherState {
+    return this.to;
+  }
+
+  /** Move time on by `dtS` seconds: finish any change in progress and let the wind carry the clouds along. */
+  advance(dtS: number): void {
+    if (this.changing) {
+      this.blendS = Math.min(this.blendS + dtS, this.blendLenS);
+      const t = this.blendS / this.blendLenS;
+      this.state = blendWeather(this.from, this.to, t * t * (3 - 2 * t));
+    }
+    this.state.layers.forEach((l, i) => {
+      const w = meanWindAt(this.state, l.baseM + l.thicknessM / 2);
+      this.drift[i]![0] += w.east * dtS;
+      this.drift[i]![1] += w.north * dtS;
+    });
+    this.align();
+  }
+
+  /** Streaks lie along the wind at the layer's height. */
+  private align(): void {
+    for (const l of this.state.layers) {
+      const w = meanWindAt(this.state, l.baseM + l.thicknessM / 2);
+      l.alignRad = Math.atan2(w.north, w.east);
+    }
+  }
+
+  meanWind(zMsl: number): Wind {
+    return meanWindAt(this.state, zMsl);
+  }
+
+  /**
+   * Wind at a place and time: the mean wind plus gusts. Over land and low down the air is rougher; in heaped cloud it is bumpier still.
+   * `t` is the simulation clock, so the same flight meets the same gusts.
+   */
+  windAt(x: number, y: number, z: number, t: number, ground?: GroundContext): Vec3 {
+    const s = this.state;
+    const mean = meanWindAt(s, z);
+    let drag = 1;
+    let rough = 1;
+    if (ground) {
+      // Friction slows the wind close to land and makes it rougher; the sea is smooth.
+      const near = Math.exp(-Math.max(ground.aglM, 0) / 160);
+      if (ground.land) {
+        drag = 1 - 0.35 * near;
+        rough = 1 + 0.5 * near;
+      }
+    }
+    const surface = windSpeedAt(s, 10);
+    const sigma = s.turbulence * (0.15 + 0.1 * surface) * rough * (1 - 0.5 * smoothstep(2000, 8000, z)) * (0.35 + 0.65 * s.gustiness);
+    const inCloud = this.cloudDensityAt(x, y, z);
+    const heaped = 1 + 1.4 * inCloud * (0.4 + 0.6 * this.heapedShareAt(z));
+    const sv = this.meanWind(10);
+    const u = turbulenceUnit(x, y, z, t, sv.east, sv.north);
+    const gain = sigma * heaped;
+    return { x: mean.east * drag + u.x * gain, y: mean.north * drag + u.y * gain, z: u.z * gain * 0.6 };
+  }
+
+  /** How heaped (bumpy) the cloud around a height is: the puffiness of the layer whose slab contains it, 0 if none. */
+  private heapedShareAt(z: number): number {
+    for (const l of this.state.layers) if (z >= l.baseM && z <= l.baseM + l.thicknessM) return l.puff;
+    return 0;
+  }
+
+  /** A layer's thickness fraction over a point on the ground (0 = clear sky above it, 1 = full slab). */
+  columnAt(layerIndex: number, x: number, y: number): number {
+    const l = this.state.layers[layerIndex]!;
+    if (l.cover <= 0.001) return 0;
+    const d = this.drift[layerIndex]!;
+    return layerColumn(l, this.noise, x, y, d[0], d[1]);
+  }
+
+  /** The noise value itself (before the cover threshold) over a point, for rain. */
+  noiseAt(layerIndex: number, x: number, y: number): number {
+    const l = this.state.layers[layerIndex]!;
+    const d = this.drift[layerIndex]!;
+    return layerNoise(l, this.noise, x - d[0], y - d[1]);
+  }
+
+  /** Cloud density (0..1) at a point in the air: how much cloud the aircraft is flying in. */
+  cloudDensityAt(x: number, y: number, z: number): number {
+    let best = 0;
+    this.state.layers.forEach((l, i) => {
+      if (l.cover <= 0.001 || z < l.baseM || z > l.baseM + l.thicknessM) return;
+      const th = this.columnAt(i, x, y);
+      if (th <= 0.001) return;
+      best = Math.max(best, cloudDensity(l, th, (z - l.baseM) / l.thicknessM) * Math.min(1, l.density * 1.4));
+    });
+    return best;
+  }
+
+  /** Rain rate (0..1) at a point: below or inside rain-bearing cloud, strongest under its thick cores. */
+  rainAt(x: number, y: number, z: number): number {
+    const s = this.state;
+    if (s.rain <= 0.001) return 0;
+    let best = 0;
+    s.layers.forEach((l, i) => {
+      if (l.precip <= 0.01 || l.cover <= 0.05) return;
+      const th = this.columnAt(i, x, y);
+      if (th <= 0.05) return;
+      const topM = l.baseM + l.thicknessM * cloudTop(l, th);
+      const below = 1 - smoothstep(topM - 120, topM, z);
+      // Broken cloud rains from the top fraction of its noise (its cores); a solid sheet rains everywhere.
+      const thr = rainThreshold(l);
+      const core = smoothstep(thr, thr + 0.1, this.noiseAt(i, x, y));
+      best = Math.max(best, l.precip * core * below);
+    });
+    return clamp(best * s.rain, 0, 1);
+  }
+
+  /** Share of direct sunlight that reaches a point (0 shaded .. 1 sunlit). `sun` is the direction to the sun in east, north, up. */
+  sunTransmission(x: number, y: number, z: number, sun: Vec3): number {
+    const up = Math.max(sun.z, 0.05);
+    let t = 1;
+    this.state.layers.forEach((l, i) => {
+      if (l.cover <= 0.001) return;
+      const topAll = l.baseM + l.thicknessM;
+      if (z > topAll) return;
+      const mid = l.baseM + l.thicknessM * 0.5;
+      const k = (mid - z) / up;
+      const th = this.columnAt(i, x + sun.x * k, y + sun.y * k);
+      if (th > 0.001) t *= columnSunTransmission(l, th, up);
+    });
+    return t;
+  }
+
+  /** How closed the sky is overall, 0 (clear) to 1 (solid overcast), for the colour of the sky and the light. */
+  overcast(): number {
+    let clear = 1;
+    for (const l of this.state.layers) clear *= 1 - clamp(l.cover, 0, 1) * Math.min(1, l.density * 1.6);
+    return 1 - clear;
+  }
+}
+
+/** The cloud noise value above which a layer gives rain (the top share of it for broken cloud; everything for a solid sheet). */
+export function rainThreshold(l: CloudLayer): number {
+  return 0.78 - 1.0 * smoothstep(0.85, 1.0, l.cover);
+}
+
+/** Visibility in metres in the clear air: the distance at which things fade to about a tenth of their contrast (exponential-squared haze). */
+export function hazeVisibilityM(fogDensity: number): number {
+  return Math.sqrt(Math.log(10)) / fogDensity;
+}
+

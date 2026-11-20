@@ -1,0 +1,337 @@
+import {
+  BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial,
+} from 'three';
+import type { World } from '../sim';
+import type { BuildingTile } from '../world/buildingData';
+import {
+  BUILDING_CELL_M, BUILDING_RANGE_M, buildingBatchShouldRelease, buildingBatchVisible, buildingClassOf, buildingIsPitched,
+} from '../world/lod';
+import type { LoadedWorld } from '../world/loadWorld';
+
+// Every building in Iceland, as boxes and little gabled houses. They are drawn in instanced batches, one batch per
+// (tile, size class, square cell, shape). Big buildings are visible from far away and are few; small ones are numerous and are only
+// drawn close up, so a batch of houses is created when you come within range and handed back when you leave (see lod.ts for the ranges).
+
+type Shape = 0 | 1; // 0 = box with a flat roof, 1 = house with a gabled roof
+
+interface Batch {
+  tile: BuildingTile;
+  cls: number;
+  shape: Shape;
+  /** Centre of the cell, world axes (x east, y north). */
+  cx: number;
+  cy: number;
+  half: number;
+  ids: Uint32Array;
+  mesh: InstancedMesh | null;
+  visible: boolean;
+}
+
+interface Binned {
+  tile: BuildingTile;
+  batches: Batch[];
+}
+
+export interface BuildingStats {
+  tilesBinned: number;
+  batches: number;
+  batchesVisible: number;
+  instancesVisible: number;
+  trianglesVisible: number;
+}
+
+/** A unit box standing on y = 0, long side along x. The roof is a little lighter than the walls, so footprints read from above. */
+function boxGeometry(): BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], shade: number) => {
+    for (const p of [a, b, c, a, c, d]) {
+      pos.push(...p);
+      nor.push(...n);
+      col.push(shade, shade, shade);
+    }
+  };
+  const x0 = -0.5, x1 = 0.5, z0 = -0.5, z1 = 0.5;
+  quad([x0, 1, z1], [x1, 1, z1], [x1, 1, z0], [x0, 1, z0], [0, 1, 0], 1.12); // roof
+  quad([x0, 0, z1], [x1, 0, z1], [x1, 1, z1], [x0, 1, z1], [0, 0, 1], 1); // +z wall
+  quad([x1, 0, z0], [x0, 0, z0], [x0, 1, z0], [x1, 1, z0], [0, 0, -1], 1); // -z wall
+  quad([x1, 0, z1], [x1, 0, z0], [x1, 1, z0], [x1, 1, z1], [1, 0, 0], 1); // +x wall
+  quad([x0, 0, z0], [x0, 0, z1], [x0, 1, z1], [x0, 1, z0], [-1, 0, 0], 1); // -x wall
+  return finish(pos, nor, col);
+}
+
+/** A unit house: walls up to 70 % of the height, then a roof rising to a ridge along x. */
+function houseGeometry(): BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const eave = 0.7;
+  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[], shade: number) => {
+    for (const p of [a, b, c, a, c, d]) {
+      pos.push(...p);
+      nor.push(...n);
+      col.push(shade, shade, shade);
+    }
+  };
+  const tri = (a: number[], b: number[], c: number[], n: number[], shade: number) => {
+    for (const p of [a, b, c]) {
+      pos.push(...p);
+      nor.push(...n);
+      col.push(shade, shade, shade);
+    }
+  };
+  const x0 = -0.5, x1 = 0.5, z0 = -0.5, z1 = 0.5;
+  // Roof slopes: rise 0.3 over half a unit of width, so the normal leans by atan(0.3 / 0.5).
+  const k = Math.hypot(0.3, 0.5);
+  const ny = 0.5 / k;
+  const nz = 0.3 / k;
+  quad([x0, eave, z1], [x1, eave, z1], [x1, 1, 0], [x0, 1, 0], [0, ny, nz], 0.78);
+  quad([x1, eave, z0], [x0, eave, z0], [x0, 1, 0], [x1, 1, 0], [0, ny, -nz], 0.78);
+  quad([x0, 0, z1], [x1, 0, z1], [x1, eave, z1], [x0, eave, z1], [0, 0, 1], 1);
+  quad([x1, 0, z0], [x0, 0, z0], [x0, eave, z0], [x1, eave, z0], [0, 0, -1], 1);
+  quad([x1, 0, z1], [x1, 0, z0], [x1, eave, z0], [x1, eave, z1], [1, 0, 0], 1);
+  quad([x0, 0, z0], [x0, 0, z1], [x0, eave, z1], [x0, eave, z0], [-1, 0, 0], 1);
+  tri([x1, eave, z1], [x1, eave, z0], [x1, 1, 0], [1, 0, 0], 1);
+  tri([x0, eave, z0], [x0, eave, z1], [x0, 1, 0], [-1, 0, 0], 1);
+  return finish(pos, nor, col);
+}
+
+function finish(pos: number[], nor: number[], col: number[]): BufferGeometry {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
+  g.computeBoundingSphere();
+  return g;
+}
+
+export interface AirfieldZone {
+  x: number;
+  y: number;
+  radiusM: number;
+}
+
+export class WorldBuildings {
+  readonly group = new Group();
+  private geometries: [BufferGeometry, BufferGeometry] = [boxGeometry(), houseGeometry()];
+  private material = new MeshLambertMaterial({ vertexColors: true });
+  private tilesByKey = new Map<number, BuildingTile>();
+  private binned = new Map<number, Binned>();
+  private colours: Float32Array;
+  private triangles: [number, number];
+  private visibleStats = { batches: 0, instances: 0, triangles: 0 };
+
+  /**
+   * `airfield` marks the area where the sim levels the ground around the runway: buildings there take their height from the sim,
+   * so they sit on the flattened ground and not on the raw terrain.
+   */
+  constructor(private data: LoadedWorld, private sim: World, private airfield?: AirfieldZone) {
+    for (const t of data.buildings) this.tilesByKey.set(data.grid.key(t.tx, t.ty), t);
+    const palette = data.grid.index.palette;
+    this.colours = new Float32Array(palette.length * 3);
+    palette.forEach((hex, i) => {
+      const c = new Color(hex);
+      this.colours.set([c.r, c.g, c.b], i * 3);
+    });
+    this.triangles = [this.geometries[0].getAttribute('position').count / 3, this.geometries[1].getAttribute('position').count / 3];
+  }
+
+  get totalBuildings(): number {
+    let n = 0;
+    for (const t of this.data.buildings) n += t.n;
+    return n;
+  }
+
+  /** Sort one tile's buildings into batches. Cheap (a few thousand buildings a millisecond), done once per tile while it is in range. */
+  private bin(key: number, tile: BuildingTile): Binned {
+    const g = this.data.grid;
+    const west = g.west(tile.tx);
+    const north = g.north(tile.ty);
+    const lists = new Map<number, number[]>();
+    for (let i = 0; i < tile.n; i++) {
+      const f = tile.f[i]!;
+      const cls = buildingClassOf(f);
+      const shape: Shape = cls >= 2 && buildingIsPitched(f) ? 1 : 0;
+      const cell = BUILDING_CELL_M[cls]!;
+      const per = g.tileM / cell;
+      const ci = Math.min(per - 1, Math.floor((tile.x[i]! * 0.2) / cell));
+      const cj = Math.min(per - 1, Math.floor((tile.y[i]! * 0.2) / cell));
+      const id = ((cls * 8 + cj) * 8 + ci) * 2 + shape;
+      let list = lists.get(id);
+      if (!list) lists.set(id, (list = []));
+      list.push(i);
+    }
+    const batches: Batch[] = [];
+    for (const [id, ids] of lists) {
+      const shape = (id & 1) as Shape;
+      const ci = (id >> 1) & 7;
+      const cj = (id >> 4) & 7;
+      const cls = id >> 7;
+      const cell = BUILDING_CELL_M[cls]!;
+      batches.push({
+        tile, cls, shape,
+        cx: west + (ci + 0.5) * cell,
+        cy: north - (cj + 0.5) * cell,
+        half: cell / 2,
+        ids: Uint32Array.from(ids),
+        mesh: null,
+        visible: false,
+      });
+    }
+    const entry = { tile, batches };
+    this.binned.set(key, entry);
+    return entry;
+  }
+
+  private fill(batch: Batch): InstancedMesh {
+    const { tile, ids } = batch;
+    const g = this.data.grid;
+    const west = g.west(tile.tx);
+    const north = g.north(tile.ty);
+    const hOffset = g.index.hOffset;
+    const hStep = g.index.hStep;
+    const mesh = new InstancedMesh(this.geometries[batch.shape], this.material, ids.length);
+    const m = mesh.instanceMatrix.array as Float32Array;
+    const colour = new Float32Array(ids.length * 3);
+    const zone = this.airfield;
+    for (let k = 0; k < ids.length; k++) {
+      const i = ids[k]!;
+      const x = west + tile.x[i]! * 0.2;
+      const y = north - tile.y[i]! * 0.2;
+      let ground = tile.z[i]! * hStep - hOffset;
+      if (zone && Math.hypot(x - zone.x, y - zone.y) < zone.radiusM) ground = this.sim.groundHeight(x, y);
+      const theta = (tile.a[i]! / 256) * Math.PI;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      const len = tile.l[i]! * 0.25;
+      const wid = tile.w[i]! * 0.25;
+      const hh = tile.h[i]! * 0.5 + 1; // one metre of foundation below the ground, so a building on a slope has no gap under it
+      const o = k * 16;
+      // Rotation about the vertical axis. World y (north) is -z in three, so the long side points along (cos, 0, -sin).
+      m[o] = c * len; m[o + 1] = 0; m[o + 2] = -s * len; m[o + 3] = 0;
+      m[o + 4] = 0; m[o + 5] = hh; m[o + 6] = 0; m[o + 7] = 0;
+      m[o + 8] = s * wid; m[o + 9] = 0; m[o + 10] = c * wid; m[o + 11] = 0;
+      m[o + 12] = x - batch.cx; m[o + 13] = ground - 1; m[o + 14] = -(y - batch.cy); m[o + 15] = 1;
+      const p = tile.c[i]! * 3;
+      colour[k * 3] = this.colours[p]!;
+      colour[k * 3 + 1] = this.colours[p + 1]!;
+      colour[k * 3 + 2] = this.colours[p + 2]!;
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor = new InstancedBufferAttribute(colour, 3);
+    mesh.position.set(batch.cx, 0, -batch.cy);
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    mesh.computeBoundingSphere();
+    mesh.visible = false;
+    this.group.add(mesh);
+    return mesh;
+  }
+
+  private drop(batch: Batch): void {
+    if (!batch.mesh) return;
+    this.group.remove(batch.mesh);
+    batch.mesh.dispose();
+    batch.mesh = null;
+    batch.visible = false;
+  }
+
+  /**
+   * Call every frame with the camera position (three axes). At most `maxNew` batches are created per call, so flying into a new area
+   * spreads its cost over several frames (buildings appear nearest-first as they are built).
+   */
+  update(camera: { x: number; z: number }, maxNew = 2): void {
+    const cx = camera.x;
+    const cy = -camera.z;
+    const g = this.data.grid;
+    const reach = BUILDING_RANGE_M[0]!;
+
+    // Bin tiles that come into range, and forget tiles that are well out of it.
+    let binnedThisFrame = 0;
+    for (const [key, tile] of this.tilesByKey) {
+      const d = g.distanceToTile(tile.tx, tile.ty, cx, cy);
+      const entry = this.binned.get(key);
+      if (d < reach) {
+        if (!entry && binnedThisFrame < 1) {
+          this.bin(key, tile);
+          binnedThisFrame++;
+        }
+      } else if (entry && d > reach * 1.6) {
+        for (const b of entry.batches) this.drop(b);
+        this.binned.delete(key);
+      }
+    }
+
+    const wanted: Array<{ batch: Batch; d: number }> = [];
+    let batches = 0;
+    let instances = 0;
+    let triangles = 0;
+    for (const entry of this.binned.values()) {
+      for (const b of entry.batches) {
+        const dx = Math.max(Math.abs(cx - b.cx) - b.half, 0);
+        const dy = Math.max(Math.abs(cy - b.cy) - b.half, 0);
+        const d = Math.hypot(dx, dy);
+        const show = buildingBatchVisible(b.cls, d, b.visible);
+        if (!show) {
+          if (b.mesh) {
+            b.mesh.visible = false;
+            b.visible = false;
+            if (buildingBatchShouldRelease(b.cls, d)) this.drop(b);
+          }
+          continue;
+        }
+        if (!b.mesh) {
+          wanted.push({ batch: b, d });
+          continue;
+        }
+        b.mesh.visible = true;
+        b.visible = true;
+        batches++;
+        instances += b.ids.length;
+        triangles += b.ids.length * this.triangles[b.shape];
+      }
+    }
+    wanted.sort((a, b) => a.d - b.d);
+    for (let k = 0; k < wanted.length && k < maxNew; k++) {
+      const b = wanted[k]!.batch;
+      b.mesh = this.fill(b);
+      b.mesh.visible = true;
+      b.visible = true;
+      batches++;
+      instances += b.ids.length;
+      triangles += b.ids.length * this.triangles[b.shape];
+    }
+    this.visibleStats = { batches, instances, triangles };
+  }
+
+  /** Builds everything in range of a point at once. Used before the first frame so the start is not an empty landscape. */
+  prime(x: number, y: number): void {
+    const camera = { x, z: -y };
+    for (let pass = 0; pass < 20; pass++) {
+      this.update(camera, 1000);
+      if (this.binned.size >= this.countInRange(x, y)) break;
+    }
+    this.update(camera, 1000);
+  }
+
+  private countInRange(x: number, y: number): number {
+    const g = this.data.grid;
+    let n = 0;
+    for (const t of this.tilesByKey.values()) if (g.distanceToTile(t.tx, t.ty, x, y) < BUILDING_RANGE_M[0]!) n++;
+    return n;
+  }
+
+  stats(): BuildingStats {
+    let batches = 0;
+    for (const e of this.binned.values()) batches += e.batches.length;
+    return {
+      tilesBinned: this.binned.size,
+      batches,
+      batchesVisible: this.visibleStats.batches,
+      instancesVisible: this.visibleStats.instances,
+      trianglesVisible: this.visibleStats.triangles,
+    };
+  }
+}
+

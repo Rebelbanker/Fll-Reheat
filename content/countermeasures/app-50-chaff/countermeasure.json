@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "app-50-chaff",
+  "name": "Soviet chaff round (APP-50)",
+  "kind": "chaff",
+  "chaff": {
+    "rcsM2": { "x": 70, "s": 55, "vhf": 4 },
+    "bloomS": 0.35,
+    "holdS": 8,
+    "decayS": 25,
+    "slowS": 0.25,
+    "fallMs": 0.6,
+    "lifeS": 60
+  },
+  "provenance": [
+    {
+      "fields": ["name", "kind"],
+      "status": "cited",
+      "note": "The Tu-95MS's APP-50 dispensers throw out chaff as well as flares (Airforce Technology, Tu-95MS). The round itself is not named in that source: this is a generic Soviet chaff round.",
+      "url": "https://www.airforce-technology.com/projects/tu-95ms-strategic-bomber/"
+    },
+    {
+      "fields": ["chaff.rcsM2.*", "chaff.bloomS", "chaff.holdS", "chaff.decayS", "chaff.slowS", "chaff.fallMs", "chaff.lifeS"],
+      "status": "estimated",
+      "note": "A bigger round than the RR-170: 70 m2 at X band, 55 at S, 4 at VHF. Even so, one round is well under a Bear's own echo (110 to 180 m2), so it takes several to pull a radar off a Bear. Game estimates."
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "mju-7",
+  "name": "MJU-7/B flare",
+  "kind": "flare",
+  "flare": { "peakHeat": 16, "riseS": 0.15, "burnS": 4.5, "fadeS": 1.2, "dragPerM": 0.011, "pressureExponent": 0.4 },
+  "provenance": [
+    {
+      "fields": ["name", "kind"],
+      "status": "cited",
+      "note": "The MJU-7/B is a 2 x 1 x 8 inch magnesium/Teflon/Viton (MTV) decoy flare (Wikipedia, Flare (countermeasure)). RAF Phantoms carried it, or the British PW218, in AN/ALE-40 dispensers fitted around 1982 (David Gledhill, The Phantom: AN/ALE-40); an ALE-40 dispenser holds 15 of them (Military Periscope, AN/ALE-40).",
+      "url": "https://en.wikipedia.org/wiki/Flare_(countermeasure)"
+    },
+    {
+      "fields": ["flare.burnS"],
+      "status": "estimated",
+      "note": "4.5 s. Self-protection flares burn for under 10 seconds (GlobalSecurity, Flares); the exact MJU-7 figure was not found.",
+      "url": "https://www.globalsecurity.org/military/systems/aircraft/systems/flares.htm"
+    },
+    {
+      "fields": ["flare.peakHeat"],
+      "status": "estimated",
+      "note": "16 on the game's heat scale: about 5 times a TSR-2 at full dry power seen from behind (3.4) and a little less than one at full reheat (about 14), so it pulls a seeker off a jet at dry power but not, from dead astern, off one in reheat (the classic advice to come out of reheat before flaring). Real flares are made several times brighter than the aircraft they protect; the number is a game estimate."
+    },
+    {
+      "fields": ["flare.riseS", "flare.fadeS", "flare.pressureExponent"],
+      "status": "estimated",
+      "note": "Lights in 0.15 s, dies away over its last 1.2 s; burns less brightly in thin air (heat x pressure ratio^0.4, so about 0.56 of sea level at 35,000 ft). Game estimates of how MTV flares behave."
+    },
+    {
+      "fields": ["flare.dragPerM"],
+      "status": "estimated",
+      "note": "From its size: the burning grain is about 50 x 25 x 200 mm and has a net explosive weight of 0.63 lb (0.28 kg; NSN 1370-01-038-5111 listing). Tumbling with a frontal area of about 0.005 m2 and a drag coefficient of 1: 1.225 x 1 x 0.005 / (2 x 0.28) = 0.011 per metre. So it loses half its speed in about half a second at 450 knots, low down."
+    }
+  ]
+}

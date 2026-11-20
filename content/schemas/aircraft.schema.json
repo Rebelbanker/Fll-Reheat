@@ -1,0 +1,394 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/aircraft.schema.json",
+  "title": "Aircraft definition (schemaVersion 1)",
+  "description": "One aircraft, in SI units. Body axes: x forward, y right, z down. Every number must be covered by an entry in 'provenance' saying whether it is cited from a source or estimated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "mass", "geometry", "aero", "propulsion", "gear", "controls", "assist", "limits", "provenance"],
+  "$defs": {
+    "num": { "type": "number" },
+    "pos": { "type": "number", "exclusiveMinimum": 0 },
+    "frac": { "type": "number", "minimum": 0, "maximum": 1 },
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "table": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+    }
+  },
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "mass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emptyKg", "crewKg", "fuelCapacityKg", "defaultFuelKg", "referenceMassKg", "inertiaKgM2"],
+      "properties": {
+        "emptyKg": { "$ref": "#/$defs/pos" },
+        "crewKg": { "type": "number", "minimum": 0 },
+        "fuelCapacityKg": { "$ref": "#/$defs/pos" },
+        "defaultFuelKg": { "type": "number", "minimum": 0 },
+        "referenceMassKg": { "$ref": "#/$defs/pos" },
+        "inertiaKgM2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ixx", "iyy", "izz", "ixz"],
+          "properties": {
+            "ixx": { "$ref": "#/$defs/pos" },
+            "iyy": { "$ref": "#/$defs/pos" },
+            "izz": { "$ref": "#/$defs/pos" },
+            "ixz": { "$ref": "#/$defs/num" }
+          }
+        }
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wingAreaM2", "spanM", "meanChordM", "lengthM", "heightM"],
+      "properties": {
+        "wingAreaM2": { "$ref": "#/$defs/pos" },
+        "spanM": { "$ref": "#/$defs/pos" },
+        "meanChordM": { "$ref": "#/$defs/pos" },
+        "lengthM": { "$ref": "#/$defs/pos" },
+        "heightM": { "$ref": "#/$defs/pos" }
+      }
+    },
+    "aero": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alphaZeroDeg", "clAlphaPerRad", "alphaStallDeg", "stallBlendDeg", "cd0", "inducedK", "cdGear", "flaps",
+        "cyBetaPerRad", "cyDeltaRPerRad", "cm0", "cmAlphaPerRad", "cmQ", "cmDeltaEPerRad",
+        "clBetaPerRad", "clP", "clR", "clDeltaAPerRad", "clDeltaRPerRad",
+        "cnBetaPerRad", "cnR", "cnP", "cnDeltaRPerRad"
+      ],
+      "properties": {
+        "alphaZeroDeg": { "$ref": "#/$defs/num" },
+        "clAlphaPerRad": { "$ref": "#/$defs/table" },
+        "alphaStallDeg": { "$ref": "#/$defs/pos" },
+        "stallBlendDeg": { "$ref": "#/$defs/pos" },
+        "cd0": { "$ref": "#/$defs/table" },
+        "inducedK": { "$ref": "#/$defs/table" },
+        "cdGear": { "type": "number", "minimum": 0 },
+        "flaps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "dCl", "dCd", "kInduced", "dCm", "thrustLoss"],
+            "properties": {
+              "name": { "type": "string" },
+              "dCl": { "$ref": "#/$defs/num" },
+              "dCd": { "type": "number", "minimum": 0 },
+              "kInduced": { "type": "number", "minimum": 0 },
+              "dCm": { "$ref": "#/$defs/num" },
+              "thrustLoss": { "$ref": "#/$defs/frac" }
+            }
+          }
+        },
+        "cyBetaPerRad": { "$ref": "#/$defs/num" },
+        "cyDeltaRPerRad": { "$ref": "#/$defs/num" },
+        "cm0": { "$ref": "#/$defs/num" },
+        "cmAlphaPerRad": { "$ref": "#/$defs/table" },
+        "cmQ": { "$ref": "#/$defs/num" },
+        "cmDeltaEPerRad": { "$ref": "#/$defs/table" },
+        "clBetaPerRad": { "$ref": "#/$defs/num" },
+        "clP": { "$ref": "#/$defs/num" },
+        "clR": { "$ref": "#/$defs/num" },
+        "clDeltaAPerRad": { "$ref": "#/$defs/num" },
+        "clDeltaRPerRad": { "$ref": "#/$defs/num" },
+        "cnBetaPerRad": { "$ref": "#/$defs/table" },
+        "cnR": { "$ref": "#/$defs/num" },
+        "cnP": { "$ref": "#/$defs/num" },
+        "cnDeltaRPerRad": { "$ref": "#/$defs/num" }
+      }
+    },
+    "propulsion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engineCount", "lateralOffsetM", "dryThrustSeaLevelN", "reheatThrustSeaLevelN", "idleThrustFraction",
+        "intakeRecovery", "thrustPerPtDry", "thrustPerPtReheat", "inletTempExponent", "inletTempLapseMax",
+        "inletTempFadeStartK", "inletTempFadeEndK", "inletTempFadeFloor", "sfcMachFactor", "heatSoak",
+        "spoolUpS", "spoolDownS", "reheatLightS",
+        "sfcDry", "sfcReheat", "militaryDetent", "reheatDetent", "machLimiter"
+      ],
+      "properties": {
+        "engineCount": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "lateralOffsetM": { "type": "number", "minimum": 0 },
+        "dryThrustSeaLevelN": { "$ref": "#/$defs/pos" },
+        "reheatThrustSeaLevelN": { "$ref": "#/$defs/pos" },
+        "idleThrustFraction": { "$ref": "#/$defs/frac" },
+        "intakeRecovery": { "$ref": "#/$defs/table" },
+        "thrustPerPtDry": { "$ref": "#/$defs/table" },
+        "thrustPerPtReheat": { "$ref": "#/$defs/table" },
+        "inletTempExponent": { "type": "number", "minimum": 0 },
+        "inletTempLapseMax": { "$ref": "#/$defs/pos" },
+        "inletTempFadeStartK": { "$ref": "#/$defs/pos" },
+        "inletTempFadeEndK": { "$ref": "#/$defs/pos" },
+        "inletTempFadeFloor": { "$ref": "#/$defs/frac" },
+        "sfcMachFactor": { "$ref": "#/$defs/table" },
+        "heatSoak": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["soakStartK", "refTempK", "budgetMinutes", "heatExponent", "coolTimeConstantS", "limiterDropK"],
+          "properties": {
+            "soakStartK": { "$ref": "#/$defs/pos" },
+            "refTempK": { "$ref": "#/$defs/pos" },
+            "budgetMinutes": { "$ref": "#/$defs/pos" },
+            "heatExponent": { "$ref": "#/$defs/pos" },
+            "coolTimeConstantS": { "$ref": "#/$defs/pos" },
+            "limiterDropK": { "type": "number", "minimum": 0 }
+          }
+        },
+        "spoolUpS": { "$ref": "#/$defs/pos" },
+        "spoolDownS": { "$ref": "#/$defs/pos" },
+        "reheatLightS": { "$ref": "#/$defs/pos" },
+        "sfcDry": { "$ref": "#/$defs/pos" },
+        "sfcReheat": { "$ref": "#/$defs/pos" },
+        "militaryDetent": { "$ref": "#/$defs/frac" },
+        "reheatDetent": { "$ref": "#/$defs/frac" },
+        "machLimiter": { "$ref": "#/$defs/pos" }
+      }
+    },
+    "gear": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retractTimeS", "wheelBrakeFriction", "maxSteerDeg", "steerFadeSpeedMs", "units", "crashPoints"],
+      "properties": {
+        "retractTimeS": { "$ref": "#/$defs/pos" },
+        "wheelBrakeFriction": { "$ref": "#/$defs/pos" },
+        "maxSteerDeg": { "type": "number", "minimum": 0, "maximum": 90 },
+        "steerFadeSpeedMs": { "$ref": "#/$defs/pos" },
+        "units": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name", "kind", "attachM", "freeLengthM", "strokeM", "springNPerM", "dampCompressNsPerM",
+              "dampReboundNsPerM", "retractable", "steer", "brake", "rollingResistance", "lateralFriction"
+            ],
+            "properties": {
+              "name": { "type": "string" },
+              "kind": { "enum": ["wheel", "skid"] },
+              "attachM": { "$ref": "#/$defs/vec3" },
+              "freeLengthM": { "$ref": "#/$defs/pos" },
+              "strokeM": { "$ref": "#/$defs/pos" },
+              "springNPerM": { "$ref": "#/$defs/pos" },
+              "dampCompressNsPerM": { "type": "number", "minimum": 0 },
+              "dampReboundNsPerM": { "type": "number", "minimum": 0 },
+              "retractable": { "type": "boolean" },
+              "steer": { "type": "boolean" },
+              "brake": { "enum": ["none", "left", "right"] },
+              "rollingResistance": { "type": "number", "minimum": 0 },
+              "lateralFriction": { "$ref": "#/$defs/pos" },
+              "drawing": {
+                "type": "object",
+                "description": "How to draw this unit (the sim ignores it). Without it a plain single-axle gear is drawn straight down from the attach point.",
+                "additionalProperties": false,
+                "required": ["rootM", "wheelRadiusM", "wheelWidthM", "axles", "axleSpacingM", "wheelsPerAxle", "legRadiusM", "retract"],
+                "properties": {
+                  "rootM": { "$ref": "#/$defs/vec3", "description": "Where the top of the leg is hinged inside the airframe: [forward, right, down] metres from the centre of gravity. The wheel end is placed by the sim (attachM and the strut length), so a root set inboard of attachM gives a leg that splays outward." },
+                  "wheelRadiusM": { "$ref": "#/$defs/pos" },
+                  "wheelWidthM": { "$ref": "#/$defs/pos" },
+                  "axles": { "type": "integer", "minimum": 1, "maximum": 2, "description": "1 = one axle; 2 = two axles in tandem on a bogie beam." },
+                  "axleSpacingM": { "$ref": "#/$defs/pos" },
+                  "wheelsPerAxle": { "type": "integer", "minimum": 1, "maximum": 2, "description": "1 = one tyre on each axle; 2 = a twin pair side by side." },
+                  "legRadiusM": { "$ref": "#/$defs/pos" },
+                  "retract": { "enum": ["aft", "aft-inboard", "forward", "forward-inboard"], "description": "Which way the leg swings as it folds up (the -inboard ones also tuck toward the centreline). A tandem bogie also turns its beam flat first." }
+                }
+              }
+            }
+          }
+        },
+        "crashPoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "posM"],
+            "properties": { "name": { "type": "string" }, "posM": { "$ref": "#/$defs/vec3" } }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elevatorLimitDeg", "aileronLimitDeg", "rudderLimitDeg",
+        "elevatorRateDegPerS", "aileronRateDegPerS", "rudderRateDegPerS", "flapRatePerS"
+      ],
+      "properties": {
+        "elevatorLimitDeg": { "$ref": "#/$defs/pos" },
+        "aileronLimitDeg": { "$ref": "#/$defs/pos" },
+        "rudderLimitDeg": { "$ref": "#/$defs/pos" },
+        "elevatorRateDegPerS": { "$ref": "#/$defs/pos" },
+        "aileronRateDegPerS": { "$ref": "#/$defs/pos" },
+        "rudderRateDegPerS": { "$ref": "#/$defs/pos" },
+        "flapRatePerS": { "$ref": "#/$defs/pos" }
+      }
+    },
+    "assist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nzMax", "nzMin", "alphaLimitDeg", "rollRateMaxDegPerS", "fullAuthorityMs", "blendStartMs",
+        "gainAlpha", "gainPitchRate", "gainNzIntegral", "gainRollRate", "gainYawRate", "gainSideslip",
+        "directElevatorFraction", "directAileronFraction", "directRudderFraction",
+        "directPitchDamper", "directRollDamper", "directYawDamper", "groundPitchLimitDeg", "overspeedBandKt", "overspeedLeadS"
+      ],
+      "properties": {
+        "nzMax": { "$ref": "#/$defs/pos" },
+        "nzMin": { "$ref": "#/$defs/num" },
+        "alphaLimitDeg": { "$ref": "#/$defs/pos" },
+        "rollRateMaxDegPerS": { "$ref": "#/$defs/pos" },
+        "fullAuthorityMs": { "$ref": "#/$defs/pos" },
+        "blendStartMs": { "$ref": "#/$defs/pos" },
+        "gainAlpha": { "$ref": "#/$defs/num" },
+        "gainPitchRate": { "$ref": "#/$defs/num" },
+        "gainNzIntegral": { "$ref": "#/$defs/num" },
+        "gainRollRate": { "$ref": "#/$defs/num" },
+        "gainYawRate": { "$ref": "#/$defs/num" },
+        "gainSideslip": { "$ref": "#/$defs/num" },
+        "directElevatorFraction": { "$ref": "#/$defs/frac" },
+        "directAileronFraction": { "$ref": "#/$defs/frac" },
+        "directRudderFraction": { "$ref": "#/$defs/frac" },
+        "directPitchDamper": { "$ref": "#/$defs/num" },
+        "directRollDamper": { "$ref": "#/$defs/num" },
+        "directYawDamper": { "$ref": "#/$defs/num" },
+        "groundPitchLimitDeg": { "$ref": "#/$defs/pos" },
+        "overspeedBandKt": { "$ref": "#/$defs/pos" },
+        "overspeedLeadS": { "$ref": "#/$defs/pos" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machMax", "vmoKias", "overstress", "maxTouchdownSinkMs", "maxGearSpeedMs"],
+      "properties": {
+        "machMax": { "$ref": "#/$defs/pos" },
+        "vmoKias": { "$ref": "#/$defs/pos" },
+        "overstress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["excessFrac", "failTimeS"],
+          "properties": {
+            "excessFrac": { "$ref": "#/$defs/pos" },
+            "failTimeS": { "$ref": "#/$defs/pos" }
+          }
+        },
+        "maxTouchdownSinkMs": { "$ref": "#/$defs/pos" },
+        "maxGearSpeedMs": { "$ref": "#/$defs/pos" }
+      }
+    },
+    "stations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Places stores can hang. Their weight, drag, position and inertia count in the flight model (W0).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "kind", "posM", "maxKg", "pylonMassKg", "pylonDragAreaM2"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["bay", "pylon", "wingtip"] },
+          "posM": { "$ref": "#/$defs/vec3", "description": "Middle of the store: [forward, right, down] metres from the centre of gravity." },
+          "maxKg": { "$ref": "#/$defs/pos" },
+          "pylonMassKg": { "type": "number", "minimum": 0 },
+          "pylonDragAreaM2": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "loadouts": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Named sets of stores for the quick-start screen; the first is the default.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "blurb", "stores"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "blurb": { "type": "string" },
+          "stores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["station", "weapon"],
+              "properties": {
+                "station": { "type": "string" },
+                "weapon": { "type": "string" }
+              }
+            }
+          },
+          "comingIn": { "type": "string", "description": "Not flyable yet: the build that brings it (shown greyed on the screen)." }
+        }
+      }
+    },
+    "signatures": { "$ref": "https://sf2-modern.example/schemas/signatures.schema.json" },
+    "countermeasures": { "$ref": "https://sf2-modern.example/schemas/countermeasures.schema.json" },
+    "visual": {
+      "type": "object",
+      "description": "How to draw the aircraft. Optional: without it a simple built-in shape is drawn.",
+      "additionalProperties": false,
+      "required": ["model", "yawDeg", "noseToCgM", "topAboveCgM", "exhaustM"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "description": "3D model file (.glb) next to aircraft.json." },
+        "yawDeg": { "type": "number", "description": "Turn about the vertical axis so the nose points forward. The supplied TSR-2 model has its nose on +Z, so this is 180." },
+        "noseToCgM": { "$ref": "#/$defs/pos", "description": "Distance from the nose tip back to the centre of gravity, metres." },
+        "topAboveCgM": { "type": "number", "description": "Height of the highest point (the fin tip) above the centre of gravity, metres." },
+        "exhaustM": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/vec3" },
+          "description": "Where each engine's flame starts, the middle of its nozzle exit: [forward, right, down] metres from the centre of gravity."
+        },
+        "exhaustRadiusM": { "type": "number", "exclusiveMinimum": 0, "maximum": 3, "description": "Radius of each nozzle exit, metres: how wide the flame is where it leaves the pipe. Optional (0.68 if missing)." },
+        "cockpitEyeM": { "$ref": "#/$defs/vec3", "description": "The pilot's design eye point for the cockpit view: [forward, right, down] metres from the centre of gravity. Optional: without it there is no cockpit view." },
+        "wingtipM": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/vec3" },
+          "description": "Where the wing tips are, for the vapour that streams from them in a hard turn: [forward, right, down] metres from the centre of gravity. Optional."
+        },
+        "vaporConeM": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fromM", "toM", "radiusFromM", "radiusToM"],
+          "description": "The cone of cloud that forms round the rear of the aircraft near Mach 1. Optional.",
+          "properties": {
+            "fromM": { "$ref": "#/$defs/vec3", "description": "The front end of the cone's axis: [forward, right, down] metres from the centre of gravity." },
+            "toM": { "$ref": "#/$defs/vec3", "description": "The rear end of the cone's axis." },
+            "radiusFromM": { "type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Radius at the front end, metres." },
+            "radiusToM": { "type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Radius at the rear end, metres." }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fields", "status", "note"],
+        "properties": {
+          "fields": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "status": { "enum": ["cited", "estimated"] },
+          "note": { "type": "string", "minLength": 1 },
+          "url": { "type": "string" }
+        }
+      }
+    }
+  }
+}

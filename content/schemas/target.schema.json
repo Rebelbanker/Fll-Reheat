@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/target.schema.json",
+  "title": "Practice target (schemaVersion 1)",
+  "description": "A simple object to aim sensors and weapons at: a target drone or a bomber, later ground targets. Flown on a scripted path (a racetrack at a set speed and height), not by a flight model.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "kind",
+    "lengthM",
+    "spanM",
+    "cruiseMs",
+    "power",
+    "signatures",
+    "provenance"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "drone",
+        "bomber"
+      ]
+    },
+    "lengthM": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "spanM": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "cruiseMs": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "power",
+        "reheat"
+      ],
+      "description": "Engine setting it flies at: dry power 0..1 and reheat 0..1.",
+      "properties": {
+        "power": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reheat": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "signatures": {
+      "$ref": "https://sf2-modern.example/schemas/signatures.schema.json"
+    },
+    "countermeasures": {
+      "$ref": "https://sf2-modern.example/schemas/countermeasures.schema.json"
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fields",
+          "status",
+          "note"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "cited",
+              "estimated"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "speedKias": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Indicated airspeed it flies at, knots (its true speed then depends on the height)."
+    },
+    "heightsFt": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "description": "Heights offered on the quick-start screen, feet above sea level."
+    },
+    "enginesM": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "number"
+        }
+      },
+      "description": "Where each engine's exhaust is, [forward, right, down] metres (smoke and fire are drawn there)."
+    },
+    "visual": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "3D model file in the target's folder, already at real size and in model axes (tools/targets/usdz_to_glb.py)."
+        },
+        "credit": {
+          "type": "string",
+          "description": "Who made the model and its licence."
+        }
+      }
+    },
+    "damage": {
+      "$ref": "https://sf2-modern.example/schemas/damage.schema.json"
+    }
+  }
+}

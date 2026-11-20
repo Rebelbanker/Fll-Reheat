@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "aim-9-rear-test",
+  "name": "Rear-aspect Sidewinder (test missile)",
+  "class": "aam-ir",
+  "inServiceYear": 1970,
+  "physical": { "massKg": 87, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.56, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "aim-9l" },
+  "carriage": { "stations": ["wingtip", "pylon"], "launcherMassKg": 10, "launcherDragAreaM2": 0.008 },
+  "seeker": {
+    "kind": "ir",
+    "band": "ir",
+    "fovDeg": 4,
+    "gimbalDeg": 40,
+    "trackRateDegS": 16,
+    "memoryS": 0.5,
+    "settleS": 0.25,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.6,
+    "noiseDeg": 0.4,
+    "refRangeM": 6000,
+    "ir": {
+      "sees": { "tailpipe": 1.0, "plume": 0.12, "skin": 0.0 },
+      "sunSnr": 120,
+      "sunConeDeg": 15,
+      "decoyRejection": 1.0
+    }
+  },
+  "motor": { "propellantKg": 25, "boostThrustN": 15000, "boostTimeS": 3.6, "sustainThrustN": 0, "sustainTimeS": 0 },
+  "aero": {
+    "refAreaM2": 0.0127,
+    "cdMach": [[0, 0.5], [0.8, 0.55], [1.0, 0.95], [1.2, 1.05], [2.0, 0.85], [3.0, 0.7]],
+    "maxG": 12,
+    "cnAlphaPerRad": 20,
+    "cnMax": 8
+  },
+  "guidance": { "law": "pn", "navGain": 3, "maxFlightS": 25, "minSpeedMs": 200 },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 4.5,
+    "explosiveKgTnt": 2.0,
+    "fragments": { "count": 600, "massG": 3, "speedMs": 1500 },
+    "sprayHalfAngleDeg": 15
+  },
+  "fuze": { "type": "proximity-ir", "armingS": 0.5, "proximityM": 6 },
+  "provenance": [
+    {
+      "fields": ["physical.*", "carriage.*", "seeker.*", "inServiceYear"],
+      "status": "estimated",
+      "note": "A test fixture for the 'not all-aspect' 1980s missiles (plan section 5.2): an older, uncooled-style seeker that sees the hot tail pipe and only a little of the plume, so it cannot lock a jet from the front, is easier to pull onto the sun and is not offered on any loadout. Sized like an older AIM-9."
+    },
+    {
+      "fields": ["motor.*", "aero.*", "guidance.*", "warhead.*", "fuze.*"],
+      "status": "estimated",
+      "note": "W3 test fixture, in the spirit of an early-1960s Sidewinder: a shorter, harder-burning motor, about 12 g at best, a smaller warhead and a 6 m fuze. Not any real version's numbers."
+    }
+  ]
+}

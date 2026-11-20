@@ -1,0 +1,485 @@
+import type { AircraftSpec } from './aircraft';
+import { atmosphere, calibratedAirspeed } from './atmosphere';
+import { attitudeFromEuler, eulerFromQuat } from './attitude';
+import { computeAero } from './aero';
+import { ControlInput, FlightData, commandSurfaces, neutralInput } from './controls';
+import { EngineState, computeEngineOutput, newEngine, stepEngine } from './engine';
+import { heatMinutesLeft, stepHeatSoak, totalTempK } from './thermal';
+import { stepOverstress, throttleCeiling } from './structure';
+import { GearUnitState, computeGear, newGearStates } from './gear';
+import {
+  DEG, G0, Quat, Vec3, add, clamp, cross, madd, qDerivative, qNormalize, qRotate, qRotateInv, scale, sub, vec,
+} from './vec';
+import type { World } from './world';
+import { NO_STORES, storeDragFactor, type StoresEffect } from './weapons';
+
+/** The simulation runs at a fixed 100 Hz, always. Rendering interpolates; it never changes this. */
+export const SIM_DT = 0.01;
+
+export interface SimState {
+  time: number;
+  tick: number;
+  /** Position of the centre of gravity, world axes (x east, y north, z up, metres). */
+  pos: Vec3;
+  /** Velocity relative to the ground, world axes (m/s). */
+  vel: Vec3;
+  /** Rotates body-axis vectors into world axes. */
+  q: Quat;
+  /** Angular velocity in body axes (rad/s): p roll, q pitch, r yaw. */
+  omega: Vec3;
+  fuelKg: number;
+  engines: EngineState[];
+  /** Actual control surface angles (radians) after actuator lag. */
+  elevator: number;
+  aileron: number;
+  rudder: number;
+  steer: number;
+  /** 0..(number of flap detents - 1), moves smoothly between detents. */
+  flapPos: number;
+  /** 0 = up, 1 = down and locked. */
+  gearPos: number;
+  nzInt: number;
+  /** Kinetic-heating level: 0 cold, 1 = the heat budget is used up (see thermal.ts). */
+  heatSoak: number;
+  /** Minutes until heatSoak reaches 1 at the present temperature, or null if not heating. */
+  heatMinutesLeft: number | null;
+  /** Airframe overstress from flying past the indicated-airspeed limit: 0 sound, 1 broken up. Never heals (structure.ts). */
+  overstress: number;
+  /** Highest throttle lever position the speed limiter allows this step (1 = not limiting; only with assist on). */
+  throttleLimit: number;
+  /** Smoothed rate of change of the indicated airspeed, m/s per second. */
+  casRate: number;
+  airTime: number;
+  gear: GearUnitState[];
+  /** Non-null once the aircraft has crashed; the reason in plain words. */
+  crashed: string | null;
+  /** The control input applied in the latest step (so HUD and tests can see it). */
+  lastInput: ControlInput;
+  /** Derived values, refreshed every step. */
+  data: DerivedData;
+}
+
+export interface DerivedData {
+  alpha: number;
+  beta: number;
+  mach: number;
+  qbar: number;
+  tas: number;
+  cas: number;
+  cl: number;
+  cd: number;
+  /** Load factor along the body vertical axis, in g (about 1 at rest). */
+  nz: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  gamma: number;
+  groundSpeed: number;
+  verticalSpeed: number;
+  altitudeMsl: number;
+  altitudeAgl: number;
+  /** Wind at the aircraft (m/s, world axes: east, north, up). */
+  wind: Vec3;
+  massKg: number;
+  thrustN: number;
+  fuelFlowKgS: number;
+  weightOnWheels: boolean;
+  gearAlertSpeed: boolean;
+}
+
+export interface InitialConditions {
+  pos: Vec3;
+  heading: number;
+  pitch?: number;
+  roll?: number;
+  /** True airspeed along the nose, m/s. */
+  speed?: number;
+  fuelKg?: number;
+  gearDown?: boolean;
+  flapSetting?: number;
+  /** Spool engines to this throttle at the start (so an in-air start is not a cold start). */
+  throttle?: number;
+  /** What the aircraft carries (weight, drag, centre of gravity, inertia). None if not given. */
+  stores?: StoresEffect;
+}
+
+interface Mat3 {
+  m: [number, number, number, number, number, number, number, number, number];
+}
+
+function inertiaMatrix(ixx: number, iyy: number, izz: number, ixz: number, k: number): { i: Mat3; inv: Mat3 } {
+  const a = ixx * k;
+  const b = iyy * k;
+  const c = izz * k;
+  const d = ixz * k;
+  const i: Mat3 = { m: [a, 0, -d, 0, b, 0, -d, 0, c] };
+  // Inverse of [[a,0,-d],[0,b,0],[-d,0,c]]
+  const det = a * c - d * d;
+  const inv: Mat3 = { m: [c / det, 0, d / det, 0, 1 / b, 0, d / det, 0, a / det] };
+  return { i, inv };
+}
+
+const mulMat = (mat: Mat3, v: Vec3): Vec3 => ({
+  x: mat.m[0] * v.x + mat.m[1] * v.y + mat.m[2] * v.z,
+  y: mat.m[3] * v.x + mat.m[4] * v.y + mat.m[5] * v.z,
+  z: mat.m[6] * v.x + mat.m[7] * v.y + mat.m[8] * v.z,
+});
+
+interface Y {
+  pos: Vec3;
+  vel: Vec3;
+  q: Quat;
+  w: Vec3;
+}
+
+interface Dy {
+  dpos: Vec3;
+  dvel: Vec3;
+  dq: Quat;
+  dw: Vec3;
+  /** Specific force along body axes (m/s2), for the g meter. */
+  specificForceBody: Vec3;
+}
+
+export class Simulation {
+  readonly spec: AircraftSpec;
+  readonly world: World;
+  /** Temperature offset from the standard atmosphere, kelvin. */
+  deltaT = 0;
+  state: SimState;
+  /** What it carries. Counted in the mass, the inertia, the drag and the balance (a store off the centre of gravity pulls that way). */
+  stores: StoresEffect;
+
+  constructor(spec: AircraftSpec, world: World, ic: InitialConditions) {
+    this.spec = spec;
+    this.world = world;
+    this.stores = ic.stores ?? NO_STORES;
+    this.state = this.makeState(ic);
+    this.refreshData(this.state, 0);
+  }
+
+  private makeState(ic: InitialConditions): SimState {
+    const spec = this.spec;
+    const heading = ic.heading;
+    const pitch = ic.pitch ?? 0;
+    const roll = ic.roll ?? 0;
+    const q = attitudeFromEuler(heading, pitch, roll);
+    const speed = ic.speed ?? 0;
+    const vel = qRotate(q, { x: speed, y: 0, z: 0 });
+    const gearDown = ic.gearDown ?? true;
+    const flapSetting = ic.flapSetting ?? 0;
+    const engines = Array.from({ length: spec.propulsion.engineCount }, () => newEngine());
+    const state: SimState = {
+      time: 0,
+      tick: 0,
+      pos: { ...ic.pos },
+      vel,
+      q,
+      omega: vec(),
+      fuelKg: ic.fuelKg ?? spec.mass.defaultFuelKg,
+      engines,
+      elevator: 0,
+      aileron: 0,
+      rudder: 0,
+      steer: 0,
+      flapPos: flapSetting,
+      gearPos: gearDown ? 1 : 0,
+      nzInt: 0,
+      heatSoak: 0,
+      heatMinutesLeft: null,
+      overstress: 0,
+      throttleLimit: 1,
+      casRate: 0,
+      airTime: speed > 30 ? 5 : 0,
+      gear: newGearStates(spec),
+      crashed: null,
+      lastInput: { ...neutralInput(), gearDown, flapSetting },
+      data: {
+        alpha: 0, beta: 0, mach: 0, qbar: 0, tas: 0, cas: 0, cl: 0, cd: 0, nz: 1, heading, pitch, roll, gamma: 0,
+        groundSpeed: 0, verticalSpeed: 0, altitudeMsl: ic.pos.z, altitudeAgl: 0, wind: vec(), massKg: 0, thrustN: 0, fuelFlowKgS: 0,
+        weightOnWheels: false, gearAlertSpeed: false,
+      },
+    };
+    if (ic.throttle !== undefined) {
+      // Pre-spool the engines so an airborne start does not begin with cold engines.
+      for (let i = 0; i < 400; i++) {
+        for (const e of engines) stepEngine(spec, e, ic.throttle, true, 0.05);
+      }
+    }
+    return state;
+  }
+
+  /** The air's own motion at a place and the current time: gusty wind from the world if it has one, otherwise its steady wind. */
+  private windAt(p: Vec3, t: number): Vec3 {
+    const w = this.world;
+    return w.windAt ? w.windAt(p.x, p.y, p.z, t) : w.wind;
+  }
+
+  get massKg(): number {
+    return this.spec.mass.emptyKg + this.spec.mass.crewKg + Math.max(this.state.fuelKg, 0) + this.stores.massKg;
+  }
+
+  /** Advance the simulation by one fixed step using the pilot's current inputs. */
+  step(input: ControlInput): void {
+    const s = this.state;
+    const spec = this.spec;
+    if (s.crashed) {
+      s.time += SIM_DT;
+      s.tick++;
+      return;
+    }
+    const dt = SIM_DT;
+    s.lastInput = input;
+    const mass = this.massKg;
+
+    // ---- Flight control system and actuators ----
+    const fd = this.flightData(s);
+    const cmd = commandSurfaces(spec, fd, input, s.nzInt, dt);
+    s.nzInt = cmd.nzInt;
+    const c = spec.controls;
+    const lag = 1 - Math.exp(-dt / 0.06);
+    const move = (cur: number, target: number, rateDegPerS: number) => {
+      const smoothed = cur + (target - cur) * lag;
+      const maxStep = rateDegPerS * DEG * dt;
+      return cur + clamp(smoothed - cur, -maxStep, maxStep);
+    };
+    s.elevator = move(s.elevator, cmd.elevator, c.elevatorRateDegPerS);
+    s.aileron = move(s.aileron, cmd.aileron, c.aileronRateDegPerS);
+    s.rudder = move(s.rudder, cmd.rudder, c.rudderRateDegPerS);
+    s.steer = move(s.steer, cmd.steer, 80);
+
+    // ---- Gear and flaps ----
+    const gearTarget = input.gearDown || s.data.weightOnWheels ? 1 : 0;
+    const gearRate = 1 / spec.gear.retractTimeS;
+    s.gearPos = clamp(s.gearPos + clamp(gearTarget - s.gearPos, -gearRate * dt, gearRate * dt), 0, 1);
+    const flapTarget = clamp(input.flapSetting, 0, spec.aero.flaps.length - 1);
+    const flapRate = spec.controls.flapRatePerS;
+    s.flapPos += clamp(flapTarget - s.flapPos, -flapRate * dt, flapRate * dt);
+
+    // ---- Engines ----
+    const air0 = atmosphere(s.pos.z, this.deltaT);
+    const hasFuel = s.fuelKg > 0;
+    let thrust = 0;
+    let fuelFlow = 0;
+    // With assist on, the flight control system pulls the throttle back to stay under the indicated-airspeed limit (structure.ts).
+    s.throttleLimit = input.assist ? throttleCeiling(s.data.cas, s.casRate, spec.limits.vmoKias, spec.assist.overspeedBandKt, spec.assist.overspeedLeadS) : 1;
+    const lever = Math.min(input.throttle, s.throttleLimit);
+    for (const e of s.engines) {
+      stepEngine(spec, e, lever, hasFuel, dt);
+      computeEngineOutput(spec, e, air0, s.data.mach, s.flapPos, s.heatSoak);
+      thrust += e.thrustN;
+      fuelFlow += e.fuelFlowKgS;
+    }
+    s.fuelKg = Math.max(0, s.fuelKg - fuelFlow * dt);
+    // Kinetic heating: the air piled up on the nose is hotter than the air around it (thermal.ts).
+    const tt = totalTempK(air0.temperature, s.data.mach);
+    s.heatSoak = stepHeatSoak(s.heatSoak, spec.propulsion.heatSoak, tt, dt);
+    s.heatMinutesLeft = heatMinutesLeft(s.heatSoak, spec.propulsion.heatSoak, tt);
+    // Past the indicated-airspeed limit the airframe uses up its margin (structure.ts); at 1 it breaks up.
+    s.overstress = stepOverstress(s.overstress, s.data.cas, spec.limits.vmoKias, spec.limits.overstress, dt);
+    if (s.overstress >= 1) {
+      this.crash(s, `The airframe broke up at ${Math.round(s.data.cas / 0.514444)} knots indicated (limit ${spec.limits.vmoKias}).`);
+      return;
+    }
+
+    // ---- Rigid-body integration (RK4) ----
+    const brake = Math.max(input.brake, input.parkingBrake ? 1 : 0);
+    // The airframe's own inertia scales with its mass (fuel); the stores add theirs as point masses about the clean centre of gravity.
+    const st = this.stores;
+    const k = (mass - st.massKg) / spec.mass.referenceMassKg;
+    const iner = spec.mass.inertiaKgM2;
+    const { i: I, inv: Iinv } = inertiaMatrix(iner.ixx + st.inertia.ixx / k, iner.iyy + st.inertia.iyy / k, iner.izz + st.inertia.izz / k, iner.ixz + st.inertia.ixz / k, k);
+    const prevGear = s.gear;
+    const f = (y: Y): Dy => this.derivs(y, { mass, thrust, brake, I, Iinv, prevGear });
+    const y0: Y = { pos: s.pos, vel: s.vel, q: s.q, w: s.omega };
+    const k1 = f(y0);
+    const k2 = f(this.advance(y0, k1, dt / 2));
+    const k3 = f(this.advance(y0, k2, dt / 2));
+    const k4 = f(this.advance(y0, k3, dt));
+    const comb = (a: Vec3, b: Vec3, c2: Vec3, d: Vec3): Vec3 => ({
+      x: (a.x + 2 * b.x + 2 * c2.x + d.x) / 6,
+      y: (a.y + 2 * b.y + 2 * c2.y + d.y) / 6,
+      z: (a.z + 2 * b.z + 2 * c2.z + d.z) / 6,
+    });
+    const dpos = comb(k1.dpos, k2.dpos, k3.dpos, k4.dpos);
+    const dvel = comb(k1.dvel, k2.dvel, k3.dvel, k4.dvel);
+    const dw = comb(k1.dw, k2.dw, k3.dw, k4.dw);
+    const dq: Quat = {
+      w: (k1.dq.w + 2 * k2.dq.w + 2 * k3.dq.w + k4.dq.w) / 6,
+      x: (k1.dq.x + 2 * k2.dq.x + 2 * k3.dq.x + k4.dq.x) / 6,
+      y: (k1.dq.y + 2 * k2.dq.y + 2 * k3.dq.y + k4.dq.y) / 6,
+      z: (k1.dq.z + 2 * k2.dq.z + 2 * k3.dq.z + k4.dq.z) / 6,
+    };
+    s.pos = madd(s.pos, dpos, dt);
+    s.vel = madd(s.vel, dvel, dt);
+    s.omega = madd(s.omega, dw, dt);
+    s.q = qNormalize({ w: s.q.w + dq.w * dt, x: s.q.x + dq.x * dt, y: s.q.y + dq.y * dt, z: s.q.z + dq.z * dt });
+    s.time += dt;
+    s.tick++;
+
+    // ---- After the step: gear state, diagnostics, crash checks ----
+    const gearNow = computeGear(
+      spec,
+      this.world,
+      { pos: s.pos, vel: s.vel, q: s.q, omegaBody: s.omega, gearPos: s.gearPos, brakeLeft: brake, brakeRight: brake, steer: s.steer },
+      prevGear,
+    );
+    s.gear = gearNow.units;
+    s.airTime = gearNow.weightOnWheels ? 0 : s.airTime + dt;
+    const casBefore = s.data.cas;
+    this.refreshData(s, thrust, k4.specificForceBody, fuelFlow, gearNow.weightOnWheels);
+    s.casRate += ((s.data.cas - casBefore) / dt - s.casRate) * (1 - Math.exp(-dt / 0.5));
+    this.checkCrash(s, gearNow.overstroke);
+  }
+
+  private flightData(s: SimState): FlightData {
+    const d = s.data;
+    return {
+      tas: d.tas,
+      mach: d.mach,
+      qbar: d.qbar,
+      alpha: d.alpha,
+      beta: d.beta,
+      p: s.omega.x,
+      q: s.omega.y,
+      r: s.omega.z,
+      gamma: d.gamma,
+      roll: d.roll,
+      pitch: d.pitch,
+      nz: d.nz,
+      massKg: this.massKg,
+      thrustN: s.engines.reduce((a, e) => a + e.thrustN, 0),
+      flapPos: s.flapPos,
+      airTime: s.airTime,
+      groundSpeed: d.groundSpeed,
+    };
+  }
+
+  private advance(y: Y, d: Dy, h: number): Y {
+    return {
+      pos: madd(y.pos, d.dpos, h),
+      vel: madd(y.vel, d.dvel, h),
+      q: qNormalize({ w: y.q.w + d.dq.w * h, x: y.q.x + d.dq.x * h, y: y.q.y + d.dq.y * h, z: y.q.z + d.dq.z * h }),
+      w: madd(y.w, d.dw, h),
+    };
+  }
+
+  private derivs(
+    y: Y,
+    ctx: { mass: number; thrust: number; brake: number; I: Mat3; Iinv: Mat3; prevGear: GearUnitState[] },
+  ): Dy {
+    const s = this.state;
+    const spec = this.spec;
+    const air = atmosphere(y.pos.z, this.deltaT);
+    const vAirWorld = sub(y.vel, this.windAt(y.pos, s.time));
+    const vAirBody = qRotateInv(y.q, vAirWorld);
+    const aero = computeAero(spec, {
+      vAirBody,
+      omegaBody: y.w,
+      air,
+      flapPos: s.flapPos,
+      gearPos: s.gearPos,
+      surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
+    });
+    const gear = computeGear(
+      spec,
+      this.world,
+      { pos: y.pos, vel: y.vel, q: y.q, omegaBody: y.w, gearPos: s.gearPos, brakeLeft: ctx.brake, brakeRight: ctx.brake, steer: s.steer },
+      ctx.prevGear,
+    );
+    const thrustBody: Vec3 = { x: ctx.thrust, y: 0, z: 0 };
+    const gearBody = qRotateInv(y.q, gear.force);
+    let fBody: Vec3 = add(add(aero.forceBody, thrustBody), gearBody);
+    let mBody = add(aero.momentBody, gear.moment);
+    const st = this.stores;
+    // Stores in the airflow add drag along the air's direction.
+    if (st.dragAreaM2 > 0 && aero.tas > 0.5) {
+      const dragN = aero.qbar * st.dragAreaM2 * storeDragFactor(aero.mach);
+      fBody = add(fBody, scale(vAirBody, -dragN / aero.tas));
+    }
+    const specific = scale(fBody, 1 / ctx.mass);
+    // A store off the clean centre of gravity presses on the airframe with its weight plus what the manoeuvre adds (the load the airframe
+    // feels, the "specific force"): in level flight its weight, in a 5 g pull five times that. Moment = -(sum of m r) x specific force.
+    if (st.massKg > 0) mBody = add(mBody, cross(specific, { x: st.momentKgM.x, y: st.momentKgM.y, z: st.momentKgM.z }));
+    const accWorld = add(qRotate(y.q, specific), { x: 0, y: 0, z: -G0 });
+    const iw = mulMat(ctx.I, y.w);
+    const gyro = cross(y.w, iw);
+    const dw = mulMat(ctx.Iinv, sub(mBody, gyro));
+    return { dpos: y.vel, dvel: accWorld, dq: qDerivative(y.q, y.w), dw, specificForceBody: specific };
+  }
+
+  private refreshData(s: SimState, thrust: number, specific?: Vec3, fuelFlow = 0, wow = false): void {
+    const air = atmosphere(s.pos.z, this.deltaT);
+    const wind = this.windAt(s.pos, s.time);
+    const vAirWorld = sub(s.vel, wind);
+    const vAirBody = qRotateInv(s.q, vAirWorld);
+    const aero = computeAero(this.spec, {
+      vAirBody,
+      omegaBody: s.omega,
+      air,
+      flapPos: s.flapPos,
+      gearPos: s.gearPos,
+      surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
+    });
+    const e = eulerFromQuat(s.q);
+    const groundSpeed = Math.hypot(s.vel.x, s.vel.y);
+    const speed = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
+    const ground = this.world.groundHeight(s.pos.x, s.pos.y);
+    const d = s.data;
+    d.alpha = aero.alpha;
+    d.beta = aero.beta;
+    d.mach = aero.mach;
+    d.qbar = aero.qbar;
+    d.tas = aero.tas;
+    d.cas = aero.mach > 0.01 ? calibratedAirspeed(aero.mach, air.pressure) : 0;
+    d.cl = aero.cl;
+    d.cd = aero.cd;
+    d.nz = specific ? -specific.z / G0 : 1;
+    d.heading = e.heading;
+    d.pitch = e.pitch;
+    d.roll = e.roll;
+    d.gamma = speed > 1 ? Math.asin(clamp(s.vel.z / speed, -1, 1)) : 0;
+    d.groundSpeed = groundSpeed;
+    d.verticalSpeed = s.vel.z;
+    d.altitudeMsl = s.pos.z;
+    d.altitudeAgl = s.pos.z - ground;
+    d.wind = wind;
+    d.massKg = this.massKg;
+    d.thrustN = thrust;
+    d.fuelFlowKgS = fuelFlow;
+    d.weightOnWheels = wow;
+    d.gearAlertSpeed = s.gearPos > 0.02 && s.gearPos < 0.98 && d.tas > this.spec.limits.maxGearSpeedMs;
+  }
+
+  private checkCrash(s: SimState, overstroke: string | null): void {
+    if (s.crashed) return;
+    const spec = this.spec;
+    if (overstroke) {
+      this.crash(s, `The ${overstroke} gear collapsed.`);
+      return;
+    }
+    for (let i = 0; i < s.gear.length; i++) {
+      const g = s.gear[i]!;
+      const unit = spec.gear.units[i]!;
+      if (g.contact && unit.kind === 'wheel' && g.touchdownSink > spec.limits.maxTouchdownSinkMs) {
+        this.crash(s, `Hard landing: ${(g.touchdownSink * 196.85).toFixed(0)} ft/min on the ${unit.name} wheel.`);
+        return;
+      }
+    }
+    for (const p of spec.gear.crashPoints) {
+      const w = add(s.pos, qRotate(s.q, { x: p.posM[0], y: p.posM[1], z: p.posM[2] }));
+      const h = this.world.groundHeight(w.x, w.y);
+      if (w.z < h - 0.05) {
+        const water = this.world.surfaceAt(w.x, w.y).kind === 'water';
+        this.crash(s, water ? 'Crashed into the sea.' : `The ${p.name} hit the ground.`);
+        return;
+      }
+    }
+  }
+
+  private crash(s: SimState, reason: string): void {
+    s.crashed = reason;
+    s.vel = vec();
+    s.omega = vec();
+  }
+}

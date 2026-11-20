@@ -1,0 +1,198 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/countermeasure.schema.json",
+  "title": "A flare or chaff cartridge",
+  "description": "content/countermeasures/<id>/countermeasure.json (build CM1). Every number is labelled cited or estimated in provenance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "kind",
+    "provenance"
+  ],
+  "$defs": {
+    "pos": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "nonneg": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "flare",
+        "chaff"
+      ]
+    },
+    "flare": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peakHeat",
+        "riseS",
+        "burnS",
+        "fadeS",
+        "dragPerM",
+        "pressureExponent"
+      ],
+      "properties": {
+        "peakHeat": {
+          "$ref": "#/$defs/pos",
+          "description": "Heat at full burn, on the aircraft heat scale (TSR-2 from behind: about 3.4 at full dry power, 16 at full reheat)."
+        },
+        "riseS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "burnS": {
+          "$ref": "#/$defs/pos"
+        },
+        "fadeS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "dragPerM": {
+          "$ref": "#/$defs/nonneg",
+          "description": "Drag per metre of air speed at sea level, 1/m (half of density x Cd x area / mass)."
+        },
+        "pressureExponent": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "chaff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rcsM2",
+        "bloomS",
+        "holdS",
+        "decayS",
+        "slowS",
+        "fallMs",
+        "lifeS"
+      ],
+      "properties": {
+        "rcsM2": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "s",
+            "vhf"
+          ],
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "s": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "vhf": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        },
+        "bloomS": {
+          "$ref": "#/$defs/pos"
+        },
+        "holdS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "decayS": {
+          "$ref": "#/$defs/pos"
+        },
+        "slowS": {
+          "$ref": "#/$defs/pos"
+        },
+        "fallMs": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "lifeS": {
+          "$ref": "#/$defs/pos"
+        }
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fields",
+          "status",
+          "note"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "cited",
+              "estimated"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "flare"
+        }
+      },
+      "required": [
+        "flare"
+      ],
+      "not": {
+        "required": [
+          "chaff"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "chaff"
+        }
+      },
+      "required": [
+        "chaff"
+      ],
+      "not": {
+        "required": [
+          "flare"
+        ]
+      }
+    }
+  ]
+}

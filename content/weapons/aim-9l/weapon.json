@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "id": "aim-9l",
+  "name": "AIM-9L Sidewinder",
+  "class": "aam-ir",
+  "inServiceYear": 1977,
+  "physical": { "massKg": 85.3, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.63, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "aim-9l" },
+  "carriage": { "stations": ["wingtip", "pylon"], "launcherMassKg": 10, "launcherDragAreaM2": 0.008 },
+  "seeker": {
+    "kind": "ir",
+    "band": "ir",
+    "fovDeg": 2.5,
+    "gimbalDeg": 40,
+    "trackRateDegS": 35,
+    "memoryS": 0.8,
+    "settleS": 0.15,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.6,
+    "noiseDeg": 0.25,
+    "refRangeM": 12000,
+    "ir": {
+      "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 1.0 },
+      "sunSnr": 40,
+      "sunConeDeg": 6,
+      "decoyRejection": 1.5
+    }
+  },
+  "motor": { "propellantKg": 27, "boostThrustN": 10500, "boostTimeS": 5.0, "sustainThrustN": 0, "sustainTimeS": 0 },
+  "aero": {
+    "refAreaM2": 0.0127,
+    "cdMach": [[0, 0.5], [0.8, 0.55], [1.0, 0.95], [1.2, 1.05], [2.0, 0.85], [3.0, 0.7]],
+    "maxG": 30,
+    "cnAlphaPerRad": 25,
+    "cnMax": 12
+  },
+  "guidance": { "law": "pn", "navGain": 4, "maxFlightS": 60, "minSpeedMs": 150 },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 9.4,
+    "explosiveKgTnt": 4.0,
+    "fragments": { "count": 1000, "massG": 4, "speedMs": 1700 },
+    "sprayHalfAngleDeg": 20
+  },
+  "fuze": { "type": "proximity-ir", "armingS": 0.5, "proximityM": 9 },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
+      "status": "cited",
+      "note": "Launch mass 85.3 kg, 127 mm body, WDU-17/B annular blast-fragmentation warhead of 9.4 kg, infrared proximity fuze (Wikipedia, AIM-9 Sidewinder). Length 2.87 m and fin span 0.63 m from the US Air Force fact sheet (as in Build 12). AIM-9L all-aspect seeker; introduced in the late 1970s.",
+      "url": "https://en.wikipedia.org/wiki/AIM-9_Sidewinder"
+    },
+    {
+      "fields": ["seeker.*"],
+      "status": "estimated",
+      "note": "Seeker numbers are sim-lite estimates: a narrow cooled all-aspect seeker that sees the tail pipe, the plume and the hot skin. Lock range in clear air against a fighter tail at military power about 12 km; head-on much shorter because only the plume and skin show."
+    },
+    {
+      "fields": ["motor.*", "aero.*", "guidance.*"],
+      "status": "estimated",
+      "note": "Mk 36 solid rocket (cited name, numbers estimated): about 27 kg of propellant giving 10.5 kN for 5 s. With the drag table this reaches about Mach 2.5 low down from a 250 m/s launch and about Mach 3 at 33,000 ft, matching the cited Mach 2.5+. Normal-force slope (25 per radian) and fin stall (12) are generic short-range missile values: about 30 g low and fast, about 12 g at 35,000 ft and Mach 1.8, with turns bleeding speed. Proportional navigation with a gain of 4; self-destruct after 60 s or below 150 m/s once the motor is out (W3)."
+    },
+    {
+      "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.armingS", "fuze.proximityM", "warhead.sprayHalfAngleDeg"],
+      "status": "estimated",
+      "note": "Explosive share, fragments (about a thousand 4 g pieces at 1,700 m/s, in a belt 20 degrees either side of square to the body), arming time and fuze distance estimated for the damage model."
+    },
+    {
+      "fields": ["physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "status": "estimated",
+      "note": "Carriage drag (with fin and rail interference), radar cross section on the wingtip and rail weight estimated. Drawn by src/render/sidewinder.ts (Build 12)."
+    }
+  ]
+}

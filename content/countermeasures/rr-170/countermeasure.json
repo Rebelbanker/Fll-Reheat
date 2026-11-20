@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "rr-170",
+  "name": "RR-170 chaff",
+  "kind": "chaff",
+  "chaff": {
+    "rcsM2": { "x": 50, "s": 35, "vhf": 2 },
+    "bloomS": 0.3,
+    "holdS": 8,
+    "decayS": 25,
+    "slowS": 0.2,
+    "fallMs": 0.6,
+    "lifeS": 60
+  },
+  "provenance": [
+    {
+      "fields": ["name", "kind"],
+      "status": "cited",
+      "note": "RR-170 chaff cartridge: the RAF Phantom's chaff in its AN/ALE-40 dispensers (David Gledhill, The Phantom: AN/ALE-40); an ALE-40 dispenser holds 30 (Military Periscope, AN/ALE-40).",
+      "url": "https://david-gledhill.co.uk/the-phantom/an-ale-40"
+    },
+    {
+      "fields": ["chaff.rcsM2.*"],
+      "status": "estimated",
+      "note": "Echo when fully bloomed: 50 m2 at X band (fighter radars and missile seekers), 35 m2 at S band, 2 m2 at VHF (the fibres are cut for the shorter wavelengths). No published figure was found; chosen so one cartridge outshines a TSR-2 seen nose-on (about 12 m2) but not side-on (60 to 80 m2)."
+    },
+    {
+      "fields": ["chaff.bloomS", "chaff.holdS", "chaff.decayS", "chaff.slowS", "chaff.fallMs", "chaff.lifeS"],
+      "status": "estimated",
+      "note": "Blooms in about a third of a second, stops in the air in a fifth of a second, holds its full echo for 8 s, then fades as the cloud spreads (half again every 17 s or so), settles at 0.6 m/s and is taken away after a minute. Game estimates."
+    }
+  ]
+}

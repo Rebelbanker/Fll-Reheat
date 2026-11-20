@@ -1,0 +1,10 @@
+{
+  "note": "Estimated. The four contra-rotating propeller pairs (eight 4-blade propellers about 5.6 m across; spinning metal blades give a strong, flickering echo over most of the front half), the four annular engine intakes behind the spinners, the glazed nose and the flight deck, the tail gunner's position, and the right-angle corners where the wing meets the body and the fin meets the tailplane.",
+  "terms": [
+    { "name": "propellers", "m2": 40.0, "axis": [1, 0, 0], "coneDeg": 80 },
+    { "name": "intakes", "m2": 8.0, "axis": [1, 0, 0], "coneDeg": 50 },
+    { "name": "cockpit", "m2": 3.0, "axis": [0.94, 0, -0.34], "coneDeg": 40 },
+    { "name": "tail gunner", "m2": 1.0, "axis": [-1, 0, 0], "coneDeg": 40 },
+    { "name": "corners", "m2": 15.0, "axis": [0, 1, 0], "coneDeg": 25 }
+  ]
+}

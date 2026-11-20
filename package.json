@@ -1,0 +1,38 @@
+{
+  "name": "sf2-modern",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A freeware, open-source, browser-based Cold War jet sim in the spirit of Strike Fighters 2. First aircraft: BAC TSR-2. First theatre: Iceland.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "report": "tsx tools/sim-report.ts",
+    "shot": "node tools/shot.mjs",
+    "pack-preview": "node tools/pack-preview.mjs",
+    "controls-doc": "python3 tools/controls/make_controls_md.py content/controls/sf2-default.json CONTROLS.md",
+    "model": "python3 tools/model/obj_to_glb.py Aircraft/TSR2/model content/aircraft/tsr2/tsr2.glb",
+    "play": "npm run build && node tools/pack-single.mjs",
+    "check-coast": "node tools/check-coast.mjs",
+    "check-runway": "node tools/check-runway.mjs",
+    "check-cockpit": "node tools/check-cockpit.mjs",
+    "cockpit-views": "node tools/cockpit-views.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.180.0",
+    "puppeteer-core": "^24.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  }
+}

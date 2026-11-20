@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKF",
+  "name": "Keflavik",
+  "referencePoint": { "lat": 63.985, "lon": -22.6056, "elevationM": 52 },
+  "frame": "local tangent plane at the reference point: x east, y north (true), z up, metres (same as the terrain tile)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 60,
+      "surface": "asphalt",
+      "ends": [
+        { "id": "10", "lat": 63.985001, "lon": -22.655001, "xM": -2418.6, "yM": 1.0, "elevationM": 33.2 },
+        { "id": "28", "lat": 63.985001, "lon": -22.5924, "xM": 646.2, "yM": 0.2, "elevationM": 51.2 }
+      ]
+    }
+  ],
+  "notes": "Present-day runway 10/28, 3,065 m by 60 m. Threshold positions and elevations (109 ft and 168 ft) are from public airport data listings and agree with the national 10 m elevation model along the runway (33 m rising to 51 m). The 1980s NAS Keflavik layout and runway numbers differ and are not modelled yet.",
+  "sources": [
+    "https://airportguide.com/airport/info/KEF",
+    "https://sprinkle.com/airport/BIKF"
+  ]
+}

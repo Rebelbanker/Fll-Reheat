@@ -1,0 +1,305 @@
+import type { Vec3Tuple } from '../aircraft';
+import type { Rng } from '../battle/rng';
+import { clamp, type Vec3 } from '../vec';
+
+// Damage by part, Strike Fighters 2 style (claude/WEAPONS-PLAN.md sections 5.7 and 6). An object is a list of parts, each a box in its own
+// body axes (forward, right, down metres). A warhead going off nearby does two things to every part:
+//  - fragments: a belt of steel pieces flies out square to the warhead's axis; the number that hit a part grows with how big the part looks
+//    from the burst and falls with distance squared; each does damage by its kinetic energy (slowed by the air on the way);
+//  - blast: the pressure wave, strong only close in (it scales with distance over the cube root of the explosive mass).
+// Damage is in "points"; a part is destroyed when its points run out, and what that does is in its data (onDestroyed).
+// Pure and deterministic: the random part (how many fragments actually hit) comes from the seeded generator.
+
+export type PartKind = 'structure' | 'engine' | 'fuel' | 'crew' | 'control' | 'sensor';
+export type OnDestroyed = 'kill' | 'engine-out' | 'fire' | 'none';
+
+export interface DamagePart {
+  id: string;
+  name: string;
+  kind: PartKind;
+  /** Two opposite corners, [forward, right, down] metres. */
+  box: [Vec3Tuple, Vec3Tuple];
+  structuralFactor?: number;
+  hp?: number;
+  armourMm?: number;
+  onDestroyed: OnDestroyed;
+  fireChance?: number;
+  engine?: number;
+}
+
+export interface DamageSpec {
+  pointsPerM3: number;
+  parts: DamagePart[];
+  minEnginesRunning?: number;
+  fireExplodeChancePerS?: number;
+}
+
+export interface WarheadSpec {
+  totalMassKg: number;
+  explosiveKgTnt: number;
+  fragments: { count: number; massG: number; speedMs: number };
+  sprayHalfAngleDeg?: number;
+}
+
+export interface PartState {
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  burning: boolean;
+}
+
+export interface DamageState {
+  parts: Record<string, PartState>;
+  enginesOut: number[];
+  destroyed: boolean;
+  cause: string | null;
+}
+
+/** What one burst did to one part. */
+export interface PartHit {
+  partId: string;
+  name: string;
+  fragments: number;
+  points: number;
+  destroyedNow: boolean;
+  fireNow: boolean;
+}
+
+export interface BurstResult {
+  hits: PartHit[];
+  killedNow: boolean;
+  cause: string | null;
+}
+
+/** Damage points per kilojoule of fragment energy (the unit is chosen so one point is about one kilojoule). */
+export const FRAG_POINTS_PER_KJ = 1;
+/** Blast overpressure (kPa) that starts to damage a part with structural factor 1, and that destroys it outright (estimated). */
+export const BLAST_START_KPA = 35;
+export const BLAST_DESTROY_KPA = 350;
+/** A blast damages a patch about this big; a part larger than that only loses that share of its points to one blast (estimated). */
+export const BLAST_PATCH_M2 = 20;
+/** Steel fragment drag coefficient, and kilojoules needed per millimetre of steel armour to get through (estimated). */
+const FRAG_CD = 1.0;
+const ARMOUR_KJ_PER_MM = 0.8;
+const STEEL_KG_M3 = 7850;
+
+const boxCentre = (b: [Vec3Tuple, Vec3Tuple]): Vec3 => ({ x: (b[0][0] + b[1][0]) / 2, y: (b[0][1] + b[1][1]) / 2, z: (b[0][2] + b[1][2]) / 2 });
+const boxSize = (b: [Vec3Tuple, Vec3Tuple]): Vec3 => ({ x: Math.abs(b[1][0] - b[0][0]), y: Math.abs(b[1][1] - b[0][1]), z: Math.abs(b[1][2] - b[0][2]) });
+
+/** Distance from a point to a box (0 inside). */
+export function boxDistance(b: [Vec3Tuple, Vec3Tuple], p: Vec3): number {
+  const d = (v: number, a: number, c: number) => Math.max(Math.min(a, c) - v, 0, v - Math.max(a, c));
+  return Math.hypot(d(p.x, b[0][0], b[1][0]), d(p.y, b[0][1], b[1][1]), d(p.z, b[0][2], b[1][2]));
+}
+
+/** Area of a box seen from direction `d` (unit): the three face areas weighted by how squarely each faces it. */
+export function boxPresentedArea(b: [Vec3Tuple, Vec3Tuple], d: Vec3): number {
+  const s = boxSize(b);
+  return Math.abs(d.x) * s.y * s.z + Math.abs(d.y) * s.x * s.z + Math.abs(d.z) * s.x * s.y;
+}
+
+/**
+ * Hit points: a system's own figure, or for structure its box volume x points per cubic metre x structural factor. A thin box (a wing) counts
+ * as at least 1 m thick, so a wing is not made of paper just because its damage box is flat.
+ */
+export function partMaxHp(spec: DamageSpec, p: DamagePart): number {
+  if (p.hp !== undefined) return p.hp;
+  const s = boxSize(p.box);
+  const volume = Math.max(s.x * s.y * s.z, Math.max(s.x * s.y, s.x * s.z, s.y * s.z) * 1.0);
+  return Math.max(1, volume * spec.pointsPerM3 * (p.structuralFactor ?? 1));
+}
+
+export function newDamageState(spec: DamageSpec): DamageState {
+  const parts: Record<string, PartState> = {};
+  for (const p of spec.parts) {
+    const hp = partMaxHp(spec, p);
+    parts[p.id] = { hp, maxHp: hp, destroyed: false, burning: false };
+  }
+  return { parts, enginesOut: [], destroyed: false, cause: null };
+}
+
+/** Side-on blast overpressure, kPa, at `r` metres from `w` kg of TNT (Mills' fit to the standard curves; held at Z = 0.5 close in). */
+export function blastKpa(r: number, w: number): number {
+  if (w <= 0) return 0;
+  const z = Math.max(r / Math.cbrt(w), 0.5);
+  return Math.max(0, 1772 / (z * z * z) - 114 / (z * z) + 108 / z);
+}
+
+/** Fragment speed after flying `r` metres through air of density `rho` (it slows exponentially). */
+export function fragmentSpeed(w: WarheadSpec, r: number, rho: number): number {
+  const m = w.fragments.massG / 1000;
+  if (m <= 0) return 0;
+  const side = Math.cbrt(m / STEEL_KG_M3);
+  const area = 1.2 * side * side;
+  const decay = (rho * FRAG_CD * area) / (2 * m);
+  return w.fragments.speedMs * Math.exp(-decay * r);
+}
+
+/** Poisson-distributed count with mean `lambda` from the seeded generator (normal approximation for big means). */
+function poisson(rng: Rng, lambda: number): number {
+  if (lambda <= 0) return 0;
+  if (lambda > 30) return Math.max(0, Math.round(lambda + Math.sqrt(lambda) * rng.normal()));
+  const l = Math.exp(-lambda);
+  let k = 0;
+  let p = 1;
+  do {
+    k++;
+    p *= rng.next();
+  } while (p > l);
+  return k - 1;
+}
+
+/**
+ * Expected number of fragments that reach a part: the warhead's fragments are spread evenly over a belt `h` either side of square to its axis;
+ * the part takes the share of the belt its own outline covers, seen from the burst.
+ */
+export function expectedFragments(w: WarheadSpec, part: DamagePart, burst: Vec3, axis: Vec3, relSpeedMs = 0): number {
+  const c = boxCentre(part.box);
+  const d = { x: c.x - burst.x, y: c.y - burst.y, z: c.z - burst.z };
+  const rc = Math.hypot(d.x, d.y, d.z);
+  const h = ((w.sprayHalfAngleDeg ?? 20) * Math.PI) / 180;
+  const beltSr = 4 * Math.PI * Math.sin(h);
+  if (rc < 1e-6) return w.fragments.count * 0.5;
+  const u = { x: d.x / rc, y: d.y / rc, z: d.z / rc };
+  const area = boxPresentedArea(part.box, u);
+  const solid = Math.min(2 * Math.PI, area / (rc * rc));
+  // How much of the part's outline lies inside the belt: treat the outline as a disc of angular radius `ar` and the belt as a band.
+  const ar = Math.min(Math.PI / 2, Math.atan(Math.sqrt(area / Math.PI) / rc));
+  const an = Math.hypot(axis.x, axis.y, axis.z) || 1;
+  const elev = Math.asin(clamp((u.x * axis.x + u.y * axis.y + u.z * axis.z) / an, -1, 1)); // 0 = square to the axis
+  // The warhead's own speed past the target tips the belt forwards (fragments keep the missile's speed as well as their own).
+  const lean = Math.atan2(Math.max(0, relSpeedMs), w.fragments.speedMs);
+  const lo = Math.max(elev - ar, lean - h);
+  const hi = Math.min(elev + ar, lean + h);
+  const inBelt = hi > lo ? (hi - lo) / Math.max(2 * ar, 1e-9) : 0;
+  return Math.min(w.fragments.count, (w.fragments.count * solid * inBelt) / beltSr);
+}
+
+function destroyPart(spec: DamageSpec, st: DamageState, p: DamagePart, rng: Rng): { fire: boolean } {
+  const ps = st.parts[p.id]!;
+  ps.destroyed = true;
+  ps.hp = 0;
+  let fire = false;
+  if (p.fireChance && rng.chance(p.fireChance)) {
+    ps.burning = true;
+    fire = true;
+  }
+  if (p.onDestroyed === 'kill' && !st.destroyed) {
+    st.destroyed = true;
+    st.cause = `${p.name} destroyed`;
+  }
+  if (p.onDestroyed === 'engine-out' && p.engine !== undefined && !st.enginesOut.includes(p.engine)) {
+    st.enginesOut.push(p.engine);
+    const engines = spec.parts.filter((q) => q.kind === 'engine').length;
+    if (spec.minEnginesRunning !== undefined && engines - st.enginesOut.length < spec.minEnginesRunning && !st.destroyed) {
+      st.destroyed = true;
+      st.cause = 'too many engines lost to stay up';
+    }
+  }
+  return { fire };
+}
+
+/**
+ * A warhead goes off at `burst` (the target's body axes) with its axis along `axis` (body axes, unit), in air of density `rho`.
+ * `contactPartId` is the part it struck, for a direct hit. `relSpeedMs` is how fast the warhead was moving past the target along `axis`: it tips
+ * the fragment belt forwards and adds to the fragments' speed. Mutates the damage state and says what happened to each part it reached.
+ */
+export function applyBurst(
+  spec: DamageSpec, st: DamageState, w: WarheadSpec, burst: Vec3, axis: Vec3, rho: number, rng: Rng, contactPartId: string | null = null, relSpeedMs = 0,
+): BurstResult {
+  const wasDestroyed = st.destroyed;
+  const hits: PartHit[] = [];
+  const fragKg = w.fragments.massG / 1000;
+  for (const p of spec.parts) {
+    const ps = st.parts[p.id]!;
+    if (ps.destroyed) continue;
+    const r = contactPartId === p.id ? 0.3 : Math.max(boxDistance(p.box, burst), 0.3);
+    // Fragments.
+    const n = poisson(rng, expectedFragments(w, p, burst, axis, relSpeedMs));
+    const v0 = fragmentSpeed(w, r, rho);
+    const v = Math.hypot(v0, relSpeedMs * (v0 / w.fragments.speedMs));
+    const kj = Math.max(0, (0.5 * fragKg * v * v) / 1000 - (p.armourMm ?? 0) * ARMOUR_KJ_PER_MM);
+    const fragPoints = n * kj * FRAG_POINTS_PER_KJ;
+    // Blast.
+    const sf = p.hp !== undefined ? 1 : p.structuralFactor ?? 1;
+    const kpa = blastKpa(r, w.explosiveKgTnt);
+    const severity = clamp((kpa - BLAST_START_KPA * sf) / ((BLAST_DESTROY_KPA - BLAST_START_KPA) * sf), 0, 1);
+    const c = boxCentre(p.box);
+    const toPart = { x: c.x - burst.x, y: c.y - burst.y, z: c.z - burst.z };
+    const tl = Math.hypot(toPart.x, toPart.y, toPart.z) || 1;
+    const area = boxPresentedArea(p.box, { x: toPart.x / tl, y: toPart.y / tl, z: toPart.z / tl });
+    const blastPoints = ps.maxHp * severity * Math.min(1, BLAST_PATCH_M2 / Math.max(area, 1e-6));
+    const points = fragPoints + blastPoints;
+    if (points <= 0.01) continue;
+    ps.hp -= points;
+    let destroyedNow = false;
+    let fireNow = false;
+    if (ps.hp <= 0) {
+      destroyedNow = true;
+      fireNow = destroyPart(spec, st, p, rng).fire;
+    }
+    hits.push({ partId: p.id, name: p.name, fragments: n, points, destroyedNow, fireNow });
+  }
+  hits.sort((a, b) => b.points - a.points);
+  return { hits, killedNow: st.destroyed && !wasDestroyed, cause: st.destroyed && !wasDestroyed ? st.cause : null };
+}
+
+/** Fires burn on: each second there is a chance one reaches a tank and the object is lost. Returns true if it was destroyed this step. */
+export function stepFires(spec: DamageSpec, st: DamageState, dt: number, rng: Rng): boolean {
+  if (st.destroyed) return false;
+  const burning = spec.parts.filter((p) => st.parts[p.id]?.burning);
+  if (burning.length === 0) return false;
+  const perS = spec.fireExplodeChancePerS ?? 0;
+  for (const p of burning) {
+    const k = p.kind === 'fuel' ? 1 : 0.5;
+    if (rng.chance(1 - Math.pow(1 - perS * k, dt))) {
+      st.destroyed = true;
+      st.cause = `fire in the ${p.name} spread`;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Fraction of the object's total structure points left (for a damage readout). */
+export function healthFraction(spec: DamageSpec, st: DamageState): number {
+  let have = 0;
+  let max = 0;
+  for (const p of spec.parts) {
+    const ps = st.parts[p.id]!;
+    have += Math.max(0, ps.hp);
+    max += ps.maxHp;
+  }
+  return max > 0 ? have / max : 1;
+}
+
+/** The part a point (body axes) is inside, or null. */
+export function partAt(spec: DamageSpec, p: Vec3): DamagePart | null {
+  let best: DamagePart | null = null;
+  let bestVol = Infinity;
+  for (const q of spec.parts) {
+    if (boxDistance(q.box, p) > 0) continue;
+    const s = boxSize(q.box);
+    const vol = s.x * s.y * s.z;
+    if (vol < bestVol) {
+      best = q;
+      bestVol = vol;
+    }
+  }
+  return best;
+}
+
+/** Closest distance from a point (body axes) to any part that is not destroyed, and which part. */
+export function nearestPart(spec: DamageSpec, st: DamageState | null, p: Vec3): { part: DamagePart | null; distanceM: number } {
+  let best: DamagePart | null = null;
+  let bd = Infinity;
+  for (const q of spec.parts) {
+    if (st && st.parts[q.id]?.destroyed && q.kind !== 'structure') continue;
+    const d = boxDistance(q.box, p);
+    if (d < bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  return { part: best, distanceM: bd };
+}

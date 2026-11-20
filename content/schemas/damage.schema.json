@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/damage.schema.json",
+  "title": "Damage by part (SF2 style)",
+  "description": "An object as a list of parts, each a box in the object's own body axes (metres: forward, right, down from its reference point). Structure parts get hit points from their box volume (pointsPerM3 x structuralFactor, like SF2's VolumeStructurePoint and StructuralFactor); systems (engines, fuel, crew) give their own. A fragment or blast that reaches a part's box damages it; what happens when it is destroyed is onDestroyed. Plan: claude/WEAPONS-PLAN.md section 6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pointsPerM3", "parts"],
+  "properties": {
+    "pointsPerM3": { "type": "number", "exclusiveMinimum": 0, "description": "Hit points per cubic metre of a structure part's box, before its structural factor." },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "kind", "box", "onDestroyed"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["structure", "engine", "fuel", "crew", "control", "sensor"] },
+          "box": {
+            "type": "array", "minItems": 2, "maxItems": 2, "description": "Two opposite corners, [forward, right, down] metres.",
+            "items": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } }
+          },
+          "structuralFactor": { "type": "number", "exclusiveMinimum": 0, "description": "Multiplies a structure part's hit points (SF2 StructuralFactor)." },
+          "hp": { "type": "number", "exclusiveMinimum": 0, "description": "Hit points of a system part (engines, fuel, crew)." },
+          "armourMm": { "type": "number", "minimum": 0, "description": "Steel-equivalent armour in front of the part, millimetres." },
+          "onDestroyed": { "enum": ["kill", "engine-out", "fire", "none"], "description": "kill: the object is destroyed; engine-out: that engine stops; fire: a fire starts (fuel); none: nothing more." },
+          "fireChance": { "type": "number", "minimum": 0, "maximum": 1, "description": "Chance a fire starts when the part is destroyed." },
+          "engine": { "type": "integer", "minimum": 0, "description": "Engines: which engine (index into the target's enginesM)." }
+        }
+      }
+    },
+    "minEnginesRunning": { "type": "integer", "minimum": 0, "description": "With fewer engines than this still running, it cannot stay up: destroyed." },
+    "fireExplodeChancePerS": { "type": "number", "minimum": 0, "maximum": 1, "description": "While a fuel fire burns: the chance per second that it reaches a tank and destroys the object." }
+  }
+}

@@ -1,0 +1,52 @@
+import { Box3, Group, Mesh, MeshStandardMaterial, type Object3D, type Texture } from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadBinary } from '../data/binary';
+import type { AircraftSpec } from '../sim';
+
+// The aircraft's 3D body (fuselage, wings, fin, tail) comes from a model file supplied by Alex. Everything that moves
+// (landing gear, afterburner flames) is still built in code and attached around it by aircraftModel.ts.
+//
+// The model file has no idea how big it is or where the centre of gravity is, so aircraft.json's "visual" block says:
+// turn it this much, scale it so its length matches the real aircraft, and slide it so the nose is noseToCgM ahead of
+// the centre of gravity and the fin tip is topAboveCgM above it. Model axes here: x right, y up, -z forward.
+
+export interface HullOptions {
+  /** Light the metal and paint reflect. */
+  envMap: Texture;
+  maxAnisotropy: number;
+}
+
+export async function loadHull(url: string, spec: AircraftSpec, options: HullOptions): Promise<Object3D> {
+  const buffer = await loadBinary(url, '3D model');
+  const gltf = await new GLTFLoader().parseAsync(buffer, '');
+  return fitHull(gltf.scene, spec, options);
+}
+
+export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOptions): Object3D {
+  const visual = spec.visual;
+  if (!visual) throw new Error('This aircraft file has no "visual" section, so there is no model to place.');
+
+  const fitted = new Group();
+  fitted.add(scene);
+
+  scene.rotation.y = (visual.yawDeg * Math.PI) / 180;
+  scene.updateMatrixWorld(true);
+  const raw = new Box3().setFromObject(scene);
+  const scale = spec.geometry.lengthM / (raw.max.z - raw.min.z);
+  scene.scale.setScalar(scale);
+  scene.updateMatrixWorld(true);
+  const box = new Box3().setFromObject(scene);
+  scene.position.set(-(box.min.x + box.max.x) / 2, visual.topAboveCgM - box.max.y, -visual.noseToCgM - box.min.z);
+
+  scene.traverse((o) => {
+    const mesh = o as Mesh;
+    if (!mesh.isMesh) return;
+    const mat = mesh.material as MeshStandardMaterial;
+    mat.envMap = options.envMap;
+    for (const tex of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap]) {
+      if (tex) tex.anisotropy = options.maxAnisotropy;
+    }
+    mat.needsUpdate = true;
+  });
+  return fitted;
+}

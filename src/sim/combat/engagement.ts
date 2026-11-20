@@ -1,0 +1,649 @@
+import type { Signatures } from '../signatures';
+import { atmosphere } from '../atmosphere';
+import { attitudeFromEuler } from '../attitude';
+import type { SimState } from '../sim';
+import { DEG, add, cross, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
+import type { CarriedStore, WeaponSpec } from '../weapons';
+import { Battlespace, blankObject, type BattleEntity, type BattleEnvironment, type SensorUnit } from '../battle/battlespace';
+import { engineHeat } from '../battle/sensorCheck';
+import { angleBetween, rotateTowards } from '../sensors/seeker';
+import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
+import { transmission } from '../sensors/transmission';
+import { ejectDecoy, type CountermeasureFit, type DecoyKind } from '../countermeasures';
+import { applyBurst, nearestPart, newDamageState, stepFires, type DamageSpec, type DamageState, type PartHit } from './damage';
+import { closestApproach, flightSpecOf, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
+import { racetrackState, stepFall, tasFromKias, trackLength, type FallState, type Racetrack } from './targetFlight';
+
+// The engagement: the player's jet, practice targets and the missiles in flight, all in one battlespace (claude/WEAPONS-PLAN.md, build W3).
+// The player picks a heat-seeking missile (Backspace), the seeker on the rail looks at the target the player has chosen (T) and growls when
+// it sees it; Enter fires. In flight the missile's own seeker re-checks what it can see 50 times a second (every step in the last two seconds):
+// terrain, the Earth's curve, cloud, the sun and how hot the target looks from where the missile is (section 4b). Proportional navigation
+// steers it; an infrared proximity fuze sets the warhead off at the closest pass; fragments and blast damage the target part by part.
+// Flares and chaff (build CM1): the player throws them out with X and C; a target with a crew throws them out when the crew sees a missile
+// coming (src/sim/countermeasures.ts). Every seeker sees them as it sees anything else, so they decoy it or not for physical reasons.
+// Pure and deterministic like the rest of the sim: tests fly whole engagements without a browser.
+
+export const PLAYER = 'me';
+
+export interface TargetData {
+  id: string;
+  name: string;
+  signatures: Signatures;
+  power: { power: number; reheat: number };
+  speedKias?: number;
+  cruiseMs: number;
+  damage?: DamageSpec;
+  enginesM?: Array<[number, number, number]>;
+  /** Its flares and chaff, with the crew that uses them. */
+  countermeasures?: CountermeasureFit;
+}
+
+/** What an aircraft has left to throw out, and (for a target) what its crew has seen and is about to throw out. */
+export interface CountermeasureState {
+  fit: CountermeasureFit;
+  /** Cartridges left in each dispenser, in the fit's order. */
+  left: number[];
+  /** The next dispenser of each kind to use (they take turns, left and right). */
+  turn: Record<DecoyKind, number>;
+  /** Missiles the crew has already noticed. */
+  seen: Set<string>;
+  /** Cartridges due out, with when. */
+  queue: Array<{ atS: number; kind: DecoyKind }>;
+  nextLookS: number;
+}
+
+export interface CombatTarget {
+  id: string;
+  data: TargetData;
+  entity: BattleEntity;
+  track: Racetrack;
+  /** Distance flown round the track, metres. */
+  s: number;
+  kias: number;
+  damage: DamageState | null;
+  fall: FallState | null;
+  /** The wreck has hit the ground or the sea. */
+  down: boolean;
+}
+
+export interface MissileInFlight {
+  id: string;
+  weapon: WeaponSpec;
+  stationId: string;
+  fs: MissileFlightSpec;
+  st: MissileFlightState;
+  seeker: SensorUnit;
+  /** Guidance's own estimate of the line of sight and its turn rate, and the seeker's slowly wandering aiming error. */
+  guide: { u: Vec3 | null; omega: Vec3; noise: Vec3 };
+  prevPos: Vec3;
+  done: boolean;
+  outcome: string | null;
+  /** Closest it has come to its target, metres (for the miss message). */
+  closestM: number;
+  /** When its proximity fuze saw a target and the warhead will go off (after the fuze delay), seconds; null until then. */
+  fuzeAtS: number | null;
+  /** What first pulled its seeker off the target ('flare', 'chaff', 'sun'), or null. */
+  fooledBy: string | null;
+}
+
+export type CombatEvent =
+  | { kind: 'launch'; time: number; missileId: string; weapon: string; stationId: string; locked: boolean }
+  | { kind: 'burst'; time: number; missileId: string; pos: Vec3; targetId: string | null; targetName: string | null; missM: number; direct: boolean; hits: PartHit[]; killed: boolean; cause: string | null }
+  | { kind: 'miss'; time: number; missileId: string; pos: Vec3; reason: string; closestM: number; fooledBy: string | null }
+  | { kind: 'dispense'; time: number; ownerId: string; decoy: DecoyKind; left: number }
+  | { kind: 'crewSaw'; time: number; targetId: string; targetName: string; missileId: string }
+  | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string }
+  | { kind: 'crash'; time: number; targetId: string; targetName: string; pos: Vec3 };
+
+export interface CombatSetup {
+  env: BattleEnvironment;
+  player: SimState;
+  playerSignatures: Signatures | null;
+  playerStoresRcsM2: number;
+  stores: CarriedStore[];
+  groundAt: (x: number, y: number) => number;
+  windAt?: (p: Vec3, t: number) => Vec3;
+  /** The player's jet's flares and chaff. */
+  playerCountermeasures?: CountermeasureFit;
+  seed?: number;
+}
+
+/** Steps between seeker looks: 50 times a second at the sim's 100 Hz, every step in the last two seconds. */
+const SEEKER_EVERY = 2;
+/** Guidance smooths its line-of-sight rate over this long; the seeker's aiming error wanders over this long (estimated). */
+const GUIDE_TAU_S = 0.08;
+const NOISE_TAU_S = 0.3;
+/** No steering for this long after launch, while the missile clears the rail. */
+const RAIL_CLEAR_S = 0.15;
+/** Fragments are checked against targets out to this distance. */
+const BURST_REACH_M = 120;
+/** A crew looks round for missiles this often, seconds. */
+const CREW_LOOK_S = 0.25;
+
+/** The running engines' exhausts, where a heat-seeker steers (the middle of the airframe if it has no engine positions). */
+function hotSpots(data: TargetData, enginesOut: number[]): Vec3[] | undefined {
+  if (!data.enginesM || data.enginesM.length === 0) return undefined;
+  const on = data.enginesM.filter((_, i) => !enginesOut.includes(i)).map(([x, y, z]) => ({ x, y, z }));
+  return on.length > 0 ? on : undefined;
+}
+
+export class Engagement {
+  readonly b: Battlespace;
+  readonly targets: CombatTarget[] = [];
+  readonly missiles: MissileInFlight[] = [];
+  readonly events: CombatEvent[] = [];
+  /** Flares and chaff left, by aircraft id. */
+  readonly cm = new Map<string, CountermeasureState>();
+  /** What is still on the jet. */
+  stores: CarriedStore[];
+  /** The air-to-air weapon picked (weapon id), or null for none. */
+  selected: string | null = null;
+  /** The target the player has picked (T), or null. */
+  designatedId: string | null = null;
+  /** The seeker of the next missile to fire, looking out from its rail (null when no heat-seeker is picked). */
+  rail: SensorUnit | null = null;
+  private readonly groundAt: (x: number, y: number) => number;
+  private readonly windAt: (p: Vec3, t: number) => Vec3;
+  private nextId = 1;
+  private nextDecoy = 1;
+  private storesChanged = false;
+
+  constructor(o: CombatSetup) {
+    this.b = new Battlespace(o.env, o.seed ?? 7);
+    this.stores = [...o.stores];
+    this.groundAt = o.groundAt;
+    this.windAt = o.windAt ?? (() => ({ x: 0, y: 0, z: 0 }));
+    this.b.env = { ...this.b.env, windAt: this.windAt };
+    if (o.playerCountermeasures) this.cm.set(PLAYER, newCmState(o.playerCountermeasures));
+    this.b.add({ ...blankObject(PLAYER, o.playerSignatures, o.player.pos), name: 'TSR-2', team: 'blue', kind: 'aircraft', storesRcsM2: o.playerStoresRcsM2 });
+    this.syncPlayer(o.player, o.playerStoresRcsM2);
+  }
+
+  get time(): number {
+    return this.b.time;
+  }
+
+  syncPlayer(s: SimState, storesRcsM2: number): void {
+    this.b.sync(PLAYER, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, storesRcsM2 });
+  }
+
+  /** True once since the last call if a store has left the jet (the caller updates the flight model's weight and the drawing). */
+  takeStoresChanged(): boolean {
+    const c = this.storesChanged;
+    this.storesChanged = false;
+    return c;
+  }
+
+  // ---- Targets ----
+
+  addTarget(data: TargetData, track: Racetrack, s0: number): CombatTarget {
+    const id = `${data.id}-${this.targets.length + 1}`;
+    const kias = data.speedKias ?? data.cruiseMs / 0.514444;
+    const tas = data.speedKias ? tasFromKias(data.speedKias, track.z) : data.cruiseMs;
+    const st = racetrackState(track, s0, tas);
+    const entity = this.b.add({
+      ...blankObject(id, data.signatures, st.pos), vel: st.vel, q: st.q, engine: { ...data.power }, mach: tas / atmosphere(track.z).soundSpeed,
+      name: data.name, team: 'red', kind: 'target', hotSpotsBody: hotSpots(data, []),
+    });
+    const t: CombatTarget = { id, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fall: null, down: false };
+    this.targets.push(t);
+    if (data.countermeasures) this.cm.set(id, newCmState(data.countermeasures));
+    return t;
+  }
+
+  target(id: string | null): CombatTarget | undefined {
+    return id ? this.targets.find((t) => t.id === id) : undefined;
+  }
+
+  private alive(t: CombatTarget): boolean {
+    return !t.fall && !t.down && !(t.damage?.destroyed ?? false);
+  }
+
+  private stepTargets(dt: number): void {
+    for (const t of this.targets) {
+      if (t.down) continue;
+      const e = t.entity;
+      if (t.fall) {
+        const r = stepFall(t.fall, e.pos, dt);
+        e.vel = { ...t.fall.vel };
+        e.pos = r.pos;
+        e.q = r.q;
+        e.engine = { power: 0, reheat: 0 };
+        if (e.pos.z <= Math.max(this.groundAt(e.pos.x, e.pos.y), 0)) {
+          t.down = true;
+          e.pos.z = Math.max(this.groundAt(e.pos.x, e.pos.y), 0);
+          this.events.push({ kind: 'crash', time: this.time, targetId: t.id, targetName: t.data.name, pos: { ...e.pos } });
+          this.b.remove(t.id);
+          if (this.designatedId === t.id) this.designatedId = null;
+        }
+        continue;
+      }
+      // Each engine lost costs it some speed (estimated).
+      const out = t.damage?.enginesOut.length ?? 0;
+      const kias = t.kias * (1 - 0.08 * out);
+      const tas = tasFromKias(kias, t.track.z);
+      t.s = (t.s + tas * dt) % trackLength(t.track);
+      const st = racetrackState(t.track, t.s, tas);
+      e.pos = st.pos;
+      e.vel = st.vel;
+      e.q = st.q;
+      e.mach = tas / atmosphere(t.track.z).soundSpeed;
+      const engines = Math.max(1, t.data.enginesM?.length ?? 1);
+      e.engine = { power: t.data.power.power * (1 - out / engines), reheat: 0 };
+      // A stopped engine is no longer a hot spot for a heat-seeker to steer for.
+      if (out !== (e.hotSpotsBody ? engines - e.hotSpotsBody.length : 0)) e.hotSpotsBody = hotSpots(t.data, t.damage?.enginesOut ?? []);
+      if (t.damage && t.data.damage && stepFires(t.data.damage, t.damage, dt, this.b.rng)) this.startFall(t);
+    }
+  }
+
+  private startFall(t: CombatTarget): void {
+    if (t.fall) return;
+    t.fall = { vel: { ...t.entity.vel }, rollRad: 0, rollRateRadS: (this.b.rng.chance(0.5) ? 1 : -1) * (0.15 + 0.5 * this.b.rng.next()), timeS: 0 };
+    this.events.push({ kind: 'kill', time: this.time, targetId: t.id, targetName: t.data.name, cause: t.damage?.cause ?? 'destroyed' });
+    if (this.designatedId === t.id) this.designatedId = null;
+  }
+
+  // ---- Choosing a weapon and a target ----
+
+  /** Heat-seeking missiles still on the jet, by weapon id, with how many are left. */
+  airToAir(): Array<{ id: string; name: string; count: number }> {
+    const out = new Map<string, { id: string; name: string; count: number }>();
+    for (const c of this.stores) {
+      if (c.weapon.class !== 'aam-ir' || !c.weapon.motor) continue;
+      const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0 };
+      e.count++;
+      out.set(c.weapon.id, e);
+    }
+    return [...out.values()];
+  }
+
+  /** Backspace: the next air-to-air weapon, then none. Returns what is now picked. */
+  selectNext(): string | null {
+    const list = this.airToAir();
+    const i = list.findIndex((w) => w.id === this.selected);
+    this.selected = i < 0 ? list[0]?.id ?? null : list[i + 1]?.id ?? null;
+    this.setupRail();
+    return this.selected;
+  }
+
+  /** Targets the player could pick, nearest the nose first. */
+  candidates(): CombatTarget[] {
+    const me = this.b.entity(PLAYER)!;
+    const nose = qRotate(me.q, { x: 1, y: 0, z: 0 });
+    return this.targets
+      .filter((t) => this.alive(t))
+      .map((t) => ({ t, off: angleBetween(nose, sub(t.entity.pos, me.pos)), r: length(sub(t.entity.pos, me.pos)) }))
+      .sort((a, b) => a.off + a.r / 2e5 - (b.off + b.r / 2e5))
+      .map((x) => x.t);
+  }
+
+  /** T: the next target (or the nearest the nose with `closest`). */
+  designateNext(closest = false): CombatTarget | null {
+    const c = this.candidates();
+    if (c.length === 0) {
+      this.designatedId = null;
+    } else if (closest || !this.designatedId) {
+      this.designatedId = c[0]!.id;
+    } else {
+      const i = c.findIndex((t) => t.id === this.designatedId);
+      this.designatedId = c[(i + 1) % c.length]!.id;
+    }
+    if (this.rail) this.rail.targetId = this.designatedId ?? '';
+    if (this.rail) this.resetRail();
+    return this.target(this.designatedId) ?? null;
+  }
+
+  private nextStore(): CarriedStore | null {
+    // Alternate sides: the store farther out on the side with more left goes first (a simple, symmetric order).
+    const mine = this.stores.filter((c) => c.weapon.id === this.selected);
+    if (mine.length === 0) return null;
+    const left = mine.filter((c) => c.station.posM[1] < 0);
+    const right = mine.filter((c) => c.station.posM[1] >= 0);
+    const side = left.length >= right.length ? left : right;
+    return side.sort((a, b) => Math.abs(b.station.posM[1]) - Math.abs(a.station.posM[1]))[0] ?? mine[0]!;
+  }
+
+  private setupRail(): void {
+    if (this.rail) this.b.removeSensor(this.rail.id);
+    this.rail = null;
+    const store = this.selected ? this.nextStore() : null;
+    if (!store || !store.weapon.seeker) return;
+    if (!this.designatedId) this.designatedId = this.candidates()[0]?.id ?? null;
+    this.rail = this.b.addSensor({
+      id: `rail-${store.station.id}`, kind: 'heat', spec: store.weapon.seeker, hostId: PLAYER, targetId: this.designatedId ?? '',
+      everyTicks: SEEKER_EVERY, caged: true, recage: true,
+    });
+  }
+
+  private resetRail(): void {
+    const r = this.rail;
+    if (!r) return;
+    const me = this.b.entity(PLAYER)!;
+    r.state.mode = 'search';
+    r.state.pointing = normalize(qRotate(me.q, { x: 1, y: 0, z: 0 }));
+    r.state.trackedId = null;
+    r.state.settleS = 0;
+    r.state.candidateId = null;
+    r.state.reason = 'searching';
+  }
+
+  /** Point the rail seeker at the picked target (as a radar or a pilot's sight would cue it) while it searches, if the target is inside its gimbal. */
+  private slaveRail(dt: number): void {
+    const r = this.rail;
+    if (!r) return;
+    const me = this.b.entity(PLAYER)!;
+    const nose = normalize(qRotate(me.q, { x: 1, y: 0, z: 0 }));
+    const t = this.target(this.designatedId);
+    if (r.state.mode !== 'search' || !t || !this.alive(t)) {
+      r.caged = r.state.mode === 'search';
+      return;
+    }
+    const to = normalize(sub(t.entity.pos, me.pos));
+    if (angleBetween(nose, to) <= r.spec.gimbalDeg * DEG) {
+      r.caged = false;
+      r.state.pointing = rotateTowards(r.state.pointing, to, r.spec.trackRateDegS * DEG * dt);
+    } else {
+      r.caged = true;
+    }
+  }
+
+  // ---- Firing ----
+
+  /** Enter: fire the picked missile. Returns a short message for the HUD. */
+  fire(): { ok: boolean; message: string } {
+    if (!this.selected) return { ok: false, message: 'No missile selected (Backspace picks one)' };
+    const store = this.nextStore();
+    if (!store || !this.rail) return { ok: false, message: 'No missiles of that type left' };
+    const me = this.b.entity(PLAYER)!;
+    const w = store.weapon;
+    const fs = flightSpecOf(w);
+    const [sx, sy, sz] = store.station.posM;
+    const pos = add(me.pos, qRotate(me.q, { x: sx, y: sy, z: sz }));
+    const id = `msl-${this.nextId++}`;
+    const st = newMissileFlight(fs, pos, me.vel);
+    this.b.add({ ...blankObject(id, null, pos), vel: { ...me.vel }, q: { ...me.q }, name: w.name, team: 'blue', kind: 'missile' });
+    const rail = this.rail;
+    const seeker = this.b.addSensor({ id: `${id}-seeker`, kind: 'heat', spec: w.seeker!, hostId: id, targetId: rail.targetId, everyTicks: SEEKER_EVERY, caged: false, recage: false });
+    // The missile's seeker starts exactly where the rail seeker was: locked if it was locked.
+    seeker.state = { ...rail.state, pointing: { ...rail.state.pointing }, aim: { ...rail.state.aim }, rate: { ...rail.state.rate } };
+    seeker.last = rail.last;
+    const locked = rail.state.mode === 'tracking';
+    this.missiles.push({ id, weapon: w, stationId: store.station.id, fs, st, seeker, guide: { u: null, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } }, prevPos: { ...pos }, done: false, outcome: null, closestM: Infinity, fuzeAtS: null, fooledBy: rail.state.mode === 'decoyed' ? rail.state.reason : null });
+    this.stores = this.stores.filter((c) => c !== store);
+    this.storesChanged = true;
+    this.events.push({ kind: 'launch', time: this.time, missileId: id, weapon: w.name, stationId: store.station.id, locked });
+    this.setupRail();
+    if (!this.rail) this.selected = this.airToAir().find((x) => x.id === this.selected)?.id ?? null;
+    return { ok: true, message: `${w.name} away${locked ? '' : ' (no lock)'}` };
+  }
+
+  // ---- Flares and chaff ----
+
+  /** Flares and chaff an aircraft has left (zeros if it carries none). */
+  countermeasuresLeft(id: string = PLAYER): Record<DecoyKind, number> {
+    const c = this.cm.get(id);
+    const out: Record<DecoyKind, number> = { flare: 0, chaff: 0 };
+    if (!c) return out;
+    c.fit.dispensers.forEach((d, i) => { out[d.kind] += c.left[i]!; });
+    return out;
+  }
+
+  /** Does this aircraft carry dispensers of that kind at all? */
+  carries(id: string, kind: DecoyKind): boolean {
+    return this.cm.get(id)?.fit.dispensers.some((d) => d.kind === kind) ?? false;
+  }
+
+  /**
+   * Throw one flare or one chaff cartridge out of `id`'s next dispenser of that kind (they take turns). Returns false if it has none left.
+   */
+  dispense(id: string, kind: DecoyKind): boolean {
+    const c = this.cm.get(id);
+    const e = this.b.entity(id);
+    if (!c || !e) return false;
+    const n = c.fit.dispensers.length;
+    for (let k = 0; k < n; k++) {
+      const i = (c.turn[kind] + k) % n;
+      const d = c.fit.dispensers[i]!;
+      if (d.kind !== kind || c.left[i]! <= 0) continue;
+      c.left[i]!--;
+      c.turn[kind] = (i + 1) % n;
+      this.b.addDecoy(ejectDecoy(`${kind}:${this.nextDecoy++}`, id, d, e.pos, e.vel, (v) => qRotate(e.q, v)));
+      this.events.push({ kind: 'dispense', time: this.time, ownerId: id, decoy: kind, left: this.countermeasuresLeft(id)[kind] });
+      return true;
+    }
+    return false;
+  }
+
+  /** X and C: the player throws out a flare or chaff. Returns a short message for the HUD (empty when it worked). */
+  drop(kind: DecoyKind): { ok: boolean; message: string } {
+    const word = kind === 'flare' ? 'flare' : 'chaff';
+    if (!this.carries(PLAYER, kind)) return { ok: false, message: `No ${word} dispensers on this aircraft` };
+    if (!this.dispense(PLAYER, kind)) return { ok: false, message: kind === 'flare' ? 'Out of flares' : 'Out of chaff' };
+    return { ok: true, message: '' };
+  }
+
+  /**
+   * Targets' crews: throw out what is due, and look round for missiles. A crew notices a missile's smoke trail by chance, more likely the
+   * closer it is and the better that part of the sky is watched (behind, for a bomber with a tail gunner), and not at all through cloud or
+   * terrain. Then, after a moment to react, it fires off its program of flares and chaff.
+   */
+  private stepCrews(): void {
+    for (const t of this.targets) {
+      const c = this.cm.get(t.id);
+      if (!c) continue;
+      if (!this.alive(t)) {
+        c.queue.length = 0;
+        continue;
+      }
+      while (c.queue.length > 0 && c.queue[0]!.atS <= this.time + 1e-9) this.dispense(t.id, c.queue.shift()!.kind);
+      const crew = c.fit.crew;
+      if (!crew || this.time + 1e-9 < c.nextLookS) continue;
+      c.nextLookS = this.time + CREW_LOOK_S;
+      const e = t.entity;
+      for (const m of this.missiles) {
+        if (m.done || c.seen.has(m.id) || m.st.t > crew.trailS) continue;
+        const to = sub(m.st.pos, e.pos);
+        const R = length(to);
+        if (R > crew.seeRangeM) continue;
+        const body = qRotateInv(e.q, scale(to, 1 / Math.max(R, 1e-6)));
+        const fromTailDeg = Math.acos(Math.max(-1, Math.min(1, -body.x))) / DEG;
+        const watched = fromTailDeg < 60 ? crew.aspect.rear : fromTailDeg < 120 ? crew.aspect.side : crew.aspect.front;
+        if (watched <= 0) continue;
+        if (this.b.env.los && !lineOfSight(this.b.env.los, e.pos, m.st.pos, { k: K_OPTICAL }).clear) continue;
+        if (transmission(this.b.env.air, e.pos, m.st.pos, 'visible').t < crew.minVisibility) continue;
+        const near = 1 - (R / crew.seeRangeM) ** 2;
+        const p = 1 - Math.exp(-crew.seeRatePerS * watched * near * CREW_LOOK_S);
+        if (this.b.rng.next() >= p) continue;
+        c.seen.add(m.id);
+        this.events.push({ kind: 'crewSaw', time: this.time, targetId: t.id, targetName: t.data.name, missileId: m.id });
+        const start = Math.max(this.time + crew.reactionS * (0.7 + 0.6 * this.b.rng.next()), c.queue[c.queue.length - 1]?.atS ?? 0);
+        const pr = crew.program;
+        for (let i = 0; i < pr.salvos; i++) {
+          for (let f = 0; f < pr.flaresPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'flare' });
+          for (let f = 0; f < pr.chaffPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'chaff' });
+        }
+      }
+    }
+  }
+
+  // ---- Stepping ----
+
+  step(dt: number): void {
+    this.stepTargets(dt);
+    this.stepCrews();
+    this.slaveRail(dt * SEEKER_EVERY);
+    for (const m of this.missiles) {
+      if (m.done) continue;
+      const e = this.b.entity(m.id);
+      if (!e) continue;
+      e.pos = { ...m.st.pos };
+      e.vel = { ...m.st.vel };
+      e.q = velocityAttitude(m.st.vel);
+      // Every step in the last two seconds before it reaches the target.
+      const tgt = this.b.entity(m.seeker.targetId);
+      const ttg = tgt ? length(sub(tgt.pos, m.st.pos)) / Math.max(m.st.speedMs, 1) : Infinity;
+      m.seeker.everyTicks = ttg < 2 ? 1 : SEEKER_EVERY;
+    }
+    this.b.step(dt);
+    for (const m of this.missiles) if (!m.done) this.stepMissile(m, dt);
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      if (this.missiles[i]!.done) {
+        this.b.remove(this.missiles[i]!.id);
+        this.missiles.splice(i, 1);
+      }
+    }
+  }
+
+  private guidanceCommand(m: MissileInFlight, dt: number): Vec3 {
+    const s = m.seeker.state;
+    const g = m.guide;
+    const vel = m.st.vel;
+    if (m.st.t < RAIL_CLEAR_S) return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
+    if (s.mode === 'tracking' || s.mode === 'decoyed') {
+      // What the seeker measures: the bright-weighted middle of what it sees in its patch (the target, or a flare pulling it away), with its
+      // own slowly wandering aiming error.
+      const truth = s.aim;
+      const sigma = s.jitterDeg * DEG;
+      const k = dt / NOISE_TAU_S;
+      const rng = this.b.rng;
+      g.noise = add(scale(g.noise, 1 - k), { x: sigma * Math.sqrt(2 * k) * rng.normal(), y: sigma * Math.sqrt(2 * k) * rng.normal(), z: sigma * Math.sqrt(2 * k) * rng.normal() });
+      const nPerp = sub(g.noise, scale(truth, dot(g.noise, truth)));
+      const u = normalize(add(truth, nPerp));
+      if (g.u) {
+        const raw = scale(cross(g.u, u), 1 / Math.max(dt, 1e-6));
+        const a = Math.min(1, dt / GUIDE_TAU_S);
+        g.omega = add(scale(g.omega, 1 - a), scale(raw, a));
+      }
+      g.u = u;
+      return pnCommand(m.fs.navGain, u, g.omega, Math.max(m.st.speedMs, 300), vel);
+    }
+    if (s.mode === 'memory' && g.u) {
+      // Keep turning as the line was last seen turning.
+      g.u = normalize(add(g.u, scale(cross(g.omega, g.u), dt)));
+      return pnCommand(m.fs.navGain, g.u, g.omega, Math.max(m.st.speedMs, 300), vel);
+    }
+    return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
+  }
+
+  private stepMissile(m: MissileInFlight, dt: number): void {
+    if (!m.fooledBy && m.seeker.state.mode === 'decoyed') m.fooledBy = m.seeker.state.reason;
+    const cmd = this.guidanceCommand(m, dt);
+    m.prevPos = { ...m.st.pos };
+    stepMissileFlight(m.fs, m.st, cmd, this.windAt(m.st.pos, this.time), dt);
+    const w = m.weapon;
+    const armed = m.st.t >= (w.fuze?.armingS ?? 0.5);
+    // The fuze: a direct hit, or the closest pass inside its range, against any live target near the line it flew this step.
+    if (armed) {
+      for (const t of this.targets) {
+        if (t.down) continue;
+        const res = this.fuzeCheck(m, t, dt);
+        if (res) {
+          this.burst(m, res.pos, t, res.direct, res.partId, res.distanceM);
+          return;
+        }
+      }
+    }
+    const tgt = this.target(m.seeker.targetId);
+    if (tgt) m.closestM = Math.min(m.closestM, closestApproach(sub(m.prevPos, tgt.entity.pos), sub(m.st.vel, tgt.entity.vel), dt).distanceM);
+    // A seeker that has lost everything cannot find the target again from behind it: once it is flying away from the target, it has missed.
+    // (It would fly on until its speed ran out; the game calls the miss here so the message and the weapon camera do not wait for that.)
+    if (tgt && m.seeker.state.mode === 'lost' && m.st.t > 1) {
+      const rel = sub(m.st.pos, tgt.entity.pos);
+      if (dot(rel, sub(m.st.vel, tgt.entity.vel)) > 0 && length(rel) > 300) return this.end(m, 'lost its target');
+    }
+    const ground = Math.max(this.groundAt(m.st.pos.x, m.st.pos.y), 0);
+    if (m.st.pos.z <= ground) return this.end(m, 'hit the ground');
+    if (m.st.t > m.fs.maxFlightS) return this.end(m, 'ran out of time and self-destructed');
+    if (!m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
+  }
+
+  private fuzeCheck(m: MissileInFlight, t: CombatTarget, dt: number): { pos: Vec3; direct: boolean; partId: string | null; distanceM: number } | null {
+    const e = t.entity;
+    const spec = t.data.damage;
+    const reach = (w: WeaponSpec) => (w.fuze?.proximityM ?? 5);
+    const prox = reach(m.weapon);
+    // Quick reject: far from the target's middle.
+    const span = spec ? 30 : 10;
+    if (length(sub(m.st.pos, e.pos)) > span + prox + m.st.speedMs * dt + length(e.vel) * dt) return null;
+    // The missile's line this step, in the target's own axes (the target moved too; its attitude changes little in 10 ms).
+    const p0 = qRotateInv(e.q, sub(m.prevPos, sub(e.pos, scale(e.vel, dt))));
+    const p1 = qRotateInv(e.q, sub(m.st.pos, e.pos));
+    const N = 10;
+    let best = { d: Infinity, k: 0, part: null as string | null, p: p0 };
+    let firstInside = -1;
+    const dist = (p: Vec3) => (spec ? nearestPart(spec, t.damage, p) : { part: null, distanceM: Math.max(0, length(p) - 3) });
+    const at = (k: number) => add(p0, scale(sub(p1, p0), k / N));
+    const delay = m.weapon.fuze?.delayS ?? 0;
+    for (let k = 0; k <= N; k++) {
+      // Once the fuze has fired, the warhead goes off when its delay runs out (unless it strikes something first).
+      if (m.fuzeAtS !== null && this.time - dt + (k / N) * dt >= m.fuzeAtS) {
+        const r = dist(at(k));
+        return { pos: add(e.pos, qRotate(e.q, at(k))), direct: false, partId: r.part?.id ?? null, distanceM: r.distanceM };
+      }
+      const p = at(k);
+      const r = dist(p);
+      if (r.distanceM <= 0) return { pos: add(e.pos, qRotate(e.q, p)), direct: true, partId: r.part?.id ?? null, distanceM: 0 };
+      if (firstInside < 0 && r.distanceM <= prox) firstInside = k;
+      if (r.distanceM < best.d) best = { d: r.distanceM, k, part: r.part?.id ?? null, p };
+    }
+    if (delay > 0) {
+      // A delayed fuze: it fires the moment a target comes inside its range, and the warhead goes off a moment later, a few metres on.
+      if (m.fuzeAtS === null && firstInside >= 0) {
+        m.fuzeAtS = this.time - dt + (firstInside / N) * dt + delay;
+        if (m.fuzeAtS <= this.time) {
+          const f = Math.min(N, Math.max(0, ((m.fuzeAtS - (this.time - dt)) / dt) * N));
+          const r = dist(at(f));
+          return { pos: add(e.pos, qRotate(e.q, at(f))), direct: false, partId: r.part?.id ?? null, distanceM: r.distanceM };
+        }
+      }
+      return null;
+    }
+    // Closest pass reached inside this step (not still closing at its end), within fuze range: go off there.
+    if (best.d <= prox && best.k < N) return { pos: add(e.pos, qRotate(e.q, best.p)), direct: false, partId: best.part, distanceM: best.d };
+    return null;
+  }
+
+  private burst(m: MissileInFlight, pos: Vec3, primary: CombatTarget, direct: boolean, partId: string | null, missM: number): void {
+    const w = m.weapon;
+    let hits: PartHit[] = [];
+    let killed = false;
+    let cause: string | null = null;
+    if (w.warhead) {
+      const rho = atmosphere(pos.z).density;
+      for (const t of this.targets) {
+        if (t.down || !t.damage || !t.data.damage) continue;
+        if (length(sub(t.entity.pos, pos)) > BURST_REACH_M) continue;
+        const burstBody = qRotateInv(t.entity.q, sub(pos, t.entity.pos));
+        // The fragments fly out from a warhead that is itself moving fast past the target: in the target's frame the belt leans forwards.
+        const rel = sub(m.st.vel, t.entity.vel);
+        const axisBody = qRotateInv(t.entity.q, normalize(rel));
+        const wasDestroyed = t.damage.destroyed;
+        const r = applyBurst(t.data.damage, t.damage, w.warhead, burstBody, axisBody, rho, this.b.rng, t === primary && direct ? partId : null, length(rel));
+        if (t === primary) hits = r.hits;
+        if (t.damage.destroyed && !wasDestroyed) {
+          if (t === primary) { killed = true; cause = t.damage.cause; }
+          this.startFall(t);
+        }
+      }
+    }
+    this.events.push({ kind: 'burst', time: this.time, missileId: m.id, pos, targetId: primary.id, targetName: primary.data.name, missM, direct, hits, killed, cause });
+    m.done = true;
+    m.outcome = killed ? 'kill' : 'hit';
+  }
+
+  private end(m: MissileInFlight, reason: string): void {
+    m.done = true;
+    m.outcome = reason;
+    this.events.push({ kind: 'miss', time: this.time, missileId: m.id, pos: { ...m.st.pos }, reason, closestM: m.closestM, fooledBy: m.fooledBy });
+  }
+}
+
+function newCmState(fit: CountermeasureFit): CountermeasureState {
+  return { fit, left: fit.dispensers.map((d) => d.count), turn: { flare: 0, chaff: 0 }, seen: new Set(), queue: [], nextLookS: 0 };
+}
+
+/** Attitude with the nose along a velocity (no roll). */
+export function velocityAttitude(v: Vec3): Quat {
+  const hs = Math.hypot(v.x, v.y);
+  return attitudeFromEuler(Math.atan2(v.x, v.y), Math.atan2(v.z, Math.max(hs, 1e-9)), 0);
+}

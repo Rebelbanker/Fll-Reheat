@@ -1,0 +1,18 @@
+{
+  "name": "keflavik",
+  "crs": "local tangent plane: x east, y north (true north), z up, metres",
+  "origin_lat": 63.985,
+  "origin_lon": -22.6056,
+  "projection": "+proj=aeqd +lat_0=63.985 +lon_0=-22.6056 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs +type=crs",
+  "size": 501,
+  "post_spacing_m": 64.0,
+  "half_size_m": 16000.0,
+  "row_order": "north_to_south",
+  "col_order": "west_to_east",
+  "format": "float32 little-endian, metres above sea level (0 over water)",
+  "min_height_m": -2.0,
+  "max_height_m": 348.7702941894531,
+  "source": "IslandsDEM v1.0 10 m, National Land Survey of Iceland (CC BY 4.0), derived from ArcticDEM; resampled by averaging",
+  "source_url": "https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_10x10m_isn93_zmasl.tif",
+  "licence": "CC BY 4.0"
+}

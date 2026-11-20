@@ -1,0 +1,542 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/weapon.schema.json",
+  "title": "Weapon or pod definition (schemaVersion 1)",
+  "description": "One weapon, in SI units. Every number must be covered by an entry in 'provenance'. See claude/WEAPONS-PLAN.md section 5.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "class",
+    "inServiceYear",
+    "physical",
+    "carriage",
+    "provenance"
+  ],
+  "$defs": {
+    "pos": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "nonneg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "table": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    }
+  },
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "class": {
+      "enum": [
+        "aam-ir",
+        "aam-sarh",
+        "bomb",
+        "bomb-retarded",
+        "lgb",
+        "pod"
+      ]
+    },
+    "inServiceYear": {
+      "type": "integer",
+      "minimum": 1900,
+      "maximum": 2100
+    },
+    "physical": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "massKg",
+        "lengthM",
+        "diameterM",
+        "spanM",
+        "carriageDragAreaM2",
+        "rcsM2",
+        "drawing"
+      ],
+      "properties": {
+        "massKg": {
+          "$ref": "#/$defs/pos"
+        },
+        "lengthM": {
+          "$ref": "#/$defs/pos"
+        },
+        "diameterM": {
+          "$ref": "#/$defs/pos"
+        },
+        "spanM": {
+          "$ref": "#/$defs/pos"
+        },
+        "carriageDragAreaM2": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "rcsM2": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "drawing": {
+          "enum": [
+            "aim-9l",
+            "none"
+          ]
+        }
+      }
+    },
+    "carriage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stations",
+        "launcherMassKg",
+        "launcherDragAreaM2"
+      ],
+      "properties": {
+        "stations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "bay",
+              "pylon",
+              "wingtip"
+            ]
+          }
+        },
+        "launcherMassKg": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "launcherDragAreaM2": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "seeker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "band",
+        "fovDeg",
+        "gimbalDeg",
+        "trackRateDegS",
+        "memoryS",
+        "settleS",
+        "acquireSnr",
+        "loseSnr",
+        "noiseDeg",
+        "refRangeM"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "ir",
+            "sarh",
+            "laser",
+            "tv",
+            "radar"
+          ]
+        },
+        "band": {
+          "enum": [
+            "ir",
+            "visible",
+            "laser",
+            "radar-x",
+            "radar-s",
+            "radar-vhf"
+          ]
+        },
+        "fovDeg": {
+          "$ref": "#/$defs/pos"
+        },
+        "beamDeg": {
+          "$ref": "#/$defs/pos",
+          "description": "How close together (degrees, full angle) two things must be for the seeker to see them as one and steer for their middle. Default: fovDeg."
+        },
+        "gimbalDeg": {
+          "$ref": "#/$defs/pos"
+        },
+        "trackRateDegS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "memoryS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "settleS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "acquireSnr": {
+          "$ref": "#/$defs/pos"
+        },
+        "loseSnr": {
+          "$ref": "#/$defs/pos"
+        },
+        "noiseDeg": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "refRangeM": {
+          "$ref": "#/$defs/pos"
+        },
+        "ir": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sees",
+            "sunSnr",
+            "sunConeDeg",
+            "decoyRejection"
+          ],
+          "properties": {
+            "sees": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tailpipe",
+                "plume",
+                "skin"
+              ],
+              "properties": {
+                "tailpipe": {
+                  "$ref": "#/$defs/nonneg"
+                },
+                "plume": {
+                  "$ref": "#/$defs/nonneg"
+                },
+                "skin": {
+                  "$ref": "#/$defs/nonneg"
+                }
+              }
+            },
+            "sunSnr": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "sunConeDeg": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "decoyRejection": {
+              "$ref": "#/$defs/pos"
+            }
+          }
+        },
+        "radar": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "notchMs",
+            "clutterElevDeg",
+            "maxRangeM"
+          ],
+          "properties": {
+            "notchMs": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "clutterElevDeg": {
+              "type": "number"
+            },
+            "maxRangeM": {
+              "$ref": "#/$defs/pos"
+            },
+            "heightM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "dopplerGateMs": {
+              "$ref": "#/$defs/nonneg",
+              "description": "A Doppler radar tells two things apart when their speeds towards it differ by more than this (m/s)."
+            },
+            "rangeGateM": {
+              "$ref": "#/$defs/nonneg",
+              "description": "A pulse radar tells two things apart when they are farther apart in range than this (m)."
+            }
+          }
+        }
+      }
+    },
+    "motor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "propellantKg",
+        "boostThrustN",
+        "boostTimeS",
+        "sustainThrustN",
+        "sustainTimeS"
+      ],
+      "properties": {
+        "propellantKg": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "boostThrustN": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "boostTimeS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "sustainThrustN": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "sustainTimeS": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "aero": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "refAreaM2",
+        "cdMach",
+        "maxG"
+      ],
+      "properties": {
+        "refAreaM2": {
+          "$ref": "#/$defs/pos"
+        },
+        "cdMach": {
+          "$ref": "#/$defs/table"
+        },
+        "maxG": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "retardedCdMach": {
+          "$ref": "#/$defs/table"
+        },
+        "retardDeployS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "cnAlphaPerRad": {
+          "$ref": "#/$defs/pos",
+          "description": "Guided weapons: normal-force slope per radian of angle of attack, on refAreaM2 (how hard the fins and body push sideways for each degree)."
+        },
+        "cnMax": {
+          "$ref": "#/$defs/pos",
+          "description": "Guided weapons: the largest normal-force coefficient before the fins stall (with q and refAreaM2 this sets how hard it can turn when high and slow)."
+        }
+      }
+    },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "law",
+        "navGain",
+        "maxFlightS"
+      ],
+      "properties": {
+        "law": {
+          "enum": [
+            "pn",
+            "bang-bang"
+          ]
+        },
+        "navGain": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "maxFlightS": {
+          "$ref": "#/$defs/pos"
+        },
+        "minSpeedMs": {
+          "$ref": "#/$defs/nonneg",
+          "description": "Below this speed after the motor burns out the fins can no longer steer it usefully; it self-destructs."
+        }
+      }
+    },
+    "warhead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "totalMassKg",
+        "explosiveKgTnt",
+        "fragments"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "blast-frag",
+            "continuous-rod",
+            "expanding-rod",
+            "blast"
+          ]
+        },
+        "totalMassKg": {
+          "$ref": "#/$defs/pos"
+        },
+        "explosiveKgTnt": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "fragments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "massG",
+            "speedMs"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "massG": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "speedMs": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        },
+        "sprayHalfAngleDeg": {
+          "$ref": "#/$defs/nonneg",
+          "description": "Fragments fly out in a belt around the weapon's middle, this many degrees either side of square to its axis."
+        }
+      }
+    },
+    "fuze": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "armingS"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "proximity-ir",
+            "proximity-rf",
+            "impact",
+            "impact-delay"
+          ]
+        },
+        "armingS": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "proximityM": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "delayS": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "pod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gimbal",
+        "fovDeg",
+        "laserRangeM",
+        "daylightOnly"
+      ],
+      "properties": {
+        "gimbal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "azDeg",
+            "elMinDeg",
+            "elMaxDeg"
+          ],
+          "properties": {
+            "azDeg": {
+              "type": "number"
+            },
+            "elMinDeg": {
+              "type": "number"
+            },
+            "elMaxDeg": {
+              "type": "number"
+            }
+          }
+        },
+        "fovDeg": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "wide",
+            "narrow"
+          ],
+          "properties": {
+            "wide": {
+              "$ref": "#/$defs/pos"
+            },
+            "narrow": {
+              "$ref": "#/$defs/pos"
+            }
+          }
+        },
+        "laserRangeM": {
+          "$ref": "#/$defs/pos"
+        },
+        "daylightOnly": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sf2": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "string"
+        ]
+      },
+      "description": "Original Strike Fighters 2 values, when the weapon was converted from an SF2 mod."
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fields",
+          "status",
+          "note"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "cited",
+              "estimated"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

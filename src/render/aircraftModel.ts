@@ -1,0 +1,394 @@
+import {
+  BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh, MeshLambertMaterial,
+  MeshPhongMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Vector2, Vector3,
+} from 'three';
+import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec } from '../sim';
+import { atmosphere } from '../sim';
+import { makeStore } from './sidewinder';
+import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
+
+
+// The moving parts of the BAC TSR-2 (landing gear, afterburner flames) and, as a fallback, a stand-in airframe built from
+// simple shapes with correct size and layout. The real-looking body is a 3D model loaded by hull.ts.
+//
+// Positions are written as "fx" metres aft of the nose tip, "ry" metres right of the centreline, "up" metres above the
+// fuselage centreline, then moved so the centre of gravity (12.1 m behind the nose) is the model origin.
+
+const CG_FROM_NOSE = 12.1;
+/** Strength of the warm light the reheat flames throw on the airframe, per unit of flame (a full-reheat plume is 1). */
+const PLUME_LIGHT_CD = 4;
+const P = (fx: number, ry: number, up: number): Vector3 => new Vector3(ry, up, fx - CG_FROM_NOSE);
+
+const paint = new MeshLambertMaterial({ color: '#d9dcdc' });
+const paintUnder = new MeshLambertMaterial({ color: '#b7bcc0' });
+const dark = new MeshLambertMaterial({ color: '#34373a' });
+const metal = new MeshPhongMaterial({ color: '#59554f', shininess: 30 });
+const glass = new MeshPhongMaterial({ color: '#16222c', shininess: 90, specular: '#7088a0' });
+const rubber = new MeshLambertMaterial({ color: '#1d1d1f' });
+const strutMat = new MeshPhongMaterial({ color: '#b4b8bb', shininess: 60 });
+const red = new MeshLambertMaterial({ color: '#b3262c' });
+
+/** A thin flat panel through four coordinates (a convex quad), thickness t. */
+function panel(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: number): BufferGeometry {
+  const n = new Vector3().crossVectors(new Vector3().subVectors(p1, p0), new Vector3().subVectors(p3, p0)).normalize().multiplyScalar(t / 2);
+  const top = [p0, p1, p2, p3].map((p) => p.clone().add(n));
+  const bot = [p0, p1, p2, p3].map((p) => p.clone().sub(n));
+  const v: number[] = [];
+  const tri = (a: Vector3, b: Vector3, c: Vector3) => v.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  tri(top[0]!, top[1]!, top[2]!); tri(top[0]!, top[2]!, top[3]!);
+  tri(bot[0]!, bot[2]!, bot[1]!); tri(bot[0]!, bot[3]!, bot[2]!);
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    tri(top[i]!, bot[i]!, bot[j]!); tri(top[i]!, bot[j]!, top[j]!);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(v), 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function fuselage(): Mesh {
+  // Radius against distance from the nose (m).
+  const prof: Array<[number, number]> = [
+    [0, 0.0], [0.5, 0.16], [1.5, 0.34], [3.0, 0.52], [5.0, 0.70], [7.0, 0.90], [9.0, 1.08], [11.0, 1.18], [14.0, 1.26],
+    [18.0, 1.28], [21.0, 1.24], [24.0, 1.12], [26.0, 1.0], [26.6, 0.96],
+  ];
+  const pts = prof.map(([fx, r]) => new Vector2(r, fx));
+  const g = new LatheGeometry(pts, 28);
+  g.rotateX(Math.PI / 2);
+  g.translate(0, 0, -CG_FROM_NOSE);
+  g.scale(1, 0.92, 1);
+  return new Mesh(g, paint);
+}
+
+function wingSide(sign: number): Mesh {
+  // Cranked delta, leading edge swept about 60 degrees, with strong anhedral (the tip hangs below the root).
+  const dz = 1.4; // tip is 1.4 m below the root
+  const root = 1.1;
+  const tip = 5.65;
+  const p0 = P(7.0, sign * root, 0.15);
+  const p1 = P(15.5, sign * tip, 0.15 - dz);
+  const p2 = P(18.1, sign * tip, 0.15 - dz);
+  const p3 = P(19.0, sign * root, 0.15);
+  const m = new Mesh(panel(sign > 0 ? p0 : p3, sign > 0 ? p1 : p2, sign > 0 ? p2 : p1, sign > 0 ? p3 : p0, 0.34), paint);
+  return m;
+}
+
+function intake(sign: number): Group {
+  const g = new Group();
+  const box = new Mesh(new CylinderGeometry(0.62, 0.7, 3.4, 16).rotateX(Math.PI / 2), dark);
+  box.position.copy(P(12.4, sign * 1.75, -0.35));
+  g.add(box);
+  const cone = new Mesh(new ConeGeometry(0.46, 1.7, 16).rotateX(-Math.PI / 2), metal);
+  cone.position.copy(P(10.0, sign * 1.75, -0.35));
+  g.add(cone);
+  const trunk = new Mesh(new CylinderGeometry(0.55, 0.62, 5.2, 16).rotateX(Math.PI / 2), paintUnder);
+  trunk.position.copy(P(17.0, sign * 1.5, -0.35));
+  g.add(trunk);
+  return g;
+}
+
+/** One landing-gear unit as drawn: it is updated every frame from the sim's strut compression, retraction and steering. */
+interface GearRig {
+  group: Group;
+  /** Position the unit for this frame: strut compression (m), how far it has retracted (0 = down, 1 = up), nose-wheel angle (rad). */
+  update: (compression: number, retract: number, steer: number) => void;
+}
+
+const hubMat = new MeshPhongMaterial({ color: '#8f9498', shininess: 50 });
+const linkMat = new MeshPhongMaterial({ color: '#4a4d50', shininess: 40 });
+const DOWN = new Vector3(0, -1, 0);
+const smooth = (a: number, b: number, t: number): number => {
+  const x = Math.min(Math.max((t - a) / (b - a), 0), 1);
+  return x * x * (3 - 2 * x);
+};
+
+/** A unit-height cylinder (radius baked in) that update code can stretch between two points with placeRod. */
+function rod(radius: number, material: MeshPhongMaterial, parent: Group): Mesh {
+  const m = new Mesh(new CylinderGeometry(radius, radius, 1, 10), material);
+  parent.add(m);
+  return m;
+}
+const _axis = new Vector3();
+function placeRod(m: Mesh, a: Vector3, b: Vector3): void {
+  _axis.subVectors(b, a);
+  const len = Math.max(_axis.length(), 1e-4);
+  m.position.copy(a).addScaledVector(_axis, 0.5);
+  m.scale.y = len;
+  m.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), _axis.multiplyScalar(1 / len));
+}
+
+/** Default drawing for a unit whose data has no "drawing" block: one pair of wheels straight below the attach point. */
+function defaultDrawing(u: GearSpec): GearDrawing {
+  return {
+    rootM: [u.attachM[0], u.attachM[1], u.attachM[2]],
+    wheelRadiusM: 0.4, wheelWidthM: 0.26, axles: 1, axleSpacingM: 1.0, wheelsPerAxle: 2, legRadiusM: 0.13, retract: 'aft',
+  };
+}
+
+/**
+ * Builds one gear unit from its data. The top of the leg is hinged at `rootM` inside the airframe and the wheel end is
+ * wherever the sim puts it (attach point plus strut length), so a root set inboard of the attach point gives a leg that
+ * splays outward, and the splay changes a little as the strut compresses. The leg is an oleo (thick tube) with a piston
+ * and a two-bar torque link; a tandem bogie turns its beam flat before the whole leg swings up and back into the fuselage.
+ */
+export function makeGear(u: GearSpec): GearRig {
+  const d = u.drawing ?? defaultDrawing(u);
+  const [rx, ry, rz] = d.rootM;
+  const root = new Vector3(ry, -rz, -rx); // model axes: x right, y up, -z forward
+  const group = new Group();
+  group.position.copy(root);
+  const side = Math.sign(root.x);
+  const R = d.wheelRadiusM;
+  const lr = d.legRadiusM;
+
+  // The leg, drawn along -y in its own frame: oleo from the top to the collar, then the piston down to the bogie pivot.
+  const leg = new Group();
+  group.add(leg);
+  const oleo = new Mesh(new CylinderGeometry(lr, lr * 1.1, 1, 14), strutMat);
+  const piston = new Mesh(new CylinderGeometry(lr * 0.62, lr * 0.62, 1, 12), hubMat);
+  const collar = new Mesh(new CylinderGeometry(lr * 1.3, lr * 1.3, 0.14, 14), linkMat);
+  leg.add(oleo, piston, collar);
+  const linkUpper = rod(0.028, linkMat, leg);
+  const linkLower = rod(0.028, linkMat, leg);
+
+  // The wheels, on a bogie beam (two axles) or a single axle, turning about the leg's own axis for steering.
+  const bogie = new Group();
+  group.add(bogie);
+  const off = d.wheelsPerAxle === 2 ? d.wheelWidthM / 2 + 0.04 : 0;
+  const axleLen = (d.wheelsPerAxle === 2 ? 2 * off + d.wheelWidthM : d.wheelWidthM) + 0.1;
+  const zs = d.axles === 2 ? [-d.axleSpacingM / 2, d.axleSpacingM / 2] : [0];
+  for (const z of zs) {
+    const axle = new Mesh(new CylinderGeometry(0.06, 0.06, axleLen, 10).rotateZ(Math.PI / 2), linkMat);
+    axle.position.set(0, 0, z);
+    bogie.add(axle);
+    for (const o of d.wheelsPerAxle === 2 ? [-off, off] : [0]) {
+      const tyre = new Mesh(new CylinderGeometry(R, R, d.wheelWidthM, 22).rotateZ(Math.PI / 2), rubber);
+      tyre.position.set(o, 0, z);
+      const hub = new Mesh(new CylinderGeometry(R * 0.55, R * 0.55, d.wheelWidthM + 0.05, 16).rotateZ(Math.PI / 2), hubMat);
+      hub.position.set(o, 0, z);
+      bogie.add(tyre, hub);
+    }
+  }
+  if (d.axles === 2) {
+    const beam = new Mesh(new BoxGeometry(0.2, 0.18, d.axleSpacingM), strutMat);
+    bogie.add(beam);
+  }
+  const boss = new Mesh(new CylinderGeometry(lr * 0.95, lr * 0.95, 0.3, 12), linkMat);
+  bogie.add(boss);
+
+  // Where the wheel end sits when the strut is a little compressed: used to set the direction the leg swings to fold up.
+  const axleAt = (compression: number, out: Vector3): Vector3 => {
+    const len = Math.max(u.freeLengthM - compression, 0.3);
+    return out.set(u.attachM[1], -(u.attachM[2] + len) + R, -u.attachM[0]).sub(root);
+  };
+  const rest = axleAt(Math.min(0.2, u.strokeM / 2), new Vector3()).normalize();
+  // The model is only about 0.7 m either side of the centreline ahead of the centre of gravity (1.4 m wide behind it), so a leg
+  // that folds forward has to tuck in toward the middle and slide inboard early to stay inside the skin.
+  const stowed = d.retract === 'forward-inboard' ? new Vector3(-side * 0.1, -0.25, -0.96).normalize()
+    : d.retract === 'aft-inboard' ? new Vector3(-side * 0.3, -0.3, 0.9).normalize()
+    : d.retract === 'forward' ? new Vector3(0, 0, -1)
+    : new Vector3(0, 0, 1);
+  const swingTarget = new Quaternion().setFromUnitVectors(rest, stowed);
+  const identity = new Quaternion();
+  // A tandem bogie folds in two moves before the leg swings: the beam turns 90 degrees about the leg ("sideways"), then
+  // tips 90 degrees to lie along the leg ("up"), so the wheels stack in a narrow bay instead of spanning it.
+  const beamTurn = new Quaternion();
+  const beamTip = new Quaternion();
+  const beamTipFull = new Quaternion();
+  const beamAfterTurn = new Vector3(0, 0, 1).applyAxisAngle(rest, Math.PI / 2);
+  const alongLeg = rest.clone().multiplyScalar(beamAfterTurn.dot(rest) >= 0 ? 1 : -1);
+  beamTipFull.setFromUnitVectors(beamAfterTurn, alongLeg);
+  // The oleo (the fixed outer tube) ends at the collar, a metre above the bogie at rest; the piston slides out of it.
+  const restLength = axleAt(Math.min(0.2, u.strokeM / 2), new Vector3()).length();
+  const collarAt = Math.max(restLength - 1.0, restLength * 0.4);
+  const inboardShift = d.retract === 'forward-inboard' ? Math.min(Math.abs(root.x) * 0.65, 0.75)
+    : d.retract === 'aft-inboard' ? Math.min(Math.abs(root.x) * 0.6, 0.7) : 0;
+  const slideFrom = d.retract === 'forward-inboard' ? 0.15 : 0.5; // when the hinge starts to slide inboard
+
+  const v = new Vector3();
+  const a = new Vector3();
+  const b = new Vector3();
+  const k = new Vector3();
+  const update = (compression: number, retract: number, steer: number): void => {
+    axleAt(compression, v);
+    const length = Math.max(v.length(), 0.4);
+    const axis = v.clone().multiplyScalar(1 / length);
+    leg.quaternion.setFromUnitVectors(DOWN, axis);
+    oleo.scale.y = collarAt;
+    oleo.position.y = -collarAt / 2;
+    collar.position.y = -collarAt;
+    piston.scale.y = Math.max(length - collarAt, 0.05);
+    piston.position.y = -(collarAt + piston.scale.y / 2);
+    // Torque link: two bars meeting at a knee that sits forward of the leg.
+    a.set(0, -collarAt - 0.03, -lr * 1.5);
+    b.set(0, -length + 0.18, -lr * 1.2);
+    k.set(0, (a.y + b.y) / 2, -(lr + 0.2));
+    placeRod(linkUpper, a, k);
+    placeRod(linkLower, k, b);
+
+    bogie.position.copy(v);
+    if (d.axles === 2) {
+      beamTurn.setFromAxisAngle(axis, smooth(0, 0.3, retract) * (Math.PI / 2));
+      beamTip.copy(identity).slerp(beamTipFull, smooth(0.25, 0.55, retract));
+      bogie.quaternion.copy(beamTip).multiply(beamTurn);
+    } else {
+      bogie.quaternion.setFromAxisAngle(axis, -(u.steer ? steer : 0));
+    }
+    const swing = smooth(0.5, 1, retract);
+    group.quaternion.copy(identity).slerp(swingTarget, swing);
+    // As it folds, the whole hinge slides inboard so the top of the leg ends up well inside the skin.
+    group.position.x = root.x - side * inboardShift * smooth(slideFrom, Math.min(slideFrom + 0.5, 1), retract);
+    group.visible = retract < 0.97;
+  };
+  update(0.2, 0, 0);
+  return { group, update };
+}
+
+/** The built-in stand-in airframe: fuselage, wings, intakes, fin, rudder and moving tailplanes. Returns the rudder. */
+function addPlaceholderAirframe(body: Group, tails: Group[]): Group {
+  body.add(fuselage());
+
+  // Canopy and nose probe.
+  const canopy = new Mesh(new SphereGeometry(1, 20, 12), glass);
+  canopy.scale.set(0.62, 0.5, 2.1);
+  canopy.position.copy(P(7.6, 0, 0.95));
+  body.add(canopy);
+  const probe = new Mesh(new CylinderGeometry(0.03, 0.05, 1.8, 8).rotateX(Math.PI / 2), strutMat);
+  probe.position.copy(P(-0.7, 0, 0));
+  body.add(probe);
+  const radome = new Mesh(new SphereGeometry(0.2, 10, 8), dark);
+  radome.position.copy(P(0.12, 0, 0));
+  body.add(radome);
+
+  body.add(wingSide(1), wingSide(-1));
+  body.add(intake(1), intake(-1));
+
+  // Fin and rudder.
+  const fin = new Mesh(panel(P(15.5, 0, 1.0), P(21.8, 0, 3.6), P(23.4, 0, 3.6), P(23.4, 0, 1.0), 0.28), paint);
+  body.add(fin);
+  const rudder = new Group();
+  rudder.position.copy(P(23.4, 0, 0));
+  rudder.add(new Mesh(panel(new Vector3(0, 1.0, 0), new Vector3(0, 3.6, 0), new Vector3(0, 3.6, 1.9), new Vector3(0, 1.0, 2.9), 0.22), paint));
+  body.add(rudder);
+  const stripe = new Mesh(panel(P(21.2, 0, 2.6), P(22.3, 0, 3.6), P(23.4, 0, 3.6), P(23.4, 0, 2.6), 0.3), red);
+  body.add(stripe);
+
+  // All-moving tailplane halves, pivoting at the root.
+  for (const s of [1, -1]) {
+    const g = new Group();
+    g.position.copy(P(24.1, s * 0.95, -0.35));
+    const local = (fx: number, ry: number, dy: number) => new Vector3(s * ry, dy, fx - 24.1);
+    const q = s > 0
+      ? [local(22.6, 0, 0), local(25.0, 2.75, -0.45), local(26.4, 2.75, -0.45), local(26.2, 0, 0)]
+      : [local(26.2, 0, 0), local(26.4, 2.75, -0.45), local(25.0, 2.75, -0.45), local(22.6, 0, 0)];
+    g.add(new Mesh(panel(q[0]!, q[1]!, q[2]!, q[3]!, 0.18), paint));
+    body.add(g);
+    tails.push(g);
+  }
+
+  return rudder;
+}
+
+export interface AircraftModel {
+  root: Group;
+  /** Apply the aircraft's current state to the moving parts. */
+  update(s: SimState): void;
+  /** Show or hide each drawn store's missile (a fired missile leaves its rail behind). */
+  showStores(present: (s: StoreSpec) => boolean): void;
+}
+
+/**
+ * Builds the moving aircraft. With a `hull` (the supplied 3D model, already sized and placed by hull.ts) the body, wings,
+ * fin and tail come from it and stay fixed; without one, a simple built-in shape is used, with moving tail and rudder.
+ * Landing gear and afterburner flames are always built here, because they move with the flight state.
+ */
+export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: StoreSpec[] = []): AircraftModel {
+  const root = new Group();
+  const body = new Group();
+  root.add(body);
+
+  const tails: Group[] = [];
+  let rudder: Group | undefined;
+  if (hull) body.add(hull);
+  else rudder = addPlaceholderAirframe(body, tails);
+
+  // Engine nozzles and afterburner plumes.
+  // exhaustM is [forward, right, down] from the centre of gravity (the middle of each nozzle exit); model axes are x right, y up, -z forward.
+  const plumes: ReheatPlume[] = [];
+  const exhausts = spec.visual?.exhaustM ?? [[-15.0, -0.85, 0.1], [-15.0, 0.85, 0.1]];
+  const exitRadius = spec.visual?.exhaustRadiusM ?? DEFAULT_EXHAUST_RADIUS_M;
+  exhausts.forEach(([fx, ry, down]: [number, number, number], i: number) => {
+    if (!hull) {
+      const nozzle = new Mesh(new CylinderGeometry(0.66, 0.52, 1.6, 20, 1, true).rotateX(Math.PI / 2), metal);
+      (nozzle.material as MeshPhongMaterial).side = DoubleSide;
+      nozzle.position.set(ry, -down, -fx - 0.7);
+      body.add(nozzle);
+    }
+    const plume = new ReheatPlume(new Vector3(ry, -down, -fx), exitRadius, i + 1);
+    body.add(plume.group);
+    plumes.push(plume);
+  });
+  // The flame lights the airframe round the nozzles (tailplanes, fin, rear fuselage): one warm light between the two plumes, a few
+  // metres aft, brighter with the reheat. It stays in the scene at zero strength when the reheat is off, so no shader has to be rebuilt.
+  const plumeLight = new PointLight('#ff8a3c', 0, 8, 2);
+  if (exhausts.length > 0) {
+    const mid = exhausts.reduce((acc, [fx, ry, down]) => acc.add(new Vector3(ry, -down, -fx)), new Vector3()).multiplyScalar(1 / exhausts.length);
+    plumeLight.position.set(mid.x, mid.y, mid.z + 2.4);
+    body.add(plumeLight);
+  }
+
+  // Stores the loadout puts on the airframe that have a 3D model (so far the wingtip Sidewinders): fixed to the airframe, so built once.
+  // mountM is [forward, right, down] from the CG.
+  const drawnStores: Array<{ spec: StoreSpec; group: Group }> = [];
+  for (const st of stores) {
+    const store = makeStore(st);
+    store.position.set(st.mountM[1], -st.mountM[2], -st.mountM[0]);
+    body.add(store);
+    drawnStores.push({ spec: st, group: store });
+  }
+
+  // Landing gear: one rig per wheeled unit in the aircraft data (nose, left main, right main, ...).
+  const gears = spec.gear.units.filter((u) => u.kind === 'wheel').map((u) => ({ unit: u.name, steer: u.steer, rig: makeGear(u) }));
+  for (const g of gears) body.add(g.rig.group);
+  const tailBumper = new Mesh(new SphereGeometry(0.13, 8, 6), rubber);
+  const tb = spec.gear.units.find((u) => u.kind === 'skid');
+  if (tb) {
+    tailBumper.position.set(tb.attachM[1], -tb.attachM[2] - 0.2, -tb.attachM[0]);
+    body.add(tailBumper);
+  }
+
+  return {
+    root,
+    showStores(present: (s: StoreSpec) => boolean) {
+      for (const d of drawnStores) {
+        const m = d.group.getObjectByName('missile');
+        if (m) m.visible = present(d.spec);
+      }
+    },
+    update(s: SimState) {
+      const e = s.elevator;
+      const a = s.aileron;
+      // Elevator positive = trailing edge down = positive rotation about the model's right-hand axis.
+      if (tails.length === 2) {
+        tails[0]!.rotation.x = e + a * 0.35;
+        tails[1]!.rotation.x = e - a * 0.35;
+      }
+      if (rudder) rudder.rotation.y = -s.rudder;
+      for (const g of gears) {
+        const state = s.gear.find((x) => x.name === g.unit);
+        g.rig.update(state ? state.compression : 0, 1 - s.gearPos, g.steer ? s.steer : 0);
+      }
+      // Reheat plumes: the shape follows each engine's reheat and how thin the air is; the clock is wall time, so they flicker even when paused.
+      const delta = atmosphere(s.data.altitudeMsl).delta;
+      const now = performance.now() / 1000;
+      let glow = 0;
+      for (let i = 0; i < plumes.length; i++) {
+        const eng = s.engines[i];
+        plumes[i]!.update(eng ? eng.reheat : 0, delta, now);
+        glow += plumes[i]!.glow;
+      }
+      plumeLight.intensity = PLUME_LIGHT_CD * glow;
+    },
+  };
+}

@@ -1,0 +1,363 @@
+import {
+  AdditiveBlending, BufferAttribute, BufferGeometry, ConeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, NormalBlending, type Object3D,
+  Points, ShaderMaterial, type PerspectiveCamera, type Texture, Vector3,
+} from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadBinary } from '../data/binary';
+import { flareHeat, qRotate, type CombatEvent, type CombatTarget, type Engagement, type Vec3 } from '../sim';
+import { velocityAttitude } from '../sim/combat/engagement';
+import { modelOrientation, toThree } from './frames';
+import { makeAim9L } from './sidewinder';
+import { HDR_GAIN } from './postfx';
+
+// What the engagement looks like (build W3): the targets' 3D models, missiles in flight with their smoke trails, explosions, and smoke and
+// fire from damaged engines and tanks, and a wreck falling to the ground. Build CM1 adds flares (a white-hot point with a trail of white
+// smoke) and chaff (a faint silvery puff that spreads). Everything here only draws what src/sim/combat decides.
+
+const SMOKE_MAX = 6000;
+const GLOW_MAX = 1500;
+const FLARE_MAX = 64;
+
+const FLARE_VERT = /* glsl */ `
+attribute float size0;
+uniform float pxScale;
+varying float vSize;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  // A flare is a few metres of flame, but it is far too bright to look small: never less than a few pixels.
+  gl_PointSize = clamp(max(size0 * pxScale / max(-mv.z, 1.0), size0 > 0.0 ? 5.0 : 0.0), 0.0, 128.0);
+  vSize = size0;
+}`;
+const FLARE_FRAG = /* glsl */ `
+uniform float uHdrGain;
+varying float vSize;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float d = dot(c, c) * 4.0;
+  if (d > 1.0 || vSize <= 0.0) discard;
+  float core = exp(-d * 6.0);
+  float halo = (1.0 - d) * 0.45;
+  vec3 col = mix(vec3(1.0, 0.75, 0.45), vec3(1.0, 1.0, 0.95), core);
+  gl_FragColor = vec4(col, core + halo);
+  // These colours are written as display values. Drawn into the linear high-range image they are converted first, so the final encode gives the same colour back.
+  gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
+  gl_FragColor.rgb *= mix(1.0, uHdrGain, core);
+  gl_FragColor = linearToOutputTexel(gl_FragColor);
+}`;
+
+/** Burning flares: one bright point each, moved every frame. */
+class FlareCores {
+  readonly points: Points;
+  private readonly pos = new Float32Array(FLARE_MAX * 3);
+  private readonly size = new Float32Array(FLARE_MAX);
+  private readonly mat: ShaderMaterial;
+  constructor() {
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(this.pos, 3));
+    g.setAttribute('size0', new BufferAttribute(this.size, 1));
+    this.mat = new ShaderMaterial({
+      vertexShader: FLARE_VERT, fragmentShader: FLARE_FRAG, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { pxScale: { value: 600 }, uHdrGain: HDR_GAIN },
+    });
+    this.points = new Points(g, this.mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 13;
+  }
+  set(items: Array<{ p: Vector3; size: number }>, pxScale: number): void {
+    this.size.fill(0);
+    items.slice(0, FLARE_MAX).forEach((it, i) => {
+      this.pos[i * 3] = it.p.x;
+      this.pos[i * 3 + 1] = it.p.y;
+      this.pos[i * 3 + 2] = it.p.z;
+      this.size[i] = it.size;
+    });
+    this.mat.uniforms.pxScale!.value = pxScale;
+    const g = this.points.geometry;
+    g.getAttribute('position').needsUpdate = true;
+    g.getAttribute('size0').needsUpdate = true;
+  }
+}
+
+const SMOKE_VERT = /* glsl */ `
+attribute float birth;
+attribute float life;
+attribute float size0;
+attribute float shade;
+uniform float now;
+uniform float pxScale;
+varying float vAlpha;
+varying float vShade;
+void main() {
+  float age = now - birth;
+  float k = clamp(age / life, 0.0, 1.0);
+  vAlpha = (age < 0.0 || age > life) ? 0.0 : (1.0 - k) * (1.0 - k) * min(1.0, age * 10.0 + 0.2);
+  vShade = shade;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float size = size0 * (1.0 + 2.5 * k);
+  gl_PointSize = clamp(size * pxScale / max(-mv.z, 1.0), 0.0, 256.0);
+}`;
+const SMOKE_FRAG = /* glsl */ `
+varying float vAlpha;
+varying float vShade;
+uniform float glow;
+uniform float uHdrGain;
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float d = dot(c, c) * 4.0;
+  if (d > 1.0 || vAlpha <= 0.0) discard;
+  float a = vAlpha * (1.0 - d);
+  vec3 col = glow > 0.5 ? mix(vec3(1.0, 0.45, 0.1), vec3(1.0, 0.92, 0.6), vShade) : vec3(vShade);
+  gl_FragColor = vec4(col, glow > 0.5 ? a : a * 0.6);
+  // These colours are written as display values. Drawn into the linear high-range image they are converted first, so the final encode gives the same colour back.
+  gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
+  if (glow > 0.5) gl_FragColor.rgb *= mix(1.0, uHdrGain, vShade);
+  gl_FragColor = linearToOutputTexel(gl_FragColor);
+}`;
+
+/** A pool of soft round puffs (smoke) or glowing ones (fire, flashes), drawn as one set of points. */
+class Puffs {
+  readonly points: Points;
+  private readonly pos: Float32Array;
+  private readonly birth: Float32Array;
+  private readonly life: Float32Array;
+  private readonly size: Float32Array;
+  private readonly shade: Float32Array;
+  private next = 0;
+  private readonly mat: ShaderMaterial;
+  constructor(private readonly max: number, glow: boolean) {
+    const g = new BufferGeometry();
+    this.pos = new Float32Array(max * 3);
+    this.birth = new Float32Array(max).fill(-1e9);
+    this.life = new Float32Array(max).fill(1);
+    this.size = new Float32Array(max);
+    this.shade = new Float32Array(max);
+    g.setAttribute('position', new BufferAttribute(this.pos, 3));
+    g.setAttribute('birth', new BufferAttribute(this.birth, 1));
+    g.setAttribute('life', new BufferAttribute(this.life, 1));
+    g.setAttribute('size0', new BufferAttribute(this.size, 1));
+    g.setAttribute('shade', new BufferAttribute(this.shade, 1));
+    this.mat = new ShaderMaterial({
+      vertexShader: SMOKE_VERT, fragmentShader: SMOKE_FRAG, transparent: true, depthWrite: false,
+      blending: glow ? AdditiveBlending : NormalBlending, uniforms: { now: { value: 0 }, pxScale: { value: 600 }, glow: { value: glow ? 1 : 0 }, uHdrGain: HDR_GAIN },
+    });
+    this.points = new Points(g, this.mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = glow ? 12 : 11;
+  }
+  add(p: Vector3, now: number, life: number, size: number, shade: number): void {
+    const i = this.next;
+    this.next = (this.next + 1) % this.max;
+    this.pos[i * 3] = p.x;
+    this.pos[i * 3 + 1] = p.y;
+    this.pos[i * 3 + 2] = p.z;
+    this.birth[i] = now;
+    this.life[i] = life;
+    this.size[i] = size;
+    this.shade[i] = shade;
+    this.dirty = true;
+  }
+  private dirty = false;
+  update(now: number, pxScale: number): void {
+    this.mat.uniforms.now!.value = now;
+    this.mat.uniforms.pxScale!.value = pxScale;
+    if (!this.dirty) return;
+    const g = this.points.geometry;
+    for (const n of ['position', 'birth', 'life', 'size0', 'shade']) g.getAttribute(n).needsUpdate = true;
+    this.dirty = false;
+  }
+}
+
+interface TargetDraw {
+  root: Group;
+  crashedAt: number | null;
+}
+
+export class CombatView {
+  readonly group = new Group();
+  private readonly templates = new Map<string, Object3D>();
+  private readonly drawn = new Map<string, TargetDraw>();
+  private readonly missiles = new Map<string, { root: Group; flame: Mesh; last: Vector3 | null }>();
+  private readonly smoke = new Puffs(SMOKE_MAX, false);
+  private readonly glow = new Puffs(GLOW_MAX, true);
+  private readonly flares = new FlareCores();
+  /** Chaff clouds already drawn (each gets its puffs once, as it blooms). */
+  private readonly chaffSeen = new Map<string, number>();
+  private readonly tmp = new Vector3();
+  private readonly tmp2 = new Vector3();
+  private lastEmit = 0;
+
+  constructor(private readonly envMap: Texture, private readonly maxAnisotropy: number) {
+    this.group.add(this.smoke.points, this.glow.points, this.flares.points);
+  }
+
+  /** Load a target's 3D model (already at real size and in model axes) once; every target of that kind uses a copy. */
+  async loadModel(targetId: string, url: string): Promise<void> {
+    const buffer = await loadBinary(url, '3D target model');
+    const gltf = await new GLTFLoader().parseAsync(buffer, '');
+    gltf.scene.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as MeshStandardMaterial;
+      mat.envMap = this.envMap;
+      if (mat.map) mat.map.anisotropy = this.maxAnisotropy;
+      mat.needsUpdate = true;
+    });
+    this.templates.set(targetId, gltf.scene);
+  }
+
+  private targetRoot(t: CombatTarget): TargetDraw {
+    let d = this.drawn.get(t.id);
+    if (d) return d;
+    const root = new Group();
+    const tpl = this.templates.get(t.data.id);
+    if (tpl) root.add(tpl.clone());
+    else {
+      // No model of its own (the drone): an orange dart the size of the target.
+      const dart = new Mesh(new ConeGeometry(0.8, 7, 8), new MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.6 }));
+      dart.rotation.x = -Math.PI / 2;
+      root.add(dart);
+    }
+    this.group.add(root);
+    d = { root, crashedAt: null };
+    this.drawn.set(t.id, d);
+    return d;
+  }
+
+  /** Where a point given in a target's body axes (forward, right, down) is, in three.js world axes. */
+  private bodyPoint(t: CombatTarget, p: readonly [number, number, number], ahead: number, out: Vector3): Vector3 {
+    const e = t.entity;
+    const w = qRotate(e.q, { x: p[0], y: p[1], z: p[2] });
+    return toThree({ x: e.pos.x + w.x + e.vel.x * ahead, y: e.pos.y + w.y + e.vel.y * ahead, z: e.pos.z + w.z + e.vel.z * ahead }, out);
+  }
+
+  /**
+   * Draw the engagement as it stands. `ahead` (seconds, usually a little negative) moves things along their velocity to the moment being
+   * drawn, the same way the player's jet is drawn between two simulation steps.
+   */
+  update(eng: Engagement, camera: PerspectiveCamera, viewportPx: number, ahead: number, nowS: number): void {
+    const pxScale = viewportPx / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    const emit = nowS - this.lastEmit > 0.05;
+    if (emit) this.lastEmit = nowS;
+    // Targets.
+    for (const t of eng.targets) {
+      const d = this.targetRoot(t);
+      if (t.down) {
+        if (d.crashedAt === null) d.crashedAt = nowS;
+        d.root.visible = false;
+        continue;
+      }
+      const e = t.entity;
+      toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
+      modelOrientation(e.q, d.root.quaternion);
+      if (!emit || !t.damage || !t.data.damage) continue;
+      // Smoke from engines that are out, fire and smoke from what is burning; a falling wreck trails both.
+      for (const part of t.data.damage.parts) {
+        const ps = t.damage.parts[part.id]!;
+        if (!ps.destroyed && !ps.burning) continue;
+        const at: readonly [number, number, number] = part.engine !== undefined && t.data.enginesM?.[part.engine]
+          ? t.data.enginesM[part.engine]!
+          : [(part.box[0][0] + part.box[1][0]) / 2, (part.box[0][1] + part.box[1][1]) / 2, (part.box[0][2] + part.box[1][2]) / 2];
+        if (part.kind !== 'engine' && !ps.burning) continue;
+        this.bodyPoint(t, at, ahead, this.tmp);
+        this.smoke.add(this.tmp, nowS, ps.burning ? 9 : 6, ps.burning ? 9 : 5, ps.burning ? 0.12 : 0.35);
+        if (ps.burning || t.fall) this.glow.add(this.tmp, nowS, 0.35, 5, Math.random());
+      }
+      if (t.fall) {
+        this.bodyPoint(t, [0, 0, 0], ahead, this.tmp);
+        this.smoke.add(this.tmp, nowS, 12, 14, 0.1);
+        this.glow.add(this.tmp, nowS, 0.4, 9, Math.random());
+      }
+    }
+    // Missiles: the body along its flight path, a flame while the motor burns, and a smoke trail laid along the line it flew.
+    const live = new Set<string>();
+    for (const m of eng.missiles) {
+      live.add(m.id);
+      let d = this.missiles.get(m.id);
+      if (!d) {
+        const root = new Group();
+        const body = makeAim9L();
+        body.rotation.y = Math.PI / 2; // its nose along local +x -> model -z (forward)
+        root.add(body);
+        const flame = new Mesh(new ConeGeometry(0.09, 1.6, 8), new MeshBasicMaterial({ color: '#ffd28a', transparent: true, opacity: 0.85, blending: AdditiveBlending, depthWrite: false }));
+        flame.rotation.x = Math.PI / 2; // the cone's tip points back along +z (model axes: forward is -z)
+        flame.position.z = 2.2;
+        root.add(flame);
+        this.group.add(root);
+        d = { root, flame, last: null };
+        this.missiles.set(m.id, d);
+      }
+      const p = m.st.pos;
+      const v = m.st.vel;
+      toThree({ x: p.x + v.x * ahead, y: p.y + v.y * ahead, z: p.z + v.z * ahead }, d.root.position);
+      modelOrientation(velocityAttitude(v), d.root.quaternion);
+      d.flame.visible = m.st.motorOn;
+      d.flame.scale.setScalar(0.8 + 0.4 * Math.random());
+      // The trail: puffs every few metres back along the line flown since the last frame (thick while the motor burns, then thin).
+      const here = this.tmp.copy(d.root.position);
+      if (d.last) {
+        const gap = here.distanceTo(d.last);
+        const n = Math.min(40, Math.ceil(gap / (m.st.motorOn ? 5 : 12)));
+        for (let i = 0; i < n; i++) {
+          this.tmp2.lerpVectors(d.last, here, (i + 1) / n);
+          if (m.st.motorOn || m.st.t < 9) this.smoke.add(this.tmp2, nowS - (gap * (1 - (i + 1) / n)) / Math.max(m.st.speedMs, 1), m.st.motorOn ? 7 : 3, m.st.motorOn ? 2.2 : 1.0, 0.92);
+        }
+      }
+      d.last = (d.last ?? new Vector3()).copy(here);
+    }
+    for (const [id, d] of this.missiles) {
+      if (live.has(id)) continue;
+      this.group.remove(d.root);
+      this.missiles.delete(id);
+    }
+    // Flares: a white-hot point that flickers, sized by how hard it is burning, and a trail of white smoke. Chaff: a few faint silvery puffs
+    // while it blooms, spreading as they fade (real chaff is hard to see at all).
+    const cores: Array<{ p: Vector3; size: number }> = [];
+    const liveChaff = new Set<string>();
+    for (const d of eng.b.decoys) {
+      const p = toThree({ x: d.pos.x + d.vel.x * ahead, y: d.pos.y + d.vel.y * ahead, z: d.pos.z + d.vel.z * ahead }, new Vector3());
+      if (d.kind === 'flare') {
+        const peak = d.spec.flare?.peakHeat ?? 1;
+        const k = flareHeat(d.spec, d.ageS, d.pos.z) / peak;
+        if (k <= 0.01) continue;
+        // A fireball a metre or two across, with its glare (the shader never lets it shrink below a few pixels).
+        cores.push({ p, size: (0.9 + 1.3 * k) * (0.85 + 0.3 * Math.random()) });
+        if (emit) this.smoke.add(p, nowS, 4, 2.6, 0.88);
+      } else {
+        liveChaff.add(d.id);
+        const puffs = this.chaffSeen.get(d.id) ?? 0;
+        if (puffs < 6 && emit) {
+          this.smoke.add(p, nowS, 6, 8 + puffs * 3, 0.82);
+          this.chaffSeen.set(d.id, puffs + 1);
+        }
+      }
+    }
+    for (const id of this.chaffSeen.keys()) if (!liveChaff.has(id)) this.chaffSeen.delete(id);
+    this.flares.set(cores, pxScale);
+    this.smoke.update(nowS, pxScale);
+    this.glow.update(nowS, pxScale);
+  }
+
+  /** Bursts, misses and crashes: a flash and a cloud of smoke where they happened. */
+  onEvent(e: CombatEvent, nowS: number): void {
+    const at = (p: Vec3) => toThree(p, new Vector3());
+    if (e.kind === 'miss' && e.reason === 'lost its target') return; // it flies on out of sight; nothing to draw
+    if (e.kind === 'burst' || (e.kind === 'miss' && e.reason !== 'hit the ground')) {
+      const p = at(e.pos);
+      for (let i = 0; i < 6; i++) this.glow.add(p, nowS + i * 0.02, 0.5, 18 - i * 2, 0.6 + 0.4 * Math.random());
+      for (let i = 0; i < 14; i++) {
+        this.tmp.set(p.x + (Math.random() - 0.5) * 8, p.y + (Math.random() - 0.5) * 8, p.z + (Math.random() - 0.5) * 8);
+        this.smoke.add(this.tmp, nowS, 6 + Math.random() * 3, 7, 0.25 + Math.random() * 0.2);
+      }
+    } else if (e.kind === 'miss') {
+      const p = at(e.pos);
+      for (let i = 0; i < 10; i++) this.smoke.add(this.tmp.set(p.x, p.y + i * 2, p.z), nowS, 6, 8, 0.45);
+    } else if (e.kind === 'crash') {
+      const p = at(e.pos);
+      for (let i = 0; i < 12; i++) this.glow.add(this.tmp.set(p.x + (Math.random() - 0.5) * 40, p.y + Math.random() * 30, p.z + (Math.random() - 0.5) * 40), nowS + i * 0.05, 1.5, 60, Math.random());
+      for (let i = 0; i < 60; i++) {
+        this.smoke.add(this.tmp.set(p.x + (Math.random() - 0.5) * 60, p.y + i * 6, p.z + (Math.random() - 0.5) * 60), nowS + i * 0.08, 25, 40, 0.08 + Math.random() * 0.1);
+      }
+    }
+  }
+}
