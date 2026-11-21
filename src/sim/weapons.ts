@@ -28,7 +28,7 @@ export interface WeaponSpec {
     /** Average radar cross section of the store on the aircraft, X band, square metres. */
     rcsM2: number;
     /** Which 3D model draws it ('none' until a model exists). */
-    drawing: 'aim-9l' | 'none';
+    drawing: 'aim-9l' | 'bomb' | 'none';
   };
   carriage: {
     stations: StationKind[];
@@ -38,7 +38,7 @@ export interface WeaponSpec {
   };
   seeker?: SeekerSpec;
   motor?: { propellantKg: number; boostThrustN: number; boostTimeS: number; sustainThrustN: number; sustainTimeS: number };
-  aero?: { refAreaM2: number; cdMach: Table; maxG: number; cnAlphaPerRad?: number; cnMax?: number; retardedCdMach?: Table; retardDeployS?: number };
+  aero?: { refAreaM2: number; cdMach: Table; maxG: number; cnAlphaPerRad?: number; cnMax?: number; retardedCdMach?: Table; retardDeployS?: number; retardedRefAreaM2?: number };
   guidance?: { law: 'pn' | 'bang-bang'; navGain: number; maxFlightS: number; minSpeedMs?: number };
   warhead?: { type: 'blast-frag' | 'continuous-rod' | 'expanding-rod' | 'blast'; totalMassKg: number; explosiveKgTnt: number; fragments: { count: number; massG: number; speedMs: number }; sprayHalfAngleDeg?: number };
   fuze?: { type: 'proximity-ir' | 'proximity-rf' | 'impact' | 'impact-delay'; armingS: number; proximityM?: number; delayS?: number };
@@ -132,8 +132,14 @@ export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], we
   return out;
 }
 
-/** Add up what the stores do to the aircraft. */
-export function storesEffect(stores: CarriedStore[]): StoresEffect {
+/** Drag area of the open bomb-bay doors and the cavity behind them at full travel (m2, estimated). */
+export const BAY_DOOR_DRAG_M2 = 0.9;
+
+/**
+ * Add up what the stores do to the aircraft. `bayDoors` (0 shut, 1 open) is how far the bomb-bay doors are open: shut, the bay stores add no
+ * drag at all; open, the doors, the cavity and the bombs standing in the airstream all do.
+ */
+export function storesEffect(stores: CarriedStore[], bayDoors = 0): StoresEffect {
   const e: StoresEffect = { massKg: 0, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2: 0, rcsM2: 0, stores };
   for (const { station, weapon } of stores) {
     const m = weapon.physical.massKg + weapon.carriage.launcherMassKg + station.pylonMassKg;
@@ -149,8 +155,11 @@ export function storesEffect(stores: CarriedStore[]): StoresEffect {
     if (station.kind !== 'bay') {
       e.dragAreaM2 += weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2 + station.pylonDragAreaM2;
       e.rcsM2 += weapon.physical.rcsM2 + (station.pylonMassKg > 0 ? PYLON_RCS_M2 : 0);
+    } else if (bayDoors > 0) {
+      e.dragAreaM2 += (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2) * bayDoors;
     }
   }
+  if (bayDoors > 0) e.dragAreaM2 += BAY_DOOR_DRAG_M2 * bayDoors;
   return e;
 }
 
@@ -163,8 +172,11 @@ export function cgOffset(e: StoresEffect, totalMassKg: number): { x: number; y: 
 /** The stores that have a 3D model, as the renderer wants them (only the Sidewinder is drawn so far). */
 export function storesToDraw(stores: CarriedStore[]): StoreSpec[] {
   return stores
-    .filter((c) => c.weapon.physical.drawing === 'aim-9l')
-    .map((c) => ({ name: `${c.station.name} ${c.weapon.name}`, type: 'aim-9l' as const, mountM: c.station.posM }));
+    .filter((c) => c.weapon.physical.drawing === 'aim-9l' || c.weapon.physical.drawing === 'bomb')
+    .map((c) => ({
+      name: `${c.station.name} ${c.weapon.name}`, type: c.weapon.physical.drawing as 'aim-9l' | 'bomb', mountM: c.station.posM, inBay: c.station.kind === 'bay',
+      lengthM: c.weapon.physical.lengthM, diameterM: c.weapon.physical.diameterM, retarded: c.weapon.class === 'bomb-retarded',
+    }));
 }
 
 /** The loadout with this id, or the aircraft's first (default) one when the id is unknown or the loadout is not flyable yet. */

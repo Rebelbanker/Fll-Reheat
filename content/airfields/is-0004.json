@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0004",
+  "name": "Kárastaða Airport",
+  "referencePoint": {
+    "lat": 64.572789,
+    "lon": -21.898015,
+    "elevationM": 24.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 798,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 64.569641,
+          "lon": -21.901975,
+          "xM": 33726.9,
+          "yM": 65363.2,
+          "elevationM": 23.2
+        },
+        {
+          "id": "23",
+          "lat": 64.575938,
+          "lon": -21.894055,
+          "xM": 34098.6,
+          "yM": 66069.3,
+          "elevationM": 25.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

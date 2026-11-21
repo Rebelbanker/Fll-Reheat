@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHY",
+  "name": "Hrísey Airport",
+  "referencePoint": {
+    "lat": 65.989206,
+    "lon": -18.394035,
+    "elevationM": 25.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 576,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 65.991726,
+          "lon": -18.395415,
+          "xM": 191121.9,
+          "yM": 230083.9,
+          "elevationM": 26.2
+        },
+        {
+          "id": "36",
+          "lat": 65.986686,
+          "lon": -18.392655,
+          "xM": 191284.6,
+          "yM": 229531.4,
+          "elevationM": 24.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -2,6 +2,7 @@ import {
   Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, ShaderMaterial, UniformsLib,
   UniformsUtils, UnsignedByteType, Vector2, Vector3, Vector4, type IUniform, type Texture, type WebGLRenderer,
 } from 'three';
+import { spindrift } from '../sim/airEffects';
 import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
 import { cloudCommonGlsl } from './cloudShader';
 import {
@@ -46,6 +47,7 @@ uniform vec4 uOcParam;         // x chop, y foam threshold, z significant wave h
 uniform vec4 uOcParam2;        // x time (s, wraps hourly), y swell strength 0..1, z swash phase (rad), w surf-line phase (cycles)
 uniform vec4 uOcFoamUv;        // texture shifts so foam drifts with the water: xy coarse, zw fine
 uniform vec2 uOcWind;          // unit vector the wind blows towards (three x, z)
+uniform float uOcSpray;        // 0..1: how much of the surface the wind is tearing spray off (spindrift)
 uniform vec3 uOcSunDir;
 uniform vec3 uOcSunTint;
 uniform float uOcSunPower;
@@ -273,7 +275,11 @@ vec3 oceanColour(vec2 rel, vec2 dRx, vec2 dRy, vec3 toCam, float shoreD, vec3 sh
 
   vec3 foamCol = ocFoamColour(NL) * mix(0.62, 1.0, sunVis) * uWxLight.y * uWxGrade;
   col = mix(col, foamCol, foamAmt * 0.92);
-  return col + spec * (1.0 - foamAmt);
+  // Spindrift: in a gale the wind tears the tops off breaking waves and drives the spray along the surface in streaks (the bubble noise is already
+  // stretched along the wind), thickest where the sea is breaking. Far away the streaks blur into a general whitening.
+  float spray = uOcSpray * (0.16 + 0.55 * smoothstep(0.3, 0.85, tex)) * (0.3 + 0.7 * clamp(foam, 0.0, 1.0)) * mix(0.65, 1.0, resolved);
+  col = mix(col, foamCol * 1.05, clamp(spray, 0.0, 0.8));
+  return col + spec * (1.0 - foamAmt) * (1.0 - 0.6 * clamp(spray, 0.0, 1.0));
 }
 `;
 }
@@ -408,6 +414,9 @@ export class Ocean {
       uOcDeep: { value: new Color().setRGB(0.011, 0.043, 0.07) },
       uOcSss: { value: new Color().setRGB(0.02, 0.085, 0.1) },
       uOcFoamTex: { value: foamTexture() },
+      // Lakes (lakeShader.ts) are ruffled by the same wind as the sea: x is its speed in m/s.
+      uOcLake: { value: new Vector4(state.windMs, 0, 0, 0) },
+      uOcSpray: { value: spindrift(state.windMs) },
       // The weather's uniforms (cloud layers and shadows) ride along, so the sea sheet and the terrain's water pixels see them too.
       ...extraUniforms,
     };
@@ -471,6 +480,8 @@ export class Ocean {
     this.drift = [dx * 0.03 * state.windMs, dz * 0.03 * state.windMs];
     this.wind = [dx, dz];
     (this.uniforms.uOcWind!.value as Vector2).set(dx, dz);
+    (this.uniforms.uOcLake!.value as Vector4).x = state.windMs;
+    this.uniforms.uOcSpray!.value = spindrift(state.windMs);
   }
 
   /** Call every frame: `camera` in three.js axes, `timeS` is a steady clock in seconds (the waves move with it). */

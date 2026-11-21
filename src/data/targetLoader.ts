@@ -4,10 +4,13 @@ import type { ProvenanceEntry } from '../sim/aircraft';
 import schema from '../../content/schemas/target.schema.json';
 import signaturesSchema from '../../content/schemas/signatures.schema.json';
 import damageSchema from '../../content/schemas/damage.schema.json';
+import gunSchema from '../../content/schemas/gun.schema.json';
 import countermeasuresSchema from '../../content/schemas/countermeasures.schema.json';
 import { fitProblems } from './countermeasureLoader';
+import { damageProblems } from './damageCheck';
 import type { CountermeasureFitSpec } from '../sim/countermeasures';
 import type { DamageSpec } from '../sim/combat/damage';
+import type { GunSpec } from '../sim/combat/gun';
 import { DataFileError, plainEnglish, unlabelledFields, type ErrorLike } from './dataErrors';
 
 // Practice targets (content/targets/<id>/target.json): things to point sensors and weapons at (a drone, a Tu-95 Bear).
@@ -30,6 +33,8 @@ export interface TargetSpec {
   visual?: { model: string; credit?: string };
   signatures: Signatures;
   damage?: DamageSpec;
+  /** A defensive cannon and its gunner (build D1). */
+  gun?: GunSpec;
   /** Flares and chaff, and the crew that uses them (build CM1). */
   countermeasures?: CountermeasureFitSpec;
   provenance: ProvenanceEntry[];
@@ -38,6 +43,7 @@ export interface TargetSpec {
 const ajv = new Ajv({ allErrors: true, strict: false });
 ajv.addSchema(signaturesSchema);
 ajv.addSchema(damageSchema);
+ajv.addSchema(gunSchema);
 ajv.addSchema(countermeasuresSchema);
 const validate = ajv.compile(schema);
 
@@ -45,14 +51,12 @@ export function parseTarget(raw: unknown, file = 'This target file'): TargetSpec
   if (!validate(raw)) throw new DataFileError(file, [...new Set((validate.errors as ErrorLike[]).map(plainEnglish))]);
   const t = raw as unknown as TargetSpec;
   const problems: string[] = [];
-  const ids = new Set<string>();
-  for (const p of t.damage?.parts ?? []) {
-    if (ids.has(p.id)) problems.push(`Two damage parts are both called "${p.id}".`);
-    ids.add(p.id);
-    if (p.kind === 'structure' || p.kind === 'control') {
-      if (p.hp !== undefined) problems.push(`Damage part "${p.id}" is ${p.kind}: its hit points come from its box and structuralFactor, so it should not give "hp".`);
-    } else if (p.hp === undefined) problems.push(`Damage part "${p.id}" is a ${p.kind}: it needs its own "hp".`);
-    if (p.kind === 'engine' && (p.engine === undefined || p.engine >= (t.enginesM?.length ?? 0))) problems.push(`Engine part "${p.id}" needs "engine": the number of one of the engines in "enginesM".`);
+  problems.push(...damageProblems(t.damage, t.enginesM?.length ?? 0));
+  if (t.gun) {
+    if (!t.damage) problems.push('A target with a "gun" needs a "damage" block: the gunner is one of its damage parts.');
+    else if (!t.damage.parts.some((p) => p.id === t.gun!.crewPart && p.kind === 'crew')) problems.push(`The gun's "crewPart" ("${t.gun.crewPart}") must be one of the damage parts, of kind "crew".`);
+    if (t.gun.maxRangeM < t.gun.engageRangeM) problems.push('The gun\'s "maxRangeM" must be at least its "engageRangeM".');
+    if (t.gun.burst.maxS < t.gun.burst.minS || t.gun.burst.pauseMaxS < t.gun.burst.pauseMinS) problems.push('In the gun\'s "burst", each "max" must be at least its "min".');
   }
   problems.push(...fitProblems(t.countermeasures));
   if (problems.length > 0) throw new DataFileError(file, problems);

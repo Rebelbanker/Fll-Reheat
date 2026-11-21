@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBD",
+  "name": "Bildudalur Airport",
+  "iata": "BIU",
+  "referencePoint": {
+    "lat": 65.641286,
+    "lon": -23.54611,
+    "elevationM": 5.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 940,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 65.637556,
+          "lon": -23.550861,
+          "xM": -43532.0,
+          "yM": 184567.2,
+          "elevationM": 2.6
+        },
+        {
+          "id": "23",
+          "lat": 65.645017,
+          "lon": -23.541358,
+          "xM": -43082.1,
+          "yM": 185392.5,
+          "elevationM": 7.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

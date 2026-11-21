@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-borgarnes-6456",
+  "name": "Airstrip near Borgarnes",
+  "referencePoint": {
+    "lat": 64.563278,
+    "lon": -21.991457,
+    "elevationM": 12.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 487,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 64.561414,
+          "lon": -21.994098,
+          "xM": 29320.1,
+          "yM": 64400.4,
+          "elevationM": 11.4
+        },
+        {
+          "id": "22",
+          "lat": 64.565142,
+          "lon": -21.988817,
+          "xM": 29569.3,
+          "yM": 64818.4,
+          "elevationM": 12.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

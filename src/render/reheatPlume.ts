@@ -215,7 +215,7 @@ const FRAGMENT = /* glsl */ `
     // These colours are written as display values. Drawn into the linear high-range image they are converted first, so the final encode gives the same colour back.
     gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
     // The hottest parts are brighter than the screen's white (when the high-range image is in use), which is what makes them glow.
-    gl_FragColor.rgb *= mix(1.0, 1.0 + (uHdrGain - 1.0) * 0.4, smoothstep(0.6, 1.0, max(col.r, max(col.g, col.b)) / max(alpha, 0.05)));
+    gl_FragColor.rgb *= mix(1.0, 1.0 + (uHdrGain - 1.0) * 0.28, smoothstep(0.6, 1.0, max(col.r, max(col.g, col.b)) / max(alpha, 0.05)));
     gl_FragColor = linearToOutputTexel(gl_FragColor);
   }`;
 
@@ -265,9 +265,9 @@ export class ReheatPlume {
         uExpand: { value: 1 },
         uHeat: { value: 1 },
         uDiamond: { value: 1 },
-        uBright: { value: 1.5 },
+        uBright: { value: 1.0 },
         uHdrGain: HDR_GAIN,
-        uKappa: { value: 1.15 },
+        uKappa: { value: 0.85 },
         uHalo: { value: 0.12 },
         uSeed: { value: new Vector2(seed * 7.31, seed * 3.17) },
         uCam: { value: this.camLocal },
@@ -319,7 +319,7 @@ export class ReheatPlume {
     u.uHeat!.value = 0.62 + 0.38 * reheat;
     // A flame that has only just lit shows few, weak diamonds; they sharpen as the reheat comes up.
     u.uDiamond!.value = Math.min(Math.max((reheat - 0.12) / 0.6, 0), 1);
-    u.uBright!.value = 1.30 + 0.45 * reheat;
+    u.uBright!.value = 0.90 + 0.30 * reheat;
     u.uHalo!.value = 0.012 + 0.03 * reheat;
   }
 

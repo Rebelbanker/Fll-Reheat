@@ -1,0 +1,169 @@
+import type { Rng } from '../battle/rng';
+import { blastKpa, fragmentSpeed, poisson, type WarheadSpec } from './damage';
+import type { Vec3 } from '../vec';
+
+// Things on the ground to bomb (build W1): trucks, tanks, a radar van, a missile launcher, a bunker, a hangar, a runway section, and a bombing
+// circle that only measures where a bomb landed. Each is a box with a few numbers for how it dies:
+//  - blast: a bomb's overpressure at the target (kilopascals) as a fraction of what destroys it, squared (so a near miss hurts a lot, a far one barely);
+//  - fragments: how many of the bomb's steel pieces reach it (they spread over the ground side of the burst and thin out with distance squared),
+//    and how many hits destroy it. Armoured things are not hurt by fragments at all.
+// A bomb that goes off buried (a delay fuze) is worth more against hard targets and much less against soft ones. These numbers are estimates made
+// for the game, not from any weapons-effects manual.
+
+export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'bunker' | 'hangar' | 'runway' | 'marker';
+
+export interface GroundTargetType {
+  id: string;
+  name: string;
+  kind: GroundKind;
+  /** Length along its heading, width, height (m). */
+  sizeM: [number, number, number];
+  /** Blast overpressure that destroys it by itself (kPa). */
+  killKpa: number;
+  /** Fragment hits that destroy it, or null if fragments cannot hurt it. */
+  fragHitsToKill: number | null;
+  /** Area the fragments see (m2). */
+  presentedM2: number;
+  /** Hard targets gain from a delay fuze; soft ones lose. */
+  hard: boolean;
+  /** Burns after it is destroyed. */
+  burns: boolean;
+  /** A marker is never hurt: it only measures where bombs fall. */
+  scoring: boolean;
+}
+
+export interface RangeEntry { type: string; dx: number; dy: number; headingDeg: number }
+export interface RangeLayout {
+  id: string;
+  name: string;
+  /** Map metres (east, north of the middle of Keflavik's runway). */
+  centre: { x: number; y: number };
+  entries: RangeEntry[];
+}
+
+export interface GroundTarget {
+  uid: string;
+  type: GroundTargetType;
+  /** Middle of its base on the ground. */
+  pos: Vec3;
+  headingRad: number;
+  /** 0 untouched, 1 destroyed. */
+  damage: number;
+  destroyed: boolean;
+}
+
+const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'bunker', 'hangar', 'runway', 'marker'];
+
+const num = (v: unknown, what: string, where: string, min = -Infinity): number => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min) throw new Error(`${where}: "${what}" must be a number${min > -Infinity ? ` of at least ${min}` : ''}.`);
+  return v;
+};
+
+export function parseGroundTypes(raw: unknown, where: string): GroundTargetType[] {
+  const list = (raw as { types?: unknown[] } | null)?.types;
+  if (!Array.isArray(list) || list.length === 0) throw new Error(`${where}: needs a "types" list.`);
+  const out: GroundTargetType[] = [];
+  for (const r of list as Array<Record<string, unknown>>) {
+    const id = String(r.id ?? '');
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new Error(`${where}: a ground target needs an "id" of lower-case letters, digits and dashes.`);
+    const w = `${where}, target "${id}"`;
+    const kind = r.kind as GroundKind;
+    if (!KINDS.includes(kind)) throw new Error(`${w}: "kind" must be one of ${KINDS.join(', ')}.`);
+    const size = r.sizeM as number[] | undefined;
+    if (!Array.isArray(size) || size.length !== 3) throw new Error(`${w}: "sizeM" must be [length, width, height].`);
+    out.push({
+      id, name: String(r.name ?? id), kind,
+      sizeM: [num(size[0], 'sizeM[0]', w, 0.1), num(size[1], 'sizeM[1]', w, 0.1), num(size[2], 'sizeM[2]', w, 0)],
+      killKpa: num(r.killKpa, 'killKpa', w, 1),
+      fragHitsToKill: r.fragHitsToKill === null || r.fragHitsToKill === undefined ? null : num(r.fragHitsToKill, 'fragHitsToKill', w, 1),
+      presentedM2: num(r.presentedM2, 'presentedM2', w, 0),
+      hard: r.hard === true,
+      burns: r.burns === true,
+      scoring: r.scoring === true,
+    });
+  }
+  if (new Set(out.map((t) => t.id)).size !== out.length) throw new Error(`${where}: two ground targets have the same id.`);
+  return out;
+}
+
+export function parseRange(raw: unknown, types: GroundTargetType[], where: string): RangeLayout {
+  const r = raw as { id?: unknown; name?: unknown; centre?: { x?: unknown; y?: unknown }; entries?: unknown[] } | null;
+  if (!r || typeof r.id !== 'string') throw new Error(`${where}: needs an "id".`);
+  const entries: RangeEntry[] = [];
+  for (const e of (r.entries ?? []) as Array<Record<string, unknown>>) {
+    const type = String(e.type ?? '');
+    if (!types.some((t) => t.id === type)) throw new Error(`${where}: the range lists a "${type}" but there is no ground target of that name.`);
+    entries.push({ type, dx: num(e.dx, 'dx', where), dy: num(e.dy, 'dy', where), headingDeg: typeof e.headingDeg === 'number' ? e.headingDeg : 0 });
+  }
+  if (entries.length === 0) throw new Error(`${where}: the range has no targets.`);
+  return { id: r.id, name: String(r.name ?? r.id), centre: { x: num(r.centre?.x, 'centre.x', where), y: num(r.centre?.y, 'centre.y', where) }, entries };
+}
+
+/** Put the range's targets on the ground. */
+export function buildRange(layout: RangeLayout, types: GroundTargetType[], groundAt: (x: number, y: number) => number): GroundTarget[] {
+  return layout.entries.map((e, i) => {
+    const type = types.find((t) => t.id === e.type)!;
+    const x = layout.centre.x + e.dx;
+    const y = layout.centre.y + e.dy;
+    return { uid: `${type.id}-${i + 1}`, type, pos: { x, y, z: Math.max(0, groundAt(x, y)) }, headingRad: (e.headingDeg * Math.PI) / 180, damage: 0, destroyed: false };
+  });
+}
+
+/** Distance (m) from a map point to the edge of the target's footprint (0 inside), and whether the point is inside. */
+export function footprintDistance(t: GroundTarget, x: number, y: number, margin = 0): number {
+  // The target's own axes: along its heading (forward) and across it.
+  const dx = x - t.pos.x;
+  const dy = y - t.pos.y;
+  const fx = Math.sin(t.headingRad);
+  const fy = Math.cos(t.headingRad);
+  const along = Math.abs(dx * fx + dy * fy);
+  const across = Math.abs(dx * fy - dy * fx);
+  const ex = Math.max(0, along - t.type.sizeM[0] / 2 - margin);
+  const ey = Math.max(0, across - t.type.sizeM[1] / 2 - margin);
+  return Math.hypot(ex, ey);
+}
+
+export const insideFootprint = (t: GroundTarget, x: number, y: number, margin = 0): boolean => footprintDistance(t, x, y, margin) === 0;
+
+/** Ground bursts reflect off the ground, so they are worth more than the same charge in free air (estimated). */
+const SURFACE_BURST_FACTOR = 1.8;
+/** A buried burst (delay fuze): against hard targets the shock is carried through the ground; against soft ones most of the blast goes into the earth. */
+const BURIED_HARD = 2.5;
+const BURIED_SOFT = 0.7;
+const BURIED_FRAGMENTS = 0.15;
+/** Fragments slower than this do nothing useful. */
+const MIN_FRAGMENT_SPEED = 400;
+
+export interface GroundBurstResult {
+  uid: string;
+  name: string;
+  /** Distance from the burst to the target's nearest edge (m). */
+  r: number;
+  kpa: number;
+  fragmentHits: number;
+  damageAdded: number;
+  destroyedNow: boolean;
+}
+
+/** What one burst at `burst` does to one target. Mutates the target; the random part (how many fragments hit) comes from `rng`. */
+export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho: number, rng: Rng, buried: boolean): GroundBurstResult | null {
+  if (t.type.scoring || t.destroyed) return null;
+  const flat = footprintDistance(t, burst.x, burst.y);
+  const r = Math.max(0.5, Math.hypot(flat, Math.max(0, burst.z - t.pos.z - t.type.sizeM[2])));
+  const yieldKg = w.explosiveKgTnt * SURFACE_BURST_FACTOR * (buried ? (t.type.hard ? BURIED_HARD : BURIED_SOFT) : 1);
+  const kpa = blastKpa(r, yieldKg);
+  let damage = Math.min(3, (kpa / t.type.killKpa) ** 2);
+  // Fragments: spread over the half-sphere above the ground, thinning with distance squared from the burst to the middle of the target.
+  const rc = Math.max(1, Math.hypot(t.pos.x - burst.x, t.pos.y - burst.y, t.pos.z + t.type.sizeM[2] / 2 - burst.z));
+  let hits = 0;
+  if (t.type.fragHitsToKill !== null && fragmentSpeed(w, rc, rho) >= MIN_FRAGMENT_SPEED) {
+    const density = (w.fragments.count * (buried ? BURIED_FRAGMENTS : 1)) / (2 * Math.PI * rc * rc);
+    hits = poisson(rng, density * t.type.presentedM2);
+    damage += hits / t.type.fragHitsToKill;
+  }
+  if (damage < 0.001) return { uid: t.uid, name: t.type.name, r, kpa, fragmentHits: hits, damageAdded: 0, destroyedNow: false };
+  t.damage = Math.min(1, t.damage + damage);
+  const destroyedNow = t.damage >= 1;
+  if (destroyedNow) t.destroyed = true;
+  return { uid: t.uid, name: t.type.name, r, kpa, fragmentHits: hits, damageAdded: damage, destroyedNow };
+}

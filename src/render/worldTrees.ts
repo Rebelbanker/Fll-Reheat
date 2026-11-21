@@ -1,117 +1,27 @@
-import { BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial } from 'three';
+import { Color, Group, InstancedBufferAttribute, InstancedMesh, Vector4 } from 'three';
+import type { MeshLambertMaterial } from 'three';
 import type { World } from '../sim';
 import { LC_CELLS, LC_CELL_M, type LandCoverField } from '../world/landcover';
 import type { LoadedWorld } from '../world/loadWorld';
 import { meshHeightAt } from '../world/tileMesh';
-import { TREE_STRIDE, plantTrees, type TreePlan } from '../world/trees';
+import { SPECIES, TREE_STRIDE, plantTrees, type Species, type TreePlan } from '../world/trees';
+import { SCENERY_PROFILES, treeFarLevelWanted, type SceneryProfile } from '../world/scenery';
+import { FOLIAGE_TINT, treeGeometry } from './treeModels';
+import { newTreeRange, newTreeSway, swayStrength, treeMaterial } from './treeMaterial';
+import { setTreeShadowSun, shadowQuad, treeShadowMaterial, treeShadowSun } from './treeShadow';
+import { travelDirection } from './oceanSpectrum';
 
 // Trees where Iceland has forests: birch and willow woods, and the planted spruce, pine and larch. Placement comes from the ground-cover
 // map (src/world/trees.ts). They are drawn in instanced batches of 1.6 km squares, like the buildings, at two densities: dense and
 // detailed close to the aircraft, sparse with bigger crowns farther out. Beyond the far range the forest is only colour on the ground
 // (the satellite photo and the ground shader's forest class), which at that distance reads the same.
 
-/** Dense trees within this distance of the aircraft. */
-export const TREE_NEAR_M = 800;
-/** Sparse, larger trees from the near range out to here. */
-export const TREE_FAR_M = 3000;
+// How far the two levels reach, how many trees there are, and how detailed they are all come from the scenery tier (src/world/scenery.ts): by default,
+// dense trees within 800 m of the aircraft and sparse, larger trees from there out to 3 km.
 /** A batch is a 80 x 80 cell (1.6 km) square of a tile. */
 export const TREE_BATCH_CELLS = 80;
 const BATCH_M = TREE_BATCH_CELLS * LC_CELL_M;
 const PER_SIDE = LC_CELLS / TREE_BATCH_CELLS;
-
-type Species = 0 | 1; // 0 conifer, 1 broadleaved
-
-/** A spruce. Near: two flared cones stacked. Far: one plain cone. Base on y = 0, height 1, width 1 (diameter at the lowest tier). */
-function coniferGeometry(near: boolean): BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const sides = near ? 6 : 5;
-  const tier = (y0: number, y1: number, r0: number, r1: number, shade0: number, shade1: number) => {
-    for (let i = 0; i < sides; i++) {
-      const a0 = (i / sides) * Math.PI * 2;
-      const a1 = ((i + 1) / sides) * Math.PI * 2;
-      const p = (y: number, r: number, a: number): [number, number, number] => [Math.cos(a) * r, y, Math.sin(a) * r];
-      // Outward-facing triangles (counter-clockwise seen from outside); a tier that ends in a point needs only one triangle.
-      const quad = [p(y0, r0, a0), p(y0, r0, a1), p(y1, r1, a1), p(y1, r1, a0)] as const;
-      const sh = [shade0, shade0, shade1, shade1];
-      const tri = r1 === 0 ? [0, 3, 1] : [0, 2, 1, 0, 3, 2];
-      for (const t of tri) {
-        pos.push(...quad[t]!);
-        col.push(sh[t]!, sh[t]!, sh[t]!);
-      }
-    }
-  };
-  if (near) {
-    tier(0.0, 0.62, 0.5, 0.2, 0.55, 0.95);
-    tier(0.38, 1.0, 0.36, 0.0, 0.7, 1.0);
-  } else {
-    tier(0.0, 1.0, 0.5, 0.0, 0.6, 1.0);
-  }
-  return finish(pos, col);
-}
-
-/**
- * A birch or willow. Near: a short dark trunk under a rounded crown. Far: a plain double cone (a diamond). Base on y = 0, height 1,
- * crown width 1.
- */
-function broadGeometry(near: boolean): BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const add = (p: [number, number, number], s: number) => {
-    pos.push(...p);
-    col.push(s, s, s);
-  };
-  const ring = (y: number, r: number, sides: number): Array<[number, number, number]> =>
-    Array.from({ length: sides }, (_, i) => [Math.cos((i / sides) * Math.PI * 2) * r, y, Math.sin((i / sides) * Math.PI * 2) * r]);
-  /** Joins two rings with a band of triangles (outward-facing). */
-  const band = (a: Array<[number, number, number]>, sa: number, b: Array<[number, number, number]>, sb: number) => {
-    const n = a.length;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      add(a[i]!, sa); add(a[j]!, sa); add(b[j]!, sb);
-      add(a[i]!, sa); add(b[j]!, sb); add(b[i]!, sb);
-    }
-  };
-  if (near) {
-    const sides = 6;
-    // Trunk: a thin dark prism up into the crown.
-    band(ring(0, 0.05, 4), 0.25, ring(0.4, 0.05, 4), 0.25);
-    const rings = [
-      { pts: ring(0.28, 0.28, sides), shade: 0.5 },
-      { pts: ring(0.46, 0.5, sides), shade: 0.8 },
-      { pts: ring(0.7, 0.46, sides), shade: 1.0 },
-      { pts: ring(0.9, 0.22, sides), shade: 1.0 },
-    ];
-    for (let k = 0; k < rings.length - 1; k++) band(rings[k]!.pts, rings[k]!.shade, rings[k + 1]!.pts, rings[k + 1]!.shade);
-    const top = rings[3]!;
-    for (let i = 0; i < sides; i++) {
-      const j = (i + 1) % sides;
-      add(top.pts[i]!, 1.0); add(top.pts[j]!, 1.0); add([0, 1, 0], 1.05);
-    }
-    const bottom = rings[0]!;
-    for (let i = 0; i < sides; i++) {
-      const j = (i + 1) % sides;
-      add(bottom.pts[j]!, 0.35); add(bottom.pts[i]!, 0.35); add([0, 0.2, 0], 0.3);
-    }
-  } else {
-    const mid = ring(0.45, 0.5, 5);
-    for (let i = 0; i < 5; i++) {
-      const j = (i + 1) % 5;
-      add(mid[i]!, 0.8); add(mid[j]!, 0.8); add([0, 1, 0], 1.05);
-      add(mid[j]!, 0.5); add(mid[i]!, 0.5); add([0, 0.1, 0], 0.4);
-    }
-  }
-  return finish(pos, col);
-}
-
-function finish(pos: number[], col: number[]): BufferGeometry {
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
-  return g;
-}
 
 interface Batch {
   tx: number;
@@ -136,18 +46,27 @@ export interface TreeStats {
 
 export class WorldTrees {
   readonly group = new Group();
-  /** Indexed [level][species]: level 0 is the detailed near set, level 1 the plain far set. */
-  private geometries: [[BufferGeometry, BufferGeometry], [BufferGeometry, BufferGeometry]] = [
-    [coniferGeometry(true), broadGeometry(true)],
-    [coniferGeometry(false), broadGeometry(false)],
-  ];
-  private material = new MeshLambertMaterial({ vertexColors: true });
+  /** The wind the near trees sway in (see treeMaterial.ts); set each frame by `setWind`. */
+  private sway = newTreeSway();
+  /** The distances the two levels fade at, shared by the tree and shadow shaders. */
+  private range;
+  /** Per level: the tree material (the near one sways and dissolves out, the far one dissolves in and out). */
+  private materials: [MeshLambertMaterial, MeshLambertMaterial];
+  /** Per level: the material for every tree's ground shadow (see treeShadow.ts); both read one sun, set each frame by `setSun`. */
+  private sunUniform = { value: new Vector4(0, 1, 1, 0) };
+  private shadowMaterials: [ReturnType<typeof treeShadowMaterial>, ReturnType<typeof treeShadowMaterial>];
   private batches = new Map<string, Batch>();
-  private tint: [Color, Color, Color, Color] = [new Color('#173d22'), new Color('#24562b'), new Color('#3d6528'), new Color('#6a8a35')];
+  /** Per species: the foliage colour at a tint of 0 and of 1 (linear). */
+  private tint = new Map<Species, [Color, Color]>(
+    ([SPECIES.spruce, SPECIES.pine, SPECIES.larch, SPECIES.birch] as const).map((sp) => [sp, [new Color(FOLIAGE_TINT[sp][0]), new Color(FOLIAGE_TINT[sp][1])]]),
+  );
   private stat: TreeStats = { batches: 0, drawn: 0, trees: 0, triangles: 0 };
 
-  /** `fields` is the terrain's table of decoded ground-cover maps (it fills and empties as the aircraft moves). */
-  constructor(private data: LoadedWorld, private sim: World, private fields: Map<number, LandCoverField>) {
+  /** `fields` is the terrain's table of decoded ground-cover maps (it fills and empties as the aircraft moves). `profile` is the scenery tier (default: medium). */
+  constructor(private data: LoadedWorld, private sim: World, private fields: Map<number, LandCoverField>, readonly profile: SceneryProfile = SCENERY_PROFILES.medium) {
+    this.range = newTreeRange(profile.treeNearM, profile.treeFarM);
+    this.materials = [treeMaterial(0, this.sway, this.range, profile.treeSway), treeMaterial(1, this.sway, this.range)];
+    this.shadowMaterials = [treeShadowMaterial(0, this.sunUniform, this.range), treeShadowMaterial(1, this.sunUniform, this.range)];
   }
 
   private fill(batch: Batch, level: 0 | 1, field: LandCoverField): InstancedMesh[] {
@@ -155,18 +74,24 @@ export class WorldTrees {
     const { tx, ty } = batch;
     const west = g.west(tx);
     const north = g.north(ty);
-    const plan: TreePlan = plantTrees(field, tx, ty, batch.c0, batch.r0, TREE_BATCH_CELLS, level);
+    const plan: TreePlan = plantTrees(field, tx, ty, batch.c0, batch.r0, TREE_BATCH_CELLS, level, this.profile.treeDensity);
     const smooth = (x: number, y: number) => this.sim.groundHeight(x, y);
     const out: InstancedMesh[] = [];
-    const make = (species: Species, buf: Float32Array, n: number) => {
+    /** One mesh for the trees of one species out of a plan's buffer (`index` lists the trees of that species). */
+    const make = (species: Species, buf: Float32Array, index: number[]) => {
+      const n = index.length;
       if (n === 0) return;
-      const mesh = new InstancedMesh(this.geometries[level]![species], this.material, n);
-      mesh.userData.tris = this.geometries[level]![species].getAttribute('position').count / 3;
+      const geometry = treeGeometry(species, level, this.profile.treeRich);
+      const mesh = new InstancedMesh(geometry, this.materials[level], n);
+      mesh.userData.tris = geometry.getAttribute('position').count / 3;
       const m = mesh.instanceMatrix.array as Float32Array;
       const colours = new Float32Array(n * 3);
+      // The slope of the ground at each tree's foot, for its shadow: rise per metre towards east and towards south.
+      const slope = new Float32Array(n * 2);
       const c = new Color();
+      const [dark, light] = this.tint.get(species)!;
       for (let i = 0; i < n; i++) {
-        const o = i * TREE_STRIDE;
+        const o = index[i]! * TREE_STRIDE;
         const x = west + buf[o]!;
         const y = north - buf[o + 1]!;
         const h = buf[o + 2]!;
@@ -175,14 +100,15 @@ export class WorldTrees {
         const cs = Math.cos(yaw);
         const sn = Math.sin(yaw);
         const ground = meshHeightAt(g, smooth, x, y);
+        const SLOPE_STEP_M = 6;
+        slope[i * 2] = (meshHeightAt(g, smooth, x + SLOPE_STEP_M, y) - meshHeightAt(g, smooth, x - SLOPE_STEP_M, y)) / (2 * SLOPE_STEP_M);
+        slope[i * 2 + 1] = -(meshHeightAt(g, smooth, x, y + SLOPE_STEP_M) - meshHeightAt(g, smooth, x, y - SLOPE_STEP_M)) / (2 * SLOPE_STEP_M);
         const k = i * 16;
         m[k] = cs * w; m[k + 1] = 0; m[k + 2] = -sn * w; m[k + 3] = 0;
         m[k + 4] = 0; m[k + 5] = h; m[k + 6] = 0; m[k + 7] = 0;
         m[k + 8] = sn * w; m[k + 9] = 0; m[k + 10] = cs * w; m[k + 11] = 0;
         m[k + 12] = x - batch.cx; m[k + 13] = ground - 0.4; m[k + 14] = -(y - batch.cy); m[k + 15] = 1;
-        const t = buf[o + 5]!;
-        if (species === 0) c.copy(this.tint[0]).lerp(this.tint[1], t * 0.8);
-        else c.copy(this.tint[2]).lerp(this.tint[3], t);
+        c.copy(dark).lerp(light, buf[o + 5]!);
         colours[i * 3] = c.r; colours[i * 3 + 1] = c.g; colours[i * 3 + 2] = c.b;
       }
       mesh.instanceMatrix.needsUpdate = true;
@@ -194,9 +120,37 @@ export class WorldTrees {
       mesh.visible = false;
       this.group.add(mesh);
       out.push(mesh);
+      if (!this.profile.treeShadows) return;
+      // Its shadow on the ground: a quad per tree that reads the tree's own matrix (shared with the tree mesh) and the slope above.
+      const quad = shadowQuad();
+      quad.setAttribute('aSlope', new InstancedBufferAttribute(slope, 2));
+      const shade = new InstancedMesh(quad, this.shadowMaterials[level], n);
+      shade.instanceMatrix = mesh.instanceMatrix;
+      shade.userData.shadow = true;
+      shade.userData.tris = 0;
+      shade.position.copy(mesh.position);
+      shade.matrixAutoUpdate = false;
+      shade.updateMatrix();
+      shade.frustumCulled = false;
+      shade.visible = false;
+      shade.renderOrder = 3;
+      this.group.add(shade);
+      out.push(shade);
     };
-    make(0, plan.conifer, plan.nConifer);
-    make(1, plan.broad, plan.nBroad);
+    // Sort each plan's trees into the species' own meshes.
+    const bySpecies = new Map<Species, number[]>();
+    const sort = (buf: Float32Array, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const sp = buf[i * TREE_STRIDE + 6]! as Species;
+        let list = bySpecies.get(sp);
+        if (!list) bySpecies.set(sp, (list = []));
+        list.push(i);
+      }
+      for (const [sp, list] of bySpecies) make(sp, buf, list);
+      bySpecies.clear();
+    };
+    sort(plan.conifer, plan.nConifer);
+    sort(plan.broad, plan.nBroad);
     return out;
   }
 
@@ -206,6 +160,7 @@ export class WorldTrees {
     for (const m of list) {
       this.group.remove(m);
       m.dispose();
+      if (m.userData.shadow) m.geometry.dispose();
     }
     batch.meshes[level] = null;
     batch.visible[level] = false;
@@ -217,7 +172,9 @@ export class WorldTrees {
     const cx = camera.x;
     const cy = -camera.z;
     const g = this.data.grid;
-    const reach = TREE_FAR_M + BATCH_M;
+    const nearM = this.profile.treeNearM;
+    const farM = this.profile.treeFarM;
+    const reach = farM + BATCH_M;
     const wanted: Array<{ batch: Batch; level: 0 | 1; d: number; field: LandCoverField }> = [];
     let drawn = 0;
     let trees = 0;
@@ -234,7 +191,8 @@ export class WorldTrees {
           const bx = west + (i + 0.5) * BATCH_M;
           const by = north - (j + 0.5) * BATCH_M;
           const d = Math.hypot(Math.max(Math.abs(cx - bx) - BATCH_M / 2, 0), Math.max(Math.abs(cy - by) - BATCH_M / 2, 0));
-          if (d > TREE_FAR_M * 1.1) continue;
+          if (d > farM * 1.1) continue;
+          const dFar = Math.hypot(Math.abs(cx - bx) + BATCH_M / 2, Math.abs(cy - by) + BATCH_M / 2);
           const id = `${key}:${i}:${j}`;
           let batch = this.batches.get(id);
           if (!batch) {
@@ -242,8 +200,12 @@ export class WorldTrees {
             this.batches.set(id, batch);
           }
           for (const level of [0, 1] as const) {
-            // Dense level only close; sparse level from a little inside the near range outwards, so the change is not a hard line.
-            const show = level === 0 ? d < TREE_NEAR_M * (batch.visible[0] ? 1.1 : 1) : d > TREE_NEAR_M * 0.8 && d < TREE_FAR_M * (batch.visible[1] ? 1.1 : 1);
+            // No dense level at all on the low tier: the sparse trees start at the aircraft.
+            if (level === 0 && nearM <= 0) continue;
+            // Dense level only close. The sparse level is built for every batch that has any tree beyond a little inside the near range (judged by
+            // the batch's far corner, not its near edge: the shader fades each tree by its own distance, so a batch that straddles the near range
+            // needs both levels or the trees past the dense fade are simply missing).
+            const show = level === 0 ? d < nearM * (batch.visible[0] ? 1.1 : 1) : treeFarLevelWanted(d, dFar, nearM, farM, batch.visible[1]);
             const list = batch.meshes[level];
             if (!show) {
               if (list) for (const m of list) m.visible = false;
@@ -257,8 +219,9 @@ export class WorldTrees {
             }
             for (const m of list) m.visible = true;
             batch.visible[level] = true;
-            drawn += list.length;
+            drawn += list.filter((m) => !m.userData.shadow).length;
             for (const m of list) {
+              if (m.userData.shadow) continue;
               trees += m.count;
               triangles += m.count * (m.userData.tris as number);
             }
@@ -275,6 +238,7 @@ export class WorldTrees {
       batch.visible[level] = list.length > 0;
       for (const m of list) {
         m.visible = true;
+        if (m.userData.shadow) continue;
         drawn++;
         trees += m.count;
         triangles += m.count * (m.userData.tris as number);
@@ -284,13 +248,24 @@ export class WorldTrees {
     // Give back batches that are well out of range (their ground-cover map may also have been dropped).
     for (const [id, batch] of this.batches) {
       const d = Math.hypot(cx - batch.cx, cy - batch.cy);
-      if (d > TREE_FAR_M * 1.8 + BATCH_M || !this.fields.has(batch.ty * g.nx + batch.tx)) {
+      if (d > farM * 1.8 + BATCH_M || !this.fields.has(batch.ty * g.nx + batch.tx)) {
         this.drop(batch, 0);
         this.drop(batch, 1);
         this.batches.delete(id);
       }
     }
     this.stat = { batches: this.batches.size, drawn, trees, triangles };
+  }
+
+  /** Tell the shadows where the sun is: `sun` is the unit vector towards it (three axes) and `sunVisible` the share of its light that gets through the cloud (0..1). */
+  setSun(sun: { x: number; y: number; z: number }, sunVisible: number): void {
+    setTreeShadowSun(this.shadowMaterials[0], treeShadowSun(sun, sunVisible));
+  }
+
+  /** Tell the trees about the wind: the compass bearing it blows FROM, its speed in m/s, and the weather clock in seconds (the sway runs on it). */
+  setWind(fromDeg: number, windMs: number, clockS: number): void {
+    const [dx, dz] = travelDirection(fromDeg);
+    this.sway.value.set(dx, dz, swayStrength(windMs), clockS);
   }
 
   /** Plants everything in range of a point at once. Used before the first frame so the start is not a bare landscape. */
@@ -301,5 +276,22 @@ export class WorldTrees {
 
   stats(): TreeStats {
     return this.stat;
+  }
+
+  /** For the check tools: how many shadow meshes exist and show, and what the shared shadow uniform holds now. */
+  shadowInfo(): { meshes: number; shown: number; instances: number; uTS: number[] } {
+    let meshes = 0;
+    let shown = 0;
+    let instances = 0;
+    for (const o of this.group.children) {
+      if (!o.userData.shadow) continue;
+      meshes++;
+      if (o.visible) {
+        shown++;
+        instances += (o as InstancedMesh).count;
+      }
+    }
+    const u = this.sunUniform.value;
+    return { meshes, shown, instances, uTS: [u.x, u.y, u.z, u.w].map((v) => +v.toFixed(3)) };
   }
 }

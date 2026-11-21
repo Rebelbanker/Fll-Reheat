@@ -98,6 +98,27 @@ export class Sound {
     this.burstOfNoise(0, 0.12, 900, 0.3);
   }
 
+  /** A bomb leaving the rack: a dull clunk. */
+  clunk(): void {
+    this.burstOfNoise(0, 0.22, 500, 0.35);
+  }
+
+  /** A round hits the jet: a sharp crack over a dull thud, louder for a harder hit (`strength` 0 to 1). */
+  thump(strength: number): void {
+    const k = Math.max(0.2, Math.min(1, strength));
+    this.burstOfNoise(0, 0.25, 220, 0.5 * k);
+    this.burstOfNoise(0, 0.07, 3500, 0.35 * k);
+  }
+
+  /** A cannon burst from `distanceM` away: a ripple of short cracks lasting `durS` (the sound arrives late from far off). */
+  cannon(distanceM: number, durS: number): void {
+    const vol = Math.min(0.5, 700 / Math.max(distanceM, 250));
+    if (vol < 0.03) return;
+    const lag = Math.min(distanceM / 340, 8);
+    const n = Math.min(14, Math.max(3, Math.round(durS * 8)));
+    for (let i = 0; i < n; i++) this.burstOfNoise(lag + (i * durS) / n, 0.06, 2500, vol * (0.7 + 0.3 * Math.random()));
+  }
+
   launch(): void {
     this.burstOfNoise(0, 1.1, 2500, 0.5);
   }

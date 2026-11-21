@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKL",
+  "name": "Kirkjubæjarklaustur Airport",
+  "referencePoint": {
+    "lat": 63.792847,
+    "lon": -18.003465,
+    "elevationM": 20.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 876,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 63.791658,
+          "lon": -18.011931,
+          "xM": 226253.2,
+          "yM": -13402.2,
+          "elevationM": 21.1
+        },
+        {
+          "id": "27",
+          "lat": 63.794037,
+          "lon": -17.994997,
+          "xM": 227066.6,
+          "yM": -13077.4,
+          "elevationM": 19.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -3,6 +3,7 @@
 // Pure TypeScript: no DOM, no three.js. The mission screen (src/ui/missionScreen.ts) shows these choices; main.ts reads the options this
 // module produces, which are the same URL options the game has always had (`weather=`, `clouds=`, `end=` and so on), so a link with
 // options in it and a click on the screen do exactly the same thing.
+import { airfieldById } from '../data/airfields';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
 import { WEATHER_PRESETS, DEFAULT_WEATHER_ID, type WeatherState } from '../sim';
 
@@ -21,7 +22,13 @@ export const AIRCRAFT_CHOICES: AircraftChoice[] = [
   },
 ];
 
-export type StartMode = 'auto' | '10' | '28' | 'air';
+/**
+ * Where the flight starts: 'auto' (a runway at the chosen airfield, the end facing the wind), 'air' (already flying, over a start place), or a
+ * runway end's number as painted ("10", "28", "05L"), which must be one of the chosen airfield's ends.
+ */
+export type StartMode = string;
+/** The airfield a flight starts from unless the choice says another (Keflavik). */
+export const DEFAULT_AIRFIELD = 'BIKF';
 export type FuelChoice = 'light' | 'standard' | 'full';
 export type GraphicsChoice = 'fast' | 'balanced' | 'best';
 
@@ -35,6 +42,8 @@ export interface MissionChoice {
   aircraft: string;
   weather: string;
   start: StartMode;
+  /** The airfield to start from when `start` is a runway: an id from content/airfields (the ICAO code, "BIKF"). */
+  airfield: string;
   /** Where to start when `start` is 'air' (a `START_PLACES` id). */
   place: string;
   /** Height above the ground for an airborne start, feet. */
@@ -53,7 +62,7 @@ export interface MissionChoice {
 export const DEFAULT_LOADOUT = 'sidewinders';
 
 export function defaultChoice(): MissionChoice {
-  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'balanced', timeOfDay: DEFAULT_TIME_OF_DAY_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
+  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', airfield: DEFAULT_AIRFIELD, place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'balanced', timeOfDay: DEFAULT_TIME_OF_DAY_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
 }
 
 /** A loadout as the screen shows it (built by main.ts from the aircraft file and the weapon files). */
@@ -104,6 +113,7 @@ export interface StartPlace {
 /** Positions come from the real latitude and longitude, through the same projection as the world data (tools/world/common.py). */
 export const START_PLACES: StartPlace[] = [
   { id: 'keflavik', name: 'Keflavik airfield', note: 'Over the runway, heading east along it', x: 0, y: 0, headingDeg: 100 },
+  { id: 'range', name: 'Weapons range', note: 'North of the bombing circle on the lava field, heading south: terrain following and bombing practice', x: 1000, y: -5200, headingDeg: 180 },
   { id: 'reykjanes', name: 'Reykjanes lighthouse', note: 'Lava and sea cliffs at the end of the peninsula', x: -4866, y: -18880, headingDeg: 60 },
   { id: 'bluelagoon', name: 'Blue Lagoon and Grindavik', note: 'Steam, lava fields and a fishing town', x: 7671, y: -11696, headingDeg: 45 },
   { id: 'reykjavik', name: 'Reykjavik', note: 'The capital, with Esja across the bay', x: 32271, y: 18183, headingDeg: 300 },
@@ -160,15 +170,15 @@ export function fuelKgFor(choice: FuelChoice, mass: { fuelCapacityKg: number; de
  * the web address does not already name, so `?clouds=low` still works on top of any level.
  */
 export const GRAPHICS_PRESETS: Record<GraphicsChoice, Record<string, string>> = {
-  fast: { clouds: 'low', oceanq: 'low', detail: '0', trees: '0', pr: '1', post: '0', airfx: 'low', shadows: 'off' },
+  fast: { clouds: 'low', oceanq: 'low', detail: '0', scenery: 'low', pr: '1', post: '0', airfx: 'low', shadows: 'off' },
   balanced: {},
-  best: { clouds: 'high', oceanq: 'high', shadows: 'high' },
+  best: { clouds: 'high', oceanq: 'high', shadows: 'high', scenery: 'high' },
 };
 
 export const GRAPHICS_HINTS: Record<GraphicsChoice, string> = {
-  fast: 'Lower-quality clouds and sea, no ground detail or trees, no glow, soft highlights, engine heat shimmer or sun shadows (just a soft patch under the aircraft), no vapour cone at Mach 1, and drawn at normal rather than Retina sharpness. Pick this if the frame rate drops.',
-  balanced: 'The way the game normally looks, with glow round bright lights, a soft roll-off in the brightest highlights, heat shimmer behind the engines, vapour at the wingtips and at Mach 1, and sun shadows on the aircraft and the runway.',
-  best: 'Finest clouds and waves, and sharper shadows. Needs a strong graphics card.',
+  fast: 'Lower-quality clouds and sea, no ground detail, thinner and simpler forests (no swaying, no tree shadows) and a shorter reach for the detailed ground, roads and buildings, no glow, soft highlights, engine heat shimmer or sun shadows (just a soft patch under the aircraft), no vapour cone at Mach 1, and drawn at normal rather than Retina sharpness. Pick this if the frame rate drops.',
+  balanced: 'The way the game normally looks, with dense forests to 800 m and sparser ones to 3 km, glow round bright lights, a soft roll-off in the brightest highlights, heat shimmer behind the engines, vapour at the wingtips and at Mach 1, and sun shadows on the aircraft and the runway.',
+  best: 'Finest clouds and waves, sharper shadows, and the richest scenery: denser forests of fuller trees out to 4.5 km, and the detailed ground, roads and buildings drawn well out beyond the standard distances. Needs a strong graphics card.',
 };
 
 export const FUEL_HINTS: Record<FuelChoice, string> = {
@@ -211,11 +221,12 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['weather', 'end', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target'] as const;
+export const CHOICE_PARAMS = ['weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
-const SET_STARTS: StartMode[] = ['auto', '10', '28', 'air'];
-const isStart = (v: unknown): v is StartMode => typeof v === 'string' && (SET_STARTS as string[]).includes(v);
+/** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
+export const isRunwayEndId = (v: unknown): v is string => typeof v === 'string' && /^(0[1-9]|[12]\d|3[0-6])[LRC]?$/.test(v);
+const isStart = (v: unknown): v is StartMode => v === 'auto' || v === 'air' || isRunwayEndId(v);
 const isFuel = (v: unknown): v is FuelChoice => v === 'light' || v === 'standard' || v === 'full';
 const isGraphics = (v: unknown): v is GraphicsChoice => v === 'fast' || v === 'balanced' || v === 'best';
 
@@ -226,6 +237,7 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (typeof r.aircraft === 'string' && AIRCRAFT_CHOICES.some((a) => a.id === r.aircraft)) out.aircraft = r.aircraft;
   if (typeof r.weather === 'string' && WEATHER_PRESETS.some((w) => w.id === r.weather)) out.weather = r.weather;
   if (isStart(r.start)) out.start = r.start;
+  if (typeof r.airfield === 'string' && airfieldById(r.airfield)) out.airfield = r.airfield;
   if (typeof r.place === 'string' && placeById(r.place)) out.place = r.place;
   if (typeof r.altitudeFt === 'number' && (START_ALTITUDES_FT as readonly number[]).includes(r.altitudeFt)) out.altitudeFt = r.altitudeFt;
   if (isFuel(r.fuel)) out.fuel = r.fuel;
@@ -242,7 +254,9 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   const weather = params.get('weather');
   if (weather) raw.weather = weather;
   const end = params.get('end');
-  if (end === '10' || end === '28') raw.start = end;
+  if (isRunwayEndId(end)) raw.start = end;
+  const apt = params.get('apt');
+  if (apt && airfieldById(apt)) raw.airfield = apt;
   const at = params.get('at');
   if (at && placeById(at)) {
     raw.start = 'air';
@@ -271,8 +285,10 @@ export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): 
   const out = new URLSearchParams(urlParams);
   out.set('weather', choice.weather);
   out.delete('end');
+  out.delete('apt');
   out.delete('at');
-  if (choice.start === '10' || choice.start === '28') out.set('end', choice.start);
+  if (isRunwayEndId(choice.start)) out.set('end', choice.start);
+  if (choice.start !== 'air' && choice.airfield !== DEFAULT_AIRFIELD) out.set('apt', choice.airfield);
   if (choice.start === 'air') {
     out.set('at', choice.place);
     out.set('alt', String(choice.altitudeFt));
@@ -312,7 +328,9 @@ export const MISSION_STORAGE_KEY = 'sf2.mission.v1';
  */
 export function describeChoice(c: MissionChoice, loadoutName?: string, targetName?: string): string {
   const w = `${WEATHER_PRESETS.find((p) => p.id === c.weather)?.label ?? c.weather}, ${(timeOfDayPreset(c.timeOfDay)?.label ?? c.timeOfDay).toLowerCase()}`;
-  const start = c.start === 'auto' ? 'runway, into the wind' : c.start === 'air' ? `${placeById(c.place)?.name ?? c.place}, ${c.altitudeFt.toLocaleString('en-US')} ft` : `runway ${c.start}`;
+  const apt = airfieldById(c.airfield)?.name ?? c.airfield;
+  const here = c.airfield === DEFAULT_AIRFIELD ? '' : `${apt}: `;
+  const start = c.start === 'auto' ? `${here}runway, into the wind` : c.start === 'air' ? `${placeById(c.place)?.name ?? c.place}, ${c.altitudeFt.toLocaleString('en-US')} ft` : `${here}runway ${c.start}`;
   const t = parseTargetChoice(c.target);
   const target = t ? ` · ${targetName ?? t.id} at ${t.heightFt.toLocaleString('en-US')} ft` : '';
   return `${w} · ${start} · ${c.fuel} fuel${loadoutName ? ` · ${loadoutName}` : ''}${target}`;

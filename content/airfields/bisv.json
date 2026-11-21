@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISV",
+  "name": "Skálavatn Airport",
+  "referencePoint": {
+    "lat": 64.115431,
+    "lon": -18.784786,
+    "elevationM": 584.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 34,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 701,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.113389,
+          "lon": -18.790256,
+          "xM": 185823.6,
+          "yM": 19876.8,
+          "elevationM": 580.8
+        },
+        {
+          "id": "24",
+          "lat": 64.117472,
+          "lon": -18.779315,
+          "xM": 186328.5,
+          "yM": 20363.2,
+          "elevationM": 587.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -42,6 +42,11 @@ export function tangentPoint(dir: BodyDir): { x: number; y: number } | null {
   return { x: dir.r / dir.f, y: -dir.d / dir.f };
 }
 
+/** Where a point in the world (sim axes) lands on the head-up display's tangent plane, or null if it is behind the pilot. */
+export function pointOnHud(s: SimState, p: Vec3): { x: number; y: number } | null {
+  return tangentPoint(toBody(s.q, { x: p.x - s.pos.x, y: p.y - s.pos.y, z: p.z - s.pos.z }));
+}
+
 /** World direction for a compass heading (radians clockwise from grid north) and an elevation above the horizon (radians). */
 export function worldDirection(heading: number, elevation: number): Vec3 {
   const c = Math.cos(elevation);

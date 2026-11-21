@@ -2,16 +2,19 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CustomBlending,
   HalfFloatType,
   LinearFilter,
   Mesh,
   NoBlending,
+  OneFactor,
   OrthographicCamera,
   RGBAFormat,
   Scene,
   ShaderMaterial,
   Vector2,
   WebGLRenderTarget,
+  ZeroFactor,
   type Blending,
   type IUniform,
   Vector4,
@@ -146,6 +149,7 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D tScene;
   uniform sampler2D tBloom;
   uniform float uBloom;
+  uniform float uCover; // 1 when the cockpit has been drawn over the world (its solid parts then carry alpha 1 and keep the glow off them)
   uniform float uExposure;
   uniform float uShoulder;
   uniform vec2 uRes;
@@ -189,9 +193,13 @@ const COMPOSITE_FRAG = /* glsl */ `
     #ifdef HAZE
     if (uHazeCount > 0.5) uv += hazeShift(gl_FragCoord.xy) / uRes;
     #endif
-    vec3 c = texture2D(tScene, uv).rgb * uExposure;
+    vec4 scene = texture2D(tScene, uv);
+    vec3 c = scene.rgb * uExposure;
     #ifdef BLOOM
-    c += texture2D(tBloom, vUv).rgb * uBloom;
+    // The glow is of the world only. Where the cockpit is solid it must not show through (the horizon line and the runway lights glowing across the
+    // canopy frame and the consoles); glass lets it through in proportion to how clear it is.
+    float gate = 1.0 - uCover * clamp(scene.a, 0.0, 1.0);
+    c += texture2D(tBloom, vUv).rgb * uBloom * gate;
     #endif
     float room = 1.0 - uShoulder;
     vec3 over = max(c - uShoulder, 0.0);
@@ -221,6 +229,8 @@ export class PostFx {
   private readonly down: ShaderMaterial;
   private readonly up: ShaderMaterial;
   private readonly composite: ShaderMaterial;
+  /** Sets the alpha of the main image to 0 and leaves its colour alone (see `captureGlow`). */
+  private readonly clearCover: ShaderMaterial;
   private readonly size = new Vector2();
   private glowKept = false;
 
@@ -238,12 +248,16 @@ export class PostFx {
     this.composite = mk(
       COMPOSITE_FRAG,
       {
-        tScene: { value: null }, tBloom: { value: null }, uBloom: { value: options.bloomStrength }, uExposure: { value: 1 }, uShoulder: { value: SHOULDER_START },
+        tScene: { value: null }, tBloom: { value: null }, uBloom: { value: options.bloomStrength }, uCover: { value: 0 }, uExposure: { value: 1 }, uShoulder: { value: SHOULDER_START },
         uRes: { value: new Vector2(2, 2) }, uTime: { value: 0 }, uHazeCount: { value: 0 },
         uHazeA: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) }, uHazeB: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) },
       },
       { ...(options.bloom ? { BLOOM: '1' } : {}), ...(options.haze ? { HAZE: '1' } : {}) },
     );
+    this.clearCover = new ShaderMaterial({
+      vertexShader: FULLSCREEN_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }', blending: CustomBlending,
+      blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor, ...common,
+    });
     this.quad = new Mesh(tri, this.downFirst);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -311,11 +325,18 @@ export class PostFx {
 
   /**
    * Work out the glow from what has been drawn so far and keep it for `finish`. Call after the world is drawn and before the cockpit goes over it, so
-   * the cockpit's own shiny edges (a sun glint on the HUD frame) do not glow, while the sun still glows across the cockpit's frame.
+   * the cockpit's own shiny edges (a sun glint on the HUD frame) do not glow, and the world's glow stays off the cockpit's solid parts.
    */
   captureGlow(): void {
     this.makeGlow();
     this.glowKept = true;
+    // The alpha of the main image becomes "how much of this pixel is cockpit": cleared to 0 here, and the cockpit's solid surfaces write 1 (its glass
+    // writes its small opacity). `finish` keeps the glow off the pixels where it is 1, so the world's glow does not shine through the solid cockpit.
+    const r = this.renderer;
+    const auto = r.autoClear;
+    r.autoClear = false;
+    this.draw(this.clearCover, this.sceneTarget);
+    r.autoClear = auto;
   }
 
   /** Glow, tone-map and put the picture on the screen. */
@@ -329,6 +350,7 @@ export class PostFx {
       if (!this.glowKept) this.makeGlow();
       this.composite.uniforms.tBloom!.value = this.levels[0]!.texture;
     }
+    this.composite.uniforms.uCover!.value = this.glowKept ? 1 : 0;
     this.glowKept = false;
     (this.composite.uniforms.uRes!.value as Vector2).set(this.sceneTarget.width, this.sceneTarget.height);
     this.composite.uniforms.uExposure!.value = this.exposure;

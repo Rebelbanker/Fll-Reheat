@@ -3,6 +3,7 @@ import {
   type Object3D, Shape, Vector2,
 } from 'three';
 import type { StoreSpec } from '../sim';
+import { makeBomb } from './bombModel';
 
 // An AIM-9L Sidewinder and the wingtip rail it hangs on, drawn from simple shapes. The model is original (nothing traced or
 // copied); the dimensions are the published ones, and the paint and small details are artistic.
@@ -154,6 +155,7 @@ export function makeWingtipRail(inboard: 1 | -1): Group {
  * of the missile's length. `inboard` is which way the wing is: +1 if the wing is to the right of the missile.
  */
 export function makeStore(spec: StoreSpec): Group {
+  if (spec.type === 'bomb') return makeBombStore(spec);
   const outer = new Group();
   const inner = new Group();
   const missile = makeAim9L();
@@ -164,6 +166,23 @@ export function makeStore(spec: StoreSpec): Group {
   inner.add(makeWingtipRail(onRight ? -1 : 1));
   inner.rotation.y = Math.PI / 2; // local +x (nose) -> model -z (forward), local +z -> model +x (right)
   outer.add(inner);
+  outer.name = spec.name;
+  return outer;
+}
+
+/** A bomb on the airframe (build W1): in the bay it hangs free (the doors are drawn by the aircraft model); on a wing pylon it hangs from a stub pylon. */
+function makeBombStore(spec: StoreSpec): Group {
+  const outer = new Group();
+  const L = spec.lengthM ?? 2.2;
+  const D = spec.diameterM ?? 0.43;
+  const bomb = makeBomb(L, D, !!spec.retarded);
+  bomb.group.name = 'missile'; // hidden when it is dropped, like a missile (the pylon stays)
+  outer.add(bomb.group);
+  if (!spec.inBay) {
+    const pylon = new Mesh(new BoxGeometry(0.1, D * 0.9, L * 0.55), dark);
+    pylon.position.set(0, D * 0.95, 0);
+    outer.add(pylon);
+  }
   outer.name = spec.name;
   return outer;
 }

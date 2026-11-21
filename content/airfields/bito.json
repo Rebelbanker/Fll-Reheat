@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BITO",
+  "name": "Thorisos Airport",
+  "referencePoint": {
+    "lat": 64.354308,
+    "lon": -18.836651,
+    "elevationM": 552.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 728,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 64.352653,
+          "lon": -18.843463,
+          "xM": 181659.7,
+          "yM": 46353.2,
+          "elevationM": 553.9
+        },
+        {
+          "id": "25",
+          "lat": 64.355914,
+          "lon": -18.830418,
+          "xM": 182267.3,
+          "yM": 46753.4,
+          "elevationM": 551.6
+        }
+      ]
+    },
+    {
+      "id": "12/30",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 617,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 64.355116,
+          "lon": -18.842485,
+          "xM": 181690.7,
+          "yM": 46630.2,
+          "elevationM": 551.3
+        },
+        {
+          "id": "30",
+          "lat": 64.35355,
+          "lon": -18.830239,
+          "xM": 182291.6,
+          "yM": 46490.8,
+          "elevationM": 554.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

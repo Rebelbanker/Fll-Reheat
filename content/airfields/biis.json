@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIIS",
+  "name": "Ísafjörður Airport",
+  "iata": "IFJ",
+  "referencePoint": {
+    "lat": 66.058091,
+    "lon": -23.135251,
+    "elevationM": 1.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 42,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1385,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 66.055164,
+          "lon": -23.148724,
+          "xM": -24612.2,
+          "yM": 230913.9,
+          "elevationM": 1.2
+        },
+        {
+          "id": "26",
+          "lat": 66.061018,
+          "lon": -23.121776,
+          "xM": -23385.7,
+          "yM": 231556.5,
+          "elevationM": 1.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBI",
+  "name": "Baeir Airport",
+  "referencePoint": {
+    "lat": 66.098024,
+    "lon": -22.569848,
+    "elevationM": 23.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 811,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 66.101101,
+          "lon": -22.574623,
+          "xM": 1401.3,
+          "yM": 235931.2,
+          "elevationM": 25.3
+        },
+        {
+          "id": "35",
+          "lat": 66.094946,
+          "lon": -22.565074,
+          "xM": 1833.6,
+          "yM": 235245.0,
+          "elevationM": 22.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

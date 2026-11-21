@@ -44,6 +44,23 @@
     },
     "visual": { "presentedAreaM2": { "front": 73.4, "side": 227.2, "top": 386.2 } }
   },
+  "gun": {
+    "muzzleM": [-23.0, 0, 0.3],
+    "barrels": 2,
+    "roundsPerMinPerBarrel": 1250,
+    "muzzleMs": 710,
+    "shellKg": 0.2,
+    "ammoRounds": 500,
+    "tracerEvery": 4,
+    "incendiaryEvery": 3,
+    "engageRangeM": 1800,
+    "maxRangeM": 2600,
+    "coneHalfAngleDeg": 60,
+    "crewPart": "crew-tail",
+    "gunner": { "trackRangeM": 2400, "lockMinS": 3, "lockMaxS": 6, "velTauS": 2, "slewDegS": 35, "servoTauS": 0.35, "acquireS": 3, "trackMrad": 12, "crossingGain": 0.12, "dispersionMrad": 7, "wanderS": 0.8 },
+    "burst": { "minS": 0.8, "maxS": 1.8, "pauseMinS": 0.8, "pauseMaxS": 2.2 },
+    "damage": { "hePoints": 18, "pointsPerKj": 0.3, "burstDepthM": 0.4, "reachM": 0.8 }
+  },
   "countermeasures": {
     "dispensers": [
       {
@@ -101,6 +118,7 @@
     "pointsPerM3": 4,
     "minEnginesRunning": 2,
     "fireExplodeChancePerS": 0.03,
+    "burnPointsPerS": 6,
     "parts": [
       { "id": "nose", "name": "nose and cockpit", "kind": "structure", "box": [[14, -1.3, -1.4], [23.1, 1.3, 1.5]], "structuralFactor": 5, "onDestroyed": "kill" },
       { "id": "fuselage-fwd", "name": "forward fuselage", "kind": "structure", "box": [[4, -1.4, -1.5], [14, 1.4, 1.5]], "structuralFactor": 8, "onDestroyed": "kill" },
@@ -108,29 +126,40 @@
       { "id": "fuselage-aft", "name": "rear fuselage", "kind": "structure", "box": [[-15, -1.3, -1.5], [-6, 1.3, 1.5]], "structuralFactor": 8, "onDestroyed": "kill" },
       { "id": "tail-cone", "name": "tail cone and gun turret", "kind": "structure", "box": [[-23.1, -1.2, -1.4], [-19.5, 1.2, 1.4]], "structuralFactor": 5, "onDestroyed": "none" },
       { "id": "tail", "name": "tail section under the fin", "kind": "structure", "box": [[-19.5, -1.2, -1.4], [-15, 1.2, 1.4]], "structuralFactor": 8, "onDestroyed": "kill" },
-      { "id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-22.9, -0.6, -8.7], [-11, 0.6, -1.4]], "structuralFactor": 5, "onDestroyed": "kill" },
-      { "id": "tailplane-l", "name": "left tailplane", "kind": "control", "box": [[-23.1, -6.5, -2.2], [-15, -1.2, -1.3]], "structuralFactor": 5, "onDestroyed": "none" },
-      { "id": "tailplane-r", "name": "right tailplane", "kind": "control", "box": [[-23.1, 1.2, -2.2], [-15, 6.5, -1.3]], "structuralFactor": 5, "onDestroyed": "none" },
-      { "id": "wing-l-inner", "name": "left inner wing", "kind": "structure", "box": [[2, -8, -0.6], [9.5, -1.4, 0.7]], "structuralFactor": 8, "onDestroyed": "kill" },
-      { "id": "wing-l-mid", "name": "left middle wing", "kind": "structure", "box": [[-1.5, -14, -0.5], [6.7, -8, 0.6]], "structuralFactor": 8, "onDestroyed": "kill" },
-      { "id": "wing-l-outer", "name": "left outer wing", "kind": "structure", "box": [[-5.2, -21.8, -0.5], [2.5, -14, 0.4]], "structuralFactor": 6, "onDestroyed": "kill" },
-      { "id": "wing-r-inner", "name": "right inner wing", "kind": "structure", "box": [[2, 1.4, -0.6], [9.5, 8, 0.7]], "structuralFactor": 8, "onDestroyed": "kill" },
-      { "id": "wing-r-mid", "name": "right middle wing", "kind": "structure", "box": [[-1.5, 8, -0.5], [6.7, 14, 0.6]], "structuralFactor": 8, "onDestroyed": "kill" },
-      { "id": "wing-r-outer", "name": "right outer wing", "kind": "structure", "box": [[-5.2, 14, -0.5], [2.5, 21.8, 0.4]], "structuralFactor": 6, "onDestroyed": "kill" },
+      { "id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-22.9, -0.6, -8.7], [-11, 0.6, -1.4]], "structuralFactor": 5, "onDestroyed": "kill", "effects": [{"kind": "yaw", "share": 1}] },
+      { "id": "tailplane-l", "name": "left tailplane", "kind": "control", "box": [[-23.1, -6.5, -2.2], [-15, -1.2, -1.3]], "structuralFactor": 5, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}] },
+      { "id": "tailplane-r", "name": "right tailplane", "kind": "control", "box": [[-23.1, 1.2, -2.2], [-15, 6.5, -1.3]], "structuralFactor": 5, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}] },
+      { "id": "wing-l-inner", "name": "left inner wing", "kind": "structure", "box": [[2, -8, -0.6], [9.5, -1.4, 0.7]], "structuralFactor": 8, "onDestroyed": "kill", "effects": [{"kind": "lift", "side": -1, "share": 3, "dragM2": 1.2}] },
+      { "id": "wing-l-mid", "name": "left middle wing", "kind": "structure", "box": [[-1.5, -14, -0.5], [6.7, -8, 0.6]], "structuralFactor": 8, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 2, "dragM2": 0.8}] },
+      { "id": "wing-l-outer", "name": "left outer wing", "kind": "structure", "box": [[-5.2, -21.8, -0.5], [2.5, -14, 0.4]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 1, "dragM2": 0.4}, {"kind": "roll", "share": 1}] },
+      { "id": "wing-r-inner", "name": "right inner wing", "kind": "structure", "box": [[2, 1.4, -0.6], [9.5, 8, 0.7]], "structuralFactor": 8, "onDestroyed": "kill", "effects": [{"kind": "lift", "side": 1, "share": 3, "dragM2": 1.2}] },
+      { "id": "wing-r-mid", "name": "right middle wing", "kind": "structure", "box": [[-1.5, 8, -0.5], [6.7, 14, 0.6]], "structuralFactor": 8, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 2, "dragM2": 0.8}] },
+      { "id": "wing-r-outer", "name": "right outer wing", "kind": "structure", "box": [[-5.2, 14, -0.5], [2.5, 21.8, 0.4]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 1, "dragM2": 0.4}, {"kind": "roll", "share": 1}] },
       { "id": "engine-lo", "name": "left outer engine", "kind": "engine", "box": [[0.4, -11.6, -1.0], [10.5, -9.7, 0.9]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 0 },
       { "id": "engine-li", "name": "left inner engine", "kind": "engine", "box": [[4, -6.5, -0.9], [13.9, -4.6, 1.8]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 1 },
       { "id": "engine-ri", "name": "right inner engine", "kind": "engine", "box": [[4, 4.6, -0.9], [13.9, 6.5, 1.8]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 2 },
       { "id": "engine-ro", "name": "right outer engine", "kind": "engine", "box": [[0.4, 9.7, -1.0], [10.5, 11.6, 0.9]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.35, "engine": 3 },
-      { "id": "fuel-centre", "name": "centre fuel tank", "kind": "fuel", "box": [[-5, -1.2, -0.8], [3, 1.2, 1.0]], "hp": 200, "onDestroyed": "fire", "fireChance": 0.5 },
-      { "id": "fuel-l-inner", "name": "left inner wing tank", "kind": "fuel", "box": [[2.5, -8, -0.4], [8.5, -1.5, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5 },
-      { "id": "fuel-l-outer", "name": "left outer wing tank", "kind": "fuel", "box": [[-1, -14, -0.4], [6, -8, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5 },
-      { "id": "fuel-r-inner", "name": "right inner wing tank", "kind": "fuel", "box": [[2.5, 1.5, -0.4], [8.5, 8, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5 },
-      { "id": "fuel-r-outer", "name": "right outer wing tank", "kind": "fuel", "box": [[-1, 8, -0.4], [6, 14, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5 },
+      { "id": "fuel-centre", "name": "centre fuel tank", "kind": "fuel", "box": [[-5, -1.2, -0.8], [3, 1.2, 1.0]], "hp": 200, "onDestroyed": "fire", "fireChance": 0.5, "effects": [{"kind": "leak", "leakKgS": 15}] },
+      { "id": "fuel-l-inner", "name": "left inner wing tank", "kind": "fuel", "box": [[2.5, -8, -0.4], [8.5, -1.5, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5, "effects": [{"kind": "leak", "leakKgS": 10}] },
+      { "id": "fuel-l-outer", "name": "left outer wing tank", "kind": "fuel", "box": [[-1, -14, -0.4], [6, -8, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5, "effects": [{"kind": "leak", "leakKgS": 8}] },
+      { "id": "fuel-r-inner", "name": "right inner wing tank", "kind": "fuel", "box": [[2.5, 1.5, -0.4], [8.5, 8, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.5, "effects": [{"kind": "leak", "leakKgS": 10}] },
+      { "id": "fuel-r-outer", "name": "right outer wing tank", "kind": "fuel", "box": [[-1, 8, -0.4], [6, 14, 0.4]], "hp": 120, "onDestroyed": "fire", "fireChance": 0.5, "effects": [{"kind": "leak", "leakKgS": 8}] },
       { "id": "crew-front", "name": "flight deck crew", "kind": "crew", "box": [[15, -1.1, -1.2], [21, 1.1, 1.2]], "hp": 60, "onDestroyed": "kill" },
       { "id": "crew-tail", "name": "tail gunner", "kind": "crew", "box": [[-23, -0.9, -1.0], [-20, 0.9, 1.0]], "hp": 40, "onDestroyed": "none" }
     ]
   },
   "provenance": [
+    {
+      "fields": ["gun.muzzleMs", "gun.roundsPerMinPerBarrel", "gun.barrels"],
+      "status": "cited",
+      "note": "The AM-23 23 mm cannon: 1,250 rounds a minute in the specification, muzzle velocity 710 m/s. The Tu-95 carried six of them in three defensive turrets, two in the tail, in most versions (Wikipedia, Afanasev Makarov AM-23). The Tu-95MS this model is scaled to had its tail turret replaced by an electronic countermeasures installation; the sim's Bear flies with the tail gun an earlier variant (the Bear-D and Bear-F of the 1980s Iceland patrols) carried.",
+      "url": "https://en.wikipedia.org/wiki/Afanasev_Makarov_AM-23"
+    },
+    {
+      "fields": ["gun.*"],
+      "status": "estimated",
+      "note": "Build D1. Everything else about the gun is an estimate: shell mass 0.2 kg, 500 rounds, a tracer every fourth and an incendiary every third round, 1,800 m opening range and a 60 degree cone behind the tail, the gunner's skill (aim settles in 1.5 s to 5 milliradians, scatter 4 milliradians a round, shot in bursts of 0.8 to 1.8 s) and the damage a hit does (18 points from the explosive plus 0.3 per kilojoule of energy). They were tuned by tests/gun.test.ts so that a burst at one kilometre puts a few rounds into a steady jet and a burst at a few hundred metres puts many, and nothing hits outside the gun's field of fire."
+    },
     {
       "fields": ["lengthM", "spanM", "power.*"],
       "status": "cited",
@@ -165,7 +194,7 @@
     {
       "fields": ["damage.*"],
       "status": "estimated",
-      "note": "Damage boxes measured off the model in its own axes (forward, right, down from the middle of the length): nose, four fuselage sections, fin, tailplanes, three wing panels a side, four engines, five fuel tanks, the flight deck and the tail gunner. Hit points, structural factors, fire chances and the rule that it cannot stay up on fewer than two engines are estimates, tuned so a single Sidewinder rarely brings a Bear down straight away but often takes out an engine and may start a fire. Losing the tail cone (with the gun turret) or half the tailplane does not bring it down by itself: big aircraft have flown home with worse."
+      "note": "Build D1 added what each part does for the flight (lift lost on the wing it is in, pitch from the tailplanes, yaw from the fin, roll from the outer wings, fuel leaking from a holed tank: a hurt wing makes it sink and roll, and the middle and outer wing panels no longer bring it down when destroyed, only the inner panels do) and a fire that burns its part at 6 points a second; all estimates. Damage boxes measured off the model in its own axes (forward, right, down from the middle of the length): nose, four fuselage sections, fin, tailplanes, three wing panels a side, four engines, five fuel tanks, the flight deck and the tail gunner. Hit points, structural factors, fire chances and the rule that it cannot stay up on fewer than two engines are estimates, tuned so a single Sidewinder rarely brings a Bear down straight away but often takes out an engine and may start a fire. Losing the tail cone (with the gun turret) or half the tailplane does not bring it down by itself: big aircraft have flown home with worse."
     },
     {
       "fields": ["countermeasures.dispensers.*"],

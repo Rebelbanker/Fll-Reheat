@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRF",
+  "name": "Rif Airport",
+  "iata": "OLI",
+  "referencePoint": {
+    "lat": 64.910775,
+    "lon": -23.814184,
+    "elevationM": 4.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1195,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.906675,
+          "lon": -23.827043,
+          "xM": -57822.1,
+          "yM": 103307.5,
+          "elevationM": 7.5
+        },
+        {
+          "id": "24",
+          "lat": 64.914991,
+          "lon": -23.811133,
+          "xM": -57051.4,
+          "yM": 104220.2,
+          "elevationM": 1.6
+        }
+      ]
+    },
+    {
+      "id": "12/30",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 820,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 64.911256,
+          "lon": -23.817844,
+          "xM": -57376.9,
+          "yM": 103809.9,
+          "elevationM": 3.7
+        },
+        {
+          "id": "30",
+          "lat": 64.910178,
+          "lon": -23.800713,
+          "xM": -56568.4,
+          "yM": 103674.3,
+          "elevationM": 4.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIDA",
+  "name": "Dagverðará Airport",
+  "referencePoint": {
+    "lat": 64.744551,
+    "lon": -23.726577,
+    "elevationM": 39.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 548,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 64.743668,
+          "lon": -23.731949,
+          "xM": -53643.5,
+          "yM": 85053.5,
+          "elevationM": 37.8
+        },
+        {
+          "id": "27",
+          "lat": 64.745433,
+          "lon": -23.721204,
+          "xM": -53128.4,
+          "yM": 85241.2,
+          "elevationM": 40.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

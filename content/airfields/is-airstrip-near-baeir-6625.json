@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-baeir-6625",
+  "name": "Airstrip near Baeir",
+  "referencePoint": {
+    "lat": 66.248783,
+    "lon": -22.074553,
+    "elevationM": 2.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 609,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 66.246644,
+          "lon": -22.078766,
+          "xM": 23695.4,
+          "yM": 252258.8,
+          "elevationM": 3.3
+        },
+        {
+          "id": "24",
+          "lat": 66.250923,
+          "lon": -22.070339,
+          "xM": 24070.3,
+          "yM": 252739.1,
+          "elevationM": 1.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

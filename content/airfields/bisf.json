@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "BISF",
+  "name": "Selfoss Airport",
+  "iata": "SEL",
+  "referencePoint": {
+    "lat": 63.92934,
+    "lon": -21.039897,
+    "elevationM": 12.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1077,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 63.924417,
+          "lon": -21.045138,
+          "xM": 76554.7,
+          "yM": -5816.8,
+          "elevationM": 13.1
+        },
+        {
+          "id": "23",
+          "lat": 63.932425,
+          "lon": -21.032871,
+          "xM": 77134.3,
+          "yM": -4909.6,
+          "elevationM": 12.9
+        }
+      ]
+    },
+    {
+      "id": "15/33",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1054,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 63.933301,
+          "lon": -21.049011,
+          "xM": 76340.5,
+          "yM": -4831.4,
+          "elevationM": 10.9
+        },
+        {
+          "id": "33",
+          "lat": 63.927217,
+          "lon": -21.032568,
+          "xM": 77163.5,
+          "yM": -5489.6,
+          "elevationM": 13.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

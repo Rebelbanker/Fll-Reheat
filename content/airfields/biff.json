@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIFF",
+  "name": "Fáskrúðsfjörður Airport",
+  "iata": "FAS",
+  "referencePoint": {
+    "lat": 64.931395,
+    "lon": -14.047388,
+    "elevationM": 1.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 805,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 64.932805,
+          "lon": -14.05522,
+          "xM": 403178.4,
+          "yM": 132824.2,
+          "elevationM": 3.3
+        },
+        {
+          "id": "30",
+          "lat": 64.929984,
+          "lon": -14.039556,
+          "xM": 403954.9,
+          "yM": 132611.8,
+          "elevationM": 0.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

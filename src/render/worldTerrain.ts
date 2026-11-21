@@ -3,8 +3,10 @@ import {
   NearestFilter, RedFormat, SRGBColorSpace, Texture, UnsignedByteType, Vector2, Vector3,
 } from 'three';
 import type { World } from '../sim';
-import { LC_CELLS, decodeLandCover, type LandCoverField } from '../world/landcover';
+import { LC_CELLS, GROUND, decodeLandCover, lcClass, type LandCoverField } from '../world/landcover';
+import { lakeGlsl } from './lakeShader';
 import { TERRAIN_LEVELS, TERRAIN_LIMIT_M, terrainLevelFor } from '../world/lod';
+import { scaledTerrainLimits } from '../world/scenery';
 import type { LoadedWorld } from '../world/loadWorld';
 import { SHORE_POSTS, SHORE_POST_M, ShoreField, decodeShore } from '../world/shore';
 import { buildTileMesh } from '../world/tileMesh';
@@ -45,7 +47,7 @@ interface TileNode {
   /** Ground-cover map (what the ground is made of), once decoded; only tiles near the aircraft have one. */
   landTexture: DataTexture | null;
   landPending: boolean;
-  landUniforms: { uLand: { value: Texture }; uHasLand: { value: number }; uNoiseOff: { value: Vector2[] } };
+  landUniforms: { uLand: { value: Texture }; uHasLand: { value: number }; uHasLake: { value: number }; uNoiseOff: { value: Vector2[] } };
 }
 
 export interface GroundSettings {
@@ -53,6 +55,8 @@ export interface GroundSettings {
   relief: number;
   /** How strong the close-up grass / moss / rock detail is: 0 = off. */
   detail: number;
+  /** Scales the distance out to which the two sharpest terrain meshes and the sharp satellite photo are used (the scenery tier sets it; 1 = standard). */
+  reach: number;
 }
 
 export interface TerrainStats {
@@ -90,6 +94,8 @@ export class WorldTerrain {
   private blank: Texture;
   private grain: Texture;
   private anisotropy: number;
+  /** The distance limit of each terrain mesh level, scaled by the scenery tier. */
+  private limits: number[];
   private detailLoads = 0;
   private cameraPos = new Vector3();
   /** Decoded ground-cover maps of the tiles near the aircraft, by tile key (the tree planter reads these too). */
@@ -100,6 +106,7 @@ export class WorldTerrain {
 
   constructor(private data: LoadedWorld, private sim: World, private ocean: Ocean, anisotropy = 8, ground: Partial<GroundSettings> = {}) {
     this.anisotropy = anisotropy;
+    this.limits = scaledTerrainLimits(TERRAIN_LIMIT_M, ground.reach ?? 1);
     this.noise = groundNoiseTexture();
     this.blankLand = new DataTexture(new Uint8Array([0]), 1, 1, RedFormat, UnsignedByteType);
     this.blankLand.needsUpdate = true;
@@ -136,6 +143,7 @@ export class WorldTerrain {
       shader.uniforms.uHasShore = shoreUniforms.uHasShore;
       shader.uniforms.uLand = landUniforms.uLand;
       shader.uniforms.uHasLand = landUniforms.uHasLand;
+      shader.uniforms.uHasLake = landUniforms.uHasLake;
       shader.uniforms.uNoiseOff = landUniforms.uNoiseOff;
       shader.uniforms.uNoise = ground.uNoise;
       shader.uniforms.uRelief = ground.uRelief;
@@ -162,7 +170,8 @@ export class WorldTerrain {
           uniform sampler2D uShore;
           uniform float uHasShore;
           ${ocean.glsl}
-          ${groundDetailGlsl(this.data.grid.tileM)}`,
+          ${groundDetailGlsl(this.data.grid.tileM)}
+          ${lakeGlsl(this.data.grid.tileM)}`,
         )
         .replace(
           '#include <map_fragment>',
@@ -182,9 +191,12 @@ export class WorldTerrain {
           float shoreD = 1000.0;
           float water = vSea;
           // Relief shading and close-up ground detail (uniform control flow: it uses screen-space derivatives).
+          vec3 photoCol = diffuseColor.rgb;
           vec3 landCol = sf2Ground(diffuseColor.rgb, vTile, vOcRel, length(vOcRel));
           // Cloud shadow and overcast: where a cloud stands between the ground and the sun the ground is darker and greyer.
-          landCol = wxLight(landCol, wxSunVis(vec2(uWxCam.x + vOcRel.x, uWxCam.y - vOcRel.z), cameraPosition.y + vOcRel.y));
+          vec2 wpos = vec2(uWxCam.x + vOcRel.x, uWxCam.y - vOcRel.z);
+          float groundSun = wxSunVis(wpos, cameraPosition.y + vOcRel.y);
+          landCol = wxLight(landCol, groundSun);
           if (uHasShore > 0.5) {
             vec2 suv = ((vTile + ${half.toFixed(1)}) / ${SHORE_POST_M.toFixed(1)} + 0.5) / ${SHORE_POSTS.toFixed(1)};
             shoreD = texture2D(uShore, suv).r * 255.0 - 60.0;
@@ -195,11 +207,22 @@ export class WorldTerrain {
             float wetLand = (1.0 - smoothstep(4.0, 22.0, -shoreD)) * step(shoreD, 0.0);
             landCol = mix(landCol, max(landCol * vec3(0.72, 0.78, 0.84), vec3(0.2, 0.19, 0.165)), wetLand * 0.9);
           }
+          // Inland lakes (ground class 10), except where the sea is: water coverage from the ground-cover map, soft at the shore.
+          float lakeCov = 0.0;
+          if (uHasLake > 0.5) {
+            lakeCov = lakeCover(vTile);
+            if (uHasShore > 0.5) lakeCov *= smoothstep(-45.0, -12.0, shoreD);
+          }
+          float lakeW = smoothstep(0.35, 0.65, lakeCov) * (1.0 - water);
           if (water > 0.002) {
             vec3 seaCol = oceanColour(oRel, oDx, oDy, normalize(-vOcRel), shoreD, landCol);
             diffuseColor.rgb = mix(landCol, seaCol, water);
           } else {
             diffuseColor.rgb = landCol;
+          }
+          if (lakeW > 0.003) {
+            vec3 lakeCol = lakeColour(photoCol, wpos, vec2(oDx.x, -oDx.y), vec2(oDy.x, -oDy.y), normalize(-vOcRel), groundSun, lakeCov);
+            diffuseColor.rgb = mix(diffuseColor.rgb, lakeCol, lakeW);
           }`,
         );
     };
@@ -220,7 +243,7 @@ export class WorldTerrain {
       const [u, v] = noiseOffset(k, g.centreX(tx), -g.centreY(ty));
       return new Vector2(u, v);
     });
-    const landUniforms = { uLand: { value: this.blankLand as Texture }, uHasLand: { value: 0 }, uNoiseOff: { value: offsets } };
+    const landUniforms = { uLand: { value: this.blankLand as Texture }, uHasLand: { value: 0 }, uHasLake: { value: 0 }, uNoiseOff: { value: offsets } };
     const node: TileNode = {
       tx, ty, key, group, meshes: new Array<Mesh | null>(TERRAIN_LEVELS).fill(null), level: -1, material: this.makeMaterial(shoreUniforms, landUniforms),
       overview: null, overviewPending: false, detail: null, detailPending: false,
@@ -285,6 +308,7 @@ export class WorldTerrain {
         node.landTexture = null;
         node.landUniforms.uLand.value = this.blankLand;
         node.landUniforms.uHasLand.value = 0;
+        node.landUniforms.uHasLake.value = 0;
         this.landFields.delete(node.key);
       }
       return;
@@ -305,6 +329,7 @@ export class WorldTerrain {
       node.landTexture = tex;
       node.landUniforms.uLand.value = tex;
       node.landUniforms.uHasLand.value = 1;
+      node.landUniforms.uHasLake.value = hasInlandWater(field) ? 1 : 0;
       this.landFields.set(node.key, field);
     }, () => {
       node.landPending = false;
@@ -363,7 +388,7 @@ export class WorldTerrain {
       const key = g.key(t.tx, t.ty);
       const d = g.distanceToTile(t.tx, t.ty, cx, cy);
       let node = this.nodes.get(key);
-      const level = terrainLevelFor(d, node?.level ?? -1);
+      const level = terrainLevelFor(d, node?.level ?? -1, this.limits);
       if (level < 0) {
         if (node) {
           node.level = -1;
@@ -378,11 +403,16 @@ export class WorldTerrain {
       this.startShore(node);
       this.syncLand(node);
       if (level <= DETAIL_PHOTO_MAX_LEVEL) this.startDetail(node);
-      else if (node.detail && d > TERRAIN_LIMIT_M[DETAIL_PHOTO_MAX_LEVEL]! * 1.4) {
+      else if (node.detail && d > this.limits[DETAIL_PHOTO_MAX_LEVEL]! * 1.4) {
         node.detail.dispose();
         node.detail = null;
       }
-      if (!node.meshes[level] && this.canBuild(node, level)) wantBuild.push({ node, level, d });
+      if (!node.meshes[level]) {
+        if (this.canBuild(node, level)) wantBuild.push({ node, level, d });
+        // The sharp level waits for its fine height tile, which streams in a little behind the aircraft. Until it arrives show a coarse mesh,
+        // so a tile that comes into range with nothing built (the start of a flight, or a longer scenery reach) is never a hole in the ground.
+        else if (level < 2 && !node.meshes.some((m) => m) && this.canBuild(node, 2)) wantBuild.push({ node, level: 2, d });
+      }
     }
 
     wantBuild.sort((a, b) => a.d - b.d);
@@ -449,4 +479,12 @@ export class WorldTerrain {
     }
     return { tilesVisible, trianglesBuilt, detailPhotos, waiting };
   }
+}
+
+/** Does this tile's ground-cover map hold any water at all (a few cells or more)? Tiles with none skip the lake code in the shader. */
+export function hasInlandWater(field: LandCoverField): boolean {
+  let n = 0;
+  const b = field.bytes;
+  for (let i = 0; i < b.length; i++) if (lcClass(b[i]!) === GROUND.water && ++n >= 6) return true;
+  return false;
 }

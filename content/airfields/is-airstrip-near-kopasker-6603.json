@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-kopasker-6603",
+  "name": "Airstrip near Kópasker",
+  "referencePoint": {
+    "lat": 66.026744,
+    "lon": -16.508017,
+    "elevationM": 22.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 471,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 66.028683,
+          "lon": -16.510072,
+          "xM": 276084.9,
+          "yM": 241142.7,
+          "elevationM": 21.0
+        },
+        {
+          "id": "35",
+          "lat": 66.024805,
+          "lon": -16.505963,
+          "xM": 276312.3,
+          "yM": 240730.0,
+          "elevationM": 24.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIGH",
+  "name": "Gunnarsholt Airport",
+  "referencePoint": {
+    "lat": 63.85287,
+    "lon": -20.263602,
+    "elevationM": 63.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1698,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 63.849143,
+          "lon": -20.278657,
+          "xM": 114449.6,
+          "yM": -13056.7,
+          "elevationM": 59.4
+        },
+        {
+          "id": "26",
+          "lat": 63.856595,
+          "lon": -20.248544,
+          "xM": 115899.3,
+          "yM": -12172.2,
+          "elevationM": 67.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

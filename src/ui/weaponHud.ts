@@ -1,5 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
-import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type Engagement, type Vec3 } from '../sim';
+import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type Vec3 } from '../sim';
 import { toThree } from '../render/frames';
 
 // The weapons symbols over the view (build W3), drawn on a transparent canvas in screen pixels so they work in every camera:
@@ -52,7 +52,11 @@ export class WeaponHud {
     return { x: ((this.v.x + 1) / 2) * window.innerWidth, y: ((1 - this.v.y) / 2) * window.innerHeight, front };
   }
 
-  draw(eng: Engagement | null, camera: PerspectiveCamera, hidden: boolean): void {
+  /**
+   * `inCockpit`: the head-up display on the glass draws the bombing sight itself (the pipper and the box on the ground target, held at the edge of the
+   * glass when they fall off it), so this screen layer leaves them out; drawn here they sat on the instrument panel, outside the head-up display.
+   */
+  draw(eng: Engagement | null, camera: PerspectiveCamera, hidden: boolean, bomber?: BomberStatus, inCockpit = false): void {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -121,6 +125,46 @@ export class WeaponHud {
       }
     }
 
+    // The bombing sight (W1): the pipper where a bomb released now would land, and a box on the ground target picked with E.
+    const dropping = bomber && bomber.trigger === 'ground' && bomber.bomb !== null && !eng.strikePlayer().weightOnWheels;
+    if (bomber && dropping && !inCockpit) {
+      const col = bomber.armed ? GREEN : AMBER;
+      c.strokeStyle = col;
+      c.fillStyle = col;
+      if (bomber.target && !bomber.target.destroyed) {
+        const p = this.project(bomber.target.pos, camera);
+        if (p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H) {
+          c.strokeRect(p.x - 12, p.y - 12, 24, 24);
+          c.fillText(`${bomber.target.name}  ${(bomber.target.rangeM / 1000).toFixed(1)} km`, p.x + 18, p.y - 6);
+        }
+      }
+      if (bomber.pipper) {
+        const p = this.project(bomber.pipper.pos, camera);
+        if (p.front) {
+          c.setLineDash(bomber.armed ? [] : [4, 4]);
+          c.beginPath();
+          c.arc(p.x, p.y, 16, 0, Math.PI * 2);
+          c.stroke();
+          c.beginPath();
+          c.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+          c.fill();
+          c.setLineDash([]);
+          c.fillText(`${bomber.pipper.timeS.toFixed(0)} s`, p.x + 22, p.y + 4);
+        }
+      }
+    }
+    // Bombs falling: a small mark on each.
+    if (eng.strike.bombs.length) {
+      c.strokeStyle = WHITE;
+      for (const b of eng.strike.bombs) {
+        const p = this.project(b.st.pos, camera);
+        if (!p.front) continue;
+        c.beginPath();
+        c.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
+
     // Missiles in flight.
     for (const m of eng.missiles) {
       const p = this.project(m.st.pos, camera);
@@ -154,6 +198,22 @@ export class WeaponHud {
       const tgt = eng.b.entity(m.seeker.targetId);
       const r = tgt ? length(sub(tgt.pos, m.st.pos)) : 0;
       lines.push({ text: `${m.weapon.name} in flight · ${seekerWords(m.seeker.state.mode, m.seeker.state.reason)} · ${(r / 1000).toFixed(1)} km · Mach ${m.st.mach.toFixed(1)}`, col: m.seeker.state.mode === 'tracking' ? GREEN : m.seeker.state.mode === 'memory' ? AMBER : RED });
+    }
+    // The bomber's words: what is picked and how it is set, then the terrain-following mode.
+    if (bomber) {
+      if (bomber.bomb) {
+        const bay = bomber.bayDoor >= 0.98 ? 'BAY OPEN' : bomber.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY SHUT';
+        const hint = bomber.trigger === 'ground' ? (bomber.armed ? ' · Enter drops' : ' · M arms') : ' · \\ selects bombs';
+        lines.push({
+          text: `${bomber.bomb.name} x${bomber.bomb.count} · ${bomber.armed ? 'ARMED' : 'SAFE'} · ${bomber.fuze} fuze · ripple ${bomber.rippleWords}${bomber.ripple > 1 ? ` at ${bomber.rippleIntervalS} s` : ''} · ${bay}${hint}`,
+          col: bomber.trigger === 'ground' ? (bomber.armed ? GREEN : AMBER) : WHITE,
+        });
+        if (bomber.queued > 0) lines.push({ text: `${bomber.queued} more to go in the ripple`, col: WHITE });
+      }
+      const t = bomber.tfr;
+      if (t.mode === 'flyup') lines.push({ text: 'TERRAIN FOLLOWING: FLY UP', col: RED });
+      else if (t.mode === 'on') lines.push({ text: `Terrain following ON · ${t.clearanceFt} ft · ${t.ride} ride (K off)`, col: GREEN });
+      else if (t.mode === 'standby') lines.push({ text: `Terrain following waiting: ${t.reason}`, col: AMBER });
     }
     // Flares and chaff left (X and C drop them).
     if (eng.carries(PLAYER, 'flare') || eng.carries(PLAYER, 'chaff')) {

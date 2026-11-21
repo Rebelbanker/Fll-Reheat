@@ -88,8 +88,10 @@ describe('turning choices into game options', () => {
     expect(choiceFromParams(applyChoice(q(''), { ...defaultChoice(), graphics: 'best' })).graphics).toBe('best');
   });
   it('a bare gfx= option works without the screen', () => {
-    expect(applyGraphicsParam(q('gfx=fast&trees=1')).get('trees')).toBe('1');
-    expect(applyGraphicsParam(q('gfx=fast')).get('trees')).toBe('0');
+    expect(applyGraphicsParam(q('gfx=fast&scenery=high')).get('scenery')).toBe('high');
+    expect(applyGraphicsParam(q('gfx=fast')).get('scenery')).toBe('low');
+    expect(applyGraphicsParam(q('gfx=best')).get('scenery')).toBe('high');
+    expect(applyGraphicsParam(q('gfx=balanced')).get('scenery')).toBeNull();
     expect(applyGraphicsParam(q('gfx=weird')).toString()).toBe('gfx=weird');
   });
   it('round-trips: a choice written as options and read back is the same choice', () => {
@@ -266,5 +268,9 @@ describe('graphics levels and the newer effects', () => {
     expect(GRAPHICS_PRESETS.fast.airfx).toBe('low');
     expect(GRAPHICS_PRESETS.best.shadows).toBe('high');
     expect(GRAPHICS_PRESETS.balanced.shadows).toBeUndefined();
+    expect(GRAPHICS_PRESETS.fast.trees).toBeUndefined(); // Fast keeps (thinner) forests: its tier is scenery=low, not no trees
+    expect(GRAPHICS_PRESETS.fast.scenery).toBe('low');
+    expect(GRAPHICS_PRESETS.balanced.scenery).toBeUndefined();
+    expect(GRAPHICS_PRESETS.best.scenery).toBe('high');
   });
 });

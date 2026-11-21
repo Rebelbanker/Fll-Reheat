@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRK",
+  "name": "Reykjavík Domestic Airport",
+  "iata": "RKV",
+  "referencePoint": {
+    "lat": 64.129752,
+    "lon": -21.941071,
+    "elevationM": 10.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1481,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 64.122684,
+          "lon": -21.936328,
+          "xM": 32604.4,
+          "yM": 15520.0,
+          "elevationM": 8.9
+        },
+        {
+          "id": "19",
+          "lat": 64.135925,
+          "lon": -21.938811,
+          "xM": 32468.0,
+          "yM": 16994.7,
+          "elevationM": 12.3
+        }
+      ]
+    },
+    {
+      "id": "13/31",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1158,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 64.132501,
+          "lon": -21.955234,
+          "xM": 31672.2,
+          "yM": 16604.8,
+          "elevationM": 6.5
+        },
+        {
+          "id": "31",
+          "lat": 64.127899,
+          "lon": -21.933914,
+          "xM": 32715.9,
+          "yM": 16102.5,
+          "elevationM": 11.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

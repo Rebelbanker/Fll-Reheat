@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKE",
+  "name": "Kerlingafjöll Airport",
+  "referencePoint": {
+    "lat": 64.704989,
+    "lon": -19.413834,
+    "elevationM": 620.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 37,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 693,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 64.704552,
+          "lon": -19.421026,
+          "xM": 151831.7,
+          "yM": 84018.3,
+          "elevationM": 618.8
+        },
+        {
+          "id": "28",
+          "lat": 64.705425,
+          "lon": -19.406642,
+          "xM": 152512.0,
+          "yM": 84149.9,
+          "elevationM": 622.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

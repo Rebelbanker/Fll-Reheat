@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHE",
+  "name": "Herðubreiðarlindir Airport",
+  "referencePoint": {
+    "lat": 65.190934,
+    "lon": -16.204814,
+    "elevationM": 484.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 17,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 889,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.186953,
+          "lon": -16.204345,
+          "xM": 299383.5,
+          "yM": 149097.9,
+          "elevationM": 484.8
+        },
+        {
+          "id": "19",
+          "lat": 65.194914,
+          "lon": -16.205284,
+          "xM": 299250.1,
+          "yM": 149976.8,
+          "elevationM": 484.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

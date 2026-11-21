@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBK",
+  "name": "Bakkafjörður Airport",
+  "iata": "BJD",
+  "referencePoint": {
+    "lat": 66.0187,
+    "lon": -14.823219,
+    "elevationM": 26.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 938,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 66.015255,
+          "lon": -14.829151,
+          "xM": 352060.3,
+          "yM": 247986.2,
+          "elevationM": 26.5
+        },
+        {
+          "id": "23",
+          "lat": 66.022145,
+          "lon": -14.817285,
+          "xM": 352500.0,
+          "yM": 248815.1,
+          "elevationM": 27.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

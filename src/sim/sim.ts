@@ -12,6 +12,10 @@ import {
 } from './vec';
 import type { World } from './world';
 import { NO_STORES, storeDragFactor, type StoresEffect } from './weapons';
+import { noFx, type AirframeFx } from './combat/airframeFx';
+
+/** Where a wing's lift acts, as a fraction of the half-span from the centreline (a rolling arm for lift lost on one side). Estimated. */
+const LIFT_ARM_FRAC = 0.42;
 
 /** The simulation runs at a fixed 100 Hz, always. Rendering interpolates; it never changes this. */
 export const SIM_DT = 0.01;
@@ -149,11 +153,19 @@ export class Simulation {
   state: SimState;
   /** What it carries. Counted in the mass, the inertia, the drag and the balance (a store off the centre of gravity pulls that way). */
   stores: StoresEffect;
+  /**
+   * What damage has done to the airframe (build D1): control authority, thrust, leaks, lost lift. Set by the engagement each tick from the
+   * damage state; with none, every factor is 1 and the aircraft flies exactly as it always did.
+   */
+  fx: AirframeFx;
+  /** Yaw moment from engines pulling unequally, N m (set in step, used in derivs). */
+  private thrustYawNm = 0;
 
   constructor(spec: AircraftSpec, world: World, ic: InitialConditions) {
     this.spec = spec;
     this.world = world;
     this.stores = ic.stores ?? NO_STORES;
+    this.fx = noFx(spec.propulsion.engineCount);
     this.state = this.makeState(ic);
     this.refreshData(this.state, 0);
   }
@@ -243,17 +255,20 @@ export class Simulation {
       const maxStep = rateDegPerS * DEG * dt;
       return cur + clamp(smoothed - cur, -maxStep, maxStep);
     };
-    s.elevator = move(s.elevator, cmd.elevator, c.elevatorRateDegPerS);
-    s.aileron = move(s.aileron, cmd.aileron, c.aileronRateDegPerS);
-    s.rudder = move(s.rudder, cmd.rudder, c.rudderRateDegPerS);
+    // Damage: a lost tailplane or fin gives less authority; lost hydraulic pressure slows every actuator.
+    const fxd = this.fx;
+    s.elevator = move(s.elevator, cmd.elevator * fxd.pitch, c.elevatorRateDegPerS * fxd.controlRate);
+    s.aileron = move(s.aileron, cmd.aileron * fxd.roll, c.aileronRateDegPerS * fxd.controlRate);
+    s.rudder = move(s.rudder, cmd.rudder * fxd.yaw, c.rudderRateDegPerS * fxd.controlRate);
     s.steer = move(s.steer, cmd.steer, 80);
 
     // ---- Gear and flaps ----
     const gearTarget = input.gearDown || s.data.weightOnWheels ? 1 : 0;
-    const gearRate = 1 / spec.gear.retractTimeS;
+    // Hydraulic loss slows the gear, but it can always be dropped (emergency extension): at least 40 % speed going down.
+    const gearRate = (gearTarget > s.gearPos ? Math.max(fxd.controlRate, 0.4) : fxd.controlRate) / spec.gear.retractTimeS;
     s.gearPos = clamp(s.gearPos + clamp(gearTarget - s.gearPos, -gearRate * dt, gearRate * dt), 0, 1);
     const flapTarget = clamp(input.flapSetting, 0, spec.aero.flaps.length - 1);
-    const flapRate = spec.controls.flapRatePerS;
+    const flapRate = spec.controls.flapRatePerS * fxd.controlRate;
     s.flapPos += clamp(flapTarget - s.flapPos, -flapRate * dt, flapRate * dt);
 
     // ---- Engines ----
@@ -264,13 +279,23 @@ export class Simulation {
     // With assist on, the flight control system pulls the throttle back to stay under the indicated-airspeed limit (structure.ts).
     s.throttleLimit = input.assist ? throttleCeiling(s.data.cas, s.casRate, spec.limits.vmoKias, spec.assist.overspeedBandKt, spec.assist.overspeedLeadS) : 1;
     const lever = Math.min(input.throttle, s.throttleLimit);
-    for (const e of s.engines) {
-      stepEngine(spec, e, lever, hasFuel, dt);
+    let yawNm = 0;
+    const nEng = s.engines.length;
+    for (let i = 0; i < nEng; i++) {
+      const e = s.engines[i]!;
+      const tf = fxd.thrust[i] ?? 1;
+      // A destroyed engine is shut down (it spools down as if starved of fuel); a hurt one gives only part of its thrust.
+      stepEngine(spec, e, lever, hasFuel && tf > 0, dt);
       computeEngineOutput(spec, e, air0, s.data.mach, s.flapPos, s.heatSoak);
+      e.thrustN *= tf;
       thrust += e.thrustN;
       fuelFlow += e.fuelFlowKgS;
+      // Engines pull from either side of the centreline: unequal thrust yaws the aircraft toward the weaker one (engine 0 is on the left).
+      if (nEng === 2) yawNm += (i === 0 ? 1 : -1) * e.thrustN * spec.propulsion.lateralOffsetM;
     }
-    s.fuelKg = Math.max(0, s.fuelKg - fuelFlow * dt);
+    this.thrustYawNm = yawNm;
+    // Fuel goes to the engines and out of any hole in a tank.
+    s.fuelKg = Math.max(0, s.fuelKg - (fuelFlow + fxd.fuelLeakKgS) * dt);
     // Kinetic heating: the air piled up on the nose is hotter than the air around it (thermal.ts).
     const tt = totalTempK(air0.temperature, s.data.mach);
     s.heatSoak = stepHeatSoak(s.heatSoak, spec.propulsion.heatSoak, tt, dt);
@@ -391,6 +416,22 @@ export class Simulation {
     const gearBody = qRotateInv(y.q, gear.force);
     let fBody: Vec3 = add(add(aero.forceBody, thrustBody), gearBody);
     let mBody = add(aero.momentBody, gear.moment);
+    // Damage (build D1): lift a hurt or missing wing no longer carries, the roll that follows, drag from ragged panels, and unequal thrust.
+    const fx = this.fx;
+    if (fx.liftLeft < 1 || fx.liftRight < 1) {
+      const halfLift = 0.5 * aero.cl * aero.qbar * spec.geometry.wingAreaM2;
+      const lossL = 1 - fx.liftLeft;
+      const lossR = 1 - fx.liftRight;
+      const sa = Math.sin(aero.alpha);
+      const ca = Math.cos(aero.alpha);
+      const up = halfLift * (lossL + lossR); // the lift taken away, newtons along the lift direction (the lift is along -z of the wind axes: (-sin a, 0, cos a) is z_w)
+      fBody = add(fBody, { x: -sa * up, y: 0, z: ca * up });
+      mBody = add(mBody, { x: LIFT_ARM_FRAC * 0.5 * spec.geometry.spanM * halfLift * (lossR - lossL), y: 0, z: 0 });
+    }
+    if (fx.dragM2 > 0 && aero.tas > 0.5) {
+      fBody = add(fBody, scale(vAirBody, -(aero.qbar * fx.dragM2) / aero.tas));
+    }
+    if (this.thrustYawNm !== 0) mBody = add(mBody, { x: 0, y: 0, z: this.thrustYawNm });
     const st = this.stores;
     // Stores in the airflow add drag along the air's direction.
     if (st.dragAreaM2 > 0 && aero.tas > 0.5) {

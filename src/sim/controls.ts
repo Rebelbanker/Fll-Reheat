@@ -19,6 +19,18 @@ const ALPHA_MIN = -20 * DEG;
 /** Load-factor reference against cos(bank) below 60 degrees of bank (above that it is 1 / cos(bank)). */
 const BANK_FACTOR: Table = [[-1, 0], [-0.5, 0], [0, 1], [0.5, 2]];
 
+/**
+ * The load factor (g) that holds the flight path steady at this bank angle and climb angle: 1 g wings level, 2 g at 60 degrees of bank.
+ * Past 60 degrees it fades to zero as the aircraft goes inverted, so rolling through the inverted part of a roll does not pull the nose
+ * into the ground. With the assist on, the stick commands load factor relative to this (stick centred = this value), and the terrain-following
+ * autopilot uses the same number to turn a wanted flight-path rate into a stick position.
+ */
+export function holdLoadFactor(roll: number, gamma: number): number {
+  const cosPhi = Math.cos(roll);
+  const bankFactor = cosPhi >= 0.5 ? 1 / cosPhi : lookup(BANK_FACTOR, cosPhi);
+  return clamp(Math.cos(gamma) * bankFactor, -1, 3.5);
+}
+
 export interface ControlInput {
   /** Pitch stick, -1..1. Positive = pull (nose up). */
   pitch: number;
@@ -104,12 +116,8 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   let eAssist = 0;
   let nzIntOut = nzInt;
   if (lam > 0.001 && fd.qbar > 500) {
-    // Load factor that holds the flight path level for the current bank angle (1 g wings level, 2 g at 60 degrees).
-    // Past 60 degrees the reference fades to zero as the aircraft goes inverted, so rolling through the
-    // inverted part of a roll does not pull the nose into the ground.
-    const cosPhi = Math.cos(fd.roll);
-    const bankFactor = cosPhi >= 0.5 ? 1 / cosPhi : lookup(BANK_FACTOR, cosPhi);
-    const nRef = clamp(Math.cos(fd.gamma) * bankFactor, -1, 3.5);
+    // Load factor that holds the flight path level for the current bank angle (see holdLoadFactor).
+    const nRef = holdLoadFactor(fd.roll, fd.gamma);
     const nUp = as.nzMax - nRef;
     const nDown = nRef - as.nzMin;
     const nCmdPilot = input.pitch >= 0 ? nRef + input.pitch * nUp : nRef + input.pitch * nDown;

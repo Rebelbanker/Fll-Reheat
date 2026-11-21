@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIGJ",
+  "name": "Gjögur Airport",
+  "iata": "GJR",
+  "referencePoint": {
+    "lat": 65.995468,
+    "lon": -21.326743,
+    "elevationM": 22.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 28,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1014,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 65.991455,
+          "lon": -21.332003,
+          "xM": 57854.6,
+          "yM": 224285.6,
+          "elevationM": 29.3
+        },
+        {
+          "id": "22",
+          "lat": 65.99948,
+          "lon": -21.321481,
+          "xM": 58314.3,
+          "yM": 225189.9,
+          "elevationM": 15.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

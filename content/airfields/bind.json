@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIND",
+  "name": "Nýjidalur Airport",
+  "referencePoint": {
+    "lat": 64.719647,
+    "lon": -18.067001,
+    "elevationM": 816.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 46,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 925,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 64.715628,
+          "lon": -18.069401,
+          "xM": 216092.2,
+          "yM": 89159.9,
+          "elevationM": 818.7
+        },
+        {
+          "id": "22",
+          "lat": 64.723665,
+          "lon": -18.064601,
+          "xM": 216256.4,
+          "yM": 90070.1,
+          "elevationM": 814.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,5 +1,6 @@
 import type { CountermeasureFitSpec } from './countermeasures';
 import type { Signatures } from './signatures';
+import type { DamageSpec } from './combat/damage';
 import type { LoadoutSpec, StationSpec } from './weapons';
 import type { Table } from './tables';
 
@@ -210,6 +211,8 @@ export interface AircraftSpec {
   loadouts?: LoadoutSpec[];
   /** How it looks to radar, heat-seekers and eyes (claude/WEAPONS-PLAN.md section 4c). */
   signatures?: Signatures;
+  /** Where it can be hurt, and what each part does for the flight (build D1). */
+  damage?: DamageSpec;
   /** Flare and chaff dispensers (build CM1). */
   countermeasures?: CountermeasureFitSpec;
   /** How to draw it. Only the renderer reads this; the flight model ignores it. */
@@ -241,10 +244,16 @@ export interface VisualSpec {
 /** One store to draw on the airframe (from the loadout's stations). Only the renderer reads this. */
 export interface StoreSpec {
   name: string;
-  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail. */
-  type: 'aim-9l';
+  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail; "bomb" is a bomb on a pylon or standing in the bay. */
+  type: 'aim-9l' | 'bomb';
   /** Middle of the missile's length: [forward, right, down] metres from the centre of gravity. The sign of "right" says which wing it is on. */
   mountM: Vec3Tuple;
+  /** Bombs: hangs in the bomb bay (only seen while the doors are open). */
+  inBay?: boolean;
+  /** Bombs: size (m) and whether it has the retarding tail. */
+  lengthM?: number;
+  diameterM?: number;
+  retarded?: boolean;
 }
 
 export interface ProvenanceEntry {

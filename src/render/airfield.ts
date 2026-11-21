@@ -1,9 +1,10 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, LinearMipmapLinearFilter, Mesh,
-  MeshLambertMaterial, Points, PointsMaterial, SRGBColorSpace, type WebGLRenderer,
+  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, DoubleSide, Group, LinearMipmapLinearFilter, Mesh,
+  MeshLambertMaterial, Points, SRGBColorSpace, type WebGLRenderer,
 } from 'three';
-import { runwayFrame, runwayPlaneHeight, runwayPlaneStations, type RunwaySpec, type World } from '../sim';
+import { runwayFrame, runwayPlaneHeight, runwayPlaneStations, type RunwaySpec, type RunwaySurface, type World } from '../sim';
 import { fbm } from './noise';
+import { LIGHT_COLOURS, runwayLightMaterial } from './runwayLights';
 
 // The runway surface with its markings, runway lights, and a few placeholder buildings so there is something to judge speed and scale by.
 // The buildings are plain boxes in roughly the right place; real present-day buildings come later from open map data.
@@ -11,7 +12,64 @@ import { fbm } from './noise';
 const PX_PER_M_ALONG = 1.25;
 const PX_PER_M_ACROSS = 2.4;
 
+/** Whether a runway has lights: hard runways do unless the file says otherwise, gravel and grass strips do not unless it says so. */
+export function runwayIsLit(spec: RunwaySpec): boolean {
+  return spec.lit ?? (spec.surface ?? 'asphalt') === 'asphalt';
+}
+
+/** The look of a gravel or grass strip: no paint, a worn or mown strip in the middle, and white markers along the edges and across the ends. */
+function looseTexture(spec: RunwaySpec, lengthM: number, maxAniso: number, kind: Exclude<RunwaySurface, 'asphalt'>): CanvasTexture {
+  const w = Math.min(Math.round(lengthM * 0.9), 2048);
+  const h = Math.max(16, Math.round(spec.widthM * 1.8));
+  const sx = w / lengthM;
+  const sy = h / spec.widthM;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(w, h);
+  const seed = kind === 'gravel' ? 21 : 33;
+  for (let j = 0; j < h; j++) {
+    const across = Math.abs((j + 0.5) / h - 0.5) * 2; // 0 on the centreline, 1 at the edge
+    for (let i = 0; i < w; i++) {
+      const n = fbm(i / 40, j / 9, 3, seed);
+      const speck = fbm(i / 2.5, j / 2.5, 2, seed + 7);
+      // Worn or mown in the middle, a little rougher towards the edges.
+      const wear = 1 - across * across;
+      const k = (j * w + i) * 4;
+      if (kind === 'gravel') {
+        const v = 92 + n * 22 + speck * 16 + wear * 14;
+        img.data[k] = v + 6;
+        img.data[k + 1] = v;
+        img.data[k + 2] = v - 10;
+      } else {
+        const v = n * 22 + speck * 14;
+        img.data[k] = 82 + v + wear * 14;
+        img.data[k + 1] = 104 + v + wear * 12;
+        img.data[k + 2] = 58 + v * 0.6 + wear * 4;
+      }
+      img.data[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  // Two faint wheel tracks down the middle.
+  ctx.fillStyle = kind === 'gravel' ? 'rgba(60,56,50,0.22)' : 'rgba(70,84,44,0.25)';
+  for (const side of [-1, 1]) ctx.fillRect(0, h / 2 + side * 3.2 * sy - 0.9 * sy, w, 1.8 * sy);
+  // Edge markers: a white block every 60 m along each side, and a row across each end.
+  ctx.fillStyle = 'rgba(236,236,228,0.92)';
+  for (let a = 0; a <= lengthM; a += 60) for (const side of [0, 1]) ctx.fillRect(a * sx - 0.6 * sx, side === 0 ? 0 : h - 1.3 * sy, 1.2 * sx, 1.3 * sy);
+  for (const e of [0, 1]) for (let c = -spec.widthM / 2; c <= spec.widthM / 2; c += 3) ctx.fillRect(e === 0 ? 2.5 * sx : w - 4.5 * sx, h / 2 + c * sy - 0.4 * sy, 2 * sx, 0.8 * sy);
+  const t = new CanvasTexture(canvas);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  t.generateMipmaps = true;
+  t.minFilter = LinearMipmapLinearFilter;
+  return t;
+}
+
 function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): CanvasTexture {
+  if (spec.surface === 'gravel' || spec.surface === 'grass') return looseTexture(spec, lengthM, maxAniso, spec.surface);
+  const big = lengthM >= 1800; // the long runways get the full set of painted markings; short paved strips get threshold, centreline and numbers
   const w = Math.min(Math.round(lengthM * PX_PER_M_ALONG), 4096);
   const h = Math.round(spec.widthM * PX_PER_M_ACROSS);
   const sx = w / lengthM;
@@ -39,7 +97,7 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
 
   // Rubber at the touchdown zones.
   ctx.fillStyle = 'rgba(15,15,15,0.28)';
-  for (const end of [0, 1]) {
+  for (const end of big ? [0, 1] : []) {
     for (let k = 0; k < 9; k++) {
       const at = end === 0 ? 280 + k * 38 : lengthM - 280 - k * 38;
       const cx = at * sx;
@@ -78,9 +136,11 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
       const c = k * 3.4 - Math.sign(k) * 1.7;
       bar(6, 36, c - 0.9, c + 0.9);
     }
-    bar(300, 345, 5.5, 8.8);
-    bar(300, 345, -8.8, -5.5);
-    for (const at of [150, 450, 600]) {
+    if (lengthM >= 1000) {
+      bar(300, 345, 5.5, 8.8);
+      bar(300, 345, -8.8, -5.5);
+    }
+    for (const at of big ? [150, 450, 600] : []) {
       bar(at, at + 22, 5.5, 7.4);
       bar(at, at + 22, 8.4, 10.3);
       bar(at, at + 22, -7.4, -5.5);
@@ -113,22 +173,44 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
   return t;
 }
 
-export function buildAirfield(spec: RunwaySpec, world: World, renderer: WebGLRenderer, placeholders = true): Group {
+/**
+ * One airfield: the surface of each of its runways with markings, and one set of runway lights for all the lit ones. `placeholders` adds the stand-in
+ * terminal and hangars (only for the built-in Keflavik terrain; with the whole-country world loaded the real buildings are there).
+ */
+export function buildAirfield(specs: RunwaySpec | readonly RunwaySpec[], world: World, renderer: WebGLRenderer, placeholders = true): Group {
+  const list: readonly RunwaySpec[] = Array.isArray(specs) ? (specs as readonly RunwaySpec[]) : [specs as RunwaySpec];
   const group = new Group();
+  const pts: number[] = [];
+  const cols: number[] = [];
+  list.forEach((spec, k) => {
+    group.add(runwaySurface(spec, k, renderer));
+    if (runwayIsLit(spec)) addRunwayLights(spec, pts, cols);
+  });
+  if (pts.length > 0) {
+    const lightGeom = new BufferGeometry();
+    lightGeom.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
+    lightGeom.setAttribute('color', new BufferAttribute(new Float32Array(cols), 3));
+    const lights = new Points(lightGeom, runwayLightMaterial());
+    lights.frustumCulled = false;
+    group.add(lights);
+  }
+  // With the whole-country world loaded, the real buildings replace these stand-ins.
+  if (placeholders) group.add(placeholderBuildings(list[0]!, world));
+  return group;
+}
+
+const SURFACE_LIFT_M = 0.12;
+const SURFACE_OVER_M = 60;
+
+/** The surface of one runway from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as paved). `order` stacks crossing runways. */
+function runwaySurface(spec: RunwaySpec, order: number, renderer: WebGLRenderer): Mesh {
   const rw = runwayFrame(spec);
-  const lift = 0.12;
-  const over = 60;
+  const lift = SURFACE_LIFT_M;
+  const over = SURFACE_OVER_M;
   const total = rw.length + over * 2;
   const lx = -rw.uy;
   const ly = rw.ux;
   const hw = spec.widthM / 2;
-
-  // Paved surface from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as asphalt).
-  const corner = (along: number, across: number): [number, number, number] => {
-    const x = rw.x0 + rw.ux * along + lx * across;
-    const y = rw.y0 + rw.uy * along + ly * across;
-    return [x, runwayPlaneHeight(rw, along) + lift, -y];
-  };
   // The surface is built in three straight sections, cut where the flat plane changes slope (at each end of the runway proper).
   // One quad from the first overrun to the last cannot do this: the terrain under it is level in the overruns and sloping between,
   // so a single sheet drifted up to 0.34 m below the ground, and the paving vanished close to the camera on the take-off run.
@@ -153,16 +235,25 @@ export function buildAirfield(spec: RunwaySpec, world: World, renderer: WebGLRen
   geom.setIndex(index);
   geom.computeVertexNormals();
   const tex = runwayTexture(spec, total, renderer.capabilities.getMaxAnisotropy());
-  const runway = new Mesh(geom, new MeshLambertMaterial({ map: tex, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-  runway.renderOrder = 1;
-  group.add(runway);
+  // Where a runway crosses another, the later one is drawn a hair higher so the two sheets do not fight.
+  const factor = -4 - order;
+  const mesh = new Mesh(geom, new MeshLambertMaterial({ map: tex, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: factor, polygonOffsetUnits: factor }));
+  mesh.renderOrder = 1 + order;
+  return mesh;
+}
 
-  // Edge lights: white points every 60 m, threshold lights green and red.
-  const pts: number[] = [];
-  const cols: number[] = [];
-  const edge = new Color('#fff3d0');
-  const green = new Color('#31ff6a');
-  const red = new Color('#ff3a2a');
+/** Edge lights: white points every 60 m, threshold lights green and red (appended to `pts` and `cols`, in three.js axes). */
+function addRunwayLights(spec: RunwaySpec, pts: number[], cols: number[]): void {
+  const rw = runwayFrame(spec);
+  const lx = -rw.uy;
+  const ly = rw.ux;
+  const hw = spec.widthM / 2;
+  const corner = (along: number, across: number): [number, number, number] => {
+    const x = rw.x0 + rw.ux * along + lx * across;
+    const y = rw.y0 + rw.uy * along + ly * across;
+    return [x, runwayPlaneHeight(rw, along) + SURFACE_LIFT_M, -y];
+  };
+  const { edge, green, red } = LIGHT_COLOURS;
   for (let along = 0; along <= rw.length; along += 60) {
     for (const side of [1, -1]) {
       const [x, y, z] = corner(along, side * (hw + 1.5));
@@ -178,16 +269,6 @@ export function buildAirfield(spec: RunwaySpec, world: World, renderer: WebGLRen
     pts.push(x2, y2 + 0.3, z2);
     cols.push(red.r, red.g, red.b);
   }
-  const lightGeom = new BufferGeometry();
-  lightGeom.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
-  lightGeom.setAttribute('color', new BufferAttribute(new Float32Array(cols), 3));
-  const lights = new Points(lightGeom, new PointsMaterial({ size: 3.2, sizeAttenuation: true, vertexColors: true, fog: false }));
-  lights.frustumCulled = false;
-  group.add(lights);
-
-  // With the whole-country world loaded, the real buildings replace these stand-ins.
-  if (placeholders) group.add(placeholderBuildings(spec, world));
-  return group;
 }
 
 /** A handful of boxes standing in for the terminal, hangars and control tower. */

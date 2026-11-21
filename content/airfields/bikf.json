@@ -2,7 +2,11 @@
   "schemaVersion": 1,
   "id": "BIKF",
   "name": "Keflavik",
-  "referencePoint": { "lat": 63.985, "lon": -22.6056, "elevationM": 52 },
+  "referencePoint": {
+    "lat": 63.985,
+    "lon": -22.6056,
+    "elevationM": 52
+  },
   "frame": "local tangent plane at the reference point: x east, y north (true), z up, metres (same as the terrain tile)",
   "runways": [
     {
@@ -10,8 +14,49 @@
       "widthM": 60,
       "surface": "asphalt",
       "ends": [
-        { "id": "10", "lat": 63.985001, "lon": -22.655001, "xM": -2418.6, "yM": 1.0, "elevationM": 33.2 },
-        { "id": "28", "lat": 63.985001, "lon": -22.5924, "xM": 646.2, "yM": 0.2, "elevationM": 51.2 }
+        {
+          "id": "10",
+          "lat": 63.985001,
+          "lon": -22.655001,
+          "xM": -2418.6,
+          "yM": 1.0,
+          "elevationM": 33.2
+        },
+        {
+          "id": "28",
+          "lat": 63.985001,
+          "lon": -22.5924,
+          "xM": 646.2,
+          "yM": 0.2,
+          "elevationM": 51.2
+        }
+      ],
+      "lit": true,
+      "lengthM": 3065
+    },
+    {
+      "id": "01/19",
+      "widthM": 60,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 3056,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 63.964523,
+          "lon": -22.605546,
+          "xM": 2.6,
+          "yM": -2282.7,
+          "elevationM": 42.4
+        },
+        {
+          "id": "19",
+          "lat": 63.991933,
+          "lon": -22.605473,
+          "xM": 6.2,
+          "yM": 772.9,
+          "elevationM": 49.2
+        }
       ]
     }
   ],

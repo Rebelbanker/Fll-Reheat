@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISG",
+  "name": "Steinasandur Airport",
+  "referencePoint": {
+    "lat": 64.164799,
+    "lon": -15.915167,
+    "elevationM": 14.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 659,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.162873,
+          "lon": -15.920309,
+          "xM": 324621.2,
+          "yM": 36876.6,
+          "elevationM": 14.0
+        },
+        {
+          "id": "24",
+          "lat": 64.166724,
+          "lon": -15.910023,
+          "xM": 325073.7,
+          "yM": 37356.2,
+          "elevationM": 15.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

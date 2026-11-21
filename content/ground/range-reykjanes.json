@@ -1,0 +1,20 @@
+{
+  "id": "reykjanes",
+  "name": "Reykjanes weapons range",
+  "note": "Our own range, on an empty stretch of lava field about 9 km south of Keflavik (there is no real range here). Centre is in map metres east and north of the middle of Keflavik's runway. Attack from the north, heading south, or any way you like.",
+  "centre": { "x": 1000, "y": -9500 },
+  "entries": [
+    { "type": "circle", "dx": 0, "dy": 0 },
+    { "type": "truck", "dx": 260, "dy": -180, "headingDeg": 0 },
+    { "type": "truck", "dx": 260, "dy": -90, "headingDeg": 0 },
+    { "type": "truck", "dx": 260, "dy": 0, "headingDeg": 0 },
+    { "type": "truck", "dx": 260, "dy": 90, "headingDeg": 0 },
+    { "type": "tank", "dx": -260, "dy": 150, "headingDeg": 90 },
+    { "type": "tank", "dx": -300, "dy": 90, "headingDeg": 90 },
+    { "type": "radar-van", "dx": -150, "dy": -380, "headingDeg": 45 },
+    { "type": "sam-launcher", "dx": -80, "dy": -420, "headingDeg": 20 },
+    { "type": "bunker", "dx": 320, "dy": 380, "headingDeg": 0 },
+    { "type": "hangar", "dx": -380, "dy": 420, "headingDeg": 90 },
+    { "type": "runway", "dx": 0, "dy": -760, "headingDeg": 90 }
+  ]
+}

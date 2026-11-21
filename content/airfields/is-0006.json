@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0006",
+  "name": "RAF Kaldadarnes",
+  "referencePoint": {
+    "lat": 63.928777,
+    "lon": -21.171142,
+    "elevationM": 3.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1156,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 63.922846,
+          "lon": -21.180828,
+          "xM": 69903.0,
+          "yM": -6147.8,
+          "elevationM": 2.3
+        },
+        {
+          "id": "23",
+          "lat": 63.929625,
+          "lon": -21.163008,
+          "xM": 70760.0,
+          "yM": -5372.6,
+          "elevationM": 3.8
+        }
+      ]
+    },
+    {
+      "id": "17/35",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 911,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 63.932945,
+          "lon": -21.171124,
+          "xM": 70353.7,
+          "yM": -5011.5,
+          "elevationM": 3.8
+        },
+        {
+          "id": "35",
+          "lat": 63.924859,
+          "lon": -21.1684,
+          "xM": 70507.5,
+          "yM": -5909.7,
+          "elevationM": 3.1
+        }
+      ]
+    },
+    {
+      "id": "10/29",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 884,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 63.932169,
+          "lon": -21.180483,
+          "xM": 69896.6,
+          "yM": -5108.3,
+          "elevationM": 3.2
+        },
+        {
+          "id": "29",
+          "lat": 63.930218,
+          "lon": -21.163007,
+          "xM": 70758.6,
+          "yM": -5306.5,
+          "elevationM": 4.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

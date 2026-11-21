@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBA",
+  "name": "Bakki Airport",
+  "referencePoint": {
+    "lat": 63.556326,
+    "lon": -20.143783,
+    "elevationM": 8.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1058,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 63.557524,
+          "lon": -20.148312,
+          "xM": 122108.1,
+          "yM": -45301.7,
+          "elevationM": 9.7
+        },
+        {
+          "id": "30",
+          "lat": 63.554963,
+          "lon": -20.127819,
+          "xM": 123137.0,
+          "yM": -45547.7,
+          "elevationM": 7.6
+        }
+      ]
+    },
+    {
+      "id": "03/21",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 853,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 63.552779,
+          "lon": -20.152227,
+          "xM": 121934.0,
+          "yM": -45837.7,
+          "elevationM": 7.5
+        },
+        {
+          "id": "21",
+          "lat": 63.560039,
+          "lon": -20.146777,
+          "xM": 122173.6,
+          "yM": -45018.6,
+          "elevationM": 10.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

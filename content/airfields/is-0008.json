@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0008",
+  "name": "Einholtsmelar Airport",
+  "referencePoint": {
+    "lat": 64.245396,
+    "lon": -20.299142,
+    "elevationM": 84.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 911,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 64.243852,
+          "lon": -20.307832,
+          "xM": 111429.1,
+          "yM": 30866.3,
+          "elevationM": 81.4
+        },
+        {
+          "id": "26",
+          "lat": 64.246938,
+          "lon": -20.290452,
+          "xM": 112259.1,
+          "yM": 31240.7,
+          "elevationM": 86.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "BISS",
+  "name": "Sandskeið Airport",
+  "referencePoint": {
+    "lat": 64.05946,
+    "lon": -21.570882,
+    "elevationM": 174.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1307,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 64.061262,
+          "lon": -21.581456,
+          "xM": 50001.3,
+          "yM": 8903.2,
+          "elevationM": 174.6
+        },
+        {
+          "id": "32",
+          "lat": 64.055688,
+          "lon": -21.557902,
+          "xM": 51161.4,
+          "yM": 8300.6,
+          "elevationM": 174.7
+        }
+      ]
+    },
+    {
+      "id": "01/19",
+      "widthM": 46,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 870,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 64.05599,
+          "lon": -21.575174,
+          "xM": 50317.4,
+          "yM": 8320.5,
+          "elevationM": 176.7
+        },
+        {
+          "id": "19",
+          "lat": 64.06379,
+          "lon": -21.5756,
+          "xM": 50282.6,
+          "yM": 9189.6,
+          "elevationM": 172.4
+        }
+      ]
+    },
+    {
+      "id": "13/31",
+      "widthM": 27,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 801,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 64.061804,
+          "lon": -21.5747,
+          "xM": 50330.1,
+          "yM": 8969.0,
+          "elevationM": 174.5
+        },
+        {
+          "id": "31",
+          "lat": 64.058224,
+          "lon": -21.560466,
+          "xM": 51031.5,
+          "yM": 8581.2,
+          "elevationM": 174.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

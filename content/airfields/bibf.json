@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBF",
+  "name": "Borgarfjörður eystri Airport",
+  "iata": "BGJ",
+  "referencePoint": {
+    "lat": 65.516886,
+    "lon": -13.815749,
+    "elevationM": 19.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 23,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1026,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.512344,
+          "lon": -13.814076,
+          "xM": 405526.8,
+          "yM": 198418.1,
+          "elevationM": 19.7
+        },
+        {
+          "id": "19",
+          "lat": 65.521429,
+          "lon": -13.817422,
+          "xM": 405232.9,
+          "yM": 199400.8,
+          "elevationM": 18.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

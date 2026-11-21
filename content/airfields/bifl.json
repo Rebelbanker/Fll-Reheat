@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIFL",
+  "name": "Flúðir Airport",
+  "referencePoint": {
+    "lat": 64.144609,
+    "lon": -20.32707,
+    "elevationM": 72.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 751,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 64.141665,
+          "lon": -20.33081,
+          "xM": 110722.1,
+          "yM": 19441.2,
+          "elevationM": 73.2
+        },
+        {
+          "id": "22",
+          "lat": 64.147552,
+          "lon": -20.323328,
+          "xM": 111062.6,
+          "yM": 20110.1,
+          "elevationM": 72.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIAL",
+  "name": "Álftaver Airport",
+  "referencePoint": {
+    "lat": 63.539504,
+    "lon": -18.444879,
+    "elevationM": 44.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 643,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 63.540111,
+          "lon": -18.451198,
+          "xM": 206472.9,
+          "yM": -42871.9,
+          "elevationM": 44.2
+        },
+        {
+          "id": "30",
+          "lat": 63.538897,
+          "lon": -18.43856,
+          "xM": 207109.0,
+          "yM": -42966.0,
+          "elevationM": 44.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

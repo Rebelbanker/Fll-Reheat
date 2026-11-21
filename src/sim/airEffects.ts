@@ -73,3 +73,30 @@ export function heatShimmerStrength(thrustFraction: number, reheat: number, mach
 
 /** The dampness of the air for these effects (0..1) from the weather: overcast and rain mean damp air. */
 export const humidityFromWeather = (overcast: number, rain: number): number => clamp(0.3 + 0.5 * clamp(overcast, 0, 1) + 0.3 * clamp(rain, 0, 1), 0, 1);
+
+/** Ground at or below this height (metres) counts as open water for the spray: the sea is at 0, and the simulation treats anything above half a metre as land. */
+export const SEA_LEVEL_LIMIT_M = 0.5;
+/** Above this height over the water (metres) a jet throws up no spray at all. */
+export const SPRAY_MAX_HEIGHT_M = 42;
+
+/**
+ * Spray whipped up by a jet low over the sea: its engines blast the water and its wake drags a line of mist along behind it. None above about 40 m,
+ * a lot below 10 m; none when slow (a hover would need rotor wash, not this), little at idle and more at full power.
+ * `heightM` is the height of the belly over the water, `groundSpeedMs` its speed over it, `thrustFraction` 0..1 of what the engines can give.
+ */
+export function seaSpray(heightM: number, groundSpeedMs: number, thrustFraction: number): number {
+  const low = 1 - smoothstep(6, SPRAY_MAX_HEIGHT_M, heightM);
+  const fast = smoothstep(25, 90, groundSpeedMs);
+  const power = 0.3 + 0.7 * smoothstep(0.1, 0.9, thrustFraction);
+  return clamp(low * low * fast * power * 1.25, 0, 1);
+}
+
+/** How rough the sea has to be before the wind tears spray off the crests (m/s of wind): the first whitecaps blow off around Beaufort 6. */
+export const SPINDRIFT_FROM_MS = 12;
+/** The wind at which the air is full of spray (a storm, Beaufort 10). */
+export const SPINDRIFT_FULL_MS = 26;
+
+/** How much of the sea's surface is wreathed in blown spray (0..1) at a wind speed in m/s: nothing in a fresh breeze, streaks in a gale, a white veil in a storm. */
+export function spindrift(windMs: number): number {
+  return smoothstep(SPINDRIFT_FROM_MS, SPINDRIFT_FULL_MS, windMs);
+}

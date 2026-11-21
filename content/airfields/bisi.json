@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BISI",
+  "name": "Siglufjörður Airport",
+  "iata": "SIJ",
+  "referencePoint": {
+    "lat": 66.13758,
+    "lon": -18.908736,
+    "elevationM": 1.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 32,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1050,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 66.134067,
+          "lon": -18.916479,
+          "xM": 166568.0,
+          "yM": 244457.0,
+          "elevationM": 0.1
+        },
+        {
+          "id": "25",
+          "lat": 66.141093,
+          "lon": -18.90099,
+          "xM": 167220.5,
+          "yM": 245280.0,
+          "elevationM": 1.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

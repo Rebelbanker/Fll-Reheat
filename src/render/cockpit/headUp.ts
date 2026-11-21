@@ -1,6 +1,7 @@
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
 import { DEG, clamp, overspeedWarning } from '../../sim';
-import { FT, KT, NM, bearingTo, compass3, flightPathMarker, gearWarning, groundTrack, ladderRung, pullUp, radarAltitudeFt, stallWarning } from '../../cockpit/avionics';
+import { FT, KT, NM, bearingTo, compass3, flightPathMarker, gearWarning, groundTrack, ladderRung, pointOnHud, pullUp, radarAltitudeFt, stallWarning } from '../../cockpit/avionics';
+import { approachPosition, chooseApproach, hitsBoxes, hitsCorners, hitsReadout, type HitsBox, type HitsRunway } from '../../cockpit/hits';
 import { font, glow, glowOff, line, text } from './draw';
 import type { CockpitContext } from './mfd';
 
@@ -25,6 +26,8 @@ export class HeadUpDisplay {
   private halfW: number;
   private top: number;
   private bottom: number;
+  /** The approach drawn on the last frame, so the choice does not flicker between two runways about equally near. */
+  private hitsShown: HitsRunway | null = null;
 
   constructor(widthPx = 1024) {
     const D = HUD_DISTANCE_M;
@@ -64,6 +67,14 @@ export class HeadUpDisplay {
     const s = c.s;
     const d = s.data;
     ctx.clearRect(0, 0, W, H);
+    // Damaged avionics (D1): below about half working the picture flickers and is blank most of the time; with the avionics gone, it is dead.
+    if (c.avionics !== undefined && c.avionics < 0.5) {
+      const dead = c.avionics < 0.1;
+      if (dead || Math.floor(c.now / 120) % 4 !== 0) {
+        this.texture.needsUpdate = true;
+        return;
+      }
+    }
     ctx.save();
     ctx.strokeStyle = GREEN;
     ctx.fillStyle = GREEN;
@@ -151,6 +162,9 @@ export class HeadUpDisplay {
     }
     ctx.restore();
 
+    // Highway in the sky: the approach as a tunnel of boxes (drawn under the flight path marker, which the pilot flies through the next box).
+    this.highway(c, W, H);
+
     // The flight path marker itself, with an X through it when it has been pinned to the edge or caged.
     ctx.lineWidth = 3.5;
     ctx.beginPath();
@@ -218,6 +232,8 @@ export class HeadUpDisplay {
     text(ctx, `${c.tacan.ident} ${compass3(brg.bearing)}`, W - 70, H - 90, 'right');
     text(ctx, `${(brg.rangeM / NM).toFixed(1)}`, W - 70, H - 58, 'right');
 
+    if (c.bomber) this.bomber(c, bx, by, fx, fy, W, H);
+
     // Warnings: the break-X for ground collision, and words for stall and gear.
     const flash = Math.floor(c.now / 250) % 2 === 0;
     if (pullUp(s) && flash) {
@@ -231,6 +247,11 @@ export class HeadUpDisplay {
     if (stallWarning(s, c.spec) && flash) text(ctx, 'STALL', bx, by + 70);
     else if (gearWarning(s) && flash) text(ctx, 'GEAR', bx, by + 70);
     else if (overspeedWarning(s, c.spec) && flash) text(ctx, 'OVERSPEED', bx, by + 70);
+    // What damage has done: flashing words, the most urgent first (build D1).
+    if (c.damage && c.damage.length > 0 && !s.crashed) {
+      font(ctx, 28, 'bold');
+      c.damage.slice(0, 4).forEach((w, i) => { if (flash || i > 0) text(ctx, w, bx, by + 110 + i * 34); });
+    }
     if (s.crashed) {
       font(ctx, 40, 'bold');
       text(ctx, 'NO DATA', bx, by + 120);
@@ -238,6 +259,184 @@ export class HeadUpDisplay {
     glowOff(ctx);
     ctx.restore();
     this.texture.needsUpdate = true;
+  }
+
+  /**
+   * The bombing symbols (W1): the pipper (CCIP: where a bomb released now would land) with a fall line from the flight path marker, a box on the
+   * ground target picked with E, the master arm, bomb, bay and terrain-following words. A pipper or box that falls off the display is held at its
+   * edge with an X through it.
+   */
+  private bomber(c: CockpitContext, bx: number, by: number, fx: number, fy: number, W: number, H: number): void {
+    const ctx = this.ctx;
+    const b = c.bomber!;
+    const s = c.s;
+    const flash = Math.floor(c.now / 250) % 2 === 0;
+    const place = (p: { x: number; y: number } | null): { x: number; y: number; off: boolean } | null => {
+      if (!p) return null;
+      const [x, y] = this.px(p.x, p.y);
+      const cx = clamp(x, 60, W - 60);
+      const cy = clamp(y, 130, H - 130);
+      return { x: cx, y: cy, off: cx !== x || cy !== y };
+    };
+    const air = !s.data.weightOnWheels && b.trigger === 'ground' && b.bomb !== null;
+    if (air) {
+      const tgt = b.target && !b.target.destroyed ? place(pointOnHud(s, b.target.pos)) : null;
+      if (tgt) {
+        ctx.lineWidth = 3;
+        ctx.strokeRect(tgt.x - 20, tgt.y - 20, 40, 40);
+        font(ctx, 22, 'bold');
+        text(ctx, `${(b.target!.rangeM / 1000).toFixed(1)}`, tgt.x + 30, tgt.y - 24, 'left');
+        if (tgt.off) { line(ctx, tgt.x - 20, tgt.y - 20, tgt.x + 20, tgt.y + 20); line(ctx, tgt.x - 20, tgt.y + 20, tgt.x + 20, tgt.y - 20); }
+      }
+      const pip = place(b.pipper ? pointOnHud(s, b.pipper.pos) : null);
+      if (pip) {
+        // The fall line: from the flight path marker to the pipper (where the bomb's path meets the ground).
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([10, 9]);
+        line(ctx, fx, fy + 14, pip.x, pip.y - 24);
+        ctx.setLineDash(b.armed ? [] : [8, 8]);
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(pip.x, pip.y, 24, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(pip.x, pip.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.setLineDash([]);
+        if (pip.off) {
+          ctx.lineWidth = 3;
+          line(ctx, pip.x - 17, pip.y - 17, pip.x + 17, pip.y + 17);
+          line(ctx, pip.x - 17, pip.y + 17, pip.x + 17, pip.y - 17);
+        }
+        font(ctx, 20, 'bold');
+        text(ctx, `${b.pipper!.timeS.toFixed(0)}s`, pip.x + 34, pip.y + 4, 'left');
+      }
+    }
+    // Words down the sides (left: the switches; right: what is picked).
+    font(ctx, 25, 'bold');
+    if (b.trigger === 'ground' && b.bomb) text(ctx, 'A/G', 70, H - 90 - 0, 'left');
+    text(ctx, b.armed ? 'ARM' : 'SAFE', 70, H - 122, 'left');
+    if (b.bayCommand === 'open' || b.bayDoor > 0.02) text(ctx, b.bayDoor >= 0.98 ? 'BAY OPEN' : 'BAY', 70, H - 154, 'left');
+    if (b.bomb) {
+      text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right'); // without the bracketed detail: the full name ran across the pipper held at the glass edge
+      text(ctx, `${b.fuze === 'delay' ? 'DLY' : 'INST'}  ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, W - 70, H - 154, 'right');
+    }
+    // Terrain following: the switch, the mode, and the fly-up cue.
+    const t = b.tfr;
+    if (t.mode !== 'off') {
+      font(ctx, 25, 'bold');
+      const word = t.mode === 'flyup' ? 'TFR  FLY UP' : t.mode === 'on' ? `TFR ${t.clearanceFt}` : `TFR STBY  ${t.reason}`;
+      if (t.mode !== 'standby' || flash) text(ctx, word, 70, 150, 'left');
+    }
+    if (t.mode === 'flyup' && flash) {
+      ctx.lineWidth = 6;
+      font(ctx, 52, 'bold');
+      text(ctx, 'FLY UP', bx, by - 190);
+      // A big chevron pointing up.
+      line(ctx, bx - 70, by - 110, bx, by - 150);
+      line(ctx, bx + 70, by - 110, bx, by - 150);
+    }
+  }
+
+  /**
+   * Highway in the sky (build D3). The boxes come from `cockpit/hits.ts` in world axes; each corner is projected through the same direction-to-picture
+   * mapping as the pitch ladder, so a box lies exactly over the place in the world it stands for, cloud or no cloud. Far boxes are fainter and
+   * thinner, the next one brightest. Rails join the corners of neighbouring boxes so the tunnel reads as a tunnel. Words give the runway, the range
+   * and how far off the centre line and the slope the aircraft is.
+   */
+  private highway(c: CockpitContext, W: number, H: number): void {
+    const h = c.hits;
+    if (!h || !h.on) return;
+    const s = c.s;
+    if (s.data.weightOnWheels || s.crashed) return;
+    const rw = chooseApproach(h.ends, s.pos, groundTrack(s), this.hitsShown);
+    this.hitsShown = rw;
+    if (!rw) return;
+    const ctx = this.ctx;
+    const boxes = hitsBoxes(rw, s.pos, Math.hypot(s.vel.x, s.vel.y));
+    const project = (b: HitsBox): Array<[number, number]> | null => {
+      const out: Array<[number, number]> = [];
+      for (const corner of hitsCorners(b)) {
+        const t = pointOnHud(s, corner);
+        // A point more than about 80 degrees off the boresight is outside the picture anyway, and its tangent runs away.
+        if (!t || Math.abs(t.x) > 6 || Math.abs(t.y) > 6) return null;
+        out.push(this.px(t.x, t.y));
+      }
+      return out;
+    };
+    const shapes = boxes.map(project);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(8, 96, W - 16, H - 190);
+    ctx.clip();
+    ctx.lineJoin = 'miter';
+    // Rails first (under the boxes), far to near.
+    for (let i = shapes.length - 2; i >= 0; i--) {
+      const a = shapes[i];
+      const b = shapes[i + 1];
+      if (!a || !b) continue;
+      ctx.globalAlpha = Math.max(0.12, 0.45 - i * 0.04);
+      ctx.lineWidth = 1.5;
+      for (let k = 0; k < 4; k++) line(ctx, a[k]![0], a[k]![1], b[k]![0], b[k]![1]);
+    }
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const q = shapes[i];
+      if (!q) continue;
+      ctx.globalAlpha = i === 0 ? 1 : Math.max(0.3, 0.95 - i * 0.09);
+      ctx.lineWidth = i === 0 ? 4 : i < 3 ? 3 : 2;
+      ctx.beginPath();
+      ctx.moveTo(q[0]![0], q[0]![1]);
+      for (let k = 1; k < 4; k++) ctx.lineTo(q[k]![0], q[k]![1]);
+      ctx.closePath();
+      ctx.stroke();
+      if (i < 3) {
+        // A short cross at the middle of the nearer boxes marks the path itself.
+        const mx = (q[0]![0] + q[2]![0]) / 2;
+        const my = (q[0]![1] + q[2]![1]) / 2;
+        ctx.lineWidth = 2;
+        line(ctx, mx - 7, my, mx + 7, my);
+        line(ctx, mx, my - 7, mx, my + 7);
+      }
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    // The glass shows only about 11 degrees either side, and the way in to the line can be steeper than that (a capture runs 28 degrees off),
+    // so when the nearest box is outside it an arrow at the edge shows which way to turn or pitch to bring it in.
+    const lead = boxes[0];
+    if (lead) {
+      const t = pointOnHud(s, { x: lead.x, y: lead.y, z: lead.z });
+      const [cx, cy] = this.px(0, 0);
+      let [tx, ty] = t ? this.px(Math.max(-6, Math.min(6, t.x)), Math.max(-6, Math.min(6, t.y))) : [cx + (approachPosition(rw, s.pos).lateral > 0 ? -1 : 1) * 1e4, cy];
+      const left = 40, right = W - 40, top = 120, bottom = H - 120;
+      if (tx < left || tx > right || ty < top || ty > bottom) {
+        const dx = tx - cx;
+        const dy = ty - cy;
+        const k = Math.min(dx === 0 ? Infinity : (dx > 0 ? right - cx : left - cx) / dx, dy === 0 ? Infinity : (dy > 0 ? bottom - cy : top - cy) / dy);
+        tx = cx + dx * k;
+        ty = cy + dy * k;
+        const a = Math.atan2(dy, dx);
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(a);
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-26, -18);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-26, 18);
+        ctx.moveTo(-50, -18);
+        ctx.lineTo(-24, 0);
+        ctx.lineTo(-50, 18);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    const r = hitsReadout(rw, s.pos);
+    font(ctx, 25, 'bold');
+    text(ctx, `HITS ${rw.airfield ? rw.airfield + ' ' : ''}${rw.id}`, W - 70, 150, 'right');
+    const lat = Math.round(Math.abs(r.lateralM) / FT / 10) * 10;
+    const vert = Math.round(Math.abs(r.verticalM) / FT / 10) * 10;
+    text(ctx, `${(r.rangeM / NM).toFixed(1)} NM`, W - 70, 182, 'right');
+    text(ctx, `LOC ${lat === 0 ? '' : r.lateralM > 0 ? 'R' : 'L'}${lat}  GS ${vert === 0 ? '' : r.verticalM > 0 ? '+' : '-'}${vert}`, W - 70, 214, 'right');
   }
 
   private box(x: number, y: number, w: number, h: number): void {

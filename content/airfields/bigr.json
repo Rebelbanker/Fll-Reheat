@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIGR",
+  "name": "Grímsey Airport",
+  "iata": "GRY",
+  "referencePoint": {
+    "lat": 66.546072,
+    "lon": -18.017356,
+    "elevationM": 22.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1033,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 66.55042,
+          "lon": -18.021349,
+          "xM": 203539.5,
+          "yM": 293410.2,
+          "elevationM": 23.0
+        },
+        {
+          "id": "36",
+          "lat": 66.541725,
+          "lon": -18.013365,
+          "xM": 203964.1,
+          "yM": 292468.7,
+          "elevationM": 22.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

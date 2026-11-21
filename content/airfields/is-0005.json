@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0005",
+  "name": "Heiði - Fisfélag",
+  "referencePoint": {
+    "lat": 64.112265,
+    "lon": -21.704356,
+    "elevationM": 138.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "13/31",
+      "widthM": 16,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 443,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 64.113565,
+          "lon": -21.707808,
+          "xM": 43750.7,
+          "yM": 14640.4,
+          "elevationM": 135.3
+        },
+        {
+          "id": "31",
+          "lat": 64.111765,
+          "lon": -21.699708,
+          "xM": 44148.3,
+          "yM": 14445.3,
+          "elevationM": 142.2
+        }
+      ]
+    },
+    {
+      "id": "08L/26R",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 388,
+      "ends": [
+        {
+          "id": "08L",
+          "lat": 64.11133,
+          "lon": -21.708741,
+          "xM": 43708.8,
+          "yM": 14390.6,
+          "elevationM": 133.4
+        },
+        {
+          "id": "26R",
+          "lat": 64.11274,
+          "lon": -21.701456,
+          "xM": 44061.6,
+          "yM": 14552.7,
+          "elevationM": 141.0
+        }
+      ]
+    },
+    {
+      "id": "08R/26L",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 301,
+      "ends": [
+        {
+          "id": "08R",
+          "lat": 64.111548,
+          "lon": -21.707029,
+          "xM": 43791.9,
+          "yM": 14416.0,
+          "elevationM": 135.1
+        },
+        {
+          "id": "26L",
+          "lat": 64.112643,
+          "lon": -21.701391,
+          "xM": 44064.9,
+          "yM": 14542.0,
+          "elevationM": 141.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

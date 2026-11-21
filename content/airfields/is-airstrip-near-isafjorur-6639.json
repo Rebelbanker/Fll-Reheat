@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-isafjorur-6639",
+  "name": "Airstrip near Ísafjörður",
+  "referencePoint": {
+    "lat": 66.393516,
+    "lon": -23.017879,
+    "elevationM": 6.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 408,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 66.392443,
+          "lon": -23.021566,
+          "xM": -18601.5,
+          "yM": 268479.8,
+          "elevationM": 6.3
+        },
+        {
+          "id": "25",
+          "lat": 66.394589,
+          "lon": -23.01419,
+          "xM": -18270.1,
+          "yM": 268716.9,
+          "elevationM": 5.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

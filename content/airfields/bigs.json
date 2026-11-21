@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIGS",
+  "name": "Grímsstaðir Airport",
+  "referencePoint": {
+    "lat": 65.633384,
+    "lon": -16.15417,
+    "elevationM": 379.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 678,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.630343,
+          "lon": -16.154117,
+          "xM": 296688.2,
+          "yM": 198536.0,
+          "elevationM": 381.1
+        },
+        {
+          "id": "19",
+          "lat": 65.636425,
+          "lon": -16.154224,
+          "xM": 296614.1,
+          "yM": 199210.3,
+          "elevationM": 377.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

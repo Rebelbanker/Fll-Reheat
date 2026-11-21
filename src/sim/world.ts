@@ -4,7 +4,7 @@ import { Vec3, clamp, lerp, normalize, smoothstep } from './vec';
 // The sim only talks to the `World` interface, so tests can use a flat plane and the game can use
 // real Iceland terrain without either one knowing about the other.
 
-export type SurfaceKind = 'asphalt' | 'rough' | 'water';
+export type SurfaceKind = 'asphalt' | 'gravel' | 'grass' | 'rough' | 'water';
 
 export interface SurfaceProps {
   kind: SurfaceKind;
@@ -28,6 +28,8 @@ export interface World {
 export type WindFunction = (x: number, y: number, z: number, t: number, ground: { aglM: number; land: boolean }) => Vec3;
 
 const ASPHALT: SurfaceProps = { kind: 'asphalt', rollingExtra: 0, frictionScale: 1 };
+const GRAVEL: SurfaceProps = { kind: 'gravel', rollingExtra: 0.03, frictionScale: 0.8 };
+const GRASS: SurfaceProps = { kind: 'grass', rollingExtra: 0.045, frictionScale: 0.72 };
 const ROUGH: SurfaceProps = { kind: 'rough', rollingExtra: 0.07, frictionScale: 0.65 };
 const WATER: SurfaceProps = { kind: 'water', rollingExtra: 0.3, frictionScale: 0.3 };
 
@@ -99,10 +101,21 @@ export interface RunwayEnd {
   elevationM: number;
 }
 
+/** What a runway is paved with. A runway without one is asphalt. */
+export type RunwaySurface = 'asphalt' | 'gravel' | 'grass';
+
 export interface RunwaySpec {
   id: string;
   widthM: number;
   ends: [RunwayEnd, RunwayEnd];
+  /** Paving: asphalt (the default), gravel or grass. Gravel and grass grip less and roll harder, and have no painted markings. */
+  surface?: RunwaySurface;
+  /** Whether it has runway lights (the airfield renderer draws them, and only for lit runways). */
+  lit?: boolean;
+}
+
+export function runwaySurfaceProps(surface: RunwaySurface | undefined): SurfaceProps {
+  return surface === 'gravel' ? GRAVEL : surface === 'grass' ? GRASS : ASPHALT;
 }
 
 /** Geometry derived from a runway's two ends, shared by the sim and the renderer. */
@@ -183,22 +196,96 @@ export function demField(dem: Dem): HeightField {
   return { heightAt: (x, y) => demHeight(dem, x, y) };
 }
 
-/** Real terrain from a height tile (or any height field), with the runway strip flattened to its published elevations. */
-export function makeTerrainWorld(source: Dem | HeightField, runway: RunwaySpec, wind: Vec3 | WindFunction = { x: 0, y: 0, z: 0 }): World {
-  const rw = runwayFrame(runway);
+/** Across and along the runway's flat strip, the fade out to the real ground: how far past each end and each side it reaches (metres). */
+const FLATTEN_REACH_M = 300 + 150;
+const INDEX_CELL_M = 4096;
+
+/**
+ * A set of runways with a coarse grid over them, so that asking "which runways could flatten the ground here?" costs one lookup even when the
+ * whole country's ~130 runways are in the game. Each runway is entered in every grid cell its flattened area touches.
+ */
+export class RunwaySet {
+  readonly frames: RunwayFrame[];
+  private cells = new Map<number, RunwayFrame[]>();
+
+  constructor(specs: readonly RunwaySpec[]) {
+    this.frames = specs.map(runwayFrame);
+    for (const rw of this.frames) {
+      const cx = rw.x0 + (rw.ux * rw.length) / 2;
+      const cy = rw.y0 + (rw.uy * rw.length) / 2;
+      const reach = rw.length / 2 + FLATTEN_REACH_M + rw.spec.widthM / 2 + 30;
+      const i0 = Math.floor((cx - reach) / INDEX_CELL_M);
+      const i1 = Math.floor((cx + reach) / INDEX_CELL_M);
+      const j0 = Math.floor((cy - reach) / INDEX_CELL_M);
+      const j1 = Math.floor((cy + reach) / INDEX_CELL_M);
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          const k = RunwaySet.key(i, j);
+          const list = this.cells.get(k);
+          if (list) list.push(rw);
+          else this.cells.set(k, [rw]);
+        }
+      }
+    }
+  }
+
+  private static key(i: number, j: number): number {
+    return (i + 4096) * 8192 + (j + 4096);
+  }
+
+  /** The runways whose flattened area might include this point (a few at most; usually none). */
+  near(x: number, y: number): readonly RunwayFrame[] | undefined {
+    return this.cells.get(RunwaySet.key(Math.floor(x / INDEX_CELL_M), Math.floor(y / INDEX_CELL_M)));
+  }
+
+  /**
+   * The ground height at a point given the real height `dz` there: pulled to the runways' flat planes where they apply. Where two runways
+   * overlap (a crossing) the planes are blended by how strongly each applies, so the ground has no step.
+   */
+  levelled(x: number, y: number, dz: number): number {
+    const list = this.near(x, y);
+    if (!list) return dz;
+    let wSum = 0;
+    let zSum = 0;
+    let keep = 1;
+    for (const rw of list) {
+      const { along, across } = runwayCoords(rw, x, y);
+      const w = flattenWeight(rw, along, across);
+      if (w <= 0) continue;
+      keep *= 1 - w;
+      wSum += w;
+      zSum += w * runwayPlaneHeight(rw, along);
+    }
+    if (wSum <= 0) return dz;
+    return lerp(dz, zSum / wSum, 1 - keep);
+  }
+
+  /** The paving under a point, or null when it is not on any runway's paved strip. */
+  pavingAt(x: number, y: number): RunwaySurface | null {
+    const list = this.near(x, y);
+    if (!list) return null;
+    let found: RunwaySurface | null = null;
+    for (const rw of list) {
+      const { along, across } = runwayCoords(rw, x, y);
+      if (Math.abs(across) <= rw.spec.widthM / 2 && along >= -60 && along <= rw.length + 60) {
+        const kind = rw.spec.surface ?? 'asphalt';
+        if (kind === 'asphalt') return 'asphalt'; // a hard runway wins where a strip crosses it
+        found = kind;
+      }
+    }
+    return found;
+  }
+}
+
+/** Real terrain from a height tile (or any height field), with each runway strip flattened to its published elevations. */
+export function makeTerrainWorld(source: Dem | HeightField, runways: RunwaySpec | readonly RunwaySpec[], wind: Vec3 | WindFunction = { x: 0, y: 0, z: 0 }): World {
+  const set = new RunwaySet(Array.isArray(runways) ? (runways as readonly RunwaySpec[]) : [runways as RunwaySpec]);
   const field: HeightField = 'heightAt' in source ? source : demField(source);
-  const height = (x: number, y: number): number => {
-    const dz = field.heightAt(x, y);
-    const { along, across } = runwayCoords(rw, x, y);
-    const w = flattenWeight(rw, along, across);
-    if (w <= 0) return dz;
-    return lerp(dz, runwayPlaneHeight(rw, along), w);
-  };
+  const height = (x: number, y: number): number => set.levelled(x, y, field.heightAt(x, y));
   const surfaceAt = (x: number, y: number): SurfaceProps => {
     if (height(x, y) <= 0.3 && field.heightAt(x, y) <= 0.3) return WATER;
-    const { along, across } = runwayCoords(rw, x, y);
-    const onPavement = Math.abs(across) <= rw.spec.widthM / 2 && along >= -60 && along <= rw.length + 60;
-    return onPavement ? ASPHALT : ROUGH;
+    const paving = set.pavingAt(x, y);
+    return paving ? runwaySurfaceProps(paving) : ROUGH;
   };
   const world: World = {
     groundHeight: height,

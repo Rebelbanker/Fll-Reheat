@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIFM",
+  "name": "Fagurhólsmýri Airport",
+  "iata": "FAG",
+  "referencePoint": {
+    "lat": 63.874505,
+    "lon": -16.642809,
+    "elevationM": 12.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1236,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 63.87301,
+          "lon": -16.65491,
+          "xM": 292074.3,
+          "yM": 1154.2,
+          "elevationM": 17.7
+        },
+        {
+          "id": "28",
+          "lat": 63.876,
+          "lon": -16.630706,
+          "xM": 293227.7,
+          "yM": 1597.3,
+          "elevationM": 7.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBL",
+  "name": "Blönduós Airport",
+  "iata": "BLO",
+  "referencePoint": {
+    "lat": 65.645455,
+    "lon": -20.287274,
+    "elevationM": 45.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1089,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 65.64075,
+          "lon": -20.290454,
+          "xM": 106586.3,
+          "yM": 186543.8,
+          "elevationM": 45.7
+        },
+        {
+          "id": "22",
+          "lat": 65.65016,
+          "lon": -20.284093,
+          "xM": 106840.4,
+          "yM": 187603.0,
+          "elevationM": 45.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

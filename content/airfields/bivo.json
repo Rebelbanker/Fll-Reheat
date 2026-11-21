@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIVO",
+  "name": "Vopnafjörður Airport",
+  "iata": "VPN",
+  "referencePoint": {
+    "lat": 65.720604,
+    "lon": -14.850413,
+    "elevationM": 1.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 881,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 65.71737,
+          "lon": -14.855915,
+          "xM": 354927.3,
+          "yM": 214853.0,
+          "elevationM": 2.0
+        },
+        {
+          "id": "23",
+          "lat": 65.723837,
+          "lon": -14.84491,
+          "xM": 355340.4,
+          "yM": 215630.7,
+          "elevationM": 1.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

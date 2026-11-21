@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIMM",
+  "name": "Melgerðismelar Airport",
+  "referencePoint": {
+    "lat": 65.482757,
+    "lon": -18.169755,
+    "elevationM": 26.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 23,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1093,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 65.478448,
+          "lon": -18.175379,
+          "xM": 205108.4,
+          "yM": 173662.4,
+          "elevationM": 27.2
+        },
+        {
+          "id": "22",
+          "lat": 65.487065,
+          "lon": -18.164129,
+          "xM": 205561.0,
+          "yM": 174657.4,
+          "elevationM": 24.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

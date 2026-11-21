@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BITN",
+  "name": "Þórshöfn Airport",
+  "iata": "THO",
+  "referencePoint": {
+    "lat": 66.218429,
+    "lon": -15.334788,
+    "elevationM": 17.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1195,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 66.213081,
+          "lon": -15.335448,
+          "xM": 326702.2,
+          "yM": 267187.9,
+          "elevationM": 14.5
+        },
+        {
+          "id": "20",
+          "lat": 66.223778,
+          "lon": -15.334128,
+          "xM": 326623.7,
+          "yM": 268380.3,
+          "elevationM": 19.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

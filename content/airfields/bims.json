@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIMS",
+  "name": "Tungubakkar Airport",
+  "referencePoint": {
+    "lat": 64.18175,
+    "lon": -21.706233,
+    "elevationM": 3.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 572,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 64.18016,
+          "lon": -21.71085,
+          "xM": 43498.2,
+          "yM": 22061.5,
+          "elevationM": 1.7
+        },
+        {
+          "id": "25",
+          "lat": 64.18334,
+          "lon": -21.701615,
+          "xM": 43942.1,
+          "yM": 22422.4,
+          "elevationM": 5.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIID",
+  "name": "Ingjaldssanður Airport",
+  "iata": "HLO",
+  "referencePoint": {
+    "lat": 66.049498,
+    "lon": -23.696732,
+    "elevationM": 18.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 681,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 66.046513,
+          "lon": -23.695149,
+          "xM": -49388.8,
+          "yM": 230268.3,
+          "elevationM": 18.1
+        },
+        {
+          "id": "19",
+          "lat": 66.052484,
+          "lon": -23.698314,
+          "xM": -49520.7,
+          "yM": 230936.4,
+          "elevationM": 18.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -154,12 +154,12 @@
     "maxGearSpeedMs": 140
   },
   "stations": [
-    { "id": "bay-1", "name": "Bomb bay 1", "kind": "bay", "posM": [0.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-2", "name": "Bomb bay 2", "kind": "bay", "posM": [0.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-3", "name": "Bomb bay 3", "kind": "bay", "posM": [-1.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-4", "name": "Bomb bay 4", "kind": "bay", "posM": [-1.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-5", "name": "Bomb bay 5", "kind": "bay", "posM": [-3.5, -0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-6", "name": "Bomb bay 6", "kind": "bay", "posM": [-3.5, 0.3, 1.6], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-1", "name": "Bomb bay 1", "kind": "bay", "posM": [0.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-2", "name": "Bomb bay 2", "kind": "bay", "posM": [0.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-3", "name": "Bomb bay 3", "kind": "bay", "posM": [-1.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-4", "name": "Bomb bay 4", "kind": "bay", "posM": [-1.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-5", "name": "Bomb bay 5", "kind": "bay", "posM": [-3.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
+    { "id": "bay-6", "name": "Bomb bay 6", "kind": "bay", "posM": [-3.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
     { "id": "pylon-lo", "name": "Left outer pylon", "kind": "pylon", "posM": [-7.6, -4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025 },
     { "id": "pylon-li", "name": "Left inner pylon", "kind": "pylon", "posM": [-6.6, -2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
     { "id": "pylon-ri", "name": "Right inner pylon", "kind": "pylon", "posM": [-6.6, 2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
@@ -181,7 +181,7 @@
     {
       "id": "strike-bay",
       "name": "Bay strike",
-      "blurb": "Six 1000 lb bombs in the bomb bay and two AIM-9L. About 2.7 tonnes heavier: a longer take-off. The bombs cannot be dropped yet.",
+      "blurb": "Six 1000 lb bombs in the bomb bay and two AIM-9L. About 2.7 tonnes heavier: a longer take-off. The bay doors open for the drop (D).",
       "stores": [
         { "station": "bay-1", "weapon": "mc-1000" },
         { "station": "bay-2", "weapon": "mc-1000" },
@@ -196,7 +196,7 @@
     {
       "id": "strike-full",
       "name": "Heavy strike",
-      "blurb": "Ten 1000 lb bombs: six in the bay, four on the wing pylons, and two AIM-9L.",
+      "blurb": "Ten 1000 lb bombs: six in the bay, four on the wing pylons, and two AIM-9L. About 4.8 tonnes heavier: a long take-off run.",
       "stores": [
         { "station": "bay-1", "weapon": "mc-1000" },
         { "station": "bay-2", "weapon": "mc-1000" },
@@ -210,13 +210,12 @@
         { "station": "pylon-ro", "weapon": "mc-1000" },
         { "station": "tip-l", "weapon": "aim-9l" },
         { "station": "tip-r", "weapon": "aim-9l" }
-      ],
-      "comingIn": "W1"
+      ]
     },
     {
       "id": "low-level",
       "name": "Low-level retarded",
-      "blurb": "Six retarded 1000 lb bombs in the bay for very low drops, and two AIM-9L.",
+      "blurb": "Six retarded 1000 lb bombs in the bay for very low drops, and two AIM-9L. The tails open after release so the bombs fall behind you.",
       "stores": [
         { "station": "bay-1", "weapon": "mc-1000-ret" },
         { "station": "bay-2", "weapon": "mc-1000-ret" },
@@ -226,8 +225,7 @@
         { "station": "bay-6", "weapon": "mc-1000-ret" },
         { "station": "tip-l", "weapon": "aim-9l" },
         { "station": "tip-r", "weapon": "aim-9l" }
-      ],
-      "comingIn": "W2"
+      ]
     },
     {
       "id": "air-defence",
@@ -334,6 +332,36 @@
       }
     ]
   },
+  "damage": {
+    "pointsPerM3": 4,
+    "minEnginesRunning": 0,
+    "fireExplodeChancePerS": 0.02,
+    "burnPointsPerS": 6,
+    "parts": [
+      {"id": "radome", "name": "nose radar and radome", "kind": "sensor", "box": [[8.0, -0.7, -0.7], [12.1, 0.7, 0.8]], "hp": 30, "onDestroyed": "none", "effects": [{"kind": "avionics", "share": 0.4}]},
+      {"id": "cockpit", "name": "cockpit and crew", "kind": "crew", "box": [[3.0, -0.8, -1.3], [8.0, 0.8, 0.9]], "hp": 110, "onDestroyed": "kill"},
+      {"id": "avionics-bay", "name": "avionics bay", "kind": "avionics", "box": [[0.5, -0.8, 0.3], [3.0, 0.8, 1.7]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "avionics", "share": 1}]},
+      {"id": "fuselage-fwd", "name": "forward fuselage", "kind": "structure", "box": [[0.5, -0.9, -1.3], [8.5, 0.9, 1.5]], "structuralFactor": 3, "onDestroyed": "kill"},
+      {"id": "fuselage-mid", "name": "centre fuselage and bomb bay", "kind": "structure", "box": [[-5.0, -0.9, -1.3], [0.5, 0.9, 2.3]], "structuralFactor": 3, "onDestroyed": "kill"},
+      {"id": "fuselage-rear", "name": "rear fuselage", "kind": "structure", "box": [[-15.0, -1.6, -1.3], [-5.0, 1.6, 1.7]], "structuralFactor": 3, "onDestroyed": "kill"},
+      {"id": "tank-fwd", "name": "forward fuel tank", "kind": "fuel", "box": [[1.5, -0.7, -0.3], [4.0, 0.7, 1.0]], "hp": 220, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 8}]},
+      {"id": "tank-centre", "name": "centre fuel tank", "kind": "fuel", "box": [[-4.0, -0.7, -1.1], [1.5, 0.7, 0.9]], "hp": 380, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 12}]},
+      {"id": "tank-aft", "name": "rear fuel tank", "kind": "fuel", "box": [[-9.0, -0.6, -1.2], [-4.0, 0.6, -0.1]], "hp": 260, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 9}]},
+      {"id": "tank-wing-l", "name": "left wing tank", "kind": "fuel", "box": [[-9.0, -4.5, -0.3], [-4.0, -1.5, 0.3]], "hp": 160, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 6}]},
+      {"id": "tank-wing-r", "name": "right wing tank", "kind": "fuel", "box": [[-9.0, 1.5, -0.3], [-4.0, 4.5, 0.3]], "hp": 160, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 6}]},
+      {"id": "engine-l", "name": "left Olympus engine", "kind": "engine", "box": [[-13.2, -1.35, 0.1], [-4.2, -0.05, 1.4]], "hp": 220, "onDestroyed": "engine-out", "fireChance": 0.3, "burnChanceOnHit": 0.25, "engine": 0},
+      {"id": "engine-r", "name": "right Olympus engine", "kind": "engine", "box": [[-13.2, 0.05, 0.1], [-4.2, 1.35, 1.4]], "hp": 220, "onDestroyed": "engine-out", "fireChance": 0.3, "burnChanceOnHit": 0.25, "engine": 1},
+      {"id": "hyd-1", "name": "hydraulic system 1 (left)", "kind": "hydraulic", "box": [[-9.0, -1.0, -0.9], [-5.0, -0.3, 0.0]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "hydraulics", "share": 1}]},
+      {"id": "hyd-2", "name": "hydraulic system 2 (right)", "kind": "hydraulic", "box": [[-9.0, 0.3, -0.9], [-5.0, 1.0, 0.0]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "hydraulics", "share": 1}]},
+      {"id": "wing-l-inner", "name": "left inner wing", "kind": "structure", "box": [[-9.8, -3.3, -0.35], [-1.5, -1.0, 0.35]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 2, "dragM2": 0.6}]},
+      {"id": "wing-l-outer", "name": "left outer wing", "kind": "structure", "box": [[-10.5, -5.7, -0.3], [-5.0, -3.3, 0.3]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 1, "dragM2": 0.3}]},
+      {"id": "wing-r-inner", "name": "right inner wing", "kind": "structure", "box": [[-9.8, 1.0, -0.35], [-1.5, 3.3, 0.35]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 2, "dragM2": 0.6}]},
+      {"id": "wing-r-outer", "name": "right outer wing", "kind": "structure", "box": [[-10.5, 3.3, -0.3], [-5.0, 5.7, 0.3]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 1, "dragM2": 0.3}]},
+      {"id": "tailplane-l", "name": "left tailplane", "kind": "control", "box": [[-15.0, -3.2, -0.4], [-11.0, -1.2, 0.5]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}, {"kind": "roll", "share": 1}]},
+      {"id": "tailplane-r", "name": "right tailplane", "kind": "control", "box": [[-15.0, 1.2, -0.4], [-11.0, 3.2, 0.5]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}, {"kind": "roll", "share": 1}]},
+      {"id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-15.0, -0.25, -3.6], [-9.0, 0.25, -1.2]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "yaw", "share": 1}]}
+    ]
+  },
   "visual": {
     "model": "tsr2.glb",
     "yawDeg": 180,
@@ -346,6 +374,11 @@
     "vaporConeM": { "fromM": [-5.5, 0, 0.5], "toM": [-11.8, 0, 0.5], "radiusFromM": 1.2, "radiusToM": 2.3 }
   },
   "provenance": [
+    {
+      "fields": ["damage.*"],
+      "status": "estimated",
+      "note": "Build D1. The part boxes follow the model's size and layout (length 27.13 m, fin top 3.6 m above the centre of gravity, engines side by side in the rear fuselage with exhausts 0.6 m either side, bomb bay on the belly, wing 11.33 m across swept about 60 degrees); the TSR-2 had two Olympus engines and fuel in the fuselage and wings. The hit points (4 per cubic metre of box, times a factor for structure; fixed values for systems), the fuel leak rates, the fire chances and the 0.02 per second chance a fuel fire reaches a tank are all estimates, tuned by tests so that a burst of cannon fire cripples but does not at once destroy the aircraft."
+    },
     {
       "fields": ["geometry.wingAreaM2", "geometry.spanM", "geometry.lengthM", "geometry.heightM", "mass.emptyKg"],
       "status": "cited",

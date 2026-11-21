@@ -105,7 +105,7 @@ export class WorldRoads {
   private tiles = new Map<number, RoadTile>();
   private decoding = 0;
 
-  constructor(private data: LoadedWorld, private sim: World, anisotropy = 8) {
+  constructor(private data: LoadedWorld, private sim: World, anisotropy = 8, private reach = 1) {
     const make = (kind: Kind): MeshBasicMaterial => {
       const map = roadTexture(kind);
       map.anisotropy = anisotropy;
@@ -184,8 +184,8 @@ export class WorldRoads {
       const ty = Math.floor(key / g.nx);
       const d = g.distanceToTile(tx, ty, cx, cy);
       let t = this.tiles.get(key);
-      if (d >= ROAD_RANGE_M) {
-        if (t && d > ROAD_RANGE_M * 1.4) this.release(t);
+      if (d >= ROAD_RANGE_M * this.reach) {
+        if (t && d > ROAD_RANGE_M * this.reach * 1.4) this.release(t);
         else if (t) t.group.visible = false;
         continue;
       }
@@ -219,7 +219,7 @@ export class WorldRoads {
         const sz = t.group.position.z;
         for (const m of t.nearOnly) {
           const sphere = m.geometry.boundingSphere!;
-          m.visible = Math.hypot(sx + sphere.center.x - camera.x, sz + sphere.center.z - camera.z) - sphere.radius < ROAD_NEAR_RANGE_M;
+          m.visible = Math.hypot(sx + sphere.center.x - camera.x, sz + sphere.center.z - camera.z) - sphere.radius < ROAD_NEAR_RANGE_M * this.reach;
         }
       }
     }
@@ -235,7 +235,7 @@ export class WorldRoads {
     const g = this.data.grid;
     for (const key of this.data.roads.keys()) {
       if (this.tiles.has(key)) continue;
-      if (g.distanceToTile(key % g.nx, Math.floor(key / g.nx), x, y) < ROAD_RANGE_M) return true;
+      if (g.distanceToTile(key % g.nx, Math.floor(key / g.nx), x, y) < ROAD_RANGE_M * this.reach) return true;
     }
     return false;
   }

@@ -4,15 +4,23 @@
 import {
   AIRCRAFT_CHOICES, FUEL_HINTS, GRAPHICS_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES, defaultChoice, describeChoice, loadoutLine, parseTargetChoice,
   sanitizeChoice, startSpeedKt, weatherCards,
-  type FuelChoice, type GraphicsChoice, type LoadoutCard, type MissionChoice, type StartMode, type TargetCard,
+  type FuelChoice, type GraphicsChoice, type LoadoutCard, type MissionChoice, type TargetCard,
 } from '../mission/mission';
+import { airfieldById, airfields } from '../data/airfields';
+import { runwayFrame } from '../sim';
 import { TIME_OF_DAY_PRESETS, clockText } from '../sim/timeOfDay';
 import { MISSION_ART } from './missionArt';
 
 /** What the screen needs to know about the loaded world: which start places have scenery. */
 export interface WorldInfo {
   placeAvailable(placeId: string): boolean;
+  /** Whether an airfield's surroundings are in this copy of the game (without the `world` folder only Keflavik is). */
+  airfieldAvailable?(airfieldId: string): boolean;
 }
+
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+/** "facing east" for a heading in degrees true. */
+export const facingWords = (deg: number): string => `facing ${COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]}`;
 
 export interface MissionScreenOptions {
   initial: MissionChoice;
@@ -89,7 +97,8 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         ...c.lines.map((l, i) => el('span', { class: i === 0 ? 'cline' : 'cline dim' }, l)));
       b.addEventListener('click', (ev) => {
         (choice[key] as T) = c.value as never;
-        refresh();
+        buildStartCards();
+  refresh();
         if (ev.detail > 0) fly.focus({ preventScroll: true });
       });
       buttons.set(c.value, b);
@@ -118,19 +127,68 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const time = section('Time of day', 'The sun, the colour of the sky and the sea follow it, and the sun keeps moving as you fly.',
     group('Time of day', 'timeOfDay', TIME_OF_DAY_PRESETS.map((t) => ({ value: t.id, title: t.label, lines: [`about ${clockText(t.hour)}`, t.blurb] })), 'row'));
 
-  const startModes: Array<Card<StartMode>> = [
-    { value: 'auto', title: 'Runway, into the wind', lines: ['Parked at Keflavik, facing the wind'] },
-    { value: '10', title: 'Runway 10', lines: ['Parked, facing east'] },
-    { value: '28', title: 'Runway 28', lines: ['Parked, facing west'] },
-    { value: 'air', title: 'In the air', lines: ['Already flying, anywhere in Iceland'] },
-  ];
-  const startGroup = group('Start', 'start', startModes, 'row');
+  // The airfield and its runways. The runway cards are rebuilt whenever the airfield changes.
+  const aptSelect = el('select', { class: 'aptselect', 'aria-label': 'Airfield' });
+  const aptOptions = new Map<string, HTMLOptionElement>();
+  const optGroups: Array<[string, boolean]> = [['Airports', true], ['Airstrips and gravel strips', false]];
+  for (const [label, airport] of optGroups) {
+    const og = el('optgroup', { label });
+    for (const a of airfields().filter((f) => f.airport === airport)) {
+      const o = el('option', { value: a.id }, `${a.name} · ${a.runways.length} runway${a.runways.length === 1 ? '' : 's'}, longest ${a.longestM.toLocaleString('en-US')} m`);
+      aptOptions.set(a.id, o);
+      og.append(o);
+    }
+    aptSelect.append(og);
+  }
+  aptSelect.addEventListener('change', () => {
+    choice.airfield = aptSelect.value;
+    if (choice.start !== 'auto' && choice.start !== 'air') choice.start = 'auto'; // a runway number from the old airfield may not exist here
+    buildStartCards();
+    refresh();
+  });
+  const startGroup = el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Start' });
+  const startButtons = new Map<string, HTMLButtonElement>();
+  const buildStartCards = (): void => {
+    startButtons.clear();
+    const af = airfieldById(choice.airfield) ?? airfields()[0]!;
+    const cards: Array<Card<string>> = [{ value: 'auto', title: 'Runway, into the wind', lines: [`Parked at ${af.name}, facing the wind`] }];
+    for (const rw of af.runways) {
+      const f = runwayFrame(rw);
+      const headingDeg = (f.heading * 180) / Math.PI;
+      const surface = rw.surface ?? 'asphalt';
+      const info = `${Math.round(f.length).toLocaleString('en-US')} m ${surface}`;
+      cards.push({ value: rw.ends[0].id, title: `Runway ${rw.ends[0].id}`, lines: [`Parked, ${facingWords(headingDeg)}`, info] });
+      cards.push({ value: rw.ends[1].id, title: `Runway ${rw.ends[1].id}`, lines: [`Parked, ${facingWords(headingDeg + 180)}`, info] });
+    }
+    cards.push({ value: 'air', title: 'In the air', lines: ['Already flying, anywhere in Iceland'] });
+    startGroup.replaceChildren();
+    for (const c of cards) {
+      const b = el('button', { type: 'button', class: 'card', role: 'radio' }, el('span', { class: 'ctitle' }, c.title),
+        ...c.lines.map((l, i) => el('span', { class: i === 0 ? 'cline' : 'cline dim' }, l)));
+      b.addEventListener('click', (ev) => {
+        choice.start = c.value;
+        refresh();
+        if (ev.detail > 0) fly.focus({ preventScroll: true });
+      });
+      startButtons.set(c.value, b);
+      startGroup.append(b);
+    }
+  };
+  refreshers.push(() => {
+    aptSelect.value = choice.airfield;
+    for (const [v, b] of startButtons) {
+      const on = choice.start === v;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+  });
   const placeGroup = group('Place', 'place', START_PLACES.map((p) => ({ value: p.id, title: p.name, lines: [p.note], art: `p-${p.id}` })), 'places');
   const placeButtons = Array.from(placeGroup.querySelectorAll('button'));
   const altGroup = group('Height', 'altitudeFt', START_ALTITUDES_FT.map((a) => ({ value: a as number, title: `${a.toLocaleString('en-US')} ft`, lines: [`about ${startSpeedKt(a)} kt`] })), 'row small');
   const naNote = el('p', { class: 'shint', hidden: '' }, 'Greyed-out places are not in this copy of the game. They need the full `world` folder next to the game file.');
   const airBlock = el('div', { class: 'airblock' }, el('h3', {}, 'Where'), placeGroup, naNote, el('h3', {}, 'Height above the ground (raised if mountains lie ahead)'), altGroup);
-  const start = section('Start', null, startGroup, airBlock);
+  const aptBlock = el('div', { class: 'aptblock' }, el('h3', {}, 'Airfield'), aptSelect, el('h3', {}, 'Start'));
+  const start = section('Start', 'Every airport, airstrip and gravel strip in Iceland has a runway you can start from. Highway in the Sky (H) leads you in to any of them.', aptBlock, startGroup, airBlock);
 
   const fuelCards: Array<Card<FuelChoice>> = [
     { value: 'light', title: 'Light', lines: [FUEL_HINTS.light] },
@@ -178,6 +236,16 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const refresh = (): void => {
     airBlock.hidden = choice.start !== 'air';
     if (world) {
+      const aptOk = (id: string): boolean => world!.airfieldAvailable?.(id) ?? true;
+      for (const [id, o] of aptOptions) {
+        o.disabled = !aptOk(id);
+        if (!aptOk(id)) o.title = 'The scenery for this airfield is not in this copy of the game';
+      }
+      if (!aptOk(choice.airfield)) {
+        choice.airfield = 'BIKF';
+        if (choice.start !== 'air') choice.start = 'auto';
+        buildStartCards();
+      }
       placeButtons.forEach((b, i) => {
         const p = START_PLACES[i]!;
         const ok = world!.placeAvailable(p.id);
@@ -196,6 +264,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     const tc = parseTargetChoice(choice.target);
     summary.textContent = describeChoice(choice, opts.loadouts.find((l) => l.id === choice.loadout)?.name, tc ? opts.targetName?.(tc.id) : undefined);
   };
+  buildStartCards();
   refresh();
 
   return new Promise<MissionChoice>((resolve) => {

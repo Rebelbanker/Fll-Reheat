@@ -3,7 +3,7 @@ import {
 } from 'three';
 import { atmosphere, type AircraftSpec, type GearSpec, type SimState } from '../sim';
 import { N_IDLE } from '../sim/engine';
-import { condensationCone, contrailLifetimeS, contrailStrength, heatShimmerStrength, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
+import { SEA_LEVEL_LIMIT_M, condensationCone, contrailLifetimeS, contrailStrength, heatShimmerStrength, seaSpray, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
 import { SKY_LIGHT } from './sky';
 
 // The air made visible: the white line behind a jet high up, the vapour from the wingtips in a hard turn, the cloud round the tail at the speed
@@ -280,6 +280,8 @@ export interface AirFrame {
   wet: number;
   /** Pixels per metre at one metre's distance (the same number the other point effects use). */
   pxScale: number;
+  /** The ground's height at a point (metres east, metres north), so the effects can tell open water (sea level) from land. Without it there is no sea spray. */
+  groundAt?: (x: number, north: number) => number;
 }
 
 interface Emitter {
@@ -314,6 +316,10 @@ export class AirEffects {
 
   private readonly exhausts: Emitter[];
   private readonly tips: Emitter[];
+  /** Where spray rises: under the middle of the aircraft and under each side (these are only positions; `update` puts them on the water). */
+  private readonly wakes: Emitter[] = [newEmitter(new Vector3(0, 0, 0)), newEmitter(new Vector3(-2.4, 0, 0.5)), newEmitter(new Vector3(2.4, 0, 0.5))];
+  /** Under each exhaust, where the engine blast hits the water. */
+  private readonly blasts: Emitter[];
   private readonly ribbons: Ribbon[] = [];
   private readonly ribbonMaterial: ShaderMaterial;
   private readonly wheels: Array<{ unit: string; spec: GearSpec; emitter: Emitter; wasContact: boolean; until: number; amount: number; total: number }>;
@@ -323,10 +329,17 @@ export class AirEffects {
   private readonly light = new Color(1, 1, 1);
   private readonly tmpA = new Vector3();
   private readonly tmpB = new Vector3();
+  private readonly tmpC = new Vector3();
+  private seed = 12345;
+  /** A cheap repeatable random number 0..1 for the spray's scatter (the puffs need to look ragged, not like a rod). */
+  private rand(): number {
+    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
   /** How much of each effect is showing now (0..1), for tools and the tests. */
-  readonly shown = { contrail: 0, vortex: 0, cone: 0, tyre: 0 };
-  /** For the check tools only: conditions to use in place of the flight's own (a hard turn, Mach 1, a touchdown) so each effect can be looked at on its own. */
-  debug: Partial<{ nz: number; mach: number; humidity: number; tempK: number; contact: boolean; groundSpeed: number }> | null = null;
+  readonly shown = { contrail: 0, vortex: 0, cone: 0, tyre: 0, spray: 0 };
+  /** For the check tools only: conditions to use in place of the flight's own (a hard turn, Mach 1, a touchdown, a pass low over the sea) so each effect can be looked at on its own. */
+  debug: Partial<{ nz: number; mach: number; humidity: number; tempK: number; contact: boolean; groundSpeed: number; seaHeightM: number }> | null = null;
 
   constructor(spec: AircraftSpec, readonly level: AirEffectsLevel) {
     const g = new BufferGeometry();
@@ -363,6 +376,7 @@ export class AirEffects {
     const v = spec.visual;
     this.exhausts = (v?.exhaustM ?? []).map((p) => newEmitter(bodyToModelPoint(p)));
     this.tips = (v?.wingtipM ?? []).map((p) => newEmitter(bodyToModelPoint(p)));
+    this.blasts = (v?.exhaustM ?? []).map((p) => newEmitter(bodyToModelPoint(p)));
     for (let i = 0; i < this.tips.length; i++) {
       const r = new Ribbon(this.ribbonMaterial);
       this.ribbons.push(r);
@@ -516,6 +530,46 @@ export class AirEffects {
         this.trail(w.emitter, this.tmpA, 1.3, step, step > 0 && active, (p, at) => this.spawn(p, at, 3.4, 0.6, 5.5, 0.85 * w.amount * Math.max(left, 0.25), 1));
       }
       this.shown.tyre = tyre;
+
+      // Spray: low over the sea the engines blast the water and the wake throws up a line of mist behind. Puffs are dropped along the track of the
+      // belly (and under each exhaust) on the water below, a low one and a higher one each time so the spray stands off the surface.
+      let spray = 0;
+      const over = dbg.seaHeightM;
+      const rootPos = f.root.position;
+      const seaOk = over !== undefined || (f.groundAt ? f.groundAt(rootPos.x, -rootPos.z) <= SEA_LEVEL_LIMIT_M : false);
+      if (seaOk) {
+        const h = over ?? alt;
+        const surfaceY = rootPos.y - h; // the water's height in the scene (the sea is at 0; a debug height puts it under the aircraft)
+        let thrust = 0;
+        for (const e of s.engines) thrust = Math.max(thrust, Math.min(Math.max((e.n - N_IDLE) / (1 - N_IDLE), 0), 1));
+        spray = seaSpray(h, groundSpeed, thrust);
+        const make = (em: Emitter, spacing: number, k: number, size1: number, tone: number) => {
+          this.tmpA.copy(em.model).applyMatrix4(f.root.matrixWorld);
+          this.tmpA.y = surfaceY + 0.4;
+          this.trail(em, this.tmpA, spacing, step, step > 0 && spray > 0.03, (p, at) => {
+            // Scattered sideways and in height, with sizes and lifetimes that differ, so the plume is ragged and fans out.
+            const a = 0.6 + 0.8 * this.rand();
+            this.tmpC.set(p.x + (this.rand() - 0.5) * 3.2 * k, p.y + 0.3 * this.rand(), p.z + (this.rand() - 0.5) * 3.2 * k);
+            this.spawn(this.tmpC, at, 3.4 + 2.2 * this.rand(), 2.0 * k * a, size1 * k * a, 0.4 * spray, tone);
+            this.tmpC.set(p.x + (this.rand() - 0.5) * 2.4 * k, p.y + (1.6 + 2.6 * this.rand()) * k, p.z + (this.rand() - 0.5) * 2.4 * k);
+            this.spawn(this.tmpC, at, 2.4 + 1.8 * this.rand(), 2.2 * k * a, size1 * 0.75 * k * a, 0.3 * spray, tone);
+          });
+        };
+        this.wakes.forEach((em, i) => make(em, 7, i === 0 ? 1 : 0.8, 16, 0));
+        this.blasts.forEach((em) => {
+          // The engine blast is the harder jet of spray: a narrower, denser line straight back from each exhaust.
+          this.tmpA.copy(em.model).applyMatrix4(f.root.matrixWorld);
+          this.tmpA.y = surfaceY + 0.3;
+          this.trail(em, this.tmpA, 5, step, step > 0 && spray > 0.05, (p, at) => {
+            const a = 0.7 + 0.6 * this.rand();
+            this.tmpC.set(p.x + (this.rand() - 0.5) * 1.6, p.y + this.rand() * 1.2, p.z + (this.rand() - 0.5) * 1.6);
+            this.spawn(this.tmpC, at, 2.8 + 1.6 * this.rand(), 1.6 * a, 10 * a, 0.45 * spray * (0.4 + 0.6 * thrust), 0);
+          });
+        });
+      } else {
+        for (const em of [...this.wakes, ...this.blasts]) em.have = false;
+      }
+      this.shown.spray = spray;
     }
 
     // The cone at the speed of sound.

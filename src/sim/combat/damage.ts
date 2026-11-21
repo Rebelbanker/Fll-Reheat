@@ -10,13 +10,33 @@ import { clamp, type Vec3 } from '../vec';
 // Damage is in "points"; a part is destroyed when its points run out, and what that does is in its data (onDestroyed).
 // Pure and deterministic: the random part (how many fragments actually hit) comes from the seeded generator.
 
-export type PartKind = 'structure' | 'engine' | 'fuel' | 'crew' | 'control' | 'sensor';
+export type PartKind = 'structure' | 'engine' | 'fuel' | 'crew' | 'control' | 'sensor' | 'hydraulic' | 'avionics';
 export type OnDestroyed = 'kill' | 'engine-out' | 'fire' | 'none';
+
+/**
+ * What a part carries for the flight (build D1). While the part is damaged it does that job less well (see `capability`); when it is
+ * destroyed it does not do it at all. `side` is -1 for the left wing and +1 for the right; `share` is this part's weight among the parts
+ * that carry the same job on the same side (the shares are relative, they need not add up to 1).
+ */
+export type EffectKind = 'lift' | 'pitch' | 'roll' | 'yaw' | 'thrust' | 'leak' | 'hydraulics' | 'avionics';
+export interface PartEffect {
+  kind: EffectKind;
+  side?: -1 | 1;
+  share?: number;
+  /** leak: fuel lost per second when the part is destroyed (less when only damaged), kg/s. */
+  leakKgS?: number;
+  /** lift: extra drag area when the panel is gone, square metres. */
+  dragM2?: number;
+}
 
 export interface DamagePart {
   id: string;
   name: string;
   kind: PartKind;
+  /** What this part does for the flight, if anything (build D1). */
+  effects?: PartEffect[];
+  /** Chance a hit by an incendiary round starts a fire in this part (fuel and engines). */
+  burnChanceOnHit?: number;
   /** Two opposite corners, [forward, right, down] metres. */
   box: [Vec3Tuple, Vec3Tuple];
   structuralFactor?: number;
@@ -32,6 +52,8 @@ export interface DamageSpec {
   parts: DamagePart[];
   minEnginesRunning?: number;
   fireExplodeChancePerS?: number;
+  /** Hit points a burning part loses each second (build D1); a part burnt through is destroyed. Absent: fires only risk the whole object. */
+  burnPointsPerS?: number;
 }
 
 export interface WarheadSpec {
@@ -136,7 +158,7 @@ export function fragmentSpeed(w: WarheadSpec, r: number, rho: number): number {
 }
 
 /** Poisson-distributed count with mean `lambda` from the seeded generator (normal approximation for big means). */
-function poisson(rng: Rng, lambda: number): number {
+export function poisson(rng: Rng, lambda: number): number {
   if (lambda <= 0) return 0;
   if (lambda > 30) return Math.max(0, Math.round(lambda + Math.sqrt(lambda) * rng.normal()));
   const l = Math.exp(-lambda);
@@ -258,6 +280,17 @@ export function stepFires(spec: DamageSpec, st: DamageState, dt: number, rng: Rn
       return true;
     }
   }
+  // Build D1: a fire also eats the part it is in (when the spec says how fast), and a part burnt through is destroyed like any other.
+  const eat = spec.burnPointsPerS ?? 0;
+  if (eat > 0) {
+    for (const p of burning) {
+      const ps = st.parts[p.id]!;
+      if (ps.destroyed) continue;
+      ps.hp -= eat * dt;
+      if (ps.hp <= 0) destroyPart(spec, st, p, rng);
+    }
+    if (st.destroyed) return true;
+  }
   return false;
 }
 
@@ -302,4 +335,65 @@ export function nearestPart(spec: DamageSpec, st: DamageState | null, p: Vec3): 
     }
   }
   return { part: best, distanceM: bd };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Build D1: damage that shows before a part is destroyed. A hurt part still flies, but worse; it may smoke, leak or burn.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Fraction of a part's hit points left (0 destroyed, 1 sound). */
+export function partHealth(st: DamageState, id: string): number {
+  const ps = st.parts[id];
+  if (!ps || ps.destroyed) return 0;
+  return clamp(ps.hp / Math.max(ps.maxHp, 1e-9), 0, 1);
+}
+
+/**
+ * How much of its job a part still does at health `h`: 1 sound, 0 gone. It falls slowly at first (a wing at half strength still carries about
+ * 65 % of its lift), then faster. Estimated.
+ */
+export function capability(h: number): number {
+  const x = clamp(h, 0, 1);
+  return 1 - Math.pow(1 - x, 1.5);
+}
+
+export type DamageLevel = 'ok' | 'light' | 'heavy' | 'burning' | 'destroyed';
+
+/** How hurt a part looks: sound, lightly hurt (under 70 % health), badly hurt (under 35 %), burning, or destroyed. */
+export function partLevel(st: DamageState, id: string): DamageLevel {
+  const ps = st.parts[id];
+  if (!ps) return 'ok';
+  if (ps.burning) return 'burning';
+  if (ps.destroyed) return 'destroyed';
+  const h = ps.hp / Math.max(ps.maxHp, 1e-9);
+  return h < 0.35 ? 'heavy' : h < 0.7 ? 'light' : 'ok';
+}
+
+/** A part that gives off something when hurt: engines, tanks, hydraulics and anything that leaks smoke from light damage; everything else only when badly hurt. */
+export function emitsFrom(p: DamagePart, level: DamageLevel): 'none' | 'smoke' | 'fire' | 'vapour' {
+  if (level === 'burning') return 'fire';
+  const leaks = (p.effects ?? []).some((e) => e.kind === 'leak');
+  if (p.kind === 'fuel' || leaks) return level === 'light' || level === 'heavy' || level === 'destroyed' ? 'vapour' : 'none';
+  const systems = p.kind === 'engine' || p.kind === 'hydraulic' || p.kind === 'avionics';
+  if (systems) return level === 'light' || level === 'heavy' || level === 'destroyed' ? 'smoke' : 'none';
+  if (p.kind === 'crew') return 'none';
+  return level === 'heavy' || level === 'destroyed' ? 'smoke' : 'none';
+}
+
+/** Direct damage from something that is not a warhead (a cannon round): `points` to one part. */
+export function applyDirectHit(spec: DamageSpec, st: DamageState, partId: string, points: number, rng: Rng, incendiary = false): PartHit | null {
+  const p = spec.parts.find((q) => q.id === partId);
+  const ps = st.parts[partId];
+  if (!p || !ps || ps.destroyed || points <= 0) return null;
+  ps.hp -= points;
+  let destroyedNow = false;
+  let fireNow = false;
+  if (ps.hp <= 0) {
+    destroyedNow = true;
+    fireNow = destroyPart(spec, st, p, rng).fire;
+  } else if (incendiary && p.burnChanceOnHit && !ps.burning && rng.chance(p.burnChanceOnHit)) {
+    ps.burning = true;
+    fireNow = true;
+  }
+  return { partId, name: p.name, fragments: 1, points, destroyedNow, fireNow };
 }

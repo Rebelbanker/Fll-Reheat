@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BINF",
+  "name": "Norðfjörður Airport",
+  "iata": "NOR",
+  "referencePoint": {
+    "lat": 65.131531,
+    "lon": -13.747794,
+    "elevationM": 0.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1032,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 65.129753,
+          "lon": -13.757939,
+          "xM": 414049.1,
+          "yM": 156504.4,
+          "elevationM": 0.5
+        },
+        {
+          "id": "26",
+          "lat": 65.133308,
+          "lon": -13.737649,
+          "xM": 414937.1,
+          "yM": 157029.7,
+          "elevationM": 0.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

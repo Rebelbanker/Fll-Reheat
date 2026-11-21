@@ -234,15 +234,18 @@ export class Panel {
   }
 
   /** A bat-handle toggle switch. `pos` 1 = up, 0 = centre, -1 = down. Optional guard (red flip cover or striped). */
-  toggle(u: number, v: number, pos: 1 | 0 | -1 = 1, guard?: 'red' | 'stripe'): void {
+  toggle(u: number, v: number, pos: 1 | 0 | -1 | null = 1, guard?: 'red' | 'stripe'): void {
     const n = this.normal;
     const base = this.at(u, v, 0);
     this.extras.push({ geo: new CylinderGeometry(0.0055, 0.0062, 0.005, 6), mat: 'metal', matrix: alongMatrix(base.clone().addScaledVector(n, 0.0025), n) });
-    const tilt = pos * 0.42;
-    const dir = n.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(this.up, Math.sin(tilt));
-    const lever = new CylinderGeometry(0.0016, 0.0024, 0.02, 8);
-    this.extras.push({ geo: lever, mat: 'metal', matrix: alongMatrix(base.clone().addScaledVector(n, 0.005).addScaledVector(dir, 0.01), dir) });
-    this.extras.push({ geo: new SphereGeometry(0.0026, 8, 6), mat: 'metal', matrix: alongMatrix(base.clone().addScaledVector(n, 0.005).addScaledVector(dir, 0.02), dir) });
+    // `pos` null leaves the lever off: the caller adds a moving one (see liveControls.ts).
+    if (pos !== null) {
+      const tilt = pos * 0.42;
+      const dir = n.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(this.up, Math.sin(tilt));
+      const lever = new CylinderGeometry(0.0016, 0.0024, 0.02, 8);
+      this.extras.push({ geo: lever, mat: 'metal', matrix: alongMatrix(base.clone().addScaledVector(n, 0.005).addScaledVector(dir, 0.01), dir) });
+      this.extras.push({ geo: new SphereGeometry(0.0026, 8, 6), mat: 'metal', matrix: alongMatrix(base.clone().addScaledVector(n, 0.005).addScaledVector(dir, 0.02), dir) });
+    }
     if (guard) {
       const mat: keyof PanelMaterials = guard === 'red' ? 'red' : 'stripe';
       for (const s of [-1, 1]) {

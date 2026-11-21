@@ -1,5 +1,6 @@
+import type { HitsRunway } from '../../cockpit/hits';
 import { CanvasTexture, LinearFilter, SRGBColorSpace } from 'three';
-import { DEG, clamp, type AircraftSpec, type SimState } from '../../sim';
+import { DEG, clamp, type AircraftSpec, type BomberStatus, type SimState } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
   terrainProfile, tfrDemand,
@@ -23,6 +24,16 @@ export interface CockpitContext {
   tacan: { x: number; y: number; ident: string; channel: string };
   /** Runway ends (map metres), for the map and the HSI. */
   runway: { x0: number; y0: number; x1: number; y1: number };
+  /** Every other runway in the country, drawn thinner on the maps so an approach to any airfield can be seen on them. */
+  otherRunways?: ReadonlyArray<{ x0: number; y0: number; x1: number; y1: number }>;
+  /** The bomber's switches and sights (W1): the terrain-following mode, master arm, bay doors, the bomb picked, the pipper. */
+  bomber?: BomberStatus;
+  /** What is wrong with the aircraft after damage (build D1), most urgent first; shown on the head-up display. */
+  damage?: string[];
+  /** How much of the avionics still works, 0 to 1 (after damage): the displays flicker and fail below about a half. */
+  avionics?: number;
+  /** Highway in the sky (build D3): whether the head-up display draws the approach tunnel, and the approaches it may draw (one per runway end). */
+  hits?: { on: boolean; ends: HitsRunway[] };
 }
 
 export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP';
@@ -131,10 +142,8 @@ export class Mfd {
 
   osbLabel(i: number): string {
     if (i >= 10 && i <= 14) return MFD_PAGES[i - 10]!;
-    if (i === 0) {
-      if (this.page === 'TFR') return 'CLR';
-      if (this.page === 'MAP') return 'RNG';
-    }
+    if (this.page === 'TFR') return i === 0 ? 'CLR' : i === 1 ? 'TFR' : i === 2 ? 'RIDE' : '';
+    if (i === 0 && this.page === 'MAP') return 'RNG';
     return '';
   }
 
@@ -144,10 +153,10 @@ export class Mfd {
       this.page = MFD_PAGES[i - 10]!;
       return `${this.name}: ${this.page}`;
     }
-    if (i === 0 && this.page === 'TFR') {
-      this.tfrIndex = (this.tfrIndex + 1) % TFR_CLEARANCES_FT.length;
-      return `TFR clearance ${this.tfrClearanceFt} ft`;
-    }
+    // The terrain-following settings belong to the autopilot itself (W1), so these buttons pass the action up: the same as the K keys and the console.
+    if (this.page === 'TFR' && i === 0) return 'do:tfrClearance';
+    if (this.page === 'TFR' && i === 1) return 'do:tfrToggle';
+    if (this.page === 'TFR' && i === 2) return 'do:tfrRide';
     if (i === 0 && this.page === 'MAP') {
       this.mapIndex = (this.mapIndex + 1) % MAP_RANGES_NM.length;
       return `Map range ${this.mapRangeNm} NM`;
@@ -335,8 +344,11 @@ export class Mfd {
     const rangeM = 6 * NM;
     const n = 48;
     const profile = terrainProfile(c.groundAt, s, rangeM, n);
-    const clr = this.tfrClearanceFt * FT;
-    const demand = tfrDemand(profile, rangeM, d.altitudeMsl, clr);
+    const b = c.bomber?.tfr;
+    const clearFt = b?.clearanceFt ?? this.tfrClearanceFt;
+    const clr = clearFt * FT;
+    // While the autopilot is flying, the dashed line is what it is really asking for; otherwise what it would ask for.
+    const demand = b && (b.mode === 'on' || b.mode === 'flyup') ? b.gammaCmdDeg * DEG : tfrDemand(profile, rangeM, d.altitudeMsl, clr);
     const x0 = 58;
     const x1 = S - 30;
     const yAc = S * 0.36;
@@ -408,19 +420,29 @@ export class Mfd {
     ctx.fill();
     // Readouts.
     font(ctx, 20, 'bold');
-    text(ctx, `CLR ${this.tfrClearanceFt}`, S - 40, 48, 'right');
+    text(ctx, `CLR ${clearFt}${b ? `  ${b.ride.toUpperCase()}` : ''}`, S - 40, 48, 'right');
     text(ctx, `RALT ${Math.round(radarAltitudeFt(s))}`, 40, 48, 'left');
     font(ctx, 17, 'bold');
     text(ctx, `FPA ${(gamma / DEG >= 0 ? '+' : '')}${(gamma / DEG).toFixed(1)}`, 40, S - 120, 'left');
     text(ctx, `CMD ${(demand / DEG >= 0 ? '+' : '')}${(demand / DEG).toFixed(1)}`, S - 40, S - 120, 'right');
     const err = (demand - gamma) / DEG;
-    if (!d.weightOnWheels) {
-      font(ctx, 26, 'bold');
-      const msg = err > 6 ? 'PULL UP' : err > 1.5 ? 'CLIMB' : err < -6 ? 'DIVE' : 'ON PATH';
-      if (msg !== 'PULL UP' || Math.floor(c.now / 350) % 2 === 0) text(ctx, msg, S / 2, S * 0.69);
-    } else {
+    font(ctx, 26, 'bold');
+    const slow = Math.floor(c.now / 350) % 2 === 0;
+    if (b && b.mode === 'flyup') {
+      if (slow) text(ctx, 'FLY UP', S / 2, S * 0.69);
+    } else if (b && b.mode === 'on') {
+      text(ctx, 'TFR ON', S / 2, S * 0.69);
+    } else if (b && b.mode === 'standby') {
       font(ctx, 20, 'bold');
-      text(ctx, 'TFR STBY  WOW', S / 2, S * 0.69);
+      text(ctx, `TFR STBY  ${b.reason}`, S / 2, S * 0.69);
+    } else if (d.weightOnWheels) {
+      font(ctx, 20, 'bold');
+      text(ctx, 'TFR OFF  WOW', S / 2, S * 0.69);
+    } else {
+      const msg = err > 6 ? 'PULL UP' : err > 1.5 ? 'CLIMB' : err < -6 ? 'DIVE' : 'ON PATH';
+      if (msg !== 'PULL UP' || slow) text(ctx, msg, S / 2, S * 0.69);
+      font(ctx, 17, 'bold');
+      if (b) text(ctx, 'TFR OFF', S / 2, S * 0.69 + 26);
     }
   }
 
@@ -485,6 +507,14 @@ export class Mfd {
     ctx.arc(cx, cy, (R - 30) / 2, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+    if (c.otherRunways) {
+      ctx.lineWidth = 3;
+      for (const o of c.otherRunways) {
+        const p = plot(o.x0, o.y0);
+        const q = plot(o.x1, o.y1);
+        if (p.r < R - 30 && q.r < R - 30) line(ctx, p.x, p.y, q.x, q.y);
+      }
+    }
     const a = plot(c.runway.x0, c.runway.y0);
     const b = plot(c.runway.x1, c.runway.y1);
     if (a.r < R - 30 && b.r < R - 30) {
@@ -648,9 +678,19 @@ export class Mfd {
       const r = Math.hypot(ddx, ddy) * pxPerM;
       return { x: ox + Math.sin(ang) * r, y: oy - Math.cos(ang) * r };
     };
+    ctx.strokeStyle = this.colour ? '#f2f2f2' : CRT_GREEN;
+    if (c.otherRunways) {
+      ctx.lineWidth = 3;
+      const reach = 60 * 1852; // only the runways within the map's range
+      for (const o of c.otherRunways) {
+        if (Math.abs(o.x0 - s.pos.x) > reach || Math.abs(o.y0 - s.pos.y) > reach) continue;
+        const p = plot(o.x0, o.y0);
+        const q = plot(o.x1, o.y1);
+        line(ctx, p.x, p.y, q.x, q.y);
+      }
+    }
     const a = plot(c.runway.x0, c.runway.y0);
     const b = plot(c.runway.x1, c.runway.y1);
-    ctx.strokeStyle = this.colour ? '#f2f2f2' : CRT_GREEN;
     ctx.lineWidth = 6;
     line(ctx, a.x, a.y, b.x, b.y);
     const t = plot(c.tacan.x, c.tacan.y);

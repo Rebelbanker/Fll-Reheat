@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0011",
+  "name": "Melanes Airport",
+  "referencePoint": {
+    "lat": 65.526147,
+    "lon": -22.409236,
+    "elevationM": 52.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 536,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 65.524114,
+          "lon": -22.412337,
+          "xM": 8939.3,
+          "yM": 171607.6,
+          "elevationM": 53.7
+        },
+        {
+          "id": "23",
+          "lat": 65.528179,
+          "lon": -22.406135,
+          "xM": 9224.8,
+          "yM": 172061.8,
+          "elevationM": 51.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0015",
+  "name": "Geitamelur Airfield",
+  "referencePoint": {
+    "lat": 63.829641,
+    "lon": -20.176378,
+    "elevationM": 79.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1283,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 63.825185,
+          "lon": -20.188258,
+          "xM": 118994.8,
+          "yM": -15560.3,
+          "elevationM": 76.0
+        },
+        {
+          "id": "24",
+          "lat": 63.832387,
+          "lon": -20.167938,
+          "xM": 119964.0,
+          "yM": -14719.9,
+          "elevationM": 81.7
+        }
+      ]
+    },
+    {
+      "id": "10/28",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1166,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 63.829939,
+          "lon": -20.189892,
+          "xM": 118894.4,
+          "yM": -15033.7,
+          "elevationM": 77.9
+        },
+        {
+          "id": "28",
+          "lat": 63.831151,
+          "lon": -20.166374,
+          "xM": 120046.2,
+          "yM": -14854.7,
+          "elevationM": 81.4
+        }
+      ]
+    },
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 861,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 63.825741,
+          "lon": -20.172174,
+          "xM": 119783.9,
+          "yM": -15468.2,
+          "elevationM": 82.1
+        },
+        {
+          "id": "19",
+          "lat": 63.833441,
+          "lon": -20.173627,
+          "xM": 119679.7,
+          "yM": -14613.2,
+          "elevationM": 79.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIVH",
+  "name": "Varmahlid Airport",
+  "referencePoint": {
+    "lat": 65.558642,
+    "lon": -19.432434,
+    "elevationM": 8.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 670,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 65.560751,
+          "lon": -19.437606,
+          "xM": 146269.0,
+          "yM": 179330.3,
+          "elevationM": 7.9
+        },
+        {
+          "id": "33",
+          "lat": 65.556533,
+          "lon": -19.427263,
+          "xM": 146769.8,
+          "yM": 178884.5,
+          "elevationM": 8.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BISL",
+  "name": "Skaftafell",
+  "referencePoint": {
+    "lat": 64.000096,
+    "lon": -16.940649,
+    "elevationM": 73.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 25,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 952,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 64.002614,
+          "lon": -16.945024,
+          "xM": 276592.1,
+          "yM": 14252.8,
+          "elevationM": 75.2
+        },
+        {
+          "id": "35",
+          "lat": 63.995103,
+          "lon": -16.935786,
+          "xM": 277116.7,
+          "yM": 13458.7,
+          "elevationM": 70.1
+        }
+      ]
+    },
+    {
+      "id": "15/33",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 481,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 64.002863,
+          "lon": -16.944355,
+          "xM": 276622.2,
+          "yM": 14283.4,
+          "elevationM": 75.3
+        },
+        {
+          "id": "33",
+          "lat": 63.999804,
+          "lon": -16.93743,
+          "xM": 276990.0,
+          "yM": 13973.7,
+          "elevationM": 72.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

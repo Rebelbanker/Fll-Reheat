@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISK",
+  "name": "Skógasandur Airport",
+  "referencePoint": {
+    "lat": 63.517621,
+    "lon": -19.492433,
+    "elevationM": 31.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "13/31",
+      "widthM": 55,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1175,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 63.518843,
+          "lon": -19.503913,
+          "xM": 154316.3,
+          "yM": -48214.4,
+          "elevationM": 27.3
+        },
+        {
+          "id": "31",
+          "lat": 63.516397,
+          "lon": -19.480953,
+          "xM": 155471.0,
+          "yM": -48431.1,
+          "elevationM": 35.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

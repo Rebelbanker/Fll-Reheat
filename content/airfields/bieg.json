@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIEG",
+  "name": "Egilsstaðir Airport",
+  "iata": "EGS",
+  "referencePoint": {
+    "lat": 65.283451,
+    "lon": -14.401339,
+    "elevationM": 22.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1849,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 65.275955,
+          "lon": -14.409793,
+          "xM": 381615.3,
+          "yM": 168585.1,
+          "elevationM": 22.0
+        },
+        {
+          "id": "21",
+          "lat": 65.290947,
+          "lon": -14.39288,
+          "xM": 382182.0,
+          "yM": 170345.5,
+          "elevationM": 22.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

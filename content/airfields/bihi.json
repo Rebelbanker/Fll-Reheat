@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHI",
+  "name": "Hveravellir Airport",
+  "referencePoint": {
+    "lat": 64.884839,
+    "lon": -19.490818,
+    "elevationM": 611.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 37,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 835,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 64.886863,
+          "lon": -19.49319,
+          "xM": 147397.4,
+          "yM": 104151.2,
+          "elevationM": 609.7
+        },
+        {
+          "id": "36",
+          "lat": 64.880171,
+          "lon": -19.485276,
+          "xM": 147808.6,
+          "yM": 103424.3,
+          "elevationM": 615.5
+        }
+      ]
+    },
+    {
+      "id": "10/28",
+      "widthM": 37,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 606,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 64.885491,
+          "lon": -19.498607,
+          "xM": 147148.5,
+          "yM": 103985.9,
+          "elevationM": 609.7
+        },
+        {
+          "id": "28",
+          "lat": 64.886831,
+          "lon": -19.486201,
+          "xM": 147728.3,
+          "yM": 104163.9,
+          "elevationM": 610.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

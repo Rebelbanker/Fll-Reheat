@@ -3,6 +3,8 @@ import type { AircraftSpec } from '../sim/aircraft';
 import schema from '../../content/schemas/aircraft.schema.json';
 import signaturesSchema from '../../content/schemas/signatures.schema.json';
 import countermeasuresSchema from '../../content/schemas/countermeasures.schema.json';
+import damageSchema from '../../content/schemas/damage.schema.json';
+import { damageProblems } from './damageCheck';
 import { fitProblems } from './countermeasureLoader';
 import { plainEnglish, unlabelledFields, type ErrorLike } from './dataErrors';
 
@@ -26,12 +28,14 @@ export class AircraftDataError extends Error {
 const ajv = new Ajv({ allErrors: true, strict: false });
 ajv.addSchema(signaturesSchema);
 ajv.addSchema(countermeasuresSchema);
+ajv.addSchema(damageSchema);
 const validate = ajv.compile(schema);
 
 /** A few extra sanity checks that a schema cannot express. */
 function crossChecks(spec: AircraftSpec): string[] {
   const problems: string[] = [];
   problems.push(...fitProblems(spec.countermeasures));
+  problems.push(...damageProblems(spec.damage, spec.propulsion.engineCount));
   const m = spec.mass;
   if (m.defaultFuelKg > m.fuelCapacityKg) problems.push('"mass.defaultFuelKg" is more than "mass.fuelCapacityKg".');
   const p = spec.propulsion;

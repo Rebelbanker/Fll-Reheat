@@ -154,6 +154,9 @@
     },
     "damage": {
       "$ref": "https://sf2-modern.example/schemas/damage.schema.json"
+    },
+    "gun": {
+      "$ref": "https://sf2-modern.example/schemas/gun.schema.json"
     }
   }
 }

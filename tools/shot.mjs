@@ -67,8 +67,12 @@ try {
       await page.keyboard.press(key);
       for (const m of [...parts].reverse()) await page.keyboard.up(m);
     }
-    if (presses.length) await new Promise((r) => setTimeout(r, 500));
+    // SHOT_EVAL="__sf2.advance(2)" runs a line of script in the page after the key presses (for example to let the bay doors open while paused).
+    if (process.env.SHOT_EVAL) await page.evaluate(process.env.SHOT_EVAL);
+    if (presses.length || process.env.SHOT_EVAL) await new Promise((r) => setTimeout(r, 500));
     await page.screenshot({ path: `${OUT}/${name}.png` });
+    // SHOT_PRINT="__sf2.tod()" prints what a line of script in the page returns (as JSON), to check a number next to the picture.
+    if (process.env.SHOT_PRINT) console.log('  print:', JSON.stringify(await page.evaluate(process.env.SHOT_PRINT)));
     // How much was drawn (draw calls, triangles) and what the world streamer is doing. With a world folder only.
     const stats = await page.evaluate(() => window.__sf2.stats());
     const world = stats.terrain ? ` calls=${stats.calls} tris=${stats.triangles} tiles=${stats.terrain.tilesVisible} photos=${stats.terrain.detailPhotos} bldg=${stats.buildings.instancesVisible}/${stats.buildings.batchesVisible}b trees=${stats.trees ? stats.trees.trees + "/" + stats.trees.drawn + "d/" + Math.round(stats.trees.triangles / 1000) + "kt" : "-"} roads=${stats.roads ? stats.roads.tiles + "t/" + stats.roads.meshes + "m/" + stats.roads.triangles + "tri" : "-"}${stats.problems.length ? ' missing=' + stats.problems.length : ''}` : '';

@@ -1,0 +1,222 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sf2-modern.example/schemas/gun.schema.json",
+  "title": "A defensive cannon with a gunner (build D1)",
+  "description": "A cannon turret on an aircraft or vehicle and the gunner who works it: where it points, how fast it fires, how well he aims and how much a hit hurts. Plan: claude/BUILD-D1-damage.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "muzzleM",
+    "barrels",
+    "roundsPerMinPerBarrel",
+    "muzzleMs",
+    "shellKg",
+    "ammoRounds",
+    "tracerEvery",
+    "incendiaryEvery",
+    "engageRangeM",
+    "maxRangeM",
+    "coneHalfAngleDeg",
+    "crewPart",
+    "gunner",
+    "burst",
+    "damage"
+  ],
+  "properties": {
+    "muzzleM": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      },
+      "description": "Muzzle position, [forward, right, down] metres in the shooter's body axes."
+    },
+    "barrels": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "roundsPerMinPerBarrel": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "muzzleMs": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Muzzle velocity, metres per second."
+    },
+    "shellKg": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "ammoRounds": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Rounds carried, all barrels together."
+    },
+    "tracerEvery": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Every Nth round is a tracer (0: none)."
+    },
+    "incendiaryEvery": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Every Nth round is incendiary (0: none)."
+    },
+    "engageRangeM": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "He opens fire inside this range, metres."
+    },
+    "maxRangeM": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "A shell is dropped beyond this distance from the shooter, metres."
+    },
+    "coneHalfAngleDeg": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 180,
+      "description": "Field of fire: a cone about the line straight behind the shooter."
+    },
+    "crewPart": {
+      "type": "string",
+      "description": "Id of the damage part that is the gunner; with it destroyed the gun is silent."
+    },
+    "gunner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trackRangeM",
+        "lockMinS",
+        "lockMaxS",
+        "velTauS",
+        "slewDegS",
+        "servoTauS",
+        "acquireS",
+        "trackMrad",
+        "crossingGain",
+        "dispersionMrad",
+        "wanderS"
+      ],
+      "properties": {
+        "trackRangeM": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "His radar picks the jet up and the turret follows it inside this range, metres. He fires only inside engageRangeM."
+        },
+        "lockMinS": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Least time from the first radar track to a firing solution, seconds."
+        },
+        "lockMaxS": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Most time from the first radar track to a firing solution, seconds. Each new track rolls a time between the two."
+        },
+        "velTauS": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Time constant of the velocity smoothing in his fire-control computer, seconds: the longer, the more a turn or a change of speed fools his lead."
+        },
+        "slewDegS": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Most the turret can swing, degrees a second."
+        },
+        "servoTauS": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Servo lag of the turret, seconds."
+        },
+        "acquireS": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Seconds after the lock for his aim to settle (about 63 % of the way)."
+        },
+        "trackMrad": {
+          "type": "number",
+          "minimum": 0,
+          "description": "His settled aim error, milliradians."
+        },
+        "crossingGain": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Extra aim error per milliradian a second the target crosses his line."
+        },
+        "dispersionMrad": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Scatter of each round, milliradians."
+        },
+        "wanderS": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Seconds over which his aim error wanders."
+        }
+      }
+    },
+    "burst": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minS",
+        "maxS",
+        "pauseMinS",
+        "pauseMaxS"
+      ],
+      "properties": {
+        "minS": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maxS": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "pauseMinS": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pauseMaxS": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "damage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hePoints",
+        "pointsPerKj",
+        "burstDepthM",
+        "reachM"
+      ],
+      "properties": {
+        "hePoints": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Damage points from the shell's explosive."
+        },
+        "pointsPerKj": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Damage points per kilojoule of the shell's energy."
+        },
+        "burstDepthM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How far in the shell goes before it bursts, metres."
+        },
+        "reachM": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Parts within this distance of the burst share the damage, metres."
+        }
+      }
+    }
+  }
+}

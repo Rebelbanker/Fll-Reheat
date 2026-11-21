@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRL",
+  "name": "Mývatn Airport",
+  "iata": "MVA",
+  "referencePoint": {
+    "lat": 65.656071,
+    "lon": -16.918068,
+    "elevationM": 312.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 20,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1019,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 65.651506,
+          "lon": -16.918316,
+          "xM": 261433.3,
+          "yM": 197523.8,
+          "elevationM": 312.9
+        },
+        {
+          "id": "20",
+          "lat": 65.660636,
+          "lon": -16.91782,
+          "xM": 261364.5,
+          "yM": 198540.0,
+          "elevationM": 312.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

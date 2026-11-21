@@ -1,7 +1,7 @@
 // W0: weapon data files, loadouts, and what stores do to the TSR-2's flight (weight, drag, balance, inertia).
 import { describe, expect, it } from 'vitest';
 import {
-  NO_STORES, SIM_DT, Simulation, atmosphere, flatRunwayWorld, loadoutEffect, makeTakeoffPilot, neutralInput, pickLoadout, resolveLoadout, run,
+  BAY_DOOR_DRAG_M2, NO_STORES, SIM_DT, Simulation, atmosphere, flatRunwayWorld, loadoutEffect, makeTakeoffPilot, neutralInput, pickLoadout, resolveLoadout, run,
   startAirborne, startOnRunway, storesEffect, storesToDraw, trimThrottle, type StoresEffect,
 } from '../src/sim';
 import { parseWeapon } from '../src/data/weaponLoader';
@@ -79,9 +79,25 @@ describe('loadouts', () => {
     expect(tips.inertia.ixx).toBeGreaterThan(2 * 95 * 6 * 6);
   });
 
-  it('draw only the stores that have a 3D model', () => {
+  it('draw only the stores that have a 3D model: the bay bombs (seen when the doors are open) and the Sidewinders', () => {
     const drawn = storesToDraw(resolveLoadout(pickLoadout(spec, 'strike-bay')!, spec.stations!, weapons));
-    expect(drawn.map((d) => d.type)).toEqual(['aim-9l', 'aim-9l']);
+    expect(drawn.filter((d) => d.type === 'aim-9l')).toHaveLength(2);
+    const bombs = drawn.filter((d) => d.type === 'bomb');
+    expect(bombs).toHaveLength(6);
+    expect(bombs.every((d) => d.inBay && d.lengthM! > 2)).toBe(true);
+    // The pods and Paveways are not drawn yet.
+    expect(storesToDraw(resolveLoadout(pickLoadout(spec, 'clean')!, spec.stations!, weapons))).toEqual([]);
+  });
+
+  it('adds drag for the open bay doors and for the bombs standing in the airstream, none when they are shut', () => {
+    const stores = resolveLoadout(pickLoadout(spec, 'strike-bay')!, spec.stations!, weapons);
+    const shut = storesEffect(stores);
+    const half = storesEffect(stores, 0.5);
+    const open = storesEffect(stores, 1);
+    expect(shut.dragAreaM2).toBeLessThan(half.dragAreaM2);
+    expect(half.dragAreaM2).toBeLessThan(open.dragAreaM2);
+    expect(open.dragAreaM2 - shut.dragAreaM2).toBeCloseTo(BAY_DOOR_DRAG_M2 + 6 * 0.1, 6);
+    expect(open.massKg).toBe(shut.massKg);
   });
 });
 

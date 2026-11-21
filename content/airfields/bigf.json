@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIGF",
+  "name": "Grundarfjörður Airport",
+  "iata": "GUU",
+  "referencePoint": {
+    "lat": 64.993245,
+    "lon": -23.220169,
+    "elevationM": 15.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 870,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 64.989887,
+          "lon": -23.224863,
+          "xM": -29226.1,
+          "yM": 112172.0,
+          "elevationM": 13.7
+        },
+        {
+          "id": "22",
+          "lat": 64.996603,
+          "lon": -23.215473,
+          "xM": -28775.8,
+          "yM": 112916.4,
+          "elevationM": 16.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

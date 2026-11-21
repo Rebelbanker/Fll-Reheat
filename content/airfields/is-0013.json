@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "IS-0013",
+  "name": "Tálknafjörður Airport",
+  "referencePoint": {
+    "lat": 65.676039,
+    "lon": -24.0059,
+    "elevationM": 14.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 649,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 65.677786,
+          "lon": -24.011542,
+          "xM": -64644.9,
+          "yM": 189445.0,
+          "elevationM": 15.2
+        },
+        {
+          "id": "33",
+          "lat": 65.674292,
+          "lon": -24.00026,
+          "xM": -64134.8,
+          "yM": 189044.0,
+          "elevationM": 13.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-tungufellsflugvollur-6427",
+  "name": "Tungufellsflugvöllur",
+  "referencePoint": {
+    "lat": 64.2738,
+    "lon": -20.192397,
+    "elevationM": 123.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 399,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 64.27273,
+          "lon": -20.195693,
+          "xM": 116742.8,
+          "yM": 34284.4,
+          "elevationM": 120.7
+        },
+        {
+          "id": "23",
+          "lat": 64.27487,
+          "lon": -20.1891,
+          "xM": 117053.0,
+          "yM": 34535.0,
+          "elevationM": 125.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHN",
+  "name": "Hornafjörður Airport",
+  "iata": "HFN",
+  "referencePoint": {
+    "lat": 64.295952,
+    "lon": -15.227474,
+    "elevationM": 3.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1550,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 64.30273,
+          "lon": -15.231014,
+          "xM": 356146.0,
+          "yM": 56065.1,
+          "elevationM": 5.8
+        },
+        {
+          "id": "36",
+          "lat": 64.289174,
+          "lon": -15.223935,
+          "xM": 356661.4,
+          "yM": 54602.9,
+          "elevationM": 0.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

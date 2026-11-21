@@ -10,9 +10,13 @@ import { angleBetween, rotateTowards } from '../sensors/seeker';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
 import { transmission } from '../sensors/transmission';
 import { ejectDecoy, type CountermeasureFit, type DecoyKind } from '../countermeasures';
-import { applyBurst, nearestPart, newDamageState, stepFires, type DamageSpec, type DamageState, type PartHit } from './damage';
+import { applyBurst, applyDirectHit, nearestPart, newDamageState, stepFires, type DamageSpec, type DamageState, type PartHit } from './damage';
+import { computeAirframeFx, noFx, type AirframeFx } from './airframeFx';
+import { needsLimp, startLimp, stepLimp, type LimpState } from './limpFlight';
+import { muzzleWorld, newGunState, shellDamage, shellVsJet, stepGun, stepShell, SHELL_LIFE_S, type GunSpec, type GunState, type JetPose, type Shell } from './gun';
 import { closestApproach, flightSpecOf, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
 import { racetrackState, stepFall, tasFromKias, trackLength, type FallState, type Racetrack } from './targetFlight';
+import { Strike, type StrikeEvent, type StrikePlayer } from './strike';
 
 // The engagement: the player's jet, practice targets and the missiles in flight, all in one battlespace (claude/WEAPONS-PLAN.md, build W3).
 // The player picks a heat-seeking missile (Backspace), the seeker on the rail looks at the target the player has chosen (T) and growls when
@@ -34,6 +38,8 @@ export interface TargetData {
   cruiseMs: number;
   damage?: DamageSpec;
   enginesM?: Array<[number, number, number]>;
+  /** A defensive cannon and its gunner (build D1). */
+  gun?: GunSpec;
   /** Its flares and chaff, with the crew that uses them. */
   countermeasures?: CountermeasureFit;
 }
@@ -61,6 +67,12 @@ export interface CombatTarget {
   s: number;
   kias: number;
   damage: DamageState | null;
+  /** What the damage does to the flight (build D1); null while it is undamaged. */
+  fx: AirframeFx | null;
+  /** Set once a hurt wing or tail makes it leave its racetrack and fly damaged. */
+  limp: LimpState | null;
+  /** Its gunner (build D1), if it has a gun. */
+  gun: GunState | null;
   fall: FallState | null;
   /** The wreck has hit the ground or the sea. */
   down: boolean;
@@ -93,7 +105,12 @@ export type CombatEvent =
   | { kind: 'dispense'; time: number; ownerId: string; decoy: DecoyKind; left: number }
   | { kind: 'crewSaw'; time: number; targetId: string; targetName: string; missileId: string }
   | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string }
-  | { kind: 'crash'; time: number; targetId: string; targetName: string; pos: Vec3 };
+  | { kind: 'crash'; time: number; targetId: string; targetName: string; pos: Vec3 }
+  /** A round or fragment hit an aircraft (build D1): which part, how hard, and where in the world. */
+  /** A gunner opens fire: a burst of `durS` seconds from `pos`. */
+  | { kind: 'gunBurst'; time: number; shooterId: string; shooterName: string; durS: number; pos: Vec3 }
+  | { kind: 'hit'; time: number; targetId: string; targetName: string; partId: string; partName: string; points: number; destroyedNow: boolean; fireNow: boolean; pos: Vec3; byId: string }
+  | StrikeEvent;
 
 export interface CombatSetup {
   env: BattleEnvironment;
@@ -105,6 +122,9 @@ export interface CombatSetup {
   windAt?: (p: Vec3, t: number) => Vec3;
   /** The player's jet's flares and chaff. */
   playerCountermeasures?: CountermeasureFit;
+  /** Where the player's jet can be hurt (build D1). None: it cannot be hit. */
+  playerDamage?: DamageSpec;
+  playerEngineCount?: number;
   seed?: number;
 }
 
@@ -120,6 +140,16 @@ const BURST_REACH_M = 120;
 /** A crew looks round for missiles this often, seconds. */
 const CREW_LOOK_S = 0.25;
 
+/** Has anything been hurt, burnt or put out of action? (Cheap: lets undamaged targets skip the flight-effects work.) */
+function anyHurt(st: DamageState): boolean {
+  if (st.destroyed || st.enginesOut.length > 0) return true;
+  for (const k in st.parts) {
+    const p = st.parts[k]!;
+    if (p.destroyed || p.burning || p.hp < p.maxHp) return true;
+  }
+  return false;
+}
+
 /** The running engines' exhausts, where a heat-seeker steers (the middle of the airframe if it has no engine positions). */
 function hotSpots(data: TargetData, enginesOut: number[]): Vec3[] | undefined {
   if (!data.enginesM || data.enginesM.length === 0) return undefined;
@@ -131,6 +161,8 @@ export class Engagement {
   readonly b: Battlespace;
   readonly targets: CombatTarget[] = [];
   readonly missiles: MissileInFlight[] = [];
+  /** Cannon shells in flight (build D1): the view draws the tracers. */
+  readonly shells: Shell[] = [];
   readonly events: CombatEvent[] = [];
   /** Flares and chaff left, by aircraft id. */
   readonly cm = new Map<string, CountermeasureState>();
@@ -142,6 +174,18 @@ export class Engagement {
   designatedId: string | null = null;
   /** The seeker of the next missile to fire, looking out from its rail (null when no heat-seeker is picked). */
   rail: SensorUnit | null = null;
+  /** Bombs, bay doors, master arm, ground targets (build W1). */
+  readonly strike: Strike;
+  /** Which kind of weapon Enter fires. Strike Fighters 2 keeps one "current weapon"; Backspace makes it a missile, `\` a bomb. */
+  trigger: 'air' | 'ground' = 'air';
+  /** The player's jet's damage (build D1), and what it does to the flight: the caller hands `playerFx` to the flight model each step. */
+  readonly playerSpec: DamageSpec | null;
+  playerDamage: DamageState | null;
+  playerFx: AirframeFx;
+  private readonly playerEngines: number;
+  private playerHurt = false;
+  private player: SimState;
+  private playerPrev: JetPose | null = null;
   private readonly groundAt: (x: number, y: number) => number;
   private readonly windAt: (p: Vec3, t: number) => Vec3;
   private nextId = 1;
@@ -154,6 +198,22 @@ export class Engagement {
     this.groundAt = o.groundAt;
     this.windAt = o.windAt ?? (() => ({ x: 0, y: 0, z: 0 }));
     this.b.env = { ...this.b.env, windAt: this.windAt };
+    this.player = o.player;
+    this.playerSpec = o.playerDamage ?? null;
+    this.playerDamage = this.playerSpec ? newDamageState(this.playerSpec) : null;
+    this.playerEngines = o.playerEngineCount ?? 2;
+    this.playerFx = noFx(this.playerEngines);
+    this.strike = new Strike({
+      stores: () => this.stores,
+      removeStore: (c) => { this.stores = this.stores.filter((x) => x !== c); this.storesChanged = true; },
+      emit: (e) => { this.events.push(e); },
+      groundAt: this.groundAt,
+      windAt: this.windAt,
+      rng: this.b.rng,
+    });
+    this.strike.autoSelect();
+    // A bomber with bombs aboard starts with the bombs as its current weapon; a fighter with missiles only keeps the missile.
+    if (this.strike.selectedId) this.trigger = 'ground';
     if (o.playerCountermeasures) this.cm.set(PLAYER, newCmState(o.playerCountermeasures));
     this.b.add({ ...blankObject(PLAYER, o.playerSignatures, o.player.pos), name: 'TSR-2', team: 'blue', kind: 'aircraft', storesRcsM2: o.playerStoresRcsM2 });
     this.syncPlayer(o.player, o.playerStoresRcsM2);
@@ -163,8 +223,85 @@ export class Engagement {
     return this.b.time;
   }
 
+  /** Where the player's jet is, for drawing what its damage looks like. */
+  get playerPose(): JetPose {
+    return { pos: this.player.pos, vel: this.player.vel, q: this.player.q };
+  }
+
+  /** Has the player's jet been hit at all? (Lets the view skip the work when it has not.) */
+  get playerWasHit(): boolean {
+    return this.playerHurt;
+  }
+
   syncPlayer(s: SimState, storesRcsM2: number): void {
-    this.b.sync(PLAYER, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, storesRcsM2 });
+    this.player = s;
+    this.b.sync(PLAYER, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, bayOpen: this.strike.bayDoor, storesRcsM2 });
+  }
+
+  /** For the check tools: a hit on one part of a target (index in `targets`), as a round would do it; the effects follow on the next step. */
+  hitTargetPart(index: number, partId: string, points: number, incendiary = false): PartHit | null {
+    const t = this.targets[index];
+    const spec = t?.data.damage;
+    if (!t || !spec || !t.damage) return null;
+    const h = applyDirectHit(spec, t.damage, partId, points, this.b.rng, incendiary);
+    if (h) this.events.push({ kind: 'hit', time: this.time, targetId: t.id, targetName: t.data.name, partId, partName: h.name, points: h.points, destroyedNow: h.destroyedNow, fireNow: h.fireNow, pos: { ...t.entity.pos }, byId: 'test' });
+    return h;
+  }
+
+  /** One round or fragment hits one part of the player's jet (see `hitPlayerParts`). */
+  hitPlayer(partId: string, points: number, byId: string, opts: { incendiary?: boolean; localPos?: Vec3 } = {}): PartHit | null {
+    return this.hitPlayerParts([{ partId, points }], byId, opts)[0] ?? null;
+  }
+
+  /**
+   * A hit on the player's jet that damages several parts at once (a shell bursting among them): the damage is applied to each, the flight
+   * effects follow, and one 'hit' event is made, for the part that took the most, saying if any part was destroyed or caught fire.
+   * `localPos` is where it was, in the jet's body axes.
+   */
+  hitPlayerParts(parts: Array<{ partId: string; points: number }>, byId: string, opts: { incendiary?: boolean; localPos?: Vec3 } = {}): PartHit[] {
+    const spec = this.playerSpec;
+    const st = this.playerDamage;
+    if (!spec || !st || st.destroyed) return [];
+    const hits: PartHit[] = [];
+    for (const p of parts) {
+      const h = applyDirectHit(spec, st, p.partId, p.points, this.b.rng, opts.incendiary ?? false);
+      if (h) hits.push(h);
+    }
+    if (hits.length === 0) return [];
+    this.playerHurt = true;
+    const pos = opts.localPos ? add(this.player.pos, qRotate(this.player.q, opts.localPos)) : { ...this.player.pos };
+    const lost = hits.find((h) => h.destroyedNow);
+    const first = lost ?? hits[0]!;
+    this.events.push({
+      kind: 'hit', time: this.time, targetId: PLAYER, targetName: 'TSR-2', partId: first.partId, partName: first.name,
+      points: hits.reduce((a, h) => a + h.points, 0), destroyedNow: hits.some((h) => h.destroyedNow), fireNow: hits.some((h) => h.fireNow), pos, byId,
+    });
+    this.refreshPlayerFx();
+    this.checkPlayerDestroyed();
+    return hits;
+  }
+
+  private refreshPlayerFx(): void {
+    if (this.playerSpec && this.playerDamage) this.playerFx = computeAirframeFx(this.playerSpec, this.playerDamage, this.playerEngines);
+  }
+
+  private playerKilledReported = false;
+
+  private checkPlayerDestroyed(): void {
+    const st = this.playerDamage;
+    if (!st || !st.destroyed || this.playerKilledReported) return;
+    this.playerKilledReported = true;
+    this.events.push({ kind: 'kill', time: this.time, targetId: PLAYER, targetName: 'TSR-2', cause: st.cause ?? 'destroyed' });
+  }
+
+  /** Fires burn on and spread; the flight effects follow the damage. */
+  private stepPlayerDamage(dt: number): void {
+    const spec = this.playerSpec;
+    const st = this.playerDamage;
+    if (!spec || !st || !this.playerHurt || st.destroyed) return;
+    stepFires(spec, st, dt, this.b.rng);
+    this.refreshPlayerFx();
+    this.checkPlayerDestroyed();
   }
 
   /** True once since the last call if a store has left the jet (the caller updates the flight model's weight and the drawing). */
@@ -185,7 +322,7 @@ export class Engagement {
       ...blankObject(id, data.signatures, st.pos), vel: st.vel, q: st.q, engine: { ...data.power }, mach: tas / atmosphere(track.z).soundSpeed,
       name: data.name, team: 'red', kind: 'target', hotSpotsBody: hotSpots(data, []),
     });
-    const t: CombatTarget = { id, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fall: null, down: false };
+    const t: CombatTarget = { id, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null, gun: data.gun ? newGunState(data.gun) : null, fall: null, down: false };
     this.targets.push(t);
     if (data.countermeasures) this.cm.set(id, newCmState(data.countermeasures));
     return t;
@@ -209,12 +346,37 @@ export class Engagement {
         e.pos = r.pos;
         e.q = r.q;
         e.engine = { power: 0, reheat: 0 };
+        if (e.pos.z <= Math.max(this.groundAt(e.pos.x, e.pos.y), 0)) this.crashTarget(t);
+        continue;
+      }
+      // Destroyed by anything (a missile, a fire, a round): it falls.
+      if (t.damage?.destroyed) {
+        this.startFall(t);
+        continue;
+      }
+      // Build D1: what its damage does to the flight. A hurt wing, tail or fin takes it off the racetrack into damaged flight.
+      const spec = t.data.damage;
+      const nEng = Math.max(1, t.data.enginesM?.length ?? 1);
+      if (t.damage && spec) {
+        t.fx = anyHurt(t.damage) ? computeAirframeFx(spec, t.damage, nEng) : null;
+        if (!t.limp && t.fx && needsLimp(t.fx)) t.limp = startLimp(e.pos, e.vel, e.q);
+      }
+      if (t.limp && t.fx && t.damage && spec) {
+        const r = stepLimp(t.limp, t.fx, dt);
+        e.pos = r.pos;
+        e.vel = r.vel;
+        e.q = r.q;
+        e.mach = r.mach;
+        e.engine = { power: t.data.power.power * (t.fx.thrust.reduce((a, b) => a + b, 0) / nEng), reheat: 0 };
+        const outN = t.damage.enginesOut.length;
+        if (outN !== (e.hotSpotsBody ? nEng - e.hotSpotsBody.length : 0)) e.hotSpotsBody = hotSpots(t.data, t.damage.enginesOut);
+        if (stepFires(spec, t.damage, dt, this.b.rng)) {
+          this.startFall(t);
+          continue;
+        }
         if (e.pos.z <= Math.max(this.groundAt(e.pos.x, e.pos.y), 0)) {
-          t.down = true;
-          e.pos.z = Math.max(this.groundAt(e.pos.x, e.pos.y), 0);
-          this.events.push({ kind: 'crash', time: this.time, targetId: t.id, targetName: t.data.name, pos: { ...e.pos } });
-          this.b.remove(t.id);
-          if (this.designatedId === t.id) this.designatedId = null;
+          this.events.push({ kind: 'kill', time: this.time, targetId: t.id, targetName: t.data.name, cause: 'it lost control and hit the ground' });
+          this.crashTarget(t);
         }
         continue;
       }
@@ -236,11 +398,55 @@ export class Engagement {
     }
   }
 
+  /** A target reaches the ground (falling wreck or out of control): it is down, there is a crash, it leaves the battlespace. */
+  private crashTarget(t: CombatTarget): void {
+    const e = t.entity;
+    t.down = true;
+    e.pos.z = Math.max(this.groundAt(e.pos.x, e.pos.y), 0);
+    this.events.push({ kind: 'crash', time: this.time, targetId: t.id, targetName: t.data.name, pos: { ...e.pos } });
+    this.b.remove(t.id);
+    if (this.designatedId === t.id) this.designatedId = null;
+  }
+
   private startFall(t: CombatTarget): void {
     if (t.fall) return;
     t.fall = { vel: { ...t.entity.vel }, rollRad: 0, rollRateRadS: (this.b.rng.chance(0.5) ? 1 : -1) * (0.15 + 0.5 * this.b.rng.next()), timeS: 0 };
     this.events.push({ kind: 'kill', time: this.time, targetId: t.id, targetName: t.data.name, cause: t.damage?.cause ?? 'destroyed' });
     if (this.designatedId === t.id) this.designatedId = null;
+  }
+
+  // ---- Guns (build D1) ----
+
+  /** Every gunner decides whether to fire; every shell flies a step and may hit the jet. */
+  private stepGuns(dt: number): void {
+    const now: JetPose = { pos: this.player.pos, vel: this.player.vel, q: this.player.q };
+    const prev = this.playerPrev ?? now;
+    const playerLive = !!this.playerSpec && !!this.playerDamage && !this.playerDamage.destroyed;
+    for (const t of this.targets) {
+      const gun = t.data.gun;
+      if (!gun || !t.gun || !t.damage || t.fall || t.down) continue;
+      const crew = t.damage.parts[gun.crewPart];
+      const e = t.entity;
+      const muzzle = muzzleWorld(gun, e.pos, e.q);
+      const los = !this.b.env.los || lineOfSight(this.b.env.los, muzzle, now.pos, { k: K_OPTICAL }).clear;
+      const r = stepGun(gun, t.gun, { pos: e.pos, vel: e.vel, q: e.q, targetPos: now.pos, targetVel: now.vel, crewAlive: !!crew && !crew.destroyed && playerLive, losClear: los }, dt, this.b.rng);
+      for (const s of r.shells) {
+        s.by = t.id;
+        this.shells.push(s);
+      }
+      if (r.burstStarted) this.events.push({ kind: 'gunBurst', time: this.time, shooterId: t.id, shooterName: t.data.name, durS: r.burstS, pos: muzzle });
+    }
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const s = this.shells[i]!;
+      stepShell(s, dt);
+      const dmg = this.playerSpec;
+      const strike = dmg && playerLive ? shellVsJet(s, prev, now, dmg) : null;
+      if (strike) {
+        const gun = this.targets.find((t) => t.id === s.by)?.data.gun;
+        if (gun && dmg) this.hitPlayerParts(shellDamage(gun, dmg, strike.entryBody, strike.dirBody, strike.relSpeed), s.by, { incendiary: s.incendiary, localPos: strike.entryBody });
+        this.shells.splice(i, 1);
+      } else if (s.ageS > SHELL_LIFE_S || s.pos.z <= this.groundAt(s.pos.x, s.pos.y)) this.shells.splice(i, 1);
+    }
   }
 
   // ---- Choosing a weapon and a target ----
@@ -469,7 +675,9 @@ export class Engagement {
   // ---- Stepping ----
 
   step(dt: number): void {
+    this.stepPlayerDamage(dt);
     this.stepTargets(dt);
+    this.stepGuns(dt);
     this.stepCrews();
     this.slaveRail(dt * SEEKER_EVERY);
     for (const m of this.missiles) {
@@ -492,6 +700,19 @@ export class Engagement {
         this.missiles.splice(i, 1);
       }
     }
+    this.strike.step(dt, this.strikePlayer());
+    this.playerPrev = { pos: { ...this.player.pos }, vel: { ...this.player.vel }, q: { ...this.player.q } };
+  }
+
+  /** The jet's state as the strike system reads it. */
+  strikePlayer(): StrikePlayer {
+    const s = this.player;
+    return { pos: s.pos, vel: s.vel, q: s.q, omega: s.omega, weightOnWheels: s.data.weightOnWheels };
+  }
+
+  /** Enter: fire the current weapon, the picked bomb or the picked missile. */
+  fireCurrent(): { ok: boolean; message: string } {
+    return this.trigger === 'ground' ? this.strike.pickle(this.strikePlayer()) : this.fire();
   }
 
   private guidanceCommand(m: MissileInFlight, dt: number): Vec3 {

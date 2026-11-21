@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { GROUND, LC_CELLS, LC_CELL_M, LandCoverField, decodeLandCover, lcClass, lcConifer, lcCover } from '../src/world/landcover';
-import { CROWN_SCALE, TREES_PER_CELL, TREE_STRIDE, plantTrees, treeGround } from '../src/world/trees';
+import { CROWN_SCALE, SPECIES, TREES_PER_CELL, TREE_STRIDE, conifersAt, plantTrees, standDensity, standNoise, treeGround } from '../src/world/trees';
 
 /** A ground-cover byte: class in the low 4 bits, canopy cover 0-7 above it, the top bit set for conifers. */
 const cell = (cls: number, cover: number, conifer: boolean) => cls | (cover << 4) | (conifer ? 128 : 0);
@@ -145,5 +145,106 @@ describe('where trees stand', () => {
       expect(p.conifer[i * TREE_STRIDE]!).toBeLessThan(LC_CELLS * LC_CELL_M);
       expect(p.conifer[i * TREE_STRIDE + 1]!).toBeLessThan(LC_CELLS * LC_CELL_M);
     }
+  });
+});
+
+describe('how a forest is laid out', () => {
+  it('has stands that thicken and thin, with a mean thickness near 1', () => {
+    let sum = 0;
+    let lo = 9;
+    let hi = 0;
+    const n = 120;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const d = standDensity(i * 70, j * 70);
+        sum += d;
+        lo = Math.min(lo, d);
+        hi = Math.max(hi, d);
+        expect(d).toBeGreaterThanOrEqual(0.1);
+        expect(d).toBeLessThanOrEqual(1.7);
+      }
+    }
+    expect(sum / (n * n)).toBeGreaterThan(0.85);
+    expect(sum / (n * n)).toBeLessThan(1.15);
+    expect(lo).toBeLessThan(0.45); // there are glades
+    expect(hi).toBeGreaterThan(1.4); // and thick stands
+  });
+
+  it('has smooth noise: neighbouring points are alike, the same point is always the same', () => {
+    expect(standNoise(1234, 5678, 100, 3)).toBe(standNoise(1234, 5678, 100, 3));
+    expect(Math.abs(standNoise(1000, 1000, 100, 3) - standNoise(1002, 1000, 100, 3))).toBeLessThan(0.02);
+    expect(standNoise(10, 10, 100, 3)).not.toBe(standNoise(10, 10, 100, 4));
+  });
+
+  it('puts more trees in thick stands than in glades at the same canopy cover', () => {
+    const f = field(() => cell(GROUND.forest, 7, true));
+    const p = plantTrees(f, 5, 5, 0, 0, 80, 0);
+    const counts = new Map<string, number>();
+    for (let i = 0; i < p.nConifer; i++) {
+      const key = `${Math.floor(p.conifer[i * TREE_STRIDE]! / (8 * LC_CELL_M))},${Math.floor(p.conifer[i * TREE_STRIDE + 1]! / (8 * LC_CELL_M))}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const values = [...counts.values()];
+    expect(Math.max(...values)).toBeGreaterThan(Math.min(...values) * 2);
+  });
+
+  it('mixes the three conifers in stands, with species 0-2 for conifers and 3 for birch', () => {
+    const f = field((c) => (c < 40 ? cell(GROUND.forest, 7, true) : cell(GROUND.forest, 7, false)));
+    const p = plantTrees(f, 2, 3, 0, 0, 80, 0);
+    const seen = new Set<number>();
+    for (let i = 0; i < p.nConifer; i++) seen.add(p.conifer[i * TREE_STRIDE + 6]!);
+    expect([...seen].sort()).toEqual([SPECIES.spruce, SPECIES.pine, SPECIES.larch]);
+    for (let i = 0; i < p.nBroad; i++) expect(p.broad[i * TREE_STRIDE + 6]).toBe(SPECIES.birch);
+    // Spruce is the commonest.
+    const share = (sp: number) => {
+      let k = 0;
+      for (let i = 0; i < p.nConifer; i++) if (p.conifer[i * TREE_STRIDE + 6] === sp) k++;
+      return k / p.nConifer;
+    };
+    expect(share(SPECIES.spruce)).toBeGreaterThan(share(SPECIES.pine));
+    expect(share(SPECIES.spruce)).toBeGreaterThan(share(SPECIES.larch));
+  });
+
+  it('keeps a stand mostly one species: neighbouring cells usually agree', () => {
+    let same = 0;
+    let total = 0;
+    for (let r = 0; r < 60; r += 2) {
+      for (let c = 0; c < 60; c++) {
+        total++;
+        if (conifersAt(c, r, 9, 0) === conifersAt(c + 1, r, 9, 0)) same++;
+      }
+    }
+    expect(same / total).toBeGreaterThan(0.7);
+  });
+
+  it('grows birch low and spruce tall, as Iceland has them', () => {
+    const f = (conifer: boolean) => field(() => cell(GROUND.forest, 7, conifer));
+    const mean = (b: Float32Array, n: number, k: number) => {
+      let s = 0;
+      for (let i = 0; i < n; i++) s += b[i * TREE_STRIDE + k]!;
+      return s / n;
+    };
+    const c = plantTrees(f(true), 4, 4, 0, 0, 60, 0);
+    const b = plantTrees(f(false), 4, 4, 0, 0, 60, 0);
+    expect(mean(c.conifer, c.nConifer, 2)).toBeGreaterThan(7);
+    expect(mean(b.broad, b.nBroad, 2)).toBeLessThan(6.5);
+    expect(mean(b.broad, b.nBroad, 2)).toBeGreaterThan(2);
+  });
+
+  it('shades a stand as a whole: colour varies slowly across the ground, with some per-tree spread', () => {
+    const f = field(() => cell(GROUND.forest, 7, true));
+    const p = plantTrees(f, 6, 6, 0, 0, 80, 0);
+    const tints: number[] = [];
+    for (let i = 0; i < p.nConifer; i++) {
+      const t = p.conifer[i * TREE_STRIDE + 5]!;
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(1);
+      tints.push(t);
+    }
+    const mean = tints.reduce((a, b) => a + b, 0) / tints.length;
+    const sd = Math.sqrt(tints.reduce((a, b) => a + (b - mean) ** 2, 0) / tints.length);
+    expect(sd).toBeGreaterThan(0.08);
+    expect(mean).toBeGreaterThan(0.3);
+    expect(mean).toBeLessThan(0.7);
   });
 });

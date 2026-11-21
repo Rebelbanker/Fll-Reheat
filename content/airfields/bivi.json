@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIVI",
+  "name": "Vík Airport",
+  "referencePoint": {
+    "lat": 63.42178,
+    "lon": -18.887984,
+    "elevationM": 22.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 25,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 729,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 63.420103,
+          "lon": -18.894248,
+          "xM": 185255.9,
+          "yM": -57585.2,
+          "elevationM": 20.5
+        },
+        {
+          "id": "24",
+          "lat": 63.423456,
+          "lon": -18.881719,
+          "xM": 185858.8,
+          "yM": -57175.7,
+          "elevationM": 24.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

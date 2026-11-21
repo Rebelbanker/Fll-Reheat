@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIMK",
+  "name": "Múlakot Airport",
+  "referencePoint": {
+    "lat": 63.714134,
+    "lon": -19.881209,
+    "elevationM": 77.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1049,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 63.71436,
+          "lon": -19.891809,
+          "xM": 134104.5,
+          "yM": -27317.2,
+          "elevationM": 74.3
+        },
+        {
+          "id": "29",
+          "lat": 63.713908,
+          "lon": -19.870609,
+          "xM": 135153.6,
+          "yM": -27322.7,
+          "elevationM": 79.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

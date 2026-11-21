@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIAR",
+  "name": "Akureyri International Airport",
+  "iata": "AEY",
+  "referencePoint": {
+    "lat": 65.656574,
+    "lon": -18.071971,
+    "elevationM": 1.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2400,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.645844,
+          "lon": -18.069944,
+          "xM": 208642.7,
+          "yM": 192627.6,
+          "elevationM": 2.1
+        },
+        {
+          "id": "19",
+          "lat": 65.667303,
+          "lon": -18.074,
+          "xM": 208284.9,
+          "yM": 195001.3,
+          "elevationM": 1.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

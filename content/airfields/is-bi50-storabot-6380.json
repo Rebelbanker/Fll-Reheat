@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-bi50-storabot-6380",
+  "name": "BI50 Stórabót",
+  "referencePoint": {
+    "lat": 63.801956,
+    "lon": -20.253325,
+    "elevationM": 42.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 450,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 63.800637,
+          "lon": -20.25678,
+          "xM": 115724.1,
+          "yM": -18421.1,
+          "elevationM": 39.8
+        },
+        {
+          "id": "23",
+          "lat": 63.803274,
+          "lon": -20.249871,
+          "xM": 116053.5,
+          "yM": -18114.8,
+          "elevationM": 44.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHK",
+  "name": "Hólmavík Airport",
+  "iata": "HVK",
+  "referencePoint": {
+    "lat": 65.704619,
+    "lon": -21.696295,
+    "elevationM": 24.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1131,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 65.699572,
+          "lon": -21.697445,
+          "xM": 41723.8,
+          "yM": 191456.5,
+          "elevationM": 20.6
+        },
+        {
+          "id": "21",
+          "lat": 65.709667,
+          "lon": -21.695146,
+          "xM": 41813.2,
+          "yM": 192583.6,
+          "elevationM": 27.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

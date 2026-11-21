@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISN",
+  "name": "Svínafell Airport",
+  "referencePoint": {
+    "lat": 64.383878,
+    "lon": -15.382673,
+    "elevationM": 13.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 540,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 64.386267,
+          "lon": -15.383606,
+          "xM": 347753.5,
+          "yM": 64478.0,
+          "elevationM": 15.8
+        },
+        {
+          "id": "36",
+          "lat": 64.381489,
+          "lon": -15.38174,
+          "xM": 347903.3,
+          "yM": 63958.7,
+          "elevationM": 12.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

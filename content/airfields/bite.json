@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BITE",
+  "name": "Þingeyri Airport",
+  "iata": "TEY",
+  "referencePoint": {
+    "lat": 65.870302,
+    "lon": -23.55982,
+    "elevationM": 9.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 24,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1071,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 65.872361,
+          "lon": -23.570427,
+          "xM": -44032.8,
+          "yM": 210759.6,
+          "elevationM": 9.4
+        },
+        {
+          "id": "32",
+          "lat": 65.868242,
+          "lon": -23.549216,
+          "xM": -43071.7,
+          "yM": 210285.9,
+          "elevationM": 9.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BISP",
+  "name": "Sprengisandur Airport",
+  "referencePoint": {
+    "lat": 64.655061,
+    "lon": -18.494695,
+    "elevationM": 607.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 46,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 943,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.652086,
+          "lon": -18.500348,
+          "xM": 196050.8,
+          "yM": 80694.9,
+          "elevationM": 606.8
+        },
+        {
+          "id": "24",
+          "lat": 64.659035,
+          "lon": -18.48908,
+          "xM": 196538.0,
+          "yM": 81502.8,
+          "elevationM": 606.5
+        }
+      ]
+    },
+    {
+      "id": "10/28",
+      "widthM": 35,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 629,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 64.653843,
+          "lon": -18.501034,
+          "xM": 196005.4,
+          "yM": 80888.2,
+          "elevationM": 605.9
+        },
+        {
+          "id": "28",
+          "lat": 64.655281,
+          "lon": -18.488315,
+          "xM": 196601.6,
+          "yM": 81087.4,
+          "elevationM": 608.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

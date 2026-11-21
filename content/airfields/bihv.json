@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHV",
+  "name": "Krókstaðarmelar Airport",
+  "iata": "HVM",
+  "referencePoint": {
+    "lat": 65.270244,
+    "lon": -20.848717,
+    "elevationM": 47.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1037,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.265661,
+          "lon": -20.846861,
+          "xM": 82140.8,
+          "yM": 143914.1,
+          "elevationM": 50.4
+        },
+        {
+          "id": "19",
+          "lat": 65.274826,
+          "lon": -20.850573,
+          "xM": 81939.2,
+          "yM": 144930.8,
+          "elevationM": 45.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

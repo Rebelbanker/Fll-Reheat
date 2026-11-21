@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHR",
+  "name": "Hvolsvöllur Airport",
+  "referencePoint": {
+    "lat": 63.753043,
+    "lon": -20.250419,
+    "elevationM": 29.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 868,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 63.749329,
+          "lon": -20.253068,
+          "xM": 116117.6,
+          "yM": -24130.3,
+          "elevationM": 27.5
+        },
+        {
+          "id": "21",
+          "lat": 63.756757,
+          "lon": -20.24777,
+          "xM": 116348.5,
+          "yM": -23293.1,
+          "elevationM": 31.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

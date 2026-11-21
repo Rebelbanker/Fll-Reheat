@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIAE",
+  "name": "Arngerðareyri Airport",
+  "referencePoint": {
+    "lat": 65.904988,
+    "lon": -22.362892,
+    "elevationM": 3.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 595,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 65.903578,
+          "lon": -22.368433,
+          "xM": 10811.2,
+          "yM": 213925.7,
+          "elevationM": 3.8
+        },
+        {
+          "id": "26",
+          "lat": 65.906399,
+          "lon": -22.357351,
+          "xM": 11315.1,
+          "yM": 214242.2,
+          "elevationM": 3.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

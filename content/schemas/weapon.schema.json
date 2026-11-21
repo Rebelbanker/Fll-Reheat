@@ -98,6 +98,7 @@
         "drawing": {
           "enum": [
             "aim-9l",
+            "bomb",
             "none"
           ]
         }
@@ -323,6 +324,10 @@
         },
         "retardDeployS": {
           "$ref": "#/$defs/nonneg"
+        },
+        "retardedRefAreaM2": {
+          "$ref": "#/$defs/pos",
+          "description": "Retarded bombs: the area that retardedCdMach is measured on once the tail is open (the open vanes are much bigger than the bomb's body). Defaults to refAreaM2."
         },
         "cnAlphaPerRad": {
           "$ref": "#/$defs/pos",

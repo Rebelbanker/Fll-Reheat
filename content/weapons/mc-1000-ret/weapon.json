@@ -4,14 +4,15 @@
   "name": "1000 lb MC bomb, retarded (No. 117 tail)",
   "class": "bomb-retarded",
   "inServiceYear": 1967,
-  "physical": { "massKg": 470, "lengthM": 2.3, "diameterM": 0.43, "spanM": 0.6, "carriageDragAreaM2": 0.11, "rcsM2": 0.45, "drawing": "none" },
+  "physical": { "massKg": 470, "lengthM": 2.3, "diameterM": 0.43, "spanM": 0.6, "carriageDragAreaM2": 0.11, "rcsM2": 0.45, "drawing": "bomb" },
   "carriage": { "stations": ["bay", "pylon"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
   "aero": {
     "refAreaM2": 0.1452,
     "cdMach": [[0, 0.27], [0.8, 0.28], [1.0, 0.47], [1.3, 0.5], [2.0, 0.42]],
     "maxG": 0,
     "retardedCdMach": [[0, 2.6], [0.8, 2.4], [1.0, 2.2]],
-    "retardDeployS": 0.4
+    "retardDeployS": 0.4,
+    "retardedRefAreaM2": 1.2
   },
   "warhead": {
     "type": "blast-frag",
@@ -30,7 +31,7 @@
     {
       "fields": ["physical.lengthM", "physical.diameterM", "physical.spanM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
       "status": "estimated",
-      "note": "Size, drag, radar cross section, explosive fill, fragments and fuzing estimated for a British 1000 lb MC bomb. The retarding tail's drag (opened about 0.4 s after release) is estimated so the bomb lands well behind a jet dropping it from low level (W2)."
+      "note": "Size, drag, radar cross section, explosive fill, fragments and fuzing estimated for a British 1000 lb MC bomb. The retarding tail's drag (opened about 0.4 s after release, with the open vanes covering about 1.2 m2) is estimated so a bomb dropped from 100 m at 450 knots lands about 500 m ahead, half the throw of the plain bomb, and well behind the jet."
     },
     { "fields": ["inServiceYear"], "status": "cited", "note": "The No. 117 tails came in around the time of the 1967 war (PPRuNe)." }
   ]

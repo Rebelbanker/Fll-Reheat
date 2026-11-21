@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHU",
+  "name": "Húsavík Airport",
+  "iata": "HZK",
+  "referencePoint": {
+    "lat": 65.952519,
+    "lon": -17.42595,
+    "elevationM": 14.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 48,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1591,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 65.94553,
+          "lon": -17.429455,
+          "xM": 235305.5,
+          "yM": 228195.0,
+          "elevationM": 15.2
+        },
+        {
+          "id": "21",
+          "lat": 65.959508,
+          "lon": -17.422444,
+          "xM": 235495.5,
+          "yM": 229774.9,
+          "elevationM": 13.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

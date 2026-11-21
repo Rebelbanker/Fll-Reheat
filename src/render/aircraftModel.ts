@@ -16,7 +16,7 @@ import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
 
 const CG_FROM_NOSE = 12.1;
 /** Strength of the warm light the reheat flames throw on the airframe, per unit of flame (a full-reheat plume is 1). */
-const PLUME_LIGHT_CD = 4;
+const PLUME_LIGHT_CD = 2;
 const P = (fx: number, ry: number, up: number): Vector3 => new Vector3(ry, up, fx - CG_FROM_NOSE);
 
 const paint = new MeshLambertMaterial({ color: '#d9dcdc' });
@@ -296,7 +296,13 @@ export interface AircraftModel {
   update(s: SimState): void;
   /** Show or hide each drawn store's missile (a fired missile leaves its rail behind). */
   showStores(present: (s: StoreSpec) => boolean): void;
+  /** Open or close the bomb bay doors: 0 shut .. 1 fully open (build W1). */
+  setBayDoor(open: number): void;
 }
+
+/** The bomb bay doors' footprint in the model (m): two flaps along the underside, hinged at the outer edges, swinging down to hang beside the bombs.
+ * The hull is solid, so shut doors and the bombs inside them are not drawn; the keel of the hull is at about y = -2.4 (found by shooting rays through the model). */
+const BAY_DOORS = { y: -2.25, hingeX: 0.56, z0: -1.7, z1: 4.7 };
 
 /**
  * Builds the moving aircraft. With a `hull` (the supplied 3D model, already sized and placed by hull.ts) the body, wings,
@@ -345,7 +351,24 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     const store = makeStore(st);
     store.position.set(st.mountM[1], -st.mountM[2], -st.mountM[0]);
     body.add(store);
+    if (st.inBay) store.visible = false; // the doors start shut
     drawnStores.push({ spec: st, group: store });
+  }
+
+  // Bomb bay doors (W1): only when the loadout has something in the bay. Two flaps, hinged at the outer edges, which open together.
+  const bayDoors: Group[] = [];
+  if (stores.some((st) => st.inBay)) {
+    const len = BAY_DOORS.z1 - BAY_DOORS.z0;
+    for (const side of [-1, 1] as const) {
+      const hinge = new Group();
+      hinge.position.set(side * BAY_DOORS.hingeX, BAY_DOORS.y, (BAY_DOORS.z0 + BAY_DOORS.z1) / 2);
+      const flap = new Mesh(new BoxGeometry(BAY_DOORS.hingeX * 0.98, 0.03, len), paintUnder);
+      flap.position.x = -side * BAY_DOORS.hingeX * 0.49;
+      hinge.add(flap);
+      body.add(hinge);
+      hinge.visible = false; // shut, the belly of the hull is the door
+      bayDoors.push(hinge);
+    }
   }
 
   // Landing gear: one rig per wheeled unit in the aircraft data (nose, left main, right main, ...).
@@ -365,6 +388,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
         const m = d.group.getObjectByName('missile');
         if (m) m.visible = present(d.spec);
       }
+    },
+    setBayDoor(open: number) {
+      // Each flap lies flat when shut; opened it swings down about its outer hinge until it hangs straight down beside the bombs.
+      bayDoors.forEach((h, i) => { h.rotation.z = (i === 0 ? -1 : 1) * open * (Math.PI / 2); h.visible = open > 0.02; });
+      // Shut, the bay hides its bombs; they show as soon as the doors have started to open.
+      for (const d of drawnStores) if (d.spec.inBay) d.group.visible = open > 0.08;
     },
     update(s: SimState) {
       const e = s.elevator;

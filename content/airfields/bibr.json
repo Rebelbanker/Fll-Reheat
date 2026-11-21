@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBR",
+  "name": "Búðardalur Airport",
+  "referencePoint": {
+    "lat": 65.074644,
+    "lon": -21.802019,
+    "elevationM": 44.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 27,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 863,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 65.072158,
+          "lon": -21.809043,
+          "xM": 37477.9,
+          "yM": 121437.2,
+          "elevationM": 45.2
+        },
+        {
+          "id": "22",
+          "lat": 65.07713,
+          "lon": -21.794993,
+          "xM": 38131.8,
+          "yM": 121999.8,
+          "elevationM": 42.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

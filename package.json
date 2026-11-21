@@ -20,6 +20,7 @@
     "check-coast": "node tools/check-coast.mjs",
     "check-runway": "node tools/check-runway.mjs",
     "check-cockpit": "node tools/check-cockpit.mjs",
+    "check-damage": "node tools/check-damage.mjs",
     "cockpit-views": "node tools/cockpit-views.mjs"
   },
   "dependencies": {

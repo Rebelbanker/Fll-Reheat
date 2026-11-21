@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISR",
+  "name": "Stórikroppur Airport",
+  "referencePoint": {
+    "lat": 64.632275,
+    "lon": -21.491503,
+    "elevationM": 35.3
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 715,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.629774,
+          "lon": -21.496174,
+          "xM": 53059.4,
+          "yM": 72343.2,
+          "elevationM": 36.4
+        },
+        {
+          "id": "24",
+          "lat": 64.634776,
+          "lon": -21.486831,
+          "xM": 53496.4,
+          "yM": 72908.6,
+          "elevationM": 34.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

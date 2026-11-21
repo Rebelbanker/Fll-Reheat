@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHS",
+  "name": "Hrafnseyri Airport",
+  "referencePoint": {
+    "lat": 65.757256,
+    "lon": -23.461593,
+    "elevationM": 2.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 654,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 65.757428,
+          "lon": -23.468718,
+          "xM": -39566.6,
+          "yM": 197878.3,
+          "elevationM": 2.4
+        },
+        {
+          "id": "29",
+          "lat": 65.757084,
+          "lon": -23.454469,
+          "xM": -38914.0,
+          "yM": 197831.1,
+          "elevationM": 2.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

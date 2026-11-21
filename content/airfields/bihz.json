@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHZ",
+  "name": "Húsafell Airport",
+  "referencePoint": {
+    "lat": 64.699819,
+    "lon": -20.892147,
+    "elevationM": 112.6
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 766,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 64.699762,
+          "lon": -20.900175,
+          "xM": 81348.6,
+          "yM": 80773.9,
+          "elevationM": 108.7
+        },
+        {
+          "id": "29",
+          "lat": 64.699875,
+          "lon": -20.884119,
+          "xM": 82113.9,
+          "yM": 80807.0,
+          "elevationM": 116.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

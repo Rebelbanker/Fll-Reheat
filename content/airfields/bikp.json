@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKP",
+  "name": "Kópasker Airport",
+  "iata": "OPA",
+  "referencePoint": {
+    "lat": 66.313265,
+    "lon": -16.463658,
+    "elevationM": 6.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 999,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 66.30644,
+          "lon": -16.463785,
+          "xM": 275157.8,
+          "yM": 272181.9,
+          "elevationM": 5.3
+        },
+        {
+          "id": "21",
+          "lat": 66.315377,
+          "lon": -16.462251,
+          "xM": 275129.2,
+          "yM": 273180.8,
+          "elevationM": 8.7
+        }
+      ]
+    },
+    {
+      "id": "12/30",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 849,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 66.316703,
+          "lon": -16.473375,
+          "xM": 274618.2,
+          "yM": 273279.7,
+          "elevationM": 4.0
+        },
+        {
+          "id": "30",
+          "lat": 66.314539,
+          "lon": -16.455223,
+          "xM": 275452.1,
+          "yM": 273118.3,
+          "elevationM": 11.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -121,12 +121,14 @@ export class WorldBuildings {
   private colours: Float32Array;
   private triangles: [number, number];
   private visibleStats = { batches: 0, instances: 0, triangles: 0 };
+  private readonly zones: readonly AirfieldZone[];
 
   /**
-   * `airfield` marks the area where the sim levels the ground around the runway: buildings there take their height from the sim,
+   * `airfield` (one zone or a list) marks the areas where the sim levels the ground around the runways: buildings there take their height from the sim,
    * so they sit on the flattened ground and not on the raw terrain.
    */
-  constructor(private data: LoadedWorld, private sim: World, private airfield?: AirfieldZone) {
+  constructor(private data: LoadedWorld, private sim: World, airfield?: AirfieldZone | readonly AirfieldZone[], private reach = 1) {
+    this.zones = airfield === undefined ? [] : Array.isArray(airfield) ? (airfield as readonly AirfieldZone[]) : [airfield as AirfieldZone];
     for (const t of data.buildings) this.tilesByKey.set(data.grid.key(t.tx, t.ty), t);
     const palette = data.grid.index.palette;
     this.colours = new Float32Array(palette.length * 3);
@@ -194,13 +196,18 @@ export class WorldBuildings {
     const mesh = new InstancedMesh(this.geometries[batch.shape], this.material, ids.length);
     const m = mesh.instanceMatrix.array as Float32Array;
     const colour = new Float32Array(ids.length * 3);
-    const zone = this.airfield;
+    const zones = this.zones;
     for (let k = 0; k < ids.length; k++) {
       const i = ids[k]!;
       const x = west + tile.x[i]! * 0.2;
       const y = north - tile.y[i]! * 0.2;
       let ground = tile.z[i]! * hStep - hOffset;
-      if (zone && Math.hypot(x - zone.x, y - zone.y) < zone.radiusM) ground = this.sim.groundHeight(x, y);
+      for (const zone of zones) {
+        if (Math.abs(x - zone.x) < zone.radiusM && Math.abs(y - zone.y) < zone.radiusM && Math.hypot(x - zone.x, y - zone.y) < zone.radiusM) {
+          ground = this.sim.groundHeight(x, y);
+          break;
+        }
+      }
       const theta = (tile.a[i]! / 256) * Math.PI;
       const c = Math.cos(theta);
       const s = Math.sin(theta);
@@ -245,7 +252,7 @@ export class WorldBuildings {
     const cx = camera.x;
     const cy = -camera.z;
     const g = this.data.grid;
-    const reach = BUILDING_RANGE_M[0]!;
+    const reach = BUILDING_RANGE_M[0]! * this.reach;
 
     // Bin tiles that come into range, and forget tiles that are well out of it.
     let binnedThisFrame = 0;
@@ -272,12 +279,12 @@ export class WorldBuildings {
         const dx = Math.max(Math.abs(cx - b.cx) - b.half, 0);
         const dy = Math.max(Math.abs(cy - b.cy) - b.half, 0);
         const d = Math.hypot(dx, dy);
-        const show = buildingBatchVisible(b.cls, d, b.visible);
+        const show = buildingBatchVisible(b.cls, d, b.visible, this.reach);
         if (!show) {
           if (b.mesh) {
             b.mesh.visible = false;
             b.visible = false;
-            if (buildingBatchShouldRelease(b.cls, d)) this.drop(b);
+            if (buildingBatchShouldRelease(b.cls, d, this.reach)) this.drop(b);
           }
           continue;
         }
@@ -318,7 +325,7 @@ export class WorldBuildings {
   private countInRange(x: number, y: number): number {
     const g = this.data.grid;
     let n = 0;
-    for (const t of this.tilesByKey.values()) if (g.distanceToTile(t.tx, t.ty, x, y) < BUILDING_RANGE_M[0]!) n++;
+    for (const t of this.tilesByKey.values()) if (g.distanceToTile(t.tx, t.ty, x, y) < BUILDING_RANGE_M[0]! * this.reach) n++;
     return n;
   }
 

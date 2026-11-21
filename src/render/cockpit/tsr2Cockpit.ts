@@ -7,6 +7,7 @@ import { hullHalfWidth, hullTop } from './canopy';
 import { Collector, P, alongMatrix, beam, beamPath, cylinderAlong, fan, grid, quad } from './geom';
 import { HeadUpDisplay, HUD_DISTANCE_M, HUD_FIELD } from './headUp';
 import { InstrumentAtlas, type AtlasName } from './instruments';
+import { LiveText, clickPad, liveKnob, liveToggle, type LiveKnob, type LiveToggle } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
 
@@ -475,11 +476,12 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const tv = 0.2;
   conL.group(innerU, tv, 0.15, 0.14, 'TERRAIN FOLLOWING');
   conL.dial(innerU - 0.035, tv - 0.005, 0.012, [[-90, '200'], [0, '500'], [90, '1000']], 0.0042);
-  conL.knob(innerU - 0.035, tv - 0.005, 0.009, 0.013, 0);
   conL.text('CLEARANCE FT', innerU - 0.035, tv - 0.045, 0.0038);
   conL.dial(innerU + 0.04, tv - 0.005, 0.012, [[-60, 'SOFT'], [0, 'MED'], [60, 'HARD']], 0.0038);
-  conL.knob(innerU + 0.04, tv - 0.005, 0.009, 0.013, 0);
   conL.text('RIDE', innerU + 0.04, tv - 0.045, 0.0038);
+  // The switch that engages terrain following, and a lamp that says what it is doing (W1). The two knobs and the switch are live (see below).
+  conL.text('TFR', innerU - 0.058, tv + 0.046, 0.0044);
+  conL.toggle(innerU - 0.036, tv + 0.046, null);
 
   const fv = 0.03;
   conL.group(innerU, fv, 0.15, 0.18, 'FUEL');
@@ -526,16 +528,18 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   conR.knob(0.095, 0.49, 0.008, 0.012, 30);
 
   conR.group(0, 0.325, cw - 0.03, 0.17, 'ARMAMENT');
-  conR.text('MASTER ARM', -0.085, 0.375, 0.0042);
-  conR.toggle(-0.085, 0.35, -1, 'red');
-  conR.text('SAFE', -0.085, 0.318, 0.0042);
-  conR.text('A/G', -0.03, 0.375, 0.0042);
-  conR.toggle(-0.03, 0.35, 0);
-  ['1', '2', '3', '4', '5'].forEach((k, i) => conR.push(-0.1 + i * 0.03, 0.29, 0.022, 0.016, k, { sizeM: 0.006 }));
-  conR.text('STATION SELECT', -0.04, 0.268, 0.0036);
-  conR.stripes(0.085, 0.33, 0.08, 0.04);
-  conR.text('SEL JETT', 0.085, 0.375, 0.0042);
-  conR.addLocal(new CylinderGeometry(0.012, 0.012, 0.012, 16).rotateX(Math.PI / 2), 'red', 0.085, 0.33, 0.007);
+  // Four switches (live, see below) and five buttons: master arm, A/G (Enter drops bombs) or A/A (Enter fires a missile), bay doors, fuze.
+  const armU = [-0.1, -0.055, -0.01, 0.035] as const;
+  ['MASTER ARM', 'A/G  A/A', 'BAY DOORS', 'FUZE DLY'].forEach((k, i) => conR.text(k, armU[i]!, 0.376, 0.0034));
+  conR.toggle(armU[0], 0.35, null, 'red');
+  conR.toggle(armU[1], 0.35, null);
+  conR.toggle(armU[2], 0.35, null);
+  conR.toggle(armU[3], 0.35, null);
+  const armButtons: Array<[string, string]> = [['TYPE', 'do:weaponAgNext'], ['RIP', 'do:rippleNext'], ['INT', 'do:rippleIntervalNext'], ['TGT', 'do:targetGroundNext'], ['NEAR', 'do:targetGroundClosest']];
+  armButtons.forEach(([k], i) => conR.push(-0.1 + i * 0.03, 0.292, 0.026, 0.016, k, { sizeM: 0.0033 }));
+  conR.stripes(0.1, 0.335, 0.056, 0.04);
+  conR.text('SEL JETT', 0.1, 0.376, 0.0036);
+  conR.addLocal(new CylinderGeometry(0.012, 0.012, 0.012, 16).rotateX(Math.PI / 2), 'red', 0.1, 0.335, 0.007);
 
   conR.group(0, 0.16, cw - 0.03, 0.14, 'EW CONTROL');
   conR.text('RWR', -0.105, 0.195, 0.0042);
@@ -576,6 +580,35 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   conR.toggle(0.04, -0.46, -1, 'red');
   conR.cornerScrews(0.008);
   for (const p of [conL, conR]) p.finish(C, PM, aniso);
+
+  // ---- Live controls (W1): the terrain-following and armament switches turn with the real state, and clicking them does what the keys do. ----
+  const live = {
+    tfrSwitch: liveToggle(conL, innerU - 0.036, tv + 0.046, M.metal),
+    clearance: liveKnob(conL, innerU - 0.035, tv - 0.005, 0.009, 0.013, M.knob, M.white),
+    ride: liveKnob(conL, innerU + 0.04, tv - 0.005, 0.009, 0.013, M.knob, M.white),
+    tfrLamp: new LiveText(conL, innerU + 0.03, tv + 0.044, 0.078, 0.027),
+    master: liveToggle(conR, armU[0], 0.35, M.metal),
+    trigger: liveToggle(conR, armU[1], 0.35, M.metal),
+    bay: liveToggle(conR, armU[2], 0.35, M.metal),
+    fuze: liveToggle(conR, armU[3], 0.35, M.metal),
+    armLamp: new LiveText(conR, 0, 0.259, 0.238, 0.036),
+  };
+  for (const part of [live.tfrSwitch, live.clearance, live.ride, live.master, live.trigger, live.bay, live.fuze] as Array<LiveToggle | LiveKnob>) art.add(part.group);
+  art.add(live.tfrLamp.mesh, live.armLamp.mesh);
+  const pad = (panel: typeof conL, u: number, v: number, w: number, h: number, token: string) => {
+    const m = clickPad(panel, u, v, w, h, token);
+    pickables.push(m);
+    root.add(m);
+  };
+  pad(conL, innerU - 0.036, tv + 0.046, 0.026, 0.026, 'do:tfrToggle');
+  pad(conL, innerU - 0.035, tv - 0.005, 0.04, 0.04, 'do:tfrClearance');
+  pad(conL, innerU + 0.04, tv - 0.005, 0.04, 0.04, 'do:tfrRide');
+  pad(conR, armU[0], 0.35, 0.03, 0.036, 'do:masterArm');
+  pad(conR, armU[1], 0.35, 0.03, 0.036, 'do:triggerToggle');
+  pad(conR, armU[2], 0.35, 0.03, 0.036, 'do:bayDoors');
+  pad(conR, armU[3], 0.35, 0.03, 0.036, 'do:fuzeToggle');
+  armButtons.forEach(([, token], i) => pad(conR, -0.1 + i * 0.03, 0.292, 0.027, 0.018, token));
+  pad(conR, 0.1, 0.335, 0.056, 0.04, 'do:jettisonStores');
 
   // The two levers on the left console. Both swing fore and aft about a pivot on the console top: forward is down.
   const consoleLever = (u: number, v: number, kind: 'wheel' | 'grip'): Group => {
@@ -795,6 +828,32 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   art.add(glassGroup);
 
   // ---------------- animation ----------------
+  const GREEN_LAMP = '#6dff8a';
+  const RED_LAMP = '#ff5a4a';
+  const DIM_LAMP = '#8a6a3a';
+  const updateLive = (b: NonNullable<CockpitContext['bomber']>, now: number) => {
+    const t = b.tfr;
+    live.tfrSwitch.set(t.switchOn ? 1 : -1);
+    live.clearance.set([-90, 0, 90][t.clearanceIdx] ?? 0);
+    live.ride.set(t.ride === 'soft' ? -60 : t.ride === 'hard' ? 60 : 0);
+    const flash = Math.floor(now / 300) % 2 === 0;
+    if (t.mode === 'flyup') live.tfrLamp.set([{ t: flash ? 'FLY UP' : '', c: RED_LAMP }, { t: 'TFR', c: RED_LAMP }]);
+    else if (t.mode === 'on') live.tfrLamp.set([{ t: 'TFR ON', c: GREEN_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: GREEN_LAMP }]);
+    else if (t.mode === 'standby') live.tfrLamp.set([{ t: 'TFR STBY' }, { t: t.reason }]);
+    else live.tfrLamp.set([{ t: 'TFR OFF', c: DIM_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: DIM_LAMP }]);
+    live.master.set(b.armed ? 1 : -1);
+    live.trigger.set(b.trigger === 'ground' ? 1 : -1);
+    live.bay.set(b.bayCommand === 'open' || b.bayDoor > 0.5 ? 1 : -1);
+    live.fuze.set(b.fuze === 'delay' ? 1 : -1);
+    const bay = b.bayDoor >= 0.98 ? 'BAY OPEN' : b.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY SHUT';
+    // A short label for the window (the full name is on the HUD): "1000 LB MC x10" or "1000 LB RET x10".
+    const shortBomb = (id: string, name: string) => (/ret/.test(id) ? '1000 LB RET' : /^mc-1000/.test(id) ? '1000 LB MC' : name.toUpperCase());
+    const what = b.trigger === 'ground' ? (b.bomb ? `${shortBomb(b.bomb.id, b.bomb.name)} x${b.bomb.count}` : 'NO BOMB SELECTED') : 'A/A MISSILE';
+    live.armLamp.set([
+      { t: `${what}   RIP ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, c: b.trigger === 'ground' ? GREEN_LAMP : undefined },
+      { t: `${b.armed ? 'ARMED' : 'SAFE'}   ${bay}   ${b.fuze === 'delay' ? 'DELAY' : 'INSTANT'}`, c: b.armed ? undefined : DIM_LAMP },
+    ]);
+  };
   let lastDraw = -1e9;
   let lastMfd = 0;
   let frame = 0;
@@ -809,6 +868,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     const inner = gearLever.userData.inner as Group;
     inner.rotation.x = inp.gearDown ? -0.55 : 0.55;
     (flapLever.userData.inner as Group).rotation.x = 0.55 - Math.max(0, Math.min(1, s.flapPos)) * 1.1;
+    if (c.bomber) updateLive(c.bomber, c.now);
     hud.draw(c);
     frame++;
     if (c.now - lastDraw > 66) {

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIBV",
+  "name": "Breiðdalsvík Airport",
+  "iata": "BXV",
+  "referencePoint": {
+    "lat": 64.790225,
+    "lon": -14.04407,
+    "elevationM": 1.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "13/31",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 921,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 64.791475,
+          "lon": -14.053303,
+          "xM": 405387.5,
+          "yM": 117211.2,
+          "elevationM": 0.7
+        },
+        {
+          "id": "31",
+          "lat": 64.788974,
+          "lon": -14.034839,
+          "xM": 406295.0,
+          "yM": 117052.7,
+          "elevationM": 1.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

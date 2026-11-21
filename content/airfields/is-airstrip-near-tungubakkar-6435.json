@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-tungubakkar-6435",
+  "name": "Airstrip near Tungubakkar",
+  "referencePoint": {
+    "lat": 64.354293,
+    "lon": -21.669552,
+    "elevationM": 18.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 30,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 488,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 64.354378,
+          "lon": -21.674603,
+          "xM": 44976.2,
+          "yM": 41507.0,
+          "elevationM": 16.2
+        },
+        {
+          "id": "28",
+          "lat": 64.354208,
+          "lon": -21.6645,
+          "xM": 45464.5,
+          "yM": 41495.2,
+          "elevationM": 20.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

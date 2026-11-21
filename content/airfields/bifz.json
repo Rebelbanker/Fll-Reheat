@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIFZ",
+  "name": "Forsæti Airport",
+  "referencePoint": {
+    "lat": 63.847999,
+    "lon": -20.716356,
+    "elevationM": 7.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 35,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 766,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 63.844864,
+          "lon": -20.719531,
+          "xM": 92786.5,
+          "yM": -14249.8,
+          "elevationM": 7.4
+        },
+        {
+          "id": "22",
+          "lat": 63.851135,
+          "lon": -20.71318,
+          "xM": 93078.2,
+          "yM": -13541.8,
+          "elevationM": 8.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

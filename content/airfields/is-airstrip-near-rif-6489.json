@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-rif-6489",
+  "name": "Airstrip near Rif",
+  "referencePoint": {
+    "lat": 64.888113,
+    "lon": -23.958365,
+    "elevationM": 9.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 813,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 64.884664,
+          "lon": -23.958707,
+          "xM": -64106.4,
+          "yM": 100980.2,
+          "elevationM": 13.7
+        },
+        {
+          "id": "19",
+          "lat": 64.891887,
+          "lon": -23.961129,
+          "xM": -64203.9,
+          "yM": 101787.8,
+          "elevationM": 4.8
+        }
+      ]
+    },
+    {
+      "id": "06/24",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 725,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 64.885361,
+          "lon": -23.961431,
+          "xM": -64233.8,
+          "yM": 101060.6,
+          "elevationM": 13.2
+        },
+        {
+          "id": "24",
+          "lat": 64.890541,
+          "lon": -23.952192,
+          "xM": -63783.9,
+          "yM": 101628.8,
+          "elevationM": 5.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

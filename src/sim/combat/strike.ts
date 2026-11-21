@@ -1,0 +1,459 @@
+import { atmosphere } from '../atmosphere';
+import { bodyAxes } from '../attitude';
+import type { Rng } from '../battle/rng';
+import { clamp, type Quat, type Vec3 } from '../vec';
+import type { CarriedStore } from '../weapons';
+import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
+import { blastKpa, poisson } from './damage';
+import { burstOnGround, insideFootprint, type GroundTarget } from './groundTargets';
+
+// The bomber's side of the fight (build W1): choosing a bomb, the bay doors, the master arm switch, releasing a ripple of bombs, bombs falling,
+// fuzes, bursts on the ground, and what they do to ground targets (and, if the pilot is careless, to the jet). The flight of the bomb is in
+// bombs.ts and the damage to a target in groundTargets.ts; this file is the switchboard between them. Pure and deterministic.
+
+/** Bombs per press of Enter, as `]` cycles them (SF2's ripple quantity), and the gaps between them (`[`, SF2's ripple interval), in seconds. */
+export const RIPPLE_COUNTS = [1, 2, 3, 4, 6, 99] as const;
+export const RIPPLE_INTERVALS_S = [0.1, 0.2, 0.3, 0.5, 1.0] as const;
+export const rippleWords = (n: number): string => (n >= 99 ? 'ALL' : String(n));
+
+/** The bay doors take this long to go from shut to fully open (s), and stay open this long after a bomb run if the release opened them. */
+export const BAY_TRAVEL_S = 1.6;
+const BAY_CLOSE_DELAY_S = 1.5;
+/** Fully open enough to drop through. */
+const BAY_OPEN_ENOUGH = 0.95;
+/** A release waits this long for the doors before giving up (s). */
+const BAY_WAIT_LIMIT_S = 6;
+
+/** Speed the ejector racks push a bomb away from the jet, m/s (estimated). */
+const EJECT_BAY_MS = 2.5;
+const EJECT_PYLON_MS = 1.0;
+
+/** Own-bomb hazard: the jet's size to a fragment (m2, estimated), the blast that breaks it (kPa), and how many fragment hits bring it down. */
+const JET_PRESENTED_M2 = 45;
+const JET_KILL_KPA = 35;
+const JET_KILL_HITS = 4;
+const SELF_REACH_M = 500;
+
+const MAX_BOMB_FLIGHT_S = 240;
+
+export type StrikeEvent =
+  | { kind: 'bombRelease'; time: number; weapon: string; stationId: string; left: number }
+  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null }
+  | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string }
+  | { kind: 'selfHit'; time: number; kpa: number; fragmentHits: number; destroyed: boolean; distM: number }
+  | { kind: 'bay'; time: number; state: 'opening' | 'open' | 'closing' | 'closed' }
+  | { kind: 'groundKill'; time: number; uid: string; name: string; pos: Vec3; burns: boolean };
+
+/** What the strike system needs from the engagement that owns it. */
+export interface StrikeHooks {
+  stores(): CarriedStore[];
+  removeStore(c: CarriedStore): void;
+  emit(e: StrikeEvent): void;
+  groundAt(x: number, y: number): number;
+  windAt(p: Vec3, t: number): Vec3;
+  rng: Rng;
+}
+
+/** The part of the jet's state the strike system reads. */
+export interface StrikePlayer {
+  pos: Vec3;
+  vel: Vec3;
+  q: Quat;
+  /** Body rates (rad/s): roll, pitch, yaw. */
+  omega: Vec3;
+  weightOnWheels: boolean;
+}
+
+export interface BombCrater { pos: Vec3; r: number; time: number }
+
+export class Strike {
+  readonly ground: GroundTarget[] = [];
+  readonly bombs: BombInFlight[] = [];
+  /** Scorch marks left by bursts, for the renderer. */
+  readonly craters: BombCrater[] = [];
+  /** The bomb picked (weapon id), or null. */
+  selectedId: string | null = null;
+  masterArm = true;
+  fuze: FuzeSetting = 'instant';
+  rippleIdx = 0;
+  intervalIdx = 1;
+  /** 0 shut, 1 fully open. */
+  bayDoor = 0;
+  bayCommand: 'closed' | 'open' = 'closed';
+  /** The ground target picked (E), or null. */
+  designatedUid: string | null = null;
+
+  private time = 0;
+  private nextBomb = 1;
+  private pending = 0;
+  private pendingSafe = false;
+  private nextAt = 0;
+  private waitS = 0;
+  /** The release opened the doors, so it closes them again afterwards. */
+  private autoDoors = false;
+  private closeAt = -1;
+  private lastSide = 1;
+  private lastBayState: 'opening' | 'open' | 'closing' | 'closed' = 'closed';
+  private player: StrikePlayer | null = null;
+  private cache: { at: number; id: string | null; value: ImpactForecast | null } = { at: -1, id: null, value: null };
+
+  constructor(private readonly h: StrikeHooks) {}
+
+  get rippleCount(): number { return RIPPLE_COUNTS[this.rippleIdx]!; }
+  get rippleIntervalS(): number { return RIPPLE_INTERVALS_S[this.intervalIdx]!; }
+  /** Bombs still queued to go. */
+  get queued(): number { return this.pending; }
+
+  // ---- Choosing ----
+
+  /** Bombs on the jet, by weapon id, with how many are left (bay ones and wing ones together). */
+  bombsOnBoard(): Array<{ id: string; name: string; count: number; inBay: number }> {
+    const out = new Map<string, { id: string; name: string; count: number; inBay: number }>();
+    for (const c of this.h.stores()) {
+      if (c.weapon.class !== 'bomb' && c.weapon.class !== 'bomb-retarded') continue;
+      const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0, inBay: 0 };
+      e.count++;
+      if (c.station.kind === 'bay') e.inBay++;
+      out.set(c.weapon.id, e);
+    }
+    return [...out.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** `\` (or Shift+`\`): the next (or previous) bomb type on the jet, with "none" as one more stop. Returns what is picked. */
+  selectNext(dir: 1 | -1 = 1): string | null {
+    const slots: Array<string | null> = [null, ...this.bombsOnBoard().map((b) => b.id)];
+    const i = Math.max(0, slots.indexOf(this.selectedId));
+    this.selectedId = slots[(i + dir + slots.length) % slots.length]!;
+    return this.selectedId;
+  }
+
+  /** Make sure something sensible is picked when bombs are on board (used when a flight starts). */
+  autoSelect(): void {
+    if (!this.selectedId) this.selectedId = this.bombsOnBoard()[0]?.id ?? null;
+  }
+
+  cycleRipple(dir: 1 | -1 = 1): number {
+    this.rippleIdx = (this.rippleIdx + dir + RIPPLE_COUNTS.length) % RIPPLE_COUNTS.length;
+    return this.rippleCount;
+  }
+
+  cycleInterval(dir: 1 | -1 = 1): number {
+    this.intervalIdx = (this.intervalIdx + dir + RIPPLE_INTERVALS_S.length) % RIPPLE_INTERVALS_S.length;
+    return this.rippleIntervalS;
+  }
+
+  toggleFuze(): FuzeSetting {
+    this.fuze = this.fuze === 'instant' ? 'delay' : 'instant';
+    return this.fuze;
+  }
+
+  toggleMaster(): boolean {
+    this.masterArm = !this.masterArm;
+    if (!this.masterArm) {
+      this.pending = 0;
+      this.pendingSafe = false;
+    }
+    return this.masterArm;
+  }
+
+  /** The bay doors switch. Returns what the doors are now told to do, or a refusal. */
+  toggleBay(): { ok: boolean; message: string } {
+    if (this.pending > 0) return { ok: false, message: 'Bombs are still going: the doors stay open until the run is over' };
+    this.autoDoors = false;
+    this.bayCommand = this.bayCommand === 'open' ? 'closed' : 'open';
+    return { ok: true, message: this.bayCommand === 'open' ? 'Bay doors opening' : 'Bay doors closing' };
+  }
+
+  // ---- Ground targets ----
+
+  addGround(targets: GroundTarget[]): void {
+    this.ground.push(...targets);
+  }
+
+  /** The living, damageable ground targets, nearest first from `from`. */
+  private candidates(from: Vec3): GroundTarget[] {
+    return this.ground.filter((g) => !g.destroyed && !g.type.scoring).sort((a, b) => Math.hypot(a.pos.x - from.x, a.pos.y - from.y) - Math.hypot(b.pos.x - from.x, b.pos.y - from.y));
+  }
+
+  /** E / Shift+E / Ctrl+E: the next, the previous or the closest ground target. */
+  designate(mode: 'next' | 'prev' | 'closest', from: Vec3): GroundTarget | null {
+    const list = this.candidates(from);
+    if (list.length === 0) return (this.designatedUid = null), null;
+    if (mode === 'closest') return this.set(list[0]!);
+    const i = list.findIndex((g) => g.uid === this.designatedUid);
+    const j = mode === 'next' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
+    return this.set(list[i < 0 && mode === 'prev' ? list.length - 1 : j]!);
+  }
+
+  private set(g: GroundTarget): GroundTarget {
+    this.designatedUid = g.uid;
+    return g;
+  }
+
+  designated(): GroundTarget | null {
+    const g = this.ground.find((x) => x.uid === this.designatedUid);
+    return g && !g.destroyed ? g : null;
+  }
+
+  // ---- Dropping ----
+
+  /** Enter with a bomb picked: start a ripple of the chosen quantity. */
+  pickle(p: StrikePlayer): { ok: boolean; message: string } {
+    this.player = p;
+    if (!this.selectedId) return { ok: false, message: 'No bomb selected (\\ picks one)' };
+    if (!this.masterArm) return { ok: false, message: 'Master arm is SAFE (M arms it)' };
+    if (p.weightOnWheels) return { ok: false, message: 'Weight on wheels: no release on the ground' };
+    if (this.pending > 0) return { ok: false, message: 'Release already running' };
+    const mine = this.h.stores().filter((c) => c.weapon.id === this.selectedId);
+    if (mine.length === 0) return { ok: false, message: 'Out of that bomb: \\ picks another' };
+    const n = Math.min(this.rippleCount, mine.length);
+    this.pending = n;
+    this.pendingSafe = false;
+    this.nextAt = this.time;
+    this.waitS = 0;
+    if (mine.some((c) => c.station.kind === 'bay') && this.bayDoor < BAY_OPEN_ENOUGH) {
+      if (this.bayCommand !== 'open') {
+        this.bayCommand = 'open';
+        this.autoDoors = true;
+      }
+      return { ok: true, message: `${mine[0]!.weapon.name}: bay doors opening, ${n} to go` };
+    }
+    return { ok: true, message: `${mine[0]!.weapon.name} away${n > 1 ? `: ripple of ${n}` : ''}` };
+  }
+
+  /** Ctrl+J: let go of every bomb, safe (they will not explode). Returns how many are going. */
+  jettison(p: StrikePlayer): { ok: boolean; message: string } {
+    this.player = p;
+    if (p.weightOnWheels) return { ok: false, message: 'Weight on wheels: no jettison on the ground' };
+    const bombs = this.h.stores().filter((c) => c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded');
+    if (bombs.length === 0) return { ok: false, message: 'No bombs to jettison' };
+    this.pending = bombs.length;
+    this.pendingSafe = true;
+    this.nextAt = this.time;
+    this.waitS = 0;
+    this.selectedId = null;
+    if (bombs.some((c) => c.station.kind === 'bay') && this.bayDoor < BAY_OPEN_ENOUGH && this.bayCommand !== 'open') {
+      this.bayCommand = 'open';
+      this.autoDoors = true;
+    }
+    return { ok: true, message: `Jettisoning ${bombs.length} bomb${bombs.length > 1 ? 's' : ''}, safe` };
+  }
+
+  /** Which store goes next: the doors decide what can leave; outboard before inboard, alternating sides, then forward before aft. */
+  private pickStore(safe: boolean): CarriedStore | null {
+    const door = this.bayDoor >= BAY_OPEN_ENOUGH;
+    const list = this.h.stores().filter((c) => (safe ? c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded' : c.weapon.id === this.selectedId) && (door || c.station.kind !== 'bay'));
+    if (list.length === 0) return null;
+    const side = -this.lastSide;
+    const mine = list.filter((c) => Math.sign(c.station.posM[1] || 1) === side);
+    const pool = mine.length > 0 ? mine : list;
+    pool.sort((a, b) => Math.abs(b.station.posM[1]) - Math.abs(a.station.posM[1]) || b.station.posM[0] - a.station.posM[0]);
+    const c = pool[0]!;
+    this.lastSide = Math.sign(c.station.posM[1] || 1);
+    return c;
+  }
+
+  private release(c: CarriedStore, p: StrikePlayer, safe: boolean): void {
+    const ax = bodyAxes(p.q);
+    const [bf, br, bd] = c.station.posM;
+    const at: Vec3 = {
+      x: p.pos.x + ax.f.x * bf + ax.r.x * br + ax.d.x * bd,
+      y: p.pos.y + ax.f.y * bf + ax.r.y * br + ax.d.y * bd,
+      z: p.pos.z + ax.f.z * bf + ax.r.z * br + ax.d.z * bd,
+    };
+    // The point's own speed: the jet's, plus the swing of the jet's rotation about its centre of gravity, plus the ejector's push (down in body axes).
+    const w = p.omega;
+    const sx = w.y * bd - w.z * br;
+    const sy = w.z * bf - w.x * bd;
+    const sz = w.x * br - w.y * bf;
+    const eject = c.station.kind === 'bay' ? EJECT_BAY_MS : EJECT_PYLON_MS;
+    const vx = sx;
+    const vy = sy;
+    const vz = sz + eject;
+    const vel: Vec3 = {
+      x: p.vel.x + ax.f.x * vx + ax.r.x * vy + ax.d.x * vz,
+      y: p.vel.y + ax.f.y * vx + ax.r.y * vy + ax.d.y * vz,
+      z: p.vel.z + ax.f.z * vx + ax.r.z * vy + ax.d.z * vz,
+    };
+    this.h.removeStore(c);
+    const id = `bomb-${this.nextBomb++}`;
+    this.bombs.push({ id, weapon: c.weapon, st: { pos: at, vel, age: 0 }, fuze: this.fuze, stationId: c.station.id, safe, armed: false, buriedLeftS: null });
+    const left = this.h.stores().filter((s) => s.weapon.id === c.weapon.id).length;
+    this.h.emit({ kind: 'bombRelease', time: this.time, weapon: c.weapon.name, stationId: c.station.id, left });
+    if (left === 0 && this.selectedId === c.weapon.id) {
+      // That type is finished: pick whatever bomb is left, if any.
+      this.selectedId = this.bombsOnBoard().find((b) => b.id !== c.weapon.id)?.id ?? null;
+    }
+  }
+
+  // ---- The pipper ----
+
+  /** Where the picked bomb would land if released now (null if nothing is picked, or it would not land). Cached for 50 ms of simulated time. */
+  ccip(p: StrikePlayer): ImpactForecast | null {
+    const store = this.selectedId ? this.h.stores().find((c) => c.weapon.id === this.selectedId) : undefined;
+    if (!store) return null;
+    if (this.cache.id === store.weapon.id && Math.abs(this.cache.at - this.time) < 0.05) return this.cache.value;
+    const v = forecastImpact(store.weapon, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time);
+    this.cache = { at: this.time, id: store.weapon.id, value: v };
+    return v;
+  }
+
+  // ---- Stepping ----
+
+  step(dt: number, p: StrikePlayer): void {
+    this.time += dt;
+    this.player = p;
+    this.stepDoors(dt);
+    this.stepRelease(dt, p);
+    this.stepBombs(dt, p);
+  }
+
+  private doorState(): 'opening' | 'open' | 'closing' | 'closed' {
+    if (this.bayDoor >= 0.999 && this.bayCommand === 'open') return 'open';
+    if (this.bayDoor <= 0.001 && this.bayCommand === 'closed') return 'closed';
+    return this.bayCommand === 'open' ? 'opening' : 'closing';
+  }
+
+  private stepDoors(dt: number): void {
+    const target = this.bayCommand === 'open' ? 1 : 0;
+    this.bayDoor = clamp(this.bayDoor + clamp(target - this.bayDoor, -dt / BAY_TRAVEL_S, dt / BAY_TRAVEL_S), 0, 1);
+    // Doors the release opened close again a moment after the last bomb.
+    if (this.autoDoors && this.pending === 0 && this.bayCommand === 'open') {
+      if (this.closeAt < 0) this.closeAt = this.time + BAY_CLOSE_DELAY_S;
+      if (this.time >= this.closeAt) {
+        this.bayCommand = 'closed';
+        this.autoDoors = false;
+        this.closeAt = -1;
+      }
+    } else if (this.pending > 0) this.closeAt = -1;
+    const s = this.doorState();
+    if (s !== this.lastBayState) {
+      this.lastBayState = s;
+      this.h.emit({ kind: 'bay', time: this.time, state: s });
+    }
+  }
+
+  private stepRelease(dt: number, p: StrikePlayer): void {
+    if (this.pending <= 0) return;
+    if (!this.pendingSafe && !this.masterArm) { this.pending = 0; return; }
+    if (p.weightOnWheels) { this.pending = 0; return; }
+    if (this.time < this.nextAt) return;
+    const c = this.pickStore(this.pendingSafe);
+    if (!c) {
+      // Nothing can leave yet: the doors are still opening (or nothing is left).
+      const more = this.h.stores().some((s) => (this.pendingSafe ? s.weapon.class === 'bomb' || s.weapon.class === 'bomb-retarded' : s.weapon.id === this.selectedId));
+      this.waitS += dt;
+      if (!more || this.waitS > BAY_WAIT_LIMIT_S) this.pending = 0;
+      return;
+    }
+    this.waitS = 0;
+    this.release(c, p, this.pendingSafe);
+    this.pending--;
+    this.nextAt = this.time + (this.pendingSafe ? 0.15 : this.rippleIntervalS);
+  }
+
+  private stepBombs(dt: number, p: StrikePlayer): void {
+    for (let i = this.bombs.length - 1; i >= 0; i--) {
+      const b = this.bombs[i]!;
+      if (b.buriedLeftS !== null) {
+        b.buriedLeftS -= dt;
+        if (b.buriedLeftS <= 0) {
+          this.burst(b, { x: b.st.pos.x, y: b.st.pos.y, z: b.st.pos.z }, true, p);
+          this.bombs.splice(i, 1);
+        }
+        continue;
+      }
+      const px = b.st.pos.x;
+      const py = b.st.pos.y;
+      const pz = b.st.pos.z;
+      stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time));
+      b.armed = !b.safe && b.st.age >= (b.weapon.fuze?.armingS ?? 0);
+      const g = Math.max(0, this.h.groundAt(b.st.pos.x, b.st.pos.y));
+      // A direct hit: the bomb's path crosses the top of a target inside its footprint before it reaches the ground.
+      let hitTop: number | null = null;
+      let hitX = 0;
+      let hitY = 0;
+      for (const t of this.ground) {
+        if (t.destroyed && t.type.kind !== 'runway') continue;
+        const top = t.pos.z + t.type.sizeM[2];
+        if (!(pz > top && b.st.pos.z <= top)) continue;
+        const k = (pz - top) / Math.max(pz - b.st.pos.z, 1e-6);
+        const cx = px + (b.st.pos.x - px) * k;
+        const cy = py + (b.st.pos.y - py) * k;
+        if (insideFootprint(t, cx, cy) && (hitTop === null || top > hitTop)) { hitTop = top; hitX = cx; hitY = cy; }
+      }
+      const hitGround = b.st.pos.z <= g;
+      if (!hitGround && hitTop === null) {
+        if (b.st.age > MAX_BOMB_FLIGHT_S) this.bombs.splice(i, 1);
+        continue;
+      }
+      // Impact point: the top of the target it hit, or the ground (interpolated to the crossing, so the burst is where the bomb really arrived).
+      let at: Vec3;
+      if (hitTop !== null && (!hitGround || hitTop >= g)) at = { x: hitX, y: hitY, z: hitTop };
+      else {
+        const f = clamp((pz - g) / Math.max(pz - b.st.pos.z, 1e-6), 0, 1);
+        at = { x: px + (b.st.pos.x - px) * f, y: py + (b.st.pos.y - py) * f, z: g };
+      }
+      if (!b.armed) {
+        this.h.emit({ kind: 'bombDud', time: this.time, pos: at, weapon: b.weapon.name, why: b.safe ? 'jettisoned safe' : 'not armed: dropped too low' });
+        this.bombs.splice(i, 1);
+        continue;
+      }
+      if (b.fuze === 'delay') {
+        // It buries itself, then goes off.
+        b.st.pos = { x: at.x, y: at.y, z: at.z - 0.6 };
+        b.st.vel = { x: 0, y: 0, z: 0 };
+        b.buriedLeftS = DELAY_FUZE_S;
+        continue;
+      }
+      this.burst(b, { x: at.x, y: at.y, z: at.z + 0.3 }, false, p);
+      this.bombs.splice(i, 1);
+    }
+  }
+
+  /** For the check tools: destroy one range target as a bomb would, so that its fireball and wreck can be looked at. */
+  destroyGround(uid: string): boolean {
+    const t = this.ground.find((g) => g.uid === uid && !g.destroyed);
+    if (!t) return false;
+    t.damage = 1;
+    t.destroyed = true;
+    this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
+    return true;
+  }
+
+  /** A bomb goes off at `pos`: damage to the targets near it, to the jet if it is close, and a scorch mark. */
+  private burst(b: BombInFlight, pos: Vec3, buried: boolean, p: StrikePlayer): void {
+    const w = b.weapon.warhead;
+    if (!w) return;
+    const rho = atmosphere(pos.z).density;
+    const hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }> = [];
+    for (const t of this.ground) {
+      const r = burstOnGround(t, pos, w, rho, this.h.rng, buried);
+      if (!r) continue;
+      if (r.damageAdded > 0.01) hits.push({ uid: t.uid, name: r.name, destroyedNow: r.destroyedNow, damage: t.damage });
+      if (r.destroyedNow) this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
+    }
+    // Where it fell, if there is a bombing circle near.
+    let score: { distM: number; bearingDeg: number; targetName: string } | null = null;
+    for (const t of this.ground) {
+      if (!t.type.scoring) continue;
+      const dx = pos.x - t.pos.x;
+      const dy = pos.y - t.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 500 && (!score || d < score.distM)) score = { distM: d, bearingDeg: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360, targetName: t.type.name };
+    }
+    this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
+    if (this.craters.length > 60) this.craters.shift();
+    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: b.weapon.name, buried, hits, score });
+
+    // The jet itself: the blast and the fragments of its own bomb.
+    const r = Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y, p.pos.z - pos.z);
+    if (r < SELF_REACH_M) {
+      const kpa = blastKpa(Math.max(r, 0.5), w.explosiveKgTnt * 1.8 * (buried ? 0.7 : 1));
+      const density = (w.fragments.count * (buried ? 0.15 : 1)) / (2 * Math.PI * r * r);
+      const frag = poisson(this.h.rng, density * JET_PRESENTED_M2);
+      const destroyed = kpa >= JET_KILL_KPA || frag >= JET_KILL_HITS;
+      if (frag > 0 || kpa > 4) this.h.emit({ kind: 'selfHit', time: this.time, kpa, fragmentHits: frag, destroyed, distM: r });
+    }
+  }
+}

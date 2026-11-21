@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIVA",
+  "name": "Vatnsnes Airport",
+  "referencePoint": {
+    "lat": 64.033,
+    "lon": -20.651299,
+    "elevationM": 50.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 905,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 64.029084,
+          "lon": -20.65375,
+          "xM": 95393.2,
+          "yM": 6374.9,
+          "elevationM": 51.2
+        },
+        {
+          "id": "21",
+          "lat": 64.036916,
+          "lon": -20.648847,
+          "xM": 95606.0,
+          "yM": 7255.0,
+          "elevationM": 50.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

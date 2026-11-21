@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISA",
+  "name": "Sandá Airport",
+  "referencePoint": {
+    "lat": 65.135055,
+    "lon": -19.663424,
+    "elevationM": 484.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1169,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.12984,
+          "lon": -19.66218,
+          "xM": 138142.7,
+          "yM": 130833.4,
+          "elevationM": 487.8
+        },
+        {
+          "id": "19",
+          "lat": 65.14027,
+          "lon": -19.664669,
+          "xM": 137971.9,
+          "yM": 131989.7,
+          "elevationM": 481.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

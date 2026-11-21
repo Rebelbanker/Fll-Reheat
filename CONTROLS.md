@@ -1,8 +1,8 @@
 # SF2 Modern: Controls and keyboard map
 
-Last updated: 2026-11-19. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
+Last updated: 2026-11-21. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 
-This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 10 of our own, 138 in all. **59** have a feature in the sim and **79** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
+This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 17 of our own, 145 in all. **77** have a feature in the sim and **68** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
 
 ## Where the list comes from
 
@@ -137,18 +137,18 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | --- | --- | --- | --- | --- |
 | `Backspace` | Next air-to-air weapon | press | Sim has it | Added with build W3. Picks the heat-seeking missile on the rails, then none. The seeker growls when it sees the target and gives a steady tone when locked. |
 | `Shift+Backspace` | Previous air-to-air weapon | press | Sim has it | Added with build W3. |
-| `\` | Next air-to-ground weapon | press | Reserved |  |
-| `Shift+\` | Previous air-to-ground weapon | press | Reserved |  |
+| `\` | Next air-to-ground weapon | press | Sim has it | Added with build W1. Picks the next bomb type on board (and the ground bombing mode); the last press picks none. The HUD shows the bomb and how many are left. |
+| `Shift+\` | Previous air-to-ground weapon | press | Sim has it | Added with build W1. |
 | `Space` | Fire gun or cannon (hold) | hold | Reserved |  |
-| `Enter` | Fire or release selected missile, bomb or rocket | press | Sim has it | Added with build W3: fires the selected missile (bombs come in W1). |
-| `Ctrl+D` | Jettison external fuel tanks | press | Reserved |  |
-| `Ctrl+J` | Jettison all external stores except air-to-air missiles | press | Reserved |  |
+| `Enter` | Fire or release selected missile, bomb or rocket | press | Sim has it | Added with build W3 and W1: fires the selected missile, or releases the selected bomb (several, if ripple is set). Bombs need MASTER ARM on (M) and, for the bay, the doors open themselves for the drop. |
+| `Ctrl+D` | Jettison external fuel tanks | press | Sim has it | Added with build W1. The TSR-2 carries no drop tanks in any of its loadouts yet, so this only says so. |
+| `Ctrl+J` | Jettison all external stores except air-to-air missiles | press | Sim has it | Added with build W1: lets go every bomb at once, safe (they do not go off). The missiles stay. |
 | `'` | Next gunsight mode (CAGE, A/A, A/G) | press | Reserved |  |
 | `Shift+'` | Previous gunsight mode | press | Reserved |  |
-| `]` | Next ripple setting (bombs per release) | press | Reserved |  |
-| `Shift+]` | Previous ripple setting | press | Reserved |  |
-| `[` | Next ripple interval | press | Reserved |  |
-| `Shift+[` | Previous ripple interval | press | Reserved |  |
+| `]` | Next ripple setting (bombs per release) | press | Sim has it | Added with build W1: 1, 2, 3, 4 or 6 bombs, or all, per press of Enter. |
+| `Shift+]` | Previous ripple setting | press | Sim has it | Added with build W1. |
+| `[` | Next ripple interval | press | Sim has it | Added with build W1: 0.1 to 1.0 seconds between bombs in a ripple. |
+| `Shift+[` | Previous ripple interval | press | Sim has it | Added with build W1. |
 | `;` | Next gun group | press | Reserved |  |
 | `Shift+;` | Previous gun group | press | Reserved |  |
 | `Z` | ECM jammer (toggle) | press | Reserved |  |
@@ -180,9 +180,9 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Y` | Next friendly or neutral aircraft | press | Reserved |  |
 | `Shift+Y` | Previous friendly or neutral aircraft | press | Reserved |  |
 | `Ctrl+Y` | Closest friendly or neutral aircraft | press | Reserved |  |
-| `E` | Next enemy ground object | press | Reserved |  |
-| `Shift+E` | Previous enemy ground object | press | Reserved |  |
-| `Ctrl+E` | Closest enemy ground object | press | Reserved |  |
+| `E` | Next enemy ground object | press | Sim has it | Added with build W1: steps through the range's ground targets nearest first. The HUD boxes it and shows its range. |
+| `Shift+E` | Previous enemy ground object | press | Sim has it | Added with build W1. |
+| `Ctrl+E` | Closest enemy ground object | press | Sim has it | Added with build W1: the nearest target still standing. Browsers keep Ctrl+E on some systems; if it does nothing use E. |
 | `Numpad *` (also `Alt+E`) | Object nearest the centre of view | press | Reserved |  |
 | `R` | Last object named in a radio call | press | Reserved |  |
 | `Shift+R` | Caller of the last radio call | press | Reserved |  |
@@ -229,6 +229,13 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `H` | Show or hide the key list | press | Sim has it |  |
 | `I` | Swap the pitch arrows (Up = nose up) | press | Sim has it | Added because the manual does not say which arrow pitches up. Press again to swap back to Up = nose down. |
 | `Alt+W` | Change the weather (clear, fair, showers, overcast, rain, storm) | press | Sim has it | Added with the weather build. The sky, wind and rain blend over about eight seconds. |
+| `K` | Terrain following radar (switch on or off) | press | Sim has it | Added with build W1. Switch it on and the TSR-2 flies itself up and down over the ground at the set clearance. It waits (STBY) until the gear and flaps are up and you are above 250 knots, drops out if you move the pitch stick, and flies up if the radar sees something it cannot clear. The cockpit has the same switch on the left console. SF2 has no such mode. |
+| `Shift+K` | Terrain following clearance (200, 500, 1000 ft) | press | Sim has it | Added with build W1. Same as the CLEARANCE FT knob on the left console. |
+| `Ctrl+K` (also `Alt+K`) | Terrain following ride (soft, medium, hard) | press | Sim has it | Added with build W1. A hard ride flies closer to the ground over crests and pulls more g. Same as the RIDE knob. Alt+K works where the browser keeps Ctrl+K. |
+| `J` | Highway in the sky (approach tunnel on the head-up display, on or off) | press | Sim has it | Added with build D3. Inside the cockpit, when you are lined up within about 45 km of a runway end and heading towards it, the head-up display draws a tunnel of boxes down a 3 degree glide slope to the touchdown zone, so an approach can be flown in cloud, rain or at night: fly the flight path marker through the next box. SF2 has no such display. |
+| `D` | Bomb bay doors (open or close) | press | Sim has it | Added with build W1. Open takes about a second and a half and adds drag. The doors open and close by themselves for a bay drop, but you can open them early. Same as the BAY DOORS switch on the right console. |
+| `M` | Master arm (armed or safe) | press | Sim has it | Added with build W1. Safe stops every release and missile launch. Same as the guarded MASTER ARM switch on the right console. |
+| `Alt+D` | Bomb fuze (instant or delay) | press | Sim has it | Added with build W1. Instant goes off on touching the ground, which is best against soft targets. Delay buries the bomb for 0.15 seconds first, which is better against bunkers and runways, worse against trucks. |
 | `Alt+S` | Sensor check: show lines of sight, radar and seeker states (and a target drone) | press | Sim has it | Added with build W0 (weapons foundation). A test radar at Keflavik watches you and a test Sidewinder seeker on your jet watches a target drone; green is a clear line, amber memory, red lost. Build CM1 added a ground heat-seeker beside the radar, also watching you: purple means a sensor has been pulled onto a flare or chaff (X, C). Press again to hide. |
 
 ## Wired in (Build 3)

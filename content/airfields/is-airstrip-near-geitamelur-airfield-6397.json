@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-geitamelur-airfield-6397",
+  "name": "Airstrip near Geitamelur Airfield",
+  "referencePoint": {
+    "lat": 63.967696,
+    "lon": -19.985501,
+    "elevationM": 96.0
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 554,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 63.96974,
+          "lon": -19.988482,
+          "xM": 128162.6,
+          "yM": 929.7,
+          "elevationM": 93.6
+        },
+        {
+          "id": "28",
+          "lat": 63.96978,
+          "lon": -19.977168,
+          "xM": 128716.2,
+          "yM": 957.0,
+          "elevationM": 94.2
+        }
+      ]
+    },
+    {
+      "id": "12/30",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 531,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 63.959226,
+          "lon": -20.00634,
+          "xM": 127336.3,
+          "yM": -277.2,
+          "elevationM": 104.2
+        },
+        {
+          "id": "30",
+          "lat": 63.958024,
+          "lon": -19.995853,
+          "xM": 127855.3,
+          "yM": -390.2,
+          "elevationM": 105.2
+        }
+      ]
+    },
+    {
+      "id": "13/31",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 530,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 63.970478,
+          "lon": -19.987149,
+          "xM": 128224.5,
+          "yM": 1014.6,
+          "elevationM": 93.9
+        },
+        {
+          "id": "31",
+          "lat": 63.968572,
+          "lon": -19.977234,
+          "xM": 128718.5,
+          "yM": 822.2,
+          "elevationM": 93.8
+        }
+      ]
+    },
+    {
+      "id": "03/21",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 457,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 63.968565,
+          "lon": -19.982564,
+          "xM": 128457.7,
+          "yM": 810.7,
+          "elevationM": 94.4
+        },
+        {
+          "id": "21",
+          "lat": 63.972441,
+          "lon": -19.979547,
+          "xM": 128587.5,
+          "yM": 1248.6,
+          "elevationM": 92.6
+        }
+      ]
+    },
+    {
+      "id": "06/24",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 338,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 63.968914,
+          "lon": -19.982564,
+          "xM": 128456.0,
+          "yM": 849.6,
+          "elevationM": 94.2
+        },
+        {
+          "id": "24",
+          "lat": 63.971221,
+          "lon": -19.978101,
+          "xM": 128663.9,
+          "yM": 1115.6,
+          "elevationM": 93.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

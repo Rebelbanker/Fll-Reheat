@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRS",
+  "name": "Reykjanes Airport",
+  "referencePoint": {
+    "lat": 65.91419,
+    "lon": -22.421706,
+    "elevationM": 3.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 955,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 65.909909,
+          "lon": -22.421851,
+          "xM": 8374.0,
+          "yM": 214623.7,
+          "elevationM": 4.1
+        },
+        {
+          "id": "20",
+          "lat": 65.91847,
+          "lon": -22.421561,
+          "xM": 8384.5,
+          "yM": 215578.2,
+          "elevationM": 3.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHO",
+  "name": "Hólakot",
+  "referencePoint": {
+    "lat": 64.059539,
+    "lon": -20.34435,
+    "elevationM": 63.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 615,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 64.058624,
+          "lon": -20.350294,
+          "xM": 110101.8,
+          "yM": 10155.5,
+          "elevationM": 61.9
+        },
+        {
+          "id": "26",
+          "lat": 64.060454,
+          "lon": -20.338406,
+          "xM": 110674.7,
+          "yM": 10380.0,
+          "elevationM": 64.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

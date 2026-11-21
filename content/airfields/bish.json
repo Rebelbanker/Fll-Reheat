@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BISH",
+  "name": "Stora-Holt Airport",
+  "referencePoint": {
+    "lat": 65.399352,
+    "lon": -21.925411,
+    "elevationM": 40.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 616,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 65.401687,
+          "lon": -21.928952,
+          "xM": 31443.7,
+          "yM": 158111.1,
+          "elevationM": 39.7
+        },
+        {
+          "id": "34",
+          "lat": 65.397016,
+          "lon": -21.921871,
+          "xM": 31778.4,
+          "yM": 157593.8,
+          "elevationM": 41.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

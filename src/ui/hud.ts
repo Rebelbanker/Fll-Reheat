@@ -18,6 +18,8 @@ export interface HudExtras {
   buildId: string;
   /** Name of the weather, shown in the corner line. */
   weather?: string;
+  /** What is wrong with the aircraft after damage (build D1), most urgent first. */
+  damage?: string[];
 }
 
 export class Hud {
@@ -83,7 +85,11 @@ export class Hud {
       <table>${rows.join('')}</table>
       <p><b>To take off:</b> release the parking brake (${k('parkingBrake')}), press ${k('throttleReheat')} for full reheat, keep the nose wheel straight with ${k('rudderLeft')} and ${k('rudderRight')}, pull gently (the ${k('pitchUp')} arrow) at about 140 knots, then raise the gear (${k('gearToggle')}) and retract the flaps (${k('flapsRetract')}) once you are climbing.</p>
       <p><b>Views:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide cockpit, ${k('viewCockpitNarrow')} close on the HUD, ${k('viewChase')} chase, ${k('viewOrbit')} orbit, ${k('viewTower')} tower. In the cockpit, drag the mouse to look around (wheel to zoom, double-click to reset), click the buttons round a display to change its page, click the gear lever to raise or lower the gear; the Numpad keys snap your head left, right, back and down.</p>
-      <p>Mouse outside the cockpit: drag to move the camera, wheel to zoom, double-click to reset it. The other Strike Fighters 2 keys (weapons, radar, targeting, padlock, radio menu) are mapped but not built yet; pressing one shows a short message. On a Mac, Alt is the Option key and the F-keys need fn.</p>
+      <p><b>Terrain following:</b> once the gear and flaps are up and you are above 250 knots, press ${k('tfrToggle')} (or the TFR switch on the left console, or the TFR button on a display's TFR page) and the TSR-2 flies the pitch axis itself, rising over ridges and dropping into valleys at the clearance you set (${k('tfrClearance')}: 200, 500 or 1000 ft) with the ride you set (${k('tfrRide')}: soft, medium, hard). You keep the roll, the rudder and the throttle, so you steer. Moving the pitch stick switches it off; if it sees ground it cannot clear it shows FLY UP and pulls hard.</p>
+      <p><b>Highway in the sky:</b> when you are flying towards the end of a runway, the head-up display draws a tunnel of boxes down to it: the centre line and a 3 degree glide slope. Put the flight path marker through the next box and keep it there, and you will arrive over the threshold lined up and at the right height, in cloud or at night. If you are off to one side the boxes curve in to meet the line, and if you are low they stay level until the slope comes up to you. The top right shows the airfield and runway, the range and how far off you are (LOC, GS). It works at every runway in Iceland, not just Keflavik, and it is plain geometry: the game has no ILS or other radio aid, so nothing needs tuning. It is only drawn roughly lined up with a runway and with the wheels off the ground, and how far out it starts depends on the runway: about 45 km for the longest, closer in for small strips. ${k('hitsToggle')} turns it on or off.</p>
+      <p><b>Bombing:</b> ${k('weaponAgNext')} picks the bombs (the HUD then shows a pipper: where a bomb released now would land), ${k('targetGroundNext')} picks a ground target (${k('targetGroundClosest')} the nearest) and boxes it, ${k('masterArm')} arms or safes the master arm, ${k('bayDoors')} opens or shuts the bomb bay doors (they also open by themselves for a drop), ${k('fuzeToggle')} swaps instant and delay fuzes, ${k('rippleNext')} and ${k('rippleIntervalNext')} set how many bombs leave per press and how far apart, ${k('fireWeapon')} drops, and ${k('jettisonStores')} lets everything go safe. Bombs arm a few seconds after release (3 seconds for the plain bomb, which needs about 50 m of fall; dropped lower it is a dud). The retarded bombs open a tail brake and arm sooner, so they are the ones for very low level. The weapons range is on the lava field about 9 km south of Keflavik (the white and red circle). A bomb that goes off under you will break the jet up.</p>
+      <p><b>Damage:</b> the Tu-95 Bear has a tail gunner. From behind, inside about 60 degrees of its tail and within a mile or so, you will be shot at: come in from the side or from above and below. Hits damage particular parts of the TSR-2: a hurt engine loses power, a holed tank leaks fuel, hydraulics slow the controls, a hurt wing rolls you, and fire spreads until something goes. The words are on the head-up display, most urgent first (FIRE, ENGINE OUT, HYD, FUEL LEAK, WING DAMAGE). A burning jet is usually lost within a minute or so. The Bear and the targets on the range show their damage too: grey smoke, black smoke, flames, and a fireball when they go.</p>
+      <p>Mouse outside the cockpit: drag to move the camera, wheel to zoom, double-click to reset it. The other Strike Fighters 2 keys (guns, radar, air-to-ground radar and padlock targeting, the radio menu) are mapped but not built yet; pressing one shows a short message. On a Mac, Alt is the Option key and the F-keys need fn.</p>
       <p>${k('help')} closes this window.</p>`;
   }
 
@@ -166,6 +172,7 @@ export class Hud {
     if (overspeedWarning(s, this.spec)) warns.push(s.overstress > 0.02 ? `OVERSPEED  AIRFRAME ${Math.round(s.overstress * 100)}% USED` : 'OVERSPEED');
     if (s.heatSoak >= 1) warns.push('HEAT LIMIT');
     else if (s.heatSoak > 0.5 && s.heatMinutesLeft !== null) warns.push(`HEAT ${Math.ceil(s.heatMinutesLeft)} MIN`);
+    if (ex.damage) warns.unshift(...ex.damage);
     set('warn', warns.join('   '));
 
     const parked = s.lastInput.parkingBrake && d.groundSpeed < 1;

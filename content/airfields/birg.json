@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRG",
+  "name": "Raufarhöfn Airport",
+  "iata": "RFN",
+  "referencePoint": {
+    "lat": 66.406277,
+    "lon": -15.924785,
+    "elevationM": 16.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 36,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1169,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 66.401006,
+          "lon": -15.936346,
+          "xM": 297586.7,
+          "yM": 285062.9,
+          "elevationM": 19.8
+        },
+        {
+          "id": "25",
+          "lat": 66.407417,
+          "lon": -15.915636,
+          "xM": 298431.4,
+          "yM": 285871.5,
+          "elevationM": 15.1
+        }
+      ]
+    },
+    {
+      "id": "15/33",
+      "widthM": 28,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 603,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 66.410236,
+          "lon": -15.928389,
+          "xM": 297831.2,
+          "yM": 286124.3,
+          "elevationM": 14.9
+        },
+        {
+          "id": "33",
+          "lat": 66.406448,
+          "lon": -15.918765,
+          "xM": 298303.8,
+          "yM": 285749.4,
+          "elevationM": 16.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

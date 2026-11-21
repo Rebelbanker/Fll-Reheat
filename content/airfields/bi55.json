@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BI55",
+  "name": "Möðrudalur",
+  "referencePoint": {
+    "lat": 65.384339,
+    "lon": -15.904935,
+    "elevationM": 439.8
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 531,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 65.385868,
+          "lon": -15.909307,
+          "xM": 310788.8,
+          "yM": 172584.5,
+          "elevationM": 439.1
+        },
+        {
+          "id": "32",
+          "lat": 65.382809,
+          "lon": -15.900563,
+          "xM": 311229.2,
+          "yM": 172288.1,
+          "elevationM": 440.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

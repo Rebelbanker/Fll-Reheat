@@ -4,7 +4,7 @@
   "name": "1000 lb MC bomb (No. 107 low-drag tail)",
   "class": "bomb",
   "inServiceYear": 1960,
-  "physical": { "massKg": 454, "lengthM": 2.2, "diameterM": 0.43, "spanM": 0.6, "carriageDragAreaM2": 0.1, "rcsM2": 0.4, "drawing": "none" },
+  "physical": { "massKg": 454, "lengthM": 2.2, "diameterM": 0.43, "spanM": 0.6, "carriageDragAreaM2": 0.1, "rcsM2": 0.4, "drawing": "bomb" },
   "carriage": { "stations": ["bay", "pylon"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
   "aero": {
     "refAreaM2": 0.1452,

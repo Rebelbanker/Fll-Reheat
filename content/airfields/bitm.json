@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "BITM",
+  "name": "Þórsmörk Airport",
+  "referencePoint": {
+    "lat": 63.689923,
+    "lon": -19.563459,
+    "elevationM": 188.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 854,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 63.688901,
+          "lon": -19.571773,
+          "xM": 150042.8,
+          "yM": -29439.9,
+          "elevationM": 184.4
+        },
+        {
+          "id": "27",
+          "lat": 63.690945,
+          "lon": -19.555144,
+          "xM": 150853.8,
+          "yM": -29173.0,
+          "elevationM": 193.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

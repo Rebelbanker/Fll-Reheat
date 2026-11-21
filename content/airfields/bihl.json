@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "BIHL",
+  "name": "Hella Airport",
+  "referencePoint": {
+    "lat": 63.836223,
+    "lon": -20.376536,
+    "elevationM": 38.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 53,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1046,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 63.831061,
+          "lon": -20.379021,
+          "xM": 109585.6,
+          "yM": -15247.6,
+          "elevationM": 35.0
+        },
+        {
+          "id": "23",
+          "lat": 63.839283,
+          "lon": -20.36879,
+          "xM": 110056.8,
+          "yM": -14313.8,
+          "elevationM": 41.5
+        }
+      ]
+    },
+    {
+      "id": "11/29",
+      "widthM": 51,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 653,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 63.836777,
+          "lon": -20.381268,
+          "xM": 109452.8,
+          "yM": -14614.5,
+          "elevationM": 37.7
+        },
+        {
+          "id": "29",
+          "lat": 63.836506,
+          "lon": -20.368024,
+          "xM": 110105.3,
+          "yM": -14622.0,
+          "elevationM": 40.1
+        }
+      ]
+    },
+    {
+      "id": "07/25",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 438,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 63.835597,
+          "lon": -20.384467,
+          "xM": 109300.1,
+          "yM": -14751.5,
+          "elevationM": 36.8
+        },
+        {
+          "id": "25",
+          "lat": 63.838115,
+          "lon": -20.377643,
+          "xM": 109625.9,
+          "yM": -14459.3,
+          "elevationM": 38.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKR",
+  "name": "Sauðárkrókur Airport",
+  "iata": "SAK",
+  "referencePoint": {
+    "lat": 65.732379,
+    "lon": -19.573114,
+    "elevationM": 1.7
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2128,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 65.722959,
+          "lon": -19.569473,
+          "xM": 139316.2,
+          "yM": 197100.0,
+          "elevationM": 1.7
+        },
+        {
+          "id": "19",
+          "lat": 65.7418,
+          "lon": -19.576758,
+          "xM": 138881.4,
+          "yM": 199182.7,
+          "elevationM": 1.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -4,17 +4,19 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
-import { flareHeat, qRotate, type CombatEvent, type CombatTarget, type Engagement, type Vec3 } from '../sim';
+import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type Engagement, type Strike, type Vec3 } from '../sim';
 import { velocityAttitude } from '../sim/combat/engagement';
 import { modelOrientation, toThree } from './frames';
 import { makeAim9L } from './sidewinder';
 import { HDR_GAIN } from './postfx';
+import { StrikeView } from './strikeView';
+import { DamageView } from './damageView';
 
 // What the engagement looks like (build W3): the targets' 3D models, missiles in flight with their smoke trails, explosions, and smoke and
 // fire from damaged engines and tanks, and a wreck falling to the ground. Build CM1 adds flares (a white-hot point with a trail of white
 // smoke) and chaff (a faint silvery puff that spreads). Everything here only draws what src/sim/combat decides.
 
-const SMOKE_MAX = 6000;
+const SMOKE_MAX = 10000;
 const GLOW_MAX = 1500;
 const FLARE_MAX = 64;
 
@@ -180,15 +182,38 @@ export class CombatView {
   private readonly missiles = new Map<string, { root: Group; flame: Mesh; last: Vector3 | null }>();
   private readonly smoke = new Puffs(SMOKE_MAX, false);
   private readonly glow = new Puffs(GLOW_MAX, true);
+  /** Pale puffs (fuel vapour, thin grey smoke), drawn under the dark smoke so that black smoke from a fire is not washed out by them (build D1). */
+  private readonly vapour = new Puffs(8000, false);
   private readonly flares = new FlareCores();
+  /** Cannon tracers in flight (build D1). */
+  private readonly tracers = new FlareCores();
+  private readonly damageView = new DamageView({
+    smoke: (p, nowS, life, size, shade) => (shade > 0.3 ? this.vapour : this.smoke).add(p, nowS, life, size, shade),
+    vapour: (p, nowS, life, size, shade) => this.vapour.add(p, nowS, life, size, shade),
+    glow: (p, nowS, life, size, k) => this.glow.add(p, nowS, life, size, k),
+  });
+  /** The player's jet, as last drawn (an explosion needs to know where). */
+  private playerAt = new Vector3();
+  private lastWreck = -1e9;
   /** Chaff clouds already drawn (each gets its puffs once, as it blooms). */
   private readonly chaffSeen = new Map<string, number>();
   private readonly tmp = new Vector3();
   private readonly tmp2 = new Vector3();
   private lastEmit = 0;
+  /** The weapons range, bombs in flight and craters (build W1). */
+  private readonly strikeView = new StrikeView({
+    glow: (p, nowS, life, size, k) => this.glow.add(p, nowS, life, size, k),
+    smoke: (p, nowS, life, size, shade) => this.smoke.add(p, nowS, life, size, shade),
+  });
 
   constructor(private readonly envMap: Texture, private readonly maxAnisotropy: number) {
-    this.group.add(this.smoke.points, this.glow.points, this.flares.points);
+    this.vapour.points.renderOrder = 10;
+    this.group.add(this.vapour.points, this.smoke.points, this.glow.points, this.flares.points, this.tracers.points, this.strikeView.group);
+  }
+
+  /** Draw this strike system's range (called again whenever the flight restarts). */
+  setStrike(strike: Strike): void {
+    this.strikeView.setStrike(strike);
   }
 
   /** Load a target's 3D model (already at real size and in model axes) once; every target of that kind uses a copy. */
@@ -224,6 +249,22 @@ export class CombatView {
     return d;
   }
 
+  /** The smoke and flames a falling wreck leaves (drawn at `p`, three.js axes); called every frame, it lays a puff about every 0.05 s. */
+  wreckTrail(p: Vector3, nowS: number): void {
+    if (nowS - this.lastWreck < 0.05) return;
+    this.lastWreck = nowS;
+    this.glow.add(p, nowS, 0.5, 11, Math.random());
+    this.smoke.add(p, nowS, 14, 13, 0.07);
+    this.smoke.add(p, nowS, 9, 7, 0.12);
+  }
+
+  /** Where a damage part gives off its smoke, in the target's body axes: an engine at its exhaust, anything else at the middle of its box. */
+  private anchorOf(parts: ReadonlyArray<{ id: string; box: [readonly [number, number, number], readonly [number, number, number]]; engine?: number }>, part: { id: string; box: [readonly [number, number, number], readonly [number, number, number]]; engine?: number }, enginesM?: Array<[number, number, number]>): readonly [number, number, number] {
+    void parts;
+    if (part.engine !== undefined && enginesM?.[part.engine]) return enginesM[part.engine]!;
+    return [(part.box[0][0] + part.box[1][0]) / 2, (part.box[0][1] + part.box[1][1]) / 2, (part.box[0][2] + part.box[1][2]) / 2];
+  }
+
   /** Where a point given in a target's body axes (forward, right, down) is, in three.js world axes. */
   private bodyPoint(t: CombatTarget, p: readonly [number, number, number], ahead: number, out: Vector3): Vector3 {
     const e = t.entity;
@@ -251,24 +292,33 @@ export class CombatView {
       toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
       modelOrientation(e.q, d.root.quaternion);
       if (!emit || !t.damage || !t.data.damage) continue;
-      // Smoke from engines that are out, fire and smoke from what is burning; a falling wreck trails both.
-      for (const part of t.data.damage.parts) {
-        const ps = t.damage.parts[part.id]!;
-        if (!ps.destroyed && !ps.burning) continue;
-        const at: readonly [number, number, number] = part.engine !== undefined && t.data.enginesM?.[part.engine]
-          ? t.data.enginesM[part.engine]!
-          : [(part.box[0][0] + part.box[1][0]) / 2, (part.box[0][1] + part.box[1][1]) / 2, (part.box[0][2] + part.box[1][2]) / 2];
-        if (part.kind !== 'engine' && !ps.burning) continue;
-        this.bodyPoint(t, at, ahead, this.tmp);
-        this.smoke.add(this.tmp, nowS, ps.burning ? 9 : 6, ps.burning ? 9 : 5, ps.burning ? 0.12 : 0.35);
-        if (ps.burning || t.fall) this.glow.add(this.tmp, nowS, 0.35, 5, Math.random());
-      }
+      // What its damage looks like (build D1): smoke by how hurt each part is, fire, fuel vapour; a falling wreck trails both.
+      this.damageView.emitParts(t.id, t.data.damage, t.damage, (part, out) => this.bodyPoint(t, this.anchorOf(t.data.damage!.parts, part, t.data.enginesM), ahead, out), nowS);
+      if (t.data.gun && t.gun?.firing) this.glow.add(this.bodyPoint(t, t.data.gun.muzzleM, ahead, this.tmp), nowS, 0.08, 3.5, 0.9);
       if (t.fall) {
         this.bodyPoint(t, [0, 0, 0], ahead, this.tmp);
         this.smoke.add(this.tmp, nowS, 12, 14, 0.1);
         this.glow.add(this.tmp, nowS, 0.4, 9, Math.random());
       }
     }
+    // The player's jet: the same smoke and fire from its own hurt parts, and cannon tracers in the air.
+    const pose = eng.playerPose;
+    this.playerAt.copy(toThree(pose.pos, this.tmp2));
+    if (emit && eng.playerSpec && eng.playerDamage && eng.playerWasHit && !eng.playerDamage.destroyed) {
+      const spec = eng.playerSpec;
+      const mine = (part: { box: [readonly [number, number, number], readonly [number, number, number]] }, out: Vector3): Vector3 => {
+        const c = [(part.box[0][0] + part.box[1][0]) / 2, (part.box[0][1] + part.box[1][1]) / 2, (part.box[0][2] + part.box[1][2]) / 2] as const;
+        const w = qRotate(pose.q, { x: c[0], y: c[1], z: c[2] });
+        return toThree({ x: pose.pos.x + w.x + pose.vel.x * ahead, y: pose.pos.y + w.y + pose.vel.y * ahead, z: pose.pos.z + w.z + pose.vel.z * ahead }, out);
+      };
+      this.damageView.emitParts(PLAYER, spec, eng.playerDamage, (part, out) => mine(part, out), nowS);
+    }
+    const tr: Array<{ p: Vector3; size: number }> = [];
+    for (const sh of eng.shells) {
+      if (!sh.tracer || tr.length >= 60) continue;
+      tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: 0.5 });
+    }
+    this.tracers.set(tr, pxScale);
     // Missiles: the body along its flight path, a flame while the motor burns, and a smoke trail laid along the line it flew.
     const live = new Set<string>();
     for (const m of eng.missiles) {
@@ -334,12 +384,15 @@ export class CombatView {
     }
     for (const id of this.chaffSeen.keys()) if (!liveChaff.has(id)) this.chaffSeen.delete(id);
     this.flares.set(cores, pxScale);
+    this.strikeView.update(nowS, ahead);
     this.smoke.update(nowS, pxScale);
+    this.vapour.update(nowS, pxScale);
     this.glow.update(nowS, pxScale);
   }
 
   /** Bursts, misses and crashes: a flash and a cloud of smoke where they happened. */
   onEvent(e: CombatEvent, nowS: number): void {
+    this.strikeView.onEvent(e, nowS);
     const at = (p: Vec3) => toThree(p, new Vector3());
     if (e.kind === 'miss' && e.reason === 'lost its target') return; // it flies on out of sight; nothing to draw
     if (e.kind === 'burst' || (e.kind === 'miss' && e.reason !== 'hit the ground')) {
@@ -352,6 +405,17 @@ export class CombatView {
     } else if (e.kind === 'miss') {
       const p = at(e.pos);
       for (let i = 0; i < 10; i++) this.smoke.add(this.tmp.set(p.x, p.y + i * 2, p.z), nowS, 6, 8, 0.45);
+    } else if (e.kind === 'hit') {
+      // A round hits an aircraft: a flash and sparks (the harder the hit the bigger).
+      this.damageView.hit(at(e.pos), nowS, e.points / 40, e.destroyedNow, e.fireNow);
+    } else if (e.kind === 'kill') {
+      // An aircraft blows up where it is. (One that is out of control and reaches the ground gets its crash instead.)
+      if (e.cause.includes('hit the ground')) return;
+      const where = e.targetId === PLAYER ? this.playerAt : this.drawn.get(e.targetId)?.root.position;
+      if (where) {
+        const scale = e.targetId === PLAYER ? 18 : 30;
+        this.damageView.explosion(where.clone(), nowS, scale);
+      }
     } else if (e.kind === 'crash') {
       const p = at(e.pos);
       for (let i = 0; i < 12; i++) this.glow.add(this.tmp.set(p.x + (Math.random() - 0.5) * 40, p.y + Math.random() * 30, p.z + (Math.random() - 0.5) * 40), nowS + i * 0.05, 1.5, 60, Math.random());

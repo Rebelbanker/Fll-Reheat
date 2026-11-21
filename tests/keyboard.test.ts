@@ -189,7 +189,7 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
     const { press, prevented } = makeKeys();
     press('KeyF'); // bound
     expect(prevented()).toBe(1);
-    press('KeyJ'); // not bound
+    press('KeyQ'); // not bound
     expect(prevented()).toBe(1);
     press('KeyR', { meta: true }); // Cmd+R reloads the page on a Mac
     press('F5', { meta: true });

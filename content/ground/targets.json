@@ -1,0 +1,13 @@
+{
+  "note": "Build W1. Ground targets for the weapons range. Every number here is an ESTIMATE made for the game (claude/BUILD-W1-tfr-and-bombing.md): killKpa is the blast overpressure that destroys the thing by itself, fragHitsToKill how many fragments from the bomb (null = fragments cannot hurt it) destroy it, presentedM2 the area the fragments see. hard targets gain from a delay fuze.",
+  "types": [
+    { "id": "circle", "name": "Bombing circle", "kind": "marker", "sizeM": [60, 60, 0], "killKpa": 100000, "fragHitsToKill": null, "presentedM2": 0, "scoring": true },
+    { "id": "truck", "name": "Truck", "kind": "vehicle", "sizeM": [7, 2.5, 3], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 10, "burns": true },
+    { "id": "tank", "name": "Tank", "kind": "armour", "sizeM": [7, 3.4, 2.3], "killKpa": 250, "fragHitsToKill": null, "presentedM2": 14, "burns": true },
+    { "id": "radar-van", "name": "Radar van", "kind": "radar", "sizeM": [7, 2.6, 3.6], "killKpa": 40, "fragHitsToKill": 5, "presentedM2": 12 },
+    { "id": "sam-launcher", "name": "Missile launcher", "kind": "sam", "sizeM": [9, 3, 3.5], "killKpa": 45, "fragHitsToKill": 6, "presentedM2": 16, "burns": true },
+    { "id": "bunker", "name": "Bunker", "kind": "bunker", "sizeM": [16, 10, 4], "killKpa": 3000, "fragHitsToKill": null, "presentedM2": 40, "hard": true },
+    { "id": "hangar", "name": "Hangar", "kind": "hangar", "sizeM": [40, 30, 9], "killKpa": 60, "fragHitsToKill": 120, "presentedM2": 250, "burns": true },
+    { "id": "runway", "name": "Runway section", "kind": "runway", "sizeM": [120, 30, 0], "killKpa": 1500, "fragHitsToKill": null, "presentedM2": 0, "hard": true }
+  ]
+}

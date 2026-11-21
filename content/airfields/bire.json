@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIRE",
+  "name": "Reykhólar Airport",
+  "iata": "RHA",
+  "referencePoint": {
+    "lat": 65.451681,
+    "lon": -22.209993,
+    "elevationM": 19.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 27,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 860,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 65.450135,
+          "lon": -22.218487,
+          "xM": 17956.2,
+          "yM": 163400.1,
+          "elevationM": 13.7
+        },
+        {
+          "id": "27",
+          "lat": 65.453227,
+          "lon": -22.201498,
+          "xM": 18742.0,
+          "yM": 163749.8,
+          "elevationM": 25.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

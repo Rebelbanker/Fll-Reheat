@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-sindrason-domestic-6421",
+  "name": "Sindrason Domestic",
+  "referencePoint": {
+    "lat": 64.208573,
+    "lon": -20.341724,
+    "elevationM": 66.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 436,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 64.207031,
+          "lon": -20.34449,
+          "xM": 109797.9,
+          "yM": 26700.3,
+          "elevationM": 65.8
+        },
+        {
+          "id": "23",
+          "lat": 64.210115,
+          "lon": -20.338957,
+          "xM": 110054.3,
+          "yM": 27053.4,
+          "elevationM": 67.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "BIKA",
+  "name": "Kaldármelar Airport",
+  "referencePoint": {
+    "lat": 64.778956,
+    "lon": -22.260224,
+    "elevationM": 43.2
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 37,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 711,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 64.773459,
+          "lon": -22.260752,
+          "xM": 16406.5,
+          "yM": 87944.4,
+          "elevationM": 42.9
+        },
+        {
+          "id": "22",
+          "lat": 64.779581,
+          "lon": -22.256586,
+          "xM": 16600.9,
+          "yM": 88628.0,
+          "elevationM": 45.3
+        }
+      ]
+    },
+    {
+      "id": "16/34",
+      "widthM": 27,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 596,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 64.783438,
+          "lon": -22.265816,
+          "xM": 16159.6,
+          "yM": 89055.6,
+          "elevationM": 38.4
+        },
+        {
+          "id": "34",
+          "lat": 64.779347,
+          "lon": -22.257742,
+          "xM": 16546.1,
+          "yM": 88601.6,
+          "elevationM": 46.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

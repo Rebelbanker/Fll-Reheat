@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "BIPA",
+  "name": "Patreksfjörður Airport",
+  "iata": "PFJ",
+  "referencePoint": {
+    "lat": 65.555671,
+    "lon": -23.964298,
+    "elevationM": 3.1
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1334,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 65.558768,
+          "lon": -23.976653,
+          "xM": -63329.0,
+          "yM": 176142.0,
+          "elevationM": 2.8
+        },
+        {
+          "id": "32",
+          "lat": 65.552573,
+          "lon": -23.951946,
+          "xM": -62202.7,
+          "yM": 175427.0,
+          "elevationM": 3.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -10,17 +10,17 @@ const tiny = (commands: unknown[]) => ({ groups: { g: 'G' }, commands });
 const cmd = (over: Record<string, unknown> = {}) => ({ id: 'a', group: 'g', name: 'A', type: 'press', keys: ['KeyA'], ...over });
 
 describe('the Strike Fighters 2 key map', () => {
-  it('has the 128 SF2 commands from the manuals plus our own 10 additions', () => {
+  it('has the 128 SF2 commands from the manuals plus our own 17 additions', () => {
     const own = sf2Keymap.commands.filter((c) => c.group === 'ours');
     expect(sf2Keymap.commands.length - own.length).toBe(128);
-    expect(own.map((c) => c.id)).toEqual(['throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'restart', 'help', 'invert_pitch', 'weather_next', 'sensor_check']);
-    expect(sf2Keymap.commands.length).toBe(138);
+    expect(own.map((c) => c.id)).toEqual(['throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'restart', 'help', 'invert_pitch', 'weather_next', 'tfr_toggle', 'tfr_clearance', 'tfr_ride', 'hits_toggle', 'bay_doors', 'master_arm', 'fuze_toggle', 'sensor_check']);
+    expect(sf2Keymap.commands.length).toBe(145);
   });
 
   it('knows which commands the sim has and which are reserved', () => {
     expect(sf2Keymap.implemented.length).toBe(HOLD_ACTIONS.length + PRESS_ACTIONS.length);
-    expect(sf2Keymap.implemented.length).toBe(59);
-    expect(sf2Keymap.reserved.length).toBe(79);
+    expect(sf2Keymap.implemented.length).toBe(77);
+    expect(sf2Keymap.reserved.length).toBe(68);
   });
 
   it('puts the cockpit views and head moves where SF2 does (Build 10)', () => {
@@ -85,7 +85,7 @@ describe('the Strike Fighters 2 key map', () => {
     expect(k('Equal', { shift: true })).toBe('zoom_in');
     expect(k('KeyT', { ctrl: true })).toBe('target_enemy_air_closest');
     expect(k('KeyT', { alt: true, shift: true })).toBe('target_enemy_air_closest');
-    expect(k('KeyJ')).toBeUndefined();
+    expect(k('KeyQ')).toBeUndefined();
   });
 
   it('keeps the radio menu digits apart from the throttle presets', () => {

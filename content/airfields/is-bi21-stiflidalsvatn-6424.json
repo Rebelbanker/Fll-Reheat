@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-bi21-stiflidalsvatn-6424",
+  "name": "BI21 Stíflidalsvatn",
+  "referencePoint": {
+    "lat": 64.242637,
+    "lon": -21.310899,
+    "elevationM": 174.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 578,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 64.241711,
+          "lon": -21.316468,
+          "xM": 62529.9,
+          "yM": 29250.6,
+          "elevationM": 174.9
+        },
+        {
+          "id": "26",
+          "lat": 64.243563,
+          "lon": -21.305329,
+          "xM": 63065.9,
+          "yM": 29468.0,
+          "elevationM": 174.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-airstrip-near-melanes-6559",
+  "name": "Airstrip near Melanes",
+  "referencePoint": {
+    "lat": 65.594162,
+    "lon": -22.50583,
+    "elevationM": 3.4
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 343,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 65.595538,
+          "lon": -22.507495,
+          "xM": 4525.4,
+          "yM": 179561.4,
+          "elevationM": 3.7
+        },
+        {
+          "id": "35",
+          "lat": 65.592787,
+          "lon": -22.504164,
+          "xM": 4679.6,
+          "yM": 179254.9,
+          "elevationM": 3.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

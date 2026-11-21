@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "is-slettan-bi24-6394",
+  "name": "Sléttan BI24",
+  "referencePoint": {
+    "lat": 63.942003,
+    "lon": -22.486568,
+    "elevationM": 13.5
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 425,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 63.941354,
+          "lon": -22.488638,
+          "xM": 5735.2,
+          "yM": -4860.2,
+          "elevationM": 12.8
+        },
+        {
+          "id": "25",
+          "lat": 63.943455,
+          "lon": -22.481412,
+          "xM": 6089.0,
+          "yM": -4625.4,
+          "elevationM": 14.5
+        }
+      ]
+    },
+    {
+      "id": "03/21",
+      "widthM": 50,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 388,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 63.939907,
+          "lon": -22.489002,
+          "xM": 5717.6,
+          "yM": -5021.6,
+          "elevationM": 13.6
+        },
+        {
+          "id": "21",
+          "lat": 63.943296,
+          "lon": -22.487218,
+          "xM": 5804.4,
+          "yM": -4643.6,
+          "elevationM": 12.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

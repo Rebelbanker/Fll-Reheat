@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "is-bi07-litli-oddi-6382",
+  "name": "BI07 Litli Oddi",
+  "referencePoint": {
+    "lat": 63.819342,
+    "lon": -20.376056,
+    "elevationM": 29.9
+  },
+  "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 496,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 63.818142,
+          "lon": -20.380294,
+          "xM": 109573.2,
+          "yM": -16689.1,
+          "elevationM": 28.0
+        },
+        {
+          "id": "25",
+          "lat": 63.820543,
+          "lon": -20.371817,
+          "xM": 109981.0,
+          "yM": -16406.9,
+          "elevationM": 31.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}
