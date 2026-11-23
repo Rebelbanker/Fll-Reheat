@@ -8,8 +8,8 @@ import { lookup } from './tables';
 // radar cross section. Plan: claude/WEAPONS-PLAN.md sections 5 and 7. Flying weapons (motors, guidance, fuzes, warheads) come in later builds;
 // their numbers are already in the files so the data has one home.
 
-export type WeaponClass = 'aam-ir' | 'aam-sarh' | 'bomb' | 'bomb-retarded' | 'lgb' | 'pod';
-export type StationKind = 'bay' | 'pylon' | 'wingtip';
+export type WeaponClass = 'aam-ir' | 'aam-sarh' | 'bomb' | 'bomb-retarded' | 'lgb' | 'cluster' | 'agm-tv' | 'agm-arm' | 'ashm' | 'pod';
+export type StationKind = 'bay' | 'pylon' | 'wingtip' | 'cheek';
 
 export interface WeaponSpec {
   schemaVersion: 1;
@@ -42,7 +42,7 @@ export interface WeaponSpec {
   guidance?: { law: 'pn' | 'bang-bang'; navGain: number; maxFlightS: number; minSpeedMs?: number };
   warhead?: { type: 'blast-frag' | 'continuous-rod' | 'expanding-rod' | 'blast'; totalMassKg: number; explosiveKgTnt: number; fragments: { count: number; massG: number; speedMs: number }; sprayHalfAngleDeg?: number };
   fuze?: { type: 'proximity-ir' | 'proximity-rf' | 'impact' | 'impact-delay'; armingS: number; proximityM?: number; delayS?: number };
-  pod?: { gimbal: { azDeg: number; elMinDeg: number; elMaxDeg: number }; fovDeg: { wide: number; narrow: number }; laserRangeM: number; daylightOnly: boolean };
+  pod?: { gimbal: { azDeg: number; elMinDeg: number; elMaxDeg: number }; fovDeg: { wide: number; narrow: number }; laserRangeM: number; daylightOnly: boolean; ecmDb?: number };
   /** The original numbers when a weapon was converted from a Strike Fighters 2 mod (kept so the conversion can be redone). */
   sf2?: Record<string, number | string>;
   provenance: ProvenanceEntry[];
@@ -169,13 +169,21 @@ export function cgOffset(e: StoresEffect, totalMassKg: number): { x: number; y: 
   return { x: e.momentKgM.x / m, y: e.momentKgM.y / m, z: e.momentKgM.z / m };
 }
 
-/** The stores that have a 3D model, as the renderer wants them (only the Sidewinder is drawn so far). */
+const GLB_WEAPON_IDS = new Set(['mc-1000', 'agm-65d', 'sea-eagle', 'sky-shadow', 'tiald']);
+
+/** The stores that have a 3D model (procedural Sidewinder/bomb or ported SF2 .glb weapon/pod), as the renderer wants them. */
 export function storesToDraw(stores: CarriedStore[]): StoreSpec[] {
   return stores
-    .filter((c) => c.weapon.physical.drawing === 'aim-9l' || c.weapon.physical.drawing === 'bomb')
+    .filter((c) => c.weapon.physical.drawing === 'aim-9l' || c.weapon.physical.drawing === 'bomb' || GLB_WEAPON_IDS.has(c.weapon.id))
     .map((c) => ({
-      name: `${c.station.name} ${c.weapon.name}`, type: c.weapon.physical.drawing as 'aim-9l' | 'bomb', mountM: c.station.posM, inBay: c.station.kind === 'bay',
-      lengthM: c.weapon.physical.lengthM, diameterM: c.weapon.physical.diameterM, retarded: c.weapon.class === 'bomb-retarded',
+      name: `${c.station.name} ${c.weapon.name}`,
+      weaponId: c.weapon.id,
+      type: c.weapon.physical.drawing === 'aim-9l' ? 'aim-9l' : 'bomb',
+      mountM: c.station.posM,
+      inBay: c.station.kind === 'bay',
+      lengthM: c.weapon.physical.lengthM,
+      diameterM: c.weapon.physical.diameterM,
+      retarded: c.weapon.class === 'bomb-retarded',
     }));
 }
 

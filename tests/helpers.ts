@@ -1,9 +1,10 @@
 // Shared set-up for the tests: loads the real TSR-2 file, the real airfield and the real terrain.
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseAircraft } from '../src/data/aircraftLoader';
 import { makeTerrainWorld, parseDem, type AircraftSpec, type RunwaySpec, type World } from '../src/sim';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 
 export const rawAircraft = (): unknown => JSON.parse(readFileSync(root + 'content/aircraft/tsr2/aircraft.json', 'utf8'));
 export const loadSpec = (): AircraftSpec => parseAircraft(rawAircraft());

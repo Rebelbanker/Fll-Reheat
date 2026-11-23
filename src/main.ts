@@ -2,29 +2,34 @@ import {
   DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { Raycaster as ProbeRaycaster, Vector3 as ProbeVec } from 'three';
-import aircraftRaw from '../content/aircraft/tsr2/aircraft.json';
 import terrainMeta from '../content/terrain/keflavik/meta.json';
 import heightUrl from '../content/terrain/keflavik/height.f32?url';
-import hullUrl from '../content/aircraft/tsr2/tsr2.glb?url';
-import { AircraftDataError, parseAircraft } from './data/aircraftLoader';
+import { aircraftById, aircraftCockpitUrl, aircraftLibrary, aircraftModelUrl, aircraftSkinTextures } from './data/aircraft';
+import { AircraftDataError } from './data/aircraftLoader';
 import { DataFileError } from './data/dataErrors';
 import { damageWarnings } from './cockpit/damageWarnings';
 import { targetLibrary, targetModelUrl } from './data/targets';
 import { weaponLibrary } from './data/weapons';
-import { buildGroundRange } from './data/ground';
+import { buildGroundRange, groundContent } from './data/ground';
+import { difficultyById } from './campaign/theater';
+import {
+  activeSovietAirhead, generateMissions, isKievAlive, loadSavedCampaign, newCampaign, resolveCampaignTurn, saveCampaign, spawnCampaignWorldTargets,
+  type CampaignState, type GeneratedMission, type SortieReport,
+} from './campaign/engine';
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  DEFAULT_WEATHER_ID, Engagement, LoadoutError, PLAYER, TerrainFollower, bomberStatus, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, length, loadoutEffect, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
+  DEFAULT_WEATHER_ID, Engagement, LoadoutError, PLAYER, TerrainFollower, bomberStatus, buildCampaignAirTraffic, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, length, loadoutEffect, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, storesToDraw, sub, syncPlayer, tasFromKias,
-  qRotate, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection,
-  type Battlespace, type CombatEvent, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type World,
+  qRotate, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap,
+  type Battlespace, type CombatEvent, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type World, type WsoOrder,
 } from './sim';
 import {
   CHOICE_PARAMS, DEFAULT_AIRFIELD, KT_MS, applyChoice, applyGraphicsParam, choiceFromParams, describeChoice, fuelKgFor, placeById, showsMissionScreen, startAltitudeMslM,
   parseTargetChoice, startSpeedKt, type LoadoutCard, type TargetCard,
 } from './mission/mission';
 import { confirmEndMission, loadSavedChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
+import { showCampaignDebriefModal, showMissionBriefing } from './ui/missionBriefing';
 import { KeyboardControls, type KeyEvent } from './input/keyboard';
 import { buildAircraftModel } from './render/aircraftModel';
 import { AirfieldField } from './render/airfieldField';
@@ -32,7 +37,8 @@ import { airfieldById, airfields, allRunways } from './data/airfields';
 import { CameraRig, type CameraMode } from './render/cameras';
 import { CockpitView, type CockpitPreset } from './render/cockpit/cockpitView';
 import type { CockpitContext } from './render/cockpit/mfd';
-import { loadHull } from './render/hull';
+import { applyHullSkin, loadHull } from './render/hull';
+import { preloadWeaponModels } from './render/weaponModels';
 import { modelOrientation, toThree } from './render/frames';
 import { BlobShadow } from './render/shadow';
 import { SunShadow, type ShadowQuality } from './render/sunShadow';
@@ -48,6 +54,7 @@ import { cascadeFields } from './render/oceanFftMath';
 import { WorldBuildings } from './render/worldBuildings';
 import { WorldRoads } from './render/worldRoads';
 import { WorldTrees } from './render/worldTrees';
+import { WorldGroundCover } from './render/worldGroundCover';
 import { sceneryFromParams } from './world/scenery';
 import { WorldTerrain } from './render/worldTerrain';
 import { Hud } from './ui/hud';
@@ -58,6 +65,9 @@ import { HAZE_MAX, hazeSource, type HazeSource } from './render/heatHaze';
 import { AirEffects, type AirEffectsLevel } from './render/airEffects';
 import { humidityFromWeather } from './sim/airEffects';
 import { WeaponHud } from './ui/weaponHud';
+import { TheaterMap } from './ui/theaterMap';
+import { WsoMenu } from './ui/wsoMenu';
+import { CrewComms } from './ui/crewComms';
 import { Sound } from './ui/sound';
 import { sensorPanelLines } from './ui/sensorPanel';
 import { WorldLosTerrain } from './world/losTerrain';
@@ -111,11 +121,10 @@ async function boot(): Promise<void> {
   worldLoad.catch(() => undefined); // a failure is reported where the load is awaited below
 
   // ---- Content (checked before the screen, so a broken data file is reported straight away) ----
-  const spec = parseAircraft(aircraftRaw);
+  const aircraft = aircraftLibrary();
   const weapons = weaponLibrary();
   const targets = targetLibrary();
   // Flares and chaff (CM1): look the cartridges up now, so a broken file stops the game here with a message saying which.
-  const playerCm = fitFor(spec.countermeasures, `The aircraft file for the ${spec.name}`);
   const targetCm = new Map([...targets.values()].map((t) => [t.id, fitFor(t.countermeasures, `The target file content/targets/${t.id}/target.json`)]));
   const drone = targets.get('drone')!;
   // Practice targets on the quick-start screen (W3): none, or each target that flies at set heights (the Bear), at each of them.
@@ -126,9 +135,12 @@ async function boot(): Promise<void> {
       targetCards.push({ value: `${t.id}@${ft}`, title: `${t.name}, ${ft.toLocaleString('en-US')} ft`, lines: [`${t.speedKias ?? Math.round(tas)} knots indicated`, `${Math.round(tas)} knots true at that height`] });
     }
   }
-  const loadoutCards: LoadoutCard[] = (spec.loadouts ?? []).map((l) => ({
-    id: l.id, name: l.name, blurb: l.blurb, comingIn: l.comingIn, extraKg: storesEffect(resolveLoadout(l, spec.stations ?? [], weapons)).massKg,
-  }));
+  const loadoutsFor = (acId: string): LoadoutCard[] => {
+    const s = aircraft.get(acId);
+    return (s?.loadouts ?? []).map((l) => ({
+      id: l.id, name: l.name, blurb: l.blurb, comingIn: l.comingIn, extraKg: storesEffect(resolveLoadout(l, s?.stations ?? [], weapons)).massKg,
+    }));
+  };
 
   // The quick-start screen (aircraft, weather, start, loadout, fuel, graphics) writes its choices as the same address options the game has
   // always had, so a link with options and a click on the screen do the same thing. `?menu=0` skips the screen (the tools use it).
@@ -136,16 +148,63 @@ async function boot(): Promise<void> {
   const showScreen = showsMissionScreen(address);
   let params = applyGraphicsParam(address);
   if (showScreen) {
-    const picked = await showMissionScreen({
-      initial: choiceFromParams(address, loadSavedChoice()),
-      worldReady: worldLoad.then(worldInfoFor, () => worldInfoFor(null)),
-      loadouts: loadoutCards,
-      targets: targetCards,
-      targetName: (id) => targets.get(id)?.name,
-    });
-    params = applyChoice(address, picked);
+    let initialChoice = choiceFromParams(address, loadSavedChoice());
+    const worldReady = worldLoad.then(worldInfoFor, () => worldInfoFor(null));
+    while (true) {
+      const picked = await showMissionScreen({
+        initial: initialChoice,
+        worldReady,
+        loadouts: loadoutsFor('tsr2'),
+        loadoutsFor,
+        targets: targetCards,
+        targetName: (id) => targets.get(id)?.name,
+      });
+      if (!picked.campaign) {
+        params = applyChoice(address, picked);
+        break;
+      }
+      // Campaign mode: open the dedicated RAF / NATO Mission Briefing Room before launch!
+      const cmp = loadSavedCampaign() ?? newCampaign(picked.difficulty ?? 'normal');
+      const gen = generateMissions(cmp);
+      const gm = gen.find((m) => m.id === picked.campaign) ?? gen[0];
+      if (!gm) {
+        params = applyChoice(address, picked);
+        break;
+      }
+      const tsrSpec = aircraftById('tsr2');
+      const { loadout: lSpec, effect: lFx } = loadoutEffect(tsrSpec, picked.loadout, weapons);
+      const wCounts = new Map<string, number>();
+      for (const st of lFx.stores) wCounts.set(st.weapon.name, (wCounts.get(st.weapon.name) ?? 0) + 1);
+      const weaponsList = [...wCounts.entries()].map(([name, n]) => `${n}× ${name}`);
+      const res = await showMissionBriefing({
+        campaign: cmp,
+        mission: gm,
+        choice: picked,
+        loadout: loadoutsFor('tsr2').find((l) => l.id === (lSpec?.id ?? picked.loadout)),
+        weaponsList,
+      });
+      if (res === 'launch' || res === 'launch-ip') {
+        if (res === 'launch-ip') picked.start = 'ip';
+        params = applyChoice(address, picked);
+        break;
+      }
+      if (res === 'new-campaign') {
+        const fresh = newCampaign(cmp.difficulty, Math.floor(Date.now() % 100000));
+        saveCampaign(fresh);
+      }
+      initialChoice = picked;
+    }
   }
   const mission = choiceFromParams(params);
+  let activeCampaign: CampaignState | null = null;
+  let activeMission: GeneratedMission | null = null;
+  if (mission.campaign) {
+    activeCampaign = loadSavedCampaign() ?? newCampaign(mission.difficulty ?? 'normal');
+    const generated = generateMissions(activeCampaign);
+    activeMission = generated.find((m) => m.id === mission.campaign) ?? generated[0] ?? null;
+  }
+  const spec = aircraftById(mission.aircraft);
+  const playerCm = fitFor(spec.countermeasures, `The aircraft file for the ${spec.name}`);
   // What the jet carries (`?load=` or the screen): its weight, drag, balance and inertia go into the flight model, its radar size into the
   // sensors. An unknown or not-yet-flyable loadout falls back to the first one.
   const { loadout, effect: storesFx } = loadoutEffect(spec, mission.loadout, weapons);
@@ -157,10 +216,11 @@ async function boot(): Promise<void> {
   const WARP_STEPS = [2, 4, 8, 1];
 
   // ---- Weather ----
-  // `?weather=clear|fair|showers|overcast|rain|storm` picks the weather (showers by default). The older sea options still work and now set the
-  // wind too, so the air and the sea always agree: `?sea=` wind force (Beaufort), `?wind=` the bearing it blows from, `?swell=` swell height (m).
+  // During campaigns, weather is rolled randomly per turn by the campaign engine (no manual override).
+  // During free flight, `?weather=clear|fair|showers|overcast|rain|storm` uses the weather chosen on the start screen.
   // `?clouds=0|low|medium|high`, `?rain=0`, `?windsim=0` (calm air for the flight model) and `?wxt=` (freeze the weather clock at that many seconds).
-  const weatherId = WEATHER_PRESETS.some((w) => w.id === params.get('weather')) ? params.get('weather')! : DEFAULT_WEATHER_ID;
+  const campaignWeather = activeCampaign && WEATHER_PRESETS.some((w) => w.id === activeCampaign.weather) ? activeCampaign.weather : null;
+  const weatherId = campaignWeather ?? (WEATHER_PRESETS.some((w) => w.id === params.get('weather')) ? params.get('weather')! : DEFAULT_WEATHER_ID);
   const cloudParam = params.get('clouds');
   const cloudQuality: CloudQuality = cloudParam === '0' || cloudParam === 'off' ? 'off' : cloudParam === 'low' || cloudParam === 'high' ? cloudParam : 'medium';
   const basePreset = weatherPreset(weatherId)!;
@@ -176,9 +236,23 @@ async function boot(): Promise<void> {
     }
   }
   if (params.has('swell')) seaOverride.swellHsM = Math.max(0, Number(params.get('swell')));
+  // Generate a plausible 2D synoptic Iceland & GIUK Gap weather map anchored to the departure airfield's chosen/rolled weather.
+  // Clear/Fair takeoff puts Keflavik in a clear ridge with real frontal rain bands & showers downrange to fly into!
+  const anchorApt = airfieldById(mission.airfield) ?? airfieldById(DEFAULT_AIRFIELD)!;
+  const wxSeed = activeCampaign
+    ? activeCampaign.seed + activeCampaign.turn * 1013
+    : params.has('wxseed')
+      ? Number(params.get('wxseed')) || 1986
+      : params.has('wxt')
+        ? 1986
+        : Math.floor(Date.now() % 1_000_000) || 1986;
+  const synopticMap = params.get('synoptic') === '0'
+    ? null
+    : generateWeatherMap({ seed: wxSeed, anchorPreset: weatherId, anchorEastM: anchorApt.x, anchorNorthM: anchorApt.y });
   const weather = new WeatherRig({
     preset: weatherId, ...seaOverride, clouds: cloudQuality, rain: params.get('rain') !== '0',
     frozenS: params.has('wxt') ? Number(params.get('wxt')) : null,
+    weatherMap: synopticMap,
   });
   const windSim = params.get('windsim') !== '0';
   const windFn = windSim ? (x: number, y: number, z: number, t: number, g: { aglM: number; land: boolean }) => weather.system.windAt(x, y, z, t, g) : undefined;
@@ -193,9 +267,36 @@ async function boot(): Promise<void> {
   const mainRunway: RunwaySpec = homeAirfield.runways.reduce((a, b) => (runwayFrame(b).length > runwayFrame(a).length ? b : a));
   const rw = runwayFrame(mainRunway);
   const countryRunways = loadedWorld ? allRunways() : homeAirfield.runways;
-  // Where the flight starts: on the runway, or (an air start) over one of the start places. Without the world folder only Keflavik exists.
-  const place = mission.start === 'air' ? placeById(mission.place) ?? null : null;
-  const airPlace = place && (loadedWorld || place.id === 'keflavik' || place.id === 'range') ? place : null;
+  // Where the flight starts: on the runway, over a free-flight start place (`at=<place>`), or in-flight 15 NM inbound to the campaign objective (`at=ip`).
+  let airPlace: ReturnType<typeof placeById> | null = null;
+  if (mission.start === 'ip' && activeMission) {
+    // 15 NM (27.78 km) out from the objective along the briefed IP-to-target attack axis, pointed straight at the objective.
+    const standoffM = 15 * 1852;
+    let dx = activeMission.ipX - activeMission.targetX;
+    let dy = activeMission.ipY - activeMission.targetY;
+    let len = Math.hypot(dx, dy);
+    if (len < 1000) {
+      dx = homeAirfield.x - activeMission.targetX;
+      dy = homeAirfield.y - activeMission.targetY;
+      len = Math.hypot(dx, dy);
+    }
+    const ux = len > 1 ? dx / len : -1;
+    const uy = len > 1 ? dy / len : 0;
+    const spawnX = activeMission.targetX + ux * standoffM;
+    const spawnY = activeMission.targetY + uy * standoffM;
+    const headingDeg = ((Math.atan2(activeMission.targetX - spawnX, activeMission.targetY - spawnY) * 180) / Math.PI + 360) % 360;
+    airPlace = {
+      id: 'ip',
+      name: `${activeMission.title} (15 NM IP)`,
+      note: 'In-flight near the campaign objective.',
+      x: spawnX,
+      y: spawnY,
+      headingDeg,
+    };
+  } else if (mission.start === 'air') {
+    const place = placeById(mission.place) ?? null;
+    airPlace = place && (loadedWorld || place.id === 'keflavik' || place.id === 'range') ? place : null;
+  }
   const startX = airPlace ? airPlace.x : homeAirfield.x;
   const startY = airPlace ? airPlace.y : homeAirfield.y;
   let world: World;
@@ -205,6 +306,7 @@ async function boot(): Promise<void> {
     $('loading').textContent = airPlace ? `Loading Iceland around ${airPlace.name}…` : `Loading Iceland around ${homeAirfield.name}…`;
     await loadedWorld.streamer.preload(homeAirfield.x, homeAirfield.y);
     if (airPlace && (airPlace.x !== homeAirfield.x || airPlace.y !== homeAirfield.y)) await loadedWorld.streamer.preload(airPlace.x, airPlace.y);
+    if (activeMission && mission.start === 'ip') await loadedWorld.streamer.preload(activeMission.targetX, activeMission.targetY);
   } else {
     const heightBuffer = await loadBinary(heightUrl, 'terrain');
     world = makeTerrainWorld(parseDem(terrainMeta, heightBuffer), countryRunways, windFn);
@@ -258,15 +360,17 @@ async function boot(): Promise<void> {
   let worldBuildings: WorldBuildings | null = null;
   let worldRoads: WorldRoads | null = null;
   let worldTrees: WorldTrees | null = null;
+  let worldGroundCover: WorldGroundCover | null = null;
   if (loadedWorld) {
     worldTerrain = new WorldTerrain(loadedWorld, world, ocean, renderer.capabilities.getMaxAnisotropy(), {
       relief: Number(params.get('relief') ?? 0.7),
       detail: Number(params.get('detail') ?? 1),
       reach: scenery.terrainReach,
     });
+    const airfieldExclusions = airfields().map((a) => ({ x: a.x, y: a.y, radiusM: a.radiusM + 900 }));
     // Buildings near the runway sit on the sim's levelled ground, not on the raw terrain.
     // (Every airfield in the country has levelled ground, so each has a zone.)
-    worldBuildings = new WorldBuildings(loadedWorld, world, airfields().map((a) => ({ x: a.x, y: a.y, radiusM: a.radiusM + 900 })), scenery.buildingReach);
+    worldBuildings = new WorldBuildings(loadedWorld, world, airfieldExclusions, scenery.buildingReach, weather.uniforms);
     scene.add(worldTerrain.group);
     scene.add(worldBuildings.group);
     // Real roads (?roads=0 turns them off, leaving the photo's own faint roads).
@@ -275,31 +379,53 @@ async function boot(): Promise<void> {
       worldTrees = new WorldTrees(loadedWorld, world, worldTerrain.landFields, scenery);
       scene.add(worldTrees.group);
     }
+    // Procedural 3D Icelandic ground cover: volcanic boulders, mossy lava hummocks, dwarf birch scrub & heather tussocks (?cover=0 turns off).
+    if (params.get('cover') !== '0') {
+      worldGroundCover = new WorldGroundCover(loadedWorld, world, worldTerrain.landFields, airfieldExclusions, scenery, weather.uniforms);
+      scene.add(worldGroundCover.group);
+    }
     if (params.get('roads') !== '0' && loadedWorld.roads.size > 0) {
-      worldRoads = new WorldRoads(loadedWorld, world, renderer.capabilities.getMaxAnisotropy(), scenery.terrainReach);
+      worldRoads = new WorldRoads(loadedWorld, world, renderer.capabilities.getMaxAnisotropy(), scenery.terrainReach, weather.uniforms);
       scene.add(worldRoads.group);
     }
   } else {
-    scene.add(buildTerrain(world, terrainMeta));
+    scene.add(buildTerrain(world, terrainMeta, weather.uniforms));
   }
-  // Every airfield is drawn when the aircraft comes near it: runways, markings, lights and windsocks. The one the flight starts at is built now.
-  const airfieldField = new AirfieldField(loadedWorld ? airfields() : [homeAirfield], world, renderer, {
-    placeholdersFor: loadedWorld ? undefined : DEFAULT_AIRFIELD,
-    onBuilt: (g) => sunShadow.receive(g),
-  });
-  airfieldField.prime(startX, startY);
-  scene.add(airfieldField.group);
-
-  // The aircraft's metal and paint reflect the sky, so its light is built once from the same sky the player sees.
-  // (`?hull=0` skips the supplied 3D model and shows the simple built-in shape.) The cockpit's glass and metal use it too.
-  let hull;
+  // Dynamic sky environment map built from the same live sky uniforms the player sees: refreshes automatically on
+  // dawn/dusk/weather shifts so PBR reflections on wet runways, roads, buildings, TSR-2 hull, cockpit & warships stay true.
   const pmrem = new PMREMGenerator(renderer);
   const skyScene = new Scene();
   skyScene.add(makeSky());
-  const envMap = pmrem.fromScene(skyScene, 0, 1, 400000).texture;
-  if (params.get('hull') !== '0') {
+  let envRt = pmrem.fromScene(skyScene, 0, 1, 400000);
+  scene.environment = envRt.texture;
+  let lastEnvAt = -1e9;
+  let lastEnvSunY = Number.NaN;
+  let lastEnvOv = Number.NaN;
+  let lastEnvRain = Number.NaN;
+
+  // Every airfield is drawn when the aircraft comes near it: PBR runways with rain puddles, markings, PAPI/edge lights and windsocks.
+  const airfieldField = new AirfieldField(loadedWorld ? airfields() : [homeAirfield], world, renderer, {
+    placeholdersFor: loadedWorld ? undefined : DEFAULT_AIRFIELD,
+    weatherUniforms: weather.uniforms,
+    loadedWorld,
+    onBuilt: (g) => sunShadow.receive(g),
+  });
+  if (!loadedWorld) airfieldField.prime(startX, startY);
+  scene.add(airfieldField.group);
+
+  // Preload ported 3D SF2 weapon models (UK 1000 lb Mk 10, AGM-65, Harpoon/Sea Eagle, ALQ-101 ECM, TSR-2 Recon Pod)
+  await preloadWeaponModels(renderer.capabilities.getMaxAnisotropy());
+
+  // The aircraft's metal and paint reflect the live `scene.environment` (`?hull=0` skips the supplied 3D model and shows the simple built-in shape).
+  let hull;
+  const modelUrl = aircraftModelUrl(spec);
+  if (modelUrl && params.get('hull') !== '0') {
     try {
-      hull = await loadHull(hullUrl, spec, { envMap, maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
+      hull = await loadHull(modelUrl, spec, { maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
+      if (mission.skin) {
+        const skinMap = aircraftSkinTextures(spec.id, mission.skin);
+        if (Object.keys(skinMap).length > 0) await applyHullSkin(hull, skinMap, renderer.capabilities.getMaxAnisotropy());
+      }
     } catch (err) {
       console.warn('Could not load the 3D aircraft model; using the built-in shape instead.', err);
     }
@@ -330,7 +456,7 @@ async function boot(): Promise<void> {
   // The front cockpit (F1, F2, F3, Shift+F1), if the aircraft file gives an eye point. It is its own small scene drawn
   // over the world; see src/render/cockpit/cockpitView.ts.
   const eyeM = spec.visual?.cockpitEyeM;
-  const cockpit = eyeM ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap, maxAnisotropy: renderer.capabilities.getMaxAnisotropy() }) : null;
+  const cockpit = eyeM ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap: envRt.texture, maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), aircraftId: spec.id, cockpitUrl: aircraftCockpitUrl(spec) }) : null;
   cockpit?.setAspect(window.innerWidth / window.innerHeight);
   const requested = params.get('cam') as CameraMode | null;
   if (requested === 'chase' || requested === 'orbit' || requested === 'tower') rig.setMode(requested);
@@ -377,9 +503,11 @@ async function boot(): Promise<void> {
     if (vista) await loadedWorld.streamer.preload(px, py);
     $('loading').textContent = 'Building the scenery…';
     await worldTerrain.prime(px, py);
+    airfieldField.prime(px, py);
     worldBuildings.prime(px, py);
     await worldRoads?.prime(px, py);
     worldTrees?.prime(px, py);
+    worldGroundCover?.prime(px, py);
   }
 
   const hudRoot = $('hud');
@@ -434,8 +562,21 @@ async function boot(): Promise<void> {
   // throttle that holds that speed. The throttle is worked out once, on the first start, and kept for restarts.
   let airThrottle: number | null = null;
   function startInAir(p: NonNullable<typeof airPlace>): void {
-    const altitudeMslM = startAltitudeMslM((x, y) => world.groundHeight(x, y), p, mission.altitudeFt);
-    const opts = { x: p.x, y: p.y, altitudeMslM, headingRad: (p.headingDeg * Math.PI) / 180, speedMs: startSpeedKt(mission.altitudeFt) * KT_MS, fuelKg, stores: storesFx };
+    const isCampaignIp = Boolean(activeMission && mission.start === 'ip');
+    const aglFt = isCampaignIp
+      ? (activeMission!.kind === 'RECON' || activeMission!.kind === 'ANTI-SHIP' ? 9500 : 4500)
+      : mission.altitudeFt;
+    const altitudeMslM = startAltitudeMslM((x, y) => world.groundHeight(x, y), p, aglFt);
+    const rawKt = isCampaignIp ? 435 : startSpeedKt(aglFt);
+    const speedKt = spec.id === 'tsr2' ? rawKt : Math.min(rawKt, Math.max(85, spec.limits.vmoKias * 0.72));
+    // Burn realistic outbound transit fuel for a near-objective start, while keeping generous reserves for testing and combat.
+    let startFuelKg = fuelKg;
+    if (isCampaignIp) {
+      const legKm = Math.hypot(p.x - homeAirfield.x, p.y - homeAirfield.y) / 1000;
+      const burnedKg = Math.round(legKm * 9.0);
+      startFuelKg = Math.max(Math.min(fuelKg, 3600), fuelKg - burnedKg);
+    }
+    const opts = { x: p.x, y: p.y, altitudeMslM, headingRad: (p.headingDeg * Math.PI) / 180, speedMs: speedKt * KT_MS, fuelKg: startFuelKg, stores: storesFx };
     airThrottle ??= trimThrottle(spec, world, opts);
     sim = startAirborne(spec, world, { ...opts, throttle: airThrottle });
     keys.adopt({ ...neutralInput(), throttle: airThrottle, gearDown: false, flapSetting: 0, parkingBrake: false, assist: true });
@@ -535,7 +676,7 @@ async function boot(): Promise<void> {
   let lastBayDoor = 0;
   let tfrAtStart = params.get('tfr') === '1';
   const groundAtFn = (x: number, y: number): number => world.groundHeight(x, y);
-  const combatView = new CombatView(envMap, renderer.capabilities.getMaxAnisotropy());
+  const combatView = new CombatView(null, renderer.capabilities.getMaxAnisotropy());
   scene.add(combatView.group);
   const weaponHud = new WeaponHud(document.body);
   const sound = new Sound(params.get('sound') !== '0');
@@ -547,6 +688,22 @@ async function boot(): Promise<void> {
         await combatView.loadModel(targetSpec.id, url);
       } catch (err) {
         console.warn(`Could not load the ${targetSpec.name} model; a simple marker is drawn instead.`, err);
+      }
+    }
+  }
+  // Load bundled 3D .glb models for AI aircraft (e.g. Tu-95 Bear-D, VMFA-232 F-4J Phantom II) so campaign airspace shows real models!
+  if (activeCampaign) {
+    for (const t of targets.values()) {
+      const url = targetModelUrl(t);
+      if (url && t.id !== targetSpec?.id) {
+        try { await combatView.loadModel(t.id, url); } catch { /* fallback mesh */ }
+      }
+    }
+    for (const ac of aircraft.values()) {
+      if (ac.id === 'tsr2' || ac.id === 'tsr2-gr3a') continue;
+      const url = aircraftModelUrl(ac);
+      if (url) {
+        try { await combatView.loadModel(ac.id, url); } catch { /* fallback mesh */ }
       }
     }
   }
@@ -583,12 +740,51 @@ async function boot(): Promise<void> {
       playerCountermeasures: playerCm,
       playerDamage: spec.damage,
       playerEngineCount: spec.propulsion.engineCount,
+      playerAircraftId: spec.id,
+      playerFuelCapacityKg: spec.mass.fuelCapacityKg,
       seed: Number(params.get('seed') ?? 7),
     });
     model.showStores(() => true);
     model.setBayDoor(0);
     // The weapons range (W1): bombing circle, vehicles, a radar van, a missile launcher, a bunker, a hangar and a runway section on the lava field south of Keflavik.
-    if (params.get('range') !== '0') eng.strike.addGround(buildGroundRange(groundAtFn));
+    if (params.get('range') !== '0' && !activeCampaign) eng.strike.addGround(buildGroundRange(groundAtFn));
+    // Dynamic Campaign world (Operation Northern Watch): live Soviet warships at 200 NM east, East Iceland SAMs & Ring Road armour, plus dynamic NATO & Soviet AI airspace.
+    reconConfirmed = false;
+    airKills = 0;
+    if (activeCampaign && activeMission) {
+      const diff = difficultyById(activeCampaign.difficulty);
+      eng.samDefense.enabled = true;
+      // Turn 1 Cold War shadowing overflight: Soviet Northern Fleet holds fire to make NATO question if it is an exercise!
+      eng.samDefense.holdFire = !activeCampaign.hostilitiesOpen;
+      eng.samDefense.reactionScale = diff.samReactionScale;
+      eng.samDefense.lethalityScale = diff.lethalityScale;
+      const worldTargets = spawnCampaignWorldTargets(activeCampaign, groundAtFn, groundContent().types);
+      eng.strike.addGround(worldTargets);
+      let bestT = worldTargets[0] ?? null;
+      let bestD = Infinity;
+      for (const gt of worldTargets) {
+        const d = Math.hypot(gt.pos.x - activeMission.targetX, gt.pos.y - activeMission.targetY);
+        if (d < bestD) { bestD = d; bestT = gt; }
+      }
+      if (bestT) eng.strike.designatedUid = bestT.uid;
+      // Set Blue Vixen radar to 40 NM (for 15 NM IP start) or 80 NM SEA/GMTI for normal departure.
+      eng.radar.rangeIndex = mission.start === 'ip' ? 2 : 3;
+      eng.radar.setMode(activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI');
+      // Spawn living dynamic NATO & strictly 1986 airfield-gated Soviet AI flights!
+      const liveFleet = activeCampaign.taskForces.find((tf) => tf.ships.some((s) => !s.destroyed)) ?? null;
+      const airhead = activeSovietAirhead(activeCampaign);
+      const aiFlights = buildCampaignAirTraffic({
+        phase: activeCampaign.phase,
+        hostilitiesOpen: activeCampaign.hostilitiesOpen,
+        objectivePos: { x: activeMission.targetX, y: activeMission.targetY },
+        eastContested: activeCampaign.fronts.some((f) => f.active),
+        kievAlive: isKievAlive(activeCampaign),
+        fleetPos: liveFleet ? { x: liveFleet.x, y: liveFleet.y } : null,
+        sovietAirheadPos: airhead ? { x: airhead.x, y: airhead.y } : null,
+        aircraftLookup: (id) => aircraft.get(id),
+      });
+      for (const fl of aiFlights) eng.addTarget(fl.data, fl.track, fl.s0, fl.team);
+    }
     combatView.setStrike(eng.strike);
     if (targetSpec && targetChoice) {
       const tas = targetSpec.speedKias ? tasFromKias(targetSpec.speedKias, targetChoice.heightFt * 0.3048) : targetSpec.cruiseMs;
@@ -600,6 +796,8 @@ async function boot(): Promise<void> {
     }
   }
   let targetHinted = false;
+  let reconConfirmed = false;
+  let airKills = 0;
   /** What a burst did, in a sentence. */
   function burstWords(e: Extract<CombatEvent, { kind: 'burst' }>): string {
     const name = e.targetName ?? 'the target';
@@ -674,15 +872,63 @@ async function boot(): Promise<void> {
     }
   };
 
-  // ---- The bomber's switches (W1): the keys and the cockpit switches both come here, so they do the same thing. ----
+  // ---- The bomber's switches (W1) & Phase B Avionics/WSO ----
+  const theaterMap = new TheaterMap(document.body);
+  const crewComms = new CrewComms(eng.wso.profile, sound, params.get('sound') !== '0', document.body);
+  const runWsoOrder = (order: WsoOrder, now: number): void => {
+    const agId = eng.selectedAgMissile ?? eng.strike.selectedId;
+    const agClass = agId ? eng.stores.find((s) => s.weapon.id === agId)?.weapon.class ?? null : null;
+    eng.wso.executeOrder(order, {
+      stores: eng.stores,
+      ground: eng.strike.ground,
+      radar: eng.radar,
+      rwr: eng.rwr,
+      designateGround: (uid) => { eng.strike.designatedUid = uid; },
+      hostPos: sim.state.pos,
+      designatedUid: eng.strike.designatedUid,
+      selectedAgWeaponClass: agClass,
+      setBayDoor: (cmd) => { eng.strike.bayCommand = cmd; },
+    });
+    if (eng.radar.mode === 'STT' && eng.radar.lockedId) eng.designatedId = eng.radar.lockedId;
+    for (const c of eng.wso.drainCallouts()) crewComms.emit(c, now);
+  };
+  const wsoMenu = new WsoMenu(
+    (order) => runWsoOrder(order, performance.now()),
+    document.body,
+    eng.wso.profile,
+    () => ({
+      ecmOn: eng.rwr.ecmOn,
+      radarMode: eng.radar.mode,
+    }),
+  );
+  window.addEventListener('keydown', (e) => {
+    if (wsoMenu.visible && wsoMenu.handleKey(e.code)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (theaterMap.visible && e.code === 'Escape') {
+      theaterMap.hide();
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
   const compass8 = (deg: number): string => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8]!;
   const bombWords = (): string => {
     const st = eng.strike;
+    if (eng.selectedAgMissile) {
+      const m = eng.agMissilesOnBoard().find((x) => x.id === eng.selectedAgMissile);
+      if (m) {
+        const cue = eng.wso.status.weaponLock.cueText;
+        return `${m.name} selected (${m.count} left)${cue ? ` · ${cue}` : ''}`;
+      }
+    }
     const b = st.bombsOnBoard().find((x) => x.id === st.selectedId);
-    if (!b) return st.bombsOnBoard().length ? 'Bombs off' : 'No bombs on board';
+    if (!b) return st.bombsOnBoard().length || eng.agMissilesOnBoard().length ? 'Air-to-ground weapons off' : 'No air-to-ground weapons on board';
     return `${b.name} selected (${b.count} left${b.inBay ? `, ${b.inBay} in the bay` : ''}) · ${st.fuze} fuze · ripple ${rippleWords(st.rippleCount)}${st.rippleCount > 1 ? ` at ${st.rippleIntervalS} s` : ''}`;
   };
-  /** Carry out one of the bomber's actions. Returns true if it was one. */
+  /** Carry out one of the bomber's or Phase B avionics/WSO actions. Returns true if it was one. */
   const bomberEvent = (ev: KeyEvent | string, now: number): boolean => {
     const st = eng.strike;
     switch (ev) {
@@ -697,7 +943,7 @@ async function boot(): Promise<void> {
       case 'fuzeToggle': hud.flash(`Fuze: ${st.toggleFuze() === 'delay' ? 'DELAY (0.15 s: good against bunkers and runways)' : 'INSTANT (best against soft targets)'}`, now); return true;
       case 'weaponAgNext':
       case 'weaponAgPrev':
-        st.selectNext(ev === 'weaponAgPrev' ? -1 : 1);
+        eng.selectAgNext(ev === 'weaponAgPrev' ? -1 : 1);
         eng.trigger = 'ground';
         hud.flash(bombWords(), now, 4000);
         return true;
@@ -713,15 +959,116 @@ async function boot(): Promise<void> {
         return true;
       case 'triggerToggle':
         if (eng.trigger === 'ground') { eng.trigger = 'air'; hud.flash('A/A: Enter fires the missile (Backspace picks it)', now); }
-        else { eng.trigger = 'ground'; if (!st.selectedId) st.autoSelect(); hud.flash(bombWords(), now, 4000); }
+        else { eng.trigger = 'ground'; if (!st.selectedId && !eng.selectedAgMissile) eng.selectAgNext(1); hud.flash(bombWords(), now, 4000); }
         return true;
       case 'jettisonStores': hud.flash(st.jettison(eng.strikePlayer()).message, now, 4000); return true;
-      case 'jettisonTanks': hud.flash('No drop tanks are carried (no loadout has them yet)', now); return true;
+      case 'jettisonTanks': hud.flash('No drop tanks are carried (TSR-2 flies on internal fuel)', now); return true;
       case 'targetGroundNext':
       case 'targetGroundPrev':
       case 'targetGroundClosest': {
         const t = st.designate(ev === 'targetGroundNext' ? 'next' : ev === 'targetGroundPrev' ? 'prev' : 'closest', sim.state.pos);
         hud.flash(t ? `Ground target: ${t.type.name}, ${(Math.hypot(t.pos.x - sim.state.pos.x, t.pos.y - sim.state.pos.y) / 1000).toFixed(1)} km, bearing ${Math.round((Math.atan2(t.pos.x - sim.state.pos.x, t.pos.y - sim.state.pos.y) * 180 / Math.PI + 360) % 360)}°` : 'No ground targets left', now);
+        return true;
+      }
+      case 'radioMenu':
+        wsoMenu.toggle();
+        return true;
+      case 'theaterMap':
+        theaterMap.toggle();
+        return true;
+      case 'ecmJammer':
+        hud.flash(eng.rwr.toggleEcm(eng.stores).message, now, 4000);
+        return true;
+      case 'radarOff':
+        eng.radar.setMode('OFF');
+        hud.flash('Blue Vixen radar: OFF', now);
+        return true;
+      case 'radarModeNext':
+      case 'radarModePrev': {
+        const m = eng.radar.cycleMode(ev === 'radarModePrev' ? -1 : 1);
+        hud.flash(`Blue Vixen radar: ${m} (${eng.radar.rangeNm} NM)`, now);
+        return true;
+      }
+      case 'radarRangeNext':
+      case 'radarRangePrev': {
+        const r = eng.radar.cycleRange(ev === 'radarRangePrev' ? -1 : 1);
+        hud.flash(`Blue Vixen range: ${r} NM`, now);
+        return true;
+      }
+      case 'radarTargetNext':
+      case 'radarTargetPrev': {
+        const c = eng.radar.selectNext(ev === 'radarTargetPrev' ? -1 : 1);
+        hud.flash(c ? `Radar contact: ${c.name} (${(c.rangeM / 1852).toFixed(1)} NM)` : 'No radar contacts', now);
+        return true;
+      }
+      case 'radarLock': {
+        const c = eng.radar.lockSelected();
+        if (c && c.kind === 'air') eng.designatedId = c.id;
+        else if (c) eng.strike.designatedUid = c.id;
+        hud.flash(c ? `Blue Vixen LOCK: ${c.name} (${(c.rangeM / 1852).toFixed(1)} NM)` : 'No radar contact to lock', now);
+        return true;
+      }
+      case 'radarDeselect':
+        eng.radar.unlock();
+        hud.flash('Blue Vixen radar unlocked', now);
+        return true;
+      case 'wsoToggleAutoLase':
+        runWsoOrder('toggleAutoLase', now);
+        return true;
+      case 'wsoAcquireThreat':
+        runWsoOrder('acquireThreat', now);
+        return true;
+      case 'skipEncounter': {
+        if (!activeMission) {
+          hud.flash('Autopilot Skip (Alt+N) is used on Campaign sorties — press Alt+M for Theater Map', now, 4500);
+          return true;
+        }
+        if (sim.state.crashed) return true;
+        const distToTgt = Math.hypot(sim.state.pos.x - activeMission.targetX, sim.state.pos.y - activeMission.targetY);
+        const anyKills = eng.strike.ground.some((g) => g.destroyed);
+        if (!reconConfirmed && !anyKills && distToTgt > 65_000) {
+          // Skip outbound transit to the Initial Point (IP), burning realistic Hi-Lo-Hi TSR-2 internal fuel.
+          const legKm = Math.hypot(activeMission.ipX - sim.state.pos.x, activeMission.ipY - sim.state.pos.y) / 1000;
+          const burnedKg = Math.round(legKm * 9.8);
+          const nextFuelKg = Math.max(1800, sim.state.fuelKg - burnedKg);
+          const gIp = Math.max(0, groundAtFn(activeMission.ipX, activeMission.ipY));
+          const altM = Math.max(gIp + 900, activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 3200 : 1400);
+          const hdg = Math.atan2(activeMission.targetX - activeMission.ipX, activeMission.targetY - activeMission.ipY);
+          const opts = { x: activeMission.ipX, y: activeMission.ipY, altitudeMslM: altM, headingRad: hdg, speedMs: 225, fuelKg: nextFuelKg, stores: sim.stores };
+          const thr = trimThrottle(spec, world, opts);
+          sim = startAirborne(spec, world, { ...opts, throttle: thr });
+          keys.adopt({ ...neutralInput(), throttle: thr, gearDown: false, flapSetting: 0, parkingBrake: false, assist: true });
+          demoActive = false;
+          tfr.setSwitch(false);
+          tfr.reset();
+          eng.syncPlayer(sim.state, sim.stores.rcsM2);
+          capture();
+          prevPos.copy(curPos);
+          prevQ.copy(curQ);
+          if (loadedWorld) void loadedWorld.streamer.preload(activeMission.ipX, activeMission.ipY);
+          const rdrHint = activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI';
+          hud.flash(`AUTOPILOT SKIP → IP (${Math.round(legKm / 1.852)} NM transit, burned ${burnedKg} kg fuel). Target 28 NM ahead — Blue Vixen ${rdrHint} ready!`, now, 8000);
+        } else {
+          // Skip RTB to Keflavik (BIKF) 12 NM final approach.
+          const rtbX = -22_000;
+          const rtbY = 0;
+          const legKm = Math.hypot(sim.state.pos.x - rtbX, sim.state.pos.y - rtbY) / 1000;
+          const burnedKg = Math.round(legKm * 8.5);
+          const nextFuelKg = Math.max(850, sim.state.fuelKg - burnedKg);
+          const opts = { x: rtbX, y: rtbY, altitudeMslM: 1100, headingRad: Math.PI / 2, speedMs: 175, fuelKg: nextFuelKg, stores: sim.stores };
+          const thr = trimThrottle(spec, world, opts);
+          sim = startAirborne(spec, world, { ...opts, throttle: thr });
+          keys.adopt({ ...neutralInput(), throttle: thr, gearDown: false, flapSetting: 0, parkingBrake: false, assist: true });
+          demoActive = false;
+          tfr.setSwitch(false);
+          tfr.reset();
+          eng.syncPlayer(sim.state, sim.stores.rcsM2);
+          capture();
+          prevPos.copy(curPos);
+          prevQ.copy(curQ);
+          if (loadedWorld) void loadedWorld.streamer.preload(rtbX, rtbY);
+          hud.flash(`AUTOPILOT SKIP → RTB Keflavik (12 NM final, burned ${burnedKg} kg fuel). Land on BIKF or press Esc to Debrief!`, now, 8000);
+        }
         return true;
       }
       default: return false;
@@ -862,7 +1209,20 @@ async function boot(): Promise<void> {
   const frame = (now: number): void => {
     frames++;
     renderer.info.reset();
-    if (frames === 2 && showScreen) hud.flash(describeChoice(mission, loadout?.name, targetSpec?.name), now, 4500);
+    if (frames === 2 && showScreen) {
+      if (activeMission) {
+        const distNm = Math.round(Math.hypot(activeMission.targetX - sim.state.pos.x, activeMission.targetY - sim.state.pos.y) / 1852);
+        const brg = Math.round(((Math.atan2(activeMission.targetX - sim.state.pos.x, activeMission.targetY - sim.state.pos.y) * 180) / Math.PI + 360) % 360);
+        const brgStr = String(brg).padStart(3, '0');
+        if (mission.start === 'ip') {
+          hud.flash(`IN-FLIGHT IP · ${activeMission.kind}: ${activeMission.title} · Target ${distNm} NM brg ${brgStr}° · Press Alt+N to RTB, Alt+M for Theater Map`, now, 8000);
+        } else {
+          hud.flash(`${activeMission.kind}: ${activeMission.title} · Target ${distNm} NM brg ${brgStr}° · Press Alt+N to skip to IP, Alt+M for Theater Map`, now, 8000);
+        }
+      } else {
+        hud.flash(describeChoice(mission, loadout?.name, targetSpec?.name), now, 4500);
+      }
+    }
     if (frames === 3 && loadoutNote) hud.flash(loadoutNote, now, 5000);
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
@@ -896,14 +1256,37 @@ async function boot(): Promise<void> {
           endAsked = true;
           const wasPaused = paused;
           paused = true;
-          void confirmEndMission().then((yes) => {
-            if (yes) location.assign(addressWithoutChoices());
-            else { paused = wasPaused; endAsked = false; }
+          void confirmEndMission(activeCampaign !== null).then(async (yes) => {
+            if (!yes) { paused = wasPaused; endAsked = false; return; }
+            if (activeCampaign && activeMission) {
+              const destroyedUids = eng.strike.ground.filter((g) => g.destroyed).map((g) => g.uid);
+              let landedAtAirfield: string | null = null;
+              if (sim.state.data.weightOnWheels && !sim.state.crashed) {
+                let bestDist = 5500;
+                for (const af of activeCampaign.airfields) {
+                  if (af.owner === 'soviet') continue;
+                  const d = Math.hypot(sim.state.pos.x - af.x, sim.state.pos.y - af.y);
+                  if (d < bestDist) { bestDist = d; landedAtAirfield = af.id; }
+                }
+              }
+              const report: SortieReport = {
+                missionId: activeMission.id,
+                kind: activeMission.kind,
+                destroyedUids,
+                reconConfirmed,
+                playerCrashed: sim.state.crashed !== null,
+                landedAtAirfield,
+                airKills,
+              };
+              const nextState = resolveCampaignTurn(activeCampaign, report);
+              saveCampaign(nextState);
+              if (nextState.lastDebrief) await showCampaignDebriefModal(nextState.lastDebrief, nextState);
+            }
+            location.assign(addressWithoutChoices());
           });
         }
       }
       else if (ev === 'help') hud.toggleHelp();
-      else if (ev === 'weatherNext') hud.flash('Weather: ' + weather.next().label, now, 3000);
       else if (ev === 'weaponAaNext' || ev === 'weaponAaPrev') {
         eng.trigger = 'air';
         const id = eng.selectNext();
@@ -997,7 +1380,19 @@ async function boot(): Promise<void> {
           if (!wreck) wreck = { pos: { ...sim.state.pos }, vel: { ...sim.state.vel }, landed: false, roll: 0, rollRate: (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random()), pitch: 0, pitchRate: 0.12 + 0.1 * Math.random() };
           hud.flash(`You are hit: ${e.cause}`, now, 8000);
           sound.boom(0);
-        } else hud.flash(`${e.targetName} destroyed: ${e.cause}`, now, 6000);
+        } else {
+          airKills++;
+          hud.flash(`${e.targetName} destroyed: ${e.cause}`, now, 6000);
+        }
+      } else if (e.kind === 'samLaunch') {
+        const brg = Math.round(((e.relBearingDeg % 360) + 360) % 360);
+        hud.flash(`SAM LAUNCH! ${e.systemName} bearing ${String(brg).padStart(3, '0')}° — drop low, chaff (C) & ECM (Z)!`, now, 6500);
+        sound.launch();
+      } else if (e.kind === 'samHit') {
+        hud.flash(`SAM IMPACT! ${e.systemName} proximity burst (${Math.round(e.damage)} dmg)`, now, 6500);
+        sound.boom(0);
+      } else if (e.kind === 'samMiss') {
+        hud.flash(`SAM defeated: ${e.systemName} (${e.reason})`, now, 4500);
       } else if (e.kind === 'gunBurst') {
         sound.cannon(length(sub(e.pos, sim.state.pos)), e.durS);
         if (!gunWarned) { gunWarned = true; hud.flash(`The ${e.shooterName}'s tail gunner is firing at you: get out of its cone, behind the tail`, now, 6000); }
@@ -1011,7 +1406,21 @@ async function boot(): Promise<void> {
         sound.boom(length(sub(e.pos, sim.state.pos)));
       }
     }
-    if (!targetHinted && frames > 200 && eng.targets.length > 0) {
+    for (const c of eng.wso.drainCallouts()) crewComms.emit(c, now);
+    crewComms.update(now);
+    if (activeMission?.kind === 'RECON' && !reconConfirmed && !sim.state.crashed) {
+      const dTgt = Math.hypot(sim.state.pos.x - activeMission.targetX, sim.state.pos.y - activeMission.targetY);
+      if ((eng.radar.mode === 'SEA' && dTgt <= 44_000) || dTgt <= 22_000) {
+        reconConfirmed = true;
+        hud.flash(
+          activeCampaign && !activeCampaign.hostilitiesOpen
+            ? 'OVERFLIGHT IMAGERY CONFIRMED! Loaded Alligator/Ropucha LSTs & cruiser Murmansk photographed (ships holding fire) — press Alt+N to RTB & Debrief!'
+            : 'RECON CONFIRMED! Soviet Northern Fleet plotted — press Alt+N to skip RTB or Esc to Debrief!',
+          now, 9500,
+        );
+      }
+    }
+    if (!targetHinted && !activeCampaign && frames > 200 && eng.targets.length > 0) {
       targetHinted = true;
       const t = eng.targets[0]!;
       hud.flash(`${t.data.name} at ${Math.round(t.track.z / 0.3048).toLocaleString('en-US')} ft, crossing about 40 km ahead. T picks it, Backspace picks a Sidewinder, Enter fires.`, now, 7000);
@@ -1113,7 +1522,12 @@ async function boot(): Promise<void> {
       camera.updateMatrixWorld();
       pendingClicks.length = 0;
     } else if (inCockpit()) {
-      const ctx: CockpitContext = { s: sim.state, spec, groundAt: groundAtFn, now, tacan, runway: runwayEnds, otherRunways, bomber, damage: damageWords, avionics: eng.playerFx.avionics, hits: { on: hitsOn, ends: hitsEnds } };
+      const ctx: CockpitContext = {
+        s: sim.state, spec, groundAt: groundAtFn, now, tacan, runway: runwayEnds, otherRunways, bomber, damage: damageWords,
+        avionics: eng.playerFx.avionics, hits: { on: hitsOn, ends: hitsEnds },
+        avionicsData: { radar: eng.radar, rwr: eng.rwr, wso: eng.wso },
+        rain: weather.info().rain,
+      };
       cockpit!.update(dt, { held: (a) => keys.viewHeld(a) }, drawQ, sun, hemi, ctx);
       cockpit!.applyToWorldCamera(camera, drawPos, drawQ);
       for (const c of pendingClicks.splice(0)) {
@@ -1148,6 +1562,22 @@ async function boot(): Promise<void> {
     moveSun(sim.state.time);
     if (post) post.exposure = 1 + 1.5 * (1 - SKY_LIGHT.day);
     weather.update({ dt, warp, paused: paused || sim.state.crashed !== null, camera, viewportPx: renderer.domElement.height, focus });
+    {
+      const wxNow = weather.info();
+      const firstEnv = Number.isNaN(lastEnvSunY);
+      const envChanged = Math.abs(SUN_DIRECTION.y - lastEnvSunY) > 0.04 || Math.abs(wxNow.overcast - lastEnvOv) > 0.10 || Math.abs(wxNow.rain - lastEnvRain) > 0.14;
+      if (firstEnv || (envChanged && now - lastEnvAt > 1500)) {
+        const nextRt = pmrem.fromScene(skyScene, 0, 1, 400000);
+        scene.environment = nextRt.texture;
+        cockpit?.setEnvironment(nextRt.texture);
+        envRt.dispose();
+        envRt = nextRt;
+        lastEnvAt = now;
+        lastEnvSunY = SUN_DIRECTION.y;
+        lastEnvOv = wxNow.overcast;
+        lastEnvRain = wxNow.rain;
+      }
+    }
     airfieldField.update(vista ? vista[0]! : sim.state.pos.x, vista ? vista[1]! : sim.state.pos.y, dt, weather.clock + now / 1000, (x, y) => {
       const w = weather.system.windAt(x, y, 8, sim.state.time, { aglM: 8, land: true });
       return { east: w.x, north: w.y };
@@ -1164,6 +1594,8 @@ async function boot(): Promise<void> {
       worldTrees?.setSun(SUN_DIRECTION, wxInfo.sunVisible);
       worldTrees?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
       worldTrees?.update(camera.position);
+      worldGroundCover?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
+      worldGroundCover?.update(camera.position);
       const spent = performance.now() - t0;
       worldMs += (spent - worldMs) * 0.1;
       worldMsWorst = Math.max(spent, worldMsWorst * 0.995);
@@ -1188,8 +1620,14 @@ async function boot(): Promise<void> {
       if (!(paused || sim.state.crashed)) hazeClock += dt;
       post.setHaze(hazeList, hazeClock);
     }
+    // Hide exterior airframe hull while in F1 cockpit view on ported SF2 aircraft so the exterior canopy/dash never ghosts through the windscreen.
+    const hideExteriorInPit = inCockpit() && !weaponCam && spec.id !== 'tsr2';
+    const prevModelVis = model.root.visible;
+    if (hideExteriorInPit) model.root.visible = false;
+    weather.renderClouds(renderer, camera);
     post?.begin();
     renderer.render(scene, camera);
+    model.root.visible = prevModelVis;
     if (inCockpit() && !weaponCam) {
       post?.captureGlow();
       post?.begin();
@@ -1197,6 +1635,13 @@ async function boot(): Promise<void> {
     }
     post?.finish();
     weaponHud.draw(eng, camera, params.get('hud') === '0', bomber, inCockpit() && !weaponCam);
+    if (theaterMap.visible) {
+      theaterMap.render({
+        state: sim.state, groundAt: groundAtFn, radar: eng.radar, rwr: eng.rwr,
+        groundTargets: eng.strike.ground, airTargets: eng.targets, designatedGroundUid: eng.strike.designatedUid, mission: activeMission,
+        weather: weather.system,
+      });
+    }
     hud.update(sim.state, { fps, simRate, paused, demo: demoActive, cameraMode: rig.mode, warp, buildId: __BUILD_ID__, weather: weather.info().label, damage: inCockpit() ? [] : damageWords }, now); // in the cockpit the head-up display says it
     if (!api.ready) {
       api.ready = true;

@@ -22,21 +22,23 @@ export const PRESS_ACTIONS = [
   'pause', 'timeCompression', 'timeNormal',
   'viewChase', 'viewOrbit', 'viewTower', 'viewCockpit', 'viewCockpitWide', 'viewCockpitNarrow', 'viewCockpitTilted', 'cockpitArt',
   'throttleIdle', 'throttleMilitary', 'throttleReheat',
-  'parkingBrake', 'stabilityAssist', 'restart', 'help', 'invertPitch', 'weatherNext', 'endMission', 'sensorCheck',
+  'parkingBrake', 'stabilityAssist', 'restart', 'help', 'invertPitch', 'endMission', 'sensorCheck',
   'weaponAaNext', 'weaponAaPrev', 'fireWeapon', 'targetAirNext', 'targetAirPrev', 'targetAirClosest', 'viewWeapon', 'viewLosWeapon',
   'dropFlare', 'dropChaff',
   'weaponAgNext', 'weaponAgPrev', 'rippleNext', 'ripplePrev', 'rippleIntervalNext', 'rippleIntervalPrev', 'jettisonStores', 'jettisonTanks',
   'targetGroundNext', 'targetGroundPrev', 'targetGroundClosest', 'tfrToggle', 'tfrClearance', 'tfrRide', 'bayDoors', 'masterArm', 'fuzeToggle', 'hitsToggle',
+  'radioMenu', 'theaterMap', 'skipEncounter', 'ecmJammer', 'radarOff', 'radarModeNext', 'radarModePrev', 'radarRangeNext', 'radarRangePrev', 'radarTargetNext', 'radarTargetPrev', 'radarLock', 'radarDeselect',
 ] as const;
 
 /** Press actions the main loop carries out (the rest are handled inside KeyboardControls). */
 export type KeyEvent =
   | 'gearToggle' | 'parkingBrake' | 'flapsExtend' | 'flapsRetract' | 'stabilityAssist' | 'viewChase' | 'viewOrbit' | 'viewTower'
   | 'viewCockpit' | 'viewCockpitWide' | 'viewCockpitNarrow' | 'viewCockpitTilted' | 'cockpitArt'
-  | 'pause' | 'timeCompression' | 'timeNormal' | 'restart' | 'help' | 'weatherNext' | 'endMission' | 'sensorCheck'
+  | 'pause' | 'timeCompression' | 'timeNormal' | 'restart' | 'help' | 'endMission' | 'sensorCheck'
   | 'weaponAaNext' | 'weaponAaPrev' | 'fireWeapon' | 'targetAirNext' | 'targetAirPrev' | 'targetAirClosest' | 'viewWeapon' | 'viewLosWeapon'
   | 'dropFlare' | 'dropChaff'
   | 'weaponAgNext' | 'weaponAgPrev' | 'rippleNext' | 'ripplePrev' | 'rippleIntervalNext' | 'rippleIntervalPrev' | 'jettisonStores' | 'jettisonTanks'
-  | 'targetGroundNext' | 'targetGroundPrev' | 'targetGroundClosest' | 'tfrToggle' | 'tfrClearance' | 'tfrRide' | 'bayDoors' | 'masterArm' | 'fuzeToggle' | 'hitsToggle';
+  | 'targetGroundNext' | 'targetGroundPrev' | 'targetGroundClosest' | 'tfrToggle' | 'tfrClearance' | 'tfrRide' | 'bayDoors' | 'masterArm' | 'fuzeToggle' | 'hitsToggle'
+  | 'radioMenu' | 'theaterMap' | 'skipEncounter' | 'ecmJammer' | 'radarOff' | 'radarModeNext' | 'radarModePrev' | 'radarRangeNext' | 'radarRangePrev' | 'radarTargetNext' | 'radarTargetPrev' | 'radarLock' | 'radarDeselect';
 
 export const sf2Keymap = parseKeymap(raw, { hold: HOLD_ACTIONS, press: PRESS_ACTIONS });

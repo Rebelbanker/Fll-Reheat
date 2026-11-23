@@ -13,11 +13,14 @@ const jsName = assets.find((f) => f.endsWith('.js'));
 if (!jsName) throw new Error('No built game found. Run `npm run build` first.');
 
 let js = readFileSync(`dist/assets/${jsName}`, 'utf8');
-for (const name of assets.filter((f) => /\.(f32|glb)$/.test(f))) {
-  const dataUrl = `data:application/octet-stream;base64,${readFileSync(`dist/assets/${name}`).toString('base64')}`;
+for (const name of assets.filter((f) => /\.(f32|glb|jpg|jpeg|png)$/.test(f))) {
+  const mime = /\.png$/i.test(name) ? 'image/png' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : 'application/octet-stream';
+  const dataUrl = `data:${mime};base64,${readFileSync(`dist/assets/${name}`).toString('base64')}`;
   const ref = `new URL("${name}",import.meta.url).href`;
-  if (!js.includes(ref)) throw new Error(`Could not find the reference to ${name} in the game code.`);
-  js = js.split(ref).join(JSON.stringify(dataUrl));
+  const altRef = `"./assets/${name}"`;
+  if (js.includes(ref)) js = js.split(ref).join(JSON.stringify(dataUrl));
+  else if (js.includes(altRef)) js = js.split(altRef).join(JSON.stringify(dataUrl));
+  else throw new Error(`Could not find the reference to ${name} in the game code.`);
 }
 // An inline script must not contain a closing script tag.
 js = js.split('</script').join('<\\/script');

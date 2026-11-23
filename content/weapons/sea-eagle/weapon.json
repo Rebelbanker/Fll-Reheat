@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "sea-eagle",
+  "name": "BAe Sea Eagle Anti-Ship Missile",
+  "class": "ashm",
+  "inServiceYear": 1985,
+  "physical": {
+    "massKg": 580,
+    "lengthM": 4.14,
+    "diameterM": 0.40,
+    "spanM": 1.20,
+    "carriageDragAreaM2": 0.14,
+    "rcsM2": 0.35,
+    "drawing": "none"
+  },
+  "carriage": {
+    "stations": ["pylon"],
+    "launcherMassKg": 45,
+    "launcherDragAreaM2": 0.02
+  },
+  "seeker": {
+    "kind": "radar",
+    "band": "radar-x",
+    "fovDeg": 24,
+    "gimbalDeg": 45,
+    "trackRateDegS": 20,
+    "memoryS": 5.0,
+    "settleS": 0.4,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.4,
+    "noiseDeg": 0.2,
+    "refRangeM": 30000,
+    "radar": { "notchMs": 0, "clutterElevDeg": 0, "maxRangeM": 110000 }
+  },
+  "motor": {
+    "propellantKg": 120,
+    "boostThrustN": 5200,
+    "boostTimeS": 5.0,
+    "sustainThrustN": 3500,
+    "sustainTimeS": 260.0
+  },
+  "aero": {
+    "refAreaM2": 0.125,
+    "cdMach": [[0, 0.24], [0.7, 0.26], [0.85, 0.30], [1.0, 0.55]],
+    "maxG": 8
+  },
+  "guidance": {
+    "law": "pn",
+    "navGain": 3.0,
+    "maxFlightS": 380,
+    "minSpeedMs": 140
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 230,
+    "explosiveKgTnt": 140,
+    "fragments": { "count": 4000, "massG": 20, "speedMs": 2000 }
+  },
+  "fuze": {
+    "type": "impact-delay",
+    "armingS": 4.0,
+    "delayS": 0.04
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "seeker.radar.maxRangeM", "inServiceYear"],
+      "status": "cited",
+      "note": "British Aerospace Sea Eagle sea-skimming turbojet anti-ship missile: 580 kg, 4.14 m long, 400 mm dia, 1.20 m span, 230 kg semi-armour-piercing warhead, 110+ km range, entered RAF/RN service 1985."
+    },
+    {
+      "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.kind", "seeker.band", "seeker.fovDeg", "seeker.gimbalDeg", "seeker.trackRateDegS", "seeker.memoryS", "seeker.settleS", "seeker.acquireSnr", "seeker.loseSnr", "seeker.noiseDeg", "seeker.refRangeM", "seeker.radar.notchMs", "seeker.radar.clutterElevDeg", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Microturbo TRI 60 turbojet cruise profile (~M0.85 sea-skimmer), active X-band seeker and warhead fragmentation estimated."
+    }
+  ]
+}

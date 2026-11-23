@@ -16,7 +16,10 @@ const effectOf = (id: string): StoresEffect => loadoutEffect(spec, id, weapons).
 
 describe('weapon data files', () => {
   it('load and check, one folder per weapon, every number labelled cited or estimated', () => {
-    expect([...weapons.keys()].sort()).toEqual(['aim-9-rear-test', 'aim-9l', 'mc-1000', 'mc-1000-ret', 'pave-spike', 'paveway-ii-1000', 'skyflash']);
+    expect([...weapons.keys()].sort()).toEqual([
+      'agm-65d', 'aim-9-rear-test', 'aim-9l', 'alarm', 'bl755', 'mc-1000', 'mc-1000-ret',
+      'pave-spike', 'paveway-ii-1000', 'sea-eagle', 'sky-shadow', 'skyflash', 'tiald',
+    ]);
     const aim9 = weapons.get('aim-9l')!;
     expect(aim9.physical.massKg).toBe(85.3);
     expect(aim9.warhead!.totalMassKg).toBe(9.4);

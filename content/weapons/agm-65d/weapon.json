@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "agm-65d",
+  "name": "AGM-65D Maverick (IIR)",
+  "class": "agm-tv",
+  "inServiceYear": 1983,
+  "physical": {
+    "massKg": 220,
+    "lengthM": 2.49,
+    "diameterM": 0.305,
+    "spanM": 0.72,
+    "carriageDragAreaM2": 0.08,
+    "rcsM2": 0.25,
+    "drawing": "none"
+  },
+  "carriage": {
+    "stations": ["pylon"],
+    "launcherMassKg": 40,
+    "launcherDragAreaM2": 0.015
+  },
+  "seeker": {
+    "kind": "tv",
+    "band": "ir",
+    "fovDeg": 5,
+    "gimbalDeg": 30,
+    "trackRateDegS": 20,
+    "memoryS": 1.5,
+    "settleS": 0.4,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.4,
+    "noiseDeg": 0.15,
+    "refRangeM": 16000
+  },
+  "motor": {
+    "propellantKg": 55,
+    "boostThrustN": 18000,
+    "boostTimeS": 2.5,
+    "sustainThrustN": 5200,
+    "sustainTimeS": 8.0
+  },
+  "aero": {
+    "refAreaM2": 0.073,
+    "cdMach": [[0, 0.42], [0.8, 0.45], [1.0, 0.72], [1.3, 0.78]],
+    "maxG": 14
+  },
+  "guidance": {
+    "law": "pn",
+    "navGain": 3.5,
+    "maxFlightS": 65,
+    "minSpeedMs": 110
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 57,
+    "explosiveKgTnt": 38,
+    "fragments": { "count": 2500, "massG": 10, "speedMs": 2200 }
+  },
+  "fuze": {
+    "type": "impact",
+    "armingS": 1.2
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],
+      "status": "cited",
+      "note": "Hughes AGM-65D imaging-infrared Maverick: 220 kg, 2.49 m long, 305 mm dia, 0.72 m span, 57 kg shaped-charge warhead, in service 1983."
+    },
+    {
+      "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Imaging IR seeker lock range, solid rocket motor, aerodynamic drag and anti-armor warhead lethality estimated."
+    }
+  ]
+}

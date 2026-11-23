@@ -1,11 +1,13 @@
-// Highway in the sky (src/cockpit/hits.ts): where the approach tunnel's boxes stand for an aircraft lined up, off to one side, low or high, and whether
-// they land where the head-up display's flight path marker says the aircraft is going.
+// Highway in the sky (src/cockpit/hits.ts): the approach tunnel is fixed to the runway (it starts at the threshold and climbs the 3 degree slope out
+// along the centre line, whatever the aircraft does), is offered only within range, and lands where the head-up display's flight path marker says the
+// aircraft is going when it is flying down it.
 import { describe, expect, it } from 'vitest';
 import { DEG, Simulation, attitudeFromEuler, flatRunwayWorld, type SimState } from '../src/sim';
 import { flightPathMarker, pointOnHud } from '../src/cockpit/avionics';
 import {
-  HITS_AIM_BEYOND_M, HITS_BOX_H_M, HITS_BOX_W_M, HITS_CAPTURE_DEG, HITS_GLIDE_DEG, HITS_MAX_BOXES, HITS_RANGE_M, HITS_SPACING_MAX_M, HITS_SPACING_MIN_M, HITS_STEEP_DEG,
-  approachEnds, approachPosition, chooseApproach, glideHeight, hitsBoxes, hitsCorners, hitsReadout, hitsSpacingM, pathAt, runwayNumber,
+  HITS_AIM_BEYOND_M, HITS_BOX_H_M, HITS_BOX_W_M, HITS_BOX_W_MIN_M, HITS_GLIDE_DEG, HITS_OFF_ALONG_M, HITS_PASSED_M, HITS_RANGE_M, HITS_STEP_GROWTH, HITS_STEP_MIN_M,
+  approachEnds, approachPosition, chooseApproach, glideHeight, hitsBoxAt, hitsBoxes, hitsCorners, hitsLabel, hitsLeadIndex, hitsReachM, hitsReadout, hitsRunwayOutline, hitsStations,
+  runwayApproaches, runwayNumber,
 } from '../src/cockpit/hits';
 import { loadSpec, runway } from './helpers';
 
@@ -73,7 +75,7 @@ describe('which approach to draw', () => {
   it('draws nothing when flying away, over the runway, far off, or far out to the side', () => {
     expect(chooseApproach(ends, { x: -6500, y: 0 }, 270 * DEG)).toBeNull(); // heading away from it (and the other end is behind)
     expect(chooseApproach(ends, { x: 0, y: 0 }, 90 * DEG)).toBeNull();
-    expect(chooseApproach(ends, { x: -1500 - HITS_RANGE_M - 1000, y: 0 }, 90 * DEG)).toBeNull();
+    expect(chooseApproach(ends, { x: -1500 - HITS_RANGE_M - 1000, y: 0 }, 90 * DEG)).toBeNull(); // beyond 20 km
     expect(chooseApproach(ends, { x: -3500, y: 8000 }, 90 * DEG)).toBeNull(); // 76 degrees off the extended centre line
   });
 
@@ -83,102 +85,161 @@ describe('which approach to draw', () => {
   });
 });
 
-describe('the path', () => {
-  it('is the centre line at glide-slope height for an aircraft that is lined up and on the slope', () => {
-    const ac = { along: 6000, lateral: 0, z: glideHeight(east, 6000) };
-    for (const a of [5000, 3000, 1000, 0]) {
-      const p = pathAt(east, ac, a);
-      expect(p.lateral).toBeCloseTo(0, 9);
-      expect(p.z).toBeCloseTo(glideHeight(east, a), 6);
-    }
+describe('range', () => {
+  it('is 20 km at most, for a runway over 1.3 km, and shorter for a short strip', () => {
+    expect(HITS_RANGE_M).toBe(20000);
+    expect(hitsReachM(3000)).toBe(20000);
+    expect(hitsReachM(2000)).toBe(20000);
+    expect(hitsReachM(1000)).toBe(15000);
+    expect(hitsReachM(500)).toBe(7500);
+    expect(hitsReachM(200)).toBeGreaterThanOrEqual(6000);
   });
 
-  it('closes on the centre line at the capture angle and is straight for the last 1.5 km', () => {
-    const ac = { along: 8000, lateral: 1000, z: glideHeight(east, 8000) };
-    const reach = 1000 / tan(HITS_CAPTURE_DEG);
-    expect(pathAt(east, ac, 8000).lateral).toBeCloseTo(1000, 6);
-    expect(pathAt(east, ac, 8000 - reach / 2).lateral).toBeCloseTo(500, 6);
-    expect(pathAt(east, ac, 8000 - reach).lateral).toBeCloseTo(0, 6);
-    expect(pathAt(east, ac, 1500).lateral).toBeCloseTo(0, 9);
-    // So close in that there is no room to capture: the path is straight at once.
-    const close = { along: 1200, lateral: 500, z: glideHeight(east, 1200) };
-    expect(pathAt(east, close, 800).lateral).toBeCloseTo(0, 9);
+  it('offers the approach inside 20 km of the threshold and not outside it', () => {
+    expect(chooseApproach(ends, { x: -1500 - 19000, y: 0 }, 90 * DEG)?.id).toBe('09');
+    expect(chooseApproach(ends, { x: -1500 - 21000, y: 0 }, 90 * DEG)).toBeNull();
+    // The range is the distance to the threshold, not just the distance along the course.
+    expect(chooseApproach(ends, { x: -1500 - 12000, y: 17000 }, 90 * DEG)).toBeNull(); // 20.8 km away though only 12 km out, and 55 degrees off the line
+    expect(chooseApproach(ends, { x: -1500 - 12000, y: 12000 }, 90 * DEG)?.id).toBe('09'); // 17 km away, 45 degrees off
   });
 
-  it('holds height from below until the slope comes up to it, then follows the slope', () => {
-    const z = glideHeight(east, 9000) - 400;
-    const ac = { along: 9000, lateral: 0, z };
-    expect(pathAt(east, ac, 7000).z).toBeCloseTo(z, 9);
-    // The slope reaches this height where (a + aim) * tan(3 deg) = z - ground.
-    const capture = (z - GROUND) / tan(HITS_GLIDE_DEG) - HITS_AIM_BEYOND_M;
-    expect(pathAt(east, ac, capture + 200).z).toBeCloseTo(z, 9);
-    expect(pathAt(east, ac, capture - 500).z).toBeCloseTo(glideHeight(east, capture - 500), 6);
+  it('goes off over the last 200 m to the threshold (the flare)', () => {
+    expect(chooseApproach(ends, { x: -1500 - (HITS_OFF_ALONG_M + 50), y: 0 }, 90 * DEG)?.id).toBe('09');
+    expect(chooseApproach(ends, { x: -1500 - (HITS_OFF_ALONG_M - 50), y: 0 }, 90 * DEG)).toBeNull();
   });
 
-  it('descends from above no steeper than the steep limit, then follows the slope', () => {
-    const ac = { along: 9000, lateral: 0, z: glideHeight(east, 9000) + 300 };
-    let last = pathAt(east, ac, 9000).z;
-    for (let a = 8800; a >= 0; a -= 200) {
-      const p = pathAt(east, ac, a);
-      expect(p.z).toBeLessThanOrEqual(last + 1e-9);
-      expect((last - p.z) / 200).toBeLessThanOrEqual(tan(HITS_STEEP_DEG) + 1e-9);
-      expect(p.z).toBeGreaterThanOrEqual(glideHeight(east, a) - 1e-9);
-      last = p.z;
-    }
-    expect(pathAt(east, ac, 0).z).toBeCloseTo(glideHeight(east, 0), 6);
+  it('takes the runway width from the game data', () => {
+    const rws = runwayApproaches({ id: '10/28', widthM: 45, ends: [{ id: '10', xM: -1500, yM: 0, elevationM: 50 }, { id: '28', xM: 1500, yM: 0, elevationM: 50 }] }, 'BIKF');
+    expect(rws.map((r) => r.widthM)).toEqual([45, 45]);
+    expect(rws[0]!.airfield).toBe('BIKF');
   });
 });
 
-describe('the boxes', () => {
+describe('where the boxes stand', () => {
+  it('starts at the threshold, close together near the runway, and spreads out with distance, up to the 20 km range', () => {
+    const st = hitsStations();
+    expect(st[0]).toBe(0);
+    expect(st[1]).toBe(HITS_STEP_MIN_M);
+    for (let i = 1; i < st.length; i++) {
+      const gap = st[i]! - st[i - 1]!;
+      expect(gap).toBeGreaterThanOrEqual(HITS_STEP_MIN_M - 1e-9);
+      expect(gap).toBeCloseTo(Math.max(HITS_STEP_MIN_M, st[i - 1]! * HITS_STEP_GROWTH), 9);
+    }
+    expect(st[st.length - 1]!).toBeLessThanOrEqual(HITS_RANGE_M);
+    expect(st[st.length - 1]!).toBeGreaterThan(HITS_RANGE_M * 0.9);
+    expect(st.length).toBeGreaterThan(30);
+    expect(st.length).toBeLessThan(80);
+    expect(hitsStations(6000)[hitsStations(6000).length - 1]!).toBeLessThanOrEqual(6000);
+  });
+
+  it('puts the first box on the runway at the threshold, on the centre line, 16 m up, with its foot on the ground and its width that of the runway', () => {
+    const rw = { ...east, widthM: 45 };
+    const b = hitsBoxAt(rw, 0);
+    expect(b.x).toBeCloseTo(-1500, 9);
+    expect(b.y).toBeCloseTo(0, 9);
+    expect(b.z).toBeCloseTo(GROUND + HITS_AIM_BEYOND_M * tan(HITS_GLIDE_DEG), 9);
+    expect(b.heading).toBeCloseTo(east.course, 9);
+    const [tl, tr, br, bl] = hitsCorners(b);
+    expect(br.z).toBeGreaterThanOrEqual(GROUND - 1e-9); // never below the runway
+    expect(bl.z).toBeCloseTo(GROUND, 6); // standing on it
+    expect(tl.z).toBeGreaterThan(b.z);
+    expect(Math.hypot(tr.x - tl.x, tr.y - tl.y)).toBeCloseTo(45, 6);
+  });
+
+  it('climbs the 3 degree slope along the extended centre line, straight out from the runway', () => {
+    for (const along of [0, 400, 1000, 5000, 12000, 19000]) {
+      const b = hitsBoxAt(east, along);
+      expect(b.x).toBeCloseTo(-1500 - along, 6);
+      expect(b.y).toBeCloseTo(0, 9);
+      expect(b.z).toBeCloseTo(glideHeight(east, along), 9);
+    }
+    // And for a runway pointing another way.
+    const b = hitsBoxAt(west, 7000);
+    expect(b.x).toBeCloseTo(1500 + 7000, 6);
+    expect(b.y).toBeCloseTo(0, 6);
+    const rise = hitsBoxAt(east, 7000).z - hitsBoxAt(east, 2000).z;
+    expect(rise / 5000).toBeCloseTo(tan(HITS_GLIDE_DEG), 9);
+  });
+
+  it('narrows from the full box to the runway width at the threshold, and never goes below the ground', () => {
+    const rw = { ...east, widthM: 45 };
+    let last = 0;
+    for (const along of hitsStations()) {
+      const b = hitsBoxAt(rw, along);
+      expect(b.widthM!).toBeGreaterThanOrEqual(last - 1e-9); // only widens going out
+      expect(b.widthM!).toBeLessThanOrEqual(HITS_BOX_W_M);
+      expect(b.heightM!).toBeLessThanOrEqual(HITS_BOX_H_M);
+      expect(b.z - b.heightM! / 2).toBeGreaterThanOrEqual(GROUND - 1e-9);
+      last = b.widthM!;
+    }
+    expect(hitsBoxAt(rw, 0).widthM).toBe(45);
+    expect(hitsBoxAt(rw, 15000).widthM).toBe(HITS_BOX_W_M);
+    // A narrow gravel strip: the tunnel is no narrower than the minimum.
+    expect(hitsBoxAt({ ...east, widthM: 12 }, 0).widthM).toBe(HITS_BOX_W_MIN_M);
+    expect(hitsBoxAt(east, 0).widthM).toBe(HITS_BOX_W_MIN_M); // unknown width
+  });
+
+  it('outlines the runway on the ground from its threshold to its far end', () => {
+    const [nl, nr, fr, fl] = hitsRunwayOutline({ ...east, widthM: 45 });
+    expect(nl.x).toBeCloseTo(-1500, 6);
+    expect(fr.x).toBeCloseTo(1500, 6);
+    expect(Math.hypot(nr.x - nl.x, nr.y - nl.y)).toBeCloseTo(45, 6);
+    expect(nr.y).toBeLessThan(nl.y); // heading east: right is south
+    for (const c of [nl, nr, fr, fl]) expect(c.z).toBe(GROUND);
+  });
+});
+
+describe('the boxes ahead of an aircraft', () => {
   const onSlope = { x: -1500 - 6000, y: 0, z: glideHeight(east, 6000) };
 
-  it('stands at whole multiples of the spacing along the course, ahead of the aircraft, nearest first, stopping at the threshold', () => {
-    const speed = 100;
-    const step = hitsSpacingM(speed);
-    const boxes = hitsBoxes(east, onSlope, speed);
-    expect(boxes.length).toBeGreaterThan(3);
-    expect(boxes.length).toBeLessThanOrEqual(HITS_MAX_BOXES);
-    expect(boxes[0]!.along).toBeLessThanOrEqual(6000 - 0.5 * step + 1e-6);
-    for (let i = 0; i < boxes.length; i++) {
-      expect(boxes[i]!.along % step).toBeCloseTo(0, 6);
-      expect(boxes[i]!.along).toBeGreaterThanOrEqual(0);
-      if (i > 0) expect(boxes[i - 1]!.along - boxes[i]!.along).toBeCloseTo(step, 6);
+  it('are every box between the aircraft and the runway, nearest the aircraft first, down to the one at the threshold', () => {
+    const boxes = hitsBoxes(east, onSlope);
+    expect(boxes.length).toBeGreaterThan(15);
+    expect(boxes[0]!.along).toBeLessThanOrEqual(6000 - HITS_PASSED_M);
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.along).toBeLessThan(boxes[i - 1]!.along);
+    expect(boxes[boxes.length - 1]!.along).toBe(0);
+  });
+
+  it('are the same boxes in the same places wherever the aircraft is: the path belongs to the runway, not to the aircraft', () => {
+    const a = hitsBoxes(east, onSlope);
+    const high = hitsBoxes(east, { x: onSlope.x - 40, y: 800, z: glideHeight(east, 6040) + 900 }); // off to one side and high
+    const low = hitsBoxes(east, { x: onSlope.x - 40, y: -1200, z: GROUND + 150 });
+    const byAlong = new Map(a.map((q) => [q.along, q]));
+    for (const other of [high, low]) {
+      let shared = 0;
+      for (const q of other) {
+        const p = byAlong.get(q.along);
+        if (!p) continue;
+        shared++;
+        expect(q.x).toBeCloseTo(p.x, 9);
+        expect(q.y).toBeCloseTo(p.y, 9);
+        expect(q.z).toBeCloseTo(p.z, 9);
+        expect(q.heading).toBeCloseTo(p.heading, 9);
+      }
+      expect(shared).toBeGreaterThan(10);
     }
   });
 
-  it('keeps the same boxes in the same places as the aircraft moves along the slope (they do not slide with it)', () => {
-    const a = hitsBoxes(east, onSlope, 100);
-    const moved = { x: onSlope.x + 30, y: 0, z: glideHeight(east, 5970) };
-    const b = hitsBoxes(east, moved, 100);
-    const pos = new Map(a.map((q) => [q.along, q]));
-    let shared = 0;
-    for (const q of b) {
-      const p = pos.get(q.along);
-      if (!p) continue;
-      shared++;
-      expect(q.x).toBeCloseTo(p.x, 6);
-      expect(q.z).toBeCloseTo(p.z, 6);
-    }
-    expect(shared).toBeGreaterThan(2);
-  });
-
-  it('lies on the centre line and the slope, pointing down the course, for an aircraft on the path', () => {
-    for (const q of hitsBoxes(east, onSlope, 130)) {
-      expect(q.y).toBeCloseTo(0, 6);
-      expect(q.z).toBeCloseTo(glideHeight(east, q.along), 6);
-      expect(q.heading).toBeCloseTo(east.course, 6);
+  it('every one lies on the centre line, at the glide slope height, pointing down the course', () => {
+    for (const pos of [onSlope, { x: -9000, y: 1500, z: 900 }]) {
+      for (const q of hitsBoxes(east, pos)) {
+        expect(q.y).toBeCloseTo(0, 6);
+        expect(q.z).toBeCloseTo(glideHeight(east, q.along), 6);
+        expect(q.heading).toBeCloseTo(east.course, 6);
+      }
     }
   });
 
-  it('turns the boxes towards the centre line for an aircraft off to one side', () => {
-    const right = { x: -1500 - 8000, y: -1000, z: glideHeight(east, 8000) }; // south of an eastbound course: to its right
-    const boxes = hitsBoxes(east, right, 130);
-    expect(boxes[0]!.y).toBeLessThan(0);
-    expect(boxes[0]!.y).toBeGreaterThan(-1000);
-    // On the capture leg the path runs about the capture angle off the course, towards the line (north of east).
-    expect(boxes[0]!.heading).toBeCloseTo(east.course - HITS_CAPTURE_DEG * DEG, 1);
-    const last = boxes[boxes.length - 1]!;
-    expect(Math.abs(last.y)).toBeLessThan(Math.abs(boxes[0]!.y));
+  it('drops the boxes the aircraft has passed, and none are left at the threshold', () => {
+    const near = hitsBoxes(east, { x: -1500 - 700, y: 0, z: glideHeight(east, 700) });
+    expect(near.map((b) => b.along)).toEqual([600, 400, 200, 0].filter((a) => a <= 700 - HITS_PASSED_M));
+    expect(hitsBoxes(east, { x: -1500 + 100, y: 0, z: 60 })).toHaveLength(0); // past the threshold
+  });
+
+  it('never goes beyond the runway\'s own range, so a short strip has a short tunnel', () => {
+    const strip = { ...east, lengthM: 500 };
+    const boxes = hitsBoxes(strip, { x: -1500 - 7000, y: 0, z: glideHeight(strip, 7000) });
+    expect(boxes[0]!.along).toBeLessThanOrEqual(hitsReachM(500));
   });
 
   it('has a box width and height that make it flyable but not enormous', () => {
@@ -192,12 +253,6 @@ describe('the boxes', () => {
     expect(HITS_BOX_H_M).toBeLessThan(HITS_BOX_W_M);
   });
 
-  it('spaces boxes by time, within limits', () => {
-    expect(hitsSpacingM(0)).toBe(HITS_SPACING_MIN_M);
-    expect(hitsSpacingM(5000)).toBe(HITS_SPACING_MAX_M);
-    expect(hitsSpacingM(120)).toBeGreaterThan(hitsSpacingM(80));
-  });
-
   it('reports how far off the aircraft is', () => {
     const r = hitsReadout(east, { x: -1500 - 4000, y: -50, z: glideHeight(east, 4000) + 80 });
     expect(r.id).toBe('09');
@@ -206,6 +261,43 @@ describe('the boxes', () => {
     expect(r.verticalM).toBeCloseTo(80, 6);
     const past = hitsReadout(east, { x: 0, y: 0, z: 60 });
     expect(past.rangeM).toBeLessThan(0);
+  });
+});
+
+describe('the label', () => {
+  it('names the airfield and runway, and calls an airstrip with no code of its own a strip', () => {
+    expect(hitsLabel({ ...east, airfield: 'BIKF', id: '28' })).toBe('BIKF 28');
+    expect(hitsLabel({ ...east, airfield: 'IS-0005', id: '08R' })).toBe('IS-0005 08R');
+    expect(hitsLabel({ ...east, airfield: 'is-airstrip-near-baeir-6645', id: '09' })).toBe('STRIP 09');
+    expect(hitsLabel({ ...east, id: '09' })).toBe('09');
+  });
+});
+
+describe('which box the way-in arrow points at', () => {
+  const at = (along: number, lateral: number, dz: number) => ({ x: -1500 - along, y: -lateral, z: glideHeight(east, along) + dz });
+
+  it('is the nearest box for an aircraft on the path', () => {
+    const pos = at(6000, 0, 0);
+    expect(hitsLeadIndex(east, pos, hitsBoxes(east, pos))).toBe(0);
+  });
+
+  it('is further along the path the further the aircraft is off it, to the side or above', () => {
+    const lined = at(9000, 0, 0);
+    const side = at(9000, 1500, 0);
+    const high = at(9000, 0, 400);
+    const lead = (p: typeof lined) => hitsBoxes(east, p)[hitsLeadIndex(east, p, hitsBoxes(east, p))]!.along;
+    expect(lead(side)).toBeLessThan(lead(lined));
+    expect(lead(high)).toBeLessThan(lead(lined));
+    // Closing 1500 m at 28 degrees takes about 2.8 km.
+    expect(lead(side)).toBeLessThanOrEqual(9000 - 1500 / tan(28));
+    expect(lead(side)).toBeGreaterThan(9000 - 1500 / tan(28) - 600);
+  });
+
+  it('is the last box (the threshold) when there is no room left to close on it', () => {
+    const pos = at(1500, 3000, 0);
+    const boxes = hitsBoxes(east, pos);
+    expect(boxes[hitsLeadIndex(east, pos, boxes)]!.along).toBe(0);
+    expect(hitsLeadIndex(east, pos, [])).toBe(0);
   });
 });
 
@@ -226,7 +318,7 @@ describe('on the display', () => {
     const s = flying(p, east.course, 3 * DEG, -HITS_GLIDE_DEG);
     const fpm = flightPathMarker(s);
     expect(fpm.valid).toBe(true);
-    const box = hitsBoxes(east, s.pos, 110)[0]!;
+    const box = hitsBoxes(east, s.pos)[0]!;
     const t = pointOnHud(s, { x: box.x, y: box.y, z: box.z })!;
     expect(t).not.toBeNull();
     expect(Math.abs(t.x - fpm.x)).toBeLessThan(0.01);
@@ -238,7 +330,7 @@ describe('on the display', () => {
     const p = { x: -1500 - 6000, y: -300, z: glideHeight(east, 6000) + 120 };
     const s = flying(p, east.course, 3 * DEG, -HITS_GLIDE_DEG);
     const fpm = flightPathMarker(s);
-    const box = hitsBoxes(east, s.pos, 110)[0]!;
+    const box = hitsBoxes(east, s.pos)[0]!;
     const t = pointOnHud(s, { x: box.x, y: box.y, z: box.z })!;
     expect(t.x).toBeLessThan(fpm.x); // fly left to meet it
     expect(t.y).toBeLessThan(fpm.y); // and down
@@ -247,7 +339,7 @@ describe('on the display', () => {
   it('puts the four corners of a box in order around its middle', () => {
     const p = { x: -1500 - 3000, y: 0, z: glideHeight(east, 3000) };
     const s = flying(p, east.course, 3 * DEG, -HITS_GLIDE_DEG);
-    const box = hitsBoxes(east, s.pos, 110)[0]!;
+    const box = hitsBoxes(east, s.pos)[0]!;
     const [tl, tr, br, bl] = hitsCorners(box).map((c) => pointOnHud(s, c)!);
     expect(tl!.x).toBeLessThan(tr!.x);
     expect(bl!.x).toBeLessThan(br!.x);

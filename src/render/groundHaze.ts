@@ -84,7 +84,10 @@ const FRAGMENT = (): string => /* glsl */ `
 	#else
 		float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
 	#endif
-	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+	// Height-stratified aerial perspective: mountain ridges & upper air scatter cooler Rayleigh blue, low valleys pool warmer silver sea-mist.
+	float altBlue = smoothstep( 120.0, 1100.0, max( vFogY, 0.0 ) ) * smoothstep( 3000.0, 26000.0, vFogDepth );
+	vec3 aerialCol = mix( fogColor, fogColor * vec3( 0.86, 0.94, 1.11 ), altBlue * 0.65 );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, aerialCol, fogFactor );
 #endif
 `;
 

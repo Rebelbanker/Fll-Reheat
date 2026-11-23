@@ -4,6 +4,7 @@ import {
 } from 'three';
 import type { StoreSpec } from '../sim';
 import { makeBomb } from './bombModel';
+import { cloneWeaponModel } from './weaponModels';
 
 // An AIM-9L Sidewinder and the wingtip rail it hangs on, drawn from simple shapes. The model is original (nothing traced or
 // copied); the dimensions are the published ones, and the paint and small details are artistic.
@@ -170,14 +171,15 @@ export function makeStore(spec: StoreSpec): Group {
   return outer;
 }
 
-/** A bomb on the airframe (build W1): in the bay it hangs free (the doors are drawn by the aircraft model); on a wing pylon it hangs from a stub pylon. */
+/** A bomb, missile or pod on the airframe: prefers a real ported 3D .glb weapon model when available, falling back to procedural geometry. */
 function makeBombStore(spec: StoreSpec): Group {
   const outer = new Group();
   const L = spec.lengthM ?? 2.2;
   const D = spec.diameterM ?? 0.43;
-  const bomb = makeBomb(L, D, !!spec.retarded);
-  bomb.group.name = 'missile'; // hidden when it is dropped, like a missile (the pylon stays)
-  outer.add(bomb.group);
+  const glb = spec.weaponId ? cloneWeaponModel(spec.weaponId, L) : null;
+  const storeObj = glb ?? makeBomb(L, D, !!spec.retarded).group;
+  storeObj.name = 'missile'; // hidden when it is dropped, like a missile (the pylon stays)
+  outer.add(storeObj);
   if (!spec.inBay) {
     const pylon = new Mesh(new BoxGeometry(0.1, D * 0.9, L * 0.55), dark);
     pylon.position.set(0, D * 0.95, 0);

@@ -130,6 +130,43 @@ export class Sound {
     this.burstOfNoise(Math.min(distanceM / 340, 20), 1.6, 300, vol);
   }
 
+  /** Cockpit ICS headset mic-click squelch before a WSO/RIO callout (plus brief double-chirp on urgent warnings). */
+  intercom(urgent = false): void {
+    if (!this.ctx || !this.noise || !this.master) return;
+    const t = this.ctx.currentTime;
+    // Bandpass radio squelch pop (35 ms)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1550;
+    bp.Q.value = 2.6;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.linearRampToValueAtTime(urgent ? 0.24 : 0.16, t + 0.006);
+    ng.gain.exponentialRampToValueAtTime(0.0005, t + 0.042);
+    src.connect(bp).connect(ng).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.05);
+
+    if (urgent) {
+      // Short 2-tone cockpit attention beep (960 Hz -> 1280 Hz)
+      for (let k = 0; k < 2; k++) {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.value = k === 0 ? 960 : 1280;
+        const g = this.ctx.createGain();
+        const ts = t + k * 0.085;
+        g.gain.setValueAtTime(0.0001, ts);
+        g.gain.linearRampToValueAtTime(0.14, ts + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0005, ts + 0.072);
+        osc.connect(g).connect(this.master);
+        osc.start(ts);
+        osc.stop(ts + 0.08);
+      }
+    }
+  }
+
   pause(paused: boolean): void {
     if (!this.ctx) return;
     if (paused && this.ctx.state === 'running') void this.ctx.suspend();

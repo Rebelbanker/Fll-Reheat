@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "alarm",
+  "name": "BAe ALARM Anti-Radiation Missile",
+  "class": "agm-arm",
+  "inServiceYear": 1986,
+  "physical": {
+    "massKg": 268,
+    "lengthM": 4.24,
+    "diameterM": 0.23,
+    "spanM": 0.73,
+    "carriageDragAreaM2": 0.065,
+    "rcsM2": 0.14,
+    "drawing": "none"
+  },
+  "carriage": {
+    "stations": ["pylon"],
+    "launcherMassKg": 30,
+    "launcherDragAreaM2": 0.012
+  },
+  "seeker": {
+    "kind": "radar",
+    "band": "radar-x",
+    "fovDeg": 30,
+    "gimbalDeg": 45,
+    "trackRateDegS": 25,
+    "memoryS": 12.0,
+    "settleS": 0.25,
+    "acquireSnr": 0.8,
+    "loseSnr": 0.3,
+    "noiseDeg": 0.25,
+    "refRangeM": 65000,
+    "radar": { "notchMs": 0, "clutterElevDeg": 0, "maxRangeM": 93000 }
+  },
+  "motor": {
+    "propellantKg": 95,
+    "boostThrustN": 28000,
+    "boostTimeS": 4.0,
+    "sustainThrustN": 6500,
+    "sustainTimeS": 16.0
+  },
+  "aero": {
+    "refAreaM2": 0.0415,
+    "cdMach": [[0, 0.38], [0.8, 0.40], [1.1, 0.75], [2.2, 0.58]],
+    "maxG": 16
+  },
+  "guidance": {
+    "law": "pn",
+    "navGain": 3.5,
+    "maxFlightS": 140,
+    "minSpeedMs": 140
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 45,
+    "explosiveKgTnt": 24,
+    "fragments": { "count": 4000, "massG": 6, "speedMs": 2300 }
+  },
+  "fuze": {
+    "type": "proximity-rf",
+    "armingS": 2.0,
+    "proximityM": 10
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "seeker.radar.maxRangeM"],
+      "status": "cited",
+      "note": "British Aerospace ALARM (Air-Launched Anti-Radiation Missile): 268 kg, 4.24 m long, 230 mm dia, 0.73 m span, ~93 km max range (accelerated for 1986 Cold War timeline)."
+    },
+    {
+      "fields": ["class", "inServiceYear", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.kind", "seeker.band", "seeker.fovDeg", "seeker.gimbalDeg", "seeker.trackRateDegS", "seeker.memoryS", "seeker.settleS", "seeker.acquireSnr", "seeker.loseSnr", "seeker.noiseDeg", "seeker.refRangeM", "seeker.radar.notchMs", "seeker.radar.clutterElevDeg", "motor.*", "aero.*", "guidance.*", "warhead.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Passive RF homing seeker with 12 s emitter-shutdown memory, dual-stage motor, drag and fragmentation warhead estimated."
+    }
+  ]
+}

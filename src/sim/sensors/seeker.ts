@@ -49,8 +49,21 @@ export interface SeekerSpec {
    * Radars: the speed (towards the radar) below which a target over the ground hides in the ground echo, and the range limit. A Doppler radar
    * also tells things apart whose speeds towards it differ by more than dopplerGateMs; a pulse radar, things farther apart in range than
    * rangeGateM. Chaff moves with the air, so it only fools a Doppler radar when the target flies across the beam.
+   * Optional 1980s low-altitude effects: clutterLossDb (SNR loss against surface clutter), multipathAltM/multipathNoiseDeg (angle jitter and
+   * lobe fading near the ground/sea), and minAltM (hard minimum engagement floor).
    */
-  radar?: { notchMs: number; clutterElevDeg: number; maxRangeM: number; heightM?: number; dopplerGateMs?: number; rangeGateM?: number };
+  radar?: {
+    notchMs: number;
+    clutterElevDeg: number;
+    maxRangeM: number;
+    heightM?: number;
+    dopplerGateMs?: number;
+    rangeGateM?: number;
+    clutterLossDb?: number;
+    multipathAltM?: number;
+    multipathNoiseDeg?: number;
+    minAltM?: number;
+  };
 }
 
 export type SeekerMode = 'search' | 'tracking' | 'memory' | 'lost' | 'decoyed';
@@ -65,8 +78,10 @@ export interface SeekerObservation {
   rangeM: number;
   /** Signal-to-noise (0 when blocked). */
   snr: number;
-  /** Why it cannot be seen at all: 'terrain', 'horizon', 'cloud', 'notch', 'range', 'aspect', or null. */
+  /** Why it cannot be seen at all: 'terrain', 'horizon', 'cloud', 'notch', 'multipath', 'range', 'aspect', or null. */
   blocked: string | null;
+  /** Extra tracking angle jitter from low-altitude ground/sea multipath reflections, degrees. */
+  multipathDeg?: number;
 }
 
 export interface SeekerState {
@@ -246,7 +261,8 @@ export function stepSeeker(spec: SeekerSpec, s: SeekerState, obs: SeekerObservat
       const k = clamp(dt / 0.25, 0, 1);
       s.rate = add(scale(s.rate, 1 - k), scale(turn, k / Math.max(dt, 1e-6)));
       s.snr = total;
-      s.jitterDeg = trackingJitterDeg(spec, total);
+      const mpDeg = blend.reduce((m, x) => Math.max(m, x.multipathDeg ?? 0), 0);
+      s.jitterDeg = Math.hypot(trackingJitterDeg(spec, total), mpDeg);
       if (angleBetween(boresight, s.pointing) > gimbal) {
         setMode(s, 'lost', 'gimbal limit');
         break;

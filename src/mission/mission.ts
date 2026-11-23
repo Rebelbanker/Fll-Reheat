@@ -4,21 +4,47 @@
 // module produces, which are the same URL options the game has always had (`weather=`, `clouds=`, `end=` and so on), so a link with
 // options in it and a click on the screen do exactly the same thing.
 import { airfieldById } from '../data/airfields';
+import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
 import { WEATHER_PRESETS, DEFAULT_WEATHER_ID, type WeatherState } from '../sim';
 
-/** Every aircraft the game has. The screen lists these; only the TSR-2 exists so far. Adding one is one more entry here. */
+/** Player-flyable aircraft in Quick Start / Free Flight (Campaign stays strictly BAC TSR-2 GR.2). */
 export interface AircraftChoice {
   id: string;
   name: string;
   /** One plain sentence on what it is. */
   blurb: string;
 }
+export interface AircraftSkinChoice {
+  id: string;
+  name: string;
+  blurb: string;
+}
+
+export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {
+  'tsr2-gr3a': [
+    { id: '617-arctic', name: '617 Sqn "Dambusters" Arctic Camo', blurb: 'White & dark green RAF winter camouflage tailored for Iceland operations.' },
+    { id: '16-sqn', name: '16 Sqn RAF Germany Camo', blurb: 'Classic Cold War RAF Dark Green / Dark Sea Grey tactical strike scheme.' },
+    { id: '41-sqn', name: '41 Sqn Tactical Grey', blurb: 'Low-visibility North Atlantic maritime & air-defence grey.' },
+    { id: '2-sqn', name: 'II(AC) Sqn RAFG 1980s', blurb: '1980s RAF Germany reconnaissance & strike squadron markings.' },
+  ],
+};
+
 export const AIRCRAFT_CHOICES: AircraftChoice[] = [
   {
     id: 'tsr2',
-    name: 'BAC TSR-2',
-    blurb: 'British supersonic low-level strike and reconnaissance aircraft of the early 1960s. Two crew, two Olympus engines with reheat, Mach 2 at height. Only 24 test flights were ever made.',
+    name: 'BAC TSR-2 GR.2',
+    blurb: 'Upgraded 1986 British supersonic strike-fighter: twin Olympus reheat engines, TFR, Blue Vixen radar, AI WSO backseat, 4 wing pylons, 2 cheek pod stations (TIALD & Sky Shadow), 6 internal bay stations, 2 wingtip AIM-9 rails, no gun.',
+  },
+  {
+    id: 'tsr2-gr3a',
+    name: 'BAC TSR-2 GR.3A (2017 SF2 Port)',
+    blurb: 'Sundowner TSR2_2017 Strike Fighters 2 port: upgraded 150.7 kN Olympus 22R-320A engines, imported 3D SF2 cockpit, 4 selectable RAF squadron liveries, and ported SF2 weapons.',
+  },
+  {
+    id: 'f-4j',
+    name: 'McDonnell Douglas F-4J Phantom II',
+    blurb: 'USMC VMFA-232 Red Devils Phantom II (ported SF2 3D model): twin J79-GE-10B afterburning engines, Mach 2.23, 4 recessed Sparrow/Sky Flash wells, 4 AIM-9L rails and 5 strike pylons.',
   },
 ];
 
@@ -56,6 +82,12 @@ export interface MissionChoice {
   loadout: string;
   /** Something to shoot at (W3): 'none', or a target id and its height in feet, 'tu-95@10000'. */
   target: string;
+  /** Optional Operation Northern Watch campaign sortie id (when launched from the Campaign tab). */
+  campaign?: string;
+  /** Optional campaign difficulty preset ('cadet' | 'normal' | 'veteran' | 'ace'). */
+  difficulty?: DifficultyId;
+  /** Optional alternate livery / squadron skin id (e.g. '617-arctic', '16-sqn', '41-sqn'). */
+  skin?: string;
 }
 
 /** The loadout the quick-start screen starts on: the TSR-2's two wingtip Sidewinders (Build 12's look). */
@@ -221,12 +253,12 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target'] as const;
+export const CHOICE_PARAMS = ['ac', 'cmp', 'diff', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
 export const isRunwayEndId = (v: unknown): v is string => typeof v === 'string' && /^(0[1-9]|[12]\d|3[0-6])[LRC]?$/.test(v);
-const isStart = (v: unknown): v is StartMode => v === 'auto' || v === 'air' || isRunwayEndId(v);
+const isStart = (v: unknown): v is StartMode => v === 'auto' || v === 'air' || v === 'ip' || isRunwayEndId(v);
 const isFuel = (v: unknown): v is FuelChoice => v === 'light' || v === 'standard' || v === 'full';
 const isGraphics = (v: unknown): v is GraphicsChoice => v === 'fast' || v === 'balanced' || v === 'best';
 
@@ -245,12 +277,23 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (typeof r.timeOfDay === 'string' && timeOfDayPreset(r.timeOfDay)) out.timeOfDay = r.timeOfDay;
   if (typeof r.loadout === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.loadout)) out.loadout = r.loadout;
   if (typeof r.target === 'string' && (r.target === 'none' || parseTargetChoice(r.target))) out.target = r.target;
+  if (typeof r.campaign === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.campaign)) out.campaign = r.campaign;
+  if (typeof r.difficulty === 'string' && DIFFICULTY_PRESETS.some((d) => d.id === r.difficulty)) out.difficulty = r.difficulty as DifficultyId;
+  const skins = AIRCRAFT_SKINS[out.aircraft];
+  if (skins && typeof r.skin === 'string' && skins.some((s) => s.id === r.skin)) out.skin = r.skin;
+  else delete out.skin;
   return out;
 }
 
 /** The choice a web address asks for (`?weather=storm&end=28&at=hekla&alt=5000&fuel=full&gfx=fast`), starting from `base` for anything it does not mention. */
 export function choiceFromParams(params: URLSearchParams, base: MissionChoice = defaultChoice()): MissionChoice {
   const raw: Record<string, unknown> = {};
+  const ac = params.get('ac');
+  if (ac) raw.aircraft = ac;
+  const cmp = params.get('cmp');
+  if (cmp) raw.campaign = cmp;
+  const diff = params.get('diff');
+  if (diff) raw.difficulty = diff;
   const weather = params.get('weather');
   if (weather) raw.weather = weather;
   const end = params.get('end');
@@ -258,7 +301,9 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   const apt = params.get('apt');
   if (apt && airfieldById(apt)) raw.airfield = apt;
   const at = params.get('at');
-  if (at && placeById(at)) {
+  if (at === 'ip') {
+    raw.start = 'ip';
+  } else if (at && placeById(at)) {
     raw.start = 'air';
     raw.place = at;
   }
@@ -274,6 +319,8 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   if (load) raw.loadout = load;
   const target = params.get('target');
   if (target) raw.target = target;
+  const skin = params.get('skin');
+  if (skin) raw.skin = skin;
   return sanitizeChoice(raw, base);
 }
 
@@ -283,13 +330,24 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
  */
 export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): URLSearchParams {
   const out = new URLSearchParams(urlParams);
+  if (choice.aircraft !== AIRCRAFT_CHOICES[0]!.id) out.set('ac', choice.aircraft);
+  else out.delete('ac');
+  if (choice.campaign) out.set('cmp', choice.campaign);
+  else out.delete('cmp');
+  if (choice.difficulty) out.set('diff', choice.difficulty);
+  else out.delete('diff');
+  if (choice.skin) out.set('skin', choice.skin);
+  else out.delete('skin');
   out.set('weather', choice.weather);
   out.delete('end');
   out.delete('apt');
   out.delete('at');
+  out.delete('alt');
   if (isRunwayEndId(choice.start)) out.set('end', choice.start);
-  if (choice.start !== 'air' && choice.airfield !== DEFAULT_AIRFIELD) out.set('apt', choice.airfield);
-  if (choice.start === 'air') {
+  if (choice.start !== 'air' && choice.start !== 'ip' && choice.airfield !== DEFAULT_AIRFIELD) out.set('apt', choice.airfield);
+  if (choice.start === 'ip') {
+    out.set('at', 'ip');
+  } else if (choice.start === 'air') {
     out.set('at', choice.place);
     out.set('alt', String(choice.altitudeFt));
   }
@@ -330,7 +388,14 @@ export function describeChoice(c: MissionChoice, loadoutName?: string, targetNam
   const w = `${WEATHER_PRESETS.find((p) => p.id === c.weather)?.label ?? c.weather}, ${(timeOfDayPreset(c.timeOfDay)?.label ?? c.timeOfDay).toLowerCase()}`;
   const apt = airfieldById(c.airfield)?.name ?? c.airfield;
   const here = c.airfield === DEFAULT_AIRFIELD ? '' : `${apt}: `;
-  const start = c.start === 'auto' ? `${here}runway, into the wind` : c.start === 'air' ? `${placeById(c.place)?.name ?? c.place}, ${c.altitudeFt.toLocaleString('en-US')} ft` : `${here}runway ${c.start}`;
+  const start =
+    c.start === 'auto'
+      ? `${here}runway, into the wind`
+      : c.start === 'ip'
+        ? 'in-flight near objective (15 NM)'
+        : c.start === 'air'
+          ? `${placeById(c.place)?.name ?? c.place}, ${c.altitudeFt.toLocaleString('en-US')} ft`
+          : `${here}runway ${c.start}`;
   const t = parseTargetChoice(c.target);
   const target = t ? ` · ${targetName ?? t.id} at ${t.heightFt.toLocaleString('en-US')} ft` : '';
   return `${w} · ${start} · ${c.fuel} fuel${loadoutName ? ` · ${loadoutName}` : ''}${target}`;

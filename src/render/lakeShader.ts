@@ -74,11 +74,15 @@ vec3 lakeColour(vec3 photo, vec2 wp, vec2 dWx, vec2 dWy, vec3 toCam, float sunVi
   vec3 L = normalize(uOcSunDir);
   vec3 sky = ocSky(R);
   float day = mix(0.16, 1.0, smoothstep(-0.05, 0.3, L.y));
-  // The body: the photo's water seen through the surface, pulled towards a deep blue-green so a bright shoreline photo does not look like sand.
-  vec3 body = mix(photo, vec3(0.018, 0.05, 0.062), 0.5) * (0.5 + 0.5 * sunVis) * day;
+  // Icelandic glacial turquoise-blue mineral water tint in deeper lakes, blending cleanly into shoreline shallows.
+  vec3 glacialDeep = vec3(0.022, 0.075, 0.095);
+  vec3 body = mix(photo, glacialDeep, 0.56) * (0.5 + 0.5 * sunVis) * day;
   float s = max(dot(R, L), 0.0);
-  vec3 glint = uOcSunTint * (pow(s, 700.0) * 14.0 + pow(s, 70.0) * 0.35) * sunVis * smoothstep(0.0, 0.08, L.y);
-  return body * (1.0 - F) + sky * F + glint * F * 1.4;
+  vec3 glint = uOcSunTint * (pow(s, 700.0) * 14.0 + pow(s, 70.0) * 0.38) * sunVis * smoothstep(0.0, 0.08, L.y);
+  // Subtle wind-blown shoreline lap foam right along the lake edge
+  float edgeFoam = smoothstep(0.36, 0.46, cover) * (1.0 - smoothstep(0.48, 0.64, cover)) * clamp(uOcLake.x / 10.0, 0.2, 0.9);
+  vec3 waterCol = body * (1.0 - F) + sky * F + glint * F * 1.4;
+  return mix(waterCol, vec3(0.76, 0.84, 0.88) * day * (0.55 + 0.45 * sunVis), edgeFoam * 0.26);
 }
 `;
 }

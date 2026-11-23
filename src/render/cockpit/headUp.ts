@@ -1,7 +1,7 @@
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
-import { DEG, clamp, overspeedWarning } from '../../sim';
+import { DEG, clamp, overspeedWarning, type Vec3 } from '../../sim';
 import { FT, KT, NM, bearingTo, compass3, flightPathMarker, gearWarning, groundTrack, ladderRung, pointOnHud, pullUp, radarAltitudeFt, stallWarning } from '../../cockpit/avionics';
-import { approachPosition, chooseApproach, hitsBoxes, hitsCorners, hitsReadout, type HitsBox, type HitsRunway } from '../../cockpit/hits';
+import { approachPosition, chooseApproach, hitsBoxes, hitsCorners, hitsLabel, hitsLeadIndex, hitsReadout, hitsRunwayOutline, type HitsRunway } from '../../cockpit/hits';
 import { font, glow, glowOff, line, text } from './draw';
 import type { CockpitContext } from './mfd';
 
@@ -339,10 +339,12 @@ export class HeadUpDisplay {
   }
 
   /**
-   * Highway in the sky (build D3). The boxes come from `cockpit/hits.ts` in world axes; each corner is projected through the same direction-to-picture
-   * mapping as the pitch ladder, so a box lies exactly over the place in the world it stands for, cloud or no cloud. Far boxes are fainter and
-   * thinner, the next one brightest. Rails join the corners of neighbouring boxes so the tunnel reads as a tunnel. Words give the runway, the range
-   * and how far off the centre line and the slope the aircraft is.
+   * Highway in the sky (build D3, rebuilt in A3). The boxes come from `cockpit/hits.ts` in world axes; each corner is projected through the same
+   * direction-to-picture mapping as the pitch ladder, so a box lies exactly over the place in the world it stands for, cloud or no cloud. The tunnel is
+   * fixed to the runway: its first box stands at the threshold and the rest climb the 3 degree slope out along the centre line, so the whole run
+   * from the runway to the aircraft is drawn, narrowing to the runway's width, with the runway itself outlined on the ground at its foot. Far boxes
+   * are fainter and thinner; the ones the aircraft is heading for are brightest. Rails join the corners of neighbouring boxes so the tunnel reads as a
+   * tunnel. Words give the runway, the range and how far off the centre line and the slope the aircraft is.
    */
   private highway(c: CockpitContext, W: number, H: number): void {
     const h = c.hits;
@@ -353,44 +355,62 @@ export class HeadUpDisplay {
     this.hitsShown = rw;
     if (!rw) return;
     const ctx = this.ctx;
-    const boxes = hitsBoxes(rw, s.pos, Math.hypot(s.vel.x, s.vel.y));
-    const project = (b: HitsBox): Array<[number, number]> | null => {
+    const boxes = hitsBoxes(rw, s.pos);
+    const lead = hitsLeadIndex(rw, s.pos, boxes);
+    // A point more than about 80 degrees off the boresight is outside the picture anyway, and its tangent runs away.
+    const project = (corners: readonly Vec3[]): Array<[number, number]> | null => {
       const out: Array<[number, number]> = [];
-      for (const corner of hitsCorners(b)) {
+      for (const corner of corners) {
         const t = pointOnHud(s, corner);
-        // A point more than about 80 degrees off the boresight is outside the picture anyway, and its tangent runs away.
         if (!t || Math.abs(t.x) > 6 || Math.abs(t.y) > 6) return null;
         out.push(this.px(t.x, t.y));
       }
       return out;
     };
-    const shapes = boxes.map(project);
+    const shapes = boxes.map((b) => project(hitsCorners(b)));
     ctx.save();
     ctx.beginPath();
     ctx.rect(8, 96, W - 16, H - 190);
     ctx.clip();
     ctx.lineJoin = 'miter';
-    // Rails first (under the boxes), far to near.
+    // How bright a box is: the ones being flown to full, fading with distance beyond; those between the aircraft and the lead (off to one side or below) half.
+    const bright = (i: number): number => (i < lead ? 0.5 : i === lead ? 1 : Math.max(0.35, 0.95 - (i - lead) * 0.07));
+    // The runway first, on the ground at the foot of the tunnel: its outline, and a bar across the threshold.
+    const rwy = project(hitsRunwayOutline(rw));
+    if (rwy) {
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rwy[0]![0], rwy[0]![1]);
+      for (let k = 1; k < 4; k++) ctx.lineTo(rwy[k]![0], rwy[k]![1]);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      line(ctx, rwy[0]![0], rwy[0]![1], rwy[1]![0], rwy[1]![1]);
+    }
+    // Rails next (under the boxes), far to near.
     for (let i = shapes.length - 2; i >= 0; i--) {
       const a = shapes[i];
       const b = shapes[i + 1];
       if (!a || !b) continue;
-      ctx.globalAlpha = Math.max(0.12, 0.45 - i * 0.04);
+      ctx.globalAlpha = Math.min(bright(i), bright(i + 1)) * 0.45;
       ctx.lineWidth = 1.5;
       for (let k = 0; k < 4; k++) line(ctx, a[k]![0], a[k]![1], b[k]![0], b[k]![1]);
     }
     for (let i = shapes.length - 1; i >= 0; i--) {
       const q = shapes[i];
       if (!q) continue;
-      ctx.globalAlpha = i === 0 ? 1 : Math.max(0.3, 0.95 - i * 0.09);
-      ctx.lineWidth = i === 0 ? 4 : i < 3 ? 3 : 2;
+      ctx.globalAlpha = bright(i);
+      // Thinner as the box shrinks with distance, so far ones do not smear into a blob.
+      const width = Math.hypot(q[1]![0] - q[0]![0], q[1]![1] - q[0]![1]);
+      ctx.lineWidth = Math.max(1.2, Math.min(i === lead ? 4 : i > lead && i < lead + 3 ? 3 : 2, width / 12));
       ctx.beginPath();
       ctx.moveTo(q[0]![0], q[0]![1]);
       for (let k = 1; k < 4; k++) ctx.lineTo(q[k]![0], q[k]![1]);
       ctx.closePath();
       ctx.stroke();
-      if (i < 3) {
-        // A short cross at the middle of the nearer boxes marks the path itself.
+      if (i >= lead && i < lead + 3) {
+        // A short cross at the middle of the boxes being flown to marks the path itself.
         const mx = (q[0]![0] + q[2]![0]) / 2;
         const my = (q[0]![1] + q[2]![1]) / 2;
         ctx.lineWidth = 2;
@@ -400,11 +420,11 @@ export class HeadUpDisplay {
     }
     ctx.restore();
     ctx.globalAlpha = 1;
-    // The glass shows only about 11 degrees either side, and the way in to the line can be steeper than that (a capture runs 28 degrees off),
-    // so when the nearest box is outside it an arrow at the edge shows which way to turn or pitch to bring it in.
-    const lead = boxes[0];
-    if (lead) {
-      const t = pointOnHud(s, { x: lead.x, y: lead.y, z: lead.z });
+    // The glass shows only about 11 degrees either side, and the way in to the line can be steeper than that, so when the box being flown to
+    // is outside it an arrow at the edge shows which way to turn or pitch to bring it in.
+    const target = boxes[lead];
+    if (target) {
+      const t = pointOnHud(s, { x: target.x, y: target.y, z: target.z });
       const [cx, cy] = this.px(0, 0);
       let [tx, ty] = t ? this.px(Math.max(-6, Math.min(6, t.x)), Math.max(-6, Math.min(6, t.y))) : [cx + (approachPosition(rw, s.pos).lateral > 0 ? -1 : 1) * 1e4, cy];
       const left = 40, right = W - 40, top = 120, bottom = H - 120;
@@ -432,7 +452,7 @@ export class HeadUpDisplay {
     }
     const r = hitsReadout(rw, s.pos);
     font(ctx, 25, 'bold');
-    text(ctx, `HITS ${rw.airfield ? rw.airfield + ' ' : ''}${rw.id}`, W - 70, 150, 'right');
+    text(ctx, `HITS ${hitsLabel(rw)}`, W - 70, 150, 'right');
     const lat = Math.round(Math.abs(r.lateralM) / FT / 10) * 10;
     const vert = Math.round(Math.abs(r.verticalM) / FT / 10) * 10;
     text(ctx, `${(r.rangeM / NM).toFixed(1)} NM`, W - 70, 182, 'right');

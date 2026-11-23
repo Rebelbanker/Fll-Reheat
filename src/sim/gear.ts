@@ -148,7 +148,7 @@ export function computeGear(spec: AircraftSpec, world: World, inp: GearInput, pr
     state.load = fn;
     state.contact = comp > 0.002;
     if (state.contact && !(prev?.[i]?.contact)) state.touchdownSink = -vc.z;
-    if (u.retractable && state.contact) wow = true;
+    if (u.kind === 'wheel' && state.contact) wow = true;
     if (comp > u.strokeM * 1.5 && overstroke === null) overstroke = u.name;
   });
 

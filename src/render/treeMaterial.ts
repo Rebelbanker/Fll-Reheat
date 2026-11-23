@@ -55,6 +55,8 @@ export const TREE_VERTEX_GLSL = /* glsl */ `
 uniform vec4 uSway;
 uniform vec4 uTreeRange;
 varying float vPresence;
+varying float vTreeUp;
+varying float vTreeFoliage;
 #ifdef TREE_SWAY
   // Offset in metres of a point at height 0..1 up a tree of height treeH, standing at origin org (world metres).
   vec3 treeSway(float up, float treeH, vec3 org) {
@@ -79,6 +81,8 @@ varying float vPresence;
 const VERTEX_COLOUR = /* glsl */ `
   // Foliage (colour alpha 1) takes the tree's tint; bark (alpha 0) keeps its own colour.
   vColor = vec4(color.rgb * mix(vec3(1.0), instanceColor, color.a), color.a);
+  vTreeUp = clamp(position.y, 0.0, 1.0);
+  vTreeFoliage = color.a;
 `;
 
 const VERTEX_PROJECT = /* glsl */ `
@@ -103,13 +107,17 @@ const VERTEX_PROJECT = /* glsl */ `
 `;
 
 const FRAGMENT_DITHER = /* glsl */ `
-  // Screen-door dissolve: interleaved gradient noise over the pixel position. The far level uses the opposite pattern to the near level.
+  // Screen-door dissolve + vertical crown AO & warm sunlit foliage crown highlights.
   {
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     #ifdef TREE_FAR
       ign = 1.0 - ign;
     #endif
     if (vPresence <= ign) discard;
+    float crownAo = mix(0.62, 1.14, smoothstep(0.08, 0.92, vTreeUp));
+    diffuseColor.rgb *= mix(1.0, crownAo, vTreeFoliage);
+    // Subtle translucent warm green-gold tip highlight on sunlit birch/spruce foliage
+    diffuseColor.rgb += diffuseColor.rgb * vec3(0.22, 0.28, 0.06) * smoothstep(0.55, 1.0, vTreeUp) * vTreeFoliage;
   }
 `;
 
@@ -128,7 +136,7 @@ export function treeMaterial(level: 0 | 1, sway: TreeSway, range: TreeRange = ne
       .replace('#include <color_vertex>', VERTEX_COLOUR)
       .replace('#include <project_vertex>', VERTEX_PROJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vPresence;')
+      .replace('#include <common>', '#include <common>\nvarying float vPresence;\nvarying float vTreeUp;\nvarying float vTreeFoliage;')
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAGMENT_DITHER}`);
   };
   (m as unknown as { defines: Record<string, string> }).defines = level === 0 ? (windy ? { TREE_SWAY: '' } : {}) : { TREE_FAR: '' };

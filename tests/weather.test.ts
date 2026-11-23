@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   CLOUD_TEX_SIZE, DEG, SIM_DT, WEATHER_PRESETS, WeatherSystem, blendWeather, cloudDensity, cloudNoiseSample, cloudOpticalDepth, cloudThickness,
-  cloudTop, emptyLayer, flatRunwayWorld, layerNoise, makeCloudNoise, makeTakeoffPilot, makeTerrainWorld, meanWindAt, nextWeatherId, rainThreshold,
-  runwayCoords, runwayFrame, startOnRunway, turbulenceUnit, weatherPreset, windFavouredDirection, windSpeedAt, windVector, Simulation, neutralInput,
+  cloudTop, emptyLayer, flatRunwayWorld, generateWeatherMap, layerNoise, makeCloudNoise, makeTakeoffPilot, makeTerrainWorld, meanWindAt, nextWeatherId, rainThreshold,
+  runwayCoords, runwayFrame, sampleWeatherMap, startOnRunway, turbulenceUnit, weatherPreset, windFavouredDirection, windSpeedAt, windVector, Simulation, neutralInput,
   type CloudLayer, type World,
 } from '../src/sim';
 import { loadSpec, loadWorld, runway } from './helpers';
@@ -410,6 +410,51 @@ describe('the wind and the aircraft', () => {
     expect(b.sim.state.pos).toEqual(a.sim.state.pos);
     const along = runwayCoords(rw, a.sim.state.pos.x, a.sim.state.pos.y);
     expect(Number.isFinite(along.along)).toBe(true);
+  });
+});
+
+describe('synoptic weather map', () => {
+  it('anchors takeoff to clear weather while placing realistic frontal clouds & rain elsewhere across Iceland', () => {
+    const map = generateWeatherMap({ seed: 1986, anchorPreset: 'clear', anchorEastM: 0, anchorNorthM: 0 });
+    const atTakeoff = sampleWeatherMap(map, 0, 0);
+    expect(atTakeoff.cover).toBeLessThan(0.15);
+    expect(atTakeoff.precip).toBeLessThan(0.05);
+
+    const sys = new WeatherSystem(weatherPreset('clear')!, noise, map);
+    expect(sys.localOvercastAt(0, 0)).toBeLessThan(0.2);
+    expect(sys.rainAt(0, 0, 200)).toBe(0);
+
+    // Flying across the Iceland / GIUK Gap theatre encounters real overcast weather fronts & active rain!
+    let maxCover = 0;
+    let maxPrecip = 0;
+    let maxRain = 0;
+    for (let e = 80_000; e <= 650_000; e += 30_000) {
+      for (let n = -80_000; n <= 260_000; n += 30_000) {
+        const s = sampleWeatherMap(map, e, n);
+        if (s.cover > maxCover) maxCover = s.cover;
+        if (s.precip > maxPrecip) maxPrecip = s.precip;
+        const r = sys.rainAt(e, n, 250);
+        if (r > maxRain) maxRain = r;
+      }
+    }
+    expect(maxCover).toBeGreaterThan(0.75);
+    expect(maxPrecip).toBeGreaterThan(0.45);
+    expect(maxRain).toBeGreaterThan(0.15);
+  });
+
+  it('anchors stormy takeoff to heavy weather while leaving clearer pockets downrange', () => {
+    const map = generateWeatherMap({ seed: 4242, anchorPreset: 'storm', anchorEastM: 0, anchorNorthM: 0 });
+    const atTakeoff = sampleWeatherMap(map, 0, 0);
+    expect(atTakeoff.cover).toBeGreaterThan(0.9);
+    expect(atTakeoff.precip).toBeGreaterThan(0.8);
+
+    let minCover = 1;
+    for (let e = -200_000; e <= 800_000; e += 40_000) {
+      for (let n = -200_000; n <= 450_000; n += 40_000) {
+        minCover = Math.min(minCover, sampleWeatherMap(map, e, n).cover);
+      }
+    }
+    expect(minCover).toBeLessThan(0.45);
   });
 });
 

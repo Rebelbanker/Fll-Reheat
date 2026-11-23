@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "sky-shadow",
+  "name": "Marconi Sky Shadow ECM Pod",
+  "class": "pod",
+  "inServiceYear": 1983,
+  "physical": {
+    "massKg": 225,
+    "lengthM": 3.35,
+    "diameterM": 0.38,
+    "spanM": 0.38,
+    "carriageDragAreaM2": 0.055,
+    "rcsM2": 0.18,
+    "drawing": "none"
+  },
+  "carriage": {
+    "stations": ["cheek", "pylon"],
+    "launcherMassKg": 0,
+    "launcherDragAreaM2": 0
+  },
+  "pod": {
+    "gimbal": { "azDeg": 180, "elMinDeg": -90, "elMaxDeg": 90 },
+    "fovDeg": { "wide": 60, "narrow": 30 },
+    "laserRangeM": 1,
+    "daylightOnly": false,
+    "ecmDb": 9
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "inServiceYear"],
+      "status": "cited",
+      "note": "Marconi Defence Systems Sky Shadow (ARI 23246/1) RAF defensive ECM jamming pod, ~225 kg, 3.35 m long, operational early 1980s."
+    },
+    {
+      "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "pod.*"],
+      "status": "estimated",
+      "note": "9 dB X-band deception/noise jamming effectiveness (halves enemy radar burn-through range) and drag/RCS estimated."
+    }
+  ]
+}

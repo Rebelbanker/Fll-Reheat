@@ -244,7 +244,9 @@ export interface VisualSpec {
 /** One store to draw on the airframe (from the loadout's stations). Only the renderer reads this. */
 export interface StoreSpec {
   name: string;
-  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail; "bomb" is a bomb on a pylon or standing in the bay. */
+  /** Optional weapon id from content/weapons/ so the renderer can attach a bundled 3D .glb weapon model. */
+  weaponId?: string;
+  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail; "bomb" is a bomb, pod or missile on a pylon or bay. */
   type: 'aim-9l' | 'bomb';
   /** Middle of the missile's length: [forward, right, down] metres from the centre of gravity. The sign of "right" says which wing it is on. */
   mountM: Vec3Tuple;

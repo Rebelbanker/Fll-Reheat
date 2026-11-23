@@ -6,6 +6,7 @@ import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec } from '.
 import { atmosphere } from '../sim';
 import { makeStore } from './sidewinder';
 import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
+import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 
 
 // The moving parts of the BAC TSR-2 (landing gear, afterburner flames) and, as a fallback, a stand-in airframe built from
@@ -304,9 +305,39 @@ export interface AircraftModel {
  * The hull is solid, so shut doors and the bombs inside them are not drawn; the keel of the hull is at about y = -2.4 (found by shooting rays through the model). */
 const BAY_DOORS = { y: -2.25, hingeX: 0.56, z0: -1.7, z1: 4.7 };
 
+/** A hinged control surface embedded in an imported GLB hull (`sf2_ctrl_<role>`). */
+interface HingedSurface {
+  obj: Object3D;
+  axis: Vector3;
+}
+
+/** Collect all `sf2_ctrl_*` hinged control surfaces exported by `tools/model/lod_to_glb.py`. */
+function collectHingedSurfaces(hull: Object3D): Map<string, HingedSurface> {
+  const map = new Map<string, HingedSurface>();
+  hull.traverse((o) => {
+    const role = typeof o.userData?.sf2Control === 'string'
+      ? (o.userData.sf2Control as string)
+      : o.name.startsWith('sf2_ctrl_')
+        ? o.name.slice('sf2_ctrl_'.length)
+        : null;
+    if (!role) return;
+    const rawAxis = o.userData?.axis as [number, number, number] | undefined;
+    const axis = rawAxis
+      ? new Vector3(rawAxis[0], rawAxis[1], rawAxis[2]).normalize()
+      : role === 'rudder'
+        ? new Vector3(0, 1, 0)
+        : role.startsWith('bay_')
+          ? new Vector3(0, 0, 1)
+          : new Vector3(1, 0, 0);
+    map.set(role, { obj: o, axis });
+  });
+  return map;
+}
+
 /**
- * Builds the moving aircraft. With a `hull` (the supplied 3D model, already sized and placed by hull.ts) the body, wings,
- * fin and tail come from it and stay fixed; without one, a simple built-in shape is used, with moving tail and rudder.
+ * Builds the moving aircraft. With a `hull` (the supplied 3D model, already sized and placed by hull.ts), any hinged
+ * `sf2_ctrl_*` flight surfaces inside the GLB (tailplanes/stabilators, rudder, flaps, ailerons, spoilers, airbrakes,
+ * and bomb bay doors) are bound and animated live with the flight state; without a hull, a procedural airframe is used.
  * Landing gear and afterburner flames are always built here, because they move with the flight state.
  */
 export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: StoreSpec[] = []): AircraftModel {
@@ -316,8 +347,23 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
 
   const tails: Group[] = [];
   let rudder: Group | undefined;
-  if (hull) body.add(hull);
-  else rudder = addPlaceholderAirframe(body, tails);
+  let hinged = new Map<string, HingedSurface>();
+  let hasAirframe = false;
+  if (hull) {
+    body.add(hull);
+    hinged = collectHingedSurfaces(hull);
+    hasAirframe = true;
+  } else {
+    const simple = buildSimpleAircraftMesh(spec.id, spec);
+    if (simple) {
+      body.add(simple.group);
+      tails.push(...simple.tails);
+      rudder = simple.rudder;
+      hasAirframe = true;
+    } else {
+      rudder = addPlaceholderAirframe(body, tails);
+    }
+  }
 
   // Engine nozzles and afterburner plumes.
   // exhaustM is [forward, right, down] from the centre of gravity (the middle of each nozzle exit); model axes are x right, y up, -z forward.
@@ -325,7 +371,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   const exhausts = spec.visual?.exhaustM ?? [[-15.0, -0.85, 0.1], [-15.0, 0.85, 0.1]];
   const exitRadius = spec.visual?.exhaustRadiusM ?? DEFAULT_EXHAUST_RADIUS_M;
   exhausts.forEach(([fx, ry, down]: [number, number, number], i: number) => {
-    if (!hull) {
+    if (!hasAirframe) {
       const nozzle = new Mesh(new CylinderGeometry(0.66, 0.52, 1.6, 20, 1, true).rotateX(Math.PI / 2), metal);
       (nozzle.material as MeshPhongMaterial).side = DoubleSide;
       nozzle.position.set(ry, -down, -fx - 0.7);
@@ -355,9 +401,11 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     drawnStores.push({ spec: st, group: store });
   }
 
-  // Bomb bay doors (W1): only when the loadout has something in the bay. Two flaps, hinged at the outer edges, which open together.
+  // Bomb bay doors (W1): if the imported GLB already carries real hinged bay doors (`sf2_ctrl_bay_l`/`bay_r`), animate
+  // those directly; otherwise build simple procedural underside flaps when the loadout has internal bay stores.
+  const hasGlbBayDoors = hinged.has('bay_l') && hinged.has('bay_r');
   const bayDoors: Group[] = [];
-  if (stores.some((st) => st.inBay)) {
+  if (!hasGlbBayDoors && stores.some((st) => st.inBay)) {
     const len = BAY_DOORS.z1 - BAY_DOORS.z0;
     for (const side of [-1, 1] as const) {
       const hinge = new Group();
@@ -381,6 +429,14 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     body.add(tailBumper);
   }
 
+  const maxFlapDetent = Math.max(1, spec.aero.flaps.length - 1);
+  const hasSpoilers = hinged.has('spoiler_l') || hinged.has('spoiler_r');
+  let airbrakeSmooth = 0;
+  const setHinge = (role: string, rad: number): void => {
+    const h = hinged.get(role);
+    if (h) h.obj.quaternion.setFromAxisAngle(h.axis, rad);
+  };
+
   return {
     root,
     showStores(present: (s: StoreSpec) => boolean) {
@@ -390,8 +446,13 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       }
     },
     setBayDoor(open: number) {
-      // Each flap lies flat when shut; opened it swings down about its outer hinge until it hangs straight down beside the bombs.
-      bayDoors.forEach((h, i) => { h.rotation.z = (i === 0 ? -1 : 1) * open * (Math.PI / 2); h.visible = open > 0.02; });
+      if (hasGlbBayDoors) {
+        setHinge('bay_l', -open * (Math.PI / 2));
+        setHinge('bay_r', open * (Math.PI / 2));
+      } else {
+        // Each flap lies flat when shut; opened it swings down about its outer hinge until it hangs straight down beside the bombs.
+        bayDoors.forEach((h, i) => { h.rotation.z = (i === 0 ? -1 : 1) * open * (Math.PI / 2); h.visible = open > 0.02; });
+      }
       // Shut, the bay hides its bombs; they show as soon as the doors have started to open.
       for (const d of drawnStores) if (d.spec.inBay) d.group.visible = open > 0.08;
     },
@@ -400,10 +461,51 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       const a = s.aileron;
       // Elevator positive = trailing edge down = positive rotation about the model's right-hand axis.
       if (tails.length === 2) {
-        tails[0]!.rotation.x = e + a * 0.35;
-        tails[1]!.rotation.x = e - a * 0.35;
+        tails[0]!.rotation.x = e - a * 0.35;
+        tails[1]!.rotation.x = e + a * 0.35;
       }
       if (rudder) rudder.rotation.y = -s.rudder;
+
+      if (hinged.size > 0) {
+        const flapFrac = Math.max(0, Math.min(1, s.flapPos / maxFlapDetent));
+        // All-moving differential tailerons (TSR-2 GR.3A): pitch + roll differential
+        setHinge('elev_l', e + a * 0.45);
+        setHinge('elev_r', e - a * 0.45);
+        // Symmetric all-moving stabilators (F-4J Phantom II)
+        setHinge('stab_l', e);
+        setHinge('stab_r', e);
+        // Vertical fin / swept rudder (positive s.rudder = trailing edge left)
+        setHinge('rudder', -s.rudder);
+        // Trailing-edge blown flaps (down = positive around canonical +X hinge)
+        setHinge('flap_l', flapFrac * 0.87);
+        setHinge('flap_r', flapFrac * 0.87);
+        // Leading-edge boundary-layer flaps (droop nose down = negative around canonical +X hinge)
+        setHinge('le_flap_il', -flapFrac * 0.78);
+        setHinge('le_flap_ir', -flapFrac * 0.78);
+        setHinge('le_flap_ol', -flapFrac * 0.78);
+        setHinge('le_flap_or', -flapFrac * 0.78);
+        // Ailerons (+ flap droop & roll spoilers on F-4J)
+        setHinge('aileron_droop_l', flapFrac * 0.29);
+        setHinge('aileron_droop_r', flapFrac * 0.29);
+        if (hasSpoilers) {
+          // Phantom II: downward-only aileron on up-going wing, upward spoiler on down-going wing
+          setHinge('aileron_l', Math.max(0, a * 1.35));
+          setHinge('aileron_r', Math.max(0, -a * 1.35));
+          setHinge('spoiler_l', -Math.max(0, -a * 2.0));
+          setHinge('spoiler_r', -Math.max(0, a * 2.0));
+        } else {
+          setHinge('aileron_l', a);
+          setHinge('aileron_r', -a);
+        }
+        // Speedbrakes: deploy smoothly during ground rollout braking
+        const airbrakeTarget = s.data.weightOnWheels && s.lastInput.brake > 0.2 ? s.lastInput.brake : 0;
+        airbrakeSmooth += (airbrakeTarget - airbrakeSmooth) * 0.14;
+        setHinge('airbrake_ul', -airbrakeSmooth * 0.78);
+        setHinge('airbrake_ur', -airbrakeSmooth * 0.78);
+        setHinge('airbrake_ll', airbrakeSmooth * 0.78);
+        setHinge('airbrake_lr', airbrakeSmooth * 0.78);
+      }
+
       for (const g of gears) {
         const state = s.gear.find((x) => x.name === g.unit);
         g.rig.update(state ? state.compression : 0, 1 - s.gearPos, g.steer ? s.steer : 0);

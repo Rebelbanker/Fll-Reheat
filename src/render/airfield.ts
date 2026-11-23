@@ -1,20 +1,99 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, DoubleSide, Group, LinearMipmapLinearFilter, Mesh,
-  MeshLambertMaterial, Points, SRGBColorSpace, type WebGLRenderer,
+  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, DataTexture, DoubleSide, Group, LinearFilter,
+  LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, Points, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType,
+  Vector4, type WebGLRenderer,
 } from 'three';
-import { runwayFrame, runwayPlaneHeight, runwayPlaneStations, type RunwaySpec, type RunwaySurface, type World } from '../sim';
+import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type RunwaySurface, type World } from '../sim';
+import type { WorldGrid } from '../world/grid';
+import { meshHeightAt } from '../world/tileMesh';
 import { fbm } from './noise';
 import { LIGHT_COLOURS, runwayLightMaterial } from './runwayLights';
+import type { WeatherUniforms } from './weatherUniforms';
 
-// The runway surface with its markings, runway lights, and a few placeholder buildings so there is something to judge speed and scale by.
-// The buildings are plain boxes in roughly the right place; real present-day buildings come later from open map data.
+// PBR runway surfaces with weathered asphalt/concrete markings, yellow blast-pad chevrons, streaked touchdown rubber,
+// tiled micro-normal aggregate detail, live rain puddles (driven by weather uWxLight.w), PAPI glideslope & edge lights.
 
 const PX_PER_M_ALONG = 1.25;
-const PX_PER_M_ACROSS = 2.4;
+const PX_PER_M_ACROSS = 2.6;
 
 /** Whether a runway has lights: hard runways do unless the file says otherwise, gravel and grass strips do not unless it says so. */
 export function runwayIsLit(spec: RunwaySpec): boolean {
   return spec.lit ?? (spec.surface ?? 'asphalt') === 'asphalt';
+}
+
+/**
+ * Shared cached 256x256 seamless procedural asphalt/concrete micro-detail texture reused across every airfield:
+ *   R, G: tangent-space aggregate bump + transverse rain-grooving + hairline tar-crack slope (128 = flat).
+ *   B:    micro roughness variation (0.55..0.95).
+ *   A:    organic low-spot puddle depression mask (0..1) for wet-weather mirror reflections.
+ */
+let cachedRunwayDetail: DataTexture | null = null;
+function runwayDetailTexture(): DataTexture {
+  if (cachedRunwayDetail) return cachedRunwayDetail;
+  const size = 256;
+  const h = new Float32Array(size * size);
+  const puddle = new Float32Array(size * size);
+  const hash = (x: number, y: number, seed: number): number => {
+    let v = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
+    v = Math.imul(v ^ (v >>> 13), 1274126177);
+    return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
+  };
+  const val = (u: number, v: number, period: number, seed: number): number => {
+    const x = u * period;
+    const y = v * period;
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const fx = x - x0;
+    const fy = y - y0;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const at = (i: number, j: number) => hash(((i % period) + period) % period, ((j % period) + period) % period, seed);
+    return (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy;
+  };
+  for (let j = 0; j < size; j++) {
+    const v = j / size;
+    // Subtle transverse concrete/asphalt rain grooving
+    const groove = Math.sin(v * Math.PI * 2 * 32) * 0.08;
+    for (let i = 0; i < size; i++) {
+      const u = i / size;
+      const coarse = val(u, v, 6, 41) * 0.45 + val(u, v, 12, 42) * 0.30;
+      const grain = val(u, v, 32, 43) * 0.17 + val(u, v, 64, 44) * 0.08;
+      // Occasional hairline tar crack
+      const ridge = 1 - Math.abs(2 * val(u, v, 8, 57) - 1);
+      const crack = ridge > 0.93 ? -(ridge - 0.93) * 4.5 : 0;
+      h[j * size + i] = coarse + grain + groove + crack;
+      puddle[j * size + i] = 1 - (val(u, v, 3, 71) * 0.65 + val(u, v, 6, 72) * 0.35);
+    }
+  }
+  const data = new Uint8Array(size * size * 4);
+  const strength = 4.2;
+  for (let j = 0; j < size; j++) {
+    const jm = (j - 1 + size) % size;
+    const jp = (j + 1) % size;
+    for (let i = 0; i < size; i++) {
+      const im = (i - 1 + size) % size;
+      const ip = (i + 1) % size;
+      const gx = (h[j * size + ip]! - h[j * size + im]!) * strength;
+      const gz = (h[jp * size + i]! - h[jm * size + i]!) * strength;
+      const inv = 1 / Math.hypot(gx, gz, 1);
+      const rough = Math.min(0.96, Math.max(0.55, 0.78 + (h[j * size + i]! - 0.5) * 0.32));
+      const k = (j * size + i) * 4;
+      data[k] = Math.round(Math.min(Math.max(-gx * inv * 0.5 + 0.5, 0), 1) * 255);
+      data[k + 1] = Math.round(Math.min(Math.max(-gz * inv * 0.5 + 0.5, 0), 1) * 255);
+      data[k + 2] = Math.round(rough * 255);
+      data[k + 3] = Math.round(Math.min(Math.max(puddle[j * size + i]!, 0), 1) * 255);
+    }
+  }
+  const tex = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedRunwayDetail = tex;
+  return tex;
 }
 
 /** The look of a gravel or grass strip: no paint, a worn or mown strip in the middle, and white markers along the edges and across the ends. */
@@ -30,11 +109,10 @@ function looseTexture(spec: RunwaySpec, lengthM: number, maxAniso: number, kind:
   const img = ctx.createImageData(w, h);
   const seed = kind === 'gravel' ? 21 : 33;
   for (let j = 0; j < h; j++) {
-    const across = Math.abs((j + 0.5) / h - 0.5) * 2; // 0 on the centreline, 1 at the edge
+    const across = Math.abs((j + 0.5) / h - 0.5) * 2;
     for (let i = 0; i < w; i++) {
       const n = fbm(i / 40, j / 9, 3, seed);
       const speck = fbm(i / 2.5, j / 2.5, 2, seed + 7);
-      // Worn or mown in the middle, a little rougher towards the edges.
       const wear = 1 - across * across;
       const k = (j * w + i) * 4;
       if (kind === 'gravel') {
@@ -52,10 +130,8 @@ function looseTexture(spec: RunwaySpec, lengthM: number, maxAniso: number, kind:
     }
   }
   ctx.putImageData(img, 0, 0);
-  // Two faint wheel tracks down the middle.
   ctx.fillStyle = kind === 'gravel' ? 'rgba(60,56,50,0.22)' : 'rgba(70,84,44,0.25)';
   for (const side of [-1, 1]) ctx.fillRect(0, h / 2 + side * 3.2 * sy - 0.9 * sy, w, 1.8 * sy);
-  // Edge markers: a white block every 60 m along each side, and a row across each end.
   ctx.fillStyle = 'rgba(236,236,228,0.92)';
   for (let a = 0; a <= lengthM; a += 60) for (const side of [0, 1]) ctx.fillRect(a * sx - 0.6 * sx, side === 0 ? 0 : h - 1.3 * sy, 1.2 * sx, 1.3 * sy);
   for (const e of [0, 1]) for (let c = -spec.widthM / 2; c <= spec.widthM / 2; c += 3) ctx.fillRect(e === 0 ? 2.5 * sx : w - 4.5 * sx, h / 2 + c * sy - 0.4 * sy, 2 * sx, 0.8 * sy);
@@ -67,76 +143,153 @@ function looseTexture(spec: RunwaySpec, lengthM: number, maxAniso: number, kind:
   return t;
 }
 
-function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): CanvasTexture {
-  if (spec.surface === 'gravel' || spec.surface === 'grass') return looseTexture(spec, lengthM, maxAniso, spec.surface);
-  const big = lengthM >= 1800; // the long runways get the full set of painted markings; short paved strips get threshold, centreline and numbers
-  const w = Math.min(Math.round(lengthM * PX_PER_M_ALONG), 4096);
+const SURFACE_LIFT_M = 0.24;
+const SURFACE_OVER_M = 60;
+const RUNWAY_STEP_M = 16;
+const RUNWAY_SKIRT_W_M = 2.4;
+const RUNWAY_SKIRT_DROP_M = 0.75;
+
+/**
+ * Exact terrain-conforming runway height at world point `(x, y)` (metres east, north):
+ * takes the highest of the Level-0 triangulated terrain mesh, the smooth levelled ground height (which blends crossing runways),
+ * and the ideal runway plane, plus `lift` so terrain triangles can NEVER poke through or swallow the runway during rotation.
+ */
+export function runwaySurfaceHeight(
+  rw: RunwayFrame,
+  along: number,
+  x: number,
+  y: number,
+  world: World,
+  grid?: WorldGrid | null,
+  lift = SURFACE_LIFT_M,
+): number {
+  const gh = world.groundHeight(x, y);
+  const mh = grid ? meshHeightAt(grid, (px, py) => world.groundHeight(px, py), x, y) : gh;
+  const rz = runwayPlaneHeight(rw, along);
+  return Math.max(mh, gh, rz) + lift;
+}
+
+/** Longitudinal stations along a runway spaced at most `RUNWAY_STEP_M` apart, preserving exact threshold & overrun stations. */
+export function buildRunwayStations(lengthM: number, overM = SURFACE_OVER_M): number[] {
+  const anchors = [-overM, 0, lengthM, lengthM + overM];
+  const out: number[] = [anchors[0]!];
+  for (let s = 0; s < anchors.length - 1; s++) {
+    const a0 = anchors[s]!;
+    const a1 = anchors[s + 1]!;
+    const span = a1 - a0;
+    const steps = Math.max(1, Math.ceil(span / RUNWAY_STEP_M));
+    for (let k = 1; k <= steps; k++) out.push(a0 + (span * k) / steps);
+  }
+  return out;
+}
+
+function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number): CanvasTexture {
+  if (spec.surface === 'gravel' || spec.surface === 'grass') return looseTexture(spec, totalLengthM, maxAniso, spec.surface);
+  const rwLengthM = totalLengthM - SURFACE_OVER_M * 2;
+  const big = rwLengthM >= 1600;
+  const w = Math.min(Math.round(totalLengthM * PX_PER_M_ALONG), 4096);
   const h = Math.round(spec.widthM * PX_PER_M_ACROSS);
-  const sx = w / lengthM;
+  const sx = w / totalLengthM;
   const sy = h / spec.widthM;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Asphalt with mottling.
+  // Rich weathered North Atlantic asphalt: multi-scale mottling, subtle centreline wear & weathered outer shoulders.
   const img = ctx.createImageData(w, h);
   for (let j = 0; j < h; j++) {
+    const across = Math.abs((j + 0.5) / h - 0.5) * 2; // 0 centre, 1 outer edge
+    const shoulder = Math.max(0, (across - 0.88) / 0.12);
+    const wheelBand = Math.exp(-Math.pow((across - 0.18) / 0.14, 2));
     for (let i = 0; i < w; i++) {
-      const n = fbm(i / 55, j / 12, 3, 5);
-      const speck = fbm(i / 3, j / 3, 2, 9);
-      const v = 52 + n * 20 + speck * 12;
+      const n = fbm(i / 52, j / 12, 3, 5);
+      const patch = fbm(i / 140, j / 32, 2, 17);
+      const speck = fbm(i / 2.6, j / 2.6, 2, 9);
+      // Darker oil/wear along main wheel tracks, slightly warmer weathered grit on the outer shoulder
+      const v = 50 + n * 18 + (patch - 0.5) * 14 + speck * 11 - wheelBand * 6 - shoulder * 9;
       const k = (j * w + i) * 4;
-      img.data[k] = v;
-      img.data[k + 1] = v;
-      img.data[k + 2] = v + 2;
+      img.data[k] = Math.max(20, Math.min(255, v + shoulder * 6));
+      img.data[k + 1] = Math.max(20, Math.min(255, v + shoulder * 4));
+      img.data[k + 2] = Math.max(20, Math.min(255, v + 3 - shoulder * 2));
       img.data[k + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
 
-  // Rubber at the touchdown zones.
-  ctx.fillStyle = 'rgba(15,15,15,0.28)';
-  for (const end of big ? [0, 1] : []) {
-    for (let k = 0; k < 9; k++) {
-      const at = end === 0 ? 280 + k * 38 : lengthM - 280 - k * 38;
-      const cx = at * sx;
-      const cy = h / 2 + (k % 2 === 0 ? -1 : 1) * 3.2 * sy;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, 18 * sx, 1.6 * sy, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
+  // Subtle concrete/asphalt transverse paving seams every 18 m + occasional dark bitumen crack patches.
+  ctx.strokeStyle = 'rgba(20,22,24,0.24)';
+  ctx.lineWidth = Math.max(1, 0.35 * sx);
+  for (let a = SURFACE_OVER_M; a <= totalLengthM - SURFACE_OVER_M; a += 18) {
+    const x = a * sx;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  // Longitudinal paving lane seams (typical 7.5 m paver strips)
+  ctx.strokeStyle = 'rgba(22,24,26,0.18)';
+  ctx.lineWidth = Math.max(1, 0.25 * sy);
+  for (const offset of [-15, -7.5, 0, 7.5, 15]) {
+    if (Math.abs(offset) >= spec.widthM * 0.46) continue;
+    const y = h / 2 + offset * sy;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
   }
 
-  const white = 'rgba(232,232,224,0.93)';
-  ctx.fillStyle = white;
   const rect = (alongFrom: number, alongTo: number, acrossFrom: number, acrossTo: number) => {
-    // `across` is measured from the centreline, positive to the left (top of the picture).
     ctx.fillRect(alongFrom * sx, h / 2 - acrossTo * sy, (alongTo - alongFrom) * sx, (acrossTo - acrossFrom) * sy);
   };
 
-  // Edge lines.
+  // Yellow overrun blast-pad chevrons on both 60 m overrun pads (NATO airbase look for Keflavik, Akureyri, etc.).
+  if (big) {
+    ctx.strokeStyle = 'rgba(218,176,46,0.82)';
+    ctx.lineWidth = Math.max(2, 1.3 * sx);
+    const halfW = spec.widthM * 0.42;
+    for (const end of [0, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const apexM = end === 0 ? 14 + k * 16 : totalLengthM - 14 - k * 16;
+        const tailM = end === 0 ? apexM - 12 : apexM + 12;
+        ctx.beginPath();
+        ctx.moveTo(tailM * sx, h / 2 - halfW * sy);
+        ctx.lineTo(apexM * sx, h / 2);
+        ctx.lineTo(tailM * sx, h / 2 + halfW * sy);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Painted white runway markings (positioned cleanly inside the actual runway span [SURFACE_OVER_M .. total - SURFACE_OVER_M]).
+  const white = 'rgba(228,228,220,0.90)';
+  ctx.fillStyle = white;
   const half = spec.widthM / 2;
-  rect(0, lengthM, half - 1.6, half - 0.7);
-  rect(0, lengthM, -half + 0.7, -half + 1.6);
+  const r0 = SURFACE_OVER_M;
+  const r1 = totalLengthM - SURFACE_OVER_M;
+  // Edge lines
+  rect(r0, r1, half - 1.8, half - 0.85);
+  rect(r0, r1, -half + 0.85, -half + 1.8);
+  // Centreline dashes: 30 m long, 20 m gaps
+  for (let a = r0 + 44; a < r1 - 74; a += 50) rect(a, a + 30, -0.45, 0.45);
 
-  // Centreline dashes: 30 m long, 20 m gaps.
-  for (let a = 40; a < lengthM - 70; a += 50) rect(a, a + 30, -0.45, 0.45);
-
-  // Threshold stripes and the aiming-point and touchdown-zone bars at both ends.
+  // Threshold piano keys, aiming-point & touchdown-zone bars
   for (const end of [0, 1]) {
-    const flip = (a: number) => (end === 0 ? a : lengthM - a);
+    const flip = (a: number) => (end === 0 ? r0 + a : r1 - a);
     const bar = (a0: number, a1: number, c0: number, c1: number) => {
       const p = flip(a0);
       const q = flip(a1);
       rect(Math.min(p, q), Math.max(p, q), c0, c1);
     };
+    // Threshold transverse bar + piano keys
+    bar(0, 2.2, -half + 1.5, half - 1.5);
     for (let k = -6; k <= 6; k++) {
       if (k === 0) continue;
       const c = k * 3.4 - Math.sign(k) * 1.7;
+      if (Math.abs(c) + 1.2 > half - 2.2) continue;
       bar(6, 36, c - 0.9, c + 0.9);
     }
-    if (lengthM >= 1000) {
+    if (rwLengthM >= 1000) {
       bar(300, 345, 5.5, 8.8);
       bar(300, 345, -8.8, -5.5);
     }
@@ -148,7 +301,7 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
     }
   }
 
-  // Runway numbers. Readable by a pilot landing towards the far end.
+  // Runway numbers
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const [e0, e1] = spec.ends;
@@ -162,8 +315,40 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
     ctx.fillText(text, 0, 0);
     ctx.restore();
   };
-  label(e0.id, 62, true);
-  label(e1.id, lengthM - 62, false);
+  label(e0.id, r0 + 62, true);
+  label(e1.id, r1 - 62, false);
+
+  // Realistic multi-pass streaked touchdown tyre rubber + lineup exhaust darkening OVER the paint!
+  for (const end of big ? [0, 1] : []) {
+    // Exhaust/oil darkening at takeoff lineup spot
+    const lpx = (end === 0 ? r0 + 38 : r1 - 38) * sx;
+    const grad = ctx.createRadialGradient(lpx, h / 2, 2, lpx, h / 2, 34 * sx);
+    grad.addColorStop(0, 'rgba(14,14,16,0.34)');
+    grad.addColorStop(1, 'rgba(14,14,16,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(lpx - 36 * sx, h / 2 - 12 * sy, 72 * sx, 24 * sy);
+
+    // 44 overlapping longitudinal rubber skid streaks fanned across the touchdown zone
+    for (let k = 0; k < 44; k++) {
+      const h1 = Math.sin((k + 1) * 12.9898 + end * 78.233) * 43758.5453;
+      const rA = h1 - Math.floor(h1);
+      const h2 = Math.sin((k + 1) * 41.231 + end * 19.71) * 23421.631;
+      const rB = h2 - Math.floor(h2);
+      const startM = 175 + rA * 390;
+      const lenM = 45 + rB * 130;
+      const lateralM = (rB - 0.5) * 14.5 + (k % 2 === 0 ? -3.1 : 3.1);
+      const x0 = (end === 0 ? r0 + startM : r1 - startM - lenM) * sx;
+      const y0 = h / 2 + lateralM * sy;
+      const alpha = 0.08 + (1 - Math.abs(lateralM) / 14) * 0.16;
+      const sg = ctx.createLinearGradient(x0, y0, x0 + lenM * sx, y0);
+      sg.addColorStop(0, 'rgba(12,12,14,0)');
+      sg.addColorStop(0.28, `rgba(12,12,14,${alpha.toFixed(3)})`);
+      sg.addColorStop(0.75, `rgba(12,12,14,${(alpha * 0.7).toFixed(3)})`);
+      sg.addColorStop(1, 'rgba(12,12,14,0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(x0, y0 - 0.85 * sy, lenM * sx, 1.7 * sy);
+    }
+  }
 
   const t = new CanvasTexture(canvas);
   t.colorSpace = SRGBColorSpace;
@@ -174,17 +359,23 @@ function runwayTexture(spec: RunwaySpec, lengthM: number, maxAniso: number): Can
 }
 
 /**
- * One airfield: the surface of each of its runways with markings, and one set of runway lights for all the lit ones. `placeholders` adds the stand-in
- * terminal and hangars (only for the built-in Keflavik terrain; with the whole-country world loaded the real buildings are there).
+ * One airfield: PBR runway surfaces with markings, rain puddles & micro-normal detail, runway/PAPI lights, and optional placeholder buildings.
  */
-export function buildAirfield(specs: RunwaySpec | readonly RunwaySpec[], world: World, renderer: WebGLRenderer, placeholders = true): Group {
+export function buildAirfield(
+  specs: RunwaySpec | readonly RunwaySpec[],
+  world: World,
+  renderer: WebGLRenderer,
+  placeholders = true,
+  weatherUniforms?: WeatherUniforms,
+  grid?: WorldGrid | null,
+): Group {
   const list: readonly RunwaySpec[] = Array.isArray(specs) ? (specs as readonly RunwaySpec[]) : [specs as RunwaySpec];
   const group = new Group();
   const pts: number[] = [];
   const cols: number[] = [];
   list.forEach((spec, k) => {
-    group.add(runwaySurface(spec, k, renderer));
-    if (runwayIsLit(spec)) addRunwayLights(spec, pts, cols);
+    group.add(runwaySurface(spec, k, world, renderer, weatherUniforms, grid));
+    if (runwayIsLit(spec)) addRunwayLights(spec, world, grid, k, pts, cols);
   });
   if (pts.length > 0) {
     const lightGeom = new BufferGeometry();
@@ -194,39 +385,66 @@ export function buildAirfield(specs: RunwaySpec | readonly RunwaySpec[], world: 
     lights.frustumCulled = false;
     group.add(lights);
   }
-  // With the whole-country world loaded, the real buildings replace these stand-ins.
   if (placeholders) group.add(placeholderBuildings(list[0]!, world));
   return group;
 }
 
-const SURFACE_LIFT_M = 0.12;
-const SURFACE_OVER_M = 60;
-
-/** The surface of one runway from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as paved). `order` stacks crossing runways. */
-function runwaySurface(spec: RunwaySpec, order: number, renderer: WebGLRenderer): Mesh {
+/**
+ * The surface of one runway from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as paved).
+ * Subdivided every 16 m along and 3 points across + sloped embankment skirts so it conforms tightly to the triangulated
+ * terrain mesh and crossing-runway blends with zero burial, zero Z-fighting, and zero floating edge gaps.
+ */
+function runwaySurface(
+  spec: RunwaySpec,
+  order: number,
+  world: World,
+  renderer: WebGLRenderer,
+  weatherUniforms?: WeatherUniforms,
+  grid?: WorldGrid | null,
+): Mesh {
   const rw = runwayFrame(spec);
-  const lift = SURFACE_LIFT_M;
+  const lift = SURFACE_LIFT_M + order * 0.04;
   const over = SURFACE_OVER_M;
   const total = rw.length + over * 2;
   const lx = -rw.uy;
   const ly = rw.ux;
   const hw = spec.widthM / 2;
-  // The surface is built in three straight sections, cut where the flat plane changes slope (at each end of the runway proper).
-  // One quad from the first overrun to the last cannot do this: the terrain under it is level in the overruns and sloping between,
-  // so a single sheet drifted up to 0.34 m below the ground, and the paving vanished close to the camera on the take-off run.
-  const stations = runwayPlaneStations(rw, over);
+  const stations = buildRunwayStations(rw.length, over);
+  // 5 columns per station: left skirt, left edge, centerline, right edge, right skirt
+  const colsAcross = [
+    { across: hw + RUNWAY_SKIRT_W_M, v: 1, drop: RUNWAY_SKIRT_DROP_M },
+    { across: hw, v: 1, drop: 0 },
+    { across: 0, v: 0.5, drop: 0 },
+    { across: -hw, v: 0, drop: 0 },
+    { across: -(hw + RUNWAY_SKIRT_W_M), v: 0, drop: RUNWAY_SKIRT_DROP_M },
+  ] as const;
+  const stride = colsAcross.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const index: number[] = [];
-  stations.forEach((s, i) => {
-    for (const side of [1, -1]) {
-      positions.push(rw.x0 + rw.ux * s.along + lx * side * hw, s.z + lift, -(rw.y0 + rw.uy * s.along + ly * side * hw));
-      uvs.push((s.along + over) / total, side > 0 ? 1 : 0);
+  stations.forEach((along, i) => {
+    const u = (along + over) / total;
+    for (const c of colsAcross) {
+      const x = rw.x0 + rw.ux * along + lx * c.across;
+      const y = rw.y0 + rw.uy * along + ly * c.across;
+      // Anchor the outer skirt edge to the inner shoulder height minus skirt drop so it embeds smoothly into the ground.
+      const sampleAcross = c.drop > 0 ? Math.sign(c.across) * hw : c.across;
+      const sx = rw.x0 + rw.ux * along + lx * sampleAcross;
+      const sy = rw.y0 + rw.uy * along + ly * sampleAcross;
+      const z = runwaySurfaceHeight(rw, along, sx, sy, world, grid, lift) - c.drop;
+      positions.push(x, z, -y);
+      uvs.push(u, c.v);
     }
     if (i > 0) {
-      const l0 = (i - 1) * 2;
-      const l1 = i * 2;
-      index.push(l0, l0 + 1, l1, l1, l0 + 1, l1 + 1);
+      const r0 = (i - 1) * stride;
+      const r1 = i * stride;
+      for (let j = 0; j < stride - 1; j++) {
+        const a = r0 + j;
+        const b = r0 + j + 1;
+        const c = r1 + j;
+        const d = r1 + j + 1;
+        index.push(a, b, c, c, b, d);
+      }
     }
   });
   const geom = new BufferGeometry();
@@ -235,23 +453,74 @@ function runwaySurface(spec: RunwaySpec, order: number, renderer: WebGLRenderer)
   geom.setIndex(index);
   geom.computeVertexNormals();
   const tex = runwayTexture(spec, total, renderer.capabilities.getMaxAnisotropy());
-  // Where a runway crosses another, the later one is drawn a hair higher so the two sheets do not fight.
-  const factor = -4 - order;
-  const mesh = new Mesh(geom, new MeshLambertMaterial({ map: tex, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: factor, polygonOffsetUnits: factor }));
-  mesh.renderOrder = 1 + order;
+  const isPaved = (spec.surface ?? 'asphalt') === 'asphalt';
+  const detailTex = runwayDetailTexture();
+  const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
+  const factor = -6 - order * 2;
+  const units = -8 - order * 2;
+
+  const mat = new MeshStandardMaterial({
+    map: tex,
+    roughness: isPaved ? 0.82 : 0.92,
+    metalness: isPaved ? 0.05 : 0.01,
+    envMapIntensity: isPaved ? 1.15 : 0.45,
+    side: DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: factor,
+    polygonOffsetUnits: units,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRwDetail = { value: detailTex };
+    shader.uniforms.uWxLight = wxLight;
+    shader.uniforms.uRwPaved = { value: isPaved ? 1.0 : 0.0 };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRwWorldXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRwWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRwWorldXZ;\nuniform sampler2D uRwDetail;\nuniform vec4 uWxLight;\nuniform float uRwPaved;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec4 rwDetA = texture2D(uRwDetail, vRwWorldXZ / 8.5);
+        vec4 rwDetB = texture2D(uRwDetail, vRwWorldXZ / 29.0 + vec2(0.37, 0.61));
+        float rwWet = clamp(uWxLight.w, 0.0, 1.0);
+        float rwPuddle = smoothstep(0.50, 0.78, rwDetB.a * 0.68 + rwDetA.a * 0.32) * rwWet * uRwPaved;
+        // Subtle micro aggregate contrast + realistic wet-asphalt darkening
+        diffuseColor.rgb *= mix(0.92, 1.08, rwDetA.b);
+        diffuseColor.rgb *= mix(1.0, 0.56, rwWet * (0.55 + 0.35 * uRwPaved) + rwPuddle * 0.22);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor *= mix(0.84, 1.08, rwDetA.b);
+        roughnessFactor = mix(roughnessFactor, mix(0.42, 0.24, uRwPaved), rwWet * 0.78);
+        roughnessFactor = mix(roughnessFactor, 0.055, rwPuddle);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec2 rwSlope = ((rwDetA.rg * 2.0 - 1.0) * 0.42 + (rwDetB.rg * 2.0 - 1.0) * 0.16) * (1.0 - rwPuddle * 0.92);
+        normal = normalize(normal + mat3(viewMatrix) * vec3(rwSlope.x, 0.0, rwSlope.y));`,
+      );
+  };
+  mat.customProgramCacheKey = () => (isPaved ? 'sf2-runway-pbr-paved' : 'sf2-runway-pbr-loose');
+  const mesh = new Mesh(geom, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2 + order;
   return mesh;
 }
 
-/** Edge lights: white points every 60 m, threshold lights green and red (appended to `pts` and `cols`, in three.js axes). */
-function addRunwayLights(spec: RunwaySpec, pts: number[], cols: number[]): void {
+/** Edge lights every 60 m, green/red threshold bars, plus 4-light PAPI glideslope bars on paved runways. */
+function addRunwayLights(spec: RunwaySpec, world: World, grid: WorldGrid | null | undefined, order: number, pts: number[], cols: number[]): void {
   const rw = runwayFrame(spec);
   const lx = -rw.uy;
   const ly = rw.ux;
   const hw = spec.widthM / 2;
+  const lift = SURFACE_LIFT_M + order * 0.04;
   const corner = (along: number, across: number): [number, number, number] => {
     const x = rw.x0 + rw.ux * along + lx * across;
     const y = rw.y0 + rw.uy * along + ly * across;
-    return [x, runwayPlaneHeight(rw, along) + SURFACE_LIFT_M, -y];
+    return [x, runwaySurfaceHeight(rw, along, x, y, world, grid, lift), -y];
   };
   const { edge, green, red } = LIGHT_COLOURS;
   for (let along = 0; along <= rw.length; along += 60) {
@@ -269,38 +538,47 @@ function addRunwayLights(spec: RunwaySpec, pts: number[], cols: number[]): void 
     pts.push(x2, y2 + 0.3, z2);
     cols.push(red.r, red.g, red.b);
   }
+  // 4-light PAPI glideslope bar (2 white + 2 red) on the left side 300 m past each threshold on major paved runways
+  if (rw.length >= 1200) {
+    for (const end of [0, 1]) {
+      const along = end === 0 ? 300 : rw.length - 300;
+      const sideSign = end === 0 ? 1 : -1;
+      for (let k = 0; k < 4; k++) {
+        const [x, y, z] = corner(along, sideSign * (hw + 12 + k * 7.5));
+        pts.push(x, y + 0.55, z);
+        const c = k < 2 ? edge : red;
+        cols.push(c.r, c.g, c.b);
+      }
+    }
+  }
 }
 
 /** A handful of boxes standing in for the terminal, hangars and control tower. */
 function placeholderBuildings(spec: RunwaySpec, world: World): Group {
   const g = new Group();
   const rw = runwayFrame(spec);
-  const concrete = new MeshLambertMaterial({ color: '#8d8f90' });
-  const roof = new MeshLambertMaterial({ color: '#5f6b73' });
-  const glass = new MeshLambertMaterial({ color: '#33424d' });
+  const concrete = new MeshStandardMaterial({ color: '#8d8f90', roughness: 0.88, metalness: 0.04 });
+  const roof = new MeshStandardMaterial({ color: '#5f6b73', roughness: 0.55, metalness: 0.35 });
+  const glass = new MeshStandardMaterial({ color: '#2b3d4a', roughness: 0.14, metalness: 0.82 });
   const place = (along: number, across: number, len: number, wid: number, hei: number, mat = concrete, yaw = 0) => {
     const x = rw.x0 + rw.ux * along + -rw.uy * across;
     const y = rw.y0 + rw.uy * along + rw.ux * across;
     const base = Math.min(world.groundHeight(x, y), world.groundHeight(x + 20, y), world.groundHeight(x - 20, y), world.groundHeight(x, y + 20), world.groundHeight(x, y - 20));
     const mesh = new Mesh(new BoxGeometry(len, hei, wid), mat);
-    // Box axes: x along the runway, z across it. Runway direction in three axes is (ux, 0, -uy).
     mesh.rotation.y = Math.atan2(rw.uy, rw.ux) + yaw;
     mesh.position.set(x, base + hei / 2 - 0.3, -y);
     g.add(mesh);
     return mesh;
   };
-  // Terminal and hangars on the south side, set well back from the runway.
   place(1100, -260, 220, 55, 14);
   place(1500, -300, 90, 70, 12, roof);
   place(560, -320, 120, 80, 16, roof);
   place(-300, -330, 140, 90, 18, roof);
   place(-760, -300, 110, 60, 12);
   place(2150, -280, 160, 60, 11, roof);
-  // Control tower.
   place(980, -190, 12, 12, 20, concrete);
   const cab = place(980, -190, 16, 16, 4, glass);
-  cab.position.y += 20; // sits on top of the 20 m shaft
-  // Fuel tanks to the north.
+  cab.position.y += 20;
   for (let k = 0; k < 4; k++) {
     const x = rw.x0 + rw.ux * (300 + k * 45) + -rw.uy * 380;
     const y = rw.y0 + rw.uy * (300 + k * 45) + rw.ux * 380;
@@ -310,4 +588,3 @@ function placeholderBuildings(spec: RunwaySpec, world: World): Group {
   }
   return g;
 }
-

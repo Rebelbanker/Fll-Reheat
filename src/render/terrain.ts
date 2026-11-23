@@ -1,6 +1,11 @@
-import { BufferAttribute, BufferGeometry, CanvasTexture, Color, Mesh, MeshLambertMaterial, RepeatWrapping, SRGBColorSpace, Group, PlaneGeometry } from 'three';
+import {
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry,
+  RepeatWrapping, SRGBColorSpace, Vector4,
+} from 'three';
 import { clamp, smoothstep, type World } from '../sim';
+import { groundNormalTexture } from './groundDetail';
 import { fbm } from './noise';
+import type { WeatherUniforms } from './weatherUniforms';
 
 export interface TerrainMeta {
   size: number;
@@ -47,25 +52,38 @@ function landColour(out: Color, h: number, slope: number, x: number, y: number):
 }
 
 export function detailTexture(): CanvasTexture {
+  // Truly periodic torus-mapped value fBM (zero bilinear corner variance drop or tile seam).
   const n = 256;
   const canvas = document.createElement('canvas');
   canvas.width = n;
   canvas.height = n;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(n, n);
+  const hash = (x: number, y: number, seed: number): number => {
+    let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 2147483647)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const pNoise = (u: number, v: number, period: number, seed: number): number => {
+    const x = u * period;
+    const y = v * period;
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const fx = x - x0;
+    const fy = y - y0;
+    const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+    const sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    const m = period - 1;
+    const a = hash(x0 & m, y0 & m, seed) * (1 - sx) + hash((x0 + 1) & m, y0 & m, seed) * sx;
+    const b = hash(x0 & m, (y0 + 1) & m, seed) * (1 - sx) + hash((x0 + 1) & m, (y0 + 1) & m, seed) * sx;
+    return a + (b - a) * sy;
+  };
   for (let j = 0; j < n; j++) {
+    const v = j / n;
     for (let i = 0; i < n; i++) {
-      // Tileable by wrapping the noise lattice: blend four offset samples.
       const u = i / n;
-      const v = j / n;
-      const f = (x: number, y: number) => fbm(x, y, 4, 21);
-      const s = 8;
-      const a = f(u * s, v * s);
-      const b = f(u * s - s, v * s);
-      const c = f(u * s, v * s - s);
-      const d = f(u * s - s, v * s - s);
-      const val = (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
-      const g = Math.round(clamp(0.62 + val * 0.55, 0, 1) * 255);
+      const val = pNoise(u, v, 8, 21) * 0.50 + pNoise(u, v, 16, 43) * 0.28 + pNoise(u, v, 32, 67) * 0.14 + pNoise(u, v, 64, 91) * 0.08;
+      const g = Math.round(clamp(0.76 + (val - 0.5) * 0.42, 0, 1) * 255);
       const k = (j * n + i) * 4;
       img.data[k] = g;
       img.data[k + 1] = g;
@@ -83,7 +101,7 @@ export function detailTexture(): CanvasTexture {
 }
 
 /** Terrain mesh built from the same height function the physics uses, so what you see is what you land on. */
-export function buildTerrain(world: World, meta: TerrainMeta): Group {
+export function buildTerrain(world: World, meta: TerrainMeta, weatherUniforms?: WeatherUniforms): Group {
   const group = new Group();
   const n = meta.size;
   const step = meta.post_spacing_m;
@@ -152,7 +170,44 @@ export function buildTerrain(world: World, meta: TerrainMeta): Group {
   }
   geometry.setAttribute('color', new BufferAttribute(colours, 3));
 
-  const material = new MeshLambertMaterial({ vertexColors: true, map: detailTexture() });
+  const detailMap = detailTexture();
+  const normalMap = groundNormalTexture();
+  const material = new MeshStandardMaterial({
+    vertexColors: true,
+    map: detailMap,
+    roughness: 0.84,
+    metalness: 0.04,
+    envMapIntensity: 0.9,
+  });
+  const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWxLight = wxLight;
+    shader.uniforms.uGroundNrmPuddle = { value: normalMap };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec4 uWxLight;\nuniform sampler2D uGroundNrmPuddle;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec4 sf2NrmA = texture2D(uGroundNrmPuddle, vMapUv * 2.4);
+        vec4 sf2NrmB = texture2D(uGroundNrmPuddle, vMapUv * 0.55 + vec2(0.31, 0.57));
+        float sf2Wet = clamp(uWxLight.w, 0.0, 1.0);
+        float sf2Puddle = smoothstep(0.55, 0.80, sf2NrmB.a * 0.65 + sf2NrmA.a * 0.35) * sf2Wet;
+        diffuseColor.rgb *= mix(0.84, 1.04, sf2NrmA.b);
+        diffuseColor.rgb *= mix(1.0, 0.72, sf2Wet * 0.55 + sf2Puddle * 0.35);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.14, clamp(sf2Wet * 0.55 + sf2Puddle * 0.65, 0.0, 0.92));`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec2 sf2Slope = ((sf2NrmA.rg * 2.0 - 1.0) * 0.55 + (sf2NrmB.rg * 2.0 - 1.0) * 0.30) * (1.0 - sf2Puddle * 0.88);
+        normal = normalize(normal + mat3(viewMatrix) * vec3(sf2Slope.x, 0.0, sf2Slope.y));`,
+      );
+  };
+  material.customProgramCacheKey = () => 'sf2-fallback-terrain-pbr';
   const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
   group.add(mesh);

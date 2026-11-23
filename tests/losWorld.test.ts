@@ -2,6 +2,7 @@
 // coarsemax.js and the fine height tiles around Keflavik; skipped otherwise. SF2_LOS_WORLD points at another folder (the workspace keeps a
 // small cut of the real data there).
 import { existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { K_RADAR, Rng, lineOfSight, type LosTerrain } from '../src/sim';
 import { FileBlobSource } from '../src/world/blobs';
@@ -9,7 +10,7 @@ import { WorldGrid, type WorldIndex } from '../src/world/grid';
 import { TiledHeights, decodeHeights } from '../src/world/heights';
 import { WorldLosTerrain } from '../src/world/losTerrain';
 
-const DIR = process.env.SF2_LOS_WORLD ?? new URL('../world', import.meta.url).pathname;
+const DIR = process.env.SF2_LOS_WORLD ?? fileURLToPath(new URL('../world', import.meta.url));
 const have = existsSync(`${DIR}/index.js`) && existsSync(`${DIR}/coarse.js`) && existsSync(`${DIR}/coarsemax.js`) && existsSync(`${DIR}/h`);
 
 async function load() {

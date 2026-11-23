@@ -17,6 +17,11 @@ import { muzzleWorld, newGunState, shellDamage, shellVsJet, stepGun, stepShell, 
 import { closestApproach, flightSpecOf, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
 import { racetrackState, stepFall, tasFromKias, trackLength, type FallState, type Racetrack } from './targetFlight';
 import { Strike, type StrikeEvent, type StrikePlayer } from './strike';
+import { AirborneRadar } from '../avionics/radar';
+import { RwrSystem } from '../avionics/rwr';
+import { WsoDirector } from '../avionics/wso';
+import { SamDefenseDirector, type SamEvent } from './samSite';
+import { SOVIET_VESSEL_SPECS } from './navalSpecs';
 
 // The engagement: the player's jet, practice targets and the missiles in flight, all in one battlespace (claude/WEAPONS-PLAN.md, build W3).
 // The player picks a heat-seeking missile (Backspace), the seeker on the rail looks at the target the player has chosen (T) and growls when
@@ -60,6 +65,7 @@ export interface CountermeasureState {
 
 export interface CombatTarget {
   id: string;
+  team: 'blue' | 'red';
   data: TargetData;
   entity: BattleEntity;
   track: Racetrack;
@@ -96,6 +102,11 @@ export interface MissileInFlight {
   fuzeAtS: number | null;
   /** What first pulled its seeker off the target ('flare', 'chaff', 'sun'), or null. */
   fooledBy: string | null;
+  /** For air-to-surface missiles (AGM-65D / ALARM / Sea Eagle): locked ground target uid and aim point. */
+  groundTargetUid?: string;
+  groundTargetPos?: Vec3;
+  /** True once shipboard AK-630 CIWS / PK-2 chaff terminal defense has been evaluated against this AShM. */
+  ciwsChecked?: boolean;
 }
 
 export type CombatEvent =
@@ -110,6 +121,7 @@ export type CombatEvent =
   /** A gunner opens fire: a burst of `durS` seconds from `pos`. */
   | { kind: 'gunBurst'; time: number; shooterId: string; shooterName: string; durS: number; pos: Vec3 }
   | { kind: 'hit'; time: number; targetId: string; targetName: string; partId: string; partName: string; points: number; destroyedNow: boolean; fireNow: boolean; pos: Vec3; byId: string }
+  | SamEvent
   | StrikeEvent;
 
 export interface CombatSetup {
@@ -125,6 +137,10 @@ export interface CombatSetup {
   /** Where the player's jet can be hurt (build D1). None: it cannot be hit. */
   playerDamage?: DamageSpec;
   playerEngineCount?: number;
+  /** Aircraft spec id (e.g. 'tsr2', 'tsr2-gr3a', 'f-4j') to configure authentic WSO / RIO backseat profile. */
+  playerAircraftId?: string;
+  /** Internal fuel capacity (kg) for WSO/RIO Bingo fuel warnings. */
+  playerFuelCapacityKg?: number;
   seed?: number;
 }
 
@@ -176,13 +192,24 @@ export class Engagement {
   rail: SensorUnit | null = null;
   /** Bombs, bay doors, master arm, ground targets (build W1). */
   readonly strike: Strike;
-  /** Which kind of weapon Enter fires. Strike Fighters 2 keeps one "current weapon"; Backspace makes it a missile, `\` a bomb. */
+  /** Multi-mode Blue Vixen airborne radar (Phase B: RWS/TWS/STT/SEA/GMTI). */
+  readonly radar = new AirborneRadar();
+  /** Sky Guardian 200 RWR and Sky Shadow ECM jammer (Phase B). */
+  readonly rwr = new RwrSystem();
+  /** AI-only WSO / RIO backseat director (aircraft-specific: TSR-2 GR.2/GR.3A WSO or F-4J RIO). */
+  readonly wso: WsoDirector;
+  /** Live hostile Soviet ground SAM & naval air-defence director (active during campaign sorties). */
+  readonly samDefense = new SamDefenseDirector();
+  /** Selected standoff air-to-ground missile weapon id (agm-65d / alarm / sea-eagle), or null. */
+  selectedAgMissile: string | null = null;
+  /** Which kind of weapon Enter fires. Strike Fighters 2 keeps one "current weapon"; Backspace makes it a missile, `\` a bomb or A/G missile. */
   trigger: 'air' | 'ground' = 'air';
   /** The player's jet's damage (build D1), and what it does to the flight: the caller hands `playerFx` to the flight model each step. */
   readonly playerSpec: DamageSpec | null;
   playerDamage: DamageState | null;
   playerFx: AirframeFx;
   private readonly playerEngines: number;
+  private readonly playerFuelCapKg: number;
   private playerHurt = false;
   private player: SimState;
   private playerPrev: JetPose | null = null;
@@ -202,18 +229,31 @@ export class Engagement {
     this.playerSpec = o.playerDamage ?? null;
     this.playerDamage = this.playerSpec ? newDamageState(this.playerSpec) : null;
     this.playerEngines = o.playerEngineCount ?? 2;
+    this.playerFuelCapKg = o.playerFuelCapacityKg ?? 0;
+    this.wso = new WsoDirector(o.playerAircraftId);
     this.playerFx = noFx(this.playerEngines);
     this.strike = new Strike({
       stores: () => this.stores,
       removeStore: (c) => { this.stores = this.stores.filter((x) => x !== c); this.storesChanged = true; },
-      emit: (e) => { this.events.push(e); },
+      emit: (e) => {
+        this.events.push(e);
+        if (e.kind === 'groundKill') this.wso.notifyGroundKill(e.uid, e.name);
+        else if (e.kind === 'bombRelease') {
+          const b = this.strike.bombs[this.strike.bombs.length - 1];
+          this.wso.notifyWeaponRelease(b?.weapon.class ?? 'bomb', e.weapon);
+        }
+      },
       groundAt: this.groundAt,
       windAt: this.windAt,
       rng: this.b.rng,
     });
     this.strike.autoSelect();
-    // A bomber with bombs aboard starts with the bombs as its current weapon; a fighter with missiles only keeps the missile.
-    if (this.strike.selectedId) this.trigger = 'ground';
+    if (!this.strike.selectedId) {
+      const agm = this.agMissilesOnBoard()[0];
+      if (agm) this.selectedAgMissile = agm.id;
+    }
+    // A bomber with bombs or A/G missiles aboard starts with air-to-ground as its current weapon; a fighter with A/A missiles only keeps A/A.
+    if (this.strike.selectedId || this.selectedAgMissile) this.trigger = 'ground';
     if (o.playerCountermeasures) this.cm.set(PLAYER, newCmState(o.playerCountermeasures));
     this.b.add({ ...blankObject(PLAYER, o.playerSignatures, o.player.pos), name: 'TSR-2', team: 'blue', kind: 'aircraft', storesRcsM2: o.playerStoresRcsM2 });
     this.syncPlayer(o.player, o.playerStoresRcsM2);
@@ -235,7 +275,10 @@ export class Engagement {
 
   syncPlayer(s: SimState, storesRcsM2: number): void {
     this.player = s;
-    this.b.sync(PLAYER, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, bayOpen: this.strike.bayDoor, storesRcsM2 });
+    this.b.sync(PLAYER, {
+      pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos,
+      bayOpen: this.strike.bayDoor, storesRcsM2, ecmDb: this.rwr.activeEcmDb(this.stores),
+    });
   }
 
   /** For the check tools: a hit on one part of a target (index in `targets`), as a round would do it; the effects follow on the next step. */
@@ -313,16 +356,16 @@ export class Engagement {
 
   // ---- Targets ----
 
-  addTarget(data: TargetData, track: Racetrack, s0: number): CombatTarget {
+  addTarget(data: TargetData, track: Racetrack, s0: number, team: 'blue' | 'red' = 'red'): CombatTarget {
     const id = `${data.id}-${this.targets.length + 1}`;
     const kias = data.speedKias ?? data.cruiseMs / 0.514444;
     const tas = data.speedKias ? tasFromKias(data.speedKias, track.z) : data.cruiseMs;
     const st = racetrackState(track, s0, tas);
     const entity = this.b.add({
       ...blankObject(id, data.signatures, st.pos), vel: st.vel, q: st.q, engine: { ...data.power }, mach: tas / atmosphere(track.z).soundSpeed,
-      name: data.name, team: 'red', kind: 'target', hotSpotsBody: hotSpots(data, []),
+      name: data.name, team, kind: 'target', hotSpotsBody: hotSpots(data, []),
     });
-    const t: CombatTarget = { id, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null, gun: data.gun ? newGunState(data.gun) : null, fall: null, down: false };
+    const t: CombatTarget = { id, team, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null, gun: data.gun ? newGunState(data.gun) : null, fall: null, down: false };
     this.targets.push(t);
     if (data.countermeasures) this.cm.set(id, newCmState(data.countermeasures));
     return t;
@@ -412,6 +455,7 @@ export class Engagement {
     if (t.fall) return;
     t.fall = { vel: { ...t.entity.vel }, rollRad: 0, rollRateRadS: (this.b.rng.chance(0.5) ? 1 : -1) * (0.15 + 0.5 * this.b.rng.next()), timeS: 0 };
     this.events.push({ kind: 'kill', time: this.time, targetId: t.id, targetName: t.data.name, cause: t.damage?.cause ?? 'destroyed' });
+    if (t.team === 'red') this.wso.notifyAirKill(t.data.name);
     if (this.designatedId === t.id) this.designatedId = null;
   }
 
@@ -451,16 +495,61 @@ export class Engagement {
 
   // ---- Choosing a weapon and a target ----
 
-  /** Heat-seeking missiles still on the jet, by weapon id, with how many are left. */
+  /** Air-to-air missiles still on the jet (IR Sidewinders and SARH Sky Flash), by weapon id, with how many are left. */
   airToAir(): Array<{ id: string; name: string; count: number }> {
     const out = new Map<string, { id: string; name: string; count: number }>();
     for (const c of this.stores) {
-      if (c.weapon.class !== 'aam-ir' || !c.weapon.motor) continue;
+      if ((c.weapon.class !== 'aam-ir' && c.weapon.class !== 'aam-sarh') || !c.weapon.motor) continue;
       const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0 };
       e.count++;
       out.set(c.weapon.id, e);
     }
     return [...out.values()];
+  }
+
+  /** Standoff air-to-surface missiles still on the jet (AGM-65D Maverick, BAe ALARM, BAe Sea Eagle). */
+  agMissilesOnBoard(): Array<{ id: string; name: string; count: number; weapon: WeaponSpec }> {
+    const out = new Map<string, { id: string; name: string; count: number; weapon: WeaponSpec }>();
+    for (const c of this.stores) {
+      if (c.weapon.class !== 'agm-tv' && c.weapon.class !== 'agm-arm' && c.weapon.class !== 'ashm') continue;
+      const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0, weapon: c.weapon };
+      e.count++;
+      out.set(c.weapon.id, e);
+    }
+    return [...out.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  /** Cycle across all A/G weapons on board (bombs + LGBs + cluster + Maverick/ALARM/Sea Eagle) plus none. */
+  selectAgNext(dir: 1 | -1 = 1): { kind: 'bomb' | 'agm' | 'none'; id: string | null; name: string | null } {
+    const slots: Array<{ kind: 'bomb' | 'agm' | 'none'; id: string | null; name: string | null }> = [
+      { kind: 'none', id: null, name: null },
+      ...this.strike.bombsOnBoard().map((b) => ({ kind: 'bomb' as const, id: b.id, name: b.name })),
+      ...this.agMissilesOnBoard().map((m) => ({ kind: 'agm' as const, id: m.id, name: m.name })),
+    ];
+    const curIdx = this.strike.selectedId
+      ? slots.findIndex((s) => s.kind === 'bomb' && s.id === this.strike.selectedId)
+      : this.selectedAgMissile
+        ? slots.findIndex((s) => s.kind === 'agm' && s.id === this.selectedAgMissile)
+        : 0;
+    const next = slots[(Math.max(0, curIdx) + dir + slots.length) % slots.length]!;
+    if (next.kind === 'bomb') {
+      this.strike.selectedId = next.id;
+      this.selectedAgMissile = null;
+    } else if (next.kind === 'agm') {
+      this.strike.selectedId = null;
+      this.selectedAgMissile = next.id;
+    } else {
+      this.strike.selectedId = null;
+      this.selectedAgMissile = null;
+    }
+    return next;
+  }
+
+  /** Currently selected air-to-ground weapon spec (bomb, LGB, cluster or standoff A/G missile), or null. */
+  selectedAgWeaponSpec(): WeaponSpec | null {
+    const id = this.selectedAgMissile ?? this.strike.selectedId;
+    if (!id) return null;
+    return this.stores.find((c) => c.weapon.id === id)?.weapon ?? null;
   }
 
   /** Backspace: the next air-to-air weapon, then none. Returns what is now picked. */
@@ -472,12 +561,12 @@ export class Engagement {
     return this.selected;
   }
 
-  /** Targets the player could pick, nearest the nose first. */
+  /** Hostile targets the player could pick, nearest the nose first. */
   candidates(): CombatTarget[] {
     const me = this.b.entity(PLAYER)!;
     const nose = qRotate(me.q, { x: 1, y: 0, z: 0 });
     return this.targets
-      .filter((t) => this.alive(t))
+      .filter((t) => t.team === 'red' && this.alive(t))
       .map((t) => ({ t, off: angleBetween(nose, sub(t.entity.pos, me.pos)), r: length(sub(t.entity.pos, me.pos)) }))
       .sort((a, b) => a.off + a.r / 2e5 - (b.off + b.r / 2e5))
       .map((x) => x.t);
@@ -515,8 +604,9 @@ export class Engagement {
     const store = this.selected ? this.nextStore() : null;
     if (!store || !store.weapon.seeker) return;
     if (!this.designatedId) this.designatedId = this.candidates()[0]?.id ?? null;
+    const kind = store.weapon.class === 'aam-sarh' ? 'radar' : 'heat';
     this.rail = this.b.addSensor({
-      id: `rail-${store.station.id}`, kind: 'heat', spec: store.weapon.seeker, hostId: PLAYER, targetId: this.designatedId ?? '',
+      id: `rail-${store.station.id}`, kind, spec: store.weapon.seeker, hostId: PLAYER, targetId: this.designatedId ?? '',
       everyTicks: SEEKER_EVERY, caged: true, recage: true,
     });
   }
@@ -569,18 +659,63 @@ export class Engagement {
     const st = newMissileFlight(fs, pos, me.vel);
     this.b.add({ ...blankObject(id, null, pos), vel: { ...me.vel }, q: { ...me.q }, name: w.name, team: 'blue', kind: 'missile' });
     const rail = this.rail;
-    const seeker = this.b.addSensor({ id: `${id}-seeker`, kind: 'heat', spec: w.seeker!, hostId: id, targetId: rail.targetId, everyTicks: SEEKER_EVERY, caged: false, recage: false });
-    // The missile's seeker starts exactly where the rail seeker was: locked if it was locked.
+    const isSarh = w.class === 'aam-sarh';
+    if (isSarh && this.designatedId && !this.radar.isIlluminating(this.designatedId)) {
+      // Auto-attempt STT lock on designated target when firing Sky Flash so single-pilot operation feels natural.
+      this.radar.selectedId = this.designatedId;
+      this.radar.lockSelected();
+    }
+    const seeker = this.b.addSensor({
+      id: `${id}-seeker`, kind: isSarh ? 'radar' : 'heat', spec: w.seeker!, hostId: id, targetId: rail.targetId, everyTicks: SEEKER_EVERY, caged: false, recage: false,
+    });
+    // The missile's seeker starts exactly where the rail seeker was: locked if it was locked (or illuminated by Blue Vixen STT).
     seeker.state = { ...rail.state, pointing: { ...rail.state.pointing }, aim: { ...rail.state.aim }, rate: { ...rail.state.rate } };
     seeker.last = rail.last;
-    const locked = rail.state.mode === 'tracking';
+    const locked = rail.state.mode === 'tracking' || (isSarh && this.radar.isIlluminating(rail.targetId));
     this.missiles.push({ id, weapon: w, stationId: store.station.id, fs, st, seeker, guide: { u: null, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } }, prevPos: { ...pos }, done: false, outcome: null, closestM: Infinity, fuzeAtS: null, fooledBy: rail.state.mode === 'decoyed' ? rail.state.reason : null });
     this.stores = this.stores.filter((c) => c !== store);
     this.storesChanged = true;
     this.events.push({ kind: 'launch', time: this.time, missileId: id, weapon: w.name, stationId: store.station.id, locked });
+    this.wso.notifyWeaponRelease(w.class, w.name);
     this.setupRail();
     if (!this.rail) this.selected = this.airToAir().find((x) => x.id === this.selected)?.id ?? null;
     return { ok: true, message: `${w.name} away${locked ? '' : ' (no lock)'}` };
+  }
+
+  /** Launch the selected standoff air-to-surface missile (AGM-65D Maverick, BAe ALARM, or BAe Sea Eagle) using the AI WSO's lock. */
+  fireAgMissile(): { ok: boolean; message: string } {
+    if (!this.selectedAgMissile) return { ok: false, message: 'No air-to-surface missile selected' };
+    if (!this.strike.masterArm) return { ok: false, message: 'MASTER ARM is SAFE (press M to arm)' };
+    if (this.player.data.weightOnWheels) return { ok: false, message: 'Cannot launch on the ground' };
+    const store = this.stores.find((c) => c.weapon.id === this.selectedAgMissile);
+    if (!store || !store.weapon.motor || !store.weapon.seeker) return { ok: false, message: 'No missiles of that type left' };
+    const lock = this.wso.status.weaponLock;
+    const tgt = (lock.targetUid ? this.strike.ground.find((g) => g.uid === lock.targetUid && !g.destroyed) : null)
+      ?? (this.strike.designatedUid ? this.strike.ground.find((g) => g.uid === this.strike.designatedUid && !g.destroyed) : null);
+    if (!tgt) return { ok: false, message: lock.cueText || 'WSO needs a target designated (press E or Tab)' };
+
+    const me = this.b.entity(PLAYER)!;
+    const w = store.weapon;
+    const fs = flightSpecOf(w);
+    const [sx, sy, sz] = store.station.posM;
+    const pos = add(me.pos, qRotate(me.q, { x: sx, y: sy, z: sz }));
+    const id = `agm-${this.nextId++}`;
+    const st = newMissileFlight(fs, pos, me.vel);
+    this.b.add({ ...blankObject(id, null, pos), vel: { ...me.vel }, q: { ...me.q }, name: w.name, team: 'blue', kind: 'missile' });
+    const seeker = this.b.addSensor({ id: `${id}-seeker`, kind: 'radar', spec: w.seeker!, hostId: id, targetId: '', everyTicks: 999, caged: false, recage: false });
+    const aimPos = { x: tgt.pos.x, y: tgt.pos.y, z: tgt.pos.z + Math.max(1.5, tgt.type.sizeM[2] * 0.45) };
+    this.missiles.push({
+      id, weapon: w, stationId: store.station.id, fs, st, seeker,
+      guide: { u: null, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } },
+      prevPos: { ...pos }, done: false, outcome: null, closestM: Infinity, fuzeAtS: null, fooledBy: null,
+      groundTargetUid: tgt.uid, groundTargetPos: aimPos,
+    });
+    this.stores = this.stores.filter((c) => c !== store);
+    this.storesChanged = true;
+    this.events.push({ kind: 'launch', time: this.time, missileId: id, weapon: w.name, stationId: store.station.id, locked: true });
+    this.wso.notifyWeaponRelease(w.class, w.name);
+    if (!this.stores.some((c) => c.weapon.id === this.selectedAgMissile)) this.selectedAgMissile = this.agMissilesOnBoard()[0]?.id ?? null;
+    return { ok: true, message: `${w.name} away → ${tgt.type.name}` };
   }
 
   // ---- Flares and chaff ----
@@ -693,6 +828,74 @@ export class Engagement {
       m.seeker.everyTicks = ttg < 2 ? 1 : SEEKER_EVERY;
     }
     this.b.step(dt);
+    // Step live hostile Soviet SAM batteries & naval air-defence missiles (when enabled for campaign sorties).
+    const me = this.b.entity(PLAYER)!;
+    const samEvents = this.samDefense.step(dt, this.time, me, this.strike.ground, this.b.decoys, this.b.env, this.groundAt, this.b.rng);
+    for (const se of samEvents) {
+      this.events.push(se);
+      if (se.kind === 'samHit' && this.playerSpec) {
+        const parts = this.playerSpec.parts;
+        const pick = parts[Math.floor(this.b.rng.next() * parts.length)];
+        if (pick) this.hitPlayerParts([{ partId: pick.id, points: se.damage }], se.missileId, { incendiary: true });
+      }
+    }
+    // Step Blue Vixen radar, Sky Guardian RWR & AI WSO backseat.
+    const liveAir = this.targets.filter((t) => t.team === 'red' && this.alive(t)).map((t) => ({ id: t.id, name: t.data.name, obj: t.entity }));
+    this.radar.step(dt, { pos: me.pos, vel: me.vel, q: me.q }, liveAir, this.strike.ground, this.b.env);
+    this.rwr.step(
+      dt, { pos: me.pos, q: me.q }, this.stores, this.strike.ground,
+      liveAir.map((a) => ({ id: a.id, name: a.name, pos: a.obj.pos })), this.b.env, false,
+      this.samDefense.activeLaunchShooters(), this.samDefense.holdFire,
+    );
+    const sunElevDeg = Math.asin(Math.max(-1, Math.min(1, this.b.env.sunDir.z))) / DEG;
+    const lgbInFlight = this.strike.bombs.some((b) => b.weapon.class === 'lgb' && !b.safe);
+    const sarhInFlight = this.missiles.some((m) => !m.done && m.weapon.class === 'aam-sarh');
+    const selectedAaWeapon = this.trigger === 'air' && this.selected
+      ? this.stores.find((s) => s.weapon.id === this.selected)?.weapon ?? null
+      : null;
+    const incomingSams = this.samDefense.missiles
+      .filter((m) => !m.done)
+      .map((m) => ({ id: m.id, name: m.spec.name, pos: m.st.pos }));
+    const airThreats = liveAir.map((a) => ({ id: a.id, name: a.name, pos: a.obj.pos, vel: a.obj.vel }));
+    const bayBombsLeft = this.stores.filter((s) => s.station.kind === 'bay').length;
+    const wsoSt = this.wso.step(
+      dt,
+      {
+        pos: me.pos,
+        vel: me.vel,
+        q: me.q,
+        sunElevDeg,
+        weightOnWheels: this.player.data.weightOnWheels,
+        fuelKg: this.player.fuelKg,
+        fuelCapacityKg: this.playerFuelCapKg,
+      },
+      {
+        stores: this.stores,
+        ground: this.strike.ground,
+        designatedUid: this.strike.designatedUid,
+        selectedAgWeapon: this.selectedAgWeaponSpec(),
+        lgbInFlight,
+        radar: this.radar,
+        rwr: this.rwr,
+        env: this.b.env,
+        airThreats,
+        incomingSams,
+        selectedAaWeapon,
+        sarhInFlight,
+        masterArm: this.strike.masterArm,
+        bayCommand: this.strike.bayCommand,
+        bayBombsLeft,
+        setBayDoor: (cmd) => { this.strike.bayCommand = cmd; },
+        designateGround: (uid) => { this.strike.designatedUid = uid; },
+        dispense: (kind) => this.dispense(PLAYER, kind),
+      },
+    );
+    // If RIO/WSO acquired an STT air lock for a BVR shot, sync player's air target designation cleanly.
+    if (this.radar.mode === 'STT' && this.radar.lockedId && this.targets.some((t) => t.id === this.radar.lockedId && this.alive(t))) {
+      this.designatedId = this.radar.lockedId;
+    }
+    this.strike.laserSpot = wsoSt.laserOn ? wsoSt.targetPos : null;
+
     for (const m of this.missiles) if (!m.done) this.stepMissile(m, dt);
     for (let i = this.missiles.length - 1; i >= 0; i--) {
       if (this.missiles[i]!.done) {
@@ -710,9 +913,12 @@ export class Engagement {
     return { pos: s.pos, vel: s.vel, q: s.q, omega: s.omega, weightOnWheels: s.data.weightOnWheels };
   }
 
-  /** Enter: fire the current weapon, the picked bomb or the picked missile. */
+  /** Enter: fire the current weapon, the picked bomb/A/G missile or the picked A/A missile. */
   fireCurrent(): { ok: boolean; message: string } {
-    return this.trigger === 'ground' ? this.strike.pickle(this.strikePlayer()) : this.fire();
+    if (this.trigger === 'ground') {
+      return this.selectedAgMissile ? this.fireAgMissile() : this.strike.pickle(this.strikePlayer());
+    }
+    return this.fire();
   }
 
   private guidanceCommand(m: MissileInFlight, dt: number): Vec3 {
@@ -720,6 +926,40 @@ export class Engagement {
     const g = m.guide;
     const vel = m.st.vel;
     if (m.st.t < RAIL_CLEAR_S) return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
+    // Air-to-surface missile guidance (AGM-65D Maverick, BAe ALARM, BAe Sea Eagle sea-skimmer).
+    if (m.groundTargetPos) {
+      let aim = m.groundTargetPos;
+      if (m.weapon.class === 'ashm') {
+        const horiz = Math.hypot(aim.x - m.st.pos.x, aim.y - m.st.pos.y);
+        if (horiz > 3500) {
+          // Sea Eagle sea-skimming cruise: descend promptly to 25 m AGL/MSL and skim straight toward the target gate.
+          const skimZ = Math.max(this.groundAt(m.st.pos.x, m.st.pos.y), 0) + 25;
+          const stepAhead = Math.min(1100, horiz);
+          aim = {
+            x: m.st.pos.x + ((aim.x - m.st.pos.x) / horiz) * stepAhead,
+            y: m.st.pos.y + ((aim.y - m.st.pos.y) / horiz) * stepAhead,
+            z: skimZ,
+          };
+        }
+      }
+      const to = sub(aim, m.st.pos);
+      const u = normalize(to);
+      if (g.u) {
+        const raw = scale(cross(g.u, u), 1 / Math.max(dt, 1e-6));
+        const a = Math.min(1, dt / GUIDE_TAU_S);
+        g.omega = add(scale(g.omega, 1 - a), scale(raw, a));
+      }
+      g.u = u;
+      // Blend pursuit + PN so stationary ground/ship targets pull onto the line-of-sight cleanly even from steep/high launches.
+      const pn = pnCommand(m.fs.navGain, u, g.omega, Math.max(m.st.speedMs, 220), vel);
+      const vDir = normalize(vel);
+      const err = sub(u, scale(vDir, dot(u, vDir)));
+      return add(pn, scale(err, 90));
+    }
+    // SARH missile (Sky Flash) loses guidance if Blue Vixen breaks STT illumination.
+    if (m.weapon.class === 'aam-sarh' && !this.radar.isIlluminating(m.seeker.targetId)) {
+      return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
+    }
     if (s.mode === 'tracking' || s.mode === 'decoyed') {
       // What the seeker measures: the bright-weighted middle of what it sees in its patch (the target, or a flare pulling it away), with its
       // own slowly wandering aiming error.
@@ -753,6 +993,36 @@ export class Engagement {
     stepMissileFlight(m.fs, m.st, cmd, this.windAt(m.st.pos, this.time), dt);
     const w = m.weapon;
     const armed = m.st.t >= (w.fuze?.armingS ?? 0.5);
+    // Air-to-surface missile impact / proximity detonation against its ground/sea target.
+    if (m.groundTargetPos) {
+      const distToTgt = length(sub(m.st.pos, m.groundTargetPos));
+      // Soviet shipboard AK-630 30mm CIWS & PK-2/PK-16 chaff defense vs incoming Sea Eagle sea-skimmer during active war.
+      if (w.class === 'ashm' && !m.ciwsChecked && distToTgt <= 3200 && this.samDefense.enabled && !this.samDefense.holdFire && m.groundTargetUid) {
+        m.ciwsChecked = true;
+        const ship = this.strike.ground.find((g) => g.uid === m.groundTargetUid && !g.destroyed);
+        const vessel = ship ? SOVIET_VESSEL_SPECS[ship.type.id] : undefined;
+        if (vessel && vessel.aaArmament.seaSkimmerDefProb > 0) {
+          const ecmScale = this.rwr.activeEcmDb(this.stores) > 0 ? 0.65 : 1.0;
+          const pDef = vessel.aaArmament.seaSkimmerDefProb * ecmScale * Math.min(1.25, this.samDefense.lethalityScale);
+          if (this.b.rng.chance(pDef)) {
+            m.fooledBy = vessel.aaArmament.chaffSystem ? 'chaff' : null;
+            return this.end(m, `intercepted by ${ship!.type.name} ${vessel.aaArmament.chaffSystem ?? 'AK-630'} defense`);
+          }
+        }
+      }
+      const prox = Math.max(w.fuze?.proximityM ?? 10, 12);
+      const ground = Math.max(this.groundAt(m.st.pos.x, m.st.pos.y), 0);
+      if (armed && (distToTgt <= prox || m.st.pos.z <= ground + 1)) {
+        if (w.warhead) this.strike.burstWarhead({ ...m.st.pos, z: Math.max(m.st.pos.z, ground + 0.5) }, w.name, w.warhead, false, this.strikePlayer());
+        m.done = true;
+        m.outcome = distToTgt <= prox ? 'hit' : 'impact';
+        return;
+      }
+      if (m.st.pos.z <= ground) return this.end(m, 'hit the ground');
+      if (m.st.t > m.fs.maxFlightS) return this.end(m, 'ran out of time and self-destructed');
+      if (!m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
+      return;
+    }
     // The fuze: a direct hit, or the closest pass inside its range, against any live target near the line it flew this step.
     if (armed) {
       for (const t of this.targets) {

@@ -139,7 +139,7 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
   it('shows "not built yet" for a key SF2 has but the sim does not, and changes nothing', () => {
     const { keys, press, release } = makeKeys();
     const before = keys.read(0.01, maxFlap);
-    for (const [code, mods, text] of [['KeyS', {}, 'Speed brake'], ['Space', {}, 'Fire gun'], ['KeyZ', {}, 'jammer'], ['F4', {}, 'Padlock']] as Array<[string, Mods, string]>) {
+    for (const [code, mods, text] of [['KeyS', {}, 'Speed brake'], ['Space', {}, 'Fire gun'], ['F4', {}, 'Padlock']] as Array<[string, Mods, string]>) {
       press(code, mods); release(code, mods);
       expect(keys.consumeNotices()[0], code).toContain(text);
       expect(keys.consumeEvents(), code).toEqual([]);

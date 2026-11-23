@@ -188,22 +188,62 @@ const COMPOSITE_FRAG = /* glsl */ `
     return sum;
   }
   #endif
+  // Fitted ACES Filmic tone-mapping curve (Krzysztof Narkowicz) — replaces flat linear 2004 look with deep shadows,
+  // punchy micro-contrast, and smooth photographic highlight roll-off.
+  vec3 acesFilm(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
   void main() {
     vec2 uv = vUv;
+    bool hazed = false;
     #ifdef HAZE
-    if (uHazeCount > 0.5) uv += hazeShift(gl_FragCoord.xy) / uRes;
+    if (uHazeCount > 0.5) {
+      vec2 sh = hazeShift(gl_FragCoord.xy);
+      if (dot(sh, sh) > 1e-4) { uv += sh / uRes; hazed = true; }
+    }
     #endif
     vec4 scene = texture2D(tScene, uv);
-    vec3 c = scene.rgb * uExposure;
+    vec3 c = scene.rgb;
+    // Subtle Contrast-Adaptive Sharpening (CAS) brings out terrain micro-relief, cockpit lettering, and distant ships cleanly.
+    if (!hazed) {
+      vec2 px = 1.0 / max(uRes, vec2(1.0));
+      vec3 nN = texture2D(tScene, uv + vec2(0.0, px.y)).rgb;
+      vec3 nS = texture2D(tScene, uv - vec2(0.0, px.y)).rgb;
+      vec3 nE = texture2D(tScene, uv + vec2(px.x, 0.0)).rgb;
+      vec3 nW = texture2D(tScene, uv - vec2(px.x, 0.0)).rgb;
+      vec3 mn = min(c, min(min(nN, nS), min(nE, nW)));
+      vec3 mx = max(c, max(max(nN, nS), max(nE, nW)));
+      vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+      float w = -0.14 * sqrt(max(amp.r, max(amp.g, amp.b)));
+      c = max((c + (nN + nS + nE + nW) * w) / (1.0 + 4.0 * w), vec3(0.0));
+    }
+    c *= uExposure * 1.12;
     #ifdef BLOOM
-    // The glow is of the world only. Where the cockpit is solid it must not show through (the horizon line and the runway lights glowing across the
-    // canopy frame and the consoles); glass lets it through in proportion to how clear it is.
+    // The glow is of the world only. Where the cockpit is solid it must not show through.
     float gate = 1.0 - uCover * clamp(scene.a, 0.0, 1.0);
     c += texture2D(tBloom, vUv).rgb * uBloom * gate;
     #endif
+    // Blend gentle highlight shoulder into ACES Filmic tone mapping for rich cinematic contrast without crushing night/cockpit gauges.
     float room = 1.0 - uShoulder;
     vec3 over = max(c - uShoulder, 0.0);
-    c = min(c, vec3(uShoulder)) + room * (1.0 - exp(-over / room));
+    vec3 shouldered = min(c, vec3(uShoulder)) + room * (1.0 - exp(-over / room));
+    vec3 filmic = acesFilm(c * 0.92);
+    c = mix(shouldered, filmic, 0.72);
+    // North Atlantic Cold War subtle color grade: cool slate shadows, crisp sunlit highlights, gentle saturation boost.
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(luma), c, 1.09);
+    vec3 shadowTint = vec3(0.96, 0.985, 1.03);
+    vec3 hiTint = vec3(1.025, 1.005, 0.975);
+    c *= mix(shadowTint, hiTint, smoothstep(0.15, 0.75, luma));
+    // Soft optical camera vignette (~11% at extreme corners)
+    vec2 centered = vUv * 2.0 - 1.0;
+    c *= 1.0 - dot(centered, centered) * 0.055;
+    c = clamp(c, 0.0, 1.0);
     gl_FragColor = vec4(c, 1.0);
     #include <colorspace_fragment>
     // A hair of noise stops the long smooth sky gradients from showing bands.

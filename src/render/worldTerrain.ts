@@ -11,8 +11,7 @@ import type { LoadedWorld } from '../world/loadWorld';
 import { SHORE_POSTS, SHORE_POST_M, ShoreField, decodeShore } from '../world/shore';
 import { buildTileMesh } from '../world/tileMesh';
 import type { Ocean } from './ocean';
-import { DETAIL_SCALES, groundDetailGlsl, groundNoiseTexture, noiseOffset } from './groundDetail';
-import { detailTexture } from './terrain';
+import { DETAIL_SCALES, groundDetailGlsl, groundNoiseTexture, groundNormalTexture, noiseOffset } from './groundDetail';
 
 // The whole country as tiles. Each land tile (12.8 km square) is a mesh at one of four levels of detail, picked by distance
 // (see src/world/lod.ts). Land is textured with a satellite photo: a small overview photo for every tile, and a sharp detail photo
@@ -47,7 +46,7 @@ interface TileNode {
   /** Ground-cover map (what the ground is made of), once decoded; only tiles near the aircraft have one. */
   landTexture: DataTexture | null;
   landPending: boolean;
-  landUniforms: { uLand: { value: Texture }; uHasLand: { value: number }; uHasLake: { value: number }; uNoiseOff: { value: Vector2[] } };
+  landUniforms: { uLand: { value: Texture }; uHasLand: { value: number }; uHasLake: { value: number }; uNoiseOff: { value: Vector2[] }; uTileOriginKm: { value: Vector2 } };
 }
 
 export interface GroundSettings {
@@ -92,7 +91,6 @@ export class WorldTerrain {
   private blankShore: DataTexture;
   private nodes = new Map<number, TileNode>();
   private blank: Texture;
-  private grain: Texture;
   private anisotropy: number;
   /** The distance limit of each terrain mesh level, scaled by the scenery tier. */
   private limits: number[];
@@ -101,21 +99,27 @@ export class WorldTerrain {
   /** Decoded ground-cover maps of the tiles near the aircraft, by tile key (the tree planter reads these too). */
   readonly landFields = new Map<number, LandCoverField>();
   private noise: Texture;
+  private groundNormal: Texture;
   private blankLand: DataTexture;
-  private ground: { uNoise: { value: Texture }; uRelief: { value: number }; uDetail: { value: number } };
+  private ground: { uNoise: { value: Texture }; uGroundNrm: { value: Texture }; uRelief: { value: number }; uDetail: { value: number } };
 
   constructor(private data: LoadedWorld, private sim: World, private ocean: Ocean, anisotropy = 8, ground: Partial<GroundSettings> = {}) {
     this.anisotropy = anisotropy;
     this.limits = scaledTerrainLimits(TERRAIN_LIMIT_M, ground.reach ?? 1);
     this.noise = groundNoiseTexture();
+    this.groundNormal = groundNormalTexture();
     this.blankLand = new DataTexture(new Uint8Array([0]), 1, 1, RedFormat, UnsignedByteType);
     this.blankLand.needsUpdate = true;
-    this.ground = { uNoise: { value: this.noise }, uRelief: { value: ground.relief ?? 0.7 }, uDetail: { value: ground.detail ?? 1 } };
+    this.ground = {
+      uNoise: { value: this.noise },
+      uGroundNrm: { value: this.groundNormal },
+      uRelief: { value: ground.relief ?? 0.7 },
+      uDetail: { value: ground.detail ?? 1 },
+    };
     // A 1x1 white texture stands in until a photo arrives, so the shader is compiled once with a texture slot and never again.
     this.blank = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace;
     this.blank.needsUpdate = true;
-    this.grain = detailTexture();
 
     this.blankShore = new DataTexture(new Uint8Array([255]), 1, 1, RedFormat, UnsignedByteType);
     this.blankShore.needsUpdate = true;
@@ -133,19 +137,19 @@ export class WorldTerrain {
 
   private makeMaterial(shoreUniforms: TileNode['shoreUniforms'], landUniforms: TileNode['landUniforms']): MeshBasicMaterial {
     const material = new MeshBasicMaterial({ map: this.blank });
-    const grain = this.grain;
     const ocean = this.ocean;
     const half = this.data.grid.tileM / 2;
     const ground = this.ground;
     material.onBeforeCompile = (shader) => {
-      shader.uniforms.uGrain = { value: grain };
       shader.uniforms.uShore = shoreUniforms.uShore;
       shader.uniforms.uHasShore = shoreUniforms.uHasShore;
       shader.uniforms.uLand = landUniforms.uLand;
       shader.uniforms.uHasLand = landUniforms.uHasLand;
       shader.uniforms.uHasLake = landUniforms.uHasLake;
       shader.uniforms.uNoiseOff = landUniforms.uNoiseOff;
+      shader.uniforms.uTileOriginKm = landUniforms.uTileOriginKm;
       shader.uniforms.uNoise = ground.uNoise;
+      shader.uniforms.uGroundNrm = ground.uGroundNrm;
       shader.uniforms.uRelief = ground.uRelief;
       shader.uniforms.uDetail = ground.uDetail;
       for (const name of Object.keys(ocean.uniforms)) shader.uniforms[name] = ocean.uniforms[name]!;
@@ -166,7 +170,6 @@ export class WorldTerrain {
           varying float vSea;
           varying vec2 vTile;
           varying vec3 vOcRel;
-          uniform sampler2D uGrain;
           uniform sampler2D uShore;
           uniform float uHasShore;
           ${ocean.glsl}
@@ -176,42 +179,43 @@ export class WorldTerrain {
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-          #ifdef USE_FOG
-            float grainFade = 1.0 - smoothstep(600.0, 4500.0, vFogDepth);
-          #else
-            float grainFade = 0.0;
-          #endif
-          float grain = texture2D(uGrain, vMapUv * 215.0).r;
-          diffuseColor.rgb *= mix(1.0, 0.5 + grain * 0.95, grainFade * 0.55);
-
           // Water or land, per pixel. With a shoreline map: distance to the water's edge (positive = sea). Without: the mesh's own flag.
           vec2 oRel = vOcRel.xz;
           vec2 oDx = dFdx(oRel);
           vec2 oDy = dFdy(oRel);
           float shoreD = 1000.0;
           float water = vSea;
-          // Relief shading and close-up ground detail (uniform control flow: it uses screen-space derivatives).
-          vec3 photoCol = diffuseColor.rgb;
-          vec3 landCol = sf2Ground(diffuseColor.rgb, vTile, vOcRel, length(vOcRel));
-          // Cloud shadow and overcast: where a cloud stands between the ground and the sun the ground is darker and greyer.
-          vec2 wpos = vec2(uWxCam.x + vOcRel.x, uWxCam.y - vOcRel.z);
-          float groundSun = wxSunVis(wpos, cameraPosition.y + vOcRel.y);
-          landCol = wxLight(landCol, groundSun);
+          float wetLand = 0.0;
           if (uHasShore > 0.5) {
             vec2 suv = ((vTile + ${half.toFixed(1)}) / ${SHORE_POST_M.toFixed(1)} + 0.5) / ${SHORE_POSTS.toFixed(1)};
             shoreD = texture2D(uShore, suv).r * 255.0 - 60.0;
             float aa = max(fwidth(shoreD), 0.35);
             water = smoothstep(-aa, aa, shoreD);
-            // Land just above the water line is wet: darker and a little cooler.
-            // Wet sand and rock: a little darker and cooler, but never darker than a damp shore (the photo's own coast can be dark water).
-            float wetLand = (1.0 - smoothstep(4.0, 22.0, -shoreD)) * step(shoreD, 0.0);
-            landCol = mix(landCol, max(landCol * vec3(0.72, 0.78, 0.84), vec3(0.2, 0.19, 0.165)), wetLand * 0.9);
+            wetLand = (1.0 - smoothstep(4.0, 22.0, -shoreD)) * step(shoreD, 0.0);
           }
-          // Inland lakes (ground class 10), except where the sea is: water coverage from the ground-cover map, soft at the shore.
+          // Inland lakes (ground class 10), computed early so lake shores get a damp reflective pebble rim too.
           float lakeCov = 0.0;
           if (uHasLake > 0.5) {
             lakeCov = lakeCover(vTile);
             if (uHasShore > 0.5) lakeCov *= smoothstep(-45.0, -12.0, shoreD);
+          }
+          float lakeRimWet = smoothstep(0.08, 0.36, lakeCov) * (1.0 - smoothstep(0.38, 0.62, lakeCov)) * (1.0 - water);
+          float edgeWet = max(wetLand, lakeRimWet * 0.85);
+          // Cloud shadow and overcast at ground point before relief, alpine snow & specular sheen.
+          vec2 wpos = vec2(vOcRel.x, -vOcRel.z);
+          float worldY = cameraPosition.y + vOcRel.y;
+          float groundSun = wxSunVis(wpos, worldY);
+          vec3 photoCol = diffuseColor.rgb;
+          float viewDist = length(vOcRel);
+          vec3 landCol = sf2Ground(diffuseColor.rgb, vTile, vOcRel, viewDist, groundSun, edgeWet, worldY);
+          landCol = wxLight(landCol, groundSun);
+          // Sun-facing Mie atmospheric in-scattering across distant Icelandic mountains & fjords.
+          float mieDist = smoothstep(4000.0, 46000.0, viewDist);
+          float sunAlign = pow(max(dot(vOcRel / max(viewDist, 1.0), normalize(uOcSunDir)), 0.0), 5.0);
+          landCol += uOcSunTint * (mieDist * sunAlign * 0.22 * uWxLight.y);
+          if (wetLand > 0.001) {
+            // Wet sand and coastal rock: darker and cooler right above the swash line (now also glinting via coastalWet!).
+            landCol = mix(landCol, max(landCol * vec3(0.76, 0.81, 0.86), vec3(0.18, 0.17, 0.15)), wetLand * 0.75);
           }
           float lakeW = smoothstep(0.35, 0.65, lakeCov) * (1.0 - water);
           if (water > 0.002) {
@@ -243,7 +247,13 @@ export class WorldTerrain {
       const [u, v] = noiseOffset(k, g.centreX(tx), -g.centreY(ty));
       return new Vector2(u, v);
     });
-    const landUniforms = { uLand: { value: this.blankLand as Texture }, uHasLand: { value: 0 }, uHasLake: { value: 0 }, uNoiseOff: { value: offsets } };
+    const landUniforms = {
+      uLand: { value: this.blankLand as Texture },
+      uHasLand: { value: 0 },
+      uHasLake: { value: 0 },
+      uNoiseOff: { value: offsets },
+      uTileOriginKm: { value: new Vector2(g.centreX(tx) / 1000, -g.centreY(ty) / 1000) },
+    };
     const node: TileNode = {
       tx, ty, key, group, meshes: new Array<Mesh | null>(TERRAIN_LEVELS).fill(null), level: -1, material: this.makeMaterial(shoreUniforms, landUniforms),
       overview: null, overviewPending: false, detail: null, detailPending: false,

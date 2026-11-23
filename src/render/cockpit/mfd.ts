@@ -1,6 +1,6 @@
 import type { HitsRunway } from '../../cockpit/hits';
 import { CanvasTexture, LinearFilter, SRGBColorSpace } from 'three';
-import { DEG, clamp, type AircraftSpec, type BomberStatus, type SimState } from '../../sim';
+import { DEG, clamp, type AirborneRadar, type AircraftSpec, type BomberStatus, type RwrSystem, type SimState, type WsoDirector } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
   terrainProfile, tfrDemand,
@@ -34,16 +34,20 @@ export interface CockpitContext {
   avionics?: number;
   /** Highway in the sky (build D3): whether the head-up display draws the approach tunnel, and the approaches it may draw (one per runway end). */
   hits?: { on: boolean; ends: HitsRunway[] };
+  /** Phase B avionics: Blue Vixen multi-mode radar, Sky Guardian RWR & AI WSO backseat targeting pod. */
+  avionicsData?: { radar: AirborneRadar; rwr: RwrSystem; wso: WsoDirector };
+  /** Live rain intensity at the cockpit (0..1) for animated windshield rain streaks. */
+  rain?: number;
 }
 
-export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP';
+export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP' | 'RDR' | 'TGP';
 export const MFD_PAGES: MfdPage[] = ['ADI', 'TFR', 'HSI', 'ENG', 'MAP'];
 
 /** Which button is which: 0-4 along the top (left to right), 5-9 down the right, 10-14 along the bottom (left to right), 15-19 down the left. */
 export const OSB_COUNT = 20;
 
 const TFR_CLEARANCES_FT = [200, 500, 1000];
-const MAP_RANGES_NM = [10, 20, 40];
+const MAP_RANGES_NM = [10, 20, 40, 80, 160];
 
 /** Heights for the moving map, sampled a few rows per frame so it never causes a hitch, then turned into a picture. */
 export class MovingMap {
@@ -142,8 +146,12 @@ export class Mfd {
 
   osbLabel(i: number): string {
     if (i >= 10 && i <= 14) return MFD_PAGES[i - 10]!;
+    if (i === 5) return 'RDR';
+    if (i === 6) return 'TGP';
     if (this.page === 'TFR') return i === 0 ? 'CLR' : i === 1 ? 'TFR' : i === 2 ? 'RIDE' : '';
     if (i === 0 && this.page === 'MAP') return 'RNG';
+    if (this.page === 'RDR') return i === 0 ? 'MOD' : i === 1 ? 'RNG' : i === 2 ? 'LCK' : '';
+    if (this.page === 'TGP') return i === 0 ? 'LSR' : i === 1 ? 'THR' : i === 2 ? 'ECM' : '';
     return '';
   }
 
@@ -153,6 +161,8 @@ export class Mfd {
       this.page = MFD_PAGES[i - 10]!;
       return `${this.name}: ${this.page}`;
     }
+    if (i === 5) { this.page = 'RDR'; return `${this.name}: RDR`; }
+    if (i === 6) { this.page = 'TGP'; return `${this.name}: TGP`; }
     // The terrain-following settings belong to the autopilot itself (W1), so these buttons pass the action up: the same as the K keys and the console.
     if (this.page === 'TFR' && i === 0) return 'do:tfrClearance';
     if (this.page === 'TFR' && i === 1) return 'do:tfrToggle';
@@ -161,6 +171,12 @@ export class Mfd {
       this.mapIndex = (this.mapIndex + 1) % MAP_RANGES_NM.length;
       return `Map range ${this.mapRangeNm} NM`;
     }
+    if (this.page === 'RDR' && i === 0) return 'do:radarModeNext';
+    if (this.page === 'RDR' && i === 1) return 'do:radarRangeNext';
+    if (this.page === 'RDR' && i === 2) return 'do:radarLock';
+    if (this.page === 'TGP' && i === 0) return 'do:wsoToggleAutoLase';
+    if (this.page === 'TGP' && i === 1) return 'do:wsoAcquireThreat';
+    if (this.page === 'TGP' && i === 2) return 'do:ecmJammer';
     return null;
   }
 
@@ -180,6 +196,8 @@ export class Mfd {
     else if (this.page === 'ADI') this.drawAdi(c);
     else if (this.page === 'TFR') this.drawTfr(c);
     else if (this.page === 'HSI') this.drawHsi(c);
+    else if (this.page === 'RDR') this.drawRdr(c);
+    else if (this.page === 'TGP') this.drawTgp(c);
     else this.drawEng(c);
     this.drawLabels();
     ctx.restore();
@@ -198,7 +216,9 @@ export class Mfd {
       const t = this.osbLabel(i);
       if (!t) continue;
       const { x, y } = osbScreenPos(i, S);
-      const selected = i >= 10 && i <= 14 && MFD_PAGES[i - 10] === this.page;
+      const selected = (i >= 10 && i <= 14 && MFD_PAGES[i - 10] === this.page)
+        || (i === 5 && this.page === 'RDR')
+        || (i === 6 && this.page === 'TGP');
       if (selected) {
         boxedText(ctx, t, x, y, 'center', 4, this.colour ? '#03060a' : CRT_BG, this.ink());
       } else {
@@ -737,6 +757,150 @@ export class Mfd {
     font(ctx, 13, 'bold');
     text(ctx, 'N', 0, -26);
     ctx.restore();
+  }
+
+  /** Blue Vixen multi-mode radar B-scope + Sky Guardian 200 RWR threat inset (Phase B). */
+  private drawRdr(c: CockpitContext): void {
+    const ctx = this.ctx;
+    const S = this.size;
+    const av = c.avionicsData;
+    const radar = av?.radar;
+    const rwr = av?.rwr;
+    const x0 = 62, y0 = 68, w = S - 134, h = S - 144;
+    ctx.strokeStyle = this.ink(0.35);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x0, y0, w, h);
+    for (let k = 1; k < 4; k++) {
+      const yy = y0 + (h * k) / 4;
+      line(ctx, x0, yy, x0 + w, yy);
+      const xx = x0 + (w * k) / 4;
+      line(ctx, xx, y0, xx, y0 + h);
+    }
+    ctx.fillStyle = this.ink();
+    font(ctx, 18, 'bold');
+    text(ctx, `BLUE VIXEN · ${radar ? radar.mode : 'OFF'}`, x0, 52, 'left');
+    text(ctx, `${radar ? radar.rangeNm : 40} NM`, x0 + w, 52, 'right');
+
+    if (!radar || radar.mode === 'OFF') {
+      font(ctx, 24, 'bold');
+      text(ctx, 'RADAR STBY / OFF', x0 + w / 2, y0 + h / 2);
+    } else {
+      // Scan bar
+      const sx = x0 + ((radar.scanPhase + 1) * 0.5) * w;
+      ctx.strokeStyle = this.ink(0.45);
+      ctx.lineWidth = 2;
+      line(ctx, sx, y0, sx, y0 + h);
+      // Contacts
+      const maxR = Math.max(radar.rangeM, 1);
+      for (const ct of radar.contacts) {
+        const px = x0 + clamp((ct.azDeg + 60) / 120, 0.03, 0.97) * w;
+        const py = y0 + (1 - clamp(ct.rangeM / maxR, 0.03, 0.97)) * h;
+        ctx.strokeStyle = ct.locked ? (this.colour ? '#ff5555' : CRT_GREEN) : ct.selected ? (this.colour ? '#ffd24a' : CRT_GREEN) : this.ink();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = ct.locked ? 3 : 2;
+        if (ct.kind === 'air') {
+          ctx.strokeRect(px - 7, py - 7, 14, 14);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(px, py - 8); ctx.lineTo(px + 8, py); ctx.lineTo(px, py + 8); ctx.lineTo(px - 8, py);
+          ctx.closePath();
+          ctx.stroke();
+        }
+        if (ct.locked) {
+          ctx.beginPath();
+          ctx.arc(px, py, 14, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        font(ctx, 13, 'bold');
+        const altK = Math.round((ct.altitudeM / FT) / 1000);
+        text(ctx, ct.kind === 'air' ? `${altK}K` : ct.kind === 'ship' ? 'SHP' : 'GND', px + 14, py + 4, 'left');
+      }
+      const sel = radar.contacts.find((x) => x.selected);
+      if (sel) {
+        font(ctx, 15, 'bold');
+        ctx.fillStyle = this.ink();
+        text(ctx, `${sel.locked ? 'STT ' : ''}${sel.name.slice(0, 22)} · ${(sel.rangeM / NM).toFixed(1)} NM`, x0, y0 + h + 22, 'left');
+      }
+    }
+
+    // Sky Guardian 200 RWR inset (bottom-right of scope)
+    if (rwr) {
+      const rx = x0 + w - 58, ry = y0 + h - 58, rr = 52;
+      ctx.fillStyle = 'rgba(3,8,12,0.86)';
+      ctx.beginPath(); ctx.arc(rx, ry, rr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = this.ink(0.7);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(rx, ry, rr * 0.45, 0, Math.PI * 2); ctx.stroke();
+      font(ctx, 12, 'bold');
+      for (const th of rwr.threats.slice(0, 8)) {
+        const a = th.relBearingDeg * DEG;
+        const distFrac = th.level === 'launch' ? 0.35 : th.level === 'lock' ? 0.55 : 0.82;
+        const tx = rx + Math.sin(a) * rr * distFrac;
+        const ty = ry - Math.cos(a) * rr * distFrac;
+        ctx.fillStyle = th.level !== 'search' && this.colour ? '#ff5c4d' : this.ink();
+        text(ctx, th.symbol, tx, ty + 4);
+      }
+      ctx.fillStyle = rwr.ecmOn && this.colour ? '#ffd24a' : this.ink();
+      text(ctx, rwr.ecmOn ? 'ECM' : 'RWR', rx, ry + 4);
+    }
+  }
+
+  /** AI WSO Backseat Targeting Pod / Weapon PiP display (TIALD / Pave Spike / Maverick / ALARM / Sea Eagle). */
+  private drawTgp(c: CockpitContext): void {
+    const ctx = this.ctx;
+    const S = this.size;
+    const st = c.avionicsData?.wso.status;
+    const x0 = 62, y0 = 68, w = S - 134, h = S - 144;
+    const cx = x0 + w / 2, cy = y0 + h / 2;
+
+    // Thermal FLIR backdrop
+    ctx.fillStyle = this.colour ? '#0a1612' : '#031208';
+    ctx.fillRect(x0, y0, w, h);
+    ctx.strokeStyle = this.ink(0.5);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x0, y0, w, h);
+
+    ctx.fillStyle = this.ink();
+    font(ctx, 18, 'bold');
+    text(ctx, `${st ? st.callsign : 'WSO'} · ${st ? st.podName : 'NO POD'}`, x0, 52, 'left');
+    text(ctx, st ? st.mode : 'STBY', x0 + w, 52, 'right');
+
+    // Gimbal crosshairs & FLIR target signature
+    ctx.strokeStyle = this.ink(0.75);
+    ctx.lineWidth = 2;
+    line(ctx, cx - 70, cy, cx - 18, cy);
+    line(ctx, cx + 18, cy, cx + 70, cy);
+    line(ctx, cx, cy - 70, cx, cy - 18);
+    line(ctx, cx, cy + 18, cx, cy + 70);
+
+    if (st && st.targetName && st.mode === 'TRACK') {
+      // Synthetic thermal hot-spot silhouette scaled by slant range
+      const sz = clamp(240000 / Math.max(st.slantRangeM, 1500), 10, 46);
+      ctx.fillStyle = this.colour ? 'rgba(215,255,220,0.85)' : 'rgba(130,255,165,0.85)';
+      ctx.fillRect(cx - sz * 0.55, cy - sz * 0.25, sz * 1.1, sz * 0.5);
+      ctx.strokeStyle = st.laserOn && this.colour ? '#ff5544' : this.ink();
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(cx - sz * 0.75, cy - sz * 0.55, sz * 1.5, sz * 1.1);
+    }
+
+    if (st) {
+      font(ctx, 16, 'bold');
+      ctx.fillStyle = this.ink();
+      if (st.targetName) {
+        text(ctx, st.targetName.slice(0, 26), x0 + 10, y0 + 26, 'left');
+        text(ctx, `RNG ${(st.slantRangeM / NM).toFixed(1)} NM`, x0 + 10, y0 + 48, 'left');
+        text(ctx, `AZ ${Math.round(st.azDeg)}° EL ${Math.round(st.elDeg)}°`, x0 + w - 10, y0 + 26, 'right');
+      } else {
+        text(ctx, 'NO TGT · PRESS E OR TAB', cx, cy + 96);
+      }
+      ctx.fillStyle = st.laserOn && this.colour ? '#ffd24a' : this.ink();
+      text(ctx, st.laserReason, x0 + 10, y0 + h - 16, 'left');
+      if (st.weaponLock.cueText) {
+        ctx.fillStyle = st.weaponLock.locked && this.colour ? '#7dff8e' : this.ink();
+        text(ctx, st.weaponLock.cueText.slice(0, 32), x0 + w / 2, y0 + h + 22);
+      }
+    }
   }
 
   /** The moving map in shades of green, for the monochrome displays. */

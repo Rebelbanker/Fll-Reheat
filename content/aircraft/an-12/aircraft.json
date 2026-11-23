@@ -1,0 +1,1049 @@
+{
+  "schemaVersion": 1,
+  "id": "an-12",
+  "name": "Antonov An-12 Cub",
+  "mass": {
+    "emptyKg": 28000,
+    "crewKg": 500,
+    "fuelCapacityKg": 14400,
+    "defaultFuelKg": 12000,
+    "referenceMassKg": 40500,
+    "inertiaKgM2": {
+      "ixx": 2830529,
+      "iyy": 1774888,
+      "izz": 4263338,
+      "ixz": 0
+    }
+  },
+  "geometry": {
+    "wingAreaM2": 121.7,
+    "spanM": 38,
+    "meanChordM": 3.2,
+    "lengthM": 33.1,
+    "heightM": 10.53
+  },
+  "aero": {
+    "alphaZeroDeg": -2,
+    "clAlphaPerRad": [
+      [
+        0,
+        4.4
+      ],
+      [
+        0.5,
+        4.7
+      ],
+      [
+        0.75,
+        4.9
+      ],
+      [
+        0.95,
+        4.1
+      ]
+    ],
+    "alphaStallDeg": 17,
+    "stallBlendDeg": 2.5,
+    "cd0": [
+      [
+        0,
+        0.024
+      ],
+      [
+        0.45,
+        0.026
+      ],
+      [
+        0.6,
+        0.036
+      ],
+      [
+        0.72,
+        0.068
+      ],
+      [
+        0.85,
+        0.11
+      ]
+    ],
+    "inducedK": [
+      [
+        0,
+        0.065
+      ],
+      [
+        0.6,
+        0.072
+      ],
+      [
+        0.9,
+        0.11
+      ]
+    ],
+    "cdGear": 0.025,
+    "flaps": [
+      {
+        "name": "UP",
+        "dCl": 0,
+        "dCd": 0,
+        "kInduced": 0.06,
+        "dCm": 0,
+        "thrustLoss": 0
+      },
+      {
+        "name": "TAKEOFF",
+        "dCl": 0.65,
+        "dCd": 0.022,
+        "kInduced": 0.06,
+        "dCm": -0.06,
+        "thrustLoss": 0
+      },
+      {
+        "name": "LAND",
+        "dCl": 1.15,
+        "dCd": 0.058,
+        "kInduced": 0.06,
+        "dCm": -0.1,
+        "thrustLoss": 0
+      }
+    ],
+    "cyBetaPerRad": -0.9,
+    "cyDeltaRPerRad": 0.14,
+    "cm0": 0.03,
+    "cmAlphaPerRad": [
+      [
+        0,
+        -0.75
+      ],
+      [
+        0.6,
+        -0.82
+      ],
+      [
+        0.95,
+        -0.95
+      ]
+    ],
+    "cmQ": -9.5,
+    "cmDeltaEPerRad": [
+      [
+        0,
+        -1.1
+      ],
+      [
+        0.7,
+        -1.05
+      ],
+      [
+        0.95,
+        -0.85
+      ]
+    ],
+    "clBetaPerRad": -0.09,
+    "clP": -0.48,
+    "clR": 0.1,
+    "clDeltaAPerRad": 0.07,
+    "clDeltaRPerRad": 0.012,
+    "cnBetaPerRad": [
+      [
+        0,
+        0.14
+      ],
+      [
+        0.6,
+        0.15
+      ],
+      [
+        0.95,
+        0.16
+      ]
+    ],
+    "cnR": -0.55,
+    "cnP": -0.04,
+    "cnDeltaRPerRad": -0.09
+  },
+  "propulsion": {
+    "engineCount": 4,
+    "lateralOffsetM": 7.4,
+    "dryThrustSeaLevelN": 39000,
+    "reheatThrustSeaLevelN": 39000,
+    "idleThrustFraction": 0.04,
+    "intakeRecovery": [
+      [
+        0,
+        1
+      ],
+      [
+        0.85,
+        0.99
+      ],
+      [
+        1.1,
+        0.92
+      ]
+    ],
+    "thrustPerPtDry": [
+      [
+        0,
+        1
+      ],
+      [
+        0.2,
+        0.82
+      ],
+      [
+        0.4,
+        0.62
+      ],
+      [
+        0.58,
+        0.44
+      ],
+      [
+        0.72,
+        0.24
+      ],
+      [
+        0.85,
+        0.08
+      ]
+    ],
+    "thrustPerPtReheat": [
+      [
+        0,
+        1
+      ],
+      [
+        0.2,
+        0.82
+      ],
+      [
+        0.4,
+        0.62
+      ],
+      [
+        0.58,
+        0.44
+      ],
+      [
+        0.72,
+        0.24
+      ],
+      [
+        0.85,
+        0.08
+      ]
+    ],
+    "inletTempExponent": 1,
+    "inletTempLapseMax": 1.25,
+    "inletTempFadeStartK": 350,
+    "inletTempFadeEndK": 374,
+    "inletTempFadeFloor": 0.2,
+    "sfcMachFactor": [
+      [
+        0,
+        1
+      ],
+      [
+        0.85,
+        1.08
+      ],
+      [
+        1.1,
+        1.2
+      ]
+    ],
+    "heatSoak": {
+      "soakStartK": 310,
+      "refTempK": 340,
+      "budgetMinutes": 45,
+      "heatExponent": 2,
+      "coolTimeConstantS": 1200,
+      "limiterDropK": 80
+    },
+    "spoolUpS": 4.2,
+    "spoolDownS": 1.6,
+    "reheatLightS": 1.1,
+    "sfcDry": 0.000014,
+    "sfcReheat": 0.000014,
+    "militaryDetent": 0.85,
+    "reheatDetent": 0.95,
+    "machLimiter": 0.62
+  },
+  "gear": {
+    "retractTimeS": 8,
+    "wheelBrakeFriction": 0.58,
+    "maxSteerDeg": 55,
+    "steerFadeSpeedMs": 42,
+    "units": [
+      {
+        "name": "nose",
+        "kind": "wheel",
+        "attachM": [
+          10.59,
+          0,
+          1.3
+        ],
+        "freeLengthM": 3.2,
+        "strokeM": 0.6,
+        "springNPerM": 220650,
+        "dampCompressNsPerM": 53056,
+        "dampReboundNsPerM": 76931,
+        "retractable": true,
+        "steer": true,
+        "brake": "none",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            10.59,
+            0,
+            1.3
+          ],
+          "wheelRadiusM": 0.46,
+          "wheelWidthM": 0.22,
+          "axles": 1,
+          "axleSpacingM": 0.8,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.09,
+          "retract": "aft"
+        }
+      },
+      {
+        "name": "main-left",
+        "kind": "wheel",
+        "attachM": [
+          -1.99,
+          -5.2,
+          1.3
+        ],
+        "freeLengthM": 3.2,
+        "strokeM": 0.6,
+        "springNPerM": 677710,
+        "dampCompressNsPerM": 162958,
+        "dampReboundNsPerM": 236289,
+        "retractable": true,
+        "steer": false,
+        "brake": "left",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            -1.99,
+            -3.74,
+            0.7
+          ],
+          "wheelRadiusM": 0.58,
+          "wheelWidthM": 0.28,
+          "axles": 1,
+          "axleSpacingM": 1.15,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.13,
+          "retract": "aft-inboard"
+        }
+      },
+      {
+        "name": "main-right",
+        "kind": "wheel",
+        "attachM": [
+          -1.99,
+          5.2,
+          1.3
+        ],
+        "freeLengthM": 3.2,
+        "strokeM": 0.6,
+        "springNPerM": 677710,
+        "dampCompressNsPerM": 162958,
+        "dampReboundNsPerM": 236289,
+        "retractable": true,
+        "steer": false,
+        "brake": "right",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            -1.99,
+            3.74,
+            0.7
+          ],
+          "wheelRadiusM": 0.58,
+          "wheelWidthM": 0.28,
+          "axles": 1,
+          "axleSpacingM": 1.15,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.13,
+          "retract": "aft-inboard"
+        }
+      }
+    ],
+    "crashPoints": [
+      {
+        "name": "nose",
+        "posM": [
+          15.89,
+          0,
+          0.8
+        ]
+      },
+      {
+        "name": "left wingtip",
+        "posM": [
+          -3.31,
+          -18.24,
+          0.1
+        ]
+      },
+      {
+        "name": "right wingtip",
+        "posM": [
+          -3.31,
+          18.24,
+          0.1
+        ]
+      },
+      {
+        "name": "fin",
+        "posM": [
+          -14.56,
+          0,
+          -6.84
+        ]
+      },
+      {
+        "name": "belly",
+        "posM": [
+          0,
+          0,
+          1.7
+        ]
+      },
+      {
+        "name": "tail",
+        "posM": [
+          -15.56,
+          0,
+          1
+        ]
+      }
+    ]
+  },
+  "controls": {
+    "elevatorLimitDeg": 25,
+    "aileronLimitDeg": 22,
+    "rudderLimitDeg": 25,
+    "elevatorRateDegPerS": 28,
+    "aileronRateDegPerS": 35,
+    "rudderRateDegPerS": 35,
+    "flapRatePerS": 0.15
+  },
+  "assist": {
+    "nzMax": 2.8,
+    "nzMin": -1,
+    "alphaLimitDeg": 13,
+    "rollRateMaxDegPerS": 42,
+    "fullAuthorityMs": 52,
+    "blendStartMs": 35,
+    "gainAlpha": 1.3,
+    "gainPitchRate": 0.55,
+    "gainNzIntegral": 0.25,
+    "gainRollRate": 0.3,
+    "gainYawRate": 0.25,
+    "gainSideslip": 0.8,
+    "directElevatorFraction": 0.8,
+    "directAileronFraction": 0.8,
+    "directRudderFraction": 0.6,
+    "directPitchDamper": 0.25,
+    "directRollDamper": 0.15,
+    "directYawDamper": 0.25,
+    "groundPitchLimitDeg": 10,
+    "overspeedBandKt": 15,
+    "overspeedLeadS": 3
+  },
+  "limits": {
+    "machMax": 0.62,
+    "vmoKias": 325,
+    "overstress": {
+      "excessFrac": 0.1,
+      "failTimeS": 30
+    },
+    "maxTouchdownSinkMs": 4.5,
+    "maxGearSpeedMs": 115
+  },
+  "signatures": {
+    "radar": {
+      "tables": [
+        {
+          "band": "x",
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              36,
+              46.8,
+              79.2,
+              115,
+              64.8,
+              43.2,
+              39.6
+            ],
+            [
+              40,
+              52,
+              88,
+              115,
+              72,
+              48,
+              44
+            ],
+            [
+              44,
+              57.2,
+              96.8,
+              115,
+              79.2,
+              52.8,
+              48.4
+            ]
+          ]
+        },
+        {
+          "band": "s",
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              36,
+              46.8,
+              79.2,
+              115,
+              64.8,
+              43.2,
+              39.6
+            ],
+            [
+              40,
+              52,
+              88,
+              115,
+              72,
+              48,
+              44
+            ],
+            [
+              44,
+              57.2,
+              96.8,
+              115,
+              79.2,
+              52.8,
+              48.4
+            ]
+          ]
+        },
+        {
+          "band": "vhf",
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              36,
+              46.8,
+              79.2,
+              115,
+              64.8,
+              43.2,
+              39.6
+            ],
+            [
+              40,
+              52,
+              88,
+              115,
+              72,
+              48,
+              44
+            ],
+            [
+              44,
+              57.2,
+              96.8,
+              115,
+              79.2,
+              52.8,
+              48.4
+            ]
+          ]
+        }
+      ],
+      "gearDownM2": 10,
+      "bayOpenM2": 0,
+      "flickerCorrelationDeg": 3
+    },
+    "infrared": {
+      "tailpipe": {
+        "idle": 0.29,
+        "military": 1.15,
+        "reheat": 1.15
+      },
+      "plume": {
+        "idle": 0.05,
+        "military": 0.35,
+        "reheat": 0.35
+      },
+      "skinPerMach2": 0.45
+    },
+    "visual": {
+      "presentedAreaM2": {
+        "front": 72,
+        "side": 146.4,
+        "top": 164.3
+      }
+    }
+  },
+  "damage": {
+    "pointsPerM3": 4,
+    "minEnginesRunning": 2,
+    "fireExplodeChancePerS": 0.02,
+    "burnPointsPerS": 6,
+    "parts": [
+      {
+        "id": "cockpit",
+        "name": "cockpit and crew",
+        "kind": "crew",
+        "box": [
+          [
+            5.79,
+            -0.8,
+            -1
+          ],
+          [
+            12.91,
+            0.8,
+            0.8
+          ]
+        ],
+        "hp": 100,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "fuselage-fwd",
+        "name": "forward fuselage",
+        "kind": "structure",
+        "box": [
+          [
+            0,
+            -1,
+            -1
+          ],
+          [
+            14.07,
+            1,
+            1
+          ]
+        ],
+        "structuralFactor": 3,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "fuselage-aft",
+        "name": "rear fuselage",
+        "kind": "structure",
+        "box": [
+          [
+            -14.9,
+            -1.1,
+            -1
+          ],
+          [
+            0,
+            1.1,
+            1
+          ]
+        ],
+        "structuralFactor": 3,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "tank-main",
+        "name": "main fuel tank",
+        "kind": "fuel",
+        "box": [
+          [
+            -4.14,
+            -0.8,
+            -0.5
+          ],
+          [
+            4.14,
+            0.8,
+            0.7
+          ]
+        ],
+        "hp": 284,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 6
+          }
+        ]
+      },
+      {
+        "id": "wing-l",
+        "name": "left wing",
+        "kind": "structure",
+        "box": [
+          [
+            -6.62,
+            -17.48,
+            -0.35
+          ],
+          [
+            2.98,
+            -0.9,
+            0.35
+          ]
+        ],
+        "structuralFactor": 5,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": -1,
+            "share": 2,
+            "dragM2": 0.5
+          }
+        ]
+      },
+      {
+        "id": "wing-r",
+        "name": "right wing",
+        "kind": "structure",
+        "box": [
+          [
+            -6.62,
+            0.9,
+            -0.35
+          ],
+          [
+            2.98,
+            17.48,
+            0.35
+          ]
+        ],
+        "structuralFactor": 5,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": 1,
+            "share": 2,
+            "dragM2": 0.5
+          }
+        ]
+      },
+      {
+        "id": "tailplane",
+        "name": "tailplanes",
+        "kind": "control",
+        "box": [
+          [
+            -15.72,
+            -7.22,
+            -0.4
+          ],
+          [
+            -10.76,
+            7.22,
+            0.4
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "pitch",
+            "share": 1
+          },
+          {
+            "kind": "roll",
+            "share": 0.4
+          }
+        ]
+      },
+      {
+        "id": "fin",
+        "name": "fin and rudder",
+        "kind": "control",
+        "box": [
+          [
+            -15.72,
+            -0.3,
+            -6.84
+          ],
+          [
+            -9.1,
+            0.3,
+            -0.6
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "yaw",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "engine-1",
+        "name": "engine 1",
+        "kind": "engine",
+        "box": [
+          [
+            0.5,
+            -10.85,
+            -1.05
+          ],
+          [
+            3.5,
+            -9.55,
+            0.25
+          ]
+        ],
+        "hp": 180,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 0
+      },
+      {
+        "id": "engine-2",
+        "name": "engine 2",
+        "kind": "engine",
+        "box": [
+          [
+            0.9,
+            -5.45,
+            -1.05
+          ],
+          [
+            3.9,
+            -4.15,
+            0.25
+          ]
+        ],
+        "hp": 180,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 1
+      },
+      {
+        "id": "engine-3",
+        "name": "engine 3",
+        "kind": "engine",
+        "box": [
+          [
+            0.9,
+            4.15,
+            -1.05
+          ],
+          [
+            3.9,
+            5.45,
+            0.25
+          ]
+        ],
+        "hp": 180,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 2
+      },
+      {
+        "id": "engine-4",
+        "name": "engine 4",
+        "kind": "engine",
+        "box": [
+          [
+            0.5,
+            9.55,
+            -1.05
+          ],
+          [
+            3.5,
+            10.85,
+            0.25
+          ]
+        ],
+        "hp": 180,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 3
+      }
+    ]
+  },
+  "countermeasures": {
+    "dispensers": [
+      {
+        "id": "cm-fl",
+        "name": "flare dispenser",
+        "kind": "flare",
+        "cartridge": "mju-7",
+        "count": 48,
+        "posM": [
+          -10.76,
+          -0.7,
+          0.8
+        ],
+        "ejectDir": [
+          -0.5,
+          -0.35,
+          0.8
+        ],
+        "ejectMs": 30
+      },
+      {
+        "id": "cm-ch",
+        "name": "chaff dispenser",
+        "kind": "chaff",
+        "cartridge": "rr-170",
+        "count": 48,
+        "posM": [
+          -10.76,
+          0.7,
+          0.8
+        ],
+        "ejectDir": [
+          -1,
+          0.2,
+          0.2
+        ],
+        "ejectMs": 30
+      }
+    ]
+  },
+  "visual": {
+    "model": "an-12.procedural",
+    "yawDeg": 0,
+    "noseToCgM": 15.89,
+    "topAboveCgM": 6.84,
+    "exhaustM": [
+      [
+        1,
+        -10.2,
+        -0.4
+      ],
+      [
+        1.4,
+        -4.8,
+        -0.4
+      ],
+      [
+        1.4,
+        4.8,
+        -0.4
+      ],
+      [
+        1,
+        10.2,
+        -0.4
+      ]
+    ],
+    "exhaustRadiusM": 0.34,
+    "cockpitEyeM": [
+      9.27,
+      0,
+      -0.75
+    ],
+    "wingtipM": [
+      [
+        -3.97,
+        -19,
+        0.1
+      ],
+      [
+        -3.97,
+        19,
+        0.1
+      ]
+    ]
+  },
+  "provenance": [
+    {
+      "fields": [
+        "geometry.wingAreaM2",
+        "geometry.spanM",
+        "geometry.lengthM",
+        "geometry.heightM",
+        "mass.emptyKg",
+        "mass.fuelCapacityKg",
+        "propulsion.engineCount",
+        "propulsion.dryThrustSeaLevelN",
+        "propulsion.reheatThrustSeaLevelN",
+        "limits.machMax"
+      ],
+      "status": "cited",
+      "note": "Antonov An-12 Cub published specs: length 33.10 m, span 38.00 m, wing area 121.7 m2, empty 28,000 kg, four AI-20M turboprops (~39 kN static equiv each), cruise ~310 kt."
+    },
+    {
+      "fields": [
+        "mass.*",
+        "geometry.meanChordM",
+        "aero.*",
+        "propulsion.*",
+        "gear.*",
+        "controls.*",
+        "assist.*",
+        "limits.*",
+        "signatures.*",
+        "damage.*",
+        "visual.*",
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    }
+  ]
+}

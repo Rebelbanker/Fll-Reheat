@@ -1,6 +1,7 @@
 import {
-  CLOUD_LAYERS, cloudDensity, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
+  CLOUD_LAYERS, cloudDensity, cloudThickness, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
 } from './clouds';
+import { describeLocalWeather, sampleWeatherMap, type WeatherMap, type WeatherMapSample } from './weatherMap';
 import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
 
 // Weather for the North Atlantic around Iceland: one state that says what the wind is doing, what the sea is doing, where the clouds are
@@ -245,20 +246,94 @@ export interface GroundContext {
 export class WeatherSystem {
   state: WeatherState;
   readonly noise: Uint8Array;
+  /** Optional 2D synoptic weather map across the theatre (null = spatially uniform preset). */
+  weatherMap: WeatherMap | null;
   /** How far each layer's pattern has been carried by the wind so far, metres east and north. */
   readonly drift: Array<[number, number]>;
+  /** Gentle synoptic drift of the 2D weather map itself, metres east and north. */
+  readonly mapDrift: [number, number] = [0, 0];
   private from: WeatherState;
   private to: WeatherState;
   private blendS = 1;
   private blendLenS = 1;
 
-  constructor(initial: WeatherState, noise = makeCloudNoise()) {
+  constructor(initial: WeatherState, noise = makeCloudNoise(), weatherMap: WeatherMap | null = null) {
     this.state = cloneWeather(initial);
     this.from = cloneWeather(initial);
     this.to = cloneWeather(initial);
     this.noise = noise;
+    this.weatherMap = weatherMap;
     this.drift = Array.from({ length: CLOUD_LAYERS }, () => [initial.originEastM, initial.originNorthM]);
+    if (this.weatherMap) this.prepareSynopticSlabs();
     this.align();
+  }
+
+  /**
+   * When a synoptic WeatherMap is active, ensure all 3 altitude slabs have realistic physical heights & scales
+   * so flying from a clear takeoff ridge into a frontal rain band builds genuine towering cumulus & overcast decks.
+   */
+  private prepareSynopticSlabs(): void {
+    const l0 = this.state.layers[0];
+    const l1 = this.state.layers[1];
+    const l2 = this.state.layers[2];
+    if (l0) {
+      l0.baseM = 580;
+      l0.thicknessM = 1780;
+      l0.cellM = 14000;
+      l0.density = Math.max(l0.density, 0.72);
+    }
+    if (l1) {
+      l1.baseM = 3150;
+      l1.thicknessM = 620;
+      l1.cellM = 24000;
+      l1.density = Math.max(l1.density, 0.36);
+    }
+    if (l2) {
+      l2.baseM = 8200;
+      l2.thicknessM = 800;
+      l2.cellM = 42000;
+      l2.density = 0.055;
+      l2.streak = 0.85;
+    }
+  }
+
+  /** Sample the synoptic weather map at theatre position (x east, y north), or null if using a uniform preset. */
+  sampleMapAt(x: number, y: number): WeatherMapSample | null {
+    if (!this.weatherMap) return null;
+    return sampleWeatherMap(this.weatherMap, x, y, this.mapDrift[0], this.mapDrift[1]);
+  }
+
+  /** Returns the effective local CloudLayer at (x, y), modulated by the synoptic WeatherMap when active. */
+  effectiveLayerAt(layerIndex: number, x: number, y: number): CloudLayer {
+    const base = this.state.layers[layerIndex]!;
+    if (!this.weatherMap) return base;
+    const m = sampleWeatherMap(this.weatherMap, x, y, this.mapDrift[0], this.mapDrift[1]);
+    if (layerIndex === 0) {
+      return {
+        ...base,
+        cover: m.cover,
+        puff: m.puff,
+        density: lerp(0.52, 0.96, clamp(m.cover * 0.55 + m.precip * 0.55, 0, 1)),
+        precip: m.precip,
+      };
+    }
+    if (layerIndex === 1) {
+      return {
+        ...base,
+        cover: smoothstep(0.40, 0.92, m.cover) * 0.78,
+        puff: lerp(0.10, 0.28, m.puff),
+        density: 0.36,
+        precip: m.precip * 0.35,
+      };
+    }
+    return {
+      ...base,
+      cover: m.highCover,
+      puff: 0,
+      density: 0.055,
+      streak: 0.85,
+      precip: 0,
+    };
   }
 
   /** Start changing to another weather over `seconds`. Gradual, so the wind and cloud do not jump. */
@@ -275,6 +350,7 @@ export class WeatherSystem {
     this.from = cloneWeather(next);
     this.to = cloneWeather(next);
     this.blendS = this.blendLenS;
+    if (this.weatherMap) this.prepareSynopticSlabs();
     this.align();
   }
 
@@ -293,12 +369,19 @@ export class WeatherSystem {
       this.blendS = Math.min(this.blendS + dtS, this.blendLenS);
       const t = this.blendS / this.blendLenS;
       this.state = blendWeather(this.from, this.to, t * t * (3 - 2 * t));
+      if (this.weatherMap) this.prepareSynopticSlabs();
     }
     this.state.layers.forEach((l, i) => {
       const w = meanWindAt(this.state, l.baseM + l.thicknessM / 2);
       this.drift[i]![0] += w.east * dtS;
       this.drift[i]![1] += w.north * dtS;
     });
+    if (this.weatherMap) {
+      // Synoptic fronts drift gently with ~32% of the mid-level steering flow.
+      const steer = meanWindAt(this.state, 3000);
+      this.mapDrift[0] += steer.east * 0.32 * dtS;
+      this.mapDrift[1] += steer.north * 0.32 * dtS;
+    }
     this.align();
   }
 
@@ -316,11 +399,16 @@ export class WeatherSystem {
 
   /**
    * Wind at a place and time: the mean wind plus gusts. Over land and low down the air is rougher; in heaped cloud it is bumpier still.
-   * `t` is the simulation clock, so the same flight meets the same gusts.
+   * When a synoptic WeatherMap is active, fronts and storm troughs carry stronger winds and heavier turbulence.
    */
   windAt(x: number, y: number, z: number, t: number, ground?: GroundContext): Vec3 {
     const s = this.state;
     const mean = meanWindAt(s, z);
+    const localMap = this.sampleMapAt(x, y);
+    // Modulate wind gently around the preset baseline so takeoff wind matches the chosen preset,
+    // calming down in clear high-pressure ridges and strengthening inside heavier frontal troughs.
+    const baseFactor = clamp(0.78 + this.overcast() * 0.24 + s.rain * 0.52, 0.75, 1.55);
+    const windMul = localMap ? clamp(localMap.windFactor / baseFactor, 0.65, 1.45) : 1;
     let drag = 1;
     let rough = 1;
     if (ground) {
@@ -331,25 +419,29 @@ export class WeatherSystem {
         rough = 1 + 0.5 * near;
       }
     }
-    const surface = windSpeedAt(s, 10);
-    const sigma = s.turbulence * (0.15 + 0.1 * surface) * rough * (1 - 0.5 * smoothstep(2000, 8000, z)) * (0.35 + 0.65 * s.gustiness);
+    const surface = windSpeedAt(s, 10) * windMul;
+    const localTurb = localMap ? clamp(s.turbulence * (0.75 + 0.35 * windMul), 0.25, 1.35) : s.turbulence;
+    const sigma = localTurb * (0.15 + 0.1 * surface) * rough * (1 - 0.5 * smoothstep(2000, 8000, z)) * (0.35 + 0.65 * s.gustiness);
     const inCloud = this.cloudDensityAt(x, y, z);
-    const heaped = 1 + 1.4 * inCloud * (0.4 + 0.6 * this.heapedShareAt(z));
+    const heaped = 1 + 1.4 * inCloud * (0.4 + 0.6 * this.heapedShareAt(z, x, y));
     const sv = this.meanWind(10);
-    const u = turbulenceUnit(x, y, z, t, sv.east, sv.north);
+    const u = turbulenceUnit(x, y, z, t, sv.east * windMul, sv.north * windMul);
     const gain = sigma * heaped;
-    return { x: mean.east * drag + u.x * gain, y: mean.north * drag + u.y * gain, z: u.z * gain * 0.6 };
+    return { x: mean.east * windMul * drag + u.x * gain, y: mean.north * windMul * drag + u.y * gain, z: u.z * gain * 0.6 };
   }
 
   /** How heaped (bumpy) the cloud around a height is: the puffiness of the layer whose slab contains it, 0 if none. */
-  private heapedShareAt(z: number): number {
-    for (const l of this.state.layers) if (z >= l.baseM && z <= l.baseM + l.thicknessM) return l.puff;
+  private heapedShareAt(z: number, x = 0, y = 0): number {
+    for (let i = 0; i < this.state.layers.length; i++) {
+      const l = this.effectiveLayerAt(i, x, y);
+      if (z >= l.baseM && z <= l.baseM + l.thicknessM) return l.puff;
+    }
     return 0;
   }
 
   /** A layer's thickness fraction over a point on the ground (0 = clear sky above it, 1 = full slab). */
   columnAt(layerIndex: number, x: number, y: number): number {
-    const l = this.state.layers[layerIndex]!;
+    const l = this.effectiveLayerAt(layerIndex, x, y);
     if (l.cover <= 0.001) return 0;
     const d = this.drift[layerIndex]!;
     return layerColumn(l, this.noise, x, y, d[0], d[1]);
@@ -357,7 +449,7 @@ export class WeatherSystem {
 
   /** The noise value itself (before the cover threshold) over a point, for rain. */
   noiseAt(layerIndex: number, x: number, y: number): number {
-    const l = this.state.layers[layerIndex]!;
+    const l = this.effectiveLayerAt(layerIndex, x, y);
     const d = this.drift[layerIndex]!;
     return layerNoise(l, this.noise, x - d[0], y - d[1]);
   }
@@ -365,47 +457,59 @@ export class WeatherSystem {
   /** Cloud density (0..1) at a point in the air: how much cloud the aircraft is flying in. */
   cloudDensityAt(x: number, y: number, z: number): number {
     let best = 0;
-    this.state.layers.forEach((l, i) => {
-      if (l.cover <= 0.001 || z < l.baseM || z > l.baseM + l.thicknessM) return;
-      const th = this.columnAt(i, x, y);
-      if (th <= 0.001) return;
+    for (let i = 0; i < this.state.layers.length; i++) {
+      const l = this.effectiveLayerAt(i, x, y);
+      if (l.cover <= 0.001 || z < l.baseM || z > l.baseM + l.thicknessM) continue;
+      const d = this.drift[i]!;
+      const th = cloudThickness(l, layerNoise(l, this.noise, x - d[0], y - d[1]));
+      if (th <= 0.001) continue;
       best = Math.max(best, cloudDensity(l, th, (z - l.baseM) / l.thicknessM) * Math.min(1, l.density * 1.4));
-    });
+    }
     return best;
   }
 
   /** Rain rate (0..1) at a point: below or inside rain-bearing cloud, strongest under its thick cores. */
   rainAt(x: number, y: number, z: number): number {
     const s = this.state;
-    if (s.rain <= 0.001) return 0;
+    const localMap = this.sampleMapAt(x, y);
+    const rainScale = localMap ? clamp(localMap.precip * 1.18, 0, 1) : s.rain;
+    if (rainScale <= 0.005) return 0;
     let best = 0;
-    s.layers.forEach((l, i) => {
-      if (l.precip <= 0.01 || l.cover <= 0.05) return;
-      const th = this.columnAt(i, x, y);
-      if (th <= 0.05) return;
+    for (let i = 0; i < s.layers.length; i++) {
+      const l = this.effectiveLayerAt(i, x, y);
+      if (l.precip <= 0.01 || l.cover <= 0.05) continue;
+      const d = this.drift[i]!;
+      const n = layerNoise(l, this.noise, x - d[0], y - d[1]);
+      const th = cloudThickness(l, n);
+      if (th <= 0.05) continue;
       const topM = l.baseM + l.thicknessM * cloudTop(l, th);
       const below = 1 - smoothstep(topM - 120, topM, z);
       // Broken cloud rains from the top fraction of its noise (its cores); a solid sheet rains everywhere.
       const thr = rainThreshold(l);
-      const core = smoothstep(thr, thr + 0.1, this.noiseAt(i, x, y));
+      const core = smoothstep(thr, thr + 0.1, n);
       best = Math.max(best, l.precip * core * below);
-    });
-    return clamp(best * s.rain, 0, 1);
+    }
+    return clamp(best * (localMap ? 1.15 : rainScale), 0, 1);
   }
 
   /** Share of direct sunlight that reaches a point (0 shaded .. 1 sunlit). `sun` is the direction to the sun in east, north, up. */
   sunTransmission(x: number, y: number, z: number, sun: Vec3): number {
     const up = Math.max(sun.z, 0.05);
     let t = 1;
-    this.state.layers.forEach((l, i) => {
-      if (l.cover <= 0.001) return;
-      const topAll = l.baseM + l.thicknessM;
-      if (z > topAll) return;
-      const mid = l.baseM + l.thicknessM * 0.5;
+    for (let i = 0; i < this.state.layers.length; i++) {
+      const baseL = this.state.layers[i]!;
+      const topAll = baseL.baseM + baseL.thicknessM;
+      if (z > topAll) continue;
+      const mid = baseL.baseM + baseL.thicknessM * 0.5;
       const k = (mid - z) / up;
-      const th = this.columnAt(i, x + sun.x * k, y + sun.y * k);
+      const sx = x + sun.x * k;
+      const sy = y + sun.y * k;
+      const l = this.effectiveLayerAt(i, sx, sy);
+      if (l.cover <= 0.001) continue;
+      const d = this.drift[i]!;
+      const th = cloudThickness(l, layerNoise(l, this.noise, sx - d[0], sy - d[1]));
       if (th > 0.001) t *= columnSunTransmission(l, th, up);
-    });
+    }
     return t;
   }
 
@@ -414,6 +518,35 @@ export class WeatherSystem {
     let clear = 1;
     for (const l of this.state.layers) clear *= 1 - clamp(l.cover, 0, 1) * Math.min(1, l.density * 1.6);
     return 1 - clear;
+  }
+
+  /** Local sky overcast (0..1) at (x, y) when a synoptic WeatherMap is active; falls back to global overcast(). */
+  localOvercastAt(x: number, y: number): number {
+    if (!this.weatherMap) return this.overcast();
+    let clear = 1;
+    for (let i = 0; i < this.state.layers.length; i++) {
+      const l = this.effectiveLayerAt(i, x, y);
+      clear *= 1 - clamp(l.cover, 0, 1) * Math.min(1, l.density * 1.6);
+    }
+    return 1 - clear;
+  }
+
+  /** Local haze multiplier at (x, y) when a synoptic WeatherMap is active. */
+  localHazeAt(x: number, y: number): number {
+    const m = this.sampleMapAt(x, y);
+    return m ? m.hazeFactor : this.state.haze;
+  }
+
+  /** Local rain intensity scalar (0..1) at (x, y). */
+  localRainFactorAt(x: number, y: number): number {
+    const m = this.sampleMapAt(x, y);
+    return m ? m.precip : this.state.rain;
+  }
+
+  /** Human-readable local weather description at (x, y). */
+  localLabelAt(x: number, y: number): string {
+    const m = this.sampleMapAt(x, y);
+    return m ? describeLocalWeather(m) : this.state.label;
   }
 }
 

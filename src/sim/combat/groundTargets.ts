@@ -10,12 +10,15 @@ import type { Vec3 } from '../vec';
 // A bomb that goes off buried (a delay fuze) is worth more against hard targets and much less against soft ones. These numbers are estimates made
 // for the game, not from any weapons-effects manual.
 
-export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'bunker' | 'hangar' | 'runway' | 'marker';
+export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'spaag' | 'bunker' | 'hangar' | 'runway' | 'infrastructure' | 'ship' | 'marker';
+export type GroundFaction = 'nato' | 'soviet' | 'neutral';
 
 export interface GroundTargetType {
   id: string;
   name: string;
   kind: GroundKind;
+  /** Optional faction tag for campaign spawning and IFF ('nato', 'soviet', 'neutral'). */
+  faction?: GroundFaction;
   /** Length along its heading, width, height (m). */
   sizeM: [number, number, number];
   /** Blast overpressure that destroys it by itself (kPa). */
@@ -52,7 +55,8 @@ export interface GroundTarget {
   destroyed: boolean;
 }
 
-const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'bunker', 'hangar', 'runway', 'marker'];
+const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'ship', 'marker'];
+const FACTIONS: GroundFaction[] = ['nato', 'soviet', 'neutral'];
 
 const num = (v: unknown, what: string, where: string, min = -Infinity): number => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < min) throw new Error(`${where}: "${what}" must be a number${min > -Infinity ? ` of at least ${min}` : ''}.`);
@@ -71,8 +75,10 @@ export function parseGroundTypes(raw: unknown, where: string): GroundTargetType[
     if (!KINDS.includes(kind)) throw new Error(`${w}: "kind" must be one of ${KINDS.join(', ')}.`);
     const size = r.sizeM as number[] | undefined;
     if (!Array.isArray(size) || size.length !== 3) throw new Error(`${w}: "sizeM" must be [length, width, height].`);
+    const faction = r.faction === undefined ? undefined : (r.faction as GroundFaction);
+    if (faction !== undefined && !FACTIONS.includes(faction)) throw new Error(`${w}: "faction" must be one of ${FACTIONS.join(', ')}.`);
     out.push({
-      id, name: String(r.name ?? id), kind,
+      id, name: String(r.name ?? id), kind, ...(faction ? { faction } : {}),
       sizeM: [num(size[0], 'sizeM[0]', w, 0.1), num(size[1], 'sizeM[1]', w, 0.1), num(size[2], 'sizeM[2]', w, 0)],
       killKpa: num(r.killKpa, 'killKpa', w, 1),
       fragHitsToKill: r.fragHitsToKill === null || r.fragHitsToKill === undefined ? null : num(r.fragHitsToKill, 'fragHitsToKill', w, 1),

@@ -11,6 +11,7 @@ import { makeAim9L } from './sidewinder';
 import { HDR_GAIN } from './postfx';
 import { StrikeView } from './strikeView';
 import { DamageView } from './damageView';
+import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 
 // What the engagement looks like (build W3): the targets' 3D models, missiles in flight with their smoke trails, explosions, and smoke and
 // fire from damaged engines and tanks, and a wreck falling to the ground. Build CM1 adds flares (a white-hot point with a trail of white
@@ -206,7 +207,7 @@ export class CombatView {
     smoke: (p, nowS, life, size, shade) => this.smoke.add(p, nowS, life, size, shade),
   });
 
-  constructor(private readonly envMap: Texture, private readonly maxAnisotropy: number) {
+  constructor(private readonly envMap: Texture | null, private readonly maxAnisotropy: number) {
     this.vapour.points.renderOrder = 10;
     this.group.add(this.vapour.points, this.smoke.points, this.glow.points, this.flares.points, this.tracers.points, this.strikeView.group);
   }
@@ -224,7 +225,7 @@ export class CombatView {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       const mat = mesh.material as MeshStandardMaterial;
-      mat.envMap = this.envMap;
+      if (this.envMap) mat.envMap = this.envMap;
       if (mat.map) mat.map.anisotropy = this.maxAnisotropy;
       mat.needsUpdate = true;
     });
@@ -236,12 +237,18 @@ export class CombatView {
     if (d) return d;
     const root = new Group();
     const tpl = this.templates.get(t.data.id);
-    if (tpl) root.add(tpl.clone());
-    else {
-      // No model of its own (the drone): an orange dart the size of the target.
-      const dart = new Mesh(new ConeGeometry(0.8, 7, 8), new MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.6 }));
-      dart.rotation.x = -Math.PI / 2;
-      root.add(dart);
+    if (tpl) {
+      root.add(tpl.clone());
+    } else {
+      const simple = buildSimpleAircraftMesh(t.data.id);
+      if (simple) {
+        root.add(simple.group);
+      } else {
+        // No model of its own (the drone): an orange dart the size of the target.
+        const dart = new Mesh(new ConeGeometry(0.8, 7, 8), new MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.6 }));
+        dart.rotation.x = -Math.PI / 2;
+        root.add(dart);
+      }
     }
     this.group.add(root);
     d = { root, crashedAt: null };
@@ -319,19 +326,24 @@ export class CombatView {
       tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: 0.5 });
     }
     this.tracers.set(tr, pxScale);
-    // Missiles: the body along its flight path, a flame while the motor burns, and a smoke trail laid along the line it flew.
+    // Missiles (player A/A & A/G missiles + hostile Soviet SAMs): body along velocity, motor flame, smoke trail.
     const live = new Set<string>();
-    for (const m of eng.missiles) {
+    const drawMissileList: Array<{ id: string; st: { pos: Vec3; vel: Vec3; motorOn: boolean; t: number; speedMs: number }; hostile: boolean }> = [
+      ...eng.missiles.map((m) => ({ id: m.id, st: m.st, hostile: false })),
+      ...eng.samDefense.missiles.map((m) => ({ id: m.id, st: m.st, hostile: true })),
+    ];
+    for (const m of drawMissileList) {
       live.add(m.id);
       let d = this.missiles.get(m.id);
       if (!d) {
         const root = new Group();
         const body = makeAim9L();
         body.rotation.y = Math.PI / 2; // its nose along local +x -> model -z (forward)
+        if (m.hostile) body.scale.setScalar(1.8);
         root.add(body);
-        const flame = new Mesh(new ConeGeometry(0.09, 1.6, 8), new MeshBasicMaterial({ color: '#ffd28a', transparent: true, opacity: 0.85, blending: AdditiveBlending, depthWrite: false }));
+        const flame = new Mesh(new ConeGeometry(m.hostile ? 0.22 : 0.09, m.hostile ? 3.5 : 1.6, 8), new MeshBasicMaterial({ color: m.hostile ? '#ff9944' : '#ffd28a', transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false }));
         flame.rotation.x = Math.PI / 2; // the cone's tip points back along +z (model axes: forward is -z)
-        flame.position.z = 2.2;
+        flame.position.z = m.hostile ? 3.8 : 2.2;
         root.add(flame);
         this.group.add(root);
         d = { root, flame, last: null };
@@ -350,7 +362,7 @@ export class CombatView {
         const n = Math.min(40, Math.ceil(gap / (m.st.motorOn ? 5 : 12)));
         for (let i = 0; i < n; i++) {
           this.tmp2.lerpVectors(d.last, here, (i + 1) / n);
-          if (m.st.motorOn || m.st.t < 9) this.smoke.add(this.tmp2, nowS - (gap * (1 - (i + 1) / n)) / Math.max(m.st.speedMs, 1), m.st.motorOn ? 7 : 3, m.st.motorOn ? 2.2 : 1.0, 0.92);
+          if (m.st.motorOn || m.st.t < 9) this.smoke.add(this.tmp2, nowS - (gap * (1 - (i + 1) / n)) / Math.max(m.st.speedMs, 1), m.st.motorOn ? 9 : 4, m.st.motorOn ? (m.hostile ? 3.8 : 2.2) : 1.2, 0.92);
         }
       }
       d.last = (d.last ?? new Vector3()).copy(here);

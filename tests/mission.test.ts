@@ -71,6 +71,14 @@ describe('turning choices into game options', () => {
     expect(o.get('alt')).toBe('5000');
     expect(o.has('end')).toBe(false);
   });
+  it('an in-flight near-objective start sets at=ip and clears runway end and alt', () => {
+    const o = applyChoice(q('end=10&alt=5000'), { ...defaultChoice(), start: 'ip' });
+    expect(o.get('at')).toBe('ip');
+    expect(o.has('end')).toBe(false);
+    expect(o.has('alt')).toBe(false);
+    expect(choiceFromParams(o).start).toBe('ip');
+    expect(sanitizeChoice({ start: 'ip' }).start).toBe('ip');
+  });
   it('keeps unrelated options such as the debug ones', () => {
     const o = applyChoice(q('hull=0&warp=4&world=./w/'), defaultChoice());
     expect(o.get('hull')).toBe('0');
@@ -95,7 +103,7 @@ describe('turning choices into game options', () => {
     expect(applyGraphicsParam(q('gfx=weird')).toString()).toBe('gfx=weird');
   });
   it('round-trips: a choice written as options and read back is the same choice', () => {
-    for (const start of ['auto', '10', '28', 'air'] as const) {
+    for (const start of ['auto', '10', '28', 'air', 'ip'] as const) {
       const c = { ...defaultChoice(), start, place: 'thingvellir', altitudeFt: 15000, weather: 'overcast', fuel: 'light' as const };
       const back = choiceFromParams(applyChoice(q(''), c));
       expect(back.start).toBe(start);
@@ -145,6 +153,7 @@ describe('text for the screen', () => {
   it('describes a choice in one line', () => {
     expect(describeChoice(defaultChoice())).toContain('runway, into the wind');
     expect(describeChoice({ ...defaultChoice(), start: 'air', place: 'hekla', altitudeFt: 5000 })).toContain('Hekla, 5,000 ft');
+    expect(describeChoice({ ...defaultChoice(), start: 'ip' })).toContain('in-flight near objective (15 NM)');
   });
 });
 

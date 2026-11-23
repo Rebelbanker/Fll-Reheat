@@ -243,7 +243,7 @@ vec3 oceanColour(vec2 rel, vec2 dRx, vec2 dRy, vec3 toCam, float shoreD, vec3 sh
   float shallowW = (1.0 - smoothstep(20.0, 110.0, sd)) * 0.7;
 
   // Cloud shadow on the water: the sun does not reach shaded water, so no glitter and a darker body.
-  float sunVis = wxSunVis(vec2(uWxCam.x + rel.x, uWxCam.y - rel.y), 0.0);
+  float sunVis = wxSunVis(vec2(rel.x, -rel.y), 0.0);
 
   vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
   float NV = max(dot(N, toCam), 0.0);
@@ -290,7 +290,8 @@ varying vec3 vOcRel;
 #include <fog_pars_vertex>
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
-  vOcRel = wp.xyz - cameraPosition;
+  // The sea sheet is centred on (camera.x, 0, camera.z), so local position.xz is already camera-relative with full precision even 800+ km offshore.
+  vOcRel = vec3(position.x, -cameraPosition.y, position.z);
   vec4 mvPosition = viewMatrix * wp;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>

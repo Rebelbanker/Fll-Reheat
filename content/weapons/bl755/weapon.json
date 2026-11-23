@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "bl755",
+  "name": "Hunting BL755 Cluster Bomb",
+  "class": "cluster",
+  "inServiceYear": 1973,
+  "physical": {
+    "massKg": 277,
+    "lengthM": 2.45,
+    "diameterM": 0.42,
+    "spanM": 0.57,
+    "carriageDragAreaM2": 0.08,
+    "rcsM2": 0.35,
+    "drawing": "bomb"
+  },
+  "carriage": {
+    "stations": ["bay", "pylon"],
+    "launcherMassKg": 0,
+    "launcherDragAreaM2": 0
+  },
+  "aero": {
+    "refAreaM2": 0.138,
+    "cdMach": [[0, 0.28], [0.8, 0.30], [1.0, 0.52], [1.3, 0.55]],
+    "maxG": 0
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 200,
+    "explosiveKgTnt": 95,
+    "fragments": { "count": 14700, "massG": 8, "speedMs": 2200 }
+  },
+  "fuze": {
+    "type": "impact",
+    "armingS": 1.8
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "inServiceYear"],
+      "status": "cited",
+      "note": "Hunting Engineering BL755 RAF anti-armour cluster bomb (147 HEAT/fragmentation bomblets): 277 kg, 2.45 m long, 420 mm dia, in service from 1973."
+    },
+    {
+      "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Bomblet pattern modelled as high-density fragmentation burst over an area target footprint."
+    }
+  ]
+}

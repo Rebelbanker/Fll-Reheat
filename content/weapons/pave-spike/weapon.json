@@ -5,7 +5,7 @@
   "class": "pod",
   "inServiceYear": 1979,
   "physical": { "massKg": 190.5, "lengthM": 3.7, "diameterM": 0.25, "spanM": 0.25, "carriageDragAreaM2": 0.08, "rcsM2": 0.4, "drawing": "none" },
-  "carriage": { "stations": ["pylon"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
+  "carriage": { "stations": ["cheek", "pylon"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
   "seeker": {
     "kind": "tv",
     "band": "visible",

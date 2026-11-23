@@ -112,15 +112,22 @@ export function makeSky(): Mesh {
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
-        vec3 col = mix(horizon, zenith, pow(clamp(h * 1.15, 0.0, 1.0), 0.55));
+        // Richer physical Rayleigh gradient: deeper Arctic cobalt zenith, luminous airglow band right at the horizon.
+        vec3 col = mix(horizon, zenith, pow(clamp(h * 1.18, 0.0, 1.0), 0.50));
+        float horizonGlow = exp(-abs(h) * 14.0) * 0.14 * skyLight.x;
+        col += horizon * horizonGlow;
         col = mix(col, below, smoothstep(0.0, -0.12, h));
-        // The red glow of sunrise and sunset, strongest on the horizon towards the sun.
+        // Sunrise/sunset Rayleigh-Mie horizon band strongest toward the sun.
         vec2 hv = d.xz / max(length(d.xz), 1e-4);
         vec2 sv = sunDir.xz / max(length(sunDir.xz), 1e-4);
-        float toSun = pow(max(dot(hv, sv), 0.0), 2.5);
-        col += vec3(1.0, 0.42, 0.16) * skyLight.y * toSun * exp(-max(h, 0.0) * 6.5) * 0.5 * smoothstep(-0.1, 0.0, h);
+        float toSun = pow(max(dot(hv, sv), 0.0), 2.2);
+        col += vec3(1.0, 0.44, 0.17) * skyLight.y * toSun * exp(-max(h, 0.0) * 5.8) * 0.62 * smoothstep(-0.1, 0.0, h);
+        // Dual-lobe Mie forward-scattering solar aureole + crisp solar disc.
         float s = max(dot(d, normalize(sunDir)), 0.0);
-        col += sunTint * (pow(s, 12.0) * 0.18 + pow(s, 700.0) * 1.6 * hdrGain) * sunStrength;
+        float mieBroad = pow(s, 5.0) * 0.12 * exp(-max(h, 0.0) * 2.5);
+        float mieTight = pow(s, 28.0) * 0.24;
+        float sunDisc = pow(s, 750.0) * 1.85 * hdrGain;
+        col += sunTint * (mieBroad + mieTight + sunDisc) * sunStrength;
         col += vec3(0.85, 0.9, 1.0) * stars(d) * skyLight.z * smoothstep(0.0, 0.12, h) * 2.0;
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>

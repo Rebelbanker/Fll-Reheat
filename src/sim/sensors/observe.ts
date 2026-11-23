@@ -22,6 +22,8 @@ export interface SensedObject {
   bayOpen: number;
   /** Radar cross section added by external stores (square metres). */
   storesRcsM2: number;
+  /** Active ECM jamming power against X-band radars (dB SNR reduction when pod is transmitting). */
+  ecmDb?: number;
   /** Seed for the radar echo's flicker (so each object flickers in its own way). */
   seed: number;
   /**
@@ -144,8 +146,34 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
   const closing = dot(sub(target.vel, fromVel), dir);
   const elevDeg = Math.asin(Math.max(-1, Math.min(1, dir.z))) / DEG;
   const againstGround = groundRadar ? elevDeg < radar.clutterElevDeg : elevDeg < 0;
+  const targetGround = env.los ? Math.max(env.los.heightAt(target.pos.x, target.pos.y), 0) : 0;
+  const targetAgl = Math.max(0, target.pos.z - targetGround);
+  if (radar.minAltM !== undefined && targetAgl < radar.minAltM) {
+    obs.blocked = 'multipath';
+    obs.snr = 0;
+    return { obs, los, trans, strength: sigma };
+  }
   const rr = R / spec.refRangeM;
   obs.snr = (sigma * trans.t * trans.t) / Math.max(rr * rr * rr * rr, 1e-12);
+  // Active ECM jamming (Sky Shadow pod): degrades X-band tracking/search radars until burn-through at close range.
+  if (target.ecmDb && target.ecmDb > 0 && spec.band === 'radar-x') {
+    obs.snr *= 10 ** (-target.ecmDb / 10);
+  }
+  // Surface clutter loss (1980s SAMs & ship radars lose range against low-flying targets in land/sea clutter, worse in rain/storms).
+  if (againstGround && radar.clutterLossDb && radar.clutterLossDb > 0) {
+    const clutterFrac = groundRadar
+      ? Math.max(0, Math.min(1, 1 - Math.max(0, elevDeg) / Math.max(radar.clutterElevDeg, 0.5)))
+      : Math.max(0.25, Math.min(1, -elevDeg / 10));
+    const rain = env.air ? Math.max(0, Math.min(1, env.air.rainMmH(target.pos.x, target.pos.y, target.pos.z) / 25)) : 0;
+    const lossDb = radar.clutterLossDb * clutterFrac * (1 + 0.35 * rain);
+    obs.snr *= 10 ** (-lossDb / 10);
+  }
+  // Low-altitude multipath: below multipathAltM, image reflections fade SNR and add angular tracking jitter.
+  if (radar.multipathAltM !== undefined && radar.multipathAltM > 0 && targetAgl < radar.multipathAltM) {
+    const mp = Math.max(0, Math.min(1, 1 - targetAgl / radar.multipathAltM));
+    obs.snr *= 1 - 0.65 * mp * mp;
+    obs.multipathDeg = (radar.multipathNoiseDeg ?? 1.8) * mp * mp;
+  }
   if (againstGround && Math.abs(closing) < radar.notchMs) {
     obs.blocked = 'notch';
     obs.snr = 0;

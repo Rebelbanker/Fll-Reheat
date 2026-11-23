@@ -290,8 +290,12 @@ export class Simulation {
       e.thrustN *= tf;
       thrust += e.thrustN;
       fuelFlow += e.fuelFlowKgS;
-      // Engines pull from either side of the centreline: unequal thrust yaws the aircraft toward the weaker one (engine 0 is on the left).
+      // Engines pull from either side of the centreline: unequal thrust yaws the aircraft toward the weaker one (left engines first).
       if (nEng === 2) yawNm += (i === 0 ? 1 : -1) * e.thrustN * spec.propulsion.lateralOffsetM;
+      else if (nEng === 4) {
+        const arm = i === 0 ? 1.45 : i === 1 ? 0.65 : i === 2 ? -0.65 : -1.45;
+        yawNm += arm * e.thrustN * spec.propulsion.lateralOffsetM;
+      }
     }
     this.thrustYawNm = yawNm;
     // Fuel goes to the engines and out of any hole in a tank.

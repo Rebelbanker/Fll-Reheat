@@ -1,0 +1,337 @@
+import {
+  BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SphereGeometry, type Material,
+} from 'three';
+import type { GroundTargetType } from '../../sim';
+
+// Distinct PBR procedural 3D placeholder models for all 14 strictly authentic 1986 Soviet Northern Fleet ship classes.
+// Axes match strikeView.ts: bow along -z, beam along x, waterline at y = 0.
+
+const pbr = (color: string, roughness: number, metalness: number) =>
+  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.95 });
+
+const S = {
+  hullGrey: pbr('#5b6772', 0.50, 0.38),      // painted Soviet naval steel hull
+  superGrey: pbr('#6e7b87', 0.54, 0.34),     // painted steel superstructure
+  darkGrey: pbr('#363e45', 0.46, 0.48),      // gun turrets, funnels, masts
+  bridgeGlass: pbr('#1c2a35', 0.12, 0.88),   // glossy dark bridge windows
+  redDeck: pbr('#7e3d35', 0.80, 0.08),       // iconic Soviet navy matte red-oxide weather deck
+  flightDeck: pbr('#2d3238', 0.86, 0.05),    // non-skid Kiev flight deck
+  deckLine: pbr('#d9dfe4', 0.68, 0.04),
+  missileWhite: pbr('#cfd6db', 0.38, 0.18),  // satin-white P-500 / SS-N-22 tubes
+  radarGrey: pbr('#9aa4ad', 0.32, 0.72),     // metallic radar dishes & gantries
+  radomeWhite: pbr('#e6ecf0', 0.34, 0.10),   // fiberglass Top Dome / Balzam golf-ball radomes
+  merchantHull: pbr('#28323b', 0.56, 0.30),
+  merchantBoot: pbr('#7a2e26', 0.65, 0.15),
+  merchantWhite: pbr('#cfd7dc', 0.52, 0.12),
+  mmpRed: pbr('#b43428', 0.48, 0.18),
+  containerBlue: pbr('#365a74', 0.55, 0.25),
+  containerRust: pbr('#8c4932', 0.62, 0.22),
+  wake: new MeshBasicMaterial({ color: '#d8e9f2', transparent: true, opacity: 0.38, side: DoubleSide, depthWrite: false }),
+  bowFoam: new MeshBasicMaterial({ color: '#eef7fc', transparent: true, opacity: 0.58, side: DoubleSide, depthWrite: false }),
+};
+
+const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
+  const m = new Mesh(new BoxGeometry(w, h, l), material);
+  m.position.set(x, y, z);
+  return m;
+};
+
+const cyl = (rt: number, rb: number, h: number, segs: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
+  const m = new Mesh(new CylinderGeometry(rt, rb, h, segs), material);
+  m.position.set(x, y, z);
+  return m;
+};
+
+const sphere = (r: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
+  const m = new Mesh(new SphereGeometry(r, 10, 8), material);
+  m.position.set(x, y, z);
+  return m;
+};
+
+function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isCarrier?: boolean; merchant?: boolean }): void {
+  const hullMat = opts?.merchant ? S.merchantHull : S.hullGrey;
+  const deckMat = opts?.isCarrier ? S.flightDeck : opts?.merchant ? S.darkGrey : S.redDeck;
+  g.add(box(W * (opts?.isCarrier ? 0.72 : 0.92), freeboard, L * 0.72, hullMat, 0, freeboard * 0.5, L * 0.08));
+  g.add(box(W * (opts?.isCarrier ? 0.52 : 0.62), freeboard * 1.05, L * 0.22, hullMat, 0, freeboard * 0.52, -L * 0.34));
+  g.add(box(W * 0.26, freeboard * 1.12, L * 0.12, hullMat, 0, freeboard * 0.56, -L * 0.46));
+  if (opts?.merchant) {
+    // Merchant boot-top waterline band
+    g.add(box(W * 0.93, freeboard * 0.28, L * 0.72, S.merchantBoot, 0, freeboard * 0.14, L * 0.08));
+  }
+  g.add(box(W * (opts?.isCarrier ? 0.98 : 0.88), 0.35, L * 0.74, deckMat, 0, freeboard + 0.12, L * 0.06));
+  // Layered Kelvin V-wake trailing astern (+z) + bright white bow spray mustache at the stem (-z)
+  const wake = new Mesh(new PlaneGeometry(W * 1.35, L * 1.15).rotateX(-Math.PI / 2), S.wake);
+  wake.position.set(0, 0.25, L * 1.02);
+  g.add(wake);
+  for (const side of [-1, 1]) {
+    const vArm = new Mesh(new PlaneGeometry(W * 0.38, L * 1.55).rotateX(-Math.PI / 2), S.wake);
+    vArm.position.set(side * W * 0.72, 0.22, L * 0.55);
+    vArm.rotation.y = -side * 0.22;
+    g.add(vArm);
+    const bow = new Mesh(new PlaneGeometry(W * 0.34, L * 0.26).rotateX(-Math.PI / 2), S.bowFoam);
+    bow.position.set(side * W * 0.32, 0.30, -L * 0.42);
+    bow.rotation.y = -side * 0.35;
+    g.add(bow);
+  }
+  // Glossy bridge window strip on forward face of main superstructure
+  g.add(box(W * 0.42, 1.0, 0.35, S.bridgeGlass, 0, freeboard + 4.4, -L * 0.15));
+}
+
+function addMast(g: Group, x: number, yBase: number, z: number, h: number, radarWidth = 5.2): void {
+  g.add(box(1.4, h, 1.4, S.darkGrey, x, yBase + h * 0.5, z));
+  if (radarWidth > 0) {
+    g.add(box(radarWidth, 2.0, 0.8, S.radarGrey, x, yBase + h + 0.9, z));
+  }
+}
+
+function addTurret(g: Group, x: number, yBase: number, z: number, barrels: number, barrelLen: number, aft = false, scale = 1): void {
+  const dir = aft ? 1 : -1;
+  g.add(box(3.4 * scale, 2.1 * scale, 4.2 * scale, S.darkGrey, x, yBase + 1.05 * scale, z));
+  for (let i = 0; i < barrels; i++) {
+    const off = barrels === 1 ? 0 : (i - (barrels - 1) / 2) * (0.9 * scale);
+    const b = cyl(0.16 * scale, 0.20 * scale, barrelLen, 6, S.darkGrey, x + off, yBase + 1.4 * scale, z + dir * (2.0 * scale + barrelLen * 0.45));
+    b.rotation.x = Math.PI / 2;
+    g.add(b);
+  }
+}
+
+/** Build a recognizable 1986 Soviet Northern Fleet procedural 3D ship mesh for any ship target id, or null for non-ships. */
+export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
+  if (t.kind !== 'ship') return null;
+  const [L, W, H] = t.sizeM;
+  const g = new Group();
+  const fb = t.id === 'ship-kiev' ? 12.5
+    : t.id === 'ship-kirov' ? 8.5
+    : t.id === 'ship-sverdlov' ? 7.8
+    : t.id === 'ship-ropucha' || t.id === 'ship-alligator' ? 5.8
+    : 7.0;
+
+  if (t.id === 'ship-kiev') {
+    // Project 1143 Kiev: angled port flight deck, starboard island, P-500 foredeck missiles, parked Yak-38 silhouettes
+    addHull(g, L, W, fb, { isCarrier: true });
+    const angled = box(W * 0.56, 0.4, L * 0.64, S.flightDeck, -W * 0.16, fb + 0.35, L * 0.14);
+    angled.rotation.y = 0.08;
+    g.add(angled);
+    // White flight-deck runway stripe & landing spots
+    const stripe = box(0.9, 0.12, L * 0.56, S.deckLine, -W * 0.17, fb + 0.6, L * 0.14);
+    stripe.rotation.y = 0.08;
+    g.add(stripe);
+    // Starboard island superstructure + big funnel + Top Sail radar
+    g.add(box(W * 0.24, H * 0.45, L * 0.34, S.superGrey, W * 0.28, fb + H * 0.22, -L * 0.02));
+    g.add(box(W * 0.16, H * 0.28, L * 0.12, S.darkGrey, W * 0.28, fb + H * 0.52, L * 0.05));
+    addMast(g, W * 0.28, fb + H * 0.45, -L * 0.08, H * 0.38, 7.2);
+    // Forward P-500 Bazalt missile tubes on foredeck
+    for (const sx of [-6, 6]) {
+      const m = box(2.6, 2.4, 11.8, S.missileWhite, sx, fb + 2.5, -L * 0.31);
+      m.rotation.x = -0.35;
+      g.add(m);
+    }
+    // Tiny Yak-38M Forgers parked along deck
+    for (const zOff of [-0.04, 0.08, 0.20]) {
+      g.add(box(1.4, 1.3, 9.5, S.darkGrey, -W * 0.26, fb + 1.2, L * zOff));
+      g.add(box(6.0, 0.3, 2.4, S.darkGrey, -W * 0.26, fb + 1.1, L * zOff + 0.6));
+    }
+    return g;
+  }
+
+  if (t.id === 'ship-roro') {
+    // Mobilized Ministry of Merchant Fleet (MMP) Arctic Ro-Ro Transport (Inzhener Machulskiy / Kapitan Smirnov)
+    addHull(g, L, W, 8.2, { merchant: true });
+    g.add(box(W * 0.86, 9.2, L * 0.19, S.merchantWhite, 0, 8.2 + 4.6, L * 0.27));
+    g.add(box(W * 0.42, 4.8, L * 0.08, S.darkGrey, 0, 8.2 + 11.4, L * 0.31));
+    g.add(box(W * 0.44, 1.4, L * 0.085, S.mmpRed, 0, 8.2 + 11.6, L * 0.31)); // iconic red MMP funnel band
+    addMast(g, 0, 8.2 + 13.5, L * 0.22, 5.5, 0);
+    // Rows of containerized cargo & deck vehicles
+    for (const zOff of [-0.26, -0.14, -0.02, 0.09]) {
+      g.add(box(W * 0.34, 3.6, L * 0.09, S.containerBlue, -W * 0.21, 8.2 + 1.9, L * zOff));
+      g.add(box(W * 0.34, 3.6, L * 0.09, S.containerRust, W * 0.21, 8.2 + 1.9, L * zOff));
+    }
+    // Stern Ro-Ro ramp
+    const ramp = box(W * 0.48, 6.2, 1.0, S.darkGrey, W * 0.18, 8.2 + 2.8, L * 0.44);
+    ramp.rotation.x = 0.28;
+    g.add(ramp);
+    return g;
+  }
+
+  addHull(g, L, W, fb);
+
+  if (t.id === 'ship-kirov') {
+    // Project 1144 Kirov: flush forward P-700/S-300F VLS farm, stepped pyramid superstructure, twin radar towers, aft helipad
+    g.add(box(W * 0.78, 6.8, L * 0.44, S.superGrey, 0, fb + 3.4, 0));
+    g.add(box(W * 0.60, 6.2, L * 0.22, S.superGrey, 0, fb + 9.4, -L * 0.06));
+    addMast(g, 0, fb + 15.2, -L * 0.08, 13.5, 7.0); // Top Pair
+    addMast(g, 0, fb + 9.5, L * 0.12, 12.0, 5.5);   // Top Steer / Top Dome
+    g.add(sphere(2.8, S.radomeWhite, 0, fb + 13.0, -L * 0.16)); // Forward Top Dome
+    g.add(box(W * 0.68, 1.2, L * 0.20, S.darkGrey, 0, fb + 0.7, -L * 0.28)); // VLS farm
+    addTurret(g, 0, fb + 0.3, L * 0.31, 2, 7.5, true, 1.0);
+    g.add(box(W * 0.72, 0.3, L * 0.14, S.flightDeck, 0, fb + 0.35, L * 0.40));
+    return g;
+  }
+
+  if (t.id === 'ship-slava') {
+    // Project 1164 Marshal Ustinov: 16 huge white inclined P-500 Sandbox canisters flanking bridge, Top Dome aft
+    g.add(box(W * 0.72, 6.0, L * 0.46, S.superGrey, 0, fb + 3.0, 2));
+    g.add(box(W * 0.54, 5.2, L * 0.18, S.superGrey, 0, fb + 8.5, -L * 0.08));
+    addMast(g, 0, fb + 13.5, -L * 0.08, 10.5, 6.4);
+    addMast(g, 0, fb + 9.0, L * 0.10, 9.5, 5.0);
+    g.add(sphere(2.6, S.radomeWhite, 0, fb + 8.4, L * 0.22)); // Aft Top Dome S-300F radar
+    for (const side of [-1, 1]) {
+      for (const zOff of [-0.26, -0.17, -0.08, 0.01]) {
+        const tube = cyl(0.78, 0.78, 10.8, 8, S.missileWhite, side * (W * 0.42), fb + 3.2, L * zOff);
+        tube.rotation.x = Math.PI / 2 - 0.38;
+        g.add(tube);
+      }
+    }
+    addTurret(g, 0, fb + 0.3, -L * 0.35, 2, 7.0, false, 0.95);
+    return g;
+  }
+
+  if (t.id === 'ship-kresta2') {
+    // Project 1134A Kresta II: iconic single combined mast-funnel ("mack"), quad SS-N-14 canisters, SA-N-3 fore & aft
+    g.add(box(W * 0.72, 5.4, L * 0.46, S.superGrey, 0, fb + 2.7, 0));
+    // Tall central mack tower
+    g.add(box(W * 0.44, 11.5, L * 0.14, S.superGrey, 0, fb + 8.5, -L * 0.04));
+    g.add(box(W * 0.36, 3.2, L * 0.10, S.darkGrey, 0, fb + 15.2, -L * 0.02));
+    addMast(g, 0, fb + 14.5, -L * 0.06, 6.0, 5.8);
+    for (const side of [-1, 1]) {
+      const pod = box(2.4, 2.2, 8.5, S.missileWhite, side * (W * 0.38), fb + 3.4, -L * 0.16);
+      pod.rotation.x = -0.22;
+      g.add(pod);
+    }
+    // Head Lights SA-N-3 directors fore & aft
+    g.add(sphere(1.9, S.radarGrey, 0, fb + 8.6, -L * 0.18));
+    g.add(sphere(1.9, S.radarGrey, 0, fb + 7.2, L * 0.18));
+    g.add(box(W * 0.74, 0.3, L * 0.16, S.flightDeck, 0, fb + 0.35, L * 0.36));
+    return g;
+  }
+
+  if (t.id === 'ship-sverdlov') {
+    // Project 68bis Murmansk: classic gun cruiser with FOUR triple 152mm turrets + two tall raked funnels!
+    g.add(box(W * 0.66, 5.2, L * 0.44, S.superGrey, 0, fb + 2.6, 0));
+    g.add(box(W * 0.48, 5.8, L * 0.13, S.superGrey, 0, fb + 8.0, -L * 0.14)); // tall forward bridge tower
+    addMast(g, 0, fb + 13.6, -L * 0.12, 9.0, 4.5);
+    addMast(g, 0, fb + 8.0, L * 0.13, 8.5, 4.0);
+    // Twin classic tall cruiser funnels
+    for (const zOff of [-0.04, 0.08]) {
+      const f = cyl(2.2, 2.6, 9.2, 10, S.darkGrey, 0, fb + 9.2, L * zOff);
+      f.rotation.x = 0.08;
+      g.add(f);
+    }
+    // 4 triple 152mm shore-bombardment turrets (A, B superfiring forward; X, Y aft)
+    addTurret(g, 0, fb + 0.3, -L * 0.34, 3, 8.5, false, 1.15);
+    addTurret(g, 0, fb + 3.0, -L * 0.25, 3, 8.5, false, 1.15);
+    addTurret(g, 0, fb + 3.0, L * 0.24, 3, 8.5, true, 1.15);
+    addTurret(g, 0, fb + 0.3, L * 0.34, 3, 8.5, true, 1.15);
+    return g;
+  }
+
+  if (t.id === 'ship-sovremenny') {
+    // Project 956 Sovremenny: twin AK-130 turrets fore & aft, angled SS-N-22 Sunburn canisters, central funnel, Front Domes
+    g.add(box(W * 0.74, 5.2, L * 0.46, S.superGrey, 0, fb + 2.6, 0));
+    g.add(box(W * 0.54, 4.8, L * 0.18, S.superGrey, 0, fb + 7.4, -L * 0.08));
+    addMast(g, 0, fb + 12.0, -L * 0.08, 9.0, 5.4);
+    g.add(box(W * 0.44, 5.8, L * 0.11, S.darkGrey, 0, fb + 8.0, L * 0.08)); // large single funnel
+    for (const side of [-1, 1]) {
+      const m = box(2.2, 2.0, 9.5, S.missileWhite, side * (W * 0.40), fb + 3.6, -L * 0.14);
+      m.rotation.x = -0.25;
+      g.add(m);
+    }
+    addTurret(g, 0, fb + 0.3, -L * 0.33, 2, 7.2, false, 1.0);
+    addTurret(g, 0, fb + 0.3, L * 0.33, 2, 7.2, true, 1.0);
+    return g;
+  }
+
+  if (t.id === 'ship-udaloy') {
+    // Project 1155 Udaloy: twin forward 100mm turrets, twin pairs of gas-turbine funnels, twin aft Ka-27 hangars!
+    g.add(box(W * 0.76, 5.2, L * 0.52, S.superGrey, 0, fb + 2.6, 0.03 * L));
+    g.add(box(W * 0.56, 4.8, L * 0.16, S.superGrey, 0, fb + 7.4, -L * 0.10));
+    addMast(g, 0, fb + 12.0, -L * 0.10, 8.5, 5.2);
+    // Two pairs of twin side-by-side gas-turbine funnels
+    for (const zOff of [-0.01, 0.11]) {
+      for (const side of [-1, 1]) {
+        g.add(box(2.2, 4.6, 3.8, S.darkGrey, side * (W * 0.22), fb + 7.2, L * zOff));
+      }
+    }
+    // Twin forward 100mm turrets (superfiring)
+    addTurret(g, 0, fb + 0.3, -L * 0.36, 1, 6.2, false, 0.85);
+    addTurret(g, 0, fb + 2.6, -L * 0.26, 1, 6.2, false, 0.85);
+    // Aft helipad
+    g.add(box(W * 0.78, 0.3, L * 0.18, S.flightDeck, 0, fb + 0.35, L * 0.36));
+    return g;
+  }
+
+  if (t.id === 'ship-kashin') {
+    // Project 61/61M Kashin: unmistakable two pairs of splayed twin gas-turbine funnels + fore/aft SA-N-1 launchers
+    g.add(box(W * 0.68, 4.6, L * 0.44, S.superGrey, 0, fb + 2.3, 0));
+    g.add(box(W * 0.48, 4.2, L * 0.15, S.superGrey, 0, fb + 6.6, -L * 0.10));
+    addMast(g, 0, fb + 10.6, -L * 0.08, 8.2, 4.8);
+    // Iconic twin splayed funnels (fore pair + aft pair)
+    for (const zOff of [-0.02, 0.12]) {
+      for (const side of [-1, 1]) {
+        const f = box(2.0, 5.4, 3.2, S.darkGrey, side * (W * 0.24), fb + 7.0, L * zOff);
+        f.rotation.z = -side * 0.22;
+        g.add(f);
+      }
+    }
+    addTurret(g, 0, fb + 0.3, -L * 0.34, 2, 5.2, false, 0.8);
+    addTurret(g, 0, fb + 0.3, L * 0.34, 2, 5.2, true, 0.8);
+    return g;
+  }
+
+  if (t.id === 'ship-alligator') {
+    // Project 1171 Alligator Heavy LST: long flat cargo deck + bow ramp + midships crane + aft bridge
+    g.add(box(W * 0.86, 6.2, L * 0.26, S.superGrey, 0, fb + 3.1, L * 0.25));
+    g.add(box(W * 0.42, 3.6, L * 0.08, S.darkGrey, 0, fb + 7.8, L * 0.30));
+    addMast(g, 0, fb + 9.2, L * 0.20, 6.0, 0);
+    // Midships heavy deck cargo crane
+    g.add(box(2.0, 7.5, 2.0, S.radarGrey, 0, fb + 3.8, -L * 0.05));
+    const boom = box(1.2, 1.2, 16.0, S.radarGrey, 0, fb + 8.5, -L * 0.14);
+    boom.rotation.x = -0.35;
+    g.add(boom);
+    g.add(box(W * 0.56, 3.8, 1.4, S.darkGrey, 0, fb * 0.52, -L * 0.48)); // bow doors
+    return g;
+  }
+
+  if (t.id === 'ship-ropucha') {
+    // Project 775 Ropucha LST: clean flush tank deck forward with bow doors + aft bridge superstructure
+    g.add(box(W * 0.84, 5.8, L * 0.28, S.superGrey, 0, fb + 2.9, L * 0.22));
+    addMast(g, 0, fb + 8.5, L * 0.18, 6.2, 0);
+    g.add(box(W * 0.5, 3.2, 1.2, S.darkGrey, 0, fb * 0.5, -L * 0.48)); // bow doors
+    return g;
+  }
+
+  if (t.id === 'ship-chilikin') {
+    // Project 1559V Boris Chilikin Fleet Oiler: long flat tanker deck, twin UNREP replenishment gantries, aft bridge
+    g.add(box(W * 0.84, 8.0, L * 0.22, S.superGrey, 0, fb + 4.0, L * 0.29));
+    g.add(box(W * 0.40, 4.5, L * 0.08, S.darkGrey, 0, fb + 10.0, L * 0.34));
+    addMast(g, 0, fb + 12.0, L * 0.24, 6.5, 0);
+    // Two tall underway-replenishment (UNREP) kingpost gantries amidships
+    for (const zOff of [-0.18, 0.04]) {
+      g.add(box(1.4, 12.5, 1.4, S.radarGrey, -W * 0.34, fb + 6.2, L * zOff));
+      g.add(box(1.4, 12.5, 1.4, S.radarGrey, W * 0.34, fb + 6.2, L * zOff));
+      g.add(box(W * 0.74, 1.2, 1.4, S.radarGrey, 0, fb + 12.2, L * zOff));
+    }
+    return g;
+  }
+
+  if (t.id === 'ship-balzam') {
+    // Project 1826 Balzam AGI (Lira): compact hull crowned by TWO unmistakable huge white satellite golf-ball radomes!
+    g.add(box(W * 0.78, 5.4, L * 0.48, S.superGrey, 0, fb + 2.7, 0));
+    addMast(g, 0, fb + 8.0, -L * 0.16, 9.5, 4.0);
+    addMast(g, 0, fb + 8.0, L * 0.20, 8.5, 3.2);
+    // Twin huge white SIGINT/SATCOM golf-ball radomes
+    g.add(sphere(4.1, S.radomeWhite, 0, fb + 9.6, -L * 0.03));
+    g.add(sphere(3.8, S.radomeWhite, 0, fb + 9.2, L * 0.10));
+    return g;
+  }
+
+  // Project 1135 Krivak I/II Frigate: quad SS-N-14 box on bow, central bridge/funnel, aft guns!
+  g.add(box(W * 0.72, 4.8, L * 0.42, S.superGrey, 0, fb + 2.4, 0));
+  g.add(box(W * 0.50, 4.2, L * 0.16, S.superGrey, 0, fb + 6.8, -L * 0.08));
+  addMast(g, 0, fb + 10.8, -L * 0.08, 7.8, 4.4);
+  g.add(box(W * 0.40, 4.0, L * 0.10, S.darkGrey, 0, fb + 6.6, L * 0.08));
+  g.add(box(4.6, 2.4, 8.2, S.missileWhite, 0, fb + 1.5, -L * 0.30)); // Forward quad SS-N-14 launcher
+  addTurret(g, 0, fb + 0.3, L * 0.30, 1, 5.5, true, 0.85);
+  addTurret(g, 0, fb + 0.3, L * 0.40, 1, 5.5, true, 0.85);
+  return g;
+}

@@ -3,6 +3,8 @@ import {
   type Texture, type WebGLRenderer,
 } from 'three';
 import { bodyToModel } from '../frames';
+import { buildF4jCockpit } from './f4jCockpit';
+import { buildGlbCockpit } from './glbCockpit';
 import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
 import type { CockpitContext } from './mfd';
 
@@ -62,8 +64,13 @@ export class CockpitView {
   private tmp = new Vector3();
   private tmpQ = new Quaternion();
 
-  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number }) {
-    this.build = buildTsr2Cockpit(eye, opts);
+  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string; cockpitUrl?: string | null }) {
+    this.build = opts.cockpitUrl
+      ? buildGlbCockpit(eye, opts.cockpitUrl, opts)
+      : opts.aircraftId === 'f-4j'
+        ? buildF4jCockpit(eye, opts)
+        : buildTsr2Cockpit(eye, opts);
+    this.scene.environment = opts.envMap ?? null;
     this.eyeModel = bodyToModel(eye.fwd, eye.right, eye.down);
     this.scene.add(this.build.root);
     this.camera = new PerspectiveCamera(this.fov, 16 / 9, 0.02, 30);
@@ -80,6 +87,10 @@ export class CockpitView {
     this.sun.target = new Object3D();
     this.sun.target.position.set(0, -0.45, -0.35);
     this.scene.add(this.sun, this.sun.target);
+  }
+
+  setEnvironment(env: Texture | null): void {
+    this.scene.environment = env;
   }
 
   setPreset(p: CockpitPreset): void {

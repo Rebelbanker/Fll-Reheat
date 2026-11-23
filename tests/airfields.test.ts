@@ -237,7 +237,7 @@ describe('Highway in the sky to every runway', () => {
     const at = (km: number) => ({ x: rw.x - Math.sin(rw.course) * km * 1000, y: rw.y - Math.cos(rw.course) * km * 1000 });
     expect(chooseApproach([rw], at(4), rw.course)).toBe(rw);
     expect(chooseApproach([rw], at(12), rw.course)).toBeNull();
-    expect(hitsReachM(3000)).toBe(45000);
+    expect(hitsReachM(3000)).toBe(20000); // the 20 km cap
     expect(hitsReachM(500)).toBe(7500);
   });
 

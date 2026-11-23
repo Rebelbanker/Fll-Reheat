@@ -1,9 +1,10 @@
 // The simulation core must stay pure: no browser, no three.js, no clock, no randomness. That is what
 // lets the same code run in the browser, in tests, and later on a multiplayer server.
 import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const dir = new URL('../src/sim/', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../src/sim/', import.meta.url));
 // Every file under src/sim, including the sensors/ and battle/ folders (W0).
 const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'));
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

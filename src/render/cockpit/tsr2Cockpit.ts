@@ -60,20 +60,21 @@ const FWD_D = 1.2;
 const ARCH_D = 0.82;
 const HOOP_D = -0.22;
 
-export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number } = {}): CockpitBuild {
+export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string } = {}): CockpitBuild {
   const aniso = opts.maxAnisotropy ?? 4;
+  const isPhantom = opts.aircraftId === 'f-4j';
   // ---------------- materials ----------------
   const stripeTex = stripeTexture();
   const M = {
-    tub: new MeshStandardMaterial({ color: '#7d8389', roughness: 0.82, metalness: 0.05, side: DoubleSide }),
-    tubDark: new MeshStandardMaterial({ color: '#4e5357', roughness: 0.88, side: DoubleSide }),
+    tub: new MeshStandardMaterial({ color: isPhantom ? '#5a6066' : '#7d8389', roughness: 0.82, metalness: 0.05, side: DoubleSide }),
+    tubDark: new MeshStandardMaterial({ color: isPhantom ? '#3b4045' : '#4e5357', roughness: 0.88, side: DoubleSide }),
     antiGlare: new MeshStandardMaterial({ color: '#17181a', roughness: 0.96, side: DoubleSide }),
-    frame: new MeshStandardMaterial({ color: '#6c7278', roughness: 0.62, metalness: 0.2 }),
+    frame: new MeshStandardMaterial({ color: isPhantom ? '#363a3f' : '#6c7278', roughness: 0.62, metalness: 0.2 }),
     frameDark: new MeshStandardMaterial({ color: '#2f3236', roughness: 0.7, metalness: 0.1 }),
     bezel: new MeshStandardMaterial({ color: '#1d1f22', roughness: 0.55, metalness: 0.1 }),
     knob: new MeshStandardMaterial({ color: '#121314', roughness: 0.42 }),
     grip: new MeshStandardMaterial({ color: '#2c2e32', roughness: 0.55 }),
-    metal: new MeshStandardMaterial({ color: '#b3b8bd', roughness: 0.3, metalness: 0.85, envMap: opts.envMap ?? null }),
+    metal: new MeshStandardMaterial({ color: '#b3b8bd', roughness: 0.3, metalness: 0.85 }),
     white: new MeshStandardMaterial({ color: '#e6e6e2', roughness: 0.6 }),
     red: new MeshStandardMaterial({ color: '#b52520', roughness: 0.55 }),
     stripe: new MeshStandardMaterial({ map: stripeTex, roughness: 0.6 }),
@@ -81,12 +82,57 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     seatFrame: new MeshStandardMaterial({ color: '#2a2d30', roughness: 0.7, metalness: 0.2 }),
     rubber: new MeshStandardMaterial({ color: '#161617', roughness: 0.95 }),
     glass: new MeshStandardMaterial({
-      color: '#cfe3ea', transparent: true, opacity: 0.06, roughness: 0.04, metalness: 0.0, depthWrite: false, side: DoubleSide,
-      envMap: opts.envMap ?? null, envMapIntensity: 0.55,
+      color: '#cfe3ea', transparent: true, opacity: 0.08, roughness: 0.04, metalness: 0.05, depthWrite: false, side: DoubleSide,
+      envMapIntensity: 0.85,
     }),
-    combiner: new MeshStandardMaterial({ color: '#9effc4', transparent: true, opacity: 0.1, roughness: 0.05, depthWrite: false, side: DoubleSide, envMap: opts.envMap ?? null, envMapIntensity: 0.4 }),
+    combiner: new MeshStandardMaterial({ color: '#9effc4', transparent: true, opacity: 0.1, roughness: 0.05, depthWrite: false, side: DoubleSide, envMapIntensity: 0.4 }),
     screen: new MeshStandardMaterial({ color: '#05080a', roughness: 0.15, metalness: 0.2 }),
   };
+  // Procedural canopy Fresnel tint & animated airspeed-swept windshield rain streaks in wet weather!
+  const glassUniforms = { uRain: { value: 0 }, uTime: { value: 0 }, uFlow: { value: 1 } };
+  M.glass.onBeforeCompile = (shader) => {
+    shader.uniforms.uRain = glassUniforms.uRain;
+    shader.uniforms.uTime = glassUniforms.uTime;
+    shader.uniforms.uFlow = glassUniforms.uFlow;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCanopyPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCanopyPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uRain;
+        uniform float uTime;
+        uniform float uFlow;
+        varying vec3 vCanopyPos;
+        float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+        // Grazing Fresnel sky sheen along canopy curves (keeps forward HUD glass crystal-clear)
+        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);
+        gl_FragColor.rgb += vec3(0.45, 0.62, 0.78) * canFresnel * 0.14;
+        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.12, 0.0, 0.45);
+        // Animated rain droplets & airspeed-swept streaks rushing aft across the curved windscreen
+        if (uRain > 0.01) {
+          float speed = mix(0.6, 4.8, clamp(uFlow, 0.0, 1.0));
+          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 18.0, -vCanopyPos.z * 14.0);
+          vec2 cellA = floor(vec2(gUv.x, gUv.y - uTime * speed));
+          vec2 fA = fract(vec2(gUv.x, gUv.y - uTime * speed));
+          float hA = rHash(cellA);
+          float dropA = smoothstep(0.28, 0.04, length((fA - vec2(0.5, 0.5)) * vec2(1.4, mix(0.9, 0.24, clamp(uFlow, 0.0, 1.0))))) * step(0.68, hA);
+          vec2 cellB = floor(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
+          vec2 fB = fract(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
+          float dropB = smoothstep(0.24, 0.03, length((fB - vec2(0.5, 0.5)) * vec2(1.5, mix(1.0, 0.22, clamp(uFlow, 0.0, 1.0))))) * step(0.74, rHash(cellB));
+          float rainMask = clamp((dropA + dropB * 0.8) * uRain, 0.0, 1.0);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.76, 0.84, 0.92), rainMask * 0.65);
+          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.28, 0.0, 0.52);
+        }`,
+      );
+  };
+  M.glass.customProgramCacheKey = () => 'sf2-tsr2-canopy-rain';
+
   const PM: PanelMaterials = { knob: M.knob, metal: M.metal, white: M.white, red: M.red, stripe: M.stripe };
 
   const root = new Group();
@@ -97,10 +143,13 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const glassC = new Collector();
   const pickables: Object3D[] = [];
 
-  // Hull sections are in the aircraft frame; turn them into the eye frame.
-  const eyeUp = -eye.down;
-  const hw = (d: number, y: number): number => hullHalfWidth(eye.fwd + d, y + eyeUp);
-  const top = (d: number): number => hullTop(eye.fwd + d) - eyeUp;
+  // Hull sections in canopy.ts are measured in TSR-2's aircraft frame around its reference eye (fwd 6.15, down 0.55).
+  // Non-TSR-2 aircraft (e.g. F-4J) keep their own world camera eyeModel in CockpitView while using the calibrated
+  // cockpit canopy envelope here so the canopy frames and windscreen never collapse or invert.
+  const refEye = isPhantom ? { fwd: 6.15, right: 0, down: 0.55 } : eye;
+  const eyeUp = -refEye.down;
+  const hw = (d: number, y: number): number => hullHalfWidth(refEye.fwd + d, y + eyeUp) * (isPhantom ? 0.92 : 1.0);
+  const top = (d: number): number => hullTop(refEye.fwd + d) - eyeUp;
   const INSET = 0.014;
 
   // ---------------- canopy glass and frames ----------------
@@ -860,6 +909,9 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const update = (c: CockpitContext) => {
     const s = c.s;
     const inp = s.lastInput;
+    glassUniforms.uRain.value = c.rain ?? 0;
+    glassUniforms.uTime.value = c.now * 0.001;
+    glassUniforms.uFlow.value = Math.min(1, s.data.cas / 180);
     stick.rotation.set(Math.max(-1, Math.min(1, inp.pitch / 0.72)) * 0.26, 0, -inp.roll * 0.22);
     // Throttle travel: idle at the back, the reheat gate at the front.
     throttle.rotation.x = -(-0.42 + inp.throttle * 0.84) * 1.0;

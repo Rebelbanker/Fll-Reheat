@@ -1,4 +1,4 @@
-import { Box3, Group, Mesh, MeshStandardMaterial, type Object3D, type Texture } from 'three';
+import { Box3, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader, type Object3D, type Texture } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
 import type { AircraftSpec } from '../sim';
@@ -11,8 +11,8 @@ import type { AircraftSpec } from '../sim';
 // the centre of gravity and the fin tip is topAboveCgM above it. Model axes here: x right, y up, -z forward.
 
 export interface HullOptions {
-  /** Light the metal and paint reflect. */
-  envMap: Texture;
+  /** Optional static envMap; leave unset to inherit live `scene.environment`. */
+  envMap?: Texture | null;
   maxAnisotropy: number;
 }
 
@@ -42,11 +42,47 @@ export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOption
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
     const mat = mesh.material as MeshStandardMaterial;
-    mat.envMap = options.envMap;
+    if (options.envMap) mat.envMap = options.envMap;
     for (const tex of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap]) {
       if (tex) tex.anisotropy = options.maxAnisotropy;
     }
     mat.needsUpdate = true;
   });
   return fitted;
+}
+
+/** Swap alternate squadron skin diffuse textures onto matching GLB material names (e.g. `fuselage.jpg`, `wings.jpg`). */
+export async function applyHullSkin(hull: Object3D, skinTextures: Record<string, string>, maxAnisotropy = 4): Promise<void> {
+  const entries = Object.entries(skinTextures);
+  if (entries.length === 0) return;
+  const loader = new TextureLoader();
+  const loaded = new Map<string, Texture>();
+  await Promise.all(
+    entries.map(async ([name, url]) => {
+      try {
+        const tex = await loader.loadAsync(url);
+        tex.flipY = false; // glTF UV convention
+        tex.colorSpace = SRGBColorSpace;
+        tex.anisotropy = maxAnisotropy;
+        tex.needsUpdate = true;
+        loaded.set(name.toLowerCase(), tex);
+      } catch (err) {
+        console.warn(`Could not load skin texture "${name}":`, err);
+      }
+    }),
+  );
+  const updated = new Set<MeshStandardMaterial>();
+  hull.traverse((o) => {
+    const mesh = o as Mesh;
+    if (!mesh.isMesh) return;
+    const mat = mesh.material as MeshStandardMaterial;
+    if (updated.has(mat)) return;
+    const hit = loaded.get((mat.name || '').toLowerCase());
+    if (hit) {
+      if (mat.map && mat.map !== hit) mat.map.dispose();
+      mat.map = hit;
+      mat.needsUpdate = true;
+      updated.add(mat);
+    }
+  });
 }

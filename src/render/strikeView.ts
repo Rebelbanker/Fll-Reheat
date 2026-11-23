@@ -5,6 +5,8 @@ import type { BombInFlight, CombatEvent, GroundTarget, GroundTargetType, Strike,
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
 import { DamageView } from './damageView';
+import { makeDetailedGroundMesh } from './models/groundMeshes';
+import { makeDetailedShipMesh } from './models/shipMeshes';
 
 // What the bombing looks like (build W1): the things on the weapons range, bombs in flight, craters, and the fireballs and smoke. Everything here
 // only draws what src/sim/combat/strike.ts decides. Ground targets are boxes and a few simple shapes (they are not supposed to be pretty; they
@@ -37,6 +39,10 @@ const box = (w: number, h: number, l: number, m: Material, x = 0, y = 0, z = 0):
 
 /** A ground target as a group in three.js axes: its length along -z (the nose end), width along x, standing on y = 0. */
 export function makeGroundTarget(t: GroundTargetType): Group {
+  const ship = makeDetailedShipMesh(t);
+  if (ship) return ship;
+  const detailed = makeDetailedGroundMesh(t);
+  if (detailed) return detailed;
   const [L, W, H] = t.sizeM;
   const g = new Group();
   switch (t.kind) {
@@ -114,6 +120,26 @@ export function makeGroundTarget(t: GroundTargetType): Group {
       for (let z = -L / 2 + 6; z < L / 2 - 4; z += 14) g.add(box(0.5, 0.05, 6, WHITE, 0, 0.33, z));
       break;
     }
+    case 'spaag': {
+      g.add(box(W * 0.9, H * 0.42, L * 0.9, OLIVE, 0, H * 0.38, 0));
+      g.add(box(W * 0.65, H * 0.34, L * 0.4, OLIVE_DARK, 0, H * 0.72, 0));
+      for (const x of [-0.25, 0.25]) {
+        const b = new Mesh(new CylinderGeometry(0.05, 0.05, L * 0.45, 6).rotateX(Math.PI / 2), DARK);
+        b.position.set(x, H * 0.82, -L * 0.35);
+        b.rotation.x = 0.3;
+        g.add(b);
+      }
+      break;
+    }
+    case 'infrastructure': {
+      g.add(box(W, Math.max(H, 0.5), L, CONCRETE, 0, Math.max(H, 0.5) / 2, 0));
+      break;
+    }
+    case 'ship': {
+      g.add(box(W, H * 0.35, L, GREY, 0, H * 0.18, 0));
+      g.add(box(W * 0.65, H * 0.45, L * 0.3, DARK, 0, H * 0.5, 0));
+      break;
+    }
   }
   return g;
 }
@@ -147,7 +173,15 @@ export class StrikeView {
 
   /** About how big a fireball a destroyed thing gives (metres across): a hangar the most, a radar van the least. */
   private static fireballM(kind: string): number {
-    return kind === 'hangar' ? 26 : kind === 'bunker' ? 15 : kind === 'sam' ? 11 : kind === 'armour' ? 8 : kind === 'radar' ? 7 : 8;
+    return kind === 'ship' ? 42
+      : kind === 'hangar' ? 26
+      : kind === 'infrastructure' ? 20
+      : kind === 'bunker' ? 15
+      : kind === 'sam' ? 11
+      : kind === 'spaag' ? 9
+      : kind === 'armour' ? 8
+      : kind === 'radar' ? 7
+      : 8;
   }
 
   /** Start drawing a (new) strike system: the range, from scratch. */
@@ -230,9 +264,17 @@ export class StrikeView {
       if (d.dead && gt.type.burns && nowS - d.deadAt < 150 && nowS >= d.nextSmoke) {
         d.nextSmoke = nowS + 0.25;
         const p = d.group.position;
-        const big = gt.type.kind === 'hangar' ? 2.4 : 1;
+        const big = gt.type.kind === 'hangar' || gt.type.kind === 'ship' ? 2.6 : 1;
         this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 3, p.y + 2, p.z + (Math.random() - 0.5) * 3), nowS, 9, 6 * big, 0.12 + Math.random() * 0.1);
         if (nowS - d.deadAt < 40) this.fx.glow(this.tmp.set(p.x, p.y + 1.5, p.z), nowS, 0.5, 3.5 * big, 0.5 + Math.random() * 0.4);
+      }
+      // Iconic Soviet fossil-fuel warship bunker-oil funnel exhaust plumes while steaming (nuclear Kirov stays clean!).
+      if (!d.dead && gt.type.kind === 'ship' && gt.type.id !== 'ship-kirov' && nowS >= d.nextSmoke) {
+        d.nextSmoke = nowS + 0.65 + Math.random() * 0.35;
+        const p = d.group.position;
+        const funnelH = Math.max(12, gt.type.sizeM[2] * 0.62);
+        const shade = gt.type.id === 'ship-kiev' || gt.type.id === 'ship-sverdlov' || gt.type.id === 'ship-roro' ? 0.26 : 0.38;
+        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 2, p.y + funnelH, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade);
       }
     }
     // Bombs in flight.

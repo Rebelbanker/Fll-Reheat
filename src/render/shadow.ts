@@ -17,9 +17,9 @@ export class BlobShadow {
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
-    this.material = new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+    this.material = new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
     this.mesh = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.material);
-    this.mesh.renderOrder = 2;
+    this.mesh.renderOrder = 5;
   }
 
   /** `heading` in three.js axes (rotation about the up axis that points the long side along the aircraft). */
@@ -30,7 +30,7 @@ export class BlobShadow {
     const k = agl / Math.max(SUN_DIRECTION.y, 0.2);
     const x = pos.x - SUN_DIRECTION.x * k;
     const z = pos.z - SUN_DIRECTION.z * k;
-    this.mesh.position.set(x, this.groundHeight(x, -z) + 0.25, z);
+    this.mesh.position.set(x, this.groundHeight(x, -z) + 0.34, z);
     const grow = 1 + Math.min(agl / 500, 0.6);
     this.mesh.scale.set(11 * grow, 1, 24 * grow);
     this.mesh.rotation.y = yaw;

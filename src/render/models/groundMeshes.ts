@@ -1,0 +1,334 @@
+import {
+  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  SphereGeometry, type Material,
+} from 'three';
+import type { GroundTargetType } from '../../sim';
+
+// PBR procedural Three.js models for NATO & Soviet Cold War ground vehicles, SAM systems, radars and structures.
+// Axes match strikeView.ts: length along -z (front is -z), width along x, standing on y = 0.
+
+const pbr = (color: string, roughness = 0.72, metalness = 0.18) =>
+  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.75 });
+
+const M = {
+  sovietGreen: pbr('#4a5539', 0.68, 0.22),
+  sovietDark: pbr('#343c28', 0.64, 0.26),
+  natoOlive: pbr('#555d41', 0.70, 0.20),
+  natoDark: pbr('#3c422f', 0.66, 0.24),
+  grey: pbr('#72777d', 0.46, 0.52),
+  lightGrey: pbr('#a4aaaf', 0.38, 0.62),
+  white: pbr('#e6e8ea', 0.42, 0.12),
+  missileWhite: pbr('#d7dcd8', 0.40, 0.18),
+  concrete: pbr('#8c8e8a', 0.90, 0.02),
+  sand: pbr('#9b8b63', 0.92, 0.02),
+  dark: pbr('#1f2225', 0.36, 0.68),
+  black: pbr('#111214', 0.88, 0.06),
+  rust: pbr('#6c4936', 0.78, 0.22),
+  padWhite: new MeshBasicMaterial({ color: '#ecece5', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+};
+
+const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
+  const m = new Mesh(new BoxGeometry(w, h, l), material);
+  m.position.set(x, y, z);
+  return m;
+};
+
+const cyl = (rt: number, rb: number, h: number, segs: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
+  const m = new Mesh(new CylinderGeometry(rt, rb, h, segs), material);
+  m.position.set(x, y, z);
+  return m;
+};
+
+function addWheels(g: Group, W: number, L: number, axles: number, r = 0.52): void {
+  for (let i = 0; i < axles; i++) {
+    const z = axles === 1 ? 0 : -L * 0.36 + (i / (axles - 1)) * (L * 0.72);
+    for (const s of [-1, 1]) {
+      const w = new Mesh(new CylinderGeometry(r, r, 0.34, 10).rotateZ(Math.PI / 2), M.black);
+      w.position.set(s * (W * 0.48), r, z);
+      g.add(w);
+    }
+  }
+}
+
+function addTracks(g: Group, W: number, H: number, L: number): void {
+  for (const s of [-1, 1]) g.add(box(0.62, H * 0.34, L * 0.96, M.dark, s * (W * 0.45), H * 0.17, 0));
+}
+
+/**
+ * Build a specific procedural 3D model for a known campaign ground target id, or return null so strikeView.ts
+ * falls back to its generic kind mesh (for the original Reykjanes weapons range targets).
+ */
+export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
+  const [L, W, H] = t.sizeM;
+  const g = new Group();
+  const hullMat = t.faction === 'nato' ? M.natoOlive : M.sovietGreen;
+  const trimMat = t.faction === 'nato' ? M.natoDark : M.sovietDark;
+
+  switch (t.id) {
+    // ---- Soviet SAMs & Air Defense ----
+    case 'sa-10-tel': {
+      // Heavy 8x8 MAZ-543 chassis + 4 erect S-300 launch canisters
+      g.add(box(W * 0.92, 1.35, L * 0.94, hullMat, 0, 1.25, 0));
+      g.add(box(W * 0.90, 1.25, L * 0.24, trimMat, 0, 2.35, -L * 0.34));
+      addWheels(g, W, L, 4, 0.68);
+      for (const sx of [-0.62, 0.62]) for (const sz of [0.22, 0.35]) {
+        const tube = cyl(0.42, 0.42, H * 0.85, 10, M.sovietDark, sx, H * 0.48, L * sz);
+        g.add(tube);
+      }
+      return g;
+    }
+    case 'sa-10-radar': {
+      // Flap Lid / Big Bird tall phased-array radar truck
+      g.add(box(W * 0.90, 1.4, L * 0.92, hullMat, 0, 1.25, 0));
+      addWheels(g, W, L, 4, 0.62);
+      g.add(cyl(0.28, 0.38, H * 0.52, 8, M.dark, 0, 1.9 + H * 0.26, L * 0.12));
+      const array = box(3.6, 2.4, 0.55, M.grey, 0, H * 0.82, L * 0.12);
+      array.rotation.x = -0.25;
+      g.add(array);
+      return g;
+    }
+    case 'sa-11-telar': {
+      // 9K37 Buk tracked TELAR: 4 angled missiles + integral Fire Dome nose radar
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.88, 1.25, L * 0.92, hullMat, 0, 1.0, 0));
+      g.add(box(W * 0.55, 0.75, 2.4, trimMat, 0, 1.95, 0.2));
+      const dome = new Mesh(new SphereGeometry(0.68, 12, 8), M.grey);
+      dome.position.set(0, 2.35, -1.0);
+      g.add(dome);
+      for (const sx of [-0.95, -0.32, 0.32, 0.95]) {
+        const m = cyl(0.18, 0.20, 5.2, 8, M.missileWhite, sx, 2.95, 0.5);
+        m.rotation.x = -1.05;
+        g.add(m);
+      }
+      return g;
+    }
+    case 'sa-11-radar':
+    case 'sa-6-radar': {
+      // Tracked Straight Flush (dual dish) or Snow Drift radar vehicle
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, 1.25, L * 0.90, hullMat, 0, 1.0, 0));
+      g.add(cyl(0.22, 0.28, 1.2, 8, M.dark, 0, 2.1, 0.1));
+      const dish1 = new Mesh(new CylinderGeometry(1.15, 0.3, 0.35, 14).rotateX(Math.PI / 2), M.grey);
+      dish1.position.set(0, 2.8, -0.2);
+      g.add(dish1);
+      if (t.id === 'sa-6-radar') {
+        const dish2 = new Mesh(new CylinderGeometry(0.75, 0.2, 0.28, 12).rotateX(Math.PI / 2), M.lightGrey);
+        dish2.position.set(0, 3.8, -0.3);
+        g.add(dish2);
+      }
+      return g;
+    }
+    case 'sa-6-tel': {
+      // 2K12 Kub tracked 3-missile launcher
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, 1.15, L * 0.92, hullMat, 0, 0.95, 0));
+      for (const sx of [-0.72, 0, 0.72]) {
+        const m = cyl(0.16, 0.18, 5.6, 8, M.missileWhite, sx, 2.55, 0.2);
+        m.rotation.x = -1.1;
+        g.add(m);
+      }
+      return g;
+    }
+    case 'sa-8-telar': {
+      // 9K33M3 Osa-AKM 6x6 amphibious TELAR with 6 missile boxes & roof dish
+      g.add(box(W * 0.92, 1.35, L * 0.92, hullMat, 0, 1.15, 0));
+      addWheels(g, W, L, 3, 0.56);
+      for (const sx of [-0.95, 0.95]) g.add(box(0.75, 0.85, 2.9, trimMat, sx, 2.3, 0.2));
+      const dish = box(2.1, 0.75, 0.24, M.grey, 0, 3.35, 0.4);
+      g.add(dish);
+      return g;
+    }
+    case 'sa-13-telar': {
+      // Strela-10 low tracked MT-LB + 4-box IR canister turret
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, 1.0, L * 0.90, hullMat, 0, 0.88, 0));
+      for (const sx of [-0.62, 0.62]) g.add(box(0.45, 0.55, 2.1, trimMat, sx, 1.95, 0.2));
+      return g;
+    }
+    case 'zsu-23-4': {
+      // ZSU-23-4 Shilka: tracked quad-23mm SPAAG + Dish radar
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.88, 0.95, L * 0.90, hullMat, 0, 0.88, 0));
+      g.add(box(W * 0.68, 0.78, 2.6, trimMat, 0, 1.72, 0.1));
+      for (const sx of [-0.36, -0.14, 0.14, 0.36]) {
+        const b = new Mesh(new CylinderGeometry(0.04, 0.04, 2.4, 6).rotateX(Math.PI / 2), M.dark);
+        b.position.set(sx, 1.95, -1.8);
+        b.rotation.x = 0.28;
+        g.add(b);
+      }
+      const dish = new Mesh(new CylinderGeometry(0.55, 0.18, 0.22, 12).rotateX(Math.PI / 2), M.grey);
+      dish.position.set(0, 2.75, 1.1);
+      g.add(dish);
+      return g;
+    }
+    case 'ewr-bar-lock':
+    case 'ewr-spoon-rest': {
+      // Strategic EWR radar site
+      g.add(box(W * 0.8, 1.8, L * 0.72, hullMat, 0, 1.2, 0));
+      addWheels(g, W, L * 0.75, 3, 0.5);
+      g.add(cyl(0.28, 0.35, H * 0.45, 8, M.dark, 0, 2.1 + H * 0.2, 0));
+      if (t.id === 'ewr-bar-lock') {
+        g.add(box(6.4, 1.1, 0.35, M.grey, 0, H * 0.78, 0));
+        g.add(box(5.6, 0.95, 0.35, M.lightGrey, 0, H * 0.94, 0));
+      } else {
+        // P-18 Spoon Rest VHF Yagi antenna lattice
+        g.add(box(7.2, 0.25, 0.25, M.lightGrey, 0, H * 0.82, 0));
+        for (const sx of [-3.0, -1.8, -0.6, 0.6, 1.8, 3.0]) g.add(box(0.14, 1.6, 1.8, M.grey, sx, H * 0.82, 0));
+      }
+      return g;
+    }
+
+    // ---- NATO Air Defense & Radars ----
+    case 'ihawk-launcher': {
+      g.add(box(W * 0.7, 0.55, L * 0.7, M.natoDark, 0, 0.35, 0));
+      for (const sx of [-0.85, 0, 0.85]) {
+        const m = cyl(0.18, 0.20, 4.8, 8, M.natoOlive, sx, 1.9, 0);
+        m.rotation.x = -1.0;
+        g.add(m);
+      }
+      return g;
+    }
+    case 'ihawk-radar': {
+      g.add(box(W * 0.7, 0.85, L * 0.7, M.natoDark, 0, 0.55, 0));
+      for (const sx of [-0.85, 0.85]) {
+        const d = new Mesh(new CylinderGeometry(0.95, 0.28, 0.35, 14).rotateX(Math.PI / 2), M.natoOlive);
+        d.position.set(sx, 2.2, -0.2);
+        g.add(d);
+      }
+      return g;
+    }
+    case 'rapier-launcher': {
+      g.add(cyl(1.1, 1.25, 0.85, 10, M.natoOlive, 0, 0.6, 0));
+      for (const sx of [-0.9, 0.9]) g.add(box(0.45, 0.55, 2.2, M.natoDark, sx, 1.45, 0));
+      const dome = new Mesh(new SphereGeometry(0.52, 12, 8), M.grey);
+      dome.position.set(0, 1.65, 0);
+      g.add(dome);
+      return g;
+    }
+    case 'm163-vads': {
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.85, 1.25, L * 0.90, M.natoOlive, 0, 1.05, 0));
+      g.add(cyl(0.62, 0.72, 0.65, 10, M.natoDark, 0, 1.95, 0));
+      const gun = new Mesh(new CylinderGeometry(0.12, 0.14, 1.8, 8).rotateX(Math.PI / 2), M.dark);
+      gun.position.set(0, 2.15, -1.2);
+      gun.rotation.x = 0.32;
+      g.add(gun);
+      return g;
+    }
+    case 'nato-radome': {
+      // Iconic white geodesic golf-ball radome atop concrete base (H-1..H-4 Iceland IADS sites!)
+      g.add(box(W * 0.88, H * 0.44, L * 0.88, M.concrete, 0, H * 0.22, 0));
+      const dome = new Mesh(new SphereGeometry(W * 0.46, 18, 12), M.white);
+      dome.position.set(0, H * 0.44 + W * 0.38, 0);
+      g.add(dome);
+      return g;
+    }
+
+    // ---- Armor, IFVs, APCs, Artillery & Trucks ----
+    case 't-80bv':
+    case 't-72b':
+    case 'scorpion': {
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, H * 0.44, L * 0.88, hullMat, 0, H * 0.38, 0));
+      const tur = cyl(W * 0.30, W * 0.36, H * 0.32, 12, trimMat, 0, H * 0.74, 0.1);
+      g.add(tur);
+      const barrel = new Mesh(new CylinderGeometry(0.08, 0.09, L * 0.66, 8).rotateX(Math.PI / 2), M.dark);
+      barrel.position.set(0, H * 0.76, -L * 0.45);
+      g.add(barrel);
+      return g;
+    }
+    case 'bmd-2':
+    case 'bmp-2':
+    case 'm113': {
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, H * 0.56, L * 0.90, hullMat, 0, H * 0.46, 0));
+      if (t.id !== 'm113') {
+        g.add(box(W * 0.48, H * 0.28, L * 0.32, trimMat, 0, H * 0.84, 0.1));
+        const cannon = new Mesh(new CylinderGeometry(0.05, 0.06, L * 0.42, 6).rotateX(Math.PI / 2), M.dark);
+        cannon.position.set(0, H * 0.86, -L * 0.32);
+        g.add(cannon);
+      }
+      return g;
+    }
+    case 'btr-80':
+    case 'lav-25': {
+      // 8x8 wheeled APC / recon
+      g.add(box(W * 0.86, H * 0.52, L * 0.92, hullMat, 0, H * 0.46, 0));
+      addWheels(g, W, L, 4, 0.48);
+      g.add(cyl(0.45, 0.62, 0.55, 8, trimMat, 0, H * 0.82, -0.35));
+      const gun = new Mesh(new CylinderGeometry(0.05, 0.05, 2.0, 6).rotateX(Math.PI / 2), M.dark);
+      gun.position.set(0, H * 0.84, -1.6);
+      g.add(gun);
+      return g;
+    }
+    case 'spg-2s3':
+    case 'm109': {
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.88, H * 0.42, L * 0.92, hullMat, 0, H * 0.36, 0));
+      g.add(box(W * 0.78, H * 0.46, L * 0.48, trimMat, 0, H * 0.76, L * 0.16));
+      const howitzer = new Mesh(new CylinderGeometry(0.10, 0.12, L * 0.72, 8).rotateX(Math.PI / 2), M.dark);
+      howitzer.position.set(0, H * 0.82, -L * 0.36);
+      howitzer.rotation.x = 0.22;
+      g.add(howitzer);
+      return g;
+    }
+    case 'ural-4320':
+    case 'm35-truck': {
+      g.add(box(W * 0.92, H * 0.54, L * 0.64, hullMat, 0, H * 0.52, L * 0.16));
+      g.add(box(W * 0.86, H * 0.50, L * 0.28, trimMat, 0, H * 0.48, -L * 0.32));
+      addWheels(g, W, L, 3, 0.52);
+      return g;
+    }
+    case 'kamaz-fuel': {
+      // Fuel tanker truck with cylindrical tank
+      g.add(box(W * 0.88, H * 0.52, L * 0.24, hullMat, 0, H * 0.50, -L * 0.36));
+      const tank = new Mesh(new CylinderGeometry(W * 0.42, W * 0.42, L * 0.68, 12).rotateX(Math.PI / 2), M.rust);
+      tank.position.set(0, H * 0.58, L * 0.14);
+      g.add(tank);
+      addWheels(g, W, L, 3, 0.52);
+      return g;
+    }
+
+    // ---- Tactical Infrastructure ----
+    case 'fuel-tank': {
+      g.add(cyl(W * 0.48, W * 0.48, H, 18, M.lightGrey, 0, H * 0.5, 0));
+      return g;
+    }
+    case 'ammo-dump': {
+      g.add(box(W, H * 0.4, L, M.sand, 0, H * 0.2, 0));
+      for (const sx of [-W * 0.22, W * 0.22]) for (const sz of [-L * 0.22, L * 0.22]) {
+        g.add(box(W * 0.32, H * 0.65, L * 0.32, M.sovietDark, sx, H * 0.52, sz));
+      }
+      return g;
+    }
+    case 'has-shelter': {
+      // Thick concrete hardened aircraft shelter
+      const arch = new CylinderGeometry(W * 0.5, W * 0.5, L, 18, 1, false, -Math.PI / 2, Math.PI);
+      arch.rotateX(Math.PI / 2);
+      const roof = new Mesh(arch, M.concrete);
+      roof.scale.set(1, H / (W * 0.5), 1);
+      g.add(roof);
+      g.add(box(W * 0.85, H * 0.72, 0.6, M.dark, 0, H * 0.36, -L * 0.5));
+      return g;
+    }
+    case 'farp-pad': {
+      const pad = new Mesh(new CircleGeometry(W * 0.48, 24), M.concrete);
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.y = 0.15;
+      g.add(pad);
+      g.add(box(W * 0.1, 0.05, W * 0.42, M.padWhite, -W * 0.14, 0.22, 0));
+      g.add(box(W * 0.1, 0.05, W * 0.42, M.padWhite, W * 0.14, 0.22, 0));
+      g.add(box(W * 0.28, 0.05, W * 0.08, M.padWhite, 0, 0.22, 0));
+      return g;
+    }
+    case 'pontoon-bridge': {
+      g.add(box(W, H * 0.7, L, M.grey, 0, H * 0.45, 0));
+      for (let z = -L * 0.42; z <= L * 0.42 + 0.1; z += L * 0.14) {
+        g.add(box(W * 1.12, H * 0.5, L * 0.08, M.sovietDark, 0, H * 0.25, z));
+      }
+      return g;
+    }
+    default:
+      return null;
+  }
+}

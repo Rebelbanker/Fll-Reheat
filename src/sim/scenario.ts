@@ -33,8 +33,12 @@ export function startOnRunway(spec: AircraftSpec, world: World, runway: RunwaySp
   const y = rw.y0 + rw.uy * alongFromEnd0 + ly * offset;
   const heading = reverse ? rw.heading + Math.PI : rw.heading;
   const ground = world.groundHeight(x, y);
+  const wheels = spec.gear.units.filter((u) => u.kind === 'wheel');
+  const startZ = wheels.length > 0
+    ? Math.max(...wheels.map((u) => u.attachM[2] + u.freeLengthM - u.strokeM * 0.25))
+    : 3.6;
   const sim = new Simulation(spec, world, {
-    pos: { x, y, z: ground + 3.6 },
+    pos: { x, y, z: ground + startZ },
     heading,
     pitch: 2 * DEG,
     fuelKg: opts.fuelKg,

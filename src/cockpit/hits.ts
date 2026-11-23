@@ -7,32 +7,38 @@ import type { RunwaySpec, Vec3 } from '../sim';
 // Everything here is plain geometry in the simulation's axes (x east, y north, z up, metres; headings in radians clockwise from north), so it can be
 // tested without a display. The head-up display (render/cockpit/headUp.ts) only projects and draws what this returns.
 //
-// The path. Distances along the approach are `along`, in metres before the threshold (positive on the approach side, negative over the runway).
-// On the final approach the path is the runway centre line at the glide slope's height. From off to one side it first closes on the centre line at a
-// capture angle; from below the glide slope it holds its height until the slope comes up to it; from above, it descends steeply (no steeper than
-// 6 degrees) until it meets the slope. The boxes are fixed along the course (at whole multiples of their spacing), so the pilot sweeps through them.
+// The path is fixed to the runway (build A3). It starts at the threshold, on the runway, and climbs the glide slope straight out along the extended
+// centre line, and it stays exactly there whatever the aircraft does: the boxes stand at the same places in the world every frame, so the pilot flies
+// to them and through them. Distances along the approach are `along`, in metres before the threshold (positive on the approach side, negative over
+// the runway). The boxes are close together near the runway and further apart far out, and the tunnel narrows to the runway's width at the threshold.
+// It is drawn only within range of the runway end (20 km at most, less for a short strip).
 
 export const HITS_GLIDE_DEG = 3;
 /** The glide slope's aim point on the runway, metres beyond the threshold (so it crosses the threshold about 16 m up). */
 export const HITS_AIM_BEYOND_M = 300;
-/** Box size (metres): wide enough to be flown through by hand, high enough for the glide slope's tolerance. */
+/** Box size (metres) far out: wide enough to be flown through by hand, high enough for the glide slope's tolerance. Near the runway the box narrows to the runway's width and never goes below the ground. */
 export const HITS_BOX_W_M = 70;
 export const HITS_BOX_H_M = 40;
-export const HITS_MAX_BOXES = 9;
-/** Seconds between boxes at the aircraft's ground speed, limited to a distance range in metres. */
-export const HITS_SPACING_S = 1.6;
-export const HITS_SPACING_MIN_M = 120;
-export const HITS_SPACING_MAX_M = 650;
-/** The path closes on the centre line at this angle to it, and descends no steeper than this to capture the slope from above. */
+/** The narrowest a box gets at the threshold (a gravel strip is narrower than that), and how fast it widens going out: metres of width per metre along. */
+export const HITS_BOX_W_MIN_M = 30;
+export const HITS_BOX_W_FLARE = 0.04;
+/** The boxes stand this far apart (metres) near the runway, and the gap grows with distance (6 % of it) once that is more than this, so far boxes are not packed into a blur. */
+export const HITS_STEP_MIN_M = 200;
+export const HITS_STEP_GROWTH = 0.06;
+/** A box closer than this ahead of the aircraft (metres along) is no longer drawn: it is round the pilot's ears. */
+export const HITS_PASSED_M = 60;
+/** To find which box to point the way-in arrow at: the path is met by closing on the centre line at this angle to it, and by descending no steeper than this from above. */
 export const HITS_CAPTURE_DEG = 28;
 export const HITS_STEEP_DEG = 6;
-/** Where HITS is offered: within this distance of the threshold, within this angle of the extended centre line, and for an aircraft heading within this angle of the course. */
-export const HITS_RANGE_M = 45000;
+/** Where HITS is offered: within this distance of the threshold (at most, see `hitsReachM`), within this angle of the extended centre line, and for an aircraft heading within this angle of the course. */
+export const HITS_RANGE_M = 20000;
 /** With a whole country of runways, a short strip is only worth offering when you are close to it: the range grows with the runway's length (15 times it), between these limits. */
 export const HITS_REACH_PER_M = 15;
 export const HITS_REACH_MIN_M = 6000;
 export const HITS_CONE_DEG = 65;
 export const HITS_HEADING_DEG = 85;
+/** Closer to the threshold than this (metres along) the display is off: the pilot is flaring over the runway. */
+export const HITS_OFF_ALONG_M = 200;
 
 const DEG = Math.PI / 180;
 
@@ -46,6 +52,8 @@ export interface HitsRunway {
   /** The landing direction, radians clockwise from north. */
   course: number;
   lengthM: number;
+  /** The runway's width in metres, when known: the tunnel narrows to it at the threshold, and the display outlines the runway with it. */
+  widthM?: number;
   /** The airfield this end belongs to (its code, "BIKF"), shown on the display. */
   airfield?: string;
 }
@@ -83,7 +91,7 @@ export function runwayApproaches(spec: RunwaySpec, airfield?: string): HitsRunwa
   const [a, b] = spec.ends;
   const lengthM = Math.hypot(b.xM - a.xM, b.yM - a.yM);
   const course01 = Math.atan2(b.xM - a.xM, b.yM - a.yM);
-  const mk = (e: typeof a, course: number): HitsRunway => ({ id: e.id, x: e.xM, y: e.yM, z: e.elevationM, course, lengthM, ...(airfield ? { airfield } : {}) });
+  const mk = (e: typeof a, course: number): HitsRunway => ({ id: e.id, x: e.xM, y: e.yM, z: e.elevationM, course, lengthM, widthM: spec.widthM, ...(airfield ? { airfield } : {}) });
   return [mk(a, course01), mk(b, course01 + Math.PI)];
 }
 
@@ -101,7 +109,7 @@ export function glideHeight(rw: HitsRunway, along: number): number {
   return rw.z + Math.max(along + HITS_AIM_BEYOND_M, 0) * Math.tan(HITS_GLIDE_DEG * DEG);
 }
 
-/** How far out HITS is offered for a runway of this length: 3 km runways from 45 km away, a 1 km strip from 15 km, a gravel strip of 500 m only from 7.5 km. */
+/** How far out HITS is offered for a runway of this length: every runway over 1.3 km from 20 km away, a 1 km strip from 15 km, a gravel strip of 500 m only from 7.5 km. */
 export function hitsReachM(lengthM: number): number {
   return Math.min(HITS_RANGE_M, Math.max(HITS_REACH_MIN_M, lengthM * HITS_REACH_PER_M));
 }
@@ -113,7 +121,7 @@ function angleBetween(a: number, b: number): number {
 
 /**
  * Which approach, if any, to draw for an aircraft at `pos` heading `heading`: the runway end it is lined up on the approach side of, flying generally
- * towards it, close enough to matter. If both ends qualify, the nearer.
+ * towards it, within range of its threshold. If both ends qualify, the nearer.
  */
 export function chooseApproach(ends: readonly HitsRunway[], pos: { x: number; y: number }, heading: number, current?: HitsRunway | null): HitsRunway | null {
   let best: HitsRunway | null = null;
@@ -125,11 +133,12 @@ export function chooseApproach(ends: readonly HitsRunway[], pos: { x: number; y:
     // A cheap test first: the whole country's runway ends are in the list, and nearly all are out of range.
     if (Math.abs(rw.x - pos.x) > reach || Math.abs(rw.y - pos.y) > reach) continue;
     const { along, lateral } = approachPosition(rw, pos);
-    if (along < 200 || along > reach) continue;
+    const range = Math.hypot(along, lateral);
+    if (along < HITS_OFF_ALONG_M || range > reach) continue;
     if (Math.abs(Math.atan2(lateral, along)) > HITS_CONE_DEG * DEG) continue;
     if (angleBetween(heading, rw.course) > HITS_HEADING_DEG * DEG) continue;
     // Rank by how far along its own reach you are, so a big airport's approach is not taken over by a small strip that happens to be a little nearer.
-    const key = along / reach;
+    const key = range / reach;
     if (rw === current) {
       keep = rw;
       keepKey = key;
@@ -144,32 +153,8 @@ export function chooseApproach(ends: readonly HitsRunway[], pos: { x: number; y:
   return best;
 }
 
-/** The planned path at `along` for an aircraft at `ac` (along, lateral, height above sea): returns the path's lateral offset and height there. */
-export function pathAt(rw: HitsRunway, ac: { along: number; lateral: number; z: number }, along: number): { lateral: number; z: number } {
-  // Sideways: close on the centre line at the capture angle, but never later than 1.5 km before the threshold (so the last stretch is always straight).
-  const reach = Math.abs(ac.lateral) / Math.tan(HITS_CAPTURE_DEG * DEG);
-  const endAlong = Math.max(ac.along - reach, Math.min(1500, ac.along));
-  const span = Math.max(ac.along - endAlong, 1);
-  const k = Math.min(Math.max((along - endAlong) / span, 0), 1);
-  const lateral = ac.lateral * k;
-  // Up and down: the glide slope, held at the aircraft's own height until the slope reaches it (from below), or reached by a steep descent (from above).
-  const glide = glideHeight(rw, along);
-  let z: number;
-  if (glideHeight(rw, ac.along) > ac.z) z = Math.min(glide, ac.z);
-  else z = Math.max(glide, ac.z - (ac.along - along) * Math.tan(HITS_STEEP_DEG * DEG));
-  return { lateral, z };
-}
-
-/** A point of the path in map axes at `along`. */
-function pathPoint(rw: HitsRunway, ac: { along: number; lateral: number; z: number }, along: number): Vec3 {
-  const p = pathAt(rw, ac, along);
-  const [fx, fy] = fwd(rw.course);
-  const [rx, ry] = rgt(rw.course);
-  return { x: rw.x - fx * along + rx * p.lateral, y: rw.y - fy * along + ry * p.lateral, z: p.z };
-}
-
 export interface HitsBox {
-  /** Centre of the box, map axes. */
+  /** Centre of the box on the path, map axes. */
   x: number;
   y: number;
   z: number;
@@ -177,39 +162,87 @@ export interface HitsBox {
   heading: number;
   /** Metres before the threshold. */
   along: number;
+  /** Size in metres. Without them the full-size box. */
+  widthM?: number;
+  heightM?: number;
 }
 
-/** Distance between boxes for a ground speed. */
-export function hitsSpacingM(groundSpeedMs: number): number {
-  return Math.min(HITS_SPACING_MAX_M, Math.max(HITS_SPACING_MIN_M, groundSpeedMs * HITS_SPACING_S));
+/**
+ * Where the boxes stand: metres before the threshold, from 0 (the threshold itself) outwards. Close together near the runway and spreading out far
+ * away. They depend on nothing but the distance, so they are the same for every runway and every aircraft, and a box never moves.
+ */
+export function hitsStations(reachM: number = HITS_RANGE_M): number[] {
+  const out = [0];
+  let a = 0;
+  for (;;) {
+    a += Math.max(HITS_STEP_MIN_M, a * HITS_STEP_GROWTH);
+    if (a > reachM) break;
+    out.push(a);
+  }
+  return out;
+}
+const STATIONS = hitsStations(HITS_RANGE_M);
+
+/** The box standing `along` metres before the threshold: on the centre line at the glide slope's height, narrowing to the runway's width and never reaching below the ground. */
+export function hitsBoxAt(rw: HitsRunway, along: number): HitsBox {
+  const [fx, fy] = fwd(rw.course);
+  const z = glideHeight(rw, along);
+  const base = Math.max(HITS_BOX_W_MIN_M, rw.widthM ?? 0);
+  return {
+    x: rw.x - fx * along,
+    y: rw.y - fy * along,
+    z,
+    heading: rw.course,
+    along,
+    widthM: Math.min(HITS_BOX_W_M, base + Math.max(along, 0) * HITS_BOX_W_FLARE),
+    heightM: Math.min(HITS_BOX_H_M, 2 * (z - rw.z)),
+  };
 }
 
-/** The boxes ahead of an aircraft, nearest first. They stand at whole multiples of the spacing along the course and stop at the threshold. */
-export function hitsBoxes(rw: HitsRunway, pos: Vec3, groundSpeedMs: number, count = HITS_MAX_BOXES): HitsBox[] {
-  const here = approachPosition(rw, pos);
-  const ac = { along: here.along, lateral: here.lateral, z: pos.z };
-  const step = hitsSpacingM(groundSpeedMs);
-  // The first box is at least half a step ahead, so one is never right on top of the pilot.
-  const first = Math.floor((ac.along - 0.5 * step) / step) * step;
+/** The boxes still ahead of an aircraft (further along its approach than it is, nearer the runway), nearest the aircraft first; the last is at the threshold. */
+export function hitsBoxes(rw: HitsRunway, pos: Vec3): HitsBox[] {
+  const here = approachPosition(rw, pos).along;
   const out: HitsBox[] = [];
-  for (let k = 0; k < count; k++) {
-    const along = first - k * step;
-    if (along < 0) break;
-    const c = pathPoint(rw, ac, along);
-    const ahead = pathPoint(rw, ac, Math.max(along - 60, 0));
-    const behind = pathPoint(rw, ac, along + 60);
-    out.push({ x: c.x, y: c.y, z: c.z, heading: Math.atan2(ahead.x - behind.x, ahead.y - behind.y), along });
+  for (let i = STATIONS.length - 1; i >= 0; i--) {
+    const along = STATIONS[i]!;
+    if (along > here - HITS_PASSED_M || along > hitsReachM(rw.lengthM)) continue;
+    out.push(hitsBoxAt(rw, along));
   }
   return out;
 }
 
+/**
+ * Which of `boxes` (from `hitsBoxes`) to point the way-in arrow at when the picture does not hold them: the first one the aircraft could meet by closing
+ * on the centre line at the capture angle, and by descending to the slope from above (no steeper than the limit) or levelling off below it. On the path
+ * that is the nearest; far off it, one further along. Returns an index into `boxes`.
+ */
+export function hitsLeadIndex(rw: HitsRunway, pos: Vec3, boxes: readonly HitsBox[]): number {
+  if (boxes.length === 0) return 0;
+  const here = approachPosition(rw, pos);
+  const sideReach = Math.abs(here.lateral) / Math.tan(HITS_CAPTURE_DEG * DEG);
+  const above = pos.z - glideHeight(rw, here.along);
+  const upDownReach = above > 0 ? above / (Math.tan(HITS_STEEP_DEG * DEG) - Math.tan(HITS_GLIDE_DEG * DEG)) : -above / Math.tan(HITS_GLIDE_DEG * DEG);
+  const want = here.along - Math.max(sideReach, upDownReach, 2 * HITS_PASSED_M);
+  const i = boxes.findIndex((b) => b.along <= want);
+  return i < 0 ? boxes.length - 1 : i;
+}
+
 /** The four corners of a box in map axes, in order: top left, top right, bottom right, bottom left, seen from behind it (looking along the path). */
-export function hitsCorners(b: HitsBox, widthM = HITS_BOX_W_M, heightM = HITS_BOX_H_M): [Vec3, Vec3, Vec3, Vec3] {
+export function hitsCorners(b: HitsBox, widthM = b.widthM ?? HITS_BOX_W_M, heightM = b.heightM ?? HITS_BOX_H_M): [Vec3, Vec3, Vec3, Vec3] {
   const [rx, ry] = rgt(b.heading);
   const hw = widthM / 2;
   const hh = heightM / 2;
   const c = (sx: number, sz: number): Vec3 => ({ x: b.x + rx * hw * sx, y: b.y + ry * hw * sx, z: b.z + hh * sz });
   return [c(-1, 1), c(1, 1), c(1, -1), c(-1, -1)];
+}
+
+/** The runway itself as a rectangle on the ground, in map axes: near left, near right, far right, far left (seen from the approach). The display outlines it so the tunnel is seen to end on it. */
+export function hitsRunwayOutline(rw: HitsRunway): [Vec3, Vec3, Vec3, Vec3] {
+  const [fx, fy] = fwd(rw.course);
+  const [rx, ry] = rgt(rw.course);
+  const hw = (rw.widthM ?? HITS_BOX_W_MIN_M) / 2;
+  const c = (len: number, side: number): Vec3 => ({ x: rw.x + fx * len + rx * hw * side, y: rw.y + fy * len + ry * hw * side, z: rw.z });
+  return [c(0, -1), c(0, 1), c(rw.lengthM, 1), c(rw.lengthM, -1)];
 }
 
 export interface HitsReadout {
@@ -223,6 +256,12 @@ export interface HitsReadout {
   lateralM: number;
   /** Metres above (+) or below (-) the glide slope. */
   verticalM: number;
+}
+
+/** The words that name the approach on the display: "BIKF 28". An airstrip that has no code of its own (the game names it from the nearest place, a long slug) shows as "STRIP 09". */
+export function hitsLabel(rw: HitsRunway): string {
+  const code = rw.airfield && /^[A-Z0-9-]{3,7}$/.test(rw.airfield) ? rw.airfield : rw.airfield ? 'STRIP' : '';
+  return `${code ? code + ' ' : ''}${rw.id}`;
 }
 
 /** How far off the centre line and the slope an aircraft is, for the words on the display. */

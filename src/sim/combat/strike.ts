@@ -1,8 +1,8 @@
 import { atmosphere } from '../atmosphere';
 import { bodyAxes } from '../attitude';
 import type { Rng } from '../battle/rng';
-import { clamp, type Quat, type Vec3 } from '../vec';
-import type { CarriedStore } from '../weapons';
+import { clamp, dot, length, normalize, scale, sub, type Quat, type Vec3 } from '../vec';
+import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
 import { blastKpa, poisson } from './damage';
 import { burstOnGround, insideFootprint, type GroundTarget } from './groundTargets';
@@ -35,6 +35,7 @@ const JET_KILL_HITS = 4;
 const SELF_REACH_M = 500;
 
 const MAX_BOMB_FLIGHT_S = 240;
+const isBombClass = (c: WeaponClass): boolean => c === 'bomb' || c === 'bomb-retarded' || c === 'lgb' || c === 'cluster';
 
 export type StrikeEvent =
   | { kind: 'bombRelease'; time: number; weapon: string; stationId: string; left: number }
@@ -82,6 +83,8 @@ export class Strike {
   bayCommand: 'closed' | 'open' = 'closed';
   /** The ground target picked (E), or null. */
   designatedUid: string | null = null;
+  /** Active laser spot painted by the AI WSO's TIALD / Pave Spike pod (world metres), or null. */
+  laserSpot: Vec3 | null = null;
 
   private time = 0;
   private nextBomb = 1;
@@ -110,7 +113,7 @@ export class Strike {
   bombsOnBoard(): Array<{ id: string; name: string; count: number; inBay: number }> {
     const out = new Map<string, { id: string; name: string; count: number; inBay: number }>();
     for (const c of this.h.stores()) {
-      if (c.weapon.class !== 'bomb' && c.weapon.class !== 'bomb-retarded') continue;
+      if (!isBombClass(c.weapon.class)) continue;
       const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0, inBay: 0 };
       e.count++;
       if (c.station.kind === 'bay') e.inBay++;
@@ -341,7 +344,7 @@ export class Strike {
     const c = this.pickStore(this.pendingSafe);
     if (!c) {
       // Nothing can leave yet: the doors are still opening (or nothing is left).
-      const more = this.h.stores().some((s) => (this.pendingSafe ? s.weapon.class === 'bomb' || s.weapon.class === 'bomb-retarded' : s.weapon.id === this.selectedId));
+      const more = this.h.stores().some((s) => (this.pendingSafe ? isBombClass(s.weapon.class) : s.weapon.id === this.selectedId));
       this.waitS += dt;
       if (!more || this.waitS > BAY_WAIT_LIMIT_S) this.pending = 0;
       return;
@@ -367,6 +370,32 @@ export class Strike {
       const py = b.st.pos.y;
       const pz = b.st.pos.z;
       stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time));
+      // Paveway II laser-guided bomb: bang-bang proportional steering onto the AI WSO's active laser spot.
+      if (b.weapon.class === 'lgb' && !b.safe && b.st.age >= 1.0 && this.laserSpot) {
+        const toSpot = sub(this.laserSpot, b.st.pos);
+        const dist = length(toSpot);
+        const spd = length(b.st.vel);
+        if (dist > 5 && spd > 40) {
+          const dirTgt = scale(toSpot, 1 / dist);
+          const dirVel = scale(b.st.vel, 1 / spd);
+          const cosAng = dot(dirVel, dirTgt);
+          // Inside seeker ~35° cone: pull laterally towards the laser spot (up to weapon maxG, typically 4 g).
+          if (cosAng > 0.82) {
+            const perp = sub(dirTgt, scale(dirVel, cosAng));
+            const pLen = length(perp);
+            if (pLen > 1e-4) {
+              const maxA = (b.weapon.aero?.maxG ?? 4) * 9.80665;
+              const gain = Math.min(1, pLen / 0.03);
+              const dv = scale(normalize(perp), maxA * gain * dt);
+              const nv = { x: b.st.vel.x + dv.x, y: b.st.vel.y + dv.y, z: b.st.vel.z + dv.z };
+              const ns = length(nv);
+              if (ns > 1) {
+                b.st.vel = scale(nv, spd / ns);
+              }
+            }
+          }
+        }
+      }
       b.armed = !b.safe && b.st.age >= (b.weapon.fuze?.armingS ?? 0);
       const g = Math.max(0, this.h.groundAt(b.st.pos.x, b.st.pos.y));
       // A direct hit: the bomb's path crosses the top of a target inside its footprint before it reaches the ground.
@@ -425,6 +454,11 @@ export class Strike {
   private burst(b: BombInFlight, pos: Vec3, buried: boolean, p: StrikePlayer): void {
     const w = b.weapon.warhead;
     if (!w) return;
+    this.burstWarhead(pos, b.weapon.name, w, buried, p);
+  }
+
+  /** Detonate any air-to-surface warhead (bomb, LGB, cluster, Maverick, ALARM, Sea Eagle) at `pos`. */
+  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer): void {
     const rho = atmosphere(pos.z).density;
     const hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }> = [];
     for (const t of this.ground) {
@@ -444,7 +478,7 @@ export class Strike {
     }
     this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
     if (this.craters.length > 60) this.craters.shift();
-    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: b.weapon.name, buried, hits, score });
+    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, hits, score });
 
     // The jet itself: the blast and the fragments of its own bomb.
     const r = Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y, p.pos.z - pos.z);

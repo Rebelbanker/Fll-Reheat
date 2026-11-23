@@ -1,11 +1,12 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, RepeatWrapping,
-  ClampToEdgeWrapping, SRGBColorSpace, Texture,
+  BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, RepeatWrapping,
+  ClampToEdgeWrapping, SRGBColorSpace, Texture, Vector4,
 } from 'three';
 import type { World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
 import { buildRoadMesh, decodeRoads, isMajorRoad, ROAD, type RoadLine } from '../world/roads';
 import { meshHeightAt } from '../world/tileMesh';
+import type { WeatherUniforms } from './weatherUniforms';
 
 // Real roads. Every road line from the map (OpenStreetMap via Overture) becomes a ribbon that lies on the ground: an asphalt or
 // gravel surface with edge lines and a dashed centre line on the main roads, and a soft verge that fades into the satellite photo,
@@ -100,18 +101,48 @@ export interface RoadStats {
 
 export class WorldRoads {
   readonly group = new Group();
-  private materials: Record<Kind, MeshBasicMaterial>;
+  private materials: Record<Kind, MeshStandardMaterial>;
   private textures: Texture[];
   private tiles = new Map<number, RoadTile>();
   private decoding = 0;
 
-  constructor(private data: LoadedWorld, private sim: World, anisotropy = 8, private reach = 1) {
-    const make = (kind: Kind): MeshBasicMaterial => {
+  constructor(private data: LoadedWorld, private sim: World, anisotropy = 8, private reach = 1, weatherUniforms?: WeatherUniforms) {
+    const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
+    const make = (kind: Kind): MeshStandardMaterial => {
       const map = roadTexture(kind);
       map.anisotropy = anisotropy;
-      return new MeshBasicMaterial({
-        map, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+      const paved = kind !== 'gravel';
+      const mat = new MeshStandardMaterial({
+        map,
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        roughness: paved ? 0.84 : 0.94,
+        metalness: paved ? 0.04 : 0.0,
+        envMapIntensity: paved ? 1.15 : 0.35,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWxLight = wxLight;
+        shader.uniforms.uRdPaved = { value: paved ? 1.0 : 0.0 };
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform vec4 uWxLight;\nuniform float uRdPaved;')
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+            float rdWet = clamp(uWxLight.w, 0.0, 1.0);
+            diffuseColor.rgb *= mix(1.0, 0.58, rdWet * (0.45 + 0.40 * uRdPaved));`,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, mix(0.50, 0.16, uRdPaved), rdWet * 0.85);`,
+          );
+      };
+      mat.customProgramCacheKey = () => (paved ? 'sf2-road-pbr-paved' : 'sf2-road-pbr-gravel');
+      return mat;
     };
     this.materials = { marked: make('marked'), plain: make('plain'), gravel: make('gravel') };
     this.textures = Object.values(this.materials).map((m) => m.map!);
@@ -164,6 +195,7 @@ export class WorldRoads {
       }
       geo.setAttribute('color', new BufferAttribute(colour, 4));
       geo.setIndex(new BufferAttribute(data.indices, 1));
+      geo.computeVertexNormals();
       geo.computeBoundingSphere();
       const mesh = new Mesh(geo, this.materials[kind]);
       mesh.renderOrder = 2;

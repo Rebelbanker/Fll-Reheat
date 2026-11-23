@@ -56,6 +56,10 @@
         "bomb",
         "bomb-retarded",
         "lgb",
+        "cluster",
+        "agm-tv",
+        "agm-arm",
+        "ashm",
         "pod"
       ]
     },
@@ -120,7 +124,8 @@
             "enum": [
               "bay",
               "pylon",
-              "wingtip"
+              "wingtip",
+              "cheek"
             ]
           }
         },
@@ -268,6 +273,18 @@
             "rangeGateM": {
               "$ref": "#/$defs/nonneg",
               "description": "A pulse radar tells two things apart when they are farther apart in range than this (m)."
+            },
+            "clutterLossDb": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "multipathAltM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "multipathNoiseDeg": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "minAltM": {
+              "$ref": "#/$defs/nonneg"
             }
           }
         }
@@ -495,6 +512,10 @@
         },
         "daylightOnly": {
           "type": "boolean"
+        },
+        "ecmDb": {
+          "$ref": "#/$defs/nonneg",
+          "description": "Active X-band ECM jamming reduction (dB) when this pod is transmitting."
         }
       }
     },

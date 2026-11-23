@@ -1,12 +1,16 @@
-import { Group, type WebGLRenderer } from 'three';
+import { Group, Mesh, Points, type Material, type MeshStandardMaterial, type WebGLRenderer } from 'three';
 import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
+import type { LoadedWorld } from '../world/loadWorld';
 import { buildAirfield } from './airfield';
+import type { WeatherUniforms } from './weatherUniforms';
 import { Windsock } from './windsock';
 
 // Every airfield in the country, drawn when the aircraft is near it. About a hundred airfields have runways, and building them all at the start would
 // cost seconds of loading for places that are mostly out of sight, so each airfield is built the first time the aircraft comes within BUILD_RANGE_M
 // of it (one per call, so a pass over several does not stall a frame), kept, and shown or hidden by distance.
+// When a whole-country world streams in the fine 64 m height tile for an airfield that was built early from the coarse DEM, its runway surface is
+// rebuilt once to lock flush against the exact Level-0 terrain triangulation.
 
 /** An airfield is built when the aircraft is this close to its middle (metres), and shown out to SHOW_RANGE_M. The fog hides a runway well before that. */
 export const BUILD_RANGE_M = 50000;
@@ -17,6 +21,10 @@ export const SOCK_RANGE_M = 12000;
 export interface AirfieldFieldOptions {
   /** Add the stand-in terminal and hangars to Keflavik (only with the built-in Keflavik terrain; the whole-country world has real buildings). */
   placeholdersFor?: string;
+  /** Shared weather uniforms so paved runways darken and pool mirror puddles in rain/showers/storm. */
+  weatherUniforms?: WeatherUniforms;
+  /** Whole-country world grid + streaming heights so runway ribbons conform exactly to the Level-0 terrain mesh. */
+  loadedWorld?: LoadedWorld | null;
   /** Called with each airfield's group as it is built (to let it catch the sun's shadows). */
   onBuilt?: (group: Group, airfield: Airfield) => void;
 }
@@ -26,7 +34,23 @@ interface Entry {
   /** Largest distance from the middle to the end of a runway, so a long runway counts as near when its end is. */
   radius: number;
   group: Group | null;
+  /** True once built with all fine 64 m height tiles resident (or when running without streamed tiles). */
+  fineReady: boolean;
   socks: Array<{ sock: Windsock; x: number; y: number }>;
+}
+
+function disposeAirfieldGroup(group: Group): void {
+  group.traverse((obj) => {
+    if (obj instanceof Mesh || obj instanceof Points) {
+      obj.geometry.dispose();
+      const mats: Material[] = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        const std = m as MeshStandardMaterial;
+        if (std.map) std.map.dispose();
+        m.dispose();
+      }
+    }
+  });
 }
 
 export class AirfieldField {
@@ -38,6 +62,7 @@ export class AirfieldField {
       airfield,
       radius: Math.max(...airfield.runways.flatMap((rw) => rw.ends.map((e) => Math.hypot(e.xM - airfield.x, e.yM - airfield.y)))),
       group: null,
+      fineReady: false,
       socks: [],
     }));
   }
@@ -47,9 +72,37 @@ export class AirfieldField {
     return Math.max(Math.hypot(x - e.airfield.x, y - e.airfield.y) - e.radius, 0);
   }
 
+  /** Are the fine 64 m height tiles covering every runway end of this airfield resident? */
+  private hasFineHeights(af: Airfield): boolean {
+    const lw = this.opts.loadedWorld;
+    if (!lw) return true;
+    const g = lw.grid;
+    for (const rw of af.runways) {
+      for (const end of rw.ends) {
+        const tx = g.tileX(end.xM);
+        const ty = g.tileY(end.yM);
+        if (g.hasLand(tx, ty) && !lw.heights.has(tx, ty)) return false;
+      }
+    }
+    return true;
+  }
+
   private build(e: Entry): void {
+    if (e.group) {
+      this.group.remove(e.group);
+      disposeAirfieldGroup(e.group);
+      e.group = null;
+      e.socks = [];
+    }
     const af = e.airfield;
-    const g = buildAirfield(af.runways, this.world, this.renderer, this.opts.placeholdersFor === af.id);
+    const g = buildAirfield(
+      af.runways,
+      this.world,
+      this.renderer,
+      this.opts.placeholdersFor === af.id,
+      this.opts.weatherUniforms,
+      this.opts.loadedWorld?.grid ?? null,
+    );
     // Windsocks: an airport gets one near each end of its longest runway; a strip gets one by the middle of it.
     const longest = af.runways.reduce((a, b) => (runwayFrame(b).length > runwayFrame(a).length ? b : a));
     const rw = runwayFrame(longest);
@@ -63,18 +116,22 @@ export class AirfieldField {
       e.socks.push({ sock, x, y });
     }
     e.group = g;
+    e.fineReady = this.hasFineHeights(af);
     this.group.add(g);
     this.opts.onBuilt?.(g, af);
   }
 
   /** Build every airfield within `rangeM` of a point now (used at the start, so the runway is there on the first frame). */
   prime(x: number, y: number, rangeM = 15000): void {
-    for (const e of this.entries) if (!e.group && this.distance(e, x, y) < rangeM) this.build(e);
+    for (const e of this.entries) {
+      if (this.distance(e, x, y) >= rangeM) continue;
+      if (!e.group || (!e.fineReady && this.hasFineHeights(e.airfield))) this.build(e);
+    }
   }
 
   /**
    * Call every frame. `x`, `y`: where the camera is (map metres). `wind`: the wind's motion at a point (east, north, m/s). Builds at most one airfield,
-   * the nearest unbuilt one in range.
+   * the nearest unbuilt one in range (or upgrades one early-built airfield once its fine 64 m height tile finishes streaming in).
    */
   update(x: number, y: number, dt: number, t: number, wind: (x: number, y: number) => { east: number; north: number }): void {
     let toBuild: Entry | null = null;
@@ -87,6 +144,10 @@ export class AirfieldField {
           toBuild = e;
         }
         continue;
+      }
+      if (!e.fineReady && d < 24000 && this.hasFineHeights(e.airfield) && d < nearest) {
+        nearest = d;
+        toBuild = e;
       }
       e.group.visible = d < (e.group.visible ? SHOW_RANGE_M : BUILD_RANGE_M);
       if (e.group.visible && d < SOCK_RANGE_M) {

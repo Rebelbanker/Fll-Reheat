@@ -55,6 +55,8 @@ export class WeaponHud {
   /**
    * `inCockpit`: the head-up display on the glass draws the bombing sight itself (the pipper and the box on the ground target, held at the edge of the
    * glass when they fall off it), so this screen layer leaves them out; drawn here they sat on the instrument panel, outside the head-up display.
+   * It also leaves out the Sidewinder seeker circle: in the cockpit that sat as a dotted circle round the head-up display's waterline mark (A4). The
+   * seeker's state is still in the status words along the bottom.
    */
   draw(eng: Engagement | null, camera: PerspectiveCamera, hidden: boolean, bomber?: BomberStatus, inCockpit = false): void {
     const c = this.ctx;
@@ -105,7 +107,7 @@ export class WeaponHud {
 
     // The seeker circle on the rail.
     const rail = eng.rail;
-    if (rail) {
+    if (rail && !inCockpit) {
       const look = add(me.pos, scale(rail.state.pointing, 3000));
       const p = this.project(look, camera);
       const locked = rail.state.mode === 'tracking';

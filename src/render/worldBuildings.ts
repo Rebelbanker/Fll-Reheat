@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial,
+  BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, Vector4,
 } from 'three';
 import type { World } from '../sim';
 import type { BuildingTile } from '../world/buildingData';
@@ -7,6 +7,8 @@ import {
   BUILDING_CELL_M, BUILDING_RANGE_M, buildingBatchShouldRelease, buildingBatchVisible, buildingClassOf, buildingIsPitched,
 } from '../world/lod';
 import type { LoadedWorld } from '../world/loadWorld';
+import { SKY_LIGHT } from './sky';
+import type { WeatherUniforms } from './weatherUniforms';
 
 // Every building in Iceland, as boxes and little gabled houses. They are drawn in instanced batches, one batch per
 // (tile, size class, square cell, shape). Big buildings are visible from far away and are few; small ones are numerous and are only
@@ -115,7 +117,8 @@ export interface AirfieldZone {
 export class WorldBuildings {
   readonly group = new Group();
   private geometries: [BufferGeometry, BufferGeometry] = [boxGeometry(), houseGeometry()];
-  private material = new MeshLambertMaterial({ vertexColors: true });
+  private material: MeshStandardMaterial;
+  private nightUniform = { value: 0 };
   private tilesByKey = new Map<number, BuildingTile>();
   private binned = new Map<number, Binned>();
   private colours: Float32Array;
@@ -127,8 +130,82 @@ export class WorldBuildings {
    * `airfield` (one zone or a list) marks the areas where the sim levels the ground around the runways: buildings there take their height from the sim,
    * so they sit on the flattened ground and not on the raw terrain.
    */
-  constructor(private data: LoadedWorld, private sim: World, airfield?: AirfieldZone | readonly AirfieldZone[], private reach = 1) {
+  constructor(private data: LoadedWorld, private sim: World, airfield?: AirfieldZone | readonly AirfieldZone[], private reach = 1, weatherUniforms?: WeatherUniforms) {
     this.zones = airfield === undefined ? [] : Array.isArray(airfield) ? (airfield as readonly AirfieldZone[]) : [airfield as AirfieldZone];
+    const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
+    const nightU = this.nightUniform;
+    this.material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.12, envMapIntensity: 0.9 });
+    this.material.onBeforeCompile = (shader) => {
+      shader.uniforms.uBldNight = nightU;
+      shader.uniforms.uWxLight = wxLight;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vBldLocalM;\nvarying vec3 vBldNorm;\nvarying float vBldY01;\nvarying float vBldSeed;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vec3 bScale = vec3(1.0);
+          float bSeed = 0.37;
+          #ifdef USE_INSTANCING
+            bScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+            bSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+          #endif
+          vBldLocalM = position * bScale;
+          vBldNorm = normal;
+          vBldY01 = position.y;
+          vBldSeed = bSeed;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uBldNight;
+          uniform vec4 uWxLight;
+          varying vec3 vBldLocalM;
+          varying vec3 vBldNorm;
+          varying float vBldY01;
+          varying float vBldSeed;
+          float bldHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float isRoof = smoothstep(0.35, 0.55, vBldNorm.y);
+          // Ground-contact AO anchors walls cleanly onto Icelandic terrain
+          float wallAo = mix(0.68, 1.0, smoothstep(0.0, 0.28, vBldY01));
+          // Procedural architectural window grid on walls (3.2 m horizontal, 3.0 m vertical stories)
+          float wallU = abs(vBldNorm.x) > 0.5 ? vBldLocalM.z : vBldLocalM.x;
+          float wallV = vBldLocalM.y;
+          vec2 winCell = vec2(floor(wallU / 3.2), floor((wallV - 0.85) / 3.0));
+          vec2 winF = fract(vec2(wallU / 3.2, (wallV - 0.85) / 3.0));
+          float inWin = step(0.22, winF.x) * step(winF.x, 0.78) * step(0.26, winF.y) * step(winF.y, 0.78)
+                      * step(0.9, wallV) * step(vBldY01, 0.88) * (1.0 - isRoof);
+          float winLit = inWin * step(0.52, bldHash(winCell + vec2(vBldSeed * 53.0, vBldSeed * 19.0))) * uBldNight;
+          // Icelandic painted corrugated-iron roof ribbing
+          float rib = sin((vBldLocalM.x + vBldLocalM.z) * 10.5) * 0.045 * isRoof;
+          diffuseColor.rgb = mix(diffuseColor.rgb * wallAo, diffuseColor.rgb * (1.0 + rib), isRoof);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.13, 0.19), inWin * 0.88);
+          diffuseColor.rgb *= mix(1.0, 0.80, clamp(uWxLight.w, 0.0, 1.0) * (0.25 + 0.55 * isRoof));`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.42, isRoof);
+          roughnessFactor = mix(roughnessFactor, 0.11, inWin);
+          roughnessFactor = mix(roughnessFactor, 0.20, clamp(uWxLight.w, 0.0, 1.0) * isRoof * 0.65);`,
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+          metalnessFactor = mix(metalnessFactor, 0.36, isRoof);
+          metalnessFactor = mix(metalnessFactor, 0.75, inWin);`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          totalEmissiveRadiance += vec3(1.15, 0.82, 0.42) * winLit * 1.35;`,
+        );
+    };
+    this.material.customProgramCacheKey = () => 'sf2-world-buildings-pbr';
     for (const t of data.buildings) this.tilesByKey.set(data.grid.key(t.tx, t.ty), t);
     const palette = data.grid.index.palette;
     this.colours = new Float32Array(palette.length * 3);
@@ -251,6 +328,8 @@ export class WorldBuildings {
   update(camera: { x: number; z: number }, maxNew = 2): void {
     const cx = camera.x;
     const cy = -camera.z;
+    // Light up Icelandic building windows softly as dawn/dusk/night falls!
+    this.nightUniform.value = Math.max(0, Math.min(1, (0.78 - SKY_LIGHT.day) / 0.60));
     const g = this.data.grid;
     const reach = BUILDING_RANGE_M[0]! * this.reach;
 

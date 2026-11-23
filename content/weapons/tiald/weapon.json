@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "tiald",
+  "name": "GEC-Marconi TIALD Thermal & Laser Pod",
+  "class": "pod",
+  "inServiceYear": 1986,
+  "physical": {
+    "massKg": 210,
+    "lengthM": 2.9,
+    "diameterM": 0.305,
+    "spanM": 0.305,
+    "carriageDragAreaM2": 0.045,
+    "rcsM2": 0.15,
+    "drawing": "none"
+  },
+  "carriage": {
+    "stations": ["cheek", "pylon"],
+    "launcherMassKg": 0,
+    "launcherDragAreaM2": 0
+  },
+  "pod": {
+    "gimbal": { "azDeg": 140, "elMinDeg": -120, "elMaxDeg": 5 },
+    "fovDeg": { "wide": 10.0, "narrow": 3.0 },
+    "laserRangeM": 18000,
+    "daylightOnly": false
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "pod.daylightOnly"],
+      "status": "cited",
+      "note": "GEC-Marconi TIALD (Thermal Imaging Airborne Laser Designator): ~210 kg, 2.9 m long, 305 mm diameter, dual thermal/TV day-night designator (accelerated into 1986 TSR-2 GR.2 service in this Cold War timeline)."
+    },
+    {
+      "fields": ["class", "inServiceYear", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "pod.gimbal.*", "pod.fovDeg.*", "pod.laserRangeM"],
+      "status": "estimated",
+      "note": "Gimbal envelope, wide/narrow FOV, laser designation range and drag/RCS estimated for AI WSO operation."
+    }
+  ]
+}
