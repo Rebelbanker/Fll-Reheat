@@ -124,22 +124,51 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
     const { keys, press } = makeKeys();
     const cases: Array<[string, Mods, string]> = [
       ['KeyG', {}, 'gearToggle'], ['KeyP', {}, 'parkingBrake'], ['KeyF', {}, 'flapsExtend'], ['KeyV', {}, 'flapsRetract'],
-      ['KeyU', {}, 'stabilityAssist'], ['F5', {}, 'viewChase'], ['F6', {}, 'viewOrbit'], ['F11', {}, 'viewTower'], ['KeyL', {}, 'viewTower'],
-      ['KeyP', { alt: true }, 'pause'], ['KeyT', { alt: true }, 'timeCompression'], ['KeyR', { alt: true }, 'timeNormal'],
-      ['KeyN', {}, 'restart'], ['KeyH', {}, 'help'], ['Escape', {}, 'endMission'],
-      ['F1', {}, 'viewCockpit'], ['F2', {}, 'viewCockpitWide'], ['F3', {}, 'viewCockpitNarrow'], ['F1', { shift: true }, 'viewCockpitTilted'],
-      ['NumpadDecimal', {}, 'cockpitArt'],
+      ['KeyU', {}, 'stabilityAssist'], ['Digit4', {}, 'viewChase'], ['F5', {}, 'viewChase'], ['Digit5', {}, 'viewOrbit'], ['F6', {}, 'viewOrbit'], ['F11', {}, 'viewTower'], ['KeyL', {}, 'viewTower'],
+      ['KeyP', { shift: true }, 'pause'], ['KeyO', {}, 'timeCompression'], ['KeyO', { shift: true }, 'timeNormal'],
+      ['KeyH', {}, 'help'], ['Escape', {}, 'endMission'],
+      ['Digit1', {}, 'viewCockpit'], ['F1', {}, 'viewCockpit'], ['Digit2', {}, 'viewCockpitWide'], ['F2', {}, 'viewCockpitWide'], ['Digit3', {}, 'viewCockpitNarrow'], ['F3', {}, 'viewCockpitNarrow'], ['F1', { shift: true }, 'viewCockpitTilted'],
+      ['Digit7', {}, 'cockpitArt'], ['NumpadDecimal', {}, 'cockpitArt'],
+      ['KeyQ', {}, 'targetAirClosest'], ['KeyQ', { shift: true }, 'targetGroundClosest'],
+      ['KeyM', { shift: true }, 'theaterMap'], ['KeyD', { shift: true }, 'fuzeToggle'],
+      ['KeyJ', { shift: true }, 'jettisonStores'], ['KeyB', { shift: true }, 'jettisonTanks'],
+      ['End', { shift: true }, 'radarOff'], ['KeyL', { shift: true }, 'tfrRide'], ['KeyS', { shift: true }, 'sensorCheck'],
     ];
     for (const [code, mods, action] of cases) {
       press(code, mods);
       expect(keys.consumeEvents(), `${code} ${JSON.stringify(mods)}`).toEqual([action]);
+    }
+    // Bare N toggles exterior nav lights; Alt+N is unbound (browser conflict); Shift+N is Autopilot Skip to IP / RTB
+    press('KeyN', {});
+    expect(keys.consumeEvents()).toEqual(['navLights']);
+    press('KeyN', { alt: true });
+    expect(keys.consumeEvents()).toEqual([]);
+    press('KeyN', { shift: true });
+    expect(keys.consumeEvents()).toEqual(['skipEncounter']);
+    // Speedbrake, autopilot, wing leveler, padlock, waypoints, ejection & external views emit events
+    for (const [code, mods, action] of [
+      ['KeyS', {}, 'speedBrake'],
+      ['KeyA', {}, 'autopilot'],
+      ['KeyA', { shift: true }, 'wingLeveler'],
+      ['KeyV', { shift: true }, 'padlock'],
+      ['F4', {}, 'padlock'],
+      ['KeyW', {}, 'waypointNext'],
+      ['KeyW', { shift: true }, 'waypointPrev'],
+      ['KeyX', { shift: true }, 'eject'],
+      ['F10', {}, 'viewFlyby'],
+      ['F7', {}, 'viewGroundNext'],
+      ['F8', {}, 'viewTargetEnlarged'],
+      ['F8', { shift: true }, 'viewLosTarget'],
+    ] as Array<[string, Mods, string]>) {
+      press(code, mods);
+      expect(keys.consumeEvents(), code).toEqual([action]);
     }
   });
 
   it('shows "not built yet" for a key SF2 has but the sim does not, and changes nothing', () => {
     const { keys, press, release } = makeKeys();
     const before = keys.read(0.01, maxFlap);
-    for (const [code, mods, text] of [['KeyS', {}, 'Speed brake'], ['Space', {}, 'Fire gun'], ['F4', {}, 'Padlock']] as Array<[string, Mods, string]>) {
+    for (const [code, mods, text] of [['KeyY', {}, 'Next friendly'], ['Quote', {}, 'gunsight'], ['Semicolon', {}, 'gun group']] as Array<[string, Mods, string]>) {
       press(code, mods); release(code, mods);
       expect(keys.consumeNotices()[0], code).toContain(text);
       expect(keys.consumeEvents(), code).toEqual([]);
@@ -160,26 +189,27 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
     expect(keys.takeoverRequested()).toBe(false);
   });
 
-  it('radio-menu digits do nothing in flight, and 8 and 9 are still the throttle presets', () => {
+  it('view digits 1-7 work in flight, and 8 and 9 are still the throttle presets', () => {
     const { keys, press } = makeKeys();
     press('Digit1');
+    expect(keys.consumeEvents()).toEqual(['viewCockpit']);
     expect(keys.consumeNotices()).toEqual([]);
     press('Digit8');
     expect(keys.read(0.01, maxFlap).throttle).toBe(1);
   });
 
-  it('needs the exact modifiers: Alt+Left is not a roll, Shift+Escape (eject) is not Escape (end the flight)', () => {
+  it('needs the exact modifiers: Shift+Left is pan (not roll), Shift+Escape (eject) is not Escape (end the flight)', () => {
     const { keys, press, release } = makeKeys();
-    press('ArrowLeft', { alt: true });
+    press('ArrowLeft', { shift: true });
     expect(keys.takeoverRequested()).toBe(false);
     expect(keys.consumeNotices()).toEqual([]);
     expect(keys.viewHeld('panLeft')).toBe(true);
     for (let i = 0; i < 50; i++) expect(keys.read(0.01, maxFlap).roll).toBe(0);
-    release('ArrowLeft', { alt: true });
+    release('ArrowLeft', { shift: true });
     expect(keys.viewHeld('panLeft')).toBe(false);
     press('Escape', { shift: true });
-    expect(keys.consumeNotices()[0]).toContain('Eject');
-    expect(keys.consumeEvents()).toEqual([]);
+    expect(keys.consumeNotices()).toEqual([]);
+    expect(keys.consumeEvents()).toEqual(['eject']);
     press('Escape');
     expect(keys.consumeNotices()).toEqual([]);
     expect(keys.consumeEvents()).toEqual(['endMission']);
@@ -189,7 +219,7 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
     const { press, prevented } = makeKeys();
     press('KeyF'); // bound
     expect(prevented()).toBe(1);
-    press('KeyQ'); // not bound
+    press('Slash'); // not bound
     expect(prevented()).toBe(1);
     press('KeyR', { meta: true }); // Cmd+R reloads the page on a Mac
     press('F5', { meta: true });
@@ -248,5 +278,82 @@ describe('keyboard controls (Strike Fighters 2 layout)', () => {
     expect(liftoff).toBeLessThan(30);
     expect(sim.state.data.altitudeAgl).toBeGreaterThan(300);
     expect(sim.state.gearPos).toBe(0);
+  });
+
+  it('centers rapidly on key release and crosses zero quickly on direction reversal to prevent keyboard PIO', () => {
+    const { keys, press, release } = makeKeys();
+    cruise(keys);
+    press('ArrowRight');
+    for (let i = 0; i < 60; i++) keys.read(SIM_DT, maxFlap);
+    expect(keys.read(SIM_DT, maxFlap).roll).toBeGreaterThan(0.15);
+    release('ArrowRight');
+    for (let i = 0; i < 6; i++) keys.read(SIM_DT, maxFlap); // 60 ms
+    expect(keys.read(SIM_DT, maxFlap).roll).toBe(0);
+
+    // Opposite-direction tap crosses zero within 60 ms instead of continuing the old way.
+    press('ArrowRight');
+    for (let i = 0; i < 80; i++) keys.read(SIM_DT, maxFlap);
+    release('ArrowRight');
+    press('ArrowLeft');
+    for (let i = 0; i < 6; i++) keys.read(SIM_DT, maxFlap);
+    expect(keys.read(SIM_DT, maxFlap).roll).toBeLessThan(0);
+  });
+
+  it('arrests a short keyboard roll tap cleanly at cruise without coasting or bounceback PIO', () => {
+    const { keys, press, release } = makeKeys();
+    cruise(keys);
+    const sim = airborne();
+    for (let i = 0; i < 200; i++) sim.step({ ...keys.read(SIM_DT, maxFlap), roll: 0, pitch: 0 });
+    press('ArrowRight');
+    for (let i = 0; i < 35; i++) sim.step(keys.read(SIM_DT, maxFlap));
+    const rollAtRelease = sim.state.data.roll / DEG;
+    release('ArrowRight');
+    let peakRoll = rollAtRelease;
+    let minRollRate = 0;
+    for (let i = 0; i < 200; i++) {
+      sim.step(keys.read(SIM_DT, maxFlap));
+      peakRoll = Math.max(peakRoll, sim.state.data.roll / DEG);
+      minRollRate = Math.min(minRollRate, sim.state.omega.x / DEG);
+    }
+    expect(peakRoll - rollAtRelease).toBeLessThan(5); // crisp stop, minimal coast after key release
+    expect(minRollRate).toBeGreaterThan(-2.5); // no violent roll-rate bounceback
+  });
+
+  it('keeps low-speed delayed keyboard pitch corrections free of pilot-induced oscillation', () => {
+    const a = atmosphere(500);
+    const sim = new Simulation(spec, flatRunwayWorld(runway, 0), {
+      pos: { x: 0, y: -40000, z: 500 }, heading: 0, speed: 0.35 * a.soundSpeed, throttle: 0.8, gearDown: false, flapSetting: 0,
+    });
+    for (let i = 0; i < 300; i++) sim.step({ ...sim.state.lastInput, throttle: 0.8, gearDown: false, flapSetting: 0, assist: true });
+    const targetGam = sim.state.data.gamma / DEG + 5.0;
+    const { keys, press, release } = makeKeys();
+    keys.adopt({ ...sim.state.lastInput, throttle: 0.8, gearDown: false, flapSetting: 0, parkingBrake: false, assist: true });
+    const hist: Array<{ gam: number; q: number }> = [];
+    let heldDir = 0;
+    let maxQ = 0;
+    let sqErr = 0;
+    let cnt = 0;
+    for (let i = 0; i < 1200; i++) {
+      hist.push({ gam: sim.state.data.gamma / DEG, q: sim.state.omega.y / DEG });
+      const seen = hist[Math.max(0, hist.length - 1 - 22)]!; // 220 ms human visual reaction lag
+      const pErr = targetGam - (seen.gam + seen.q * 0.25);
+      const want = pErr > 0.5 ? 1 : pErr < -0.5 ? -1 : 0;
+      if (want !== heldDir) {
+        if (heldDir === 1) release('ArrowDown');
+        if (heldDir === -1) release('ArrowUp');
+        if (want === 1) press('ArrowDown');
+        if (want === -1) press('ArrowUp');
+        heldDir = want;
+      }
+      sim.step(keys.read(SIM_DT, maxFlap));
+      maxQ = Math.max(maxQ, Math.abs(sim.state.omega.y / DEG));
+      if (i >= 300) {
+        const err = targetGam - sim.state.data.gamma / DEG;
+        sqErr += err * err;
+        cnt++;
+      }
+    }
+    expect(maxQ).toBeLessThan(28);
+    expect(Math.sqrt(sqErr / cnt)).toBeLessThan(2.0);
   });
 });

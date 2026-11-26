@@ -467,7 +467,7 @@ function landAmphibiousForces(c: CampaignState, tf: NavalTaskForce): { lstCount:
 export function generateMissions(c: CampaignState): GeneratedMission[] {
   const out: GeneratedMission[] = [];
   const home = 'BIKF';
-  const ipOffsetM = 52_000; // ~28 NM west of target for Alt+N skip
+  const ipOffsetM = 52_000; // ~28 NM west of target for Shift+N skip
 
   const deso = c.taskForces.find((t) => t.id === 'tf-deso');
   const kug = c.taskForces.find((t) => t.id === 'tf-kug');
@@ -482,7 +482,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'RECON',
       title: `Cold War Shadowing Overflight — Northern Fleet (${nmEast} NM East)`,
       summary: `Routine non-hostile TSR-2 reconnaissance pass over the approaching Soviet Northern Fleet to verify if this is an exercise or an invasion.`,
-      briefing: `PEACETIME ROE — WEAPONS HOLD. Soviet Northern Fleet combatants (Kiev, Kirov, Marshal Ustinov, Murmansk) and 37th Landing Ship Division LSTs are steaming west ${nmEast} NM east of Iceland. NATO cannot yet tell if this is SUMMEREX-86 or a real assault. The Soviet ships are NOT firing — fly a Hi-Lo-Hi TSR-2 photo/radar overflight pass (Alt+N skips transit to the IP), visually inspect their decks and Blue Vixen SEA returns within 24 NM, then RTB!`,
+      briefing: `PEACETIME ROE — WEAPONS HOLD. Soviet Northern Fleet combatants (Kiev, Kirov, Marshal Ustinov, Murmansk) and 37th Landing Ship Division LSTs are steaming west ${nmEast} NM east of Iceland. NATO cannot yet tell if this is SUMMEREX-86 or a real assault. The Soviet ships are NOT firing — fly a Hi-Lo-Hi TSR-2 photo/radar overflight pass (Shift+N skips transit to the IP), visually inspect their decks and Blue Vixen SEA returns within 24 NM, then RTB!`,
       aircraft: 'tsr2',
       recommendedLoadout: 'bvr-skyflash',
       homeAirfield: home,
@@ -510,7 +510,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'AIRFIELD-STRIKE',
       title: `Airfield Strike (OCA) — Destroy ${af.name} (${af.id})`,
       summary: `Crater the runway & destroy jet fuel depots at ${af.id} to shut down Soviet MiG-29 / Su-27S / Su-25 forward air cover!`,
-      briefing: `Because Kola is 1,100 NM away, Soviet tactical fighters (MiG-29, Su-27S, Su-25, Mi-24V) can ONLY operate over Iceland while ${af.name} (${af.id}) remains operational! Fly low-level TFR into East Iceland (Alt+N skips transit to the IP), destroy the main runway (delay fuze, Paveway II or MC 1000 lb) and POL fuel farm / revetments to ground Soviet tactical air power.`,
+      briefing: `Because Kola is 1,100 NM away, Soviet tactical fighters (MiG-29, Su-27S, Su-25, Mi-24V) can ONLY operate over Iceland while ${af.name} (${af.id}) remains operational! Fly low-level TFR into East Iceland (Shift+N skips transit to the IP), destroy the main runway (delay fuze, Paveway II or MC 1000 lb) and POL fuel farm / revetments to ground Soviet tactical air power.`,
       aircraft: 'tsr2',
       recommendedLoadout: 'strike-lgb',
       homeAirfield: home,
@@ -542,7 +542,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'ANTI-SHIP',
       title: `Anti-Ship Strike — ${tf.name} (${nmEast} NM East)`,
       summary,
-      briefing: `${tf.name} is steaming west ${nmEast} NM off East Iceland (${liveCount(tf.ships)} warships afloat). Use Alt+N to skip transit to the IP, drop below 200 ft TFR to under-fly Kiev/Kresta II SA-N-3 (100 m floor) and mask against Kirov/Slava S-300F Fort, switch on Sky Shadow ECM (Z), and fire coordinated Sea Eagle salvos (2+ missiles) to saturate shipboard AK-630 CIWS and PK-2 chaff!`,
+      briefing: `${tf.name} is steaming west ${nmEast} NM off East Iceland (${liveCount(tf.ships)} warships afloat). Use Shift+N to skip transit to the IP, drop below 200 ft TFR to under-fly Kiev/Kresta II SA-N-3 (100 m floor) and mask against Kirov/Slava S-300F Fort, switch on Sky Shadow ECM (Z), and fire coordinated Sea Eagle salvos (2+ missiles) to saturate shipboard AK-630 CIWS and PK-2 chaff!`,
       aircraft: 'tsr2',
       recommendedLoadout: 'maritime-strike',
       homeAirfield: home,
@@ -567,7 +567,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'SEAD',
       title: `SEAD Iron Hand — ${fm.name}`,
       summary: `Suppress Soviet SA-11 / SA-6 / SA-8 air-defence radars (${liveCount(fm.units)} units live) guarding East Iceland.`,
-      briefing: `${fm.name} is shielding Soviet airheads and armour in East Iceland. Fly low behind volcanic ridges on 200 ft TFR (Alt+N skips transit to the IP), engage Sky Shadow ECM (Z), let your AI WSO lock active radars with BAe ALARM (Tab → 1), and blind the battery.`,
+      briefing: `${fm.name} is shielding Soviet airheads and armour in East Iceland. Fly low behind volcanic ridges on 200 ft TFR (Shift+N skips transit to the IP), engage Sky Shadow ECM (Z), let your AI WSO lock active radars with BAe ALARM (Tab → 1), and blind the battery.`,
       aircraft: 'tsr2',
       recommendedLoadout: 'sead-alarm',
       homeAirfield: home,
@@ -594,7 +594,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'GROUND-ATTACK',
       title: `Ground Attack — ${fm.name} (${pos.sectorName})`,
       summary: `Halt advancing Soviet armour (${liveCount(fm.units)} vehicles) pushing west along the ${front.id === 'north' ? 'Northern' : 'Southern'} Ring Road.`,
-      briefing: `${fm.name} is pushing toward ${pos.sectorName} (${Math.round(front.progressPct)}% to Keflavik). Fly low-level interdiction (Alt+N skips transit to the IP), use TIALD and GMTI radar with your AI WSO to snipe mobile SAMs with AGM-65D Mavericks or Paveway II, and break the column with BL755 clusters.`,
+      briefing: `${fm.name} is pushing toward ${pos.sectorName} (${Math.round(front.progressPct)}% to Keflavik). Fly low-level interdiction (Shift+N skips transit to the IP), use TIALD and GMTI radar with your AI WSO to snipe mobile SAMs with AGM-65D Mavericks or Paveway II, and break the column with BL755 clusters.`,
       aircraft: 'tsr2',
       recommendedLoadout: c.timeOfDay === 'dusk' ? 'strike-lgb' : 'cas-maverick',
       homeAirfield: home,
@@ -938,7 +938,7 @@ export function resolveCampaignTurn(prev: CampaignState, report: SortieReport): 
     playerSummary: report.playerCrashed
       ? 'Your TSR-2 GR.2 was lost on sortie. Reserve airframe assigned for next turn.'
       : report.kind === 'RECON' && report.reconConfirmed
-        ? 'Cold War shadowing overflight complete! Your imagery proved the Northern Fleet is carrying loaded invasion units — and they DID NOT turn around!'
+        ? `Cold War shadowing overflight complete${report.landedAtAirfield ? ` (recovered at ${report.landedAtAirfield})` : ''}! Your imagery proved the Northern Fleet is carrying loaded invasion units — and they DID NOT turn around!`
         : `Sortie complete${report.landedAtAirfield ? ` (landed at ${report.landedAtAirfield})` : ''}: ${shipsKilled} ships, ${samsKilled} SAM/radars, ${vehiclesKilled} ground/airfield targets destroyed.`,
     narrativeDispatch,
     luckEvent,

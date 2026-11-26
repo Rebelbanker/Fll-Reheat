@@ -20,7 +20,7 @@ export type PodMode = 'NONE' | 'STBY' | 'TRACK' | 'MASKED' | 'CLOUD' | 'NIGHT';
 export type WsoCalloutPriority = 'normal' | 'urgent';
 
 export interface WsoCallout {
-  callsign: 'WSO' | 'RIO';
+  callsign: string;
   /** Concise text shown in the cockpit crew comms popup (without callsign prefix). */
   text: string;
   /** Natural spoken phrasing for Web Speech cockpit intercom synthesis. */

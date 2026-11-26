@@ -1,7 +1,7 @@
 import { airfields } from '../data/airfields';
 import { ENVELOPE_200NM_X_M, frontPosition, type CampaignState, type GeneratedMission } from '../campaign/engine';
 import type { AirborneRadar, CombatTarget, GroundTarget, RwrSystem, SimState, WeatherMap, WeatherSystem } from '../sim';
-import { SOVIET_VESSEL_SPECS, generateWeatherMap, sampleWeatherMap } from '../sim';
+import { ICELAND_BULLSEYE, ICELAND_GCI_SITES, SOVIET_VESSEL_SPECS, generateWeatherMap, sampleWeatherMap } from '../sim';
 
 // Alt+M In-Flight Theater Map + Campaign Strategic Map covering Iceland and the 200 NM east offshore strike envelope
 // (x: -150 km .. +900 km east of Keflavik, y: -150 km .. +400 km north of Keflavik).
@@ -75,6 +75,44 @@ function drawBaseTheater(ctx: CanvasRenderingContext2D, W: number, H: number, gr
   ctx.fillStyle = '#ffd24a';
   ctx.font = 'bold 11px ui-monospace, monospace';
   ctx.fillText('200 NM TSR-2 ENVELOPE', x200 - 155, 18);
+  ctx.restore();
+
+  // Authentic NATO Bullseye anchor (Central Iceland / Hofsjökull) with 50 & 100 NM range rings + fixed IADS GCI radar domes (H-1 Rockville, H-3 Stokksnes)
+  ctx.save();
+  const bx = toPx(ICELAND_BULLSEYE.x, W);
+  const by = toPy(ICELAND_BULLSEYE.y, H);
+  const pxPerM = W / (X_MAX - X_MIN);
+  ctx.strokeStyle = 'rgba(102, 204, 255, 0.34)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  for (const ringNm of [50, 100]) {
+    ctx.beginPath();
+    ctx.arc(bx, by, ringNm * 1852 * pxPerM, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(102, 204, 255, 0.72)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(bx, by, 7, 0, Math.PI * 2);
+  ctx.moveTo(bx - 11, by); ctx.lineTo(bx + 11, by);
+  ctx.moveTo(bx, by - 11); ctx.lineTo(bx, by + 11);
+  ctx.stroke();
+  ctx.fillStyle = '#8ee0ff';
+  ctx.font = 'bold 9.5px ui-monospace, monospace';
+  ctx.fillText(`BULLSEYE (${ICELAND_BULLSEYE.name})`, bx + 10, by - 6);
+
+  for (const site of ICELAND_GCI_SITES) {
+    const sx = toPx(site.pos.x, W);
+    const sy = toPy(site.pos.y, H);
+    ctx.strokeStyle = 'rgba(102, 204, 255, 0.55)';
+    ctx.fillStyle = '#66ccff';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '9px ui-monospace, monospace';
+    ctx.fillText(`GCI ${site.id}`, sx + 6, sy + 3);
+  }
   ctx.restore();
 }
 
@@ -209,7 +247,7 @@ export function drawCampaignStrategicMap(canvas: HTMLCanvasElement, c: CampaignS
     ctx.strokeRect(tx - 10, ty - 10, 20, 20);
     ctx.fillStyle = '#7dff8e';
     ctx.font = 'bold 10px ui-monospace, monospace';
-    ctx.fillText('IP (Alt+N)', ix - 22, iy + 16);
+    ctx.fillText('IP (Shift+N)', ix - 22, iy + 16);
     ctx.fillStyle = '#ffd24a';
     ctx.fillText(mission.kind, tx + 13, ty + 4);
     ctx.restore();
@@ -232,7 +270,7 @@ export class TheaterMap {
       'width:min(94vw,980px);background:#09131c;border:1px solid rgba(124,196,255,0.35);border-radius:10px;padding:12px 14px;box-shadow:0 20px 50px rgba(0,0,0,0.65);color:#d7e8f5;';
     const hdr = document.createElement('div');
     hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px;letter-spacing:0.06em;';
-    hdr.innerHTML = '<strong>ICELAND THEATRE MAP · 200 NM OFFSHORE ENVELOPE</strong><span style="color:#8aa8bd">Alt+M or Esc to close · Alt+N skip to IP/RTB</span>';
+    hdr.innerHTML = '<strong>ICELAND THEATRE MAP · 200 NM OFFSHORE ENVELOPE</strong><span style="color:#8aa8bd">Shift+M or Esc to close · Shift+N skip to IP/RTB</span>';
     this.canvas = document.createElement('canvas');
     this.canvas.width = 940;
     this.canvas.height = 490;
@@ -266,6 +304,8 @@ export class TheaterMap {
     designatedGroundUid: string | null;
     mission?: GeneratedMission | null;
     weather?: WeatherSystem | null;
+    /** When true (Full Realism / Paper Chart mode), hides unspotted enemy ground & air units — only radar/RWR contacts & friendlies show. */
+    fogOfWar?: boolean;
   }): void {
     if (!this.visible) return;
     const ctx = this.ctx;
@@ -306,13 +346,20 @@ export class TheaterMap {
       ctx.restore();
     }
 
-    // Ground targets, naval ships & SAM rings
+    // Ground targets, naval ships & SAM rings (in Fog of War mode, only show contacts currently seen by Blue Vixen radar or RWR).
+    const detectedIds = opts.fogOfWar
+      ? new Set<string>([
+          ...opts.radar.contacts.map((c) => c.id),
+          ...opts.rwr.threats.map((th) => th.id),
+        ])
+      : null;
     for (const g of opts.groundTargets) {
       if (g.destroyed || g.type.scoring) continue;
+      if (detectedIds && !detectedIds.has(g.uid)) continue;
       const gx = toPx(g.pos.x, W);
       const gy = toPy(g.pos.y, H);
       const des = g.uid === opts.designatedGroundUid;
-      if (g.type.kind === 'sam' || g.type.kind === 'radar' || g.type.kind === 'ship') {
+      if (!opts.fogOfWar && (g.type.kind === 'sam' || g.type.kind === 'radar' || g.type.kind === 'ship')) {
         const vessel = SOVIET_VESSEL_SPECS[g.type.id];
         const ringM = vessel
           ? (vessel.aaArmament.primarySam?.maxRangeM ?? 0)
@@ -335,9 +382,10 @@ export class TheaterMap {
       }
     }
 
-    // Dynamic AI air traffic: friendly blue (Lightnings, F-15Cs, C-130/C-141/VC10, AWACS) vs hostile red (Bears, Flankers, Il-76)
+    // Dynamic AI air traffic: friendly blue (Lightnings, F-15Cs, C-130/C-141/VC10, AWACS) vs hostile red (only when detected in Fog of War).
     for (const a of opts.airTargets ?? []) {
       if (a.down) continue;
+      if (detectedIds && a.team !== 'blue' && !detectedIds.has(a.id)) continue;
       const ax = toPx(a.entity.pos.x, W);
       const ay = toPy(a.entity.pos.y, H);
       ctx.fillStyle = a.team === 'blue' ? '#59e0ff' : '#ff5c5c';

@@ -21,6 +21,7 @@ import { AirborneRadar } from '../avionics/radar';
 import { RwrSystem } from '../avionics/rwr';
 import { WsoDirector } from '../avionics/wso';
 import { SamDefenseDirector, type SamEvent } from './samSite';
+import { createFighterAi, stepFighterAi, YAK38_FIGHTER_SPEC, type FighterAiState } from './fighterAi';
 import { SOVIET_VESSEL_SPECS } from './navalSpecs';
 
 // The engagement: the player's jet, practice targets and the missiles in flight, all in one battlespace (claude/WEAPONS-PLAN.md, build W3).
@@ -79,6 +80,8 @@ export interface CombatTarget {
   limp: LimpState | null;
   /** Its gunner (build D1), if it has a gun. */
   gun: GunState | null;
+  /** Active carrier-defense dogfight & missile AI (e.g. Yak-38M Forger off Kiev). */
+  fighterAi?: FighterAiState | null;
   fall: FallState | null;
   /** The wreck has hit the ground or the sea. */
   down: boolean;
@@ -88,6 +91,9 @@ export interface MissileInFlight {
   id: string;
   weapon: WeaponSpec;
   stationId: string;
+  /** 'blue' = player-launched, 'red' = hostile fighter-launched (e.g. Yak-38M R-60M). */
+  team?: 'blue' | 'red';
+  shooterName?: string;
   fs: MissileFlightSpec;
   st: MissileFlightState;
   seeker: SensorUnit;
@@ -111,6 +117,7 @@ export interface MissileInFlight {
 
 export type CombatEvent =
   | { kind: 'launch'; time: number; missileId: string; weapon: string; stationId: string; locked: boolean }
+  | { kind: 'enemyMissileLaunch'; time: number; missileId: string; shooterId: string; shooterName: string; weapon: string; pos: Vec3 }
   | { kind: 'burst'; time: number; missileId: string; pos: Vec3; targetId: string | null; targetName: string | null; missM: number; direct: boolean; hits: PartHit[]; killed: boolean; cause: string | null }
   | { kind: 'miss'; time: number; missileId: string; pos: Vec3; reason: string; closestM: number; fooledBy: string | null }
   | { kind: 'dispense'; time: number; ownerId: string; decoy: DecoyKind; left: number }
@@ -141,6 +148,10 @@ export interface CombatSetup {
   playerAircraftId?: string;
   /** Internal fuel capacity (kg) for WSO/RIO Bingo fuel warnings. */
   playerFuelCapacityKg?: number;
+  /** Weapon specs available to hostile AI fighters (e.g. 'r-60m' for Yak-38M Forger). */
+  hostileWeapons?: ReadonlyMap<string, WeaponSpec>;
+  /** Whether hostilities are open (false in Turn 1 peacetime overflight -> Soviet fighters hold fire). */
+  hostilitiesOpen?: boolean;
   seed?: number;
 }
 
@@ -200,6 +211,15 @@ export class Engagement {
   readonly wso: WsoDirector;
   /** Live hostile Soviet ground SAM & naval air-defence director (active during campaign sorties). */
   readonly samDefense = new SamDefenseDirector();
+  /** Enemy aircrew & defensive gunner skill multiplier (0.65 Cadet .. 1.45 Ace, 1.0 Normal). */
+  enemySkill = 1.0;
+  /** Centerline SUU-23/A 20mm Vulcan gunpod capacity (1200 rounds on F-4J Phantom II; 0 on gunless TSR-2). */
+  readonly playerGunMaxRounds: number;
+  playerGunRounds: number;
+  /** True while the player's 20mm Vulcan gunpod is actively firing rounds. */
+  playerGunFiring = false;
+  private playerGunTrigger = false;
+  private playerGunAcc = 0;
   /** Selected standoff air-to-ground missile weapon id (agm-65d / alarm / sea-eagle), or null. */
   selectedAgMissile: string | null = null;
   /** Which kind of weapon Enter fires. Strike Fighters 2 keeps one "current weapon"; Backspace makes it a missile, `\` a bomb or A/G missile. */
@@ -215,6 +235,9 @@ export class Engagement {
   private playerPrev: JetPose | null = null;
   private readonly groundAt: (x: number, y: number) => number;
   private readonly windAt: (p: Vec3, t: number) => Vec3;
+  private readonly hostileWeapons: ReadonlyMap<string, WeaponSpec>;
+  /** Whether Soviet AI fighters may engage and fire missiles/guns (false during peacetime Turn 1). */
+  hostilitiesOpen: boolean;
   private nextId = 1;
   private nextDecoy = 1;
   private storesChanged = false;
@@ -224,12 +247,16 @@ export class Engagement {
     this.stores = [...o.stores];
     this.groundAt = o.groundAt;
     this.windAt = o.windAt ?? (() => ({ x: 0, y: 0, z: 0 }));
+    this.hostileWeapons = o.hostileWeapons ?? new Map();
+    this.hostilitiesOpen = o.hostilitiesOpen ?? true;
     this.b.env = { ...this.b.env, windAt: this.windAt };
     this.player = o.player;
     this.playerSpec = o.playerDamage ?? null;
     this.playerDamage = this.playerSpec ? newDamageState(this.playerSpec) : null;
     this.playerEngines = o.playerEngineCount ?? 2;
     this.playerFuelCapKg = o.playerFuelCapacityKg ?? 0;
+    this.playerGunMaxRounds = o.playerAircraftId === 'f-4j' ? 1200 : 0;
+    this.playerGunRounds = this.playerGunMaxRounds;
     this.wso = new WsoDirector(o.playerAircraftId);
     this.playerFx = noFx(this.playerEngines);
     this.strike = new Strike({
@@ -365,7 +392,23 @@ export class Engagement {
       ...blankObject(id, data.signatures, st.pos), vel: st.vel, q: st.q, engine: { ...data.power }, mach: tas / atmosphere(track.z).soundSpeed,
       name: data.name, team, kind: 'target', hotSpotsBody: hotSpots(data, []),
     });
-    const t: CombatTarget = { id, team, data, entity, track, s: s0, kias, damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null, gun: data.gun ? newGunState(data.gun) : null, fall: null, down: false };
+    let fighterAi: FighterAiState | null = null;
+    if (team === 'red' && data.id === 'yak-38') {
+      const kiev = this.strike.ground.find((g) => !g.destroyed && g.type.id === 'ship-kiev');
+      fighterAi = createFighterAi(
+        st.pos,
+        track.headingRad,
+        tas,
+        kiev ? kiev.pos : st.pos,
+        Boolean(kiev),
+        YAK38_FIGHTER_SPEC,
+      );
+    }
+    const t: CombatTarget = {
+      id, team, data, entity, track, s: s0, kias,
+      damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null,
+      gun: data.gun ? newGunState(data.gun) : null, fighterAi, fall: null, down: false,
+    };
     this.targets.push(t);
     if (data.countermeasures) this.cm.set(id, newCmState(data.countermeasures));
     return t;
@@ -423,6 +466,43 @@ export class Engagement {
         }
         continue;
       }
+      // Active carrier-defense fighter AI (Yak-38M Forger: real high-wing-loading flight model, R-60M & UPK-23-250)
+      if (t.fighterAi) {
+        const kiev = this.strike.ground.find((g) => !g.destroyed && g.type.id === 'ship-kiev');
+        const missileClosing = this.missiles.some(
+          (m) => !m.done && m.team !== 'red' && m.seeker.targetId === t.id && length(sub(m.st.pos, e.pos)) < 6500,
+        );
+        const playerReheat = this.player.engines.some((eng) => eng.reheat > 0.15);
+        const aiOut = stepFighterAi(t.fighterAi, {
+          dt,
+          hostilitiesOpen: this.hostilitiesOpen,
+          playerPos: this.player.pos,
+          playerVel: this.player.vel,
+          playerInReheat: playerReheat,
+          playerAlive: !this.player.crashed && !(this.playerDamage?.destroyed ?? false),
+          carrierPos: kiev ? kiev.pos : null,
+          missileThreatClosing: missileClosing,
+          los: this.b.env.los,
+          groundAt: this.groundAt,
+          skill: this.enemySkill,
+        });
+        e.pos = { ...t.fighterAi.pos };
+        e.vel = { ...t.fighterAi.vel };
+        e.q = { ...t.fighterAi.q };
+        e.mach = t.fighterAi.speedMs / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
+        e.engine = { power: t.fighterAi.mode === 'dogfight' || t.fighterAi.mode === 'intercept' || t.fighterAi.mode === 'defensive' ? 1.0 : 0.78, reheat: 0 };
+        if (aiOut.launchMissile) {
+          this.launchHostileMissile(t, t.fighterAi.spec.missileWeaponId);
+        }
+        if (aiOut.gunBurstStarted) {
+          this.events.push({ kind: 'gunBurst', time: this.time, shooterId: t.id, shooterName: t.data.name, durS: 0.55, pos: { ...e.pos } });
+        }
+        for (const sh of aiOut.fireGunShells) {
+          this.shells.push({ pos: { ...sh.pos }, prevPos: { ...sh.pos }, vel: { ...sh.vel }, ageS: 0, tracer: true, incendiary: true, by: t.id });
+        }
+        if (t.damage && t.data.damage && stepFires(t.data.damage, t.damage, dt, this.b.rng)) this.startFall(t);
+        continue;
+      }
       // Each engine lost costs it some speed (estimated).
       const out = t.damage?.enginesOut.length ?? 0;
       const kias = t.kias * (1 - 0.08 * out);
@@ -461,11 +541,42 @@ export class Engagement {
 
   // ---- Guns (build D1) ----
 
-  /** Every gunner decides whether to fire; every shell flies a step and may hit the jet. */
+  /** Hold or release the player's 20mm Vulcan gunpod trigger (Space). */
+  setGunTrigger(held: boolean): void {
+    this.playerGunTrigger = held;
+  }
+
+  /** Every gunner decides whether to fire; every shell flies a step and may hit the jet or hostile targets. */
   private stepGuns(dt: number): void {
     const now: JetPose = { pos: this.player.pos, vel: this.player.vel, q: this.player.q };
     const prev = this.playerPrev ?? now;
     const playerLive = !!this.playerSpec && !!this.playerDamage && !this.playerDamage.destroyed;
+
+    // Player 20mm M61A1 Vulcan gunpod (F-4J Phantom II centerline SUU-23/A)
+    const canFireGun = this.playerGunTrigger && this.playerGunRounds > 0 && !this.player.crashed && !this.player.data.weightOnWheels;
+    this.playerGunFiring = canFireGun;
+    if (canFireGun) {
+      this.playerGunAcc += dt;
+      const stepS = 0.04; // 25 tracer bursts/sec × 4 rounds = 6,000 rpm
+      while (this.playerGunAcc >= stepS && this.playerGunRounds > 0) {
+        this.playerGunAcc -= stepS;
+        this.playerGunRounds = Math.max(0, this.playerGunRounds - 4);
+        const muzzleOff = qRotate(this.player.q, { x: 2.2, y: 0, z: 1.15 });
+        const muzzlePos = { x: this.player.pos.x + muzzleOff.x, y: this.player.pos.y + muzzleOff.y, z: this.player.pos.z + muzzleOff.z };
+        const dispY = (this.b.rng.next() - 0.5) * 0.009;
+        const dispZ = (this.b.rng.next() - 0.5) * 0.009;
+        const dirW = qRotate(this.player.q, normalize({ x: 1, y: dispY, z: dispZ }));
+        const vel = {
+          x: this.player.vel.x + dirW.x * 1030,
+          y: this.player.vel.y + dirW.y * 1030,
+          z: this.player.vel.z + dirW.z * 1030,
+        };
+        this.shells.push({ pos: { ...muzzlePos }, prevPos: { ...muzzlePos }, vel, ageS: 0, tracer: true, incendiary: true, by: PLAYER });
+      }
+    } else {
+      this.playerGunAcc = 0;
+    }
+
     for (const t of this.targets) {
       const gun = t.data.gun;
       if (!gun || !t.gun || !t.damage || t.fall || t.down) continue;
@@ -483,11 +594,70 @@ export class Engagement {
     for (let i = this.shells.length - 1; i >= 0; i--) {
       const s = this.shells[i]!;
       stepShell(s, dt);
+      if (s.by === PLAYER) {
+        let hitSomething = false;
+        // 1. Air-to-air 20mm Vulcan hit check against hostile aircraft
+        for (const t of this.targets) {
+          if (t.down || t.team !== 'red') continue;
+          const rHit = t.data.enginesM && t.data.enginesM.length >= 4 ? 22 : 12;
+          const dx = s.pos.x - t.entity.pos.x;
+          const dy = s.pos.y - t.entity.pos.y;
+          const dz = s.pos.z - t.entity.pos.z;
+          if (dx * dx + dy * dy + dz * dz <= rHit * rHit) {
+            hitSomething = true;
+            if (t.damage && t.data.damage) {
+              const parts = t.data.damage.parts;
+              const part = parts[Math.floor(this.b.rng.next() * parts.length)]!;
+              this.hitTargetPart(this.targets.indexOf(t), part.id, 28, true);
+            } else {
+              t.down = true;
+              this.b.remove(t.id);
+              this.events.push({ kind: 'kill', time: this.time, targetId: t.id, targetName: t.data.name, cause: '20mm Vulcan' });
+            }
+            break;
+          }
+        }
+        // 2. Air-to-ground 20mm strafing hit check against soft/medium ground targets
+        if (!hitSomething) {
+          for (const gt of this.strike.ground) {
+            if (gt.destroyed || gt.type.kind === 'marker' || gt.type.kind === 'runway') continue;
+            const hr = Math.max(12, gt.type.sizeM[0] * 0.45);
+            const hTop = gt.pos.z + Math.max(6, gt.type.sizeM[2] + 3);
+            if (s.pos.z <= hTop && Math.hypot(s.pos.x - gt.pos.x, s.pos.y - gt.pos.y) <= hr) {
+              hitSomething = true;
+              const dmg = (gt.type.kind === 'vehicle' || gt.type.kind === 'radar' || gt.type.kind === 'sam' || gt.type.kind === 'spaag')
+                ? 0.24
+                : gt.type.kind === 'ship'
+                  ? 0.025
+                  : 0.07;
+              gt.damage = Math.min(1, gt.damage + dmg);
+              if (gt.damage >= 1) {
+                this.strike.destroyGround(gt.uid);
+              }
+              break;
+            }
+          }
+        }
+        if (hitSomething || s.ageS > 2.4 || s.pos.z <= this.groundAt(s.pos.x, s.pos.y)) {
+          this.shells.splice(i, 1);
+        }
+        continue;
+      }
       const dmg = this.playerSpec;
       const strike = dmg && playerLive ? shellVsJet(s, prev, now, dmg) : null;
       if (strike) {
-        const gun = this.targets.find((t) => t.id === s.by)?.data.gun;
-        if (gun && dmg) this.hitPlayerParts(shellDamage(gun, dmg, strike.entryBody, strike.dirBody, strike.relSpeed), s.by, { incendiary: s.incendiary, localPos: strike.entryBody });
+        const shooter = this.targets.find((t) => t.id === s.by);
+        const gun = shooter?.data.gun;
+        const sc = this.samDefense.lethalityScale;
+        if (gun && dmg) {
+          const hits = shellDamage(gun, dmg, strike.entryBody, strike.dirBody, strike.relSpeed);
+          this.hitPlayerParts(sc === 1 ? hits : hits.map((h) => ({ ...h, points: h.points * sc })), s.by, { incendiary: s.incendiary, localPos: strike.entryBody });
+        } else if (shooter?.fighterAi && dmg) {
+          // 23mm GSh-23L HE-I round from Yak-38M UPK-23-250 gunpod
+          const near = nearestPart(dmg, this.playerDamage, strike.entryBody);
+          const partId = near.part?.id ?? dmg.parts[0]?.id;
+          if (partId) this.hitPlayerParts([{ partId, points: 22 * sc }], s.by, { incendiary: true, localPos: strike.entryBody });
+        }
         this.shells.splice(i, 1);
       } else if (s.ageS > SHELL_LIFE_S || s.pos.z <= this.groundAt(s.pos.x, s.pos.y)) this.shells.splice(i, 1);
     }
@@ -793,11 +963,12 @@ export class Engagement {
         if (this.b.env.los && !lineOfSight(this.b.env.los, e.pos, m.st.pos, { k: K_OPTICAL }).clear) continue;
         if (transmission(this.b.env.air, e.pos, m.st.pos, 'visible').t < crew.minVisibility) continue;
         const near = 1 - (R / crew.seeRangeM) ** 2;
-        const p = 1 - Math.exp(-crew.seeRatePerS * watched * near * CREW_LOOK_S);
+        const skill = Math.max(0.35, this.enemySkill);
+        const p = 1 - Math.exp(-crew.seeRatePerS * skill * watched * near * CREW_LOOK_S);
         if (this.b.rng.next() >= p) continue;
         c.seen.add(m.id);
         this.events.push({ kind: 'crewSaw', time: this.time, targetId: t.id, targetName: t.data.name, missileId: m.id });
-        const start = Math.max(this.time + crew.reactionS * (0.7 + 0.6 * this.b.rng.next()), c.queue[c.queue.length - 1]?.atS ?? 0);
+        const start = Math.max(this.time + (crew.reactionS / skill) * (0.7 + 0.6 * this.b.rng.next()), c.queue[c.queue.length - 1]?.atS ?? 0);
         const pr = crew.program;
         for (let i = 0; i < pr.salvos; i++) {
           for (let f = 0; f < pr.flaresPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'flare' });
@@ -805,6 +976,37 @@ export class Engagement {
         }
       }
     }
+  }
+
+  /** Launch a hostile air-to-air IR missile (e.g. Yak-38M Forger's R-60M AA-8 Aphid) at the player using real IR seeker & flare physics. */
+  private launchHostileMissile(shooter: CombatTarget, weaponId: string): void {
+    const w = this.hostileWeapons.get(weaponId);
+    if (!w || !w.motor || !w.seeker) return;
+    const e = shooter.entity;
+    const id = `red-msl-${this.nextId++}`;
+    const fs = flightSpecOf(w);
+    const pos = add(e.pos, qRotate(e.q, { x: 1.2, y: (this.nextId % 2 === 0 ? 1 : -1) * 2.4, z: 0.4 }));
+    const st = newMissileFlight(fs, pos, e.vel);
+    this.b.add({ ...blankObject(id, null, pos), vel: { ...e.vel }, q: { ...e.q }, name: w.name, team: 'red', kind: 'missile' });
+    const seeker = this.b.addSensor({
+      id: `${id}-seeker`, kind: 'heat', spec: w.seeker, hostId: id, targetId: PLAYER, everyTicks: SEEKER_EVERY, caged: false, recage: false,
+    });
+    const toMe = normalize(sub(this.player.pos, pos));
+    seeker.state = { ...seeker.state, mode: 'tracking', pointing: toMe, aim: toMe, trackedId: PLAYER, targetId: PLAYER, jitterDeg: w.seeker.noiseDeg };
+    this.missiles.push({
+      id, weapon: w, stationId: 'pylon-red', team: 'red', shooterName: shooter.data.name, fs, st, seeker,
+      guide: { u: toMe, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } },
+      prevPos: { ...pos }, done: false, outcome: null, closestM: Infinity, fuzeAtS: null, fooledBy: null,
+    });
+    this.events.push({ kind: 'enemyMissileLaunch', time: this.time, missileId: id, shooterId: shooter.id, shooterName: shooter.data.name, weapon: w.name, pos: { ...pos } });
+  }
+
+  /** Apply an external ballistic hit (e.g., naval AAA flak or AK-630 CIWS) to a player airframe component. */
+  applyExternalHit(points: number, source: string, incendiary = false): void {
+    if (!this.playerSpec || !this.playerDamage || this.playerDamage.destroyed) return;
+    const parts = this.playerSpec.parts;
+    const pick = parts[Math.floor(this.b.rng.next() * parts.length)];
+    if (pick) this.hitPlayerParts([{ partId: pick.id, points }], source, { incendiary });
   }
 
   // ---- Stepping ----
@@ -1021,6 +1223,43 @@ export class Engagement {
       if (m.st.pos.z <= ground) return this.end(m, 'hit the ground');
       if (m.st.t > m.fs.maxFlightS) return this.end(m, 'ran out of time and self-destructed');
       if (!m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
+      return;
+    }
+    // Hostile air-to-air missile (e.g. Yak-38M R-60M AA-8 Aphid) targeting the player aircraft
+    if (m.team === 'red') {
+      const me = this.b.entity(PLAYER)!;
+      const distToMe = closestApproach(sub(m.prevPos, me.pos), sub(m.st.vel, me.vel), dt).distanceM;
+      m.closestM = Math.min(m.closestM, distToMe);
+      const prox = w.fuze?.proximityM ?? 5.5;
+      if (armed && distToMe <= prox + 4 && !this.player.crashed && !(this.playerDamage?.destroyed ?? false)) {
+        const rho = atmosphere(m.st.pos.z).density;
+        const burstBody = qRotateInv(me.q, sub(m.st.pos, me.pos));
+        const rel = sub(m.st.vel, me.vel);
+        const axisBody = qRotateInv(me.q, normalize(rel));
+        if (this.playerSpec && this.playerDamage && w.warhead) {
+          const r = applyBurst(this.playerSpec, this.playerDamage, w.warhead, burstBody, axisBody, rho, this.b.rng, distToMe <= 2.5 ? this.playerSpec.parts[0]?.id ?? null : null, length(rel));
+          const sc = this.samDefense.lethalityScale;
+          const scaled = sc === 1 ? r.hits : r.hits.map((h) => ({ ...h, points: h.points * sc }));
+          if (scaled.length > 0) this.hitPlayerParts(scaled, m.weapon.name, { incendiary: true });
+          else this.applyExternalHit(24 * sc, m.weapon.name, true);
+        }
+        this.events.push({
+          kind: 'burst', time: this.time, missileId: m.id, pos: { ...m.st.pos }, targetId: PLAYER,
+          targetName: 'your aircraft', missM: distToMe, direct: distToMe <= 2.5, hits: [],
+          killed: Boolean(this.playerDamage?.destroyed), cause: this.playerDamage?.cause ?? m.weapon.name,
+        });
+        m.done = true;
+        m.outcome = 'hit';
+        return;
+      }
+      const relMe = sub(m.st.pos, me.pos);
+      if (m.st.t > 1.2 && m.seeker.state.mode === 'lost' && dot(relMe, sub(m.st.vel, me.vel)) > 0 && length(relMe) > 250) {
+        return this.end(m, 'lost lock (defeated)');
+      }
+      const gnd = Math.max(this.groundAt(m.st.pos.x, m.st.pos.y), 0);
+      if (m.st.pos.z <= gnd) return this.end(m, 'hit the ground');
+      if (m.st.t > m.fs.maxFlightS) return this.end(m, 'ran out of fuel');
+      if (!m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed');
       return;
     }
     // The fuze: a direct hit, or the closest pass inside its range, against any live target near the line it flew this step.

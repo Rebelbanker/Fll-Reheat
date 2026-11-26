@@ -1,0 +1,339 @@
+import type { GeneratedMission } from '../campaign/engine';
+import type { CombatTarget, GroundTarget, Vec3 } from '../sim';
+
+// Pure Strike Fighters 2–style Next-Waypoint resolver for Easy / Arcade 3D waypoint markers.
+// Always produces a single clear active waypoint (Target / Soviet Flagship -> Home Airfield RTB)
+// so the on-screen diamond, edge arrow, and nav cue automatically advance the moment the mission
+// objective is accomplished.
+
+export interface NextWaypoint {
+  kind: 'flagship' | 'target' | 'range' | 'home';
+  label: string;
+  pos: Vec3;
+  color: string;
+  /** True once the sortie's primary objective is accomplished and the waypoint has advanced to RTB. */
+  objectiveComplete: boolean;
+}
+
+export interface WaypointQuery {
+  playerPos: Vec3;
+  homeAirfield: { id: string; name: string; x: number; y: number };
+  groundAt: (x: number, y: number) => number;
+  mission: GeneratedMission | null;
+  hostilitiesOpen: boolean;
+  reconConfirmed: boolean;
+  groundTargets: ReadonlyArray<GroundTarget>;
+  airTargets: ReadonlyArray<CombatTarget>;
+  designatedAirId: string | null;
+  hasAgOrdnance: boolean;
+  rangeEnabled: boolean;
+}
+
+/** Priority order for identifying the Soviet flagship / highest-value ship in a naval task force. */
+const FLAGSHIP_PRIORITY: ReadonlyArray<string> = [
+  'okp-murmansk',
+  'kug-kirov',
+  'kpug-kiev',
+  'kug-ustinov',
+  'deso-tortsev',
+];
+
+const GOLD = '#ffd24a';
+const GREEN = '#7dff8a';
+const RED_ORANGE = '#ff8a5b';
+
+const shortName = (name: string): string => name.split(' — ')[0]!.replace(/\s*\([^)]*\)$/, '').trim();
+
+/** Find the live Soviet flagship (or primary objective ground target) closest to a campaign mission objective. */
+export function findPrimaryObjectiveTarget(
+  mission: GeneratedMission,
+  groundTargets: ReadonlyArray<GroundTarget>,
+): GroundTarget | null {
+  const maxDistM = 28_000;
+  const inArea = groundTargets.filter(
+    (g) => !g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - mission.targetX, g.pos.y - mission.targetY) <= maxDistM,
+  );
+  if (inArea.length === 0) return null;
+
+  // 1. Naval missions (Turn 1 RECON overflight & ANTI-SHIP): lock onto the task force's Soviet flagship!
+  if (mission.kind === 'RECON' || mission.kind === 'ANTI-SHIP') {
+    for (const uid of FLAGSHIP_PRIORITY) {
+      const hit = inArea.find((g) => g.uid === uid);
+      if (hit) return hit;
+    }
+    const cruiserOrCarrier = inArea.find((g) =>
+      g.type.id === 'ship-kirov' || g.type.id === 'ship-kiev' || g.type.id === 'ship-slava' || g.type.id === 'ship-sverdlov',
+    );
+    if (cruiserOrCarrier) return cruiserOrCarrier;
+  }
+
+  // 2. Airfield Strike (OCA): prioritize runway then fuel depot.
+  if (mission.kind === 'AIRFIELD-STRIKE') {
+    const rwy = inArea.find((g) => g.uid.endsWith('-rwy') || g.type.kind === 'runway');
+    if (rwy) return rwy;
+    const pol = inArea.find((g) => g.uid.endsWith('-pol'));
+    if (pol) return pol;
+  }
+
+  // 3. SEAD: prioritize live SAM launchers and radar emitters.
+  if (mission.kind === 'SEAD') {
+    const sam = inArea.find((g) => g.type.kind === 'sam' || g.type.kind === 'radar');
+    if (sam) return sam;
+  }
+
+  // Fallback: closest live target to the objective center.
+  return inArea.reduce((a, b) =>
+    Math.hypot(a.pos.x - mission.targetX, a.pos.y - mission.targetY) <=
+    Math.hypot(b.pos.x - mission.targetX, b.pos.y - mission.targetY)
+      ? a
+      : b,
+  );
+}
+
+/** Required horizontal distance (m) to confirm a RECON overflight. Turn 1 peacetime shadowing requires an actual flagship overflight! */
+export function reconOverflightRadiusM(hostilitiesOpen: boolean, radarMode: string): { visualM: number; radarM: number } {
+  if (!hostilitiesOpen) {
+    // Turn 1 peacetime photo overflight: fly right over the Soviet flagship (~2.2 NM) so the mission completes on overflight!
+    return { visualM: 4_000, radarM: 4_000 };
+  }
+  return { visualM: 18_000, radarM: radarMode === 'SEA' ? 28_000 : 18_000 };
+}
+
+/**
+ * Resolve the single active SF2-style Next Waypoint:
+ *  - Campaign Turn 1 RECON: points to the Soviet Flagship (Murmansk) until overflown & confirmed, then points to Home Airfield (BIKF).
+ *  - Campaign Strike / Anti-Ship / SEAD / OCA: points to the live primary objective target until destroyed (or hits scored & ordnance expended), then Home Airfield.
+ *  - Free Flight: points to active hostile air target (if any), else Weapons Range (while carrying A/G ordnance), else Home Airfield.
+ */
+export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
+  const homeZ = Math.max(0, q.groundAt(q.homeAirfield.x, q.homeAirfield.y)) + 80;
+  const homeWp = (objectiveComplete: boolean): NextWaypoint => ({
+    kind: 'home',
+    label: `RTB ${q.homeAirfield.id} (${q.homeAirfield.name})`,
+    pos: { x: q.homeAirfield.x, y: q.homeAirfield.y, z: homeZ },
+    color: GREEN,
+    objectiveComplete,
+  });
+
+  if (q.mission) {
+    const m = q.mission;
+    const primary = findPrimaryObjectiveTarget(m, q.groundTargets);
+
+    if (m.kind === 'RECON') {
+      if (q.reconConfirmed) return homeWp(true);
+      if (primary) {
+        const isFlagship = FLAGSHIP_PRIORITY.includes(primary.uid) || primary.type.kind === 'ship';
+        const nm = shortName(primary.type.name);
+        return {
+          kind: isFlagship ? 'flagship' : 'target',
+          label: isFlagship ? `SOVIET FLAGSHIP (${nm})` : `RECON · ${nm}`,
+          pos: { x: primary.pos.x, y: primary.pos.y, z: primary.pos.z + 45 },
+          color: GOLD,
+          objectiveComplete: false,
+        };
+      }
+      return {
+        kind: 'flagship',
+        label: `RECON · ${m.targetName}`,
+        pos: { x: m.targetX, y: m.targetY, z: Math.max(0, q.groundAt(m.targetX, m.targetY)) + 120 },
+        color: GOLD,
+        objectiveComplete: false,
+      };
+    }
+
+    // Combat strike missions: complete when no objective targets survive, or kills were scored and A/G weapons are Winchester.
+    const destroyedInArea = q.groundTargets.some(
+      (g) => g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - m.targetX, g.pos.y - m.targetY) <= 28_000,
+    );
+    const objectiveComplete = !primary || (destroyedInArea && !q.hasAgOrdnance);
+    if (objectiveComplete) return homeWp(true);
+
+    const isShip = primary.type.kind === 'ship';
+    const nm = shortName(primary.type.name);
+    return {
+      kind: isShip && FLAGSHIP_PRIORITY.includes(primary.uid) ? 'flagship' : 'target',
+      label: isShip && FLAGSHIP_PRIORITY.includes(primary.uid)
+        ? `SOVIET FLAGSHIP (${nm})`
+        : `${m.kind} · ${nm}`,
+      pos: { x: primary.pos.x, y: primary.pos.y, z: primary.pos.z + 35 },
+      color: RED_ORANGE,
+      objectiveComplete: false,
+    };
+  }
+
+  // Free Flight: hostile air target -> Weapons Range (if armed A/G) -> Home Airfield.
+  const hostiles = q.airTargets.filter((t) => !t.down && !t.fall && t.team !== 'blue');
+  if (hostiles.length > 0) {
+    const picked = hostiles.find((t) => t.id === q.designatedAirId) ?? hostiles[0]!;
+    return {
+      kind: 'target',
+      label: `INTERCEPT · ${picked.data.name}`,
+      pos: { ...picked.entity.pos },
+      color: RED_ORANGE,
+      objectiveComplete: false,
+    };
+  }
+
+  if (q.rangeEnabled && q.hasAgOrdnance) {
+    const rangeLive = q.groundTargets.some((g) => !g.destroyed && !g.type.scoring);
+    if (rangeLive) {
+      return {
+        kind: 'range',
+        label: 'WEAPONS RANGE',
+        pos: { x: 1000, y: -9000, z: Math.max(0, q.groundAt(1000, -9000)) + 60 },
+        color: GOLD,
+        objectiveComplete: false,
+      };
+    }
+  }
+
+  return homeWp(true);
+}
+
+export interface RouteWaypoint extends NextWaypoint {
+  /** 1-based steerpoint number in the flight route (WP 1, WP 2, ...). */
+  index: number;
+  total: number;
+  code: string;
+}
+
+export interface DiversionAirfield {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Build the full ordered steerpoint list for manual waypoint cycling (`W` / `Shift+W`).
+ * Keeps live ship/bandit coordinates fresh on every query so cycling back to a moving target
+ * always tracks its current position.
+ */
+export function buildWaypointRoute(
+  q: WaypointQuery,
+  alternates: ReadonlyArray<DiversionAirfield> = [],
+): RouteWaypoint[] {
+  const CYAN = '#7cc4ff';
+  const raw: Array<NextWaypoint & { code: string }> = [];
+  const homeZ = Math.max(0, q.groundAt(q.homeAirfield.x, q.homeAirfield.y)) + 80;
+  const homeEntry = (complete: boolean): NextWaypoint & { code: string } => ({
+    kind: 'home',
+    code: 'RTB',
+    label: `RTB ${q.homeAirfield.id} (${q.homeAirfield.name})`,
+    pos: { x: q.homeAirfield.x, y: q.homeAirfield.y, z: homeZ },
+    color: GREEN,
+    objectiveComplete: complete,
+  });
+
+  if (q.mission) {
+    const m = q.mission;
+    const primary = findPrimaryObjectiveTarget(m, q.groundTargets);
+    const tgtPos: Vec3 = primary
+      ? { x: primary.pos.x, y: primary.pos.y, z: primary.pos.z + 40 }
+      : { x: m.targetX, y: m.targetY, z: Math.max(0, q.groundAt(m.targetX, m.targetY)) + 120 };
+
+    // WP 1: Initial Point (IP) ~15 NM back toward home base from the objective
+    const dx = q.homeAirfield.x - tgtPos.x;
+    const dy = q.homeAirfield.y - tgtPos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 32_000) {
+      const ipDist = 27_780; // 15 NM
+      const ipX = tgtPos.x + (dx / dist) * ipDist;
+      const ipY = tgtPos.y + (dy / dist) * ipDist;
+      raw.push({
+        kind: 'target',
+        code: 'IP',
+        label: `IP · 15 NM TO ${m.targetName.toUpperCase()}`,
+        pos: { x: ipX, y: ipY, z: Math.max(0, q.groundAt(ipX, ipY)) + 1200 },
+        color: CYAN,
+        objectiveComplete: false,
+      });
+    }
+
+    // WP 2: Primary objective / Soviet Flagship
+    const isFlagship = primary ? (FLAGSHIP_PRIORITY.includes(primary.uid) || (primary.type.kind === 'ship' && m.kind === 'RECON')) : m.kind === 'RECON';
+    const tgtLabel = primary
+      ? (isFlagship ? `SOVIET FLAGSHIP (${shortName(primary.type.name)})` : `${m.kind} · ${shortName(primary.type.name)}`)
+      : `${m.kind} · ${m.targetName}`;
+    raw.push({
+      kind: isFlagship ? 'flagship' : 'target',
+      code: 'TGT',
+      label: tgtLabel,
+      pos: tgtPos,
+      color: m.kind === 'RECON' ? GOLD : RED_ORANGE,
+      objectiveComplete: false,
+    });
+
+    // WP 3: Home Airfield (RTB)
+    raw.push(homeEntry(true));
+  } else {
+    // Free Flight route: Bandit (if any) -> Weapons Range (if active) -> Home Airfield
+    const hostiles = q.airTargets.filter((t) => !t.down && !t.fall && t.team !== 'blue');
+    if (hostiles.length > 0) {
+      const picked = hostiles.find((t) => t.id === q.designatedAirId) ?? hostiles[0]!;
+      raw.push({
+        kind: 'target',
+        code: 'CAP',
+        label: `INTERCEPT · ${picked.data.name}`,
+        pos: { ...picked.entity.pos },
+        color: RED_ORANGE,
+        objectiveComplete: false,
+      });
+    }
+    if (q.rangeEnabled) {
+      raw.push({
+        kind: 'range',
+        code: 'RNG',
+        label: 'WEAPONS RANGE',
+        pos: { x: 1000, y: -9000, z: Math.max(0, q.groundAt(1000, -9000)) + 60 },
+        color: GOLD,
+        objectiveComplete: false,
+      });
+    }
+    raw.push(homeEntry(true));
+  }
+
+  // Add up to 2 friendly diversion airfields so pilots can steer to Reykjavík / Akureyri if low on fuel or damaged
+  for (const alt of alternates) {
+    if (alt.id === q.homeAirfield.id) continue;
+    raw.push({
+      kind: 'home',
+      code: 'ALT',
+      label: `DIVERT ${alt.id} (${alt.name})`,
+      pos: { x: alt.x, y: alt.y, z: Math.max(0, q.groundAt(alt.x, alt.y)) + 80 },
+      color: CYAN,
+      objectiveComplete: true,
+    });
+    if (raw.length >= 6) break;
+  }
+
+  const total = raw.length;
+  return raw.map((wp, idx) => ({ ...wp, index: idx + 1, total }));
+}
+
+/**
+ * Resolve the active steerpoint, honoring a manual `selectedIndex` (0-based into `buildWaypointRoute`)
+ * when the pilot has cycled waypoints with `W` / `Shift+W`, or falling back to automatic tactical progression
+ * (`resolveNextWaypoint`) when `selectedIndex === null`.
+ */
+export function resolveActiveWaypoint(
+  q: WaypointQuery,
+  selectedIndex: number | null,
+  alternates: ReadonlyArray<DiversionAirfield> = [],
+): RouteWaypoint {
+  const route = buildWaypointRoute(q, alternates);
+  if (selectedIndex !== null && route.length > 0) {
+    const idx = ((selectedIndex % route.length) + route.length) % route.length;
+    return route[idx]!;
+  }
+  const auto = resolveNextWaypoint(q);
+  // Match the automatic waypoint into the route list so we get a clean "WP X/N" index
+  const matchIdx = route.findIndex((wp) =>
+    (auto.kind === 'home' && wp.code === 'RTB')
+    || (auto.kind !== 'home' && (wp.code === 'TGT' || wp.code === 'CAP' || wp.code === 'RNG')),
+  );
+  if (matchIdx >= 0) {
+    return { ...route[matchIdx]!, ...auto, index: matchIdx + 1, total: route.length };
+  }
+  return { ...auto, index: 1, total: Math.max(1, route.length), code: auto.kind === 'home' ? 'RTB' : 'TGT' };
+}

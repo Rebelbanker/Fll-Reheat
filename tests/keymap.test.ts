@@ -10,36 +10,44 @@ const tiny = (commands: unknown[]) => ({ groups: { g: 'G' }, commands });
 const cmd = (over: Record<string, unknown> = {}) => ({ id: 'a', group: 'g', name: 'A', type: 'press', keys: ['KeyA'], ...over });
 
 describe('the Strike Fighters 2 key map', () => {
-  it('has the 128 SF2 commands from the manuals plus our own 16 additions', () => {
+  it('has the 128 SF2 commands from the manuals plus our own 15 additions', () => {
     const own = sf2Keymap.commands.filter((c) => c.group === 'ours');
     expect(sf2Keymap.commands.length - own.length).toBe(128);
-    expect(own.map((c) => c.id)).toEqual(['throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'restart', 'help', 'invert_pitch', 'tfr_toggle', 'tfr_clearance', 'tfr_ride', 'hits_toggle', 'bay_doors', 'master_arm', 'fuze_toggle', 'sensor_check']);
-    expect(sf2Keymap.commands.length).toBe(144);
+    expect(own.map((c) => c.id)).toEqual(['throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'help', 'invert_pitch', 'tfr_toggle', 'tfr_clearance', 'tfr_ride', 'hits_toggle', 'bay_doors', 'master_arm', 'fuze_toggle', 'sensor_check']);
+    expect(sf2Keymap.commands.length).toBe(143);
   });
 
   it('knows which commands the sim has and which are reserved', () => {
     expect(sf2Keymap.implemented.length).toBe(HOLD_ACTIONS.length + PRESS_ACTIONS.length);
-    expect(sf2Keymap.implemented.length).toBe(89);
-    expect(sf2Keymap.reserved.length).toBe(55);
+    expect(sf2Keymap.implemented.length).toBe(104);
+    expect(sf2Keymap.reserved.length).toBe(39);
   });
 
-  it('puts the cockpit views and head moves where SF2 does (Build 10)', () => {
+  it('keeps all implemented commands free of browser-conflicting Ctrl+ and Alt+ shortcuts', () => {
+    for (const c of sf2Keymap.implemented) {
+      for (const k of c.keys) {
+        expect(k.ctrl, `${c.id} (${formatKey(k)}) uses Ctrl+`).toBe(false);
+        expect(k.alt, `${c.id} (${formatKey(k)}) uses Alt+`).toBe(false);
+      }
+    }
+  });
+
+  it('puts the cockpit views and head moves on browser-safe keys with SF2 aliases', () => {
     const key = (action: string) => sf2Keymap.labelFor(action);
-    expect(key('viewCockpit')).toBe('F1');
-    expect(key('viewCockpitWide')).toBe('F2');
-    expect(key('viewCockpitNarrow')).toBe('F3');
+    expect(key('viewCockpit')).toBe('1 / F1');
+    expect(key('viewCockpitWide')).toBe('2 / F2');
+    expect(key('viewCockpitNarrow')).toBe('3 / F3');
     expect(key('viewCockpitTilted')).toBe('Shift+F1');
     expect(key('lookLeft')).toBe('Numpad 4');
     expect(key('lookDown')).toBe('Numpad 0');
     expect(key('lookTiltUp')).toBe('Numpad 5');
-    expect(key('panLeft')).toBe('Alt+Left');
-    expect(key('cockpitArt')).toBe('Numpad .');
+    expect(key('panLeft')).toBe('Shift+Left');
+    expect(key('cockpitArt')).toBe('7 / Numpad .');
     expect(key('zoomIn')).toBe('Numpad + / Shift+=');
-    // Padlock stays reserved: there are no targets yet.
-    expect(sf2Keymap.reserved.map((c) => c.id)).toContain('padlock');
+    expect(key('padlock')).toBe('Shift+V / F4');
   });
 
-  it('puts the core flight controls where SF2 does', () => {
+  it('puts the core flight controls where SF2 does, with browser-safe remaps for Alt/Ctrl/F-keys', () => {
     const key = (action: string) => sf2Keymap.labelFor(action);
     expect(key('rollLeft')).toBe('Left');
     expect(key('rollRight')).toBe('Right');
@@ -53,21 +61,30 @@ describe('the Strike Fighters 2 key map', () => {
     expect(key('flapsRetract')).toBe('V');
     expect(key('wheelBrakes')).toBe('B');
     expect(key('gearToggle')).toBe('G');
-    expect(key('pause')).toBe('Alt+P');
-    expect(key('viewChase')).toBe('F5');
-    expect(key('viewOrbit')).toBe('F6');
-    expect(key('viewTower')).toBe('F11 / L');
+    expect(key('pause')).toBe('Shift+P');
+    expect(key('skipEncounter')).toBe('Shift+N');
+    expect(key('theaterMap')).toBe('Shift+M');
+    expect(key('timeCompression')).toBe('O');
+    expect(key('timeNormal')).toBe('Shift+O');
+    expect(key('viewChase')).toBe('4 / F5');
+    expect(key('viewOrbit')).toBe('5 / F6');
+    expect(key('viewTower')).toBe('L / F11');
   });
 
-  it('keeps the SF2 speed brake and gun keys reserved, and puts ECM jammer on Z (Phase B)', () => {
-    for (const [code, id] of [['KeyS', 'speed_brake'], ['Space', 'fire_gun']] as const) {
+  it('implements speed brake (S), 20mm gunpod (Space), autopilot (A / Shift+A), and ECM jammer (Z)', () => {
+    for (const [code, id, action] of [
+      ['KeyS', 'speed_brake', 'speedBrake'],
+      ['Space', 'fire_gun', 'fireGun'],
+      ['KeyA', 'autopilot', 'autopilot'],
+      ['KeyZ', 'ecm_jammer', 'ecmJammer'],
+    ] as const) {
       const c = sf2Keymap.lookup({ code, ctrl: false, alt: false, shift: false });
       expect(c?.id).toBe(id);
-      expect(c?.action).toBeUndefined();
+      expect(c?.action).toBe(action);
     }
-    const ecm = sf2Keymap.lookup({ code: 'KeyZ', ctrl: false, alt: false, shift: false });
-    expect(ecm?.id).toBe('ecm_jammer');
-    expect(ecm?.action).toBe('ecmJammer');
+    const wl = sf2Keymap.lookup({ code: 'KeyA', ctrl: false, alt: false, shift: true });
+    expect(wl?.id).toBe('wing_leveler');
+    expect(wl?.action).toBe('wingLeveler');
   });
 
   it('flares and chaff are on the SF2 keys, X and C (build CM1)', () => {
@@ -83,18 +100,27 @@ describe('the Strike Fighters 2 key map', () => {
     expect(k('Escape')).toBe('end_mission');
     expect(k('Escape', { shift: true })).toBe('eject');
     expect(k('ArrowLeft')).toBe('roll_left');
-    expect(k('ArrowLeft', { alt: true })).toBe('pan_left');
+    expect(k('ArrowLeft', { shift: true })).toBe('pan_left');
     expect(k('Equal')).toBe('throttle_up');
     expect(k('Equal', { shift: true })).toBe('zoom_in');
-    expect(k('KeyT', { ctrl: true })).toBe('target_enemy_air_closest');
-    expect(k('KeyT', { alt: true, shift: true })).toBe('target_enemy_air_closest');
-    expect(k('KeyQ')).toBeUndefined();
+    expect(k('KeyQ')).toBe('target_enemy_air_closest');
+    expect(k('KeyQ', { shift: true })).toBe('target_ground_closest');
+    expect(k('KeyN')).toBe('nav_lights');
+    expect(k('KeyN', { shift: true })).toBe('skip_encounter');
+    expect(k('KeyW')).toBe('waypoint_next');
+    expect(k('KeyW', { shift: true })).toBe('waypoint_prev');
+    expect(k('KeyX', { shift: true })).toBe('eject');
+    expect(k('F10')).toBe('view_flyby');
+    expect(k('F7')).toBe('view_ground_next');
+    expect(k('F8')).toBe('view_target_enlarged');
+    expect(k('F8', { shift: true })).toBe('view_los_target');
   });
 
-  it('keeps the radio menu digits apart from the throttle presets', () => {
+  it('keeps the radio menu digits apart from flight view & throttle presets', () => {
     expect(sf2Keymap.lookup({ code: 'Digit8', ctrl: false, alt: false, shift: false }, 'flight')?.id).toBe('throttle_reheat');
     expect(sf2Keymap.lookup({ code: 'Digit8', ctrl: false, alt: false, shift: false }, 'radioMenu')?.id).toBe('radio_8');
-    expect(sf2Keymap.lookup({ code: 'Digit1', ctrl: false, alt: false, shift: false }, 'flight')).toBeUndefined();
+    expect(sf2Keymap.lookup({ code: 'Digit1', ctrl: false, alt: false, shift: false }, 'flight')?.id).toBe('view_cockpit_front');
+    expect(sf2Keymap.lookup({ code: 'Digit1', ctrl: false, alt: false, shift: false }, 'radioMenu')?.id).toBe('radio_1');
   });
 
   it('writes key names the way people read them', () => {

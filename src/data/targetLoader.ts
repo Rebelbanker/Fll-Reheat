@@ -19,7 +19,7 @@ export interface TargetSpec {
   schemaVersion: 1;
   id: string;
   name: string;
-  kind: 'drone' | 'bomber';
+  kind: 'drone' | 'bomber' | 'fighter';
   lengthM: number;
   spanM: number;
   cruiseMs: number;

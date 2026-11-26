@@ -5,7 +5,7 @@ import { parseKeymap } from './keymap';
 // the keyboard; the JSON file says which key does each one, and the check refuses a file that disagrees with these lists.
 
 /** Flight-control actions that last while the key is held down. */
-export const FLIGHT_HOLD_ACTIONS = ['rollLeft', 'rollRight', 'pitchUp', 'pitchDown', 'rudderLeft', 'rudderRight', 'throttleUp', 'throttleDown'] as const;
+export const FLIGHT_HOLD_ACTIONS = ['rollLeft', 'rollRight', 'pitchUp', 'pitchDown', 'rudderLeft', 'rudderRight', 'throttleUp', 'throttleDown', 'fireGun'] as const;
 
 /** Looking about (cockpit head moves, view pan and zoom) while the key is held. These never count as touching the flight controls. */
 export const VIEW_HOLD_ACTIONS = [
@@ -18,11 +18,12 @@ export const HOLD_ACTIONS = [...FLIGHT_HOLD_ACTIONS, ...VIEW_HOLD_ACTIONS] as co
 
 /** Actions that happen once per key press. */
 export const PRESS_ACTIONS = [
-  'flapsExtend', 'flapsRetract', 'wheelBrakes', 'gearToggle',
-  'pause', 'timeCompression', 'timeNormal',
-  'viewChase', 'viewOrbit', 'viewTower', 'viewCockpit', 'viewCockpitWide', 'viewCockpitNarrow', 'viewCockpitTilted', 'cockpitArt',
+  'flapsExtend', 'flapsRetract', 'speedBrake', 'wheelBrakes', 'gearToggle', 'navLights', 'eject',
+  'pause', 'timeCompression', 'timeNormal', 'autopilot', 'wingLeveler', 'waypointNext', 'waypointPrev',
+  'viewChase', 'viewRear', 'viewOrbit', 'viewAircraftPrev', 'viewGroundNext', 'viewGroundPrev', 'viewTargetEnlarged', 'viewLosTarget', 'viewFlyby', 'viewTower',
+  'viewCockpit', 'viewCockpitWide', 'viewCockpitNarrow', 'viewCockpitTilted', 'cockpitArt', 'padlock',
   'throttleIdle', 'throttleMilitary', 'throttleReheat',
-  'parkingBrake', 'stabilityAssist', 'restart', 'help', 'invertPitch', 'endMission', 'sensorCheck',
+  'parkingBrake', 'stabilityAssist', 'help', 'invertPitch', 'endMission', 'sensorCheck',
   'weaponAaNext', 'weaponAaPrev', 'fireWeapon', 'targetAirNext', 'targetAirPrev', 'targetAirClosest', 'viewWeapon', 'viewLosWeapon',
   'dropFlare', 'dropChaff',
   'weaponAgNext', 'weaponAgPrev', 'rippleNext', 'ripplePrev', 'rippleIntervalNext', 'rippleIntervalPrev', 'jettisonStores', 'jettisonTanks',
@@ -32,9 +33,10 @@ export const PRESS_ACTIONS = [
 
 /** Press actions the main loop carries out (the rest are handled inside KeyboardControls). */
 export type KeyEvent =
-  | 'gearToggle' | 'parkingBrake' | 'flapsExtend' | 'flapsRetract' | 'stabilityAssist' | 'viewChase' | 'viewOrbit' | 'viewTower'
+  | 'gearToggle' | 'parkingBrake' | 'flapsExtend' | 'flapsRetract' | 'speedBrake' | 'navLights' | 'eject' | 'stabilityAssist' | 'autopilot' | 'wingLeveler' | 'waypointNext' | 'waypointPrev' | 'padlock'
+  | 'viewChase' | 'viewRear' | 'viewOrbit' | 'viewAircraftPrev' | 'viewGroundNext' | 'viewGroundPrev' | 'viewTargetEnlarged' | 'viewLosTarget' | 'viewFlyby' | 'viewTower'
   | 'viewCockpit' | 'viewCockpitWide' | 'viewCockpitNarrow' | 'viewCockpitTilted' | 'cockpitArt'
-  | 'pause' | 'timeCompression' | 'timeNormal' | 'restart' | 'help' | 'endMission' | 'sensorCheck'
+  | 'pause' | 'timeCompression' | 'timeNormal' | 'help' | 'endMission' | 'sensorCheck'
   | 'weaponAaNext' | 'weaponAaPrev' | 'fireWeapon' | 'targetAirNext' | 'targetAirPrev' | 'targetAirClosest' | 'viewWeapon' | 'viewLosWeapon'
   | 'dropFlare' | 'dropChaff'
   | 'weaponAgNext' | 'weaponAgPrev' | 'rippleNext' | 'ripplePrev' | 'rippleIntervalNext' | 'rippleIntervalPrev' | 'jettisonStores' | 'jettisonTanks'

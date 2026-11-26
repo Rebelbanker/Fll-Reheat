@@ -1,5 +1,5 @@
 import type { AircraftSpec } from './aircraft';
-import { alphaForLift, flapEffect } from './aero';
+import { alphaForLift, flapEffect, liftCoefficient } from './aero';
 import { DEG, G0, clamp, lerp, smoothstep } from './vec';
 import { lookup, type Table } from './tables';
 
@@ -46,6 +46,8 @@ export interface ControlInput {
   gearDown: boolean;
   /** Flap detent index (0 = UP). */
   flapSetting: number;
+  /** Airbrake / speedbrake deployed (S). */
+  speedBrake?: boolean;
   /** Stability assist on or off. */
   assist: boolean;
 }
@@ -59,6 +61,7 @@ export const neutralInput = (): ControlInput => ({
   parkingBrake: false,
   gearDown: true,
   flapSetting: 0,
+  speedBrake: false,
   assist: true,
 });
 
@@ -110,6 +113,11 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
 
   // How much of the flight control system is in charge (0 = direct, 1 = fully assisted).
   const lam = input.assist ? smoothstep(as.blendStartMs, as.fullAuthorityMs, V) * smoothstep(0, 1.5, fd.airTime) : 0;
+  const massRatio = Math.max(0.4, fd.massKg / spec.mass.referenceMassKg);
+  const ixx = spec.mass.inertiaKgM2.ixx * massRatio;
+  const iyy = spec.mass.inertiaKgM2.iyy * massRatio;
+  const izz = spec.mass.inertiaKgM2.izz * massRatio;
+  const qS = fd.qbar * g.wingAreaM2;
 
   // ---- Pitch ----
   const eDirect = -input.pitch * as.directElevatorFraction * eMax + as.directPitchDamper * fd.q;
@@ -118,22 +126,63 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   if (lam > 0.001 && fd.qbar > 500) {
     // Load factor that holds the flight path level for the current bank angle (see holdLoadFactor).
     const nRef = holdLoadFactor(fd.roll, fd.gamma);
-    const nUp = as.nzMax - nRef;
-    const nDown = nRef - as.nzMin;
+    const weight = fd.massKg * G0;
+    const aLim = as.alphaLimitDeg * DEG;
+    // At low speed, scale negative/positive g command smoothly to what the wing can sustain without wild AoA swings or rate-limit PIO,
+    // while keeping full nominal g-scaling above ~340 kt (including TFR cruise and high-speed combat).
+    const clMax = liftCoefficient(spec, fd.mach, aLim, fd.flapPos);
+    const nAvailUp = (clMax * qS + fd.thrustN * Math.sin(aLim)) / weight;
+    const lowUp = Math.min(as.nzMax - nRef, Math.max(0.9, (nAvailUp - nRef) * 1.15));
+    const nUp = lerp(lowUp, as.nzMax - nRef, smoothstep(70, 175, V));
+    const nDown = Math.max(1.2, (nRef - as.nzMin) * lerp(0.32, 1, smoothstep(70, 185, V)));
     const nCmdPilot = input.pitch >= 0 ? nRef + input.pitch * nUp : nRef + input.pitch * nDown;
     const nCmd = clamp(nCmdPilot + nzInt, as.nzMin, as.nzMax);
-    const weight = fd.massKg * G0;
     const liftNeeded = nCmd * weight - fd.thrustN * Math.sin(fd.alpha);
-    const clCmd = liftNeeded / (fd.qbar * g.wingAreaM2);
-    const aLim = as.alphaLimitDeg * DEG;
+    const clCmd = liftNeeded / qS;
     const alphaCmd = alphaForLift(spec, fd.mach, fd.flapPos, clCmd, ALPHA_MIN, aLim);
+    // Use the AoA-limited achievable load factor for qCmd so pitch-rate tracking never pulls past alphaLimitDeg.
+    const clLimited = liftCoefficient(spec, fd.mach, alphaCmd, fd.flapPos);
+    const nLimited = clamp((clLimited * qS + fd.thrustN * Math.sin(alphaCmd)) / weight, as.nzMin, as.nzMax);
     const cmdFlap = flapEffect(spec, fd.flapPos).dCm;
     const cmDe = lookup(a.cmDeltaEPerRad, fd.mach);
     const cmAlpha = lookup(a.cmAlphaPerRad, fd.mach);
-    const eFeedForward = -(a.cm0 + cmAlpha * alphaCmd + cmdFlap) / cmDe;
-    eAssist = eFeedForward + as.gainAlpha * (fd.alpha - alphaCmd) + as.gainPitchRate * fd.q;
-    // Integrator trims out any steady error in load factor (model mismatch, thrust effects).
-    if (alphaCmd < aLim - 0.002 && alphaCmd > ALPHA_MIN + 0.002) {
+    // Steady body pitch rate matching the achievable load factor and coordinated bank turn (zero wings-level at 1g).
+    const cosPhi = Math.cos(fd.roll);
+    const qTurn = cosPhi >= 0.5 ? (G0 * Math.cos(fd.gamma) * (1 / cosPhi - cosPhi)) / Math.max(V, 40) : 0;
+    const qCmd = clamp(qTurn + (G0 * (nLimited - nRef)) / Math.max(V, 40), -0.35, 0.55);
+    const qHatCmd = (qCmd * g.meanChordM) / (2 * Math.max(V, 20));
+    // C* / Pitch-Rate Command Attitude-Hold (RCAH) law:
+    // 1. Cancel the airframe's own static pitch restoring spring (cmAlpha * fd.alpha) so releasing the stick stops
+    //    the nose dead where the pilot pointed it instead of snapping back (eliminates pitch-attitude dropback PIO).
+    // 2. Track qCmd with a dynamic-pressure-scheduled rate loop (bandwidth ~6 rad/s, well inside the 16.7 rad/s actuator).
+    // 3. Blend a gentle, overdamped AoA/g restoring term (very soft at approach speed, crisper at cruise/combat) plus
+    //    firm AoA envelope protection near alphaLimitDeg / ALPHA_MIN.
+    const mDeAbs = Math.max(0.5, (qS * g.meanChordM * Math.abs(cmDe)) / iyy);
+    const mQAbs = (qS * g.meanChordM * Math.abs(a.cmQ) * g.meanChordM) / (2 * Math.max(V, 20) * iyy);
+    const pitchBw = 7.6 * clamp(as.gainPitchRate / 0.55, 0.75, 1.25);
+    const kQ = clamp((pitchBw - mQAbs) / mDeAbs, 0.08, 1.45);
+    const alphaScale = clamp(as.gainAlpha / 1.3, 0.7, 1.3);
+    const cStarSpeed = smoothstep(105, 195, V);
+    const desiredW2 = lerp(3.4, 12.5, cStarSpeed) * alphaScale;
+    const kAlpha = clamp(desiredW2 / mDeAbs, 0.14, 1.45);
+    const margin = 2.0 * DEG;
+    let alphaProtect = 0;
+    if (fd.alpha > aLim - margin) {
+      alphaProtect = clamp((10.0 / mDeAbs) * (fd.alpha - (aLim - margin)), 0, 0.35);
+    } else if (fd.alpha < ALPHA_MIN + margin) {
+      alphaProtect = clamp((10.0 / mDeAbs) * (fd.alpha - (ALPHA_MIN + margin)), -0.35, 0);
+    }
+    const eTrim = -(a.cm0 + cmAlpha * fd.alpha + cmdFlap + a.cmQ * qHatCmd) / cmDe;
+    const alphaErr = clamp(fd.alpha - alphaCmd, -0.25, 0.25);
+    eAssist = eTrim + kAlpha * alphaErr + alphaProtect + kQ * (fd.q - qCmd);
+    // Integrator trims out steady 1g / banked-turn error once settled with stick centred; freezes during pilot transients to prevent windup PIO.
+    if (
+      alphaCmd < aLim - 0.002 &&
+      alphaCmd > ALPHA_MIN + 0.002 &&
+      Math.abs(input.pitch) < 0.06 &&
+      Math.abs(fd.q - qCmd) < 0.14 &&
+      Math.abs(fd.alpha - alphaCmd) < 0.08
+    ) {
       nzIntOut = clamp(nzInt + as.gainNzIntegral * (nCmdPilot - fd.nz) * dt, -0.6, 0.6);
     }
   } else {
@@ -154,13 +203,19 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   const pCmd = input.roll * as.rollRateMaxDegPerS * DEG;
   const pHatCmd = (pCmd * g.spanM) / (2 * Math.max(V, 20));
   const aFF = -(a.clP * pHatCmd) / a.clDeltaAPerRad;
-  const aAssist = aFF + as.gainRollRate * (pCmd - fd.p);
+  // Pole-placed roll-rate gain scheduled by actual roll control power L_da: crisp stop at low speed, zero actuator-lag bounce at high speed.
+  const lDa = Math.max(0.5, (qS * g.spanM * a.clDeltaAPerRad) / ixx);
+  const lPAbs = (qS * g.spanM * Math.abs(a.clP) * g.spanM) / (2 * Math.max(V, 20) * ixx);
+  const rollBw = 6.5 * clamp(as.gainRollRate / 0.3, 0.7, 1.3);
+  const kP = clamp((rollBw - lPAbs) / lDa, 0.06, 0.55);
+  const aAssist = aFF + kP * (pCmd - fd.p);
   const aileron = clamp(lerp(aDirect, aAssist, lam), -aMax, aMax);
 
   // ---- Yaw ----
   const pedal = input.yaw * as.directRudderFraction * rMax;
   const rDirect = pedal + as.directYawDamper * fd.r;
-  const rAssist = pedal + as.gainYawRate * fd.r - as.gainSideslip * fd.beta;
+  const rSteady = Math.abs(fd.roll) > 5 * DEG ? clamp((G0 * Math.cos(fd.gamma) * Math.sin(fd.roll)) / Math.max(V, 40), -0.5, 0.5) : 0;
+  const rAssist = pedal + as.gainYawRate * (fd.r - rSteady) - as.gainSideslip * fd.beta;
   const rudder = clamp(lerp(rDirect, rAssist, lam), -rMax, rMax);
 
   // ---- Nose wheel steering (only matters on the ground; authority fades with speed) ----

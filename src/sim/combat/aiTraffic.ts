@@ -102,9 +102,10 @@ export function buildCampaignAirTraffic(opts: {
   // 4. Long-range Kola AV-MF maritime recon (Tu-95RTs Bear-D — even during Turn 1 Cold War shadowing!)
   add('tu-95', 'red', 'AV-MF Maritime Recon', 'BEAR-D 01', 210, 115_000, 42_000, 255, 110_000, 5100, 22_000);
 
-  // 5. Shipborne aviation off Kiev (279th OKShAP Yak-38M Forger + Ka-27PL) — ONLY if Kiev is afloat!
+  // 5. Shipborne aviation off Kiev (279th OKShAP 2-ship Yak-38M Forger element + Ka-27PL) — ONLY if Kiev is afloat!
   if (opts.fleetPos && opts.kievAlive) {
-    add('yak-38', 'red', '279th OKShAP Fleet CAP', 'FORGER 1', 340, opts.fleetPos.x - 10_000, opts.fleetPos.y + 6000, 180, 32_000, 3800, 6000);
+    add('yak-38', 'red', '279th OKShAP Fleet CAP Lead', 'FORGER 1', 330, opts.fleetPos.x - 10_000, opts.fleetPos.y + 6000, 180, 24_000, 3500, 6000);
+    add('yak-38', 'red', '279th OKShAP Fleet CAP Wing', 'FORGER 2', 330, opts.fleetPos.x - 11_500, opts.fleetPos.y + 4500, 180, 24_000, 3650, 5000);
     add('ka-27', 'red', 'Kiev OTH Radar / ASW', 'HELIX 04', 110, opts.fleetPos.x - 16_000, opts.fleetPos.y - 5000, 270, 22_000, 650, 3000);
   }
 

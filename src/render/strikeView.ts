@@ -1,12 +1,13 @@
 import {
-  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, Quaternion, RingGeometry, Vector3,
+  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
 } from 'three';
-import type { BombInFlight, CombatEvent, GroundTarget, GroundTargetType, Strike, Vec3 } from '../sim';
+import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
 import { DamageView } from './damageView';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
 import { makeDetailedShipMesh } from './models/shipMeshes';
+import { updateShipWakes } from './shipWake';
 
 // What the bombing looks like (build W1): the things on the weapons range, bombs in flight, craters, and the fireballs and smoke. Everything here
 // only draws what src/sim/combat/strike.ts decides. Ground targets are boxes and a few simple shapes (they are not supposed to be pretty; they
@@ -144,8 +145,20 @@ export function makeGroundTarget(t: GroundTargetType): Group {
   return g;
 }
 
-interface TargetDraw { group: Group; dead: boolean; deadAt: number; nextSmoke: number; nextPop: number; tilt: number }
+interface TargetDraw {
+  group: Group;
+  hull: Object3D | null;
+  wake: Object3D | null;
+  dead: boolean;
+  deadAt: number;
+  nextSmoke: number;
+  nextSpray: number;
+  nextPop: number;
+  tilt: number;
+  swellPhase: number;
+}
 interface BombDraw { group: Group; bomb: BombMesh; retarded: boolean; deployS: number }
+interface SplashRing { mesh: Mesh; mat: MeshBasicMaterial; bornAt: number; lifeS: number }
 
 export class StrikeView {
   readonly group = new Group();
@@ -154,6 +167,7 @@ export class StrikeView {
   private readonly bombs = new Map<string, BombDraw>();
   private craters = 0;
   private readonly craterGroup = new Group();
+  private readonly splashes: SplashRing[] = [];
   private readonly tmp = new Vector3();
   private readonly dir = new Vector3();
   private readonly q = new Quaternion();
@@ -193,6 +207,12 @@ export class StrikeView {
     this.bombs.clear();
     this.craterGroup.clear();
     this.craters = 0;
+    for (const s of this.splashes) {
+      this.group.remove(s.mesh);
+      s.mesh.geometry.dispose();
+      s.mat.dispose();
+    }
+    this.splashes.length = 0;
     for (const gt of strike.ground) this.addTarget(gt);
   }
 
@@ -201,30 +221,101 @@ export class StrikeView {
     toThree(gt.pos, group.position);
     group.rotation.y = -gt.headingRad;
     this.group.add(group);
-    this.targets.set(gt.uid, { group, dead: false, deadAt: 0, nextSmoke: 0, nextPop: 0, tilt: (Math.sin(gt.pos.x * 0.37 + gt.pos.y) * 0.5) * 0.25 });
+    const swellPhase = (gt.pos.x * 0.013 + gt.pos.y * 0.017) % (Math.PI * 2);
+    this.targets.set(gt.uid, {
+      group,
+      hull: group.getObjectByName('ship-hull') ?? null,
+      wake: group.getObjectByName('ship-wake') ?? null,
+      dead: false,
+      deadAt: 0,
+      nextSmoke: 0,
+      nextSpray: 0,
+      nextPop: 0,
+      tilt: (Math.sin(gt.pos.x * 0.37 + gt.pos.y) * 0.5) * 0.25,
+      swellPhase,
+    });
   }
 
   private kill(d: TargetDraw, type: GroundTargetType, nowS: number): void {
     d.dead = true;
     d.deadAt = nowS;
-    d.group.traverse((o) => { if ((o as Mesh).isMesh && type.kind !== 'runway') (o as Mesh).material = CHAR; });
+    if (d.wake) d.wake.visible = false;
+    d.group.traverse((o) => {
+      if ((o as Mesh).isMesh && !o.userData?.isWake && type.kind !== 'runway') (o as Mesh).material = CHAR;
+    });
     if (type.kind === 'hangar') d.group.scale.set(1.05, 0.28, 1.05);
     else if (type.kind === 'bunker') d.group.scale.set(1, 0.7, 1);
     else if (type.kind === 'runway') d.group.scale.set(1, 1, 1);
-    else {
+    else if (type.kind === 'ship' && d.hull) {
+      // Struck warship loses way, takes on water, and lists heavily instead of squashing the whole group.
+      d.hull.position.y = -2.2;
+      d.hull.rotation.x = 0.035;
+      d.hull.rotation.z = (d.tilt >= 0 ? 1 : -1) * (0.14 + Math.abs(d.tilt) * 0.8);
+    } else {
       d.group.scale.set(1, 0.6, 1);
       d.group.rotation.z = d.tilt;
     }
   }
 
+  private spawnWaterPlume(p: Vector3, nowS: number, scale = 1): void {
+    // Tall bright-white sea geyser column + foaming spray collar at waterline (no floating dirt craters on the sea!)
+    const colPuffs = Math.round(18 * scale);
+    for (let i = 0; i < colPuffs; i++) {
+      const f = i / colPuffs;
+      const h = (3 + f * 52) * scale;
+      const spread = (3.5 + (1 - f) * 10) * scale;
+      const size = (6.5 + (1 - f * 0.45) * 9) * scale;
+      this.fx.smoke(
+        this.tmp.set(p.x + (Math.random() - 0.5) * spread, p.y + h, p.z + (Math.random() - 0.5) * spread),
+        nowS + f * 0.14,
+        3.2 + Math.random() * 2.4,
+        size,
+        0.92 + Math.random() * 0.08,
+      );
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
+      const r = (5 + Math.random() * 14) * scale;
+      this.fx.smoke(
+        this.tmp.set(p.x + Math.cos(a) * r, p.y + 1.5 + Math.random() * 4, p.z + Math.sin(a) * r),
+        nowS + 0.05,
+        4.0 + Math.random() * 2.5,
+        (7 + Math.random() * 5) * scale,
+        0.9,
+      );
+    }
+    // Expanding translucent white foam ring on the sea surface
+    const mat = new MeshBasicMaterial({
+      color: '#e8f5fb',
+      transparent: true,
+      opacity: 0.72,
+      side: DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
+    mesh.position.set(p.x, 0.28, p.z);
+    mesh.renderOrder = 3;
+    this.group.add(mesh);
+    this.splashes.push({ mesh, mat, bornAt: nowS, lifeS: 7.5 });
+  }
+
   onEvent(e: CombatEvent, nowS: number): void {
     if (e.kind === 'bombBurst') {
       const p = toThree(e.pos, new Vector3());
-      // A 1000 lb bomb: a fireball some thirty metres across for about a second, a flash, a column of dust and smoke.
-      for (let i = 0; i < 8; i++) this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * 10, p.y + 3 + Math.random() * 8, p.z + (Math.random() - 0.5) * 10), nowS + i * 0.03, 0.9, 26 - i * 2, 0.7 + 0.3 * Math.random());
-      const n = e.buried ? 22 : 34;
-      for (let i = 0; i < n; i++) {
-        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 22, p.y + Math.random() * (e.buried ? 16 : 30), p.z + (Math.random() - 0.5) * 22), nowS + i * 0.02, 7 + Math.random() * 6, 9 + Math.random() * 8, 0.42 + Math.random() * 0.25);
+      if (e.water) {
+        // Sea impact: bright brief flash + towering white water geyser plume and spreading foam ring
+        for (let i = 0; i < 4; i++) this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * 6, p.y + 2 + i * 2, p.z + (Math.random() - 0.5) * 6), nowS + i * 0.02, 0.45, 16 - i * 2, 0.65);
+        this.spawnWaterPlume(p, nowS, e.buried ? 1.15 : 1.0);
+      } else {
+        // Land impact: fireball, flash, and column of dust and smoke.
+        for (let i = 0; i < 8; i++) this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * 10, p.y + 3 + Math.random() * 8, p.z + (Math.random() - 0.5) * 10), nowS + i * 0.03, 0.9, 26 - i * 2, 0.7 + 0.3 * Math.random());
+        const n = e.buried ? 22 : 34;
+        for (let i = 0; i < n; i++) {
+          this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 22, p.y + Math.random() * (e.buried ? 16 : 30), p.z + (Math.random() - 0.5) * 22), nowS + i * 0.02, 7 + Math.random() * 6, 9 + Math.random() * 8, 0.42 + Math.random() * 0.25);
+        }
       }
     } else if (e.kind === 'bombDud') {
       const p = toThree(e.pos, new Vector3());
@@ -235,6 +326,7 @@ export class StrikeView {
       if (kind !== 'runway' && kind !== 'marker') {
         const R = StrikeView.fireballM(kind);
         this.boom.explosion(p.setY(p.y + R * 0.35), nowS, R);
+        if (kind === 'ship') this.spawnWaterPlume(new Vector3(p.x, 0, p.z), nowS, 1.35);
       } else {
         for (let i = 0; i < 4; i++) this.fx.glow(this.tmp.set(p.x, p.y + 2 + i, p.z), nowS + i * 0.05, 0.6, 12, 0.8);
       }
@@ -245,6 +337,7 @@ export class StrikeView {
   update(nowS: number, ahead: number): void {
     const st = this.strike;
     if (!st) return;
+    updateShipWakes(nowS);
     // Targets: any that fell since the last frame turn black; burning ones smoke.
     for (const gt of st.ground) {
       const d = this.targets.get(gt.uid);
@@ -252,6 +345,30 @@ export class StrikeView {
       if (gt.destroyed && !d.dead) {
         this.kill(d, gt.type, nowS);
         d.nextPop = nowS + 2 + Math.random() * 3;
+      }
+      // Subtle North Atlantic swell pitch/roll/heave on live ships while keeping the Kelvin wake flat on y = 0.
+      if (!d.dead && gt.type.kind === 'ship' && d.hull) {
+        // Sync underway ship position as the Soviet Northern Fleet steams across the North Atlantic
+        toThree(gt.pos, d.group.position);
+        const L = gt.type.sizeM[0];
+        const scale = Math.min(1.0, 140 / Math.max(L, 70));
+        const p = d.swellPhase;
+        d.hull.position.y = Math.sin(nowS * 0.68 + p) * 0.42 * scale;
+        d.hull.rotation.x = Math.sin(nowS * 0.62 + p * 1.3) * 0.011 * scale;
+        d.hull.rotation.z = Math.sin(nowS * 0.47 + p * 0.7) * 0.022 * scale;
+        // Occasional wind-blown white bow spray mist off the stem as ships plow through North Atlantic swells
+        if (nowS >= d.nextSpray) {
+          d.nextSpray = nowS + 0.55 + Math.random() * 0.65;
+          const pos = d.group.position;
+          const bowDist = L * 0.47;
+          const sinH = Math.sin(gt.headingRad);
+          const cosH = Math.cos(gt.headingRad);
+          const sideOff = (Math.random() < 0.5 ? -1 : 1) * (gt.type.sizeM[1] * 0.24);
+          // Bow forward = (+sinH, -cosH), starboard = (+cosH, +sinH)
+          const bx = pos.x + sinH * bowDist + cosH * sideOff;
+          const bz = pos.z - cosH * bowDist + sinH * sideOff;
+          this.fx.smoke(this.tmp.set(bx, pos.y + 1.8 + Math.random() * 1.4, bz), nowS, 1.9, 4.2 + Math.random() * 2.2, 0.92);
+        }
       }
       // What burns goes on popping for a while as fuel and ammunition go up: a smaller fireball every few seconds, less often as it dies down.
       if (d.dead && gt.type.burns && nowS - d.deadAt < 40 && nowS >= d.nextPop) {
@@ -296,7 +413,23 @@ export class StrikeView {
       this.group.remove(d.group);
       this.bombs.delete(id);
     }
-    // Craters: a dark disc where each bomb went off.
+    // Expanding/fading sea-impact foam rings
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const s = this.splashes[i]!;
+      const age = nowS - s.bornAt;
+      if (age >= s.lifeS) {
+        this.group.remove(s.mesh);
+        s.mesh.geometry.dispose();
+        s.mat.dispose();
+        this.splashes.splice(i, 1);
+      } else {
+        const t = Math.max(0, age / s.lifeS);
+        const sc = 1 + t * 5.2;
+        s.mesh.scale.set(sc, 1, sc);
+        s.mat.opacity = 0.72 * (1 - t) * (1 - t);
+      }
+    }
+    // Craters: a dark disc where each land bomb went off.
     while (this.craters < st.craters.length) {
       const c = st.craters[this.craters++]!;
       const disc = new Mesh(new CircleGeometry(c.r, 20), new MeshBasicMaterial({ color: '#2a251d', transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
@@ -304,6 +437,70 @@ export class StrikeView {
       toThree(c.pos, disc.position);
       disc.position.y += 0.12;
       this.craterGroup.add(disc);
+    }
+  }
+
+  private navalTracers = new Map<number, Mesh>();
+  private seenFlakBursts = new Set<number>();
+  private readonly ciwsMat = new MeshBasicMaterial({ color: '#ffd966', toneMapped: false });
+  private readonly aaMat = new MeshBasicMaterial({ color: '#ff8a3d', toneMapped: false });
+  private readonly flakShellMat = new MeshBasicMaterial({ color: '#ff5c28', toneMapped: false });
+  private readonly tracerGeo = new BoxGeometry(0.42, 0.42, 18);
+
+  /** Render live Soviet warship CIWS/AAA tracer bolts and proximity-fuzed DP flak bursts. */
+  updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
+    const alive = new Set<number>();
+    for (const p of projectiles) {
+      alive.add(p.id);
+      let m = this.navalTracers.get(p.id);
+      if (!m) {
+        const mat = p.kind === 'ciws' ? this.ciwsMat : p.kind === 'dp-flak' ? this.flakShellMat : this.aaMat;
+        m = new Mesh(this.tracerGeo, mat);
+        const thickness = p.kind === 'ciws' ? 0.75 : p.kind === 'dp-flak' ? 1.55 : 1.05;
+        const lenScale = p.kind === 'ciws' ? 1.2 : p.kind === 'dp-flak' ? 1.4 : 1.0;
+        m.scale.set(thickness, thickness, lenScale);
+        this.group.add(m);
+        this.navalTracers.set(p.id, m);
+      }
+      toThree(p.pos, m.position);
+      const sp = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
+      if (sp > 1) {
+        this.dir.set(p.vel.x / sp, p.vel.z / sp, -p.vel.y / sp);
+        this.q.setFromUnitVectors(this.fwd, this.dir);
+        m.quaternion.copy(this.q);
+      }
+    }
+    for (const [id, m] of this.navalTracers) {
+      if (!alive.has(id)) {
+        this.group.remove(m);
+        this.navalTracers.delete(id);
+      }
+    }
+
+    // Spawn expanding dark-charcoal/amber proximity flak bursts in the sky for new DP shell airbursts
+    for (const b of bursts) {
+      if (this.seenFlakBursts.has(b.id)) continue;
+      this.seenFlakBursts.add(b.id);
+      toThree(b.pos, this.tmp);
+      const scale = b.caliberMm >= 100 ? 1.35 : b.caliberMm >= 76 ? 1.05 : 0.75;
+      this.fx.glow(this.tmp, nowS, 0.35, 14 * scale, 1.35);
+      for (let k = 0; k < 4; k++) {
+        this.fx.smoke(
+          new Vector3(
+            this.tmp.x + (Math.random() - 0.5) * 11 * scale,
+            this.tmp.y + (Math.random() - 0.5) * 8 * scale,
+            this.tmp.z + (Math.random() - 0.5) * 11 * scale,
+          ),
+          nowS + k * 0.03,
+          b.maxAgeS,
+          (12 + Math.random() * 8) * scale,
+          0.14 + Math.random() * 0.1,
+        );
+      }
+    }
+    if (this.seenFlakBursts.size > 400) {
+      const keep = new Set(bursts.map((b) => b.id));
+      this.seenFlakBursts = keep;
     }
   }
 

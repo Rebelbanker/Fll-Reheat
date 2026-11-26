@@ -20,6 +20,8 @@ export interface HudExtras {
   weather?: string;
   /** What is wrong with the aircraft after damage (build D1), most urgent first. */
   damage?: string[];
+  /** Active autopilot badge ('AP HDG/ALT', 'AP LVL', or ''). */
+  autopilot?: string;
 }
 
 export class Hud {
@@ -55,7 +57,9 @@ export class Hud {
         <div class="flags">
           <span id="h-gear" class="flag">GEAR</span>
           <span id="h-flap" class="flag">FLAP</span>
+          <span id="h-sbrk" class="flag">AIRBRK</span>
           <span id="h-brk" class="flag">BRAKE</span>
+          <span id="h-ap" class="flag">AP</span>
           <span id="h-ast" class="flag">ASSIST</span>
           <span id="h-ab" class="flag">REHEAT</span>
         </div>
@@ -65,7 +69,7 @@ export class Hud {
       <div id="h-toast"></div>
       <div id="h-corner"></div>
       <div id="h-help" class="help" hidden></div>`;
-    for (const id of ['ias', 'mach', 'tas', 'g', 'aoa', 'alt', 'agl', 'vs', 'hdg', 'wind', 'hx', 'fuel', 'thr-fill', 'thr-text', 'gear', 'flap', 'brk', 'ast', 'ab', 'warn', 'banner', 'toast', 'corner', 'help']) {
+    for (const id of ['ias', 'mach', 'tas', 'g', 'aoa', 'alt', 'agl', 'vs', 'hdg', 'wind', 'hx', 'fuel', 'thr-fill', 'thr-text', 'gear', 'flap', 'sbrk', 'brk', 'ap', 'ast', 'ab', 'warn', 'banner', 'toast', 'corner', 'help']) {
       this.el[id] = root.querySelector('#h-' + id) as HTMLElement;
     }
     this.canvas = root.querySelector('#h-adi') as HTMLCanvasElement;
@@ -81,16 +85,13 @@ export class Hud {
     for (let i = 0; i < cells.length; i += 2) rows.push(`<tr>${cells[i]}${cells[i + 1] ?? '<td></td><td></td>'}</tr>`);
     const k = this.k;
     return `
-      <h2>BAC TSR-2 · Keflavik · Strike Fighters 2 keys</h2>
+      <h2>${esc(this.spec.name)} · Iceland 1986 · Browser-Safe Controls</h2>
       <table>${rows.join('')}</table>
-      <p><b>To take off:</b> release the parking brake (${k('parkingBrake')}), press ${k('throttleReheat')} for full reheat, keep the nose wheel straight with ${k('rudderLeft')} and ${k('rudderRight')}, pull gently (the ${k('pitchUp')} arrow) at about 140 knots, then raise the gear (${k('gearToggle')}) and retract the flaps (${k('flapsRetract')}) once you are climbing.</p>
-      <p><b>Views:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide cockpit, ${k('viewCockpitNarrow')} close on the HUD, ${k('viewChase')} chase, ${k('viewOrbit')} orbit, ${k('viewTower')} tower. In the cockpit, drag the mouse to look around (wheel to zoom, double-click to reset), click the buttons round a display to change its page, click the gear lever to raise or lower the gear; the Numpad keys snap your head left, right, back and down.</p>
-      <p><b>Terrain following:</b> once the gear and flaps are up and you are above 250 knots, press ${k('tfrToggle')} (or the TFR switch on the left console, or the TFR button on a display's TFR page) and the TSR-2 flies the pitch axis itself, rising over ridges and dropping into valleys at the clearance you set (${k('tfrClearance')}: 200, 500 or 1000 ft) with the ride you set (${k('tfrRide')}: soft, medium, hard). You keep the roll, the rudder and the throttle, so you steer. Moving the pitch stick switches it off; if it sees ground it cannot clear it shows FLY UP and pulls hard.</p>
-      <p><b>Highway in the sky:</b> within 20 km of a runway end, when you are flying towards it, the head-up display draws a tunnel of boxes that stands on the runway threshold and climbs a 3 degree glide slope straight out along the centre line. It is fixed to the runway: the boxes stay where they are and you fly to them. The runway itself is outlined at the foot of the tunnel, and the tunnel narrows to its width. Put the flight path marker through the next box and keep it there, and you will arrive over the threshold lined up and at the right height, in cloud or at night. If you are off to one side or high or low, the tunnel is off to that side or below you, the brightest box is the one to head for, and an arrow at the edge of the glass points to it when it is out of sight. The top right shows the airfield and runway, the range and how far off you are (LOC, GS). It works at every runway in Iceland, not just Keflavik, and it is plain geometry: the game has no ILS or other radio aid, so nothing needs tuning. It is only drawn roughly lined up with a runway and with the wheels off the ground, and a short strip only offers it closer in (a 500 m gravel strip from about 7 km). ${k('hitsToggle')} turns it on or off.</p>
-      <p><b>Bombing:</b> ${k('weaponAgNext')} picks the bombs (the HUD then shows a pipper: where a bomb released now would land), ${k('targetGroundNext')} picks a ground target (${k('targetGroundClosest')} the nearest) and boxes it, ${k('masterArm')} arms or safes the master arm, ${k('bayDoors')} opens or shuts the bomb bay doors (they also open by themselves for a drop), ${k('fuzeToggle')} swaps instant and delay fuzes, ${k('rippleNext')} and ${k('rippleIntervalNext')} set how many bombs leave per press and how far apart, ${k('fireWeapon')} drops, and ${k('jettisonStores')} lets everything go safe. Bombs arm a few seconds after release (3 seconds for the plain bomb, which needs about 50 m of fall; dropped lower it is a dud). The retarded bombs open a tail brake and arm sooner, so they are the ones for very low level. The weapons range is on the lava field about 9 km south of Keflavik (the white and red circle). A bomb that goes off under you will break the jet up.</p>
-      <p><b>Damage:</b> the Tu-95 Bear has a tail gunner. From behind, inside about 60 degrees of its tail and within a mile or so, you will be shot at: come in from the side or from above and below. Hits damage particular parts of the TSR-2: a hurt engine loses power, a holed tank leaks fuel, hydraulics slow the controls, a hurt wing rolls you, and fire spreads until something goes. The words are on the head-up display, most urgent first (FIRE, ENGINE OUT, HYD, FUEL LEAK, WING DAMAGE). A burning jet is usually lost within a minute or so. The Bear and the targets on the range show their damage too: grey smoke, black smoke, flames, and a fireball when they go.</p>
-      <p>Mouse outside the cockpit: drag to move the camera, wheel to zoom, double-click to reset it. The other Strike Fighters 2 keys (guns, radar, air-to-ground radar and padlock targeting, the radio menu) are mapped but not built yet; pressing one shows a short message. On a Mac, Alt is the Option key and the F-keys need fn.</p>
-      <p>${k('help')} closes this window.</p>`;
+      <p><b>Flight, Lights & Autopilot:</b> release parking brake (${k('parkingBrake')}), ${k('throttleReheat')} full reheat, steer with ${k('rudderLeft')}/${k('rudderRight')}, rotate gently (${k('pitchUp')}) ~140 kt, then ${k('gearToggle')} gear & ${k('flapsRetract')} flaps. Use ${k('speedBrake')} for airbrakes, ${k('navLights')} (or the clickable cockpit NAV LTS switch) to cycle exterior nav/strobe/landing lights (Off / Flash / Steady), ${k('waypointNext')}/${k('waypointPrev')} to cycle route waypoints manually, ${k('autopilot')} for cruise heading/altitude hold, ${k('wingLeveler')} for wing leveler, ${k('tfrToggle')} for Terrain Following Radar, and ${k('eject')} to eject. USB joysticks / HOTAS work automatically.</p>
+      <p><b>Views, External Cameras & Padlock:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide, ${k('viewCockpitNarrow')} gunsight, ${k('viewChase')} chase, ${k('viewRear')} rear nose-on, ${k('viewOrbit')}/${k('viewAircraftPrev')} orbit & cycle wingman/bandit aircraft, ${k('viewGroundNext')}/${k('viewGroundPrev')} cycle Soviet ships & ground targets, ${k('viewFlyby')} fly-by, ${k('viewLosTarget')} target LOS action cam, ${k('viewTargetEnlarged')} target zoom, ${k('viewWeapon')}/${k('viewLosWeapon')} missile & bomb weapon cam, ${k('viewTower')} nearest-airfield tower, ${k('cockpitArt')} HUD-only, and ${k('padlock')} padlock. You can also click any view directly in the bottom Camera Bar.</p>
+      <p><b>WSO / RIO, AWACS / GCI, FLIR & Wingman:</b> your AI backseater automatically operates radar, TIALD/FLIR thermal tracking & lasing, ECM (${k('ecmJammer')}), and chaff/flares. Press ${k('radioMenu')} to task your WSO/RIO, AI wingman (VULCAN 2 / DEVIL 2), or press <b>${k('radioMenu')} → 0</b> for NATO AWACS / GCI UHF Radio (<b>MAGIC 01</b> E-3A Sentry / <b>LOKI</b> Rockville GCI: Bogey Dope BRAA, Bullseye Picture, Declare, Vector Home Plate, and Judy).</p>
+      <p><b>Weapons:</b> ${k('weaponAaNext')} cycles A/A missiles, ${k('weaponAgNext')} cycles A/G weapons (bombs, Paveway II, Maverick, ALARM, Sea Eagle), ${k('fireWeapon')} fires/drops, and ${k('fireGun')} fires the F-4J's 20mm Vulcan gunpod. ${k('targetAirNext')}/${k('targetAirClosest')} air targets, ${k('targetGroundNext')}/${k('targetGroundClosest')} ground/ship targets, ${k('fuzeToggle')} instant/delay fuze, ${k('rippleNext')}/${k('rippleIntervalNext')} ripple, ${k('skipEncounter')} autopilot skip to IP/RTB, ${k('theaterMap')} theater map, ${k('pause')} pause.</p>
+      <p>${k('help')} closes this window (the sim is paused while help is open).</p>`;
   }
 
   /** In the cockpit the HUD and the displays carry the numbers, so the overlay panels step aside (messages stay). */
@@ -98,8 +99,14 @@ export class Hud {
     if (this.root.classList.contains('cockpit') !== on) this.root.classList.toggle('cockpit', on);
   }
 
-  toggleHelp(): void {
+  /** Full-realism Instruments Only mode: hide all 2D screen panels, ADI, warnings and corner status line. */
+  setInstrumentsOnly(on: boolean): void {
+    if (this.root.classList.contains('instruments-only') !== on) this.root.classList.toggle('instruments-only', on);
+  }
+
+  toggleHelp(): boolean {
     this.el.help!.hidden = !this.el.help!.hidden;
+    return !this.el.help!.hidden;
   }
 
   /** Show a short message in the middle of the screen for a couple of seconds. `now` is the frame time in ms. */
@@ -158,7 +165,9 @@ export class Hud {
     flag('gear', s.gearPos > 0.5, gearMoving ? 'GEAR ↔' : s.gearPos > 0.5 ? 'GEAR DOWN' : 'GEAR UP', gearMoving);
     const flapName = this.spec.aero.flaps[Math.round(s.flapPos)]?.name ?? '';
     flag('flap', s.flapPos > 0.05, 'FLAP ' + flapName);
+    flag('sbrk', s.speedBrakePos > 0.05, s.speedBrakePos > 0.8 ? 'AIRBRK OUT' : s.speedBrakePos > 0.05 ? 'AIRBRK ↔' : 'AIRBRK', s.speedBrakePos > 0.05);
     flag('brk', s.lastInput.parkingBrake || s.lastInput.brake > 0.1, s.lastInput.parkingBrake ? 'PARK BRAKE' : 'BRAKE');
+    flag('ap', Boolean(ex.autopilot), ex.autopilot || 'AP OFF');
     flag('ast', s.lastInput.assist, s.lastInput.assist ? 'ASSIST ON' : 'ASSIST OFF', !s.lastInput.assist);
     flag('ab', s.engines.some((e) => e.reheat > 0.05), 'REHEAT');
 
@@ -177,7 +186,7 @@ export class Hud {
 
     const parked = s.lastInput.parkingBrake && d.groundSpeed < 1;
     const k = this.k;
-    const banner = s.crashed ? `CRASHED — ${s.crashed}  ·  press ${k('restart')} to restart`
+    const banner = s.crashed ? `CRASHED — ${s.crashed}  ·  press ${k('endMission')} to end mission`
       : ex.paused ? `PAUSED  ·  ${k('pause')} to resume`
       : ex.demo ? 'DEMO take-off  ·  press any flight key to take over'
       : parked ? `Click the view first.  ${k('parkingBrake')} = release parking brake  ·  ${k('throttleReheat')} = full reheat  ·  ${k('help')} = all controls` : '';

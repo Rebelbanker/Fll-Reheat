@@ -1,16 +1,26 @@
-// The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic TSR-2 GR.2 campaign)
-// or Quick Start (free flight in the BAC TSR-2 GR.2 over Iceland), then press Fly.
+// The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic Cold War Iceland campaign)
+// or Quick Start (free flight over Iceland), pick your aircraft, and press Fly.
 import {
   AIRCRAFT_CHOICES, AIRCRAFT_SKINS, FUEL_HINTS, GRAPHICS_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES, defaultChoice, describeChoice, loadoutLine, parseTargetChoice,
-  sanitizeChoice, startSpeedKt, weatherCards,
+  realismForChoice, recommendedLoadoutForAircraft, sanitizeChoice, startSpeedKt, weatherCards,
   type FuelChoice, type GraphicsChoice, type LoadoutCard, type MissionChoice, type TargetCard,
 } from '../mission/mission';
+import {
+  ENEMY_SKILL_OPTIONS, FLIGHT_MODEL_OPTIONS, HUD_OPTIONS, REALISM_PRESETS, TARGETING_OPTIONS, VIEW_OPTIONS, WAYPOINT_OPTIONS,
+  describeRealism, matchRealismPreset,
+  type RealismOption, type RealismPresetId, type RealismSettings,
+} from '../mission/realism';
 import { airfieldById, airfields } from '../data/airfields';
-import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
 import {
   generateMissions, loadSavedCampaign, newCampaign, saveCampaign,
   type CampaignState, type GeneratedMission, type TurnDebrief,
 } from '../campaign/engine';
+import {
+  cloneCampaignState, connectSaveDirectory, createCampaignSave, deleteBrowserSave, deleteDiskSave, disconnectSaveDir,
+  exportSaveToFile, formatSaveTime, getConnectedSaveDir, listBrowserSaves, listDiskSaves, readUploadedSaveFiles,
+  summarizeSave, supportsDirectorySync, upsertBrowserSave, writeDiskSave,
+  type CampaignSaveFile, type DiskCampaignSave,
+} from '../campaign/saves';
 import { runwayFrame } from '../sim';
 import { TIME_OF_DAY_PRESETS, clockText } from '../sim/timeOfDay';
 import { MISSION_ART } from './missionArt';
@@ -94,11 +104,20 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   // If user explicitly opened Quick Start previously with no saved campaign, honour quick mode unless ?cmp= was set
   if (!choice.campaign && loadSavedCampaign() === null && opts.initial.target !== 'none') mode = 'quick';
 
+  const loadoutsForAircraft = (acId: string): LoadoutCard[] => (opts.loadoutsFor ? opts.loadoutsFor(acId) : opts.loadouts);
+  const aircraftNameOf = (acId: string): string => AIRCRAFT_CHOICES.find((a) => a.id === acId)?.name ?? acId;
+
   let cmpMissions: GeneratedMission[] = generateMissions(campaign);
   let pickedMissionId = (choice.campaign && cmpMissions.some((m) => m.id === choice.campaign))
     ? choice.campaign
     : (cmpMissions[0]?.id ?? '');
-  let cmpLoadoutId = cmpMissions.find((m) => m.id === pickedMissionId)?.recommendedLoadout ?? 'maritime-strike';
+  const initMission = cmpMissions.find((m) => m.id === pickedMissionId) ?? cmpMissions[0];
+  const initAcLoadouts = loadoutsForAircraft(choice.aircraft);
+  let cmpLoadoutId = (choice.campaign && initAcLoadouts.some((l) => l.id === choice.loadout && !l.comingIn))
+    ? choice.loadout
+    : initMission
+      ? recommendedLoadoutForAircraft(initMission.kind, initMission.recommendedLoadout, initAcLoadouts)
+      : (initAcLoadouts.find((l) => !l.comingIn)?.id ?? 'maritime-strike');
   let cmpStartMode: 'auto' | 'air' | 'ip' = choice.start === 'ip' ? 'ip' : choice.start === 'air' ? 'air' : 'auto';
 
   const group = <T extends string | number>(label: string, key: keyof MissionChoice, cards: Array<Card<T>>, cls: string): HTMLElement => {
@@ -134,10 +153,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   // ---- Top Mode Switcher ----
   const modeCmpBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Campaign · Operation Northern Watch (1986)'),
-    el('span', { class: 'cline' }, 'Dynamic TSR-2 GR.2 campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war.'));
+    el('span', { class: 'cline' }, 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in your chosen aircraft.'));
   const modeQuickBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Quick Start / Free Flight'),
-    el('span', { class: 'cline' }, 'Free flight and weapons range practice in the BAC TSR-2 GR.2 anywhere in Iceland.'));
+    el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.'));
   const modeBar = section('Mode', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Game mode' }, modeCmpBtn, modeQuickBtn));
 
   // ---- Dynamic Campaign Command Panel ----
@@ -145,79 +164,321 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   cmpMapCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:10px;border:1px solid rgba(124,196,255,0.28);background:#071828;margin-bottom:10px;';
   const cmpStatusBar = el('div', { class: 'card on' });
   const cmpIntelBox = el('div', { class: 'card' });
-  const cmpDiffWrap = el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Campaign difficulty' });
-  const cmpDiffBtns = new Map<DifficultyId, HTMLButtonElement>();
-  for (const d of DIFFICULTY_PRESETS) {
-    const b = el('button', { type: 'button', class: 'card', role: 'radio' },
-      el('span', { class: 'ctitle' }, d.label),
-      el('span', { class: 'cline' }, d.blurb));
-    b.addEventListener('click', () => {
-      campaign.difficulty = d.id;
-      saveCampaign(campaign);
-      refresh();
-    });
-    cmpDiffBtns.set(d.id, b);
-    cmpDiffWrap.append(b);
-  }
   const newCmpBtn = el('button', { type: 'button', class: 'card' },
     el('span', { class: 'ctitle' }, 'Start New Campaign (Day 1 · 200 NM Fleet)'),
     el('span', { class: 'cline' }, 'Reset theater to Day 1 Turn 1 with Soviet Task Forces 200 NM east of Iceland.'));
   newCmpBtn.addEventListener('click', () => {
-    campaign = newCampaign(campaign.difficulty, Math.floor(Date.now() % 100000));
+    campaign = newCampaign(realism.enemySkill, Math.floor(Date.now() % 100000));
     saveCampaign(campaign);
     cmpMissions = generateMissions(campaign);
     pickedMissionId = cmpMissions[0]?.id ?? '';
-    cmpLoadoutId = cmpMissions[0]?.recommendedLoadout ?? 'maritime-strike';
+    rebuildCampaignLoadouts(true);
+    setSaveStatus('Started a fresh Day 1 Turn 1 campaign. Your saved snapshots remain intact below.');
     refresh();
   });
 
-  const cmpMissionWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Available TSR-2 missions' });
+  // ---- Campaign Saves & Versions (Browser Library + `savedmissions/` Folder + .sf2save.json Import/Export) ----
+  const saveNameInput = el('input', {
+    type: 'text',
+    class: 'save-input',
+    placeholder: 'Snapshot name (optional, e.g. Before BIEG Strike · Try F-4J)',
+    'aria-label': 'Campaign snapshot name',
+  }) as HTMLInputElement;
+  const saveSnapBtn = el('button', { type: 'button', class: 'save-btn primary' }, 'Save Snapshot');
+  const exportSaveBtn = el('button', { type: 'button', class: 'save-btn' }, 'Export .json File');
+  const importSaveBtn = el('button', { type: 'button', class: 'save-btn' }, 'Import .json File(s)');
+  const connectDirBtn = supportsDirectorySync()
+    ? el('button', { type: 'button', class: 'save-btn' }, 'Connect savedmissions/ Folder')
+    : null;
+  const disconnectDirBtn = supportsDirectorySync()
+    ? el('button', { type: 'button', class: 'save-btn sm' }, 'Disconnect')
+    : null;
+  if (disconnectDirBtn) disconnectDirBtn.hidden = true;
+  const importFileInput = el('input', {
+    type: 'file',
+    accept: '.json,.sf2save.json,application/json',
+    multiple: '',
+    hidden: '',
+  }) as HTMLInputElement;
+  const saveStatusEl = el('div', { class: 'save-status', role: 'status' }, '');
+  const saveListEl = el('div', { class: 'save-list' });
+  let diskSaves: DiskCampaignSave[] = [];
+
+  const setSaveStatus = (msg: string, isError = false): void => {
+    saveStatusEl.textContent = msg;
+    saveStatusEl.classList.toggle('err', isError);
+  };
+
+  const applyLoadedSave = (save: CampaignSaveFile, sourceLabel: string): void => {
+    campaign = cloneCampaignState(save.campaign);
+    campaign.difficulty = realism.enemySkill;
+    saveCampaign(campaign);
+    cmpMissions = generateMissions(campaign);
+    pickedMissionId = (save.missionId && cmpMissions.some((m) => m.id === save.missionId))
+      ? save.missionId
+      : (cmpMissions[0]?.id ?? '');
+    rebuildCampaignLoadouts(true);
+    setSaveStatus(`Loaded "${save.name}" (${sourceLabel}) — choose any aircraft & mission above and press Mission Briefing.`);
+    refresh();
+  };
+
+  const renderSaveList = (): void => {
+    const dir = getConnectedSaveDir();
+    if (connectDirBtn) {
+      connectDirBtn.textContent = dir ? `Refresh Folder (${dir.name}/)` : 'Connect savedmissions/ Folder';
+    }
+    if (disconnectDirBtn) disconnectDirBtn.hidden = !dir;
+
+    const browserSaves = listBrowserSaves();
+    interface CombinedEntry {
+      save: CampaignSaveFile;
+      diskFilename?: string;
+      inBrowser: boolean;
+    }
+    const byId = new Map<string, CombinedEntry>();
+    for (const ds of diskSaves) {
+      byId.set(ds.save.id, { save: ds.save, diskFilename: ds.filename, inBrowser: false });
+    }
+    for (const bs of browserSaves) {
+      const hit = byId.get(bs.id);
+      if (hit) hit.inBrowser = true;
+      else byId.set(bs.id, { save: bs, inBrowser: true });
+    }
+    const entries = [...byId.values()].sort((a, b) => b.save.savedAt.localeCompare(a.save.savedAt));
+
+    saveListEl.replaceChildren();
+    if (entries.length === 0) {
+      saveListEl.append(
+        el('div', { class: 'cline dim' },
+          'No saved campaign versions yet. Click Save Snapshot to store a checkpoint in this browser (or Export .json File into your savedmissions/ folder) so you can branch and replay turns in different aircraft.'),
+      );
+      return;
+    }
+
+    for (const entry of entries) {
+      const s = entry.save;
+      const badgeText = entry.diskFilename ? `DISK · ${dir?.name ?? 'savedmissions'}/${entry.diskFilename}` : s.autosave ? 'AUTO' : 'BROWSER';
+      const badgeCls = entry.diskFilename ? 'save-tag disk' : s.autosave ? 'save-tag auto' : 'save-tag';
+      const timeStr = formatSaveTime(s.savedAt);
+      const acTag = s.aircraft ? ` · Saved with ${aircraftNameOf(s.aircraft)}` : '';
+
+      const loadBtn = el('button', { type: 'button', class: 'save-btn sm primary' }, 'Load');
+      loadBtn.addEventListener('click', () => applyLoadedSave(s, entry.diskFilename ? `${dir?.name ?? 'savedmissions'}/${entry.diskFilename}` : 'browser slot'));
+
+      const expBtn = el('button', { type: 'button', class: 'save-btn sm' }, 'Export');
+      expBtn.addEventListener('click', () => {
+        void exportSaveToFile(s).then(
+          (fn) => setSaveStatus(`Exported "${s.name}" as ${fn}. Move it into savedmissions/ to keep it organized.`),
+          (err) => {
+            if ((err as { name?: string })?.name !== 'AbortError') setSaveStatus(`Export failed: ${(err as Error).message}`, true);
+          },
+        );
+      });
+
+      const delBtn = el('button', { type: 'button', class: 'save-btn sm danger' }, 'Delete');
+      delBtn.addEventListener('click', () => {
+        void (async () => {
+          try {
+            if (entry.inBrowser) deleteBrowserSave(s.id);
+            if (entry.diskFilename && getConnectedSaveDir()) {
+              await deleteDiskSave(entry.diskFilename);
+              diskSaves = await listDiskSaves();
+            }
+            setSaveStatus(`Deleted saved snapshot "${s.name}".`);
+            renderSaveList();
+          } catch (err) {
+            setSaveStatus(`Could not delete snapshot: ${(err as Error).message}`, true);
+          }
+        })();
+      });
+
+      saveListEl.append(
+        el('div', { class: 'save-row' },
+          el('div', { class: 'save-meta' },
+            el('div', { class: 'save-titleline' },
+              el('span', { class: 'save-name' }, s.name),
+              el('span', { class: badgeCls }, badgeText),
+              timeStr ? el('span', { class: 'cline dim' }, timeStr) : null),
+            el('div', { class: 'save-sub' }, `${summarizeSave(s)}${acTag}`)),
+          el('div', { class: 'save-actions' }, loadBtn, expBtn, delBtn)),
+      );
+    }
+  };
+
+  const makeCurrentSnapshot = (): CampaignSaveFile => {
+    const activeM = cmpMissions.find((x) => x.id === pickedMissionId) ?? cmpMissions[0];
+    return createCampaignSave(campaign, saveNameInput.value, {
+      aircraft: choice.aircraft,
+      skin: choice.skin,
+      loadout: cmpLoadoutId,
+      missionId: activeM?.id,
+    });
+  };
+
+  saveSnapBtn.addEventListener('click', () => {
+    void (async () => {
+      try {
+        const snap = makeCurrentSnapshot();
+        upsertBrowserSave(snap);
+        const dir = getConnectedSaveDir();
+        if (dir) {
+          const filename = await writeDiskSave(snap, dir);
+          diskSaves = await listDiskSaves(dir);
+          setSaveStatus(`Saved "${snap.name}" to ${dir.name}/${filename} and browser library.`);
+        } else {
+          setSaveStatus(`Saved "${snap.name}" to browser library. Click Export .json File to also keep a copy in savedmissions/.`);
+        }
+        saveNameInput.value = '';
+        renderSaveList();
+      } catch (err) {
+        setSaveStatus(`Save failed: ${(err as Error).message}`, true);
+      }
+    })();
+  });
+
+  exportSaveBtn.addEventListener('click', () => {
+    void (async () => {
+      try {
+        const snap = makeCurrentSnapshot();
+        upsertBrowserSave(snap);
+        const filename = await exportSaveToFile(snap);
+        saveNameInput.value = '';
+        setSaveStatus(`Exported "${snap.name}" → ${filename} (place in your savedmissions/ folder to reload anytime).`);
+        renderSaveList();
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setSaveStatus(`Export failed: ${(err as Error).message}`, true);
+        }
+      }
+    })();
+  });
+
+  importSaveBtn.addEventListener('click', () => {
+    importFileInput.value = '';
+    importFileInput.click();
+  });
+
+  importFileInput.addEventListener('change', () => {
+    const files = importFileInput.files;
+    if (!files || files.length === 0) return;
+    void (async () => {
+      try {
+        const imported = await readUploadedSaveFiles(files);
+        for (const s of imported) upsertBrowserSave(s);
+        if (imported.length === 1) {
+          applyLoadedSave(imported[0]!, 'imported file');
+        } else if (imported.length > 1) {
+          applyLoadedSave(imported[0]!, `imported ${imported.length} files`);
+        }
+        renderSaveList();
+      } catch (err) {
+        setSaveStatus(`Import failed: ${(err as Error).message}`, true);
+      }
+    })();
+  });
+
+  connectDirBtn?.addEventListener('click', () => {
+    void (async () => {
+      try {
+        const dir = getConnectedSaveDir() ?? await connectSaveDirectory();
+        diskSaves = await listDiskSaves(dir);
+        setSaveStatus(`Connected folder "${dir.name}/" — found ${diskSaves.length} saved campaign file${diskSaves.length === 1 ? '' : 's'}.`);
+        renderSaveList();
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setSaveStatus(`Could not open folder: ${(err as Error).message}`, true);
+        }
+      }
+    })();
+  });
+
+  disconnectDirBtn?.addEventListener('click', () => {
+    disconnectSaveDir();
+    diskSaves = [];
+    setSaveStatus('Disconnected savedmissions/ folder (your files on disk are untouched).');
+    renderSaveList();
+  });
+
+  // If a directory handle was already connected earlier in this tab session, refresh its listing.
+  if (getConnectedSaveDir()) {
+    void listDiskSaves().then((list) => {
+      diskSaves = list;
+      renderSaveList();
+    });
+  }
+
+  const savePanel = el('div', { class: 'save-panel' },
+    el('div', { class: 'save-bar' }, saveNameInput, saveSnapBtn, exportSaveBtn, importSaveBtn, connectDirBtn, disconnectDirBtn, importFileInput),
+    saveStatusEl,
+    saveListEl);
+  renderSaveList();
+
+  const cmpMissionWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Available campaign missions' });
   const cmpBriefing = el('div', { class: 'card on' });
 
-  const cmpLoadoutWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'TSR-2 campaign loadout' });
+  const cmpLoadoutWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Campaign ordnance loadout' });
+  const cmpLoadoutHeading = el('h2', {}, 'Ordnance Loadout');
+  const cmpLoadoutHint = el('p', { class: 'shint' }, 'Pre-selected for this mission; you can swap to any flyable loadout for your chosen aircraft.');
   const cmpLoadBtns = new Map<string, HTMLButtonElement>();
-  const flyableLoadouts = opts.loadouts.filter((l) => !l.comingIn);
-  for (const l of flyableLoadouts) {
-    const b = el('button', { type: 'button', class: 'card', role: 'radio' },
-      el('span', { class: 'ctitle' }, l.name),
-      el('span', { class: 'cline' }, l.blurb),
-      el('span', { class: 'cline dim' }, loadoutLine(l)));
-    b.addEventListener('click', () => {
-      cmpLoadoutId = l.id;
-      refresh();
-    });
-    cmpLoadBtns.set(l.id, b);
-    cmpLoadoutWrap.append(b);
-  }
+  const rebuildCampaignLoadouts = (resetToRecommended = false): void => {
+    const list = loadoutsForAircraft(choice.aircraft);
+    const flyable = list.filter((l) => !l.comingIn);
+    const activeM = cmpMissions.find((x) => x.id === pickedMissionId) ?? cmpMissions[0];
+    if (resetToRecommended || !flyable.some((l) => l.id === cmpLoadoutId)) {
+      cmpLoadoutId = activeM
+        ? recommendedLoadoutForAircraft(activeM.kind, activeM.recommendedLoadout, list)
+        : (flyable[0]?.id ?? '');
+    }
+    const acName = aircraftNameOf(choice.aircraft);
+    cmpLoadoutHeading.textContent = `${acName} Ordnance Loadout`;
+    cmpLoadoutHint.textContent = `Pre-selected for this mission; you can swap to any flyable ${acName} loadout.`;
+    cmpLoadBtns.clear();
+    cmpLoadoutWrap.replaceChildren();
+    for (const l of flyable) {
+      const b = el('button', { type: 'button', class: 'card', role: 'radio' },
+        el('span', { class: 'ctitle' }, l.name),
+        el('span', { class: 'cline' }, l.blurb),
+        el('span', { class: 'cline dim' }, loadoutLine(l)));
+      b.addEventListener('click', () => {
+        cmpLoadoutId = l.id;
+        refresh();
+      });
+      cmpLoadBtns.set(l.id, b);
+      cmpLoadoutWrap.append(b);
+    }
+  };
+  rebuildCampaignLoadouts(false);
 
   const cmpLaunchRunwayBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Keflavik Runway Take-off'),
-    el('span', { class: 'cline' }, 'Launch from BIKF runway into the wind. Press Alt+N in flight to skip transit to the IP with real fuel burn.'));
+    el('span', { class: 'cline' }, 'Launch from BIKF runway into the wind. Press Shift+N in flight to skip transit to the IP with real fuel burn.'));
   const cmpLaunchAirBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Airborne Over Keflavik (5,000 ft)'),
-    el('span', { class: 'cline' }, 'Start already airborne heading east; press Alt+N anytime to jump straight to the mission IP.'));
+    el('span', { class: 'cline' }, 'Start already airborne heading east; press Shift+N anytime to jump straight to the mission IP.'));
   const cmpLaunchIpBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'In-Flight Near Objective (15 NM)'),
-    el('span', { class: 'cline' }, 'Start trimmed and airborne 15 NM from the objective, pointed straight in with radar & WSO hot (fast testing).'));
+    el('span', { class: 'cline' }, 'Start trimmed and airborne 15 NM from the objective, pointed straight in with radar & WSO/RIO hot (fast testing).'));
   cmpLaunchRunwayBtn.addEventListener('click', () => { cmpStartMode = 'auto'; refresh(); });
   cmpLaunchAirBtn.addEventListener('click', () => { cmpStartMode = 'air'; refresh(); });
   cmpLaunchIpBtn.addEventListener('click', () => { cmpStartMode = 'ip'; refresh(); });
 
   const campaignPanel = el('div', {},
     section('Theater Situation · Iceland & 200 NM Offshore Envelope',
-      'You fly the BAC TSR-2 GR.2. All other NATO (BAC Lightning F.6 QRA, F-15C CAP, C-130/C-141/VC10 Atlantic cargo, E-3A AWACS) and Soviet aircraft operate dynamically around you.',
+      'All NATO (BAC Lightning F.6 QRA, F-15C CAP, C-130/C-141/VC10 Atlantic cargo, E-3A AWACS) and Soviet forces operate dynamically around your sortie.',
       cmpMapCanvas, cmpStatusBar, cmpIntelBox),
-    section('Active TSR-2 GR.2 Tasking (This Turn)', 'Generated from live fleet and frontline positions. Pick your mission, adjust your TSR-2 loadout if desired, and press Fly.', cmpMissionWrap, el('h3', {}, 'Mission Briefing'), cmpBriefing),
-    section('TSR-2 GR.2 Ordnance Loadout', 'Pre-selected for this mission; you can swap to any flyable TSR-2 GR.2 loadout.', cmpLoadoutWrap),
+    section('Active Tasking (This Turn)', 'Generated from live fleet and frontline positions. Pick your mission, choose your aircraft above, adjust your loadout if desired, and press Mission Briefing.', cmpMissionWrap, el('h3', {}, 'Mission Briefing'), cmpBriefing),
+    el('section', {}, cmpLoadoutHeading, cmpLoadoutHint, cmpLoadoutWrap),
     section('Departure', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Departure' }, cmpLaunchRunwayBtn, cmpLaunchAirBtn, cmpLaunchIpBtn)),
-    section('Campaign Difficulty & Controls', 'Difficulty adjusts Soviet SAM reaction times, pilot skill and warhead lethality.', cmpDiffWrap, el('div', { style: 'margin-top:10px' }, newCmpBtn)),
+    section('Campaign Saves & Versions (savedmissions/)',
+      'Save named snapshots of your campaign progress, export/import .sf2save.json files from your savedmissions/ folder, or reload any earlier version to try different missions in different aircraft.',
+      savePanel, newCmpBtn),
   );
 
   const rebuildCampaignMissions = (): void => {
     cmpMissions = generateMissions(campaign);
     if (!cmpMissions.some((m) => m.id === pickedMissionId)) {
       pickedMissionId = cmpMissions[0]?.id ?? '';
-      cmpLoadoutId = cmpMissions[0]?.recommendedLoadout ?? cmpLoadoutId;
+      rebuildCampaignLoadouts(true);
     }
     cmpMissionWrap.replaceChildren();
     for (const m of cmpMissions) {
@@ -227,7 +488,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         el('span', { class: 'cline' }, m.summary));
       b.addEventListener('click', (ev) => {
         pickedMissionId = m.id;
-        cmpLoadoutId = m.recommendedLoadout;
+        cmpLoadoutId = recommendedLoadoutForAircraft(m.kind, m.recommendedLoadout, loadoutsForAircraft(choice.aircraft));
         refresh();
         if (ev.detail > 0) fly.focus({ preventScroll: true });
       });
@@ -238,7 +499,6 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const applyCampaignToChoice = (): GeneratedMission | null => {
     const m = cmpMissions.find((x) => x.id === pickedMissionId) ?? cmpMissions[0] ?? null;
     if (!m) return null;
-    choice.aircraft = 'tsr2';
     choice.campaign = m.id;
     choice.difficulty = campaign.difficulty;
     choice.loadout = cmpLoadoutId;
@@ -267,22 +527,16 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     loadGroup.replaceChildren();
     const acName = AIRCRAFT_CHOICES.find((a) => a.id === choice.aircraft)?.name ?? choice.aircraft;
     loadHint.textContent = `What the ${acName} carries. Stores count in weight, drag and balance.`;
-    for (const l of list) {
+    for (const l of flyable) {
       const b = el('button', { type: 'button', class: 'card', role: 'radio' },
         el('span', { class: 'ctitle' }, l.name),
         el('span', { class: 'cline' }, l.blurb),
         el('span', { class: 'cline dim' }, loadoutLine(l)));
-      if (l.comingIn) {
-        b.disabled = true;
-        b.classList.add('na');
-        b.title = `Not flyable yet: its weapons come in build ${l.comingIn}`;
-      } else {
-        b.addEventListener('click', (ev) => {
-          choice.loadout = l.id;
-          refresh();
-          if (ev.detail > 0) fly.focus({ preventScroll: true });
-        });
-      }
+      b.addEventListener('click', (ev) => {
+        choice.loadout = l.id;
+        refresh();
+        if (ev.detail > 0) fly.focus({ preventScroll: true });
+      });
       loadButtons.set(l.id, b);
       loadGroup.append(b);
     }
@@ -340,6 +594,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       choice.aircraft = ac.id;
       rebuildSkins();
       rebuildLoadouts();
+      rebuildCampaignLoadouts(true);
       refresh();
       if (ev.detail > 0) fly.focus({ preventScroll: true });
     });
@@ -353,7 +608,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       b.setAttribute('aria-checked', String(on));
     }
   });
-  const aircraft = section('Aircraft', 'Free Flight aircraft selector (Operation Northern Watch Campaign remains BAC TSR-2 GR.2).', acWrap);
+  const aircraft = section('Aircraft', 'Choose your aircraft for Operation Northern Watch Campaign sorties or Quick Start free flight.', acWrap);
   rebuildSkins();
 
   const weather = section('Weather', 'The wind, the sea and the sky all follow the weather you pick for this flight.',
@@ -437,7 +692,84 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     { value: 'full', title: 'Full', lines: [FUEL_HINTS.full] },
   ], 'row'));
 
-  const quickPanel = el('div', {}, aircraft, skinSection, weather, time, start, loadout, targets ?? '', fuel);
+  const quickPanel = el('div', {}, weather, time, start, loadout, targets ?? '', fuel);
+
+  // ---- Customizable Difficulty & Realism (shared across Campaign & Quick Start, SF2-style) ----
+  const realism: RealismSettings = realismForChoice(choice);
+  if (mode === 'campaign' && !choice.realism) realism.enemySkill = campaign.difficulty;
+  choice.realism = { ...realism };
+
+  const realismBadge = el('span', { class: 'realism-badge' }, '');
+  const presetWrap = el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Realism preset' });
+  const presetBtns = new Map<RealismPresetId, HTMLButtonElement>();
+  for (const p of REALISM_PRESETS) {
+    const b = el('button', { type: 'button', class: 'card', role: 'radio' },
+      el('span', { class: 'ctitle' }, p.label),
+      el('span', { class: 'cline' }, p.blurb));
+    b.addEventListener('click', () => {
+      Object.assign(realism, p.settings);
+      choice.realism = { ...realism };
+      campaign.difficulty = realism.enemySkill;
+      saveCampaign(campaign);
+      refresh();
+    });
+    presetBtns.set(p.id, b);
+    presetWrap.append(b);
+  }
+
+  function makeLever<K extends keyof RealismSettings>(title: string, key: K, options: readonly RealismOption<RealismSettings[K]>[]): HTMLElement {
+    const pills = el('div', { class: 'realism-pills', role: 'radiogroup', 'aria-label': title });
+    const hintEl = el('div', { class: 'realism-hint' }, '');
+    const btns = new Map<RealismSettings[K], HTMLButtonElement>();
+    for (const o of options) {
+      const b = el('button', { type: 'button', class: 'rpill', role: 'radio' }, o.label);
+      b.addEventListener('click', () => {
+        realism[key] = o.value;
+        choice.realism = { ...realism };
+        if (key === 'enemySkill') {
+          campaign.difficulty = realism.enemySkill;
+          saveCampaign(campaign);
+        }
+        refresh();
+      });
+      btns.set(o.value, b);
+      pills.append(b);
+    }
+    refreshers.push(() => {
+      const cur = realism[key];
+      for (const [v, b] of btns) {
+        const on = cur === v;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
+      hintEl.textContent = options.find((o) => o.value === cur)?.hint ?? '';
+    });
+    return el('div', { class: 'realism-lever' }, el('div', { class: 'realism-ltitle' }, title), pills, hintEl);
+  }
+
+  const realismGrid = el('div', { class: 'realism-grid' },
+    makeLever('Enemy AI & Air Defence Skill', 'enemySkill', ENEMY_SKILL_OPTIONS),
+    makeLever('Camera Views', 'views', VIEW_OPTIONS),
+    makeLever('HUD & On-Screen Aids', 'hud', HUD_OPTIONS),
+    makeLever('Target Selection', 'targeting', TARGETING_OPTIONS),
+    makeLever('Waypoints & Objectives', 'waypoints', WAYPOINT_OPTIONS),
+    makeLever('Flight Control Model', 'flightModel', FLIGHT_MODEL_OPTIONS),
+  );
+  refreshers.push(() => {
+    const matched = matchRealismPreset(realism);
+    realismBadge.textContent = matched === 'custom' ? 'Custom Realism' : REALISM_PRESETS.find((p) => p.id === matched)!.label;
+    for (const [id, b] of presetBtns) {
+      const on = id === matched;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    }
+  });
+  const realismSection = el('section', {},
+    el('div', { class: 'realism-head' }, el('h2', {}, 'Difficulty & Realism'), realismBadge),
+    el('p', { class: 'shint' }, 'Pick a Strike Fighters 2 preset or customize any lever independently — from Arcade 3D waypoints & target boxes to Full Realism cockpit-only instruments.'),
+    presetWrap,
+    realismGrid,
+  );
 
   const graphics = section('Graphics', null, group('Graphics', 'graphics', [
     { value: 'fast', title: 'Fast', lines: [GRAPHICS_HINTS.fast] },
@@ -445,7 +777,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     { value: 'best', title: 'Best', lines: [GRAPHICS_HINTS.best] },
   ], 'row'));
 
-  modeCmpBtn.addEventListener('click', () => { mode = 'campaign'; refresh(); });
+  modeCmpBtn.addEventListener('click', () => {
+    mode = 'campaign';
+    rebuildCampaignLoadouts(false);
+    refresh();
+  });
   modeQuickBtn.addEventListener('click', () => {
     mode = 'quick';
     delete choice.campaign;
@@ -463,9 +799,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const head = el('header', {},
     el('div', { class: 'brand' }, 'STRIKE FIGHTERS 2 MODERN · ICELAND 1986'),
     el('h1', {}, 'Operation Northern Watch'),
-    el('p', {}, 'Fly the 1986 BAC TSR-2 GR.2 in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight.'));
+    el('p', {}, 'Fly the BAC TSR-2 GR.2, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight.'));
 
-  root.replaceChildren(el('div', { class: 'sheet' }, head, modeBar, campaignPanel, quickPanel, graphics), footer);
+  root.replaceChildren(el('div', { class: 'sheet' }, head, modeBar, aircraft, skinSection, campaignPanel, quickPanel, realismSection, graphics), footer);
   root.hidden = false;
 
   const refresh = (): void => {
@@ -508,15 +844,15 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         ...recent.map((line) => el('span', { class: 'cline' }, `• ${line}`)),
       );
       if (activeM) {
+        const isF4 = choice.aircraft === 'f-4j';
+        const crewLabel = isF4 ? 'RIO' : 'WSO';
+        const radarLabel = isF4 ? 'AWG-10' : 'Blue Vixen';
+        const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Sky Shadow ECM';
         cmpBriefing.replaceChildren(
           el('span', { class: 'ctitle' }, `${activeM.kind}: ${activeM.title}`),
           el('span', { class: 'cline' }, activeM.briefing),
-          el('span', { class: 'cline dim' }, `Keys: Alt+N Autopilot Skip to IP / RTB · Alt+M Theater Map · Tab AI WSO Menu · Z Sky Shadow ECM · PageUp Blue Vixen Mode · \\ Cycle A/G Weapons · E Designate Target · Enter Fire`),
+          el('span', { class: 'cline dim' }, `Keys: Shift+N Autopilot Skip to IP / RTB · Shift+M Theater Map · Tab AI ${crewLabel} Menu · Z ${ecmLabel} · PageUp ${radarLabel} Mode · \\ Cycle A/G Weapons · E Designate Target · Enter Fire`),
         );
-      }
-      for (const [id, b] of cmpDiffBtns) {
-        b.classList.toggle('on', id === campaign.difficulty);
-        b.setAttribute('aria-checked', String(id === campaign.difficulty));
       }
       for (const [id, b] of cmpLoadBtns) {
         b.classList.toggle('on', id === cmpLoadoutId);
@@ -561,13 +897,15 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     for (const r of refreshers) r();
     if (!opts.targets.some((t) => t.value === choice.target)) choice.target = 'none';
     const tc = parseTargetChoice(choice.target);
+    choice.realism = { ...realism };
     if (mode === 'campaign') {
       const activeM = cmpMissions.find((x) => x.id === pickedMissionId);
+      const acName = aircraftNameOf(choice.aircraft);
       summary.textContent = activeM
-        ? `Day ${campaign.day} T${campaign.turn} · ${activeM.kind}: ${activeM.title} · TSR-2 GR.2 (${opts.loadouts.find((l) => l.id === cmpLoadoutId)?.name ?? cmpLoadoutId})`
-        : 'Operation Northern Watch';
+        ? `Day ${campaign.day} T${campaign.turn} · ${acName} · ${activeM.kind}: ${activeM.title} · ${describeRealism(realism)}`
+        : `Operation Northern Watch · ${acName}`;
     } else {
-      summary.textContent = describeChoice(choice, curLoadouts.find((l) => l.id === choice.loadout)?.name, tc ? opts.targetName?.(tc.id) : undefined);
+      summary.textContent = `${describeChoice(choice, curLoadouts.find((l) => l.id === choice.loadout)?.name, tc ? opts.targetName?.(tc.id) : undefined)} · ${describeRealism(realism)}`;
     }
   };
 
@@ -580,10 +918,14 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       if (!ready) return;
       if (mode === 'campaign') {
         applyCampaignToChoice();
+        campaign.difficulty = realism.enemySkill;
+        choice.difficulty = realism.enemySkill;
+        choice.realism = { ...realism };
         saveCampaign(campaign);
       } else {
         delete choice.campaign;
-        delete choice.difficulty;
+        choice.difficulty = realism.enemySkill;
+        choice.realism = { ...realism };
       }
       window.removeEventListener('keydown', onKey);
       const final = sanitizeChoice(choice);
@@ -598,7 +940,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     };
     const onKey = (e: KeyboardEvent): void => {
       const t = e.target as HTMLElement | null;
-      if (e.code === 'Enter' && !(t && t.tagName === 'BUTTON')) go();
+      if (e.code === 'Enter' && !(t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT' || t.tagName === 'SELECT'))) go();
     };
     window.addEventListener('keydown', onKey);
     fly.addEventListener('click', go);

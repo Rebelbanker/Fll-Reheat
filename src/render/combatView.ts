@@ -4,7 +4,8 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
-import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type Engagement, type Strike, type Vec3 } from '../sim';
+import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3, type WingmanState } from '../sim';
+import { EjectionView } from './ejectionView';
 import { velocityAttitude } from '../sim/combat/engagement';
 import { modelOrientation, toThree } from './frames';
 import { makeAim9L } from './sidewinder';
@@ -180,6 +181,8 @@ export class CombatView {
   readonly group = new Group();
   private readonly templates = new Map<string, Object3D>();
   private readonly drawn = new Map<string, TargetDraw>();
+  private wingmanMesh: Group | null = null;
+  private wingmanAcId = '';
   private readonly missiles = new Map<string, { root: Group; flame: Mesh; last: Vector3 | null }>();
   private readonly smoke = new Puffs(SMOKE_MAX, false);
   private readonly glow = new Puffs(GLOW_MAX, true);
@@ -202,19 +205,54 @@ export class CombatView {
   private readonly tmp2 = new Vector3();
   private lastEmit = 0;
   /** The weapons range, bombs in flight and craters (build W1). */
-  private readonly strikeView = new StrikeView({
-    glow: (p, nowS, life, size, k) => this.glow.add(p, nowS, life, size, k),
-    smoke: (p, nowS, life, size, shade) => this.smoke.add(p, nowS, life, size, shade),
-  });
+  private readonly strikeView: StrikeView;
+  private readonly ejectionView: EjectionView;
 
   constructor(private readonly envMap: Texture | null, private readonly maxAnisotropy: number) {
+    const fxSink = {
+      glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => this.glow.add(p, nowS, life, size, k),
+      smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number) => this.smoke.add(p, nowS, life, size, shade),
+    };
+    this.strikeView = new StrikeView(fxSink);
+    this.ejectionView = new EjectionView(fxSink);
     this.vapour.points.renderOrder = 10;
-    this.group.add(this.vapour.points, this.smoke.points, this.glow.points, this.flares.points, this.tracers.points, this.strikeView.group);
+    this.group.add(this.vapour.points, this.smoke.points, this.glow.points, this.flares.points, this.tracers.points, this.strikeView.group, this.ejectionView.group);
   }
 
   /** Draw this strike system's range (called again whenever the flight restarts). */
   setStrike(strike: Strike): void {
     this.strikeView.setStrike(strike);
+  }
+
+  /** Update Soviet warship AAA/CIWS tracers and proximity-fuzed flak bursts. */
+  updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
+    this.strikeView.updateNavalFire(projectiles, bursts, nowS);
+  }
+
+  /** Update the 3D Martin-Baker ejection seat & parachute canopy. */
+  updateEjection(state: EjectionState, nowS: number): void {
+    this.ejectionView.update(state, nowS);
+  }
+
+  /** Position or hide the friendly AI wingman (VULCAN 2 / DEVIL 2) in formation or combat. */
+  updateWingman(w: WingmanState | null, ahead: number): void {
+    if (!w || !w.active || !w.alive) {
+      if (this.wingmanMesh) this.wingmanMesh.visible = false;
+      return;
+    }
+    if (!this.wingmanMesh || this.wingmanAcId !== w.aircraftId) {
+      if (this.wingmanMesh) this.group.remove(this.wingmanMesh);
+      const isF4 = w.aircraftId === 'f-4j';
+      const built = buildSimpleAircraftMesh(isF4 ? 'f-15c' : 'tornado-gr1');
+      if (!built) return;
+      this.wingmanMesh = built.group;
+      this.wingmanAcId = w.aircraftId;
+      this.group.add(built.group);
+    }
+    const mesh = this.wingmanMesh;
+    mesh.visible = true;
+    toThree({ x: w.pos.x + w.vel.x * ahead, y: w.pos.y + w.vel.y * ahead, z: w.pos.z + w.vel.z * ahead }, mesh.position);
+    modelOrientation(w.q, mesh.quaternion);
   }
 
   /** Load a target's 3D model (already at real size and in model axes) once; every target of that kind uses a copy. */

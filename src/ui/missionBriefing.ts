@@ -1,6 +1,8 @@
 import type { CampaignState, GeneratedMission, TurnDebrief } from '../campaign/engine';
 import { buildBriefingDossier } from '../campaign/narrative';
-import { loadoutLine, type LoadoutCard, type MissionChoice } from '../mission/mission';
+import { createCampaignSave, exportSaveToFile, upsertBrowserSave } from '../campaign/saves';
+import { AIRCRAFT_CHOICES, AIRCRAFT_SKINS, loadoutLine, realismForChoice, type LoadoutCard, type MissionChoice } from '../mission/mission';
+import { describeRealism } from '../mission/realism';
 import { drawCampaignStrategicMap } from './theaterMap';
 
 // Dedicated full-screen 1986 RAF / NATO Mission Briefing Room & Post-Sortie Narrative Debrief.
@@ -11,6 +13,7 @@ export interface MissionBriefingOptions {
   campaign: CampaignState;
   mission: GeneratedMission;
   choice: MissionChoice;
+  aircraftName?: string;
   loadout?: LoadoutCard;
   weaponsList: string[];
 }
@@ -36,17 +39,22 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
 export function showMissionBriefing(opts: MissionBriefingOptions): Promise<BriefingResult> {
   const root = document.getElementById('mission') as HTMLElement;
   const { campaign: c, mission: m, choice, loadout, weaponsList } = opts;
-  const d = buildBriefingDossier(c, m);
+  const acName = opts.aircraftName ?? AIRCRAFT_CHOICES.find((a) => a.id === choice.aircraft)?.name ?? choice.aircraft;
+  const skinName = choice.skin ? AIRCRAFT_SKINS[choice.aircraft]?.find((s) => s.id === choice.skin)?.name : undefined;
+  const callsign = choice.aircraft === 'f-4j' ? 'DEVIL 1' : 'VULCAN 1';
+  const acLabel = skinName ? `${acName} · ${skinName}` : acName;
+  const d = buildBriefingDossier(c, m, acName);
 
   // ---- Header ----
   const roeEl = el('span', { class: `roe-badge roe-${d.roeTone}` }, d.roeBadge);
   const topBar = el('div', { class: 'brief-top' },
     el('span', { class: 'brand' }, d.classification),
     roeEl);
+  const realismDesc = describeRealism(realismForChoice(choice));
   const head = el('header', { class: 'brief-head' },
     topBar,
     el('h1', {}, `${m.kind}: ${m.title}`),
-    el('p', { class: 'brief-sub' }, `Day ${c.day} · Turn ${c.turn} · ${d.zuluClock} · Weather: ${c.weather.toUpperCase()} · Difficulty: ${c.difficulty.toUpperCase()} · Callsign: VULCAN 1 (BAC TSR-2 GR.2)`));
+    el('p', { class: 'brief-sub' }, `Day ${c.day} · Turn ${c.turn} · ${d.zuluClock} · Weather: ${c.weather.toUpperCase()} · Realism: ${realismDesc} · Callsign: ${callsign} (${acLabel})`));
 
   // ---- Left Column: Dynamic War Narrative + Flight Plan + Tactical Guide ----
   const narrativeCard = el('div', { class: 'brief-box brief-narrative' },
@@ -87,7 +95,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const mapCanvas = el('canvas', { width: '920', height: '440', class: 'brief-map' }) as HTMLCanvasElement;
   drawCampaignStrategicMap(mapCanvas, c, m);
   const mapCard = el('div', { class: 'brief-box' },
-    el('div', { class: 'brief-kicker' }, 'THEATER PLOT · BIKF → IP (Alt+N) → TARGET'),
+    el('div', { class: 'brief-kicker' }, 'THEATER PLOT · BIKF → IP (Shift+N) → TARGET'),
     mapCanvas);
 
   const threatRows = d.threatIntel.map((t) => el('div', { class: `threat-row sev-${t.severity}` },
@@ -123,7 +131,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const launchBtn = el('button', { type: 'button', class: 'fly' }, launchLabel);
   const btnWrap = el('div', { class: 'brief-actions' }, backBtn, resetBtn, launchIpBtn, launchBtn);
   const summary = el('div', { class: 'summary' },
-    `BAC TSR-2 GR.2 · ${loadout?.name ?? choice.loadout} · ${departLabel} · Alt+N skips cruise / RTB`);
+    `${acLabel} · ${loadout?.name ?? choice.loadout} · ${departLabel} · ${realismDesc}`);
   const footer = el('footer', {}, summary, btnWrap);
 
   root.replaceChildren(
@@ -162,7 +170,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
 }
 
 /** Show the narrative-rich Campaign Turn Debrief modal after a sortie completes. */
-export function showCampaignDebriefModal(debrief: TurnDebrief, nextState: CampaignState): Promise<void> {
+export function showCampaignDebriefModal(debrief: TurnDebrief, nextState: CampaignState, aircraftId?: string): Promise<void> {
   const dialog = document.getElementById('endmission') as HTMLElement;
   const contLabel = nextState.status === 'victory'
     ? 'View Victory Briefing'
@@ -170,6 +178,18 @@ export function showCampaignDebriefModal(debrief: TurnDebrief, nextState: Campai
       ? 'View Evacuation Dispatch'
       : `Continue to Day ${nextState.day} · Turn ${nextState.turn}`;
   const cont = el('button', { type: 'button', class: 'fly small' }, contLabel);
+  const exportBtn = el('button', { type: 'button', class: 'card' }, 'Save Progress (.json)');
+  const exportNote = el('p', { style: 'margin:8px 0 0;font-size:12px;color:#8ad4ff;min-height:16px;' }, '');
+  exportBtn.addEventListener('click', () => {
+    const snap = createCampaignSave(nextState, `Day ${nextState.day} Turn ${nextState.turn} · After Turn ${debrief.turnCompleted} (${debrief.outcome})`, { aircraft: aircraftId });
+    upsertBrowserSave(snap);
+    void exportSaveToFile(snap).then(
+      (fn) => { exportNote.textContent = `Saved ${fn} — store it in savedmissions/ to reload anytime.`; },
+      (err) => {
+        if ((err as { name?: string })?.name !== 'AbortError') exportNote.textContent = `Save failed: ${(err as Error).message}`;
+      },
+    );
+  });
   const outcomeTone = debrief.outcome === 'SUCCESS' ? '#7dff8e' : debrief.outcome === 'PARTIAL' ? '#ffd24a' : '#ff6b63';
   const box = el('div', { class: 'box', style: 'width:min(640px,94vw);max-height:86vh;overflow-y:auto;' },
     el('div', { style: 'font-size:11px;letter-spacing:0.18em;color:#ffd24a;margin-bottom:4px;' }, 'NATO INTELLIGENCE DEBRIEF · OPERATION NORTHERN WATCH'),
@@ -182,7 +202,8 @@ export function showCampaignDebriefModal(debrief: TurnDebrief, nextState: Campai
       ? el('p', { style: `color:${nextState.status === 'victory' ? '#7dff8e' : '#ff6b63'};font-weight:700;margin-top:12px;font-size:14px;` },
         `${nextState.status === 'victory' ? 'CAMPAIGN VICTORY' : 'EVACUATION OF ICELAND'}: ${nextState.statusReason ?? ''}`)
       : null,
-    el('div', { class: 'buttons', style: 'margin-top:14px;' }, cont));
+    exportNote,
+    el('div', { class: 'buttons', style: 'margin-top:12px;' }, exportBtn, cont));
   dialog.replaceChildren(box);
   dialog.hidden = false;
   cont.focus();

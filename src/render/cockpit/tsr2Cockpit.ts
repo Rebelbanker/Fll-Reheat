@@ -616,10 +616,9 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     conR.text(k, -0.09 + i * 0.06, -0.2, 0.0034);
     conR.knob(-0.09 + i * 0.06, -0.235, 0.008, 0.012, -90 + i * 50);
   });
-  conR.text('NVG', -0.06, -0.275, 0.0038);
-  conR.toggle(-0.06, -0.29, -1);
-  conR.text('STROBE', 0.04, -0.275, 0.0038);
-  conR.toggle(0.04, -0.29, 1);
+  conR.text('NAV LTS', -0.06, -0.275, 0.0038, { color: '#9ee8ff' });
+  conR.toggle(-0.06, -0.292, null);
+  conR.text('EXT MODE', 0.04, -0.275, 0.0034);
 
   conR.group(0, -0.42, cw - 0.03, 0.13, 'OXYGEN');
   conR.addLocal(new CylinderGeometry(0.03, 0.032, 0.02, 24).rotateX(Math.PI / 2), 'knob', -0.05, -0.42, 0.01);
@@ -641,9 +640,11 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     bay: liveToggle(conR, armU[2], 0.35, M.metal),
     fuze: liveToggle(conR, armU[3], 0.35, M.metal),
     armLamp: new LiveText(conR, 0, 0.259, 0.238, 0.036),
+    navSwitch: liveToggle(conR, -0.06, -0.292, M.metal),
+    navLamp: new LiveText(conR, 0.045, -0.293, 0.092, 0.022),
   };
-  for (const part of [live.tfrSwitch, live.clearance, live.ride, live.master, live.trigger, live.bay, live.fuze] as Array<LiveToggle | LiveKnob>) art.add(part.group);
-  art.add(live.tfrLamp.mesh, live.armLamp.mesh);
+  for (const part of [live.tfrSwitch, live.clearance, live.ride, live.master, live.trigger, live.bay, live.fuze, live.navSwitch] as Array<LiveToggle | LiveKnob>) art.add(part.group);
+  art.add(live.tfrLamp.mesh, live.armLamp.mesh, live.navLamp.mesh);
   const pad = (panel: typeof conL, u: number, v: number, w: number, h: number, token: string) => {
     const m = clickPad(panel, u, v, w, h, token);
     pickables.push(m);
@@ -658,6 +659,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   pad(conR, armU[3], 0.35, 0.03, 0.036, 'do:fuzeToggle');
   armButtons.forEach(([, token], i) => pad(conR, -0.1 + i * 0.03, 0.292, 0.027, 0.018, token));
   pad(conR, 0.1, 0.335, 0.056, 0.04, 'do:jettisonStores');
+  pad(conR, -0.01, -0.29, 0.18, 0.048, 'do:navLights');
 
   // The two levers on the left console. Both swing fore and aft about a pivot on the console top: forward is down.
   const consoleLever = (u: number, v: number, kind: 'wheel' | 'grip'): Group => {
@@ -921,6 +923,9 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     inner.rotation.x = inp.gearDown ? -0.55 : 0.55;
     (flapLever.userData.inner as Group).rotation.x = 0.55 - Math.max(0, Math.min(1, s.flapPos)) * 1.1;
     if (c.bomber) updateLive(c.bomber, c.now);
+    const nl = c.navLights ?? 'off';
+    live.navSwitch.set(nl === 'steady' ? 1 : nl === 'flash' ? 0 : -1);
+    live.navLamp.set([{ t: nl === 'off' ? 'NAV OFF' : nl === 'flash' ? 'NAV FLASH' : 'NAV STEADY', c: nl === 'off' ? DIM_LAMP : GREEN_LAMP }]);
     hud.draw(c);
     frame++;
     if (c.now - lastDraw > 66) {

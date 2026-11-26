@@ -1,9 +1,10 @@
 // The quick-start choices: how they turn into game options, how bad input is cleaned up, and that an air start really does hold its height and speed.
 import { describe, expect, it } from 'vitest';
 import { DEG, SIM_DT, WEATHER_PRESETS, flatRunwayWorld, flatWorld, neutralInput, startAirborne, trimThrottle } from '../src/sim';
+import { aircraftById } from '../src/data/aircraft';
 import {
   AIRCRAFT_CHOICES, GRAPHICS_PRESETS, START_ALTITUDES_FT, START_PLACES, applyChoice, applyGraphicsParam, choiceFromParams, compassName, defaultChoice,
-  describeChoice, fuelKgFor, placeById, sanitizeChoice, showsMissionScreen, startAltitudeMslM, startSpeedKt, weatherCards,
+  describeChoice, fuelKgFor, placeById, recommendedLoadoutForAircraft, sanitizeChoice, showsMissionScreen, startAltitudeMslM, startSpeedKt, weatherCards,
 } from '../src/mission/mission';
 import { FT, KT, loadSpec, runway } from './helpers';
 
@@ -121,6 +122,47 @@ describe('turning choices into game options', () => {
     expect(c).toMatchObject({ weather: 'storm', start: 'air', place: 'akureyri', altitudeFt: 30000, fuel: 'full', graphics: 'best' });
     expect(choiceFromParams(q('end=28')).start).toBe('28');
     expect(choiceFromParams(q('at=nowhere&alt=abc')).start).toBe('auto');
+  });
+  it('preserves chosen aircraft and squadron skin in campaign choices across URL round-trip', () => {
+    const f4 = { ...defaultChoice(), aircraft: 'f-4j', campaign: 't1-recon-shadow', loadout: 'fleet-cap', start: 'ip' as const };
+    const f4Back = choiceFromParams(applyChoice(q(''), f4));
+    expect(f4Back.aircraft).toBe('f-4j');
+    expect(f4Back.campaign).toBe('t1-recon-shadow');
+    expect(f4Back.loadout).toBe('fleet-cap');
+    expect(f4Back.start).toBe('ip');
+
+    const gr3a = { ...defaultChoice(), aircraft: 'tsr2-gr3a', skin: '617-arctic', campaign: 't2-maritime', loadout: 'maritime-strike' };
+    const gr3aBack = choiceFromParams(applyChoice(q(''), gr3a));
+    expect(gr3aBack.aircraft).toBe('tsr2-gr3a');
+    expect(gr3aBack.skin).toBe('617-arctic');
+    expect(gr3aBack.campaign).toBe('t2-maritime');
+  });
+  it('resolves a valid flyable campaign loadout for every flyable aircraft and mission role', () => {
+    const missionRoles: Array<[string, string]> = [
+      ['RECON', 'bvr-skyflash'],
+      ['CAP', 'bvr-skyflash'],
+      ['ANTI-SHIP', 'maritime-strike'],
+      ['AIRFIELD STRIKE', 'strike-lgb'],
+      ['SEAD', 'sead-alarm'],
+      ['CAS', 'cas-maverick'],
+    ];
+    for (const ac of AIRCRAFT_CHOICES) {
+      const acSpec = aircraftById(ac.id);
+      const cards = (acSpec.loadouts ?? []).map((l) => ({
+        id: l.id, name: l.name, blurb: l.blurb, extraKg: 0, comingIn: l.comingIn,
+      }));
+      const flyableIds = new Set(cards.filter((c) => !c.comingIn).map((c) => c.id));
+      for (const [kind, preferred] of missionRoles) {
+        const resolved = recommendedLoadoutForAircraft(kind, preferred, cards);
+        expect(flyableIds.has(resolved), `${ac.id} on ${kind} -> ${resolved}`).toBe(true);
+      }
+      // Verify role-appropriate picks on F-4J Phantom II
+      if (ac.id === 'f-4j') {
+        expect(recommendedLoadoutForAircraft('RECON', 'bvr-skyflash', cards)).toBe('fleet-cap');
+        expect(recommendedLoadoutForAircraft('SEAD', 'sead-alarm', cards)).toBe('sead-wild-weasel');
+        expect(recommendedLoadoutForAircraft('CAS', 'cas-maverick', cards)).toBe('cluster-strike');
+      }
+    }
   });
 });
 

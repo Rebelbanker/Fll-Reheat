@@ -32,7 +32,8 @@
     "kind": {
       "enum": [
         "drone",
-        "bomber"
+        "bomber",
+        "fighter"
       ]
     },
     "lengthM": {

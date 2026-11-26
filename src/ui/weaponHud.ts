@@ -1,6 +1,27 @@
 import { Vector3, type PerspectiveCamera } from 'three';
 import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type Vec3 } from '../sim';
 import { toThree } from '../render/frames';
+import type { HudRealism } from '../mission/realism';
+
+export interface WaypointMarker {
+  label: string;
+  pos: Vec3;
+  color: string;
+  primary?: boolean;
+}
+
+export interface WeaponHudOptions {
+  hudMode?: HudRealism;
+  waypoints?: readonly WaypointMarker[];
+}
+
+export interface ClickableTarget {
+  kind: 'air' | 'ground';
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
 
 // The weapons symbols over the view (build W3), drawn on a transparent canvas in screen pixels so they work in every camera:
 //  - a box round the target picked with T, its name and distance (an arrow at the edge of the screen when it is off screen);
@@ -27,6 +48,7 @@ export class WeaponHud {
   private readonly v = new Vector3();
   private readonly fwd = new Vector3();
   private dpr = 1;
+  private clickables: ClickableTarget[] = [];
 
   constructor(parent: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -52,27 +74,191 @@ export class WeaponHud {
     return { x: ((this.v.x + 1) / 2) * window.innerWidth, y: ((1 - this.v.y) / 2) * window.innerHeight, front };
   }
 
+  /** Return the nearest on-screen target box within `radiusPx` of a mouse click (used for Arcade click-to-target). */
+  pickAt(clientX: number, clientY: number, radiusPx = 30): ClickableTarget | null {
+    let best: ClickableTarget | null = null;
+    let bestD = radiusPx;
+    for (const c of this.clickables) {
+      const d = Math.hypot(c.x - clientX, c.y - clientY);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
+  private drawEdgeArrow(
+    c: CanvasRenderingContext2D,
+    p: { x: number; y: number; front: boolean },
+    W: number,
+    H: number,
+    label: string,
+    col: string,
+  ): void {
+    let dx = p.x - W / 2;
+    let dy = p.y - H / 2;
+    if (!p.front) { dx = -dx; dy = -dy; }
+    const k = Math.min((W / 2 - 42) / Math.max(Math.abs(dx), 1e-6), (H / 2 - 42) / Math.max(Math.abs(dy), 1e-6));
+    const ex = W / 2 + dx * k;
+    const ey = H / 2 + dy * k;
+    const a = Math.atan2(dy, dx);
+    c.fillStyle = col;
+    c.beginPath();
+    c.moveTo(ex + Math.cos(a) * 14, ey + Math.sin(a) * 14);
+    c.lineTo(ex + Math.cos(a + 2.5) * 11, ey + Math.sin(a + 2.5) * 11);
+    c.lineTo(ex + Math.cos(a - 2.5) * 11, ey + Math.sin(a - 2.5) * 11);
+    c.closePath();
+    c.fill();
+    c.fillText(label, Math.min(Math.max(ex - 64, 8), W - 230), ey + (ey > H / 2 ? -18 : 24));
+  }
+
+  private drawWaypoints(
+    c: CanvasRenderingContext2D,
+    waypoints: readonly WaypointMarker[],
+    mePos: Vec3,
+    meHeadingDeg: number,
+    camera: PerspectiveCamera,
+    W: number,
+    H: number,
+  ): void {
+    for (const wp of waypoints) {
+      const p = this.project(wp.pos, camera);
+      const dxW = wp.pos.x - mePos.x;
+      const dyW = wp.pos.y - mePos.y;
+      const distNm = Math.hypot(dxW, dyW) / 1852;
+      const distText = distNm >= 10 ? `${distNm.toFixed(0)} NM` : `${distNm.toFixed(1)} NM`;
+      const brgDeg = Math.round(((Math.atan2(dxW, dyW) / DEG) + 360) % 360) % 360;
+      const brgStr = String(brgDeg).padStart(3, '0');
+      const onScreen = p.front && p.x > 20 && p.x < W - 20 && p.y > 20 && p.y < H - 20;
+      c.strokeStyle = wp.color;
+      c.fillStyle = wp.color;
+
+      if (onScreen) {
+        const s = wp.primary ? 13 : 8;
+        c.lineWidth = wp.primary ? 2.1 : 1.5;
+        c.beginPath();
+        c.moveTo(p.x, p.y - s);
+        c.lineTo(p.x + s, p.y);
+        c.lineTo(p.x, p.y + s);
+        c.lineTo(p.x - s, p.y);
+        c.closePath();
+        c.stroke();
+        if (wp.primary) {
+          // Outer SF2-style corner cross-ticks on the active next waypoint
+          c.beginPath();
+          c.moveTo(p.x, p.y - s - 5); c.lineTo(p.x, p.y - s - 1);
+          c.moveTo(p.x, p.y + s + 1); c.lineTo(p.x, p.y + s + 5);
+          c.moveTo(p.x - s - 5, p.y); c.lineTo(p.x - s - 1, p.y);
+          c.moveTo(p.x + s + 1, p.y); c.lineTo(p.x + s + 5, p.y);
+          c.stroke();
+          c.fillText(`WPT · ${wp.label}`, p.x + s + 8, p.y - 1);
+          c.fillText(`${distText} · BRG ${brgStr}°`, p.x + s + 8, p.y + 13);
+        } else {
+          c.fillText(`${wp.label}  ${distText}`, p.x + s + 6, p.y + 4);
+        }
+        c.lineWidth = 1.6;
+      } else if (wp.primary) {
+        this.drawEdgeArrow(c, p, W, H, `WPT · ${wp.label}  ${distText}`, wp.color);
+      }
+
+      // Top-center Strike Fighters 2 Next Waypoint steering cue bar for the active waypoint
+      if (wp.primary) {
+        let rel = ((brgDeg - meHeadingDeg + 540) % 360) - 180;
+        if (Math.abs(rel) < 0.5) rel = 0;
+        const steer = Math.abs(rel) <= 6
+          ? '▲ ON COURSE'
+          : rel < 0
+            ? `◄ TURN LEFT ${Math.round(Math.abs(rel))}°`
+            : `TURN RIGHT ${Math.round(rel)}° ►`;
+        const cue = `◆ NEXT WPT: ${wp.label}  ·  ${distText}  ·  BRG ${brgStr}°  ·  ${steer}`;
+        c.save();
+        c.font = 'bold 12px ui-monospace, Menlo, Consolas, monospace';
+        const tw = c.measureText(cue).width;
+        const bw = tw + 24;
+        const bx = (W - bw) / 2;
+        const by = 14;
+        c.shadowBlur = 0;
+        c.fillStyle = 'rgba(8,14,22,0.72)';
+        c.strokeStyle = wp.color;
+        c.lineWidth = 1.4;
+        c.beginPath();
+        c.roundRect(bx, by, bw, 26, 6);
+        c.fill();
+        c.stroke();
+        c.fillStyle = wp.color;
+        c.textAlign = 'center';
+        c.fillText(cue, W / 2, by + 17);
+        c.restore();
+      }
+    }
+  }
+
   /**
-   * `inCockpit`: the head-up display on the glass draws the bombing sight itself (the pipper and the box on the ground target, held at the edge of the
-   * glass when they fall off it), so this screen layer leaves them out; drawn here they sat on the instrument panel, outside the head-up display.
-   * It also leaves out the Sidewinder seeker circle: in the cockpit that sat as a dotted circle round the head-up display's waterline mark (A4). The
-   * seeker's state is still in the status words along the bottom.
+   * `inCockpit`: in SF2 Standard mode, the cockpit glass HUD draws the bombing sight & seeker circle so this layer leaves them out.
+   * `opts.hudMode === 'instruments-only'`: suppresses all 2D screen overlays/boxes/status lines (pure cockpit instruments).
+   * `opts.hudMode === 'arcade'`: shows SF2-style floating target boxes for nearby hostiles & designated targets (even in cockpit) plus click-to-target.
    */
-  draw(eng: Engagement | null, camera: PerspectiveCamera, hidden: boolean, bomber?: BomberStatus, inCockpit = false): void {
+  draw(eng: Engagement | null, camera: PerspectiveCamera, hidden: boolean, bomber?: BomberStatus, inCockpit = false, opts: WeaponHudOptions = {}): void {
     const c = this.ctx;
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    this.clickables.length = 0;
     if (!eng || hidden) return;
     const W = window.innerWidth;
     const H = window.innerHeight;
     const me = eng.b.entity('me');
     if (!me) return;
+    const hudMode: HudRealism = opts.hudMode ?? 'normal';
+    const arcade = hudMode === 'arcade';
     c.lineWidth = 1.6;
     c.font = '12px ui-monospace, Menlo, Consolas, monospace';
     c.shadowColor = 'rgba(0,0,0,0.85)';
     c.shadowBlur = 3;
 
-    // The picked target.
+    // 3D-projected Waypoint / Objective diamonds (when Waypoints = 'full').
+    if (opts.waypoints && opts.waypoints.length > 0) {
+      const nose = qRotate(me.q, { x: 1, y: 0, z: 0 });
+      const meHeadingDeg = ((Math.atan2(nose.x, nose.y) / DEG) + 360) % 360;
+      this.drawWaypoints(c, opts.waypoints, me.pos, meHeadingDeg, camera, W, H);
+    }
+
+    // Instruments Only: zero magic target boxes, missile dots, seeker overlays or bottom weapon status lines.
+    if (hudMode === 'instruments-only') return;
+
+    // Arcade non-HUD target boxes for nearby un-designated hostiles (click any box or press T/E to select).
+    if (arcade) {
+      for (const at of eng.targets) {
+        if (at.down || at.id === eng.designatedId) continue;
+        const r = length(sub(at.entity.pos, me.pos));
+        if (r > 75_000) continue;
+        const p = this.project(at.entity.pos, camera);
+        if (!p.front || p.x < 12 || p.x > W - 12 || p.y < 12 || p.y > H - 12) continue;
+        const col = at.team === 'blue' ? '#66d9ff' : 'rgba(255,115,96,0.82)';
+        c.strokeStyle = col;
+        c.fillStyle = col;
+        c.strokeRect(p.x - 9, p.y - 9, 18, 18);
+        c.fillText(`${at.data.name.split(' ')[0]} ${(r / 1852).toFixed(0)}NM`, p.x + 12, p.y + 4);
+        if (at.team !== 'blue') this.clickables.push({ kind: 'air', id: at.id, name: at.data.name, x: p.x, y: p.y });
+      }
+      // Show up to 10 nearest live ground/naval targets within 28 NM in Arcade mode.
+      const desUid = eng.strike.designatedUid;
+      const nearbyGround = eng.strike.ground
+        .filter((g) => !g.destroyed && !g.type.scoring && g.uid !== desUid)
+        .map((g) => ({ g, r: length(sub(g.pos, me.pos)) }))
+        .filter((x) => x.r < 52_000)
+        .sort((a, b) => a.r - b.r)
+        .slice(0, 10);
+      for (const { g, r } of nearbyGround) {
+        const p = this.project(g.pos, camera);
+        if (!p.front || p.x < 12 || p.x > W - 12 || p.y < 12 || p.y > H - 12) continue;
+        const col = g.type.kind === 'sam' || g.type.kind === 'ship' ? 'rgba(255,140,84,0.82)' : 'rgba(255,204,77,0.72)';
+        c.strokeStyle = col;
+        c.fillStyle = col;
+        c.strokeRect(p.x - 8, p.y - 8, 16, 16);
+        c.fillText(`${g.type.name} ${(r / 1852).toFixed(1)}NM`, p.x + 11, p.y + 4);
+        this.clickables.push({ kind: 'ground', id: g.uid, name: g.type.name, x: p.x, y: p.y });
+      }
+    }
+
+    // The picked air target.
     const t = eng.target(eng.designatedId);
     if (t && !t.down) {
       const p = this.project(t.entity.pos, camera);
@@ -86,22 +272,27 @@ export class WeaponHud {
         const s = 14;
         c.strokeRect(p.x - s, p.y - s, 2 * s, 2 * s);
         c.fillText(label, p.x + s + 6, p.y - s + 10);
+        if (arcade) this.clickables.push({ kind: 'air', id: t.id, name: t.data.name, x: p.x, y: p.y });
       } else {
-        // An arrow at the edge of the screen pointing the way to turn.
-        let dx = p.x - W / 2;
-        let dy = p.y - H / 2;
-        if (!p.front) { dx = -dx; dy = -dy; }
-        const k = Math.min((W / 2 - 40) / Math.max(Math.abs(dx), 1e-6), (H / 2 - 40) / Math.max(Math.abs(dy), 1e-6));
-        const ex = W / 2 + dx * k;
-        const ey = H / 2 + dy * k;
-        const a = Math.atan2(dy, dx);
-        c.beginPath();
-        c.moveTo(ex + Math.cos(a) * 14, ey + Math.sin(a) * 14);
-        c.lineTo(ex + Math.cos(a + 2.5) * 12, ey + Math.sin(a + 2.5) * 12);
-        c.lineTo(ex + Math.cos(a - 2.5) * 12, ey + Math.sin(a - 2.5) * 12);
-        c.closePath();
-        c.fill();
-        c.fillText(label, Math.min(Math.max(ex - 60, 8), W - 220), ey + (ey > H / 2 ? -18 : 26));
+        this.drawEdgeArrow(c, p, W, H, label, col);
+      }
+    }
+
+    // In Arcade mode, also always box + edge-arrow the designated ground/naval target (even in cockpit or before selecting bombs).
+    if (arcade && bomber?.target && !bomber.target.destroyed) {
+      const gt = bomber.target;
+      const p = this.project(gt.pos, camera);
+      const label = `TGT: ${gt.name}  ${(gt.rangeM / 1852).toFixed(1)} NM`;
+      const col = bomber.armed ? GREEN : AMBER;
+      c.strokeStyle = col;
+      c.fillStyle = col;
+      const onScreen = p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H;
+      if (onScreen) {
+        c.strokeRect(p.x - 13, p.y - 13, 26, 26);
+        c.fillText(label, p.x + 17, p.y - 6);
+        this.clickables.push({ kind: 'ground', id: gt.uid, name: gt.name, x: p.x, y: p.y });
+      } else {
+        this.drawEdgeArrow(c, p, W, H, label, col);
       }
     }
 
@@ -216,6 +407,13 @@ export class WeaponHud {
       if (t.mode === 'flyup') lines.push({ text: 'TERRAIN FOLLOWING: FLY UP', col: RED });
       else if (t.mode === 'on') lines.push({ text: `Terrain following ON · ${t.clearanceFt} ft · ${t.ride} ride (K off)`, col: GREEN });
       else if (t.mode === 'standby') lines.push({ text: `Terrain following waiting: ${t.reason}`, col: AMBER });
+    }
+    // F-4J centerline 20mm Vulcan gunpod rounds remaining (Space fires)
+    if (eng.playerGunMaxRounds > 0) {
+      lines.push({
+        text: `SUU-23/A 20mm Vulcan · ${eng.playerGunRounds} rds (Space)`,
+        col: eng.playerGunFiring ? GREEN : eng.playerGunRounds === 0 ? AMBER : WHITE,
+      });
     }
     // Flares and chaff left (X and C drop them).
     if (eng.carries(PLAYER, 'flare') || eng.carries(PLAYER, 'chaff')) {

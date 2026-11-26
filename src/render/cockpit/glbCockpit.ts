@@ -1,5 +1,6 @@
 import {
-  CircleGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, type Texture, Vector3,
+  CanvasTexture, CircleGeometry, Group, LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
+  type Object3D, type Texture, Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../../data/binary';
@@ -53,6 +54,47 @@ export function buildGlbCockpit(
     const rwrMesh = new Mesh(g, atlasGlow);
     rwrMesh.position.set(0.095, -0.220, -0.576);
     art.add(rwrMesh);
+  }
+
+  // Clickable Exterior Navigation Lights switch placard on the right instrument coaming (so nav lights can always be turned OFF in-cockpit)
+  const navCanvas = document.createElement('canvas');
+  navCanvas.width = 160;
+  navCanvas.height = 56;
+  const navCtx = navCanvas.getContext('2d')!;
+  const navTex = new CanvasTexture(navCanvas);
+  navTex.colorSpace = SRGBColorSpace;
+  navTex.minFilter = LinearFilter;
+  navTex.generateMipmaps = false;
+  let lastNavKey = '';
+  const drawNavPlacard = (mode: string) => {
+    if (mode === lastNavKey) return;
+    lastNavKey = mode;
+    navCtx.fillStyle = '#0e1114';
+    navCtx.fillRect(0, 0, 160, 56);
+    navCtx.strokeStyle = mode === 'off' ? 'rgba(180,190,200,0.45)' : '#52ff88';
+    navCtx.lineWidth = 3;
+    navCtx.strokeRect(2, 2, 156, 52);
+    navCtx.fillStyle = '#9bb2c2';
+    navCtx.font = '700 13px "Helvetica Neue", Arial, sans-serif';
+    navCtx.textAlign = 'center';
+    navCtx.textBaseline = 'middle';
+    navCtx.fillText('EXT NAV LTS [CLICK]', 80, 17);
+    navCtx.fillStyle = mode === 'off' ? '#8c949c' : '#6bff99';
+    navCtx.font = '700 18px "Helvetica Neue", Arial, sans-serif';
+    navCtx.fillText(mode === 'off' ? 'OFF' : mode === 'flash' ? 'FLASH' : 'STEADY', 80, 39);
+    navTex.needsUpdate = true;
+  };
+  drawNavPlacard('flash');
+  {
+    const navSwitchMesh = new Mesh(
+      new PlaneGeometry(0.068, 0.024),
+      new MeshBasicMaterial({ map: navTex, toneMapped: false }),
+    );
+    navSwitchMesh.position.set(0.145, -0.172, -0.548);
+    navSwitchMesh.rotation.y = -0.22;
+    navSwitchMesh.userData.click = () => 'do:navLights';
+    art.add(navSwitchMesh);
+    pickables.push(navSwitchMesh);
   }
 
   interface CockpitCtrl {
@@ -130,6 +172,7 @@ export function buildGlbCockpit(
       if (gearLever) gearLever.obj.quaternion.setFromAxisAngle(gearLever.axis, inp.gearDown ? -0.45 : 0.45);
     }
 
+    drawNavPlacard(c.navLights ?? 'off');
     hud.draw(c);
     if (c.now - lastDraw > 66) {
       lastDraw = c.now;

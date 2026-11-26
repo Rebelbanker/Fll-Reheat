@@ -42,6 +42,8 @@ export interface SimState {
   flapPos: number;
   /** 0 = up, 1 = down and locked. */
   gearPos: number;
+  /** 0 = stowed, 1 = airbrakes fully extended. */
+  speedBrakePos: number;
   nzInt: number;
   /** Kinetic-heating level: 0 cold, 1 = the heat budget is used up (see thermal.ts). */
   heatSoak: number;
@@ -196,6 +198,7 @@ export class Simulation {
       steer: 0,
       flapPos: flapSetting,
       gearPos: gearDown ? 1 : 0,
+      speedBrakePos: 0,
       nzInt: 0,
       heatSoak: 0,
       heatMinutesLeft: null,
@@ -270,6 +273,9 @@ export class Simulation {
     const flapTarget = clamp(input.flapSetting, 0, spec.aero.flaps.length - 1);
     const flapRate = spec.controls.flapRatePerS * fxd.controlRate;
     s.flapPos += clamp(flapTarget - s.flapPos, -flapRate * dt, flapRate * dt);
+    const sbTarget = input.speedBrake ? 1 : 0;
+    const sbRate = 0.85 * Math.max(fxd.controlRate, 0.35);
+    s.speedBrakePos = clamp(s.speedBrakePos + clamp(sbTarget - s.speedBrakePos, -sbRate * dt, sbRate * dt), 0, 1);
 
     // ---- Engines ----
     const air0 = atmosphere(s.pos.z, this.deltaT);
@@ -408,6 +414,7 @@ export class Simulation {
       air,
       flapPos: s.flapPos,
       gearPos: s.gearPos,
+      speedBrakePos: s.speedBrakePos,
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
     });
     const gear = computeGear(
@@ -464,6 +471,7 @@ export class Simulation {
       air,
       flapPos: s.flapPos,
       gearPos: s.gearPos,
+      speedBrakePos: s.speedBrakePos,
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
     });
     const e = eulerFromQuat(s.q);

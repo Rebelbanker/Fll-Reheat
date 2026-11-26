@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "id": "yak-38",
-  "name": "Yakovlev Yak-38 Forger-A",
+  "name": "Yakovlev Yak-38M Forger",
   "mass": {
     "emptyKg": 7385,
     "crewKg": 100,
     "fuelCapacityKg": 2750,
-    "defaultFuelKg": 2500,
+    "defaultFuelKg": 2450,
     "referenceMassKg": 9985,
     "inertiaKgM2": {
       "ixx": 25895,
@@ -23,61 +23,65 @@
     "heightM": 4.25
   },
   "aero": {
-    "alphaZeroDeg": -1.5,
+    "alphaZeroDeg": -1.0,
     "clAlphaPerRad": [
       [
         0,
-        3.6
+        2.75
       ],
       [
         0.6,
-        3.85
+        2.9
       ],
       [
         0.85,
-        4
+        2.95
       ],
       [
         1,
-        3.4
+        2.5
       ]
     ],
-    "alphaStallDeg": 20,
+    "alphaStallDeg": 15.5,
     "stallBlendDeg": 3,
     "cd0": [
       [
         0,
-        0.023
+        0.028
       ],
       [
         0.65,
-        0.025
+        0.031
       ],
       [
         0.8,
-        0.032
+        0.042
       ],
       [
-        0.92,
-        0.062
+        0.88,
+        0.068
+      ],
+      [
+        0.95,
+        0.115
       ],
       [
         1.05,
-        0.095
+        0.16
       ]
     ],
     "inducedK": [
       [
         0,
-        0.15
+        0.32
       ],
       [
         0.7,
-        0.17
+        0.36
       ],
       [
         0.95,
-        0.24
+        0.45
       ]
     ],
     "cdGear": 0.024,
@@ -248,11 +252,11 @@
     "spoolUpS": 2.6,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
-    "sfcDry": 0.000022,
-    "sfcReheat": 0.000022,
+    "sfcDry": 0.0000285,
+    "sfcReheat": 0.0000285,
     "militaryDetent": 0.85,
     "reheatDetent": 0.95,
-    "machLimiter": 0.95
+    "machLimiter": 0.92
   },
   "gear": {
     "retractTimeS": 8,
@@ -421,10 +425,10 @@
     "flapRatePerS": 0.15
   },
   "assist": {
-    "nzMax": 6,
+    "nzMax": 5,
     "nzMin": -2,
-    "alphaLimitDeg": 16,
-    "rollRateMaxDegPerS": 150,
+    "alphaLimitDeg": 13.5,
+    "rollRateMaxDegPerS": 135,
     "fullAuthorityMs": 75,
     "blendStartMs": 50,
     "gainAlpha": 1.3,
@@ -444,8 +448,8 @@
     "overspeedLeadS": 3
   },
   "limits": {
-    "machMax": 0.95,
-    "vmoKias": 620,
+    "machMax": 0.92,
+    "vmoKias": 580,
     "overstress": {
       "excessFrac": 0.1,
       "failTimeS": 30
@@ -913,6 +917,23 @@
       ]
     ]
   },
+  "stations": [
+    { "id": "pylon-lo", "name": "Left outer wing pylon", "kind": "pylon", "posM": [-1.2, -2.55, 0.25], "maxKg": 500, "pylonMassKg": 42, "pylonDragAreaM2": 0.032 },
+    { "id": "pylon-li", "name": "Left inner wing pylon", "kind": "pylon", "posM": [-0.8, -1.65, 0.28], "maxKg": 500, "pylonMassKg": 42, "pylonDragAreaM2": 0.032 },
+    { "id": "pylon-ri", "name": "Right inner wing pylon", "kind": "pylon", "posM": [-0.8, 1.65, 0.28], "maxKg": 500, "pylonMassKg": 42, "pylonDragAreaM2": 0.032 },
+    { "id": "pylon-ro", "name": "Right outer wing pylon", "kind": "pylon", "posM": [-1.2, 2.55, 0.25], "maxKg": 500, "pylonMassKg": 42, "pylonDragAreaM2": 0.032 }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Kiev Carrier CAP (2x R-60M)",
+      "blurb": "Two R-60M (AA-8 Aphid) short-range IR missiles for close-in fleet air defense.",
+      "stores": [
+        { "station": "pylon-lo", "weapon": "r-60m" },
+        { "station": "pylon-ro", "weapon": "r-60m" }
+      ]
+    }
+  ],
   "provenance": [
     {
       "fields": [
@@ -925,10 +946,12 @@
         "propulsion.engineCount",
         "propulsion.dryThrustSeaLevelN",
         "propulsion.reheatThrustSeaLevelN",
-        "limits.machMax"
+        "limits.machMax",
+        "stations.*",
+        "loadouts.*"
       ],
       "status": "cited",
-      "note": "Yakovlev Yak-38 Forger-A published specs: length 16.37 m, span 7.32 m, wing area 18.5 m2, empty 7,385 kg, R-27V-300 cruise engine (66.7 kN), Mach 0.95."
+      "note": "Yakovlev Yak-38M Forger published 1986 specs: length 16.37 m, span 7.32 m, clipped wing area 18.5 m2 (high ~540 kg/m2 combat wing loading), empty 7,385 kg, internal fuel 2,750 kg (short ~100-135 NM carrier CAP radius), single non-afterburning R-28V-300 lift-cruise engine (66.7 kN SL dry; 2x RD-38 lift jets used only for VTOL), subsonic max Mach ~0.88-0.92, 4 underwing pylons carrying 2x R-60M (AA-8 Aphid) IR missiles and UPK-23-250 23mm GSh-23L gunpods, no airborne intercept radar."
     },
     {
       "fields": [

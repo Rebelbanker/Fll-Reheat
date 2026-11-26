@@ -39,7 +39,7 @@ const isBombClass = (c: WeaponClass): boolean => c === 'bomb' || c === 'bomb-ret
 
 export type StrikeEvent =
   | { kind: 'bombRelease'; time: number; weapon: string; stationId: string; left: number }
-  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null }
+  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null }
   | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string }
   | { kind: 'selfHit'; time: number; kpa: number; fragmentHits: number; destroyed: boolean; distM: number }
   | { kind: 'bay'; time: number; state: 'opening' | 'open' | 'closing' | 'closed' }
@@ -306,9 +306,36 @@ export class Strike {
   step(dt: number, p: StrikePlayer): void {
     this.time += dt;
     this.player = p;
+    this.stepShips(dt);
     this.stepDoors(dt);
     this.stepRelease(dt, p);
     this.stepBombs(dt, p);
+  }
+
+  /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged, stopping offshore). */
+  private stepShips(dt: number): void {
+    for (const gt of this.ground) {
+      if (gt.destroyed || gt.type.kind !== 'ship') continue;
+      const id = gt.type.id;
+      const baseSpeed = (id === 'ship-kirov' || id === 'ship-slava' || id === 'ship-sovremenny' || id === 'ship-udaloy' || id === 'ship-kashin' || id === 'ship-krivak')
+        ? 12.0
+        : (id === 'ship-kiev' || id === 'ship-kresta2' || id === 'ship-sverdlov')
+          ? 10.5
+          : (id === 'ship-alligator' || id === 'ship-ropucha')
+            ? 8.8
+            : 7.8;
+      const speed = baseSpeed * Math.max(0.25, 1 - gt.damage * 0.65);
+      const sx = Math.sin(gt.headingRad);
+      const sy = Math.cos(gt.headingRad);
+      const nx = gt.pos.x + sx * speed * dt;
+      const ny = gt.pos.y + sy * speed * dt;
+      // Keep ships in open sea (never run aground onto coastal terrain).
+      if (this.h.groundAt(nx + sx * 260, ny + sy * 260) <= 0.1) {
+        gt.pos.x = nx;
+        gt.pos.y = ny;
+        gt.pos.z = 0;
+      }
+    }
   }
 
   private doorState(): 'opening' | 'open' | 'closing' | 'closed' {
@@ -476,9 +503,12 @@ export class Strike {
       const d = Math.hypot(dx, dy);
       if (d < 500 && (!score || d < score.distM)) score = { distM: d, bearingDeg: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360, targetName: t.type.name };
     }
-    this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
-    if (this.craters.length > 60) this.craters.shift();
-    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, hits, score });
+    const water = pos.z <= 0.35 && this.h.groundAt(pos.x, pos.y) <= 0.25;
+    if (!water) {
+      this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
+      if (this.craters.length > 60) this.craters.shift();
+    }
+    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score });
 
     // The jet itself: the blast and the fragments of its own bomb.
     const r = Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y, p.pos.z - pos.z);

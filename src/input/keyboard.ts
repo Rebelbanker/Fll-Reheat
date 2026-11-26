@@ -15,10 +15,33 @@ export type { KeyEvent } from './sf2Keymap';
 // cameras, pause, restart). A key the map knows but the sim cannot do yet queues a short "not built yet" notice instead.
 
 /** Blend of linear and cubic response: `linear` is the weight of the linear part (0..1). */
+/**
+ * Two-stage precision-plateau curve for ON/OFF keyboard axes (|v| in 0..1):
+ *   0.00..0.18 -> smooth ramp 0..0.16 (fine micro-taps for pipper & wings-level alignment without overshoot)
+ *   0.18..0.68 -> steady precision plateau 0.16..0.34 (controllable, non-accelerating rate -> zero PIO)
+ *   0.68..1.00 -> smooth boost to 1.00 (full combat pull & roll rate on deliberate sustained holds)
+ */
+function keyCurve(v: number): number {
+  const a = Math.abs(v);
+  let out: number;
+  if (a <= 0.18) {
+    out = (a / 0.18) * 0.16;
+  } else if (a <= 0.68) {
+    out = 0.16 + ((a - 0.18) / 0.50) * 0.18;
+  } else {
+    const t = (a - 0.68) / 0.32;
+    out = 0.34 + 0.66 * (t * t);
+  }
+  return Math.sign(v) * out;
+}
+
+/** Blend of linear and cubic response for rudder pedals. */
 const expo = (v: number, linear: number): number => Math.sign(v) * (linear * Math.abs(v) + (1 - linear) * Math.abs(v) ** 3);
 
 /** Full pull on the keyboard asks for about 4.5 g, not the aircraft's 6.6 g limit. */
 const PITCH_SCALE = 0.72;
+/** Full roll on the keyboard caps at ~78% of peak combat roll rate (~86 deg/s TSR-2, ~121 deg/s F-4) to prevent wings-level PIO. */
+const ROLL_SCALE = 0.78;
 
 /** Throttle setting for the military-power preset (full dry thrust, just below the reheat detent). */
 const MILITARY_THROTTLE = 0.8;
@@ -36,6 +59,8 @@ export class KeyboardControls {
   parkingBrake = false;
   /** Wheel brakes are a toggle on the SF2 layout (B), unlike the parking brake. */
   wheelBrakes = false;
+  /** Airbrakes / speedbrakes (S toggle). */
+  speedBrake = false;
   assist = true;
   /** The key file has Down = pull (nose up) and Up = push (nose down). When true the two arrows are swapped. */
   invertPitch = false;
@@ -89,6 +114,11 @@ export class KeyboardControls {
     return this.isHeld(action);
   }
 
+  /** True while the cannon trigger (`Space`) is held down. */
+  gunHeld(): boolean {
+    return this.isHeld('fireGun');
+  }
+
   /** True once if the person has pressed a flight control since the last call (used to end the auto-pilot demo). */
   takeoverRequested(): boolean {
     const t = this.touchedControls;
@@ -116,6 +146,7 @@ export class KeyboardControls {
     this.flapSetting = input.flapSetting;
     this.parkingBrake = input.parkingBrake;
     this.wheelBrakes = input.brake > 0.5;
+    this.speedBrake = Boolean(input.speedBrake);
     this.assist = input.assist;
     this.stick = { pitch: 0, roll: 0, yaw: 0, brake: 0 };
   }
@@ -126,32 +157,42 @@ export class KeyboardControls {
       const step = fall * dt;
       return Math.abs(current) <= step ? 0 : current - Math.sign(current) * step;
     }
-    // Reversing direction is quicker so the stick feels responsive.
-    const rate = Math.sign(current) !== 0 && Math.sign(current) !== target ? rise * 2 : rise;
-    return clamp(current + target * rate * dt, -1, 1);
+    // Reversing direction snaps back across zero quickly so corrective taps never keep pushing the old way (which causes PIO).
+    if (Math.sign(current) !== 0 && Math.sign(current) !== target) {
+      const revRate = Math.max(fall, rise * 2);
+      const step = revRate * dt;
+      if (Math.abs(current) <= step) {
+        const remDt = dt - Math.abs(current) / revRate;
+        return clamp(target * rise * remDt, -1, 1);
+      }
+      return current + target * step;
+    }
+    return clamp(current + target * rise * dt, -1, 1);
   }
 
   read(dt: number, maxFlap: number): ControlInput {
     const h = (action: string) => this.isHeld(action);
     const pull = this.invertPitch ? h('pitchDown') : h('pitchUp');
     const push = this.invertPitch ? h('pitchUp') : h('pitchDown');
-    this.stick.pitch = this.axis(dt, this.stick.pitch, pull, push, 1.5, 5);
-    this.stick.roll = this.axis(dt, this.stick.roll, h('rollRight'), h('rollLeft'), 2.2, 6);
-    this.stick.yaw = this.axis(dt, this.stick.yaw, h('rudderRight'), h('rudderLeft'), 3, 6);
+    // Fast return-to-centre (fall = 24/s, ~40 ms) eliminates post-release coasting lag that causes keyboard PIO,
+    // while the precision-plateau curve keeps aiming & wings-leveling steady and sustained holds full-authority.
+    this.stick.pitch = this.axis(dt, this.stick.pitch, pull, push, 1.28, 24);
+    this.stick.roll = this.axis(dt, this.stick.roll, h('rollRight'), h('rollLeft'), 0.72, 24);
+    this.stick.yaw = this.axis(dt, this.stick.yaw, h('rudderRight'), h('rudderLeft'), 2.8, 16);
     this.stick.brake = this.axis(dt, this.stick.brake, this.wheelBrakes, false, 4, 8);
     if (h('throttleUp')) this.throttle = Math.min(1, this.throttle + 0.35 * dt);
     if (h('throttleDown')) this.throttle = Math.max(0, this.throttle - 0.35 * dt);
     this.flapSetting = clamp(this.flapSetting, 0, maxFlap);
     const input = neutralInput();
-    // Expo curves make short taps small and long holds strong, which a keyboard needs because it has no half-way.
-    input.pitch = expo(this.stick.pitch, 0.3) * PITCH_SCALE;
-    input.roll = expo(this.stick.roll, 0.4);
-    input.yaw = expo(this.stick.yaw, 0.5);
+    input.pitch = keyCurve(this.stick.pitch) * PITCH_SCALE;
+    input.roll = keyCurve(this.stick.roll) * ROLL_SCALE;
+    input.yaw = expo(this.stick.yaw, 0.45);
     input.brake = this.stick.brake;
     input.throttle = this.throttle;
     input.gearDown = this.gearDown;
     input.flapSetting = this.flapSetting;
     input.parkingBrake = this.parkingBrake;
+    input.speedBrake = this.speedBrake;
     input.assist = this.assist;
     return input;
   }

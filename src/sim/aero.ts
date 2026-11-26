@@ -23,6 +23,7 @@ export interface AeroInput {
   air: AirState;
   flapPos: number;
   gearPos: number;
+  speedBrakePos?: number;
   surfaces: Surfaces;
 }
 
@@ -85,19 +86,19 @@ export function alphaForLift(spec: AircraftSpec, mach: number, flapPos: number, 
   return 0.5 * (a + b);
 }
 
-export function dragCoefficient(spec: AircraftSpec, mach: number, alpha: number, cl: number, flapPos: number, gearPos: number): number {
+export function dragCoefficient(spec: AircraftSpec, mach: number, alpha: number, cl: number, flapPos: number, gearPos: number, speedBrakePos = 0): number {
   const a = spec.aero;
   const flap = flapEffect(spec, flapPos);
   const clWing = cl - flap.dCl;
   const induced = lookup(a.inducedK, mach) * clWing * clWing + flap.kInduced * flap.dCl * flap.dCl;
-  const attached = lookup(a.cd0, mach) + induced + flap.dCd + a.cdGear * gearPos;
+  const attached = lookup(a.cd0, mach) + induced + flap.dCd + a.cdGear * gearPos + 0.068 * clamp(speedBrakePos, 0, 1);
   const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - a.alphaStallDeg * DEG) / (a.stallBlendDeg * DEG)));
   const flat = 0.05 + 1.1 * Math.sin(alpha) * Math.sin(alpha);
   return (1 - sigma) * attached + sigma * Math.max(flat, attached);
 }
 
 export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
-  const { vAirBody: v, omegaBody: w, air, flapPos, gearPos, surfaces } = inp;
+  const { vAirBody: v, omegaBody: w, air, flapPos, gearPos, speedBrakePos = 0, surfaces } = inp;
   const g = spec.geometry;
   const a = spec.aero;
   const tas = Math.hypot(v.x, v.y, v.z);
@@ -114,7 +115,7 @@ export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
   const sb = Math.sin(beta);
 
   const cl = liftCoefficient(spec, mach, alpha, flapPos);
-  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos);
+  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos, speedBrakePos);
   const cy = a.cyBetaPerRad * beta + a.cyDeltaRPerRad * surfaces.rudder;
   const qS = qbar * g.wingAreaM2;
 

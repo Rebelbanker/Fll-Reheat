@@ -19,6 +19,7 @@
       .row > span:nth-child(2) { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
       .unit { color: #9fb6c4; font-size: 11px; }
       #hud.cockpit .panel, #hud.cockpit #h-adi { display: none; }
+      #hud.instruments-only .panel, #hud.instruments-only #h-adi, #hud.instruments-only #h-warn, #hud.instruments-only #h-corner { display: none; }
       #sensorpanel { position: fixed; bottom: 54px; left: 14px; max-width: min(560px, 46vw); margin: 0; padding: 9px 12px; pointer-events: none; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e8eef5; background: rgba(8, 14, 22, 0.62); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; white-space: pre-wrap; text-shadow: none; z-index: 5; }
       #sensorpanel .st-tracking { color: #3cff6a; } #sensorpanel .st-memory { color: #ffb020; } #sensorpanel .st-lost { color: #ff4b4b; } #sensorpanel .st-decoyed { color: #c77dff; } #sensorpanel .st-search { color: #d9e2ec; }
       #h-adi { position: absolute; right: 18px; bottom: 18px; width: 170px; height: 170px; opacity: 0.92; }
@@ -140,7 +141,45 @@
       #mission .threat-det { font-size: 11.5px; color: #a7bfce; margin-top: 2px; line-height: 1.4; }
       #mission .brief-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
       #mission .brief-btn { padding: 10px 16px; font-size: 13px; font-weight: 600; flex-direction: row; align-items: center; }
-      @media (max-width: 900px) { #mission .brief-grid { grid-template-columns: minmax(0, 1fr); } }
+      /* ---- Customizable Difficulty & Realism Levers ---- */
+      #mission .realism-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+      #mission .realism-badge { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(255,210,74,0.45); background: rgba(255,210,74,0.10); color: #ffd24a; font-weight: 700; }
+      #mission .realism-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+      #mission .realism-lever { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+      #mission .realism-ltitle { font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #9fb6c4; font-weight: 700; }
+      #mission .realism-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+      #mission .rpill { all: unset; box-sizing: border-box; cursor: pointer; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; color: #c4d4de; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.04); transition: border-color 0.12s, background 0.12s, color 0.12s; }
+      #mission .rpill:hover { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.32); }
+      #mission .rpill:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+      #mission .rpill.on { border-color: #ffd24a; background: rgba(255,210,74,0.16); color: #ffe79a; }
+      #mission .realism-hint { font-size: 11.5px; line-height: 1.4; color: #8aa0ae; }
+      /* ---- Campaign Saves & Versions (savedmissions/) ---- */
+      #mission .save-panel { display: flex; flex-direction: column; gap: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(124,196,255,0.22); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+      #mission .save-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      #mission .save-input { box-sizing: border-box; flex: 1 1 240px; min-width: 180px; padding: 8px 11px; font: inherit; font-size: 13px; color: #e8f0f4; background: rgba(8,14,20,0.75); border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; }
+      #mission .save-input::placeholder { color: #78909e; }
+      #mission .save-input:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; border-color: #7cc4ff; }
+      #mission .save-btn { all: unset; box-sizing: border-box; cursor: pointer; padding: 8px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: #d8e6ef; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.06); white-space: nowrap; transition: background 0.12s, border-color 0.12s; }
+      #mission .save-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.38); }
+      #mission .save-btn:focus-visible { outline: 2px solid #7cc4ff; outline-offset: 2px; }
+      #mission .save-btn.primary { border-color: rgba(255,210,74,0.55); background: rgba(255,210,74,0.16); color: #ffe79a; }
+      #mission .save-btn.primary:hover { background: rgba(255,210,74,0.26); }
+      #mission .save-btn.danger { color: #ff9c92; border-color: rgba(255,107,99,0.3); }
+      #mission .save-btn.danger:hover { background: rgba(255,107,99,0.16); border-color: rgba(255,107,99,0.55); }
+      #mission .save-btn.sm { padding: 5px 10px; font-size: 11.5px; }
+      #mission .save-status { font-size: 12px; color: #8ad4ff; min-height: 16px; }
+      #mission .save-status.err { color: #ff8a80; }
+      #mission .save-list { display: flex; flex-direction: column; gap: 7px; }
+      #mission .save-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 11px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(10,17,24,0.65); }
+      #mission .save-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 280px; }
+      #mission .save-titleline { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+      #mission .save-name { font-size: 13.5px; font-weight: 600; color: #eef5f9; }
+      #mission .save-tag { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; padding: 2px 6px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.22); color: #9fc4d8; }
+      #mission .save-tag.disk { color: #7dff8e; border-color: rgba(125,255,142,0.45); background: rgba(125,255,142,0.1); }
+      #mission .save-tag.auto { color: #ffd24a; border-color: rgba(255,210,74,0.4); background: rgba(255,210,74,0.1); }
+      #mission .save-sub { font-size: 11.5px; color: #95adbc; }
+      #mission .save-actions { display: flex; gap: 6px; align-items: center; }
+      @media (max-width: 900px) { #mission .brief-grid, #mission .realism-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 760px) { #mission .group.weather { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       @media (max-width: 520px) {
         #mission h1 { font-size: 24px; }
@@ -150,6 +189,38 @@
         #mission .group.wide .thumb { grid-column: 1; grid-row: auto; margin: -9px -11px 6px; min-height: 0; aspect-ratio: 16 / 9; border-radius: 9px 9px 0 0; }
         #mission .group.wide .ctitle, #mission .group.wide .cline { grid-column: 1; }
       }
+      /* ---- Quick-Access Camera HUD Bar (No PiP) ---- */
+      .camera-bar { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 25; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 10px; background: rgba(7, 13, 19, 0.72); border: 1px solid rgba(154, 208, 236, 0.28); backdrop-filter: blur(8px); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #dbe9f2; pointer-events: auto; user-select: none; max-width: 96vw; }
+      .camera-bar[hidden] { display: none; }
+      .camera-bar-top { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: 0.08em; color: #9ad0ec; }
+      .camera-bar-subject { font-weight: 700; color: #e8f3fa; }
+      .camera-bar-cycle { display: inline-flex; gap: 4px; }
+      .camera-bar-cycle[hidden] { display: none; }
+      .cam-cycle-btn { all: unset; cursor: pointer; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; color: #ffd24a; border: 1px solid rgba(255, 210, 74, 0.42); background: rgba(255, 210, 74, 0.1); }
+      .cam-cycle-btn:hover { background: rgba(255, 210, 74, 0.24); }
+      .camera-bar-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+      .cam-pill { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 5px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; color: #c7dae6; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.04); transition: background 0.1s, border-color 0.1s; }
+      .cam-pill:hover { background: rgba(124, 196, 255, 0.16); border-color: rgba(124, 196, 255, 0.45); color: #ffffff; }
+      .cam-pill.active { background: rgba(124, 196, 255, 0.26); border-color: #7cc4ff; color: #ffffff; }
+      .cam-pill.dim { opacity: 0.45; }
+      .cam-pill kbd { font: inherit; font-size: 9.5px; opacity: 0.72; padding: 0 3px; border-radius: 3px; background: rgba(0, 0, 0, 0.35); }
+      /* ---- Detailed Sortie Debrief & Timeline Modal ---- */
+      .debrief-box { width: min(740px, 95vw) !important; max-height: 88vh; overflow-y: auto; text-align: left; }
+      .debrief-eyebrow { font-size: 11px; letter-spacing: 0.18em; color: #ffd24a; margin-bottom: 4px; font-weight: 700; }
+      .debrief-subtitle { font-size: 12.5px; color: #9db4c4; margin-bottom: 12px; }
+      .debrief-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+      .debrief-kpi { background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 10px; }
+      .debrief-kpi-label { font-size: 10px; letter-spacing: 0.1em; color: #8aa2b2; font-weight: 700; }
+      .debrief-kpi-val { font-size: 18px; font-weight: 700; margin: 2px 0; }
+      .debrief-kpi-sub { font-size: 11px; color: #9eb5c4; }
+      .debrief-tl-head { font-size: 11px; letter-spacing: 0.12em; color: #9ad0ec; font-weight: 700; margin: 12px 0 6px; }
+      .debrief-timeline { max-height: 210px; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; background: rgba(6, 11, 16, 0.72); padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+      .debrief-tl-row { display: grid; grid-template-columns: 58px 72px 1fr; gap: 8px; align-items: baseline; padding: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+      .debrief-tl-row:last-child { border-bottom: none; }
+      .debrief-tl-time { color: #7e98a8; }
+      .debrief-tl-tag { text-align: center; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+      .debrief-tl-text { color: #dbe9f2; }
+      @media (max-width: 680px) { .debrief-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     </style>
   </head>
   <body>

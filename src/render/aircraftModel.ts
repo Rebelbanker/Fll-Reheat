@@ -1,7 +1,9 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh, MeshLambertMaterial,
-  MeshPhongMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Vector2, Vector3,
+  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry,
+  Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhongMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
+  Vector2, Vector3,
 } from 'three';
+import type { NavLightMode } from './cockpit/mfd';
 import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec } from '../sim';
 import { atmosphere } from '../sim';
 import { makeStore } from './sidewinder';
@@ -299,6 +301,8 @@ export interface AircraftModel {
   showStores(present: (s: StoreSpec) => boolean): void;
   /** Open or close the bomb bay doors: 0 shut .. 1 fully open (build W1). */
   setBayDoor(open: number): void;
+  /** Exterior navigation, anti-collision strobe, and nose-gear landing lights mode. */
+  setNavLights(mode: NavLightMode): void;
 }
 
 /** The bomb bay doors' footprint in the model (m): two flaps along the underside, hinged at the outer edges, swinging down to hang beside the bombs.
@@ -429,6 +433,95 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     body.add(tailBumper);
   }
 
+  // ---- Exterior Navigation, Anti-Collision Strobe, and Nose-Gear Landing Lights ----
+  const glowTex = (() => {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 64; c.height = 64;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.25, 'rgba(255,255,255,0.75)');
+    grad.addColorStop(0.6, 'rgba(255,255,255,0.18)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const t = new CanvasTexture(c);
+    t.needsUpdate = true;
+    return t;
+  })();
+
+  const isPhantom = spec.id === 'f-4j';
+  const halfSpan = Math.max(4.5, (spec.geometry.spanM || 11.3) * 0.5);
+  const tipZ = isPhantom ? 2.4 : 4.1;
+  const tipY = isPhantom ? 0.35 : -1.05;
+  const tailZ = isPhantom ? 8.9 : 13.8;
+  const tailY = isPhantom ? 2.85 : 2.9;
+
+  const makeLightBeacon = (hex: string, pos: Vector3, spriteScale: number, bulbR = 0.09) => {
+    const grp = new Group();
+    grp.position.copy(pos);
+    const bulb = new Mesh(new SphereGeometry(bulbR, 8, 6), new MeshBasicMaterial({ color: hex, toneMapped: false }));
+    const sprite = new Sprite(new SpriteMaterial({
+      ...(glowTex ? { map: glowTex } : {}),
+      color: hex,
+      transparent: true,
+      opacity: 0.92,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    sprite.scale.set(spriteScale, spriteScale, 1);
+    grp.add(bulb, sprite);
+    body.add(grp);
+    return { grp, sprite };
+  };
+
+  const navGroup = new Group();
+  body.add(navGroup);
+  const portLight = makeLightBeacon('#ff2a24', new Vector3(-halfSpan, tipY, tipZ), 2.1);
+  const stbdLight = makeLightBeacon('#28ff68', new Vector3(halfSpan, tipY, tipZ), 2.1);
+  const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, tailY, tailZ), 1.85);
+  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? 1.45 : 1.55, isPhantom ? 1.5 : 2.2), 2.7, 0.1);
+  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? -0.95 : -1.25, isPhantom ? 0.5 : 1.0), 2.4, 0.09);
+  const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, tailY + 0.35, tailZ - 0.5), 3.0, 0.08);
+  const strobePoint = new PointLight('#ff4030', 0, 18, 1.5);
+  strobePoint.position.copy(dorsalStrobe.grp.position);
+  body.add(strobePoint);
+
+  // Nose-gear landing/taxi light (illuminates forward when nav lights are on and gear is down)
+  const noseUnit = spec.gear.units.find((u) => u.steer) ?? spec.gear.units[0];
+  const ldgPos = noseUnit
+    ? new Vector3(noseUnit.attachM[1], -noseUnit.attachM[2] - 0.65, -noseUnit.attachM[0] - 0.25)
+    : new Vector3(0, -1.6, -6.5);
+  const landingLightGroup = new Group();
+  landingLightGroup.position.copy(ldgPos);
+  const landingBulb = makeLightBeacon('#fff6dc', new Vector3(0, 0, 0), 2.6, 0.12);
+  landingLightGroup.add(landingBulb.grp);
+  const coneGeo = new ConeGeometry(2.8, 38, 14, 1, true);
+  coneGeo.rotateX(Math.PI / 2);
+  coneGeo.translate(0, -1.2, -19.2);
+  const landingCone = new Mesh(
+    coneGeo,
+    new MeshBasicMaterial({
+      color: '#fff4d4',
+      transparent: true,
+      opacity: 0.075,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      side: DoubleSide,
+      toneMapped: false,
+    }),
+  );
+  landingLightGroup.add(landingCone);
+  const landingPoint = new PointLight('#fff1cf', 0, 55, 1.4);
+  landingPoint.position.set(0, -0.5, -6);
+  landingLightGroup.add(landingPoint);
+  body.add(landingLightGroup);
+
+  let navLightMode: NavLightMode = 'flash';
+
   const maxFlapDetent = Math.max(1, spec.aero.flaps.length - 1);
   const hasSpoilers = hinged.has('spoiler_l') || hinged.has('spoiler_r');
   let airbrakeSmooth = 0;
@@ -439,6 +532,9 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
 
   return {
     root,
+    setNavLights(mode: NavLightMode) {
+      navLightMode = mode;
+    },
     showStores(present: (s: StoreSpec) => boolean) {
       for (const d of drawnStores) {
         const m = d.group.getObjectByName('missile');
@@ -498,7 +594,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
           setHinge('aileron_r', -a);
         }
         // Speedbrakes: deploy smoothly during ground rollout braking
-        const airbrakeTarget = s.data.weightOnWheels && s.lastInput.brake > 0.2 ? s.lastInput.brake : 0;
+        const airbrakeTarget = Math.max(s.speedBrakePos, s.data.weightOnWheels && s.lastInput.brake > 0.2 ? s.lastInput.brake : 0);
         airbrakeSmooth += (airbrakeTarget - airbrakeSmooth) * 0.14;
         setHinge('airbrake_ul', -airbrakeSmooth * 0.78);
         setHinge('airbrake_ur', -airbrakeSmooth * 0.78);
@@ -520,6 +616,25 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
         glow += plumes[i]!.glow;
       }
       plumeLight.intensity = PLUME_LIGHT_CD * glow;
+
+      // Exterior navigation, anti-collision strobe, and nose landing lights
+      const navOn = navLightMode !== 'off';
+      portLight.grp.visible = navOn;
+      stbdLight.grp.visible = navOn;
+      tailLight.grp.visible = navOn;
+      // Double-flash anti-collision strobe pattern (~1.15 s cycle) when in 'flash' mode; steady when 'steady'
+      const cycle = now % 1.15;
+      const flashPulse = (cycle < 0.08) || (cycle > 0.16 && cycle < 0.24);
+      const redBeaconOn = navLightMode === 'steady' || (navLightMode === 'flash' && (cycle < 0.18 || (cycle > 0.56 && cycle < 0.72)));
+      const whiteStrobeOn = navLightMode === 'steady' || (navLightMode === 'flash' && flashPulse);
+      dorsalStrobe.grp.visible = redBeaconOn;
+      ventralStrobe.grp.visible = redBeaconOn;
+      finStrobe.grp.visible = whiteStrobeOn;
+      strobePoint.intensity = redBeaconOn ? (navLightMode === 'flash' ? 3.2 : 1.4) : 0;
+
+      const ldgOn = navOn && s.gearPos > 0.65;
+      landingLightGroup.visible = ldgOn;
+      landingPoint.intensity = ldgOn ? 5.5 : 0;
     },
   };
 }

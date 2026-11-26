@@ -58,10 +58,12 @@ export class CockpitView {
   yaw = 0;
   pitch = PRESETS.front.pitch;
   private sag = 0;
+  private padlockWorldDir: Vector3 | null = null;
   private headOffset = new Vector3();
   private headQ = new Quaternion();
   private raycaster = new Raycaster();
   private tmp = new Vector3();
+  private tmpPad = new Vector3();
   private tmpQ = new Quaternion();
 
   constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string; cockpitUrl?: string | null }) {
@@ -113,6 +115,13 @@ export class CockpitView {
     this.fov = MathUtils.clamp(this.fov * Math.exp(delta * 0.0009), 20, 100);
   }
 
+  /** Pass a world-space unit vector toward a padlocked target (in Three.js axes), or null to return to normal look. */
+  setPadlockDirection(worldDir: Vector3 | null): void {
+    if (!worldDir) { this.padlockWorldDir = null; return; }
+    if (!this.padlockWorldDir) this.padlockWorldDir = new Vector3();
+    this.padlockWorldDir.copy(worldDir).normalize();
+  }
+
   /** Show or hide the cockpit itself (the HUD stays), SF2's Numpad "." key. */
   get artVisible(): boolean { return this.build.art.visible; }
   set artVisible(v: boolean) { this.build.art.visible = v; }
@@ -133,6 +142,14 @@ export class CockpitView {
     if (k('zoomIn')) this.fov = Math.max(20, this.fov - 40 * dt);
     if (k('zoomOut')) this.fov = Math.min(100, this.fov + 40 * dt);
     let target = { yaw: this.baseYaw, pitch: this.basePitch };
+    const inv = this.tmpQ.copy(aircraftQ).invert();
+    if (this.padlockWorldDir) {
+      const ld = this.tmpPad.copy(this.padlockWorldDir).applyQuaternion(inv).normalize();
+      target = {
+        yaw: MathUtils.clamp(MathUtils.radToDeg(Math.atan2(ld.x, -ld.z)), -140, 140),
+        pitch: MathUtils.clamp(MathUtils.radToDeg(Math.asin(MathUtils.clamp(ld.y, -1, 1))), -35, 78),
+      };
+    }
     for (const [action, dir] of Object.entries(LOOK_DIRECTIONS)) {
       if (k(action)) { target = { ...dir }; break; }
     }
@@ -155,7 +172,6 @@ export class CockpitView {
 
     // Lights: the world's sun and sky turned into the aircraft's frame. The sun is cut when it is below the canopy sill
     // (the fuselage would hide it), and the sky light is dimmer inside the cockpit than outside.
-    const inv = this.tmpQ.copy(aircraftQ).invert();
     const sunDir = this.tmp.copy(worldSun.position).normalize().applyQuaternion(inv);
     const lit = MathUtils.smoothstep(sunDir.y, -0.32, -0.12);
     this.sun.position.copy(sunDir).multiplyScalar(4).add(this.sun.target.position);

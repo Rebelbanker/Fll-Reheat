@@ -57,7 +57,7 @@ function stateLine(u: SensorUnit): string {
 
 /** The panel's lines for a sensor check battlespace. */
 export function sensorPanelLines(b: Battlespace): string[] {
-  const out = ['SENSOR CHECK (Alt+S to hide)'];
+  const out = ['SENSOR CHECK (Shift+S to hide)'];
   const me = b.entity(PLAYER_ID);
   const radar = b.sensors.find((s) => s.id === RADAR_ID);
   if (radar && me && radar.fixedPos) {

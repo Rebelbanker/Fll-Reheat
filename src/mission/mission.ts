@@ -7,8 +7,12 @@ import { airfieldById } from '../data/airfields';
 import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
 import { WEATHER_PRESETS, DEFAULT_WEATHER_ID, type WeatherState } from '../sim';
+import {
+  DEFAULT_REALISM, applyRealismParams, realismFromParams, sanitizeRealism,
+  type RealismSettings,
+} from './realism';
 
-/** Player-flyable aircraft in Quick Start / Free Flight (Campaign stays strictly BAC TSR-2 GR.2). */
+/** Player-flyable aircraft available in both Operation Northern Watch Campaign and Quick Start / Free Flight. */
 export interface AircraftChoice {
   id: string;
   name: string;
@@ -86,8 +90,16 @@ export interface MissionChoice {
   campaign?: string;
   /** Optional campaign difficulty preset ('cadet' | 'normal' | 'veteran' | 'ace'). */
   difficulty?: DifficultyId;
+  /** Optional customizable Strike Fighters 2–style difficulty & realism levers. */
+  realism?: RealismSettings;
   /** Optional alternate livery / squadron skin id (e.g. '617-arctic', '16-sqn', '41-sqn'). */
   skin?: string;
+}
+
+/** Resolve effective realism settings for a MissionChoice (falling back to Normal SF2 defaults). */
+export function realismForChoice(choice: MissionChoice): RealismSettings {
+  const base: RealismSettings = { ...DEFAULT_REALISM, enemySkill: choice.difficulty ?? DEFAULT_REALISM.enemySkill };
+  return choice.realism ? sanitizeRealism(choice.realism, base) : base;
 }
 
 /** The loadout the quick-start screen starts on: the TSR-2's two wingtip Sidewinders (Build 12's look). */
@@ -106,6 +118,35 @@ export interface LoadoutCard {
   extraKg: number;
   /** The build that makes it flyable, if it is not yet. */
   comingIn?: string;
+}
+
+const ROLE_LOADOUT_PREFS: Record<string, readonly string[]> = {
+  RECON: ['bvr-skyflash', 'fleet-cap', 'sidewinders', 'clean'],
+  CAP: ['bvr-skyflash', 'fleet-cap', 'sidewinders', 'clean'],
+  SEAD: ['sead-alarm', 'sead-wild-weasel', 'cas-maverick', 'usmc-cas'],
+  'ANTI-SHIP': ['maritime-strike', 'low-level', 'usmc-cas', 'strike-full'],
+  'AIRFIELD STRIKE': ['strike-lgb', 'strike-full', 'usmc-cas', 'low-level'],
+  CAS: ['cas-maverick', 'cluster-strike', 'usmc-cas', 'low-level'],
+};
+
+/**
+ * Pick the best flyable loadout id for the chosen aircraft on a campaign mission.
+ * Uses the mission's recommended loadout if the aircraft carries it, otherwise falls back
+ * to the closest mission-role match (e.g. `fleet-cap` or `sead-wild-weasel` on the F-4J Phantom II).
+ */
+export function recommendedLoadoutForAircraft(
+  missionKind: string,
+  preferredLoadoutId: string,
+  availableLoadouts: readonly LoadoutCard[],
+): string {
+  const flyable = availableLoadouts.filter((l) => !l.comingIn);
+  if (flyable.length === 0) return availableLoadouts[0]?.id ?? preferredLoadoutId;
+  if (flyable.some((l) => l.id === preferredLoadoutId)) return preferredLoadoutId;
+  const prefs = ROLE_LOADOUT_PREFS[missionKind] ?? [];
+  for (const id of prefs) {
+    if (flyable.some((l) => l.id === id)) return id;
+  }
+  return flyable[0]!.id;
 }
 
 /** A practice target as the screen shows it: 'none', or a target at one height (built by main.ts from the target files). */
@@ -253,7 +294,7 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['ac', 'cmp', 'diff', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target'] as const;
+export const CHOICE_PARAMS = ['ac', 'cmp', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target', 'skin'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
@@ -279,6 +320,10 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (typeof r.target === 'string' && (r.target === 'none' || parseTargetChoice(r.target))) out.target = r.target;
   if (typeof r.campaign === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.campaign)) out.campaign = r.campaign;
   if (typeof r.difficulty === 'string' && DIFFICULTY_PRESETS.some((d) => d.id === r.difficulty)) out.difficulty = r.difficulty as DifficultyId;
+  if (r.realism && typeof r.realism === 'object') {
+    const baseR: RealismSettings = { ...DEFAULT_REALISM, enemySkill: out.difficulty ?? DEFAULT_REALISM.enemySkill };
+    out.realism = sanitizeRealism(r.realism, baseR);
+  }
   const skins = AIRCRAFT_SKINS[out.aircraft];
   if (skins && typeof r.skin === 'string' && skins.some((s) => s.id === r.skin)) out.skin = r.skin;
   else delete out.skin;
@@ -321,6 +366,9 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   if (target) raw.target = target;
   const skin = params.get('skin');
   if (skin) raw.skin = skin;
+  if (params.has('realism') || params.has('views') || params.has('rhud') || params.has('rtgt') || params.has('rwp') || params.has('rfm')) {
+    raw.realism = realismFromParams(params, base.realism ?? DEFAULT_REALISM);
+  }
   return sanitizeChoice(raw, base);
 }
 
@@ -336,6 +384,16 @@ export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): 
   else out.delete('cmp');
   if (choice.difficulty) out.set('diff', choice.difficulty);
   else out.delete('diff');
+  if (choice.realism) {
+    applyRealismParams(out, choice.realism);
+  } else {
+    out.delete('realism');
+    out.delete('views');
+    out.delete('rhud');
+    out.delete('rtgt');
+    out.delete('rwp');
+    out.delete('rfm');
+  }
   if (choice.skin) out.set('skin', choice.skin);
   else out.delete('skin');
   out.set('weather', choice.weather);

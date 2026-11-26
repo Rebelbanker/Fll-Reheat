@@ -13,6 +13,8 @@ import { CRT_BG, CRT_DIM, CRT_GREEN, boxedText, crtFinish, font, glow, glowOff, 
 // Pages: ADI (attitude), TFR (terrain-following radar profile, the TSR-2's party piece), HSI (compass and the way home
 // to the Keflavik TACAN), ENG (engines and fuel) and MAP (a moving map drawn from the game's own height data).
 
+export type NavLightMode = 'off' | 'flash' | 'steady';
+
 export interface CockpitContext {
   s: SimState;
   spec: AircraftSpec;
@@ -38,6 +40,8 @@ export interface CockpitContext {
   avionicsData?: { radar: AirborneRadar; rwr: RwrSystem; wso: WsoDirector };
   /** Live rain intensity at the cockpit (0..1) for animated windshield rain streaks. */
   rain?: number;
+  /** Exterior navigation, anti-collision strobe, and nose landing lights state (toggleable via cockpit switch or N key). */
+  navLights?: NavLightMode;
 }
 
 export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP' | 'RDR' | 'TGP';
@@ -127,6 +131,7 @@ export class Mfd {
   page: MfdPage;
   private tfrIndex = 1;
   private mapIndex = 1;
+  private flirWhiteHot = true;
   private gray: HTMLCanvasElement | null = null;
 
   constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512) {
@@ -147,11 +152,11 @@ export class Mfd {
   osbLabel(i: number): string {
     if (i >= 10 && i <= 14) return MFD_PAGES[i - 10]!;
     if (i === 5) return 'RDR';
-    if (i === 6) return 'TGP';
+    if (i === 6) return 'FLIR';
     if (this.page === 'TFR') return i === 0 ? 'CLR' : i === 1 ? 'TFR' : i === 2 ? 'RIDE' : '';
     if (i === 0 && this.page === 'MAP') return 'RNG';
     if (this.page === 'RDR') return i === 0 ? 'MOD' : i === 1 ? 'RNG' : i === 2 ? 'LCK' : '';
-    if (this.page === 'TGP') return i === 0 ? 'LSR' : i === 1 ? 'THR' : i === 2 ? 'ECM' : '';
+    if (this.page === 'TGP') return i === 0 ? (this.flirWhiteHot ? 'WHOT' : 'BHOT') : i === 1 ? 'THR' : i === 2 ? 'ECM' : '';
     return '';
   }
 
@@ -174,7 +179,10 @@ export class Mfd {
     if (this.page === 'RDR' && i === 0) return 'do:radarModeNext';
     if (this.page === 'RDR' && i === 1) return 'do:radarRangeNext';
     if (this.page === 'RDR' && i === 2) return 'do:radarLock';
-    if (this.page === 'TGP' && i === 0) return 'do:wsoToggleAutoLase';
+    if (this.page === 'TGP' && i === 0) {
+      this.flirWhiteHot = !this.flirWhiteHot;
+      return `FLIR Repeater: ${this.flirWhiteHot ? 'WHITE HOT' : 'BLACK HOT'}`;
+    }
     if (this.page === 'TGP' && i === 1) return 'do:wsoAcquireThreat';
     if (this.page === 'TGP' && i === 2) return 'do:ecmJammer';
     return null;
@@ -846,59 +854,176 @@ export class Mfd {
     }
   }
 
-  /** AI WSO Backseat Targeting Pod / Weapon PiP display (TIALD / Pave Spike / Maverick / ALARM / Sea Eagle). */
+  /**
+   * Live WSO-operated TIALD / FLIR Thermal Repeater (front cockpit monitor).
+   * All slewing, target tracking, and laser designation are performed automatically by the AI WSO in the rear seat;
+   * the pilot views the live thermal picture and can flip WHOT / BHOT repeater polarity.
+   */
   private drawTgp(c: CockpitContext): void {
     const ctx = this.ctx;
     const S = this.size;
     const st = c.avionicsData?.wso.status;
     const x0 = 62, y0 = 68, w = S - 134, h = S - 144;
     const cx = x0 + w / 2, cy = y0 + h / 2;
+    const whot = this.flirWhiteHot;
 
-    // Thermal FLIR backdrop
-    ctx.fillStyle = this.colour ? '#0a1612' : '#031208';
+    // Thermal FLIR backdrop (cold dark sky/sea vs warm terrain) with subtle phosphor scanlines
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, y0, w, h);
+    ctx.clip();
+
+    const grad = ctx.createLinearGradient(0, y0, 0, y0 + h);
+    if (whot) {
+      grad.addColorStop(0, '#040e08');
+      grad.addColorStop(0.42, '#0a1e13');
+      grad.addColorStop(1, '#123020');
+    } else {
+      grad.addColorStop(0, '#72c98e');
+      grad.addColorStop(0.42, '#53a86f');
+      grad.addColorStop(1, '#36754c');
+    }
+    ctx.fillStyle = grad;
     ctx.fillRect(x0, y0, w, h);
-    ctx.strokeStyle = this.ink(0.5);
+
+    // Subtle stabilized pitch/roll horizon reference inside the FLIR aperture
+    const roll = c.s.data.roll;
+    const elPx = clamp(-(st?.elDeg ?? 0) * 2.2, -h * 0.35, h * 0.35);
+    ctx.save();
+    ctx.translate(cx, cy + elPx);
+    ctx.rotate(-roll);
+    ctx.strokeStyle = whot ? 'rgba(130,255,170,0.22)' : 'rgba(5,24,12,0.35)';
+    ctx.lineWidth = 1.5;
+    line(ctx, -w, 0, w, 0);
+    ctx.restore();
+
+    // Fine thermal sensor scanlines
+    ctx.fillStyle = whot ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.08)';
+    for (let y = y0; y < y0 + h; y += 4) ctx.fillRect(x0, y, w, 1.5);
+
+    const hotFill = whot ? 'rgba(228,255,236,0.92)' : 'rgba(8,22,12,0.90)';
+    const warmFill = whot ? 'rgba(135,235,168,0.58)' : 'rgba(22,58,34,0.62)';
+    const reticleCol = whot ? this.ink(0.85) : 'rgba(6,24,12,0.88)';
+
+    // Target thermal silhouette driven by the WSO's active backseat track
+    if (st && st.targetName && st.mode === 'TRACK') {
+      const sz = clamp(280000 / Math.max(st.slantRangeM, 1400), 16, 66);
+      const tLow = st.targetName.toLowerCase();
+      const isShip = /kiev|kirov|slava|ustinov|sverdlov|murmansk|kresta|sovremenny|udaloy|kashin|krivak|alligator|ropucha|chilikin|balzam|ro-ro|cruiser|frigate|destroyer|lst|oiler|ship/.test(tLow);
+      const isRunway = /runway|airfield|bieg|bihn|biar/.test(tLow);
+      const isSam = /sa-|sam|radar|zsu|shilka|buk|osa|tor/.test(tLow);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (isShip) {
+        // Warm turbulent stern wake + hull silhouette + white-hot gas-turbine/boiler funnels
+        ctx.fillStyle = warmFill;
+        ctx.beginPath();
+        ctx.moveTo(sz * 0.65, 0);
+        ctx.lineTo(sz * 2.1, -sz * 0.28);
+        ctx.lineTo(sz * 2.1, sz * 0.28);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = warmFill;
+        ctx.beginPath();
+        ctx.moveTo(-sz * 0.85, 0);
+        ctx.lineTo(-sz * 0.55, -sz * 0.16);
+        ctx.lineTo(sz * 0.72, -sz * 0.16);
+        ctx.lineTo(sz * 0.78, sz * 0.16);
+        ctx.lineTo(-sz * 0.55, sz * 0.16);
+        ctx.closePath();
+        ctx.fill();
+        // Hot superstructure & exhaust stacks
+        ctx.fillStyle = hotFill;
+        ctx.fillRect(-sz * 0.25, -sz * 0.12, sz * 0.55, sz * 0.24);
+        ctx.beginPath();
+        ctx.arc(sz * 0.12, 0, Math.max(3, sz * 0.11), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isRunway) {
+        ctx.rotate(0.25);
+        ctx.fillStyle = warmFill;
+        ctx.fillRect(-sz * 1.15, -sz * 0.18, sz * 2.3, sz * 0.36);
+        ctx.fillStyle = hotFill;
+        ctx.fillRect(-sz * 0.4, -sz * 0.42, sz * 0.28, sz * 0.18);
+        ctx.fillRect(sz * 0.25, sz * 0.24, sz * 0.32, sz * 0.18);
+      } else if (isSam) {
+        ctx.fillStyle = warmFill;
+        ctx.fillRect(-sz * 0.45, -sz * 0.26, sz * 0.9, sz * 0.52);
+        ctx.fillStyle = hotFill;
+        ctx.beginPath();
+        ctx.arc(0, -sz * 0.08, Math.max(3, sz * 0.20), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(sz * 0.18, -sz * 0.14, sz * 0.22, sz * 0.28);
+      } else {
+        // Generic thermal vehicle / aircraft hot signature
+        ctx.fillStyle = warmFill;
+        ctx.fillRect(-sz * 0.52, -sz * 0.22, sz * 1.04, sz * 0.44);
+        ctx.fillStyle = hotFill;
+        ctx.fillRect(-sz * 0.22, -sz * 0.12, sz * 0.44, sz * 0.24);
+      }
+      ctx.restore();
+
+      // WSO auto-track gate box (flashes red/amber when WSO laser designator is firing)
+      const laserBlink = st.laserOn && Math.floor(c.now / 260) % 2 === 0;
+      ctx.strokeStyle = st.laserOn && this.colour ? (laserBlink ? '#ff4d42' : '#ffd24a') : reticleCol;
+      ctx.lineWidth = st.laserOn ? 2.8 : 2;
+      const gx = sz * 0.85, gy = sz * 0.58;
+      ctx.strokeRect(cx - gx, cy - gy, gx * 2, gy * 2);
+      if (st.laserOn) {
+        ctx.fillStyle = this.colour ? '#ff4d42' : hotFill;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Stabilized FLIR crosshairs
+    ctx.strokeStyle = reticleCol;
+    ctx.lineWidth = 2;
+    line(ctx, cx - 78, cy, cx - 20, cy);
+    line(ctx, cx + 20, cy, cx + 78, cy);
+    line(ctx, cx, cy - 78, cx, cy - 20);
+    line(ctx, cx, cy + 20, cx, cy + 78);
+
+    // Gimbal azimuth/elevation pointing indicator box (top-right inside aperture)
+    const bx = x0 + w - 42, by = y0 + 56, br = 24;
+    ctx.strokeStyle = reticleCol;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx - br, by - br, br * 2, br * 2);
+    line(ctx, bx - br, by, bx + br, by);
+    line(ctx, bx, by - br, bx, by + br);
+    const dotX = bx + clamp((st?.azDeg ?? 0) / 120, -0.9, 0.9) * br;
+    const dotY = by - clamp((st?.elDeg ?? 0) / 90, -0.9, 0.9) * br;
+    ctx.fillStyle = hotFill;
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    ctx.strokeStyle = this.ink(0.55);
     ctx.lineWidth = 2;
     ctx.strokeRect(x0, y0, w, h);
 
     ctx.fillStyle = this.ink();
-    font(ctx, 18, 'bold');
-    text(ctx, `${st ? st.callsign : 'WSO'} · ${st ? st.podName : 'NO POD'}`, x0, 52, 'left');
-    text(ctx, st ? st.mode : 'STBY', x0 + w, 52, 'right');
-
-    // Gimbal crosshairs & FLIR target signature
-    ctx.strokeStyle = this.ink(0.75);
-    ctx.lineWidth = 2;
-    line(ctx, cx - 70, cy, cx - 18, cy);
-    line(ctx, cx + 18, cy, cx + 70, cy);
-    line(ctx, cx, cy - 70, cx, cy - 18);
-    line(ctx, cx, cy + 18, cx, cy + 70);
-
-    if (st && st.targetName && st.mode === 'TRACK') {
-      // Synthetic thermal hot-spot silhouette scaled by slant range
-      const sz = clamp(240000 / Math.max(st.slantRangeM, 1500), 10, 46);
-      ctx.fillStyle = this.colour ? 'rgba(215,255,220,0.85)' : 'rgba(130,255,165,0.85)';
-      ctx.fillRect(cx - sz * 0.55, cy - sz * 0.25, sz * 1.1, sz * 0.5);
-      ctx.strokeStyle = st.laserOn && this.colour ? '#ff5544' : this.ink();
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(cx - sz * 0.75, cy - sz * 0.55, sz * 1.5, sz * 1.1);
-    }
+    font(ctx, 17, 'bold');
+    text(ctx, `${st ? st.callsign : 'WSO'} FLIR · ${st ? st.podName : 'TIALD'}`, x0, 52, 'left');
+    text(ctx, `${whot ? 'WHOT' : 'BHOT'} · ${st ? st.mode : 'STBY'}`, x0 + w, 52, 'right');
 
     if (st) {
-      font(ctx, 16, 'bold');
-      ctx.fillStyle = this.ink();
+      font(ctx, 15, 'bold');
+      ctx.fillStyle = whot ? this.ink() : '#061c0c';
       if (st.targetName) {
-        text(ctx, st.targetName.slice(0, 26), x0 + 10, y0 + 26, 'left');
-        text(ctx, `RNG ${(st.slantRangeM / NM).toFixed(1)} NM`, x0 + 10, y0 + 48, 'left');
-        text(ctx, `AZ ${Math.round(st.azDeg)}° EL ${Math.round(st.elDeg)}°`, x0 + w - 10, y0 + 26, 'right');
+        text(ctx, `${st.callsign} TRACK: ${st.targetName.slice(0, 22)}`, x0 + 10, y0 + 22, 'left');
+        text(ctx, `RNG ${(st.slantRangeM / NM).toFixed(1)} NM · AZ ${Math.round(st.azDeg)}° EL ${Math.round(st.elDeg)}°`, x0 + 10, y0 + 42, 'left');
       } else {
-        text(ctx, 'NO TGT · PRESS E OR TAB', cx, cy + 96);
+        text(ctx, `${st.callsign} SCANNING · PRESS E OR TAB`, cx, cy + 98);
       }
-      ctx.fillStyle = st.laserOn && this.colour ? '#ffd24a' : this.ink();
-      text(ctx, st.laserReason, x0 + 10, y0 + h - 16, 'left');
+      ctx.fillStyle = st.laserOn && this.colour ? '#ffd24a' : (whot ? this.ink() : '#061c0c');
+      text(ctx, st.laserOn ? `LASER ON · CODE 1688 · ${st.laserReason}` : st.laserReason, x0 + 10, y0 + h - 14, 'left');
       if (st.weaponLock.cueText) {
         ctx.fillStyle = st.weaponLock.locked && this.colour ? '#7dff8e' : this.ink();
-        text(ctx, st.weaponLock.cueText.slice(0, 32), x0 + w / 2, y0 + h + 22);
+        text(ctx, st.weaponLock.cueText.slice(0, 34), x0 + w / 2, y0 + h + 22);
       }
     }
   }

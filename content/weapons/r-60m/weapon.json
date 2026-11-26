@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "r-60m",
+  "name": "R-60M (AA-8 Aphid)",
+  "class": "aam-ir",
+  "inServiceYear": 1982,
+  "physical": {
+    "massKg": 43.5,
+    "lengthM": 2.09,
+    "diameterM": 0.12,
+    "spanM": 0.39,
+    "carriageDragAreaM2": 0.022,
+    "rcsM2": 0.03,
+    "drawing": "aim-9l"
+  },
+  "carriage": {
+    "stations": ["pylon", "wingtip"],
+    "launcherMassKg": 18,
+    "launcherDragAreaM2": 0.009
+  },
+  "seeker": {
+    "kind": "ir",
+    "band": "ir",
+    "fovDeg": 3.2,
+    "gimbalDeg": 20,
+    "trackRateDegS": 30,
+    "memoryS": 0.55,
+    "settleS": 0.18,
+    "acquireSnr": 1.15,
+    "loseSnr": 0.7,
+    "noiseDeg": 0.35,
+    "refRangeM": 6500,
+    "ir": {
+      "sees": { "tailpipe": 1.0, "plume": 0.9, "skin": 0.45 },
+      "sunSnr": 45,
+      "sunConeDeg": 10,
+      "decoyRejection": 0.85
+    }
+  },
+  "motor": {
+    "propellantKg": 11,
+    "boostThrustN": 7200,
+    "boostTimeS": 3.2,
+    "sustainThrustN": 0,
+    "sustainTimeS": 0
+  },
+  "aero": {
+    "refAreaM2": 0.0113,
+    "cdMach": [[0, 0.55], [0.8, 0.62], [1.0, 1.05], [1.2, 1.12], [2.0, 0.95], [2.6, 0.85]],
+    "maxG": 30,
+    "cnAlphaPerRad": 26,
+    "cnMax": 12
+  },
+  "guidance": {
+    "law": "pn",
+    "navGain": 3.8,
+    "maxFlightS": 20,
+    "minSpeedMs": 165
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 3.5,
+    "explosiveKgTnt": 1.35,
+    "fragments": { "count": 480, "massG": 3, "speedMs": 1550 },
+    "sprayHalfAngleDeg": 18
+  },
+  "fuze": {
+    "type": "proximity-ir",
+    "armingS": 0.45,
+    "proximityM": 5.5
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],
+      "status": "cited",
+      "note": "Vympel R-60M (NATO AA-8 Aphid-B) entered Soviet service in 1982: 43.5 kg launch mass, 2.09 m length, 120 mm diameter, 0.39 m span, 3.5 kg continuous-rod/depleted-uranium-core blast-fragmentation warhead, cooled Komar-M (OGS-75) limited all-aspect IR seeker with ~20 deg gimbal, short-burn PRD-259 rocket motor (~3-5 km practical combat range, ~8 km high-alt max)."
+    },
+    {
+      "fields": ["physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "seeker.*", "motor.*", "aero.*", "guidance.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Fitted to our missile flight & IR seeker physics: short 3.2 s rocket burn and 20 s max flight time give lethal ~1-4.5 km close-in shots, while its smaller 3.5 kg warhead and modest 0.85 flare decoy rejection mean cutting reheat and popping flares reliably defeats it."
+    }
+  ]
+}

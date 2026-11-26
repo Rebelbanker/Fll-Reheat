@@ -447,9 +447,11 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   leftCon.text('IDLE', 0.06, 0.29, 0.0044);
   leftCon.group(0, 0.08, conW - 0.02, 0.24, 'UHF / TACAN / IFF');
   for (let i = 0; i < 4; i++) leftCon.addLocal(new CylinderGeometry(0.011, 0.012, 0.016, 12).rotateX(Math.PI / 2), 'knob', -0.06 + (i % 2) * 0.10, 0.13 - Math.floor(i / 2) * 0.08, 0.008);
-  leftCon.group(0, -0.22, conW - 0.02, 0.28, 'FLIGHT / HOOK / START');
-  leftCon.text('ARREST HOOK', -0.02, -0.15, 0.0044);
-  leftCon.stripes(-0.02, -0.20, 0.08, 0.03);
+  leftCon.group(0, -0.22, conW - 0.02, 0.28, 'FLIGHT / EXT LIGHTS');
+  leftCon.text('NAV LTS', -0.055, -0.125, 0.0042, { color: '#9ee8ff' });
+  leftCon.toggle(-0.055, -0.16, null);
+  leftCon.text('ARREST HOOK', -0.02, -0.225, 0.0040);
+  leftCon.stripes(-0.02, -0.265, 0.08, 0.024);
   leftCon.text('DO NOT EXCEED 750 KIAS', 0, -0.32, 0.0040, { color: '#e2b425' });
   leftCon.finish(C, PM, aniso);
 
@@ -472,14 +474,16 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   rightCon.text('J79-GE-10B · M 2.23', 0, -0.27, 0.0042, { color: '#c4ccd2' });
   rightCon.finish(C, PM, aniso);
 
-  // Live clickable armament switches & weapon readout window on Right Console
-  const live: { master: LiveToggle; trigger: LiveToggle; fuze: LiveToggle; armLamp: LiveText } = {
+  // Live clickable armament & exterior lights switches on Consoles
+  const live: { master: LiveToggle; trigger: LiveToggle; fuze: LiveToggle; armLamp: LiveText; navSwitch: LiveToggle; navLamp: LiveText } = {
     master: liveToggle(rightCon, -0.055, 0.405, M.red),
     trigger: liveToggle(rightCon, 0.055, 0.405, M.metal),
     fuze: liveToggle(rightCon, -0.055, 0.305, M.metal),
     armLamp: new LiveText(rightCon, 0, 0.235, 0.20, 0.044, 1500),
+    navSwitch: liveToggle(leftCon, -0.055, -0.16, M.metal),
+    navLamp: new LiveText(leftCon, 0.04, -0.16, 0.095, 0.028, 1400),
   };
-  art.add(live.master.group, live.trigger.group, live.fuze.group, live.armLamp.mesh);
+  art.add(live.master.group, live.trigger.group, live.fuze.group, live.armLamp.mesh, live.navSwitch.group, live.navLamp.mesh);
   const addClick = (panel: Panel, u: number, v: number, w: number, h: number, action: string) => {
     const p = clickPad(panel, u, v, w, h, action);
     pickables.push(p);
@@ -489,6 +493,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   addClick(rightCon, 0.055, 0.405, 0.06, 0.06, 'do:weaponAgNext');
   addClick(rightCon, -0.055, 0.305, 0.06, 0.06, 'do:fuzeToggle');
   addClick(rightCon, 0.055, 0.305, 0.06, 0.06, 'do:rippleNext');
+  addClick(leftCon, 0, -0.16, 0.19, 0.065, 'do:navLights');
 
   // ---------------- Animated Controls: Gear Lever, Center Stick, Twin J79 Throttles & Rudder Pedals ----------------
   // Clickable Landing Gear Lever (wheel-shaped knob on left main sub-panel)
@@ -592,6 +597,9 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
         { t: `${b.armed ? 'MASTER ARM' : 'SAFE'}  ${b.fuze === 'delay' ? 'DELAY' : 'INST'}`, c: b.armed ? GREEN_LAMP : DIM_LAMP },
       ]);
     }
+    const nl = c.navLights ?? 'off';
+    live.navSwitch.set(nl === 'steady' ? 1 : nl === 'flash' ? 0 : -1);
+    live.navLamp.set([{ t: nl === 'off' ? 'EXT OFF' : nl === 'flash' ? 'FLASH' : 'STEADY', c: nl === 'off' ? DIM_LAMP : GREEN_LAMP }]);
 
     hud.draw(c);
     if (c.now - lastDraw > 66) {

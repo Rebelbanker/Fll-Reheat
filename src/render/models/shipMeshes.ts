@@ -1,7 +1,8 @@
 import {
-  BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SphereGeometry, type Material,
+  BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, type Material,
 } from 'three';
 import type { GroundTargetType } from '../../sim';
+import { buildShipWaterInteraction } from '../shipWake';
 
 // Distinct PBR procedural 3D placeholder models for all 14 strictly authentic 1986 Soviet Northern Fleet ship classes.
 // Axes match strikeView.ts: bow along -z, beam along x, waterline at y = 0.
@@ -26,8 +27,6 @@ const S = {
   mmpRed: pbr('#b43428', 0.48, 0.18),
   containerBlue: pbr('#365a74', 0.55, 0.25),
   containerRust: pbr('#8c4932', 0.62, 0.22),
-  wake: new MeshBasicMaterial({ color: '#d8e9f2', transparent: true, opacity: 0.38, side: DoubleSide, depthWrite: false }),
-  bowFoam: new MeshBasicMaterial({ color: '#eef7fc', transparent: true, opacity: 0.58, side: DoubleSide, depthWrite: false }),
 };
 
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
@@ -59,20 +58,6 @@ function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isC
     g.add(box(W * 0.93, freeboard * 0.28, L * 0.72, S.merchantBoot, 0, freeboard * 0.14, L * 0.08));
   }
   g.add(box(W * (opts?.isCarrier ? 0.98 : 0.88), 0.35, L * 0.74, deckMat, 0, freeboard + 0.12, L * 0.06));
-  // Layered Kelvin V-wake trailing astern (+z) + bright white bow spray mustache at the stem (-z)
-  const wake = new Mesh(new PlaneGeometry(W * 1.35, L * 1.15).rotateX(-Math.PI / 2), S.wake);
-  wake.position.set(0, 0.25, L * 1.02);
-  g.add(wake);
-  for (const side of [-1, 1]) {
-    const vArm = new Mesh(new PlaneGeometry(W * 0.38, L * 1.55).rotateX(-Math.PI / 2), S.wake);
-    vArm.position.set(side * W * 0.72, 0.22, L * 0.55);
-    vArm.rotation.y = -side * 0.22;
-    g.add(vArm);
-    const bow = new Mesh(new PlaneGeometry(W * 0.34, L * 0.26).rotateX(-Math.PI / 2), S.bowFoam);
-    bow.position.set(side * W * 0.32, 0.30, -L * 0.42);
-    bow.rotation.y = -side * 0.35;
-    g.add(bow);
-  }
   // Glossy bridge window strip on forward face of main superstructure
   g.add(box(W * 0.42, 1.0, 0.35, S.bridgeGlass, 0, freeboard + 4.4, -L * 0.15));
 }
@@ -99,12 +84,23 @@ function addTurret(g: Group, x: number, yBase: number, z: number, barrels: numbe
 export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
   if (t.kind !== 'ship') return null;
   const [L, W, H] = t.sizeM;
-  const g = new Group();
   const fb = t.id === 'ship-kiev' ? 12.5
     : t.id === 'ship-kirov' ? 8.5
+    : t.id === 'ship-roro' ? 8.2
     : t.id === 'ship-sverdlov' ? 7.8
     : t.id === 'ship-ropucha' || t.id === 'ship-alligator' ? 5.8
     : 7.0;
+
+  const root = new Group();
+  const hull = new Group();
+  hull.name = 'ship-hull';
+  populateShipHull(hull, t, L, W, H, fb);
+  root.add(hull);
+  root.add(buildShipWaterInteraction(t.id, L, W, fb));
+  return root;
+}
+
+function populateShipHull(g: Group, t: GroundTargetType, L: number, W: number, H: number, fb: number): void {
 
   if (t.id === 'ship-kiev') {
     // Project 1143 Kiev: angled port flight deck, starboard island, P-500 foredeck missiles, parked Yak-38 silhouettes
@@ -131,7 +127,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
       g.add(box(1.4, 1.3, 9.5, S.darkGrey, -W * 0.26, fb + 1.2, L * zOff));
       g.add(box(6.0, 0.3, 2.4, S.darkGrey, -W * 0.26, fb + 1.1, L * zOff + 0.6));
     }
-    return g;
+    return;
   }
 
   if (t.id === 'ship-roro') {
@@ -150,7 +146,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     const ramp = box(W * 0.48, 6.2, 1.0, S.darkGrey, W * 0.18, 8.2 + 2.8, L * 0.44);
     ramp.rotation.x = 0.28;
     g.add(ramp);
-    return g;
+    return;
   }
 
   addHull(g, L, W, fb);
@@ -165,7 +161,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     g.add(box(W * 0.68, 1.2, L * 0.20, S.darkGrey, 0, fb + 0.7, -L * 0.28)); // VLS farm
     addTurret(g, 0, fb + 0.3, L * 0.31, 2, 7.5, true, 1.0);
     g.add(box(W * 0.72, 0.3, L * 0.14, S.flightDeck, 0, fb + 0.35, L * 0.40));
-    return g;
+    return;
   }
 
   if (t.id === 'ship-slava') {
@@ -183,7 +179,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
       }
     }
     addTurret(g, 0, fb + 0.3, -L * 0.35, 2, 7.0, false, 0.95);
-    return g;
+    return;
   }
 
   if (t.id === 'ship-kresta2') {
@@ -202,7 +198,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     g.add(sphere(1.9, S.radarGrey, 0, fb + 8.6, -L * 0.18));
     g.add(sphere(1.9, S.radarGrey, 0, fb + 7.2, L * 0.18));
     g.add(box(W * 0.74, 0.3, L * 0.16, S.flightDeck, 0, fb + 0.35, L * 0.36));
-    return g;
+    return;
   }
 
   if (t.id === 'ship-sverdlov') {
@@ -222,7 +218,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     addTurret(g, 0, fb + 3.0, -L * 0.25, 3, 8.5, false, 1.15);
     addTurret(g, 0, fb + 3.0, L * 0.24, 3, 8.5, true, 1.15);
     addTurret(g, 0, fb + 0.3, L * 0.34, 3, 8.5, true, 1.15);
-    return g;
+    return;
   }
 
   if (t.id === 'ship-sovremenny') {
@@ -238,7 +234,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     }
     addTurret(g, 0, fb + 0.3, -L * 0.33, 2, 7.2, false, 1.0);
     addTurret(g, 0, fb + 0.3, L * 0.33, 2, 7.2, true, 1.0);
-    return g;
+    return;
   }
 
   if (t.id === 'ship-udaloy') {
@@ -257,7 +253,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     addTurret(g, 0, fb + 2.6, -L * 0.26, 1, 6.2, false, 0.85);
     // Aft helipad
     g.add(box(W * 0.78, 0.3, L * 0.18, S.flightDeck, 0, fb + 0.35, L * 0.36));
-    return g;
+    return;
   }
 
   if (t.id === 'ship-kashin') {
@@ -275,7 +271,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     }
     addTurret(g, 0, fb + 0.3, -L * 0.34, 2, 5.2, false, 0.8);
     addTurret(g, 0, fb + 0.3, L * 0.34, 2, 5.2, true, 0.8);
-    return g;
+    return;
   }
 
   if (t.id === 'ship-alligator') {
@@ -289,7 +285,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     boom.rotation.x = -0.35;
     g.add(boom);
     g.add(box(W * 0.56, 3.8, 1.4, S.darkGrey, 0, fb * 0.52, -L * 0.48)); // bow doors
-    return g;
+    return;
   }
 
   if (t.id === 'ship-ropucha') {
@@ -297,7 +293,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     g.add(box(W * 0.84, 5.8, L * 0.28, S.superGrey, 0, fb + 2.9, L * 0.22));
     addMast(g, 0, fb + 8.5, L * 0.18, 6.2, 0);
     g.add(box(W * 0.5, 3.2, 1.2, S.darkGrey, 0, fb * 0.5, -L * 0.48)); // bow doors
-    return g;
+    return;
   }
 
   if (t.id === 'ship-chilikin') {
@@ -311,7 +307,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
       g.add(box(1.4, 12.5, 1.4, S.radarGrey, W * 0.34, fb + 6.2, L * zOff));
       g.add(box(W * 0.74, 1.2, 1.4, S.radarGrey, 0, fb + 12.2, L * zOff));
     }
-    return g;
+    return;
   }
 
   if (t.id === 'ship-balzam') {
@@ -322,7 +318,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     // Twin huge white SIGINT/SATCOM golf-ball radomes
     g.add(sphere(4.1, S.radomeWhite, 0, fb + 9.6, -L * 0.03));
     g.add(sphere(3.8, S.radomeWhite, 0, fb + 9.2, L * 0.10));
-    return g;
+    return;
   }
 
   // Project 1135 Krivak I/II Frigate: quad SS-N-14 box on bow, central bridge/funnel, aft guns!
@@ -333,5 +329,4 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
   g.add(box(4.6, 2.4, 8.2, S.missileWhite, 0, fb + 1.5, -L * 0.30)); // Forward quad SS-N-14 launcher
   addTurret(g, 0, fb + 0.3, L * 0.30, 1, 5.5, true, 0.85);
   addTurret(g, 0, fb + 0.3, L * 0.40, 1, 5.5, true, 0.85);
-  return g;
 }
