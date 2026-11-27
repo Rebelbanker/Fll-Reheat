@@ -315,7 +315,7 @@ interface HingedSurface {
   axis: Vector3;
 }
 
-/** Collect all `sf2_ctrl_*` hinged control surfaces exported by `tools/model/lod_to_glb.py`. */
+/** Collect any optional `sf2_ctrl_*` hinged control surfaces embedded in a GLB hull. */
 function collectHingedSurfaces(hull: Object3D): Map<string, HingedSurface> {
   const map = new Map<string, HingedSurface>();
   hull.traverse((o) => {
@@ -454,13 +454,23 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
 
   const isPhantom = spec.id === 'f-4j';
   const halfSpan = Math.max(4.5, (spec.geometry.spanM || 11.3) * 0.5);
-  const tipZ = isPhantom ? 2.4 : 4.1;
-  const tipY = isPhantom ? 0.35 : -1.05;
-  const tailZ = isPhantom ? 8.9 : 13.8;
-  const tailY = isPhantom ? 2.85 : 2.9;
+  // Anchor wingtip navigation lights directly to spec.visual.wingtipM ([fwd, right, down] -> model [right, -down, -fwd])!
+  const wt = spec.visual?.wingtipM;
+  const portPos = wt?.[0]
+    ? new Vector3(wt[0][1], -wt[0][2], -wt[0][0])
+    : new Vector3(-halfSpan, isPhantom ? -0.36 : -0.4, isPhantom ? 3.4 : 9.5);
+  const stbdPos = wt?.[1]
+    ? new Vector3(wt[1][1], -wt[1][2], -wt[1][0])
+    : new Vector3(halfSpan, isPhantom ? -0.36 : -0.4, isPhantom ? 3.4 : 9.5);
+  const finCrash = spec.gear.crashPoints.find((c) => c.name === 'fin');
+  const finTopY = finCrash ? -finCrash.posM[2] : (spec.visual?.topAboveCgM ?? (isPhantom ? 3.12 : 3.6));
+  const finTailZ = finCrash ? -finCrash.posM[0] : (isPhantom ? 8.35 : 14.3);
+  const bellyFwd = spec.gear.crashPoints.find((c) => c.name === 'belly forward');
+  const bellyY = bellyFwd ? -bellyFwd.posM[2] + 0.04 : (isPhantom ? -0.95 : -2.36);
 
-  const makeLightBeacon = (hex: string, pos: Vector3, spriteScale: number, bulbR = 0.09) => {
+  const makeLightBeacon = (hex: string, pos: Vector3, spriteScale: number, bulbR = 0.09, name?: string) => {
     const grp = new Group();
+    if (name) grp.name = name;
     grp.position.copy(pos);
     const bulb = new Mesh(new SphereGeometry(bulbR, 8, 6), new MeshBasicMaterial({ color: hex, toneMapped: false }));
     const sprite = new Sprite(new SpriteMaterial({
@@ -480,28 +490,31 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
 
   const navGroup = new Group();
   body.add(navGroup);
-  const portLight = makeLightBeacon('#ff2a24', new Vector3(-halfSpan, tipY, tipZ), 2.1);
-  const stbdLight = makeLightBeacon('#28ff68', new Vector3(halfSpan, tipY, tipZ), 2.1);
-  const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, tailY, tailZ), 1.85);
-  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? 1.45 : 1.55, isPhantom ? 1.5 : 2.2), 2.7, 0.1);
-  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? -0.95 : -1.25, isPhantom ? 0.5 : 1.0), 2.4, 0.09);
-  const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, tailY + 0.35, tailZ - 0.5), 3.0, 0.08);
+  const portLight = makeLightBeacon('#ff2a24', portPos, 2.0, 0.09, 'nav-light-port');
+  const stbdLight = makeLightBeacon('#28ff68', stbdPos, 2.0, 0.09, 'nav-light-stbd');
+  const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, finTopY - 0.35, finTailZ + 0.35), 1.8, 0.08, 'nav-light-tail');
+  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? 1.12 : 1.32, isPhantom ? 1.6 : 1.5), 2.5, 0.09, 'beacon-dorsal');
+  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, bellyY, isPhantom ? -2.2 : -2.5), 2.3, 0.09, 'beacon-ventral');
+  const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, finTopY + 0.04, finTailZ - 0.15), 2.8, 0.08, 'strobe-fin');
   const strobePoint = new PointLight('#ff4030', 0, 18, 1.5);
   strobePoint.position.copy(dorsalStrobe.grp.position);
   body.add(strobePoint);
 
-  // Nose-gear landing/taxi light (illuminates forward when nav lights are on and gear is down)
+  // Nose-gear landing/taxi light: mounted on the extended nose-gear strut (below belly, above nosewheels) with beam apex at bulb!
   const noseUnit = spec.gear.units.find((u) => u.steer) ?? spec.gear.units[0];
+  const noseDropM = noseUnit ? Math.max(0.75, noseUnit.freeLengthM * 0.58) : 1.5;
   const ldgPos = noseUnit
-    ? new Vector3(noseUnit.attachM[1], -noseUnit.attachM[2] - 0.65, -noseUnit.attachM[0] - 0.25)
-    : new Vector3(0, -1.6, -6.5);
+    ? new Vector3(noseUnit.attachM[1], -(noseUnit.attachM[2] + noseDropM), -noseUnit.attachM[0] - 0.18)
+    : new Vector3(0, -2.6, -6.8);
   const landingLightGroup = new Group();
+  landingLightGroup.name = 'landing-light';
   landingLightGroup.position.copy(ldgPos);
-  const landingBulb = makeLightBeacon('#fff6dc', new Vector3(0, 0, 0), 2.6, 0.12);
+  const landingBulb = makeLightBeacon('#fff6dc', new Vector3(0, 0, 0), 2.4, 0.11);
   landingLightGroup.add(landingBulb.grp);
-  const coneGeo = new ConeGeometry(2.8, 38, 14, 1, true);
-  coneGeo.rotateX(Math.PI / 2);
-  coneGeo.translate(0, -1.2, -19.2);
+  const coneLen = 36;
+  const coneGeo = new ConeGeometry(2.6, coneLen, 14, 1, true);
+  coneGeo.rotateX(Math.PI / 2); // apex (+y) -> +z, wide base (-y) -> -z (forward)
+  coneGeo.translate(0, 0, -coneLen / 2); // lock exact apex right onto the landing bulb at (0,0,0)!
   const landingCone = new Mesh(
     coneGeo,
     new MeshBasicMaterial({
@@ -514,9 +527,10 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       toneMapped: false,
     }),
   );
+  landingCone.rotation.x = -0.055; // gently angled ~3° downward onto the runway ahead
   landingLightGroup.add(landingCone);
   const landingPoint = new PointLight('#fff1cf', 0, 55, 1.4);
-  landingPoint.position.set(0, -0.5, -6);
+  landingPoint.position.set(0, -0.4, -6);
   landingLightGroup.add(landingPoint);
   body.add(landingLightGroup);
 

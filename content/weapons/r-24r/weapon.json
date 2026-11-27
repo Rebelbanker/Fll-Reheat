@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "r-24r",
+  "name": "R-24R (AA-7C Apex)",
+  "class": "aam-sarh",
+  "inServiceYear": 1981,
+  "physical": {
+    "massKg": 243,
+    "lengthM": 4.46,
+    "diameterM": 0.20,
+    "spanM": 1.30,
+    "carriageDragAreaM2": 0.085,
+    "rcsM2": 0.14,
+    "drawing": "none"
+  },
+  "carriage": { "stations": ["pylon"], "launcherMassKg": 28, "launcherDragAreaM2": 0.015 },
+  "seeker": {
+    "kind": "sarh",
+    "band": "radar-x",
+    "fovDeg": 5.5,
+    "gimbalDeg": 45,
+    "trackRateDegS": 20,
+    "memoryS": 1.5,
+    "settleS": 0.45,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.55,
+    "noiseDeg": 0.45,
+    "refRangeM": 22000,
+    "radar": {
+      "notchMs": 32,
+      "clutterElevDeg": 2.0,
+      "maxRangeM": 32000,
+      "dopplerGateMs": 20,
+      "clutterLossDb": 9.0,
+      "multipathAltM": 90,
+      "multipathNoiseDeg": 2.4,
+      "minAltM": 30
+    }
+  },
+  "motor": { "propellantKg": 74, "boostThrustN": 34000, "boostTimeS": 4.2, "sustainThrustN": 4500, "sustainTimeS": 7.5 },
+  "aero": {
+    "refAreaM2": 0.0314,
+    "cdMach": [[0, 0.52], [0.8, 0.56], [1.0, 0.92], [1.2, 0.96], [2.0, 0.76], [3.5, 0.62]],
+    "maxG": 18,
+    "cnAlphaPerRad": 20,
+    "cnMax": 10
+  },
+  "guidance": { "law": "pn", "navGain": 3.3, "maxFlightS": 48, "minSpeedMs": 210 },
+  "warhead": {
+    "type": "expanding-rod",
+    "totalMassKg": 35,
+    "explosiveKgTnt": 12,
+    "fragments": { "count": 900, "massG": 12, "speedMs": 1600 },
+    "sprayHalfAngleDeg": 22
+  },
+  "fuze": { "type": "proximity-rf", "armingS": 1.6, "proximityM": 11 },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
+      "status": "cited",
+      "note": "Vympel R-24R (AA-7C Apex) semi-active radar homing missile for MiG-23MLD Flogger-K (1981): 243 kg, 4.46 m length, 200 mm dia, 1.30 m span, 35 kg continuous-rod/fragmentation warhead."
+    },
+    {
+      "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "status": "estimated",
+      "note": "Tuned to real-world 1980s combat performance rather than brochure 50 km figure: ~14-22 km practical head-on shot, heavy look-down clutter loss (9 dB), wide 32 m/s Doppler notch, 18 G airframe limit, and strong susceptibility to Sky Shadow ECM, chaff, and low-level multipath."
+    }
+  ]
+}

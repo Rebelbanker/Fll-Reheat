@@ -591,7 +591,9 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
       live.master.set(b.armed ? 1 : -1);
       live.trigger.set(b.trigger === 'ground' ? 1 : -1);
       live.fuze.set(b.fuze === 'delay' ? 1 : -1);
-      const what = b.trigger === 'ground' ? (b.bomb ? `${b.bomb.name.toUpperCase()} x${b.bomb.count}` : 'NO A/G STORE') : 'A/A MISSILE';
+      const what = b.trigger === 'ground'
+        ? (b.agMissile ? `${b.agMissile.name.toUpperCase()} x${b.agMissile.count}` : b.bomb ? `${b.bomb.name.toUpperCase()} x${b.bomb.count}` : 'NO A/G STORE')
+        : 'A/A MISSILE';
       live.armLamp.set([
         { t: `${what}  RIP ${b.rippleWords}`, c: b.trigger === 'ground' ? GREEN_LAMP : undefined },
         { t: `${b.armed ? 'MASTER ARM' : 'SAFE'}  ${b.fuze === 'delay' ? 'DELAY' : 'INST'}`, c: b.armed ? GREEN_LAMP : DIM_LAMP },

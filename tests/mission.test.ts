@@ -131,11 +131,11 @@ describe('turning choices into game options', () => {
     expect(f4Back.loadout).toBe('fleet-cap');
     expect(f4Back.start).toBe('ip');
 
-    const gr3a = { ...defaultChoice(), aircraft: 'tsr2-gr3a', skin: '617-arctic', campaign: 't2-maritime', loadout: 'maritime-strike' };
-    const gr3aBack = choiceFromParams(applyChoice(q(''), gr3a));
-    expect(gr3aBack.aircraft).toBe('tsr2-gr3a');
-    expect(gr3aBack.skin).toBe('617-arctic');
-    expect(gr3aBack.campaign).toBe('t2-maritime');
+    const tsr = { ...defaultChoice(), aircraft: 'tsr2', campaign: 't2-maritime', loadout: 'maritime-strike' };
+    const tsrBack = choiceFromParams(applyChoice(q(''), tsr));
+    expect(tsrBack.aircraft).toBe('tsr2');
+    expect(tsrBack.campaign).toBe('t2-maritime');
+    expect(tsrBack.loadout).toBe('maritime-strike');
   });
   it('resolves a valid flyable campaign loadout for every flyable aircraft and mission role', () => {
     const missionRoles: Array<[string, string]> = [

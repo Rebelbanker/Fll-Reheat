@@ -12,9 +12,12 @@ import {
 } from '../mission/realism';
 import { airfieldById, airfields } from '../data/airfields';
 import {
-  generateMissions, loadSavedCampaign, newCampaign, saveCampaign,
-  type CampaignState, type GeneratedMission, type TurnDebrief,
+  DEV_CAMPAIGN_STAGES, createCampaignAtStage, formatCampaignClock, friendlyNatoAirfields,
+  frontDistanceToReykjavikKm, generateMissions, loadSavedCampaign, newCampaign, saveCampaign, upcomingMilestones,
+  type AirfieldStatus, type CampaignState, type GeneratedMission, type TurnDebrief,
 } from '../campaign/engine';
+import type { MissionFuelPlan } from '../campaign/fuelPlan';
+import { buildOrderOfBattle } from '../campaign/oob';
 import {
   cloneCampaignState, connectSaveDirectory, createCampaignSave, deleteBrowserSave, deleteDiskSave, disconnectSaveDir,
   exportSaveToFile, formatSaveTime, getConnectedSaveDir, listBrowserSaves, listDiskSaves, readUploadedSaveFiles,
@@ -30,6 +33,7 @@ import { drawCampaignStrategicMap } from './theaterMap';
 export interface WorldInfo {
   placeAvailable(placeId: string): boolean;
   airfieldAvailable?(airfieldId: string): boolean;
+  groundAt?(x: number, y: number): number;
 }
 
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
@@ -40,6 +44,12 @@ export interface MissionScreenOptions {
   worldReady: Promise<WorldInfo>;
   loadouts: LoadoutCard[];
   loadoutsFor?: (aircraftId: string) => LoadoutCard[];
+  fuelEvaluator?: (
+    aircraftId: string,
+    loadoutId: string,
+    mission: GeneratedMission,
+    friendlyAirfields: readonly AirfieldStatus[],
+  ) => MissionFuelPlan;
   targets: TargetCard[];
   targetName?: (id: string) => string | undefined;
 }
@@ -162,8 +172,19 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   // ---- Dynamic Campaign Command Panel ----
   const cmpMapCanvas = el('canvas', { width: '920', height: '420' }) as HTMLCanvasElement;
   cmpMapCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:10px;border:1px solid rgba(124,196,255,0.28);background:#071828;margin-bottom:10px;';
+  const cmpSf2Strip = el('div', { class: 'sf2-strip' });
   const cmpStatusBar = el('div', { class: 'card on' });
+  const cmpAirfieldBar = el('div', { class: 'card' });
+  const cmpOobBody = el('div', { class: 'oob-grid' });
+  const cmpOobSummary = el('span', { class: 'cline dim' }, '');
+  const cmpOobDrawer = el('details', { class: 'dev-drawer oob-drawer' },
+    el('summary', {},
+      el('span', {}, 'SACLANT Order of Battle · Live Soviet Forces, Losses & Locations'),
+      cmpOobSummary),
+    cmpOobBody);
+  const cmpMilestonesBox = el('div', { class: 'card' });
   const cmpIntelBox = el('div', { class: 'card' });
+  const cmpFuelBanner = el('div', { class: 'fuel-banner ok' });
   const newCmpBtn = el('button', { type: 'button', class: 'card' },
     el('span', { class: 'ctitle' }, 'Start New Campaign (Day 1 · 200 NM Fleet)'),
     el('span', { class: 'cline' }, 'Reset theater to Day 1 Turn 1 with Soviet Task Forces 200 NM east of Iceland.'));
@@ -176,6 +197,27 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     setSaveStatus('Started a fresh Day 1 Turn 1 campaign. Your saved snapshots remain intact below.');
     refresh();
   });
+
+  // ---- Developer Option: Jump to Any Campaign Stage ----
+  const devGrid = el('div', { class: 'dev-grid' });
+  for (const st of DEV_CAMPAIGN_STAGES) {
+    const b = el('button', { type: 'button', class: 'card' },
+      el('span', { class: 'ctitle' }, st.label),
+      el('span', { class: 'cline' }, st.blurb));
+    b.addEventListener('click', () => {
+      campaign = createCampaignAtStage(st.id, realism.enemySkill, Math.floor(Date.now() % 100000));
+      saveCampaign(campaign);
+      cmpMissions = generateMissions(campaign);
+      pickedMissionId = cmpMissions[0]?.id ?? '';
+      rebuildCampaignLoadouts(true);
+      setSaveStatus(`Developer Jump: Loaded "${st.label}" (${formatCampaignClock(campaign.elapsedHours).full}).`);
+      refresh();
+    });
+    devGrid.append(b);
+  }
+  const devDrawer = el('details', { class: 'dev-drawer' },
+    el('summary', {}, el('span', {}, 'Developer Option · Jump to Any Campaign Stage (7 Presets)'), el('span', { class: 'cline dim' }, 'Click to expand ▾')),
+    devGrid);
 
   // ---- Campaign Saves & Versions (Browser Library + `savedmissions/` Folder + .sf2save.json Import/Export) ----
   const saveNameInput = el('input', {
@@ -464,14 +506,14 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
 
   const campaignPanel = el('div', {},
     section('Theater Situation · Iceland & 200 NM Offshore Envelope',
-      'All NATO (BAC Lightning F.6 QRA, F-15C CAP, C-130/C-141/VC10 Atlantic cargo, E-3A AWACS) and Soviet forces operate dynamically around your sortie.',
-      cmpMapCanvas, cmpStatusBar, cmpIntelBox),
-    section('Active Tasking (This Turn)', 'Generated from live fleet and frontline positions. Pick your mission, choose your aircraft above, adjust your loadout if desired, and press Mission Briefing.', cmpMissionWrap, el('h3', {}, 'Mission Briefing'), cmpBriefing),
+      'Strike Fighters 2–style dynamic campaign: 200 NM uncertain overflight → 12 NM breach & Egilsstaðir falls (HOT!) → high-tempo TSR-2 sorties defending Reykjavík with no tankers and zero initial NATO ground forces.',
+      cmpSf2Strip, cmpMapCanvas, cmpStatusBar, cmpAirfieldBar, cmpOobDrawer, cmpMilestonesBox, cmpIntelBox),
+    section('Active Tasking (This Turn)', 'Generated from live fleet, airfield and frontline positions. Pick your mission, check aircraft fuel feasibility (no tankers), and press Mission Briefing.', cmpFuelBanner, cmpMissionWrap, el('h3', {}, 'Mission Briefing'), cmpBriefing),
     el('section', {}, cmpLoadoutHeading, cmpLoadoutHint, cmpLoadoutWrap),
     section('Departure', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Departure' }, cmpLaunchRunwayBtn, cmpLaunchAirBtn, cmpLaunchIpBtn)),
-    section('Campaign Saves & Versions (savedmissions/)',
-      'Save named snapshots of your campaign progress, export/import .sf2save.json files from your savedmissions/ folder, or reload any earlier version to try different missions in different aircraft.',
-      savePanel, newCmpBtn),
+    section('Campaign Saves, Versions & Developer Stage Jump',
+      'Save named snapshots into savedmissions/, reset to Day 1, or use the Developer drawer to jump directly to any stage of the invasion.',
+      savePanel, newCmpBtn, devDrawer),
   );
 
   const rebuildCampaignMissions = (): void => {
@@ -504,11 +546,12 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     choice.loadout = cmpLoadoutId;
     choice.weather = m.weather;
     choice.timeOfDay = m.timeOfDay;
-    choice.start = cmpStartMode;
+    // On final Greenland Evacuation mission, always force Keflavík runway takeoff!
+    choice.start = m.kind === 'EVACUATION' ? 'auto' : cmpStartMode;
     choice.airfield = m.homeAirfield;
     choice.place = 'keflavik';
     choice.altitudeFt = 5000;
-    choice.fuel = m.transitAltFt >= 20_000 ? 'full' : 'standard';
+    choice.fuel = 'full';
     choice.target = 'none';
     return m;
   };
@@ -585,11 +628,14 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
 
   const acWrap = el('div', { class: 'group wide', role: 'radiogroup', 'aria-label': 'Aircraft' });
   const acButtons = new Map<string, HTMLButtonElement>();
+  const acFuelPills = new Map<string, HTMLElement>();
   for (const ac of AIRCRAFT_CHOICES) {
+    const pill = el('span', { class: 'fuel-pill ok', hidden: '' }, '');
     const b = el('button', { type: 'button', class: 'card', role: 'radio' },
       MISSION_ART[`a-${ac.id}`] ? thumb(`a-${ac.id}`) : null,
       el('span', { class: 'ctitle' }, ac.name),
-      el('span', { class: 'cline' }, ac.blurb));
+      el('span', { class: 'cline' }, ac.blurb),
+      pill);
     b.addEventListener('click', (ev) => {
       choice.aircraft = ac.id;
       rebuildSkins();
@@ -599,6 +645,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       if (ev.detail > 0) fly.focus({ preventScroll: true });
     });
     acButtons.set(ac.id, b);
+    acFuelPills.set(ac.id, pill);
     acWrap.append(b);
   }
   refreshers.push(() => {
@@ -815,34 +862,159 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     if (mode === 'campaign') {
       rebuildCampaignMissions();
       const activeM = applyCampaignToChoice();
-      drawCampaignStrategicMap(cmpMapCanvas, campaign, activeM);
+      const natoFields = friendlyNatoAirfields(campaign);
+      const activeFuelPlan = activeM && opts.fuelEvaluator
+        ? opts.fuelEvaluator(choice.aircraft, cmpLoadoutId, activeM, natoFields)
+        : null;
+
+      // Live per-aircraft fuel feasibility badge right on each aircraft card!
+      for (const ac of AIRCRAFT_CHOICES) {
+        const pill = acFuelPills.get(ac.id);
+        if (!pill) continue;
+        if (activeM && opts.fuelEvaluator) {
+          const acLoad = ac.id === choice.aircraft
+            ? cmpLoadoutId
+            : recommendedLoadoutForAircraft(activeM.kind, activeM.recommendedLoadout, loadoutsForAircraft(ac.id));
+          const fp = opts.fuelEvaluator(ac.id, acLoad, activeM, natoFields);
+          pill.hidden = false;
+          pill.className = `fuel-pill ${fp.verdict}`;
+          pill.textContent = fp.badgeText;
+        } else {
+          pill.hidden = true;
+        }
+      }
+
+      drawCampaignStrategicMap(cmpMapCanvas, campaign, activeM, activeFuelPlan, { groundAt: world?.groundAt });
+
+      // SF2 Campaign Clock, Tempo, NATO Ground Forces, Squadron & Reykjavík Defense Strip
+      const clk = formatCampaignClock(campaign.elapsedHours);
+      const maxFront = Math.max(0, ...campaign.fronts.map((f) => f.progressPct));
+      const nearestFront = campaign.fronts.filter((f) => f.active).sort((a, b) => b.progressPct - a.progressPct)[0];
+      const distRvkKm = nearestFront ? frontDistanceToReykjavikKm(nearestFront) : null;
+      const natoGround = Math.max(0, ...campaign.fronts.map((f) => f.natoStrength));
+      cmpSf2Strip.replaceChildren(
+        el('div', { class: 'sf2-stat' },
+          el('div', { class: 'sf2-stat-k' }, 'CAMPAIGN CLOCK'),
+          el('div', { class: 'sf2-stat-v' }, `${clk.dateLabel} · ${clk.zuluTime}`),
+          el('div', { class: 'sf2-stat-s' }, `T+${campaign.elapsedHours}h · ${campaign.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE SHADOWING'}`)),
+        el('div', { class: 'sf2-stat' },
+          el('div', { class: 'sf2-stat-k' }, 'NATO GROUND FORCES'),
+          el('div', { class: 'sf2-stat-v', style: natoGround <= 0 ? 'color:#ffd24a;' : 'color:#7dff8e;' }, natoGround <= 0 ? 'NONE (AIR POWER ONLY)' : `${natoGround}% MARINE RELIEF`),
+          el('div', { class: 'sf2-stat-s' }, natoGround <= 0 ? 'TSR-2 sorties are sole defense' : 'Air-landed via Keflavík')),
+        el('div', { class: 'sf2-stat' },
+          el('div', { class: 'sf2-stat-k' }, 'REYKJAVÍK THREAT'),
+          el('div', { class: 'sf2-stat-v', style: maxFront >= 75 ? 'color:#ff6b63;' : '' }, campaign.status === 'defeat' ? 'CITY CAPTURED (100%)' : maxFront > 0 ? `${maxFront}% (${distRvkKm} km away)` : '0% (FLEET OFFSHORE)'),
+          el('div', { class: 'sf2-bar', role: 'progressbar', 'aria-valuenow': String(maxFront), 'aria-valuemin': '0', 'aria-valuemax': '100' },
+            el('div', { class: 'sf2-bar-fill', style: `width:${maxFront}%;` }))),
+        el('div', { class: 'sf2-stat' },
+          el('div', { class: 'sf2-stat-k' }, 'SQUADRON & ORDNANCE DEPOT'),
+          el('div', { class: 'sf2-stat-v' }, `${campaign.squadron.airframesAvailable}/${campaign.squadron.airframesMax} Airframes`),
+          el('div', { class: 'sf2-stat-s' }, campaign.ordnanceDepot
+            ? `Depot: ${campaign.ordnanceDepot.seaEagle} Sea Eagle · ${campaign.ordnanceDepot.alarm} ALARM · ${campaign.ordnanceDepot.paveway} LGB · ${campaign.ordnanceDepot.aim9l} AIM-9L`
+            : `${campaign.squadron.name.split(' (')[0]} · ${campaign.squadron.airframesLost} lost`)),
+      );
 
       const phaseNames: Record<number, string> = {
-        1: campaign.hostilitiesOpen ? 'Phase 1 · Surprise Invasion & VDV Airhead' : 'Phase 1 · Cold War Shadowing (Weapons Hold)',
-        2: 'Phase 2 · East Iceland Airfields & Beachheads',
-        3: 'Phase 3 · Battle for Iceland (Ring Road Fronts)',
+        1: campaign.hostilitiesOpen ? 'Phase 1 · 12 NM Breached & BIEG Taken (HOT!)' : 'Phase 1 · 200 NM Peacetime Shadowing (Weapons Hold)',
+        2: 'Phase 2 · Anchored Air Cover, Kiev Support & Landing Waves',
+        3: 'Phase 3 · Ring Road Battle for Reykjavík',
         4: 'Phase 4 · Endgame',
       };
-      const shipsAlive = campaign.taskForces.reduce((a, tf) => a + tf.ships.filter((s) => !s.destroyed).length, 0);
-      const groundAlive = campaign.formations.filter((f) => f.kind !== 'airfield').reduce((a, f) => a + f.units.filter((u) => !u.destroyed).length, 0);
-      const redAirheads = campaign.airfields.filter((a) => a.owner === 'soviet' && a.operational).map((a) => a.id);
-      const airStatus = !campaign.hostilitiesOpen
-        ? 'ROE: Peacetime Shadowing (Fleet Holding Fire)'
-        : redAirheads.length > 0
-          ? `Soviet Airhead ACTIVE (${redAirheads.join(', ')}) — MiG-29/Su-27 Airborne!`
-          : 'Soviet East Airheads NEUTRALIZED — Kola Fighters Out of Range';
+      const oob = buildOrderOfBattle(campaign);
+      const shipsAlive = oob.totals.shipsAlive;
+      const groundAlive = oob.totals.groundAlive;
       cmpStatusBar.replaceChildren(
         el('span', { class: 'ctitle' }, `Day ${campaign.day} · Turn ${campaign.turn} · ${phaseNames[campaign.phase]} · ${campaign.weather.toUpperCase()} / ${campaign.timeOfDay.toUpperCase()}`),
         el('span', { class: 'cline' },
           campaign.status === 'victory' ? `CAMPAIGN VICTORY — ${campaign.statusReason}`
-            : campaign.status === 'defeat' ? `CAMPAIGN DEFEAT — ${campaign.statusReason}`
-            : `1986 Northern Fleet: ${shipsAlive} warships/LSTs · ${groundAlive} ground/SAM units · ${airStatus} · Score: ${campaign.score.shipsSunk} ships, ${campaign.score.airfieldsDisabled} airfields, ${campaign.score.samsDestroyed} SAMs`),
+            : campaign.status === 'defeat' ? `REYKJAVÍK CAPTURED — ${campaign.statusReason}`
+            : `Soviet OOB Live: ${shipsAlive}/${oob.totals.shipsTotal} ships (${oob.totals.landingCraftAlive} landing craft) · ${groundAlive} ground/SAM units · ${oob.totals.airAvailable} aircraft (${oob.totals.airLost} lost) · ${oob.natoImpact.summaryLine}`),
       );
+
+      // Accurate SACLANT Order of Battle & Force Accounting Drawer
+      cmpOobSummary.textContent = `${shipsAlive}/${oob.totals.shipsTotal} Ships · ${oob.totals.airAvailable} Air (${oob.totals.airLost} lost) · NATO Air Sup ${oob.natoImpact.airSuperiorityPct}% ▾`;
+      const navalSec = el('div', { class: 'oob-col' },
+        el('div', { class: 'oob-head' }, `SOVIET NAVAL TASK FORCES (${shipsAlive}/${oob.totals.shipsTotal} AFLOAT)`),
+        ...oob.naval.map((tf) => el('div', { class: 'oob-card' },
+          el('div', { class: 'oob-row' },
+            el('strong', {}, tf.name),
+            el('span', { class: `oob-badge ${tf.aliveCount === 0 ? 'dead' : tf.posture === 'ANCHORED' ? 'hot' : 'live'}` }, `${tf.aliveCount}/${tf.totalCount} · ${tf.posture}`)),
+          el('div', { class: 'oob-loc' }, `Location: ${tf.locationLabel}`),
+          el('div', { class: 'oob-note' }, tf.strategicNote),
+          el('div', { class: 'oob-ships' }, ...tf.ships.map((s) =>
+            el('span', { class: `oob-ship${s.destroyed ? ' sunk' : ''}` }, s.destroyed ? `✕ ${s.name}` : s.name),
+          )),
+        )),
+      );
+      const airGroundSec = el('div', { class: 'oob-col' },
+        el('div', { class: 'oob-head' }, `SOVIET AIR FORCES (${oob.totals.airAvailable} LIVE · ${oob.totals.airLost} LOST)`),
+        ...oob.air.map((ag) => el('div', { class: 'oob-card' },
+          el('div', { class: 'oob-row' },
+            el('strong', {}, ag.title),
+            el('span', { class: `oob-badge ${ag.availableTotal === 0 && ag.committedTotal > 0 ? 'dead' : ag.availableTotal > 0 ? 'hot' : 'dim'}` }, `${ag.availableTotal}/${ag.committedTotal} LIVE`)),
+          el('div', { class: 'oob-loc' }, ag.statusLabel),
+          el('div', { class: 'oob-ships' }, ...ag.wings.map((w) =>
+            el('span', { class: `oob-ship${w.committed > 0 && w.available === 0 ? ' sunk' : ''}` },
+              `${w.label}: ${w.available}/${w.committed}${w.lost > 0 ? ` (-${w.lost})` : ''}`),
+          )),
+        )),
+        el('div', { class: 'oob-head', style: 'margin-top:6px;' }, `SOVIET GROUND FORCES ON ICELAND (${groundAlive}/${oob.totals.groundTotal})`),
+        ...(oob.ground.length === 0
+          ? [el('div', { class: 'oob-card' }, el('div', { class: 'oob-loc' }, 'No Soviet ground troops ashore yet (fleet still offshore).'))]
+          : oob.ground.map((g) => el('div', { class: 'oob-card' },
+            el('div', { class: 'oob-row' },
+              el('strong', {}, g.name),
+              el('span', { class: `oob-badge ${g.aliveCount === 0 ? 'dead' : 'hot'}` }, `${g.aliveCount}/${g.totalCount}`)),
+            el('div', { class: 'oob-loc' }, `Location: ${g.locationLabel}`),
+            el('div', { class: 'oob-note' }, g.statusNote),
+          ))),
+        el('div', { class: 'oob-card nato-impact' },
+          el('div', { class: 'oob-head', style: 'margin:0 0 3px;color:#7dff8e;' }, 'NATO STRATEGIC IMPACT & ABILITY TO FIGHT BACK'),
+          el('div', { class: 'oob-note', style: 'color:#dff5e6;' }, oob.natoImpact.summaryLine)),
+      );
+      cmpOobBody.replaceChildren(navalSec, airGroundSec);
+
+      // Live Airfield Control & Safe Divert Bar
+      cmpAirfieldBar.replaceChildren(
+        el('span', { class: 'ctitle' }, 'Iceland Airfield Control (Blue = Safe Friendly Divert · Red = Soviet Airhead)'),
+        el('div', { class: 'af-pills' }, ...campaign.airfields.map((af) => {
+          const cls = af.owner === 'nato' ? 'nato' : af.airheadStage === 'cratered' ? 'cratered' : 'soviet';
+          const status = af.owner === 'nato'
+            ? 'NATO DIVERT'
+            : af.airheadStage === 'cratered'
+              ? `CRATERED (~${Math.max(1, (af.repairCompleteHour ?? campaign.elapsedHours) - campaign.elapsedHours)}h)`
+              : af.airheadStage.toUpperCase();
+          return el('span', { class: `af-pill ${cls}` }, `${af.id} · ${status}`);
+        })),
+      );
+
+      // Upcoming Clock-Driven Milestones
+      const ms = upcomingMilestones(campaign);
+      cmpMilestonesBox.hidden = ms.length === 0;
+      cmpMilestonesBox.replaceChildren(
+        el('span', { class: 'ctitle' }, 'Campaign Clock & Upcoming Milestones'),
+        ...ms.map((line) => el('span', { class: 'cline' }, `⏱ ${line}`)),
+      );
+
       const recent = campaign.history.slice(0, 4);
       cmpIntelBox.replaceChildren(
-        el('span', { class: 'ctitle' }, 'Theater Intelligence & Dynamic AI Activity'),
+        el('span', { class: 'ctitle' }, 'Theater Intelligence & Dynamic AI Log'),
         ...recent.map((line) => el('span', { class: 'cline' }, `• ${line}`)),
       );
+
+      // Prominent Fuel Feasibility Warning Banner (No Air-to-Air Tankers!)
+      if (activeFuelPlan) {
+        cmpFuelBanner.hidden = false;
+        cmpFuelBanner.className = `fuel-banner ${activeFuelPlan.verdict}`;
+        cmpFuelBanner.setAttribute('role', activeFuelPlan.verdict === 'insufficient' ? 'alert' : 'status');
+        cmpFuelBanner.replaceChildren(
+          el('div', { class: 'fuel-banner-h' }, activeFuelPlan.headline),
+          el('div', { class: 'fuel-banner-d' }, activeFuelPlan.detail),
+        );
+      } else {
+        cmpFuelBanner.hidden = true;
+      }
+
       if (activeM) {
         const isF4 = choice.aircraft === 'f-4j';
         const crewLabel = isF4 ? 'RIO' : 'WSO';
@@ -851,21 +1023,27 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         cmpBriefing.replaceChildren(
           el('span', { class: 'ctitle' }, `${activeM.kind}: ${activeM.title}`),
           el('span', { class: 'cline' }, activeM.briefing),
-          el('span', { class: 'cline dim' }, `Keys: Shift+N Autopilot Skip to IP / RTB · Shift+M Theater Map · Tab AI ${crewLabel} Menu · Z ${ecmLabel} · PageUp ${radarLabel} Mode · \\ Cycle A/G Weapons · E Designate Target · Enter Fire`),
+          el('span', { class: 'cline dim' }, activeM.kind === 'EVACUATION'
+            ? 'Final Mission: Take off from BIKF runway, climb out, and turn West (225°-315°) out to sea — sortie auto-completes once feet-wet westbound!'
+            : `Keys: Shift+N Unrefueled Cruise Skip · Shift+M Theater Map · W Cycle Waypoints/Diverts · Tab AI ${crewLabel} Menu · Z ${ecmLabel} · PageUp ${radarLabel} Mode · \\ Weapons · E Designate`),
         );
       }
       for (const [id, b] of cmpLoadBtns) {
         b.classList.toggle('on', id === cmpLoadoutId);
         b.setAttribute('aria-checked', String(id === cmpLoadoutId));
       }
-      cmpLaunchRunwayBtn.classList.toggle('on', cmpStartMode === 'auto');
-      cmpLaunchRunwayBtn.setAttribute('aria-checked', String(cmpStartMode === 'auto'));
-      cmpLaunchAirBtn.classList.toggle('on', cmpStartMode === 'air');
-      cmpLaunchAirBtn.setAttribute('aria-checked', String(cmpStartMode === 'air'));
-      cmpLaunchIpBtn.classList.toggle('on', cmpStartMode === 'ip');
-      cmpLaunchIpBtn.setAttribute('aria-checked', String(cmpStartMode === 'ip'));
-      if (world) fly.textContent = campaign.status === 'active' ? 'Mission Briefing →' : 'View Epilogue Briefing →';
+      const isEvac = activeM?.kind === 'EVACUATION';
+      cmpLaunchRunwayBtn.classList.toggle('on', isEvac || cmpStartMode === 'auto');
+      cmpLaunchRunwayBtn.setAttribute('aria-checked', String(isEvac || cmpStartMode === 'auto'));
+      cmpLaunchAirBtn.hidden = Boolean(isEvac);
+      cmpLaunchIpBtn.hidden = Boolean(isEvac);
+      cmpLaunchAirBtn.classList.toggle('on', !isEvac && cmpStartMode === 'air');
+      cmpLaunchAirBtn.setAttribute('aria-checked', String(!isEvac && cmpStartMode === 'air'));
+      cmpLaunchIpBtn.classList.toggle('on', !isEvac && cmpStartMode === 'ip');
+      cmpLaunchIpBtn.setAttribute('aria-checked', String(!isEvac && cmpStartMode === 'ip'));
+      if (world) fly.textContent = isEvac ? 'Evacuation Briefing →' : campaign.status === 'active' ? 'Mission Briefing →' : 'View Victory Briefing →';
     } else {
+      for (const pill of acFuelPills.values()) pill.hidden = true;
       if (world) fly.textContent = 'Fly';
     }
 

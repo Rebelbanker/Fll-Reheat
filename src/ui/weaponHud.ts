@@ -318,17 +318,27 @@ export class WeaponHud {
       }
     }
 
-    // The bombing sight (W1): the pipper where a bomb released now would land, and a box on the ground target picked with E.
-    const dropping = bomber && bomber.trigger === 'ground' && bomber.bomb !== null && !eng.strikePlayer().weightOnWheels;
-    if (bomber && dropping && !inCockpit) {
-      const col = bomber.armed ? GREEN : AMBER;
+    // The bombing / standoff A/G sight: pipper for bombs, target lock diamond/box for designated ground/ship target (E / WSO).
+    const agActive = bomber && bomber.trigger === 'ground' && (bomber.bomb !== null || bomber.agMissile !== null) && !eng.strikePlayer().weightOnWheels;
+    if (bomber && agActive && !inCockpit) {
+      const agm = bomber.agMissile;
+      const col = agm ? (agm.locked && bomber.armed ? GREEN : AMBER) : (bomber.armed ? GREEN : AMBER);
       c.strokeStyle = col;
       c.fillStyle = col;
-      if (bomber.target && !bomber.target.destroyed) {
-        const p = this.project(bomber.target.pos, camera);
+      const boxPos = agm?.targetPos ?? (bomber.target && !bomber.target.destroyed ? bomber.target.pos : null);
+      const boxName = agm?.targetName ?? bomber.target?.name ?? null;
+      const boxRangeM = agm?.targetPos ? agm.rangeM : (bomber.target?.rangeM ?? 0);
+      if (boxPos && boxName) {
+        const p = this.project(boxPos, camera);
         if (p.front && p.x > 0 && p.x < W && p.y > 0 && p.y < H) {
-          c.strokeRect(p.x - 12, p.y - 12, 24, 24);
-          c.fillText(`${bomber.target.name}  ${(bomber.target.rangeM / 1000).toFixed(1)} km`, p.x + 18, p.y - 6);
+          c.strokeRect(p.x - 14, p.y - 14, 28, 28);
+          if (agm?.locked) {
+            c.beginPath();
+            c.moveTo(p.x, p.y - 9); c.lineTo(p.x + 9, p.y); c.lineTo(p.x, p.y + 9); c.lineTo(p.x - 9, p.y); c.closePath();
+            c.stroke();
+          }
+          const tag = agm ? (agm.locked ? 'LOCK' : 'SRCH') : 'TGT';
+          c.fillText(`${tag} · ${boxName.split(' (')[0]}  ${(boxRangeM / 1852).toFixed(1)} NM`, p.x + 18, p.y - 6);
         }
       }
       if (bomber.pipper) {
@@ -358,15 +368,22 @@ export class WeaponHud {
       }
     }
 
-    // Missiles in flight.
+    // Missiles in flight (friendly = green/amber/red by seeker mode; hostile inbound = red warning ring).
     for (const m of eng.missiles) {
       const p = this.project(m.st.pos, camera);
       if (!p.front) continue;
-      const mode = m.seeker.state.mode;
-      c.strokeStyle = mode === 'tracking' ? GREEN : mode === 'memory' ? AMBER : RED;
-      c.beginPath();
-      c.arc(p.x, p.y, 5, 0, Math.PI * 2);
-      c.stroke();
+      if (m.team === 'red') {
+        c.strokeStyle = RED;
+        c.beginPath();
+        c.arc(p.x, p.y, 6, 0, Math.PI * 2);
+        c.stroke();
+      } else {
+        const mode = m.seeker.state.mode;
+        c.strokeStyle = mode === 'tracking' ? GREEN : mode === 'memory' ? AMBER : RED;
+        c.beginPath();
+        c.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        c.stroke();
+      }
     }
 
     // Status line, above the throttle bar.
@@ -385,16 +402,49 @@ export class WeaponHud {
       } else if (rail.state.mode === 'tracking') hint = ' · Enter fires';
       lines.push({ text: `${sel.name} x${sel.count} · ${words}${hint}`, col: rail.state.mode === 'tracking' ? GREEN : rail.state.mode === 'decoyed' ? RED : WHITE });
     } else if (aa.length > 0) {
-      lines.push({ text: `Backspace picks a Sidewinder (${aa.reduce((n, w) => n + w.count, 0)} left)${eng.targets.length && !t ? ' · T picks a target' : ''}`, col: WHITE });
+      lines.push({ text: `Backspace picks an A/A missile (${aa.reduce((n, w) => n + w.count, 0)} left)${eng.targets.length && !t ? ' · T picks a target' : ''}`, col: WHITE });
     }
     for (const m of eng.missiles) {
-      const tgt = eng.b.entity(m.seeker.targetId);
-      const r = tgt ? length(sub(tgt.pos, m.st.pos)) : 0;
-      lines.push({ text: `${m.weapon.name} in flight · ${seekerWords(m.seeker.state.mode, m.seeker.state.reason)} · ${(r / 1000).toFixed(1)} km · Mach ${m.st.mach.toFixed(1)}`, col: m.seeker.state.mode === 'tracking' ? GREEN : m.seeker.state.mode === 'memory' ? AMBER : RED });
+      if (m.team === 'red') {
+        if (m.seeker.targetId !== 'me') continue;
+        const r = length(sub(me.pos, m.st.pos));
+        lines.push({
+          text: `WARNING: ${m.weapon.name} INBOUND · ${(r / 1000).toFixed(1)} km · Mach ${m.st.mach.toFixed(1)}`,
+          col: RED,
+        });
+      } else if (m.shooterId) {
+        // Friendly AI escort missile (e.g. RAF Lightning F.6 Red Top / AIM-9L) — don't clutter player's own rail status
+        continue;
+      } else if (m.groundTargetPos) {
+        const r = length(sub(m.groundTargetPos, m.st.pos));
+        const tgtLabel = m.groundTargetName ? ` → ${m.groundTargetName.split(' (')[0]}` : '';
+        const modeTxt = m.seeker.state.mode === 'tracking' ? (m.weapon.class === 'ashm' ? 'active radar lock' : 'homing') : m.seeker.state.reason;
+        lines.push({
+          text: `${m.weapon.name} in flight · ${modeTxt}${tgtLabel} · ${(r / 1000).toFixed(1)} km · Mach ${m.st.mach.toFixed(1)}`,
+          col: m.seeker.state.mode === 'tracking' ? GREEN : AMBER,
+        });
+      } else {
+        const tgt = eng.b.entity(m.seeker.targetId);
+        const r = tgt ? length(sub(tgt.pos, m.st.pos)) : 0;
+        lines.push({ text: `${m.weapon.name} in flight · ${seekerWords(m.seeker.state.mode, m.seeker.state.reason)} · ${(r / 1000).toFixed(1)} km · Mach ${m.st.mach.toFixed(1)}`, col: m.seeker.state.mode === 'tracking' ? GREEN : m.seeker.state.mode === 'memory' ? AMBER : RED });
+      }
     }
     // The bomber's words: what is picked and how it is set, then the terrain-following mode.
     if (bomber) {
-      if (bomber.bomb) {
+      if (bomber.agMissile) {
+        const agm = bomber.agMissile;
+        const hint = bomber.trigger === 'ground'
+          ? (!bomber.armed ? ' · M arms' : agm.locked ? ' · Enter fires' : ' · E cycles target')
+          : ' · \\ selects A/G';
+        const cue = agm.cueText || (agm.locked ? 'LOCKED' : 'SEARCHING');
+        const bayNote = agm.inBay > 0 || bomber.bayDoor > 0.02
+          ? ` · ${agm.inBay > 0 ? `${agm.inBay} in bay · ` : ''}${bomber.bayDoor >= 0.98 ? 'BAY OPEN' : bomber.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY AUTO'}`
+          : '';
+        lines.push({
+          text: `${agm.name} x${agm.count} · ${bomber.armed ? 'ARMED' : 'SAFE'} · ${cue}${bayNote}${hint}`,
+          col: bomber.trigger === 'ground' ? (bomber.armed && agm.locked ? GREEN : AMBER) : WHITE,
+        });
+      } else if (bomber.bomb) {
         const bay = bomber.bayDoor >= 0.98 ? 'BAY OPEN' : bomber.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY SHUT';
         const hint = bomber.trigger === 'ground' ? (bomber.armed ? ' · Enter drops' : ' · M arms') : ' · \\ selects bombs';
         lines.push({

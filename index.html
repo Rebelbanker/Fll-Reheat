@@ -123,13 +123,41 @@
       #mission .brief-p:last-child { margin-bottom: 0; }
       #mission .brief-callout { margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.45; background: rgba(255,210,74,0.09); border: 1px solid rgba(255,210,74,0.28); color: #ffe7a3; }
       #mission .brief-callout.luck { background: rgba(124,196,255,0.10); border-color: rgba(124,196,255,0.32); color: #bfe2ff; }
-      #mission .brief-map { width: 100%; height: auto; display: block; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14); background: #071828; }
+      #mission .brief-map { width: 100%; height: auto; display: block; border-radius: 7px; border: 1px solid rgba(124,196,255,0.28); background: #071828; touch-action: none; user-select: none; }
+      #mission .brief-map-hero { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+      #mission .map-toolbar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 6px 8px; border-radius: 7px; background: rgba(7,16,26,0.72); border: 1px solid rgba(124,196,255,0.18); }
+      #mission .map-tb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+      #mission .map-tb-lbl { font-size: 10px; letter-spacing: 0.12em; color: #7ca3bc; font-weight: 700; margin-right: 2px; }
+      #mission .mpill { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 9px; border-radius: 5px; font-size: 11.5px; font-weight: 600; color: #c4d8e6; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.04); transition: border-color 0.12s, background 0.12s, color 0.12s; }
+      #mission .mpill:hover { background: rgba(124,196,255,0.14); border-color: rgba(124,196,255,0.45); color: #eef6fc; }
+      #mission .mpill.on { border-color: #7dff8e; background: rgba(125,255,142,0.16); color: #d6ffdc; }
+      #mission .map-readout { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #9fc5dc; padding: 5px 9px; border-radius: 6px; background: rgba(6,15,24,0.8); border: 1px solid rgba(124,196,255,0.18); }
+      #mission .map-readout.warn { color: #ffd24a; border-color: rgba(255,120,85,0.55); background: rgba(60,18,14,0.65); }
+      #mission .map-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: #95b2c4; align-items: center; }
+      #mission .map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+      #mission .leg-sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+      #mission .leg-sw.hi { background: #7dff8e; }
+      #mission .leg-sw.lo { background: #ffad4d; }
+      #mission .leg-sw.atk { background: #ffd24a; }
+      #mission .leg-sw.ret { background: #68d6ff; }
+      #mission .leg-sw.sam { background: rgba(255,92,92,0.75); height: 8px; width: 8px; border-radius: 50%; border: 1px solid #ff5c5c; }
+      #mission .leg-sw.af { background: #5ed4ff; height: 7px; width: 7px; border-radius: 50%; }
+      #mission .wp-summary { font-size: 11.5px; color: #9fd2eb; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
       #mission .wp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
       #mission .wp-table th { text-align: left; color: #8aa0ae; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; padding: 4px 6px 6px 0; border-bottom: 1px solid rgba(255,255,255,0.12); }
-      #mission .wp-table td { padding: 6px 6px 6px 0; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,0.06); color: #d8e6ef; }
+      #mission .wp-table td { padding: 6px 6px 6px 0; vertical-align: middle; border-bottom: 1px solid rgba(255,255,255,0.06); color: #d8e6ef; }
+      #mission .wp-row { cursor: pointer; transition: background 0.1s; }
+      #mission .wp-row:hover { background: rgba(124,196,255,0.07); }
+      #mission .wp-row.sel { background: rgba(125,255,142,0.10); }
       #mission .wp-leg { color: #ffd24a; font-weight: 700; white-space: nowrap; }
       #mission .wp-num, #mission .wp-alt { white-space: nowrap; color: #9fc4d8; font-variant-numeric: tabular-nums; }
-      #mission .wp-note { font-size: 11.5px; color: #95adbc; margin-top: 2px; display: block; }
+      #mission .wp-note { font-size: 11px; color: #95adbc; margin-top: 2px; display: block; }
+      #mission .wp-warn { font-size: 10.5px; color: #ff8f70; margin-top: 2px; display: block; font-weight: 600; }
+      #mission .wp-select { font: inherit; font-size: 11.5px; color: #e8f3fa; background: rgba(8,18,28,0.88); border: 1px solid rgba(124,196,255,0.32); border-radius: 5px; padding: 3px 6px; cursor: pointer; }
+      #mission .wp-select.sm { font-size: 11px; padding: 2px 5px; }
+      #mission .wp-act { text-align: right; width: 24px; }
+      #mission .wp-del { all: unset; cursor: pointer; width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: 4px; color: #ff8e86; border: 1px solid rgba(255,110,100,0.32); font-size: 14px; line-height: 1; }
+      #mission .wp-del:hover { background: rgba(255,80,70,0.22); color: #fff; }
       #mission .brief-load { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 13px; color: #f2f7fa; }
       #mission .brief-list { margin: 4px 0 0; padding-left: 18px; font-size: 12.2px; line-height: 1.5; color: #c7d9e4; }
       #mission .brief-list li { margin-bottom: 5px; }
@@ -179,6 +207,35 @@
       #mission .save-tag.auto { color: #ffd24a; border-color: rgba(255,210,74,0.4); background: rgba(255,210,74,0.1); }
       #mission .save-sub { font-size: 11.5px; color: #95adbc; }
       #mission .save-actions { display: flex; gap: 6px; align-items: center; }
+      /* ---- SF2 Squadron Strip, Fuel Warnings, Airfield Control & Dev Stage Jump ---- */
+      #mission .sf2-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-bottom: 10px; }
+      #mission .sf2-stat { background: rgba(10,18,26,0.78); border: 1px solid rgba(124,196,255,0.22); border-radius: 9px; padding: 8px 11px; display: flex; flex-direction: column; gap: 2px; }
+      #mission .sf2-stat-k { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: #8aa4b5; font-weight: 700; }
+      #mission .sf2-stat-v { font-size: 14px; font-weight: 700; color: #eef5fa; }
+      #mission .sf2-stat-s { font-size: 11px; color: #9ab3c2; }
+      #mission .sf2-bar { width: 100%; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; margin-top: 4px; }
+      #mission .sf2-bar-fill { height: 100%; background: linear-gradient(90deg, #ffd24a, #ff5b4a); transition: width 0.2s; }
+      #mission .af-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      #mission .af-pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.2); }
+      #mission .af-pill.nato { color: #7ce0ff; border-color: rgba(94,212,255,0.45); background: rgba(94,212,255,0.10); }
+      #mission .af-pill.soviet { color: #ff8078; border-color: rgba(255,90,80,0.55); background: rgba(255,75,65,0.16); }
+      #mission .af-pill.cratered { color: #ffd24a; border-color: rgba(255,210,74,0.45); background: rgba(255,210,74,0.12); }
+      #mission .fuel-pill { display: inline-block; align-self: flex-start; margin-top: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+      #mission .fuel-pill.ok { color: #7dff8e; background: rgba(90,220,120,0.12); }
+      #mission .fuel-pill.tight { color: #ffd24a; background: rgba(255,210,74,0.14); }
+      #mission .fuel-pill.insufficient { color: #ff6b63; background: rgba(255,70,60,0.18); }
+      #mission .fuel-banner { padding: 11px 14px; border-radius: 10px; margin: 10px 0; border: 1px solid rgba(255,255,255,0.16); background: rgba(12,20,29,0.84); display: flex; flex-direction: column; gap: 4px; }
+      #mission .fuel-banner.ok { border-left: 4px solid #7dff8e; border-color: rgba(125,255,142,0.35); }
+      #mission .fuel-banner.tight { border-left: 4px solid #ffd24a; border-color: rgba(255,210,74,0.5); background: rgba(255,210,74,0.09); }
+      #mission .fuel-banner.insufficient { border-left: 4px solid #ff524a; border-color: rgba(255,82,74,0.65); background: rgba(255,55,48,0.15); }
+      #mission .fuel-banner-h { font-size: 13.5px; font-weight: 700; color: #f5fafd; }
+      #mission .fuel-banner.insufficient .fuel-banner-h { color: #ff948d; }
+      #mission .fuel-banner.tight .fuel-banner-h { color: #ffe082; }
+      #mission .fuel-banner-d { font-size: 12px; line-height: 1.45; color: #cfe0ea; }
+      #mission .dev-drawer { margin-top: 14px; background: rgba(10,16,24,0.72); border: 1px dashed rgba(124,196,255,0.35); border-radius: 10px; padding: 10px 14px; }
+      #mission .dev-drawer summary { cursor: pointer; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #8ad4ff; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+      #mission .dev-drawer summary::-webkit-details-marker { display: none; }
+      #mission .dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
       @media (max-width: 900px) { #mission .brief-grid, #mission .realism-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 760px) { #mission .group.weather { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       @media (max-width: 520px) {
@@ -220,6 +277,25 @@
       .debrief-tl-time { color: #7e98a8; }
       .debrief-tl-tag { text-align: center; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
       .debrief-tl-text { color: #dbe9f2; }
+      /* ---- SACLANT Live Order of Battle (OOB) Accounting Panel ---- */
+      #mission .oob-drawer { margin: 8px 0; }
+      #mission .oob-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px 12px 12px; }
+      #mission .oob-col { display: flex; flex-direction: column; gap: 7px; }
+      #mission .oob-head { font-size: 10.5px; letter-spacing: 0.13em; color: #9ad0ec; font-weight: 700; }
+      #mission .oob-card { background: rgba(10, 18, 26, 0.72); border: 1px solid rgba(124, 196, 255, 0.18); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; }
+      #mission .oob-card.nato-impact { border-color: rgba(125, 255, 142, 0.36); background: rgba(125, 255, 142, 0.06); }
+      #mission .oob-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: #eef5f9; }
+      #mission .oob-loc { font-size: 11px; color: #9ab3c4; }
+      #mission .oob-note { font-size: 11px; color: #ffd24a; }
+      #mission .oob-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+      #mission .oob-badge.live { background: rgba(124, 196, 255, 0.16); color: #8ad4ff; border: 1px solid rgba(124, 196, 255, 0.4); }
+      #mission .oob-badge.hot { background: rgba(255, 107, 99, 0.16); color: #ff8e86; border: 1px solid rgba(255, 107, 99, 0.45); }
+      #mission .oob-badge.dead { background: rgba(125, 255, 142, 0.14); color: #7dff8e; border: 1px solid rgba(125, 255, 142, 0.42); }
+      #mission .oob-badge.dim { background: rgba(255, 255, 255, 0.06); color: #8fa5b5; border: 1px solid rgba(255, 255, 255, 0.16); }
+      #mission .oob-ships { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+      #mission .oob-ship { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); color: #d5e4ee; }
+      #mission .oob-ship.sunk { text-decoration: line-through; color: #ff857d; background: rgba(255, 85, 75, 0.12); opacity: 0.78; }
+      @media (max-width: 780px) { #mission .oob-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 680px) { .debrief-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     </style>
   </head>

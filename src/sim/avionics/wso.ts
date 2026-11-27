@@ -5,6 +5,7 @@ import type { SensorEnvironment } from '../sensors/observe';
 import type { DecoyKind } from '../countermeasures';
 import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import type { GroundTarget } from '../combat/groundTargets';
+import type { PlayerNavalRadarStatus } from '../combat/navalRadar';
 import type { AirborneRadar, RadarContact } from './radar';
 import type { RwrSystem } from './rwr';
 
@@ -46,7 +47,7 @@ export type WsoOrder =
 
 export interface WsoProfile {
   aircraftId: string;
-  callsign: 'WSO' | 'RIO';
+  callsign: 'WSO' | 'RIO' | 'GCI';
   accent: 'en-GB' | 'en-US';
   menuTitle: string;
   radarName: string;
@@ -70,17 +71,17 @@ export function wsoProfileFor(aircraftId?: string | null): WsoProfile {
       primaryRole: 'intercept',
     };
   }
-  if (aircraftId === 'tsr2-gr3a') {
+  if (aircraftId === 'lightning-f6') {
     return {
-      aircraftId: 'tsr2-gr3a',
-      callsign: 'WSO',
+      aircraftId: 'lightning-f6',
+      callsign: 'GCI',
       accent: 'en-GB',
-      menuTitle: 'WSO / NAV · TSR-2 GR.3A',
-      radarName: 'Ferranti Nav-Attack',
-      ecmName: 'ALQ-101',
-      tialdLabel: 'RECON/TIALD',
-      hasBombBay: true,
-      primaryRole: 'strike',
+      menuTitle: 'RAF GCI · LIGHTNING F.6 (AI.23B AIRPASS)',
+      radarName: 'AI.23B Airpass',
+      ecmName: 'ECM',
+      tialdLabel: 'NONE',
+      hasBombBay: false,
+      primaryRole: 'intercept',
     };
   }
   return {
@@ -97,7 +98,7 @@ export function wsoProfileFor(aircraftId?: string | null): WsoProfile {
 }
 
 export interface WsoPodStatus {
-  callsign: 'WSO' | 'RIO';
+  callsign: 'WSO' | 'RIO' | 'GCI';
   podName: string;
   hasPod: boolean;
   mode: PodMode;
@@ -144,6 +145,7 @@ export interface WsoIncomingMissile {
   id: string;
   name: string;
   pos: Vec3;
+  kind?: 'sam' | 'aam-sarh' | 'aam-ir';
 }
 
 const NM_M = 1852;
@@ -198,15 +200,19 @@ function pickPriorityGroundTarget(
   weaponClass: string | null,
   excludeUid: string | null = null,
 ): GroundTarget | null {
+  // For anti-ship missiles (Sea Eagle), strictly prioritize live hostile warships over land targets.
+  const hasLiveShips = weaponClass === 'ashm' && ground.some((g) => !g.destroyed && g.uid !== excludeUid && g.type.faction !== 'nato' && g.type.kind === 'ship');
   let best: GroundTarget | null = null;
   let bestScore = Infinity;
   for (const g of ground) {
-    if (g.destroyed || g.uid === excludeUid || g.type.faction === 'nato') continue;
+    if (g.destroyed || g.uid === excludeUid || g.type.faction === 'nato' || g.type.scoring) continue;
+    if (hasLiveShips && g.type.kind !== 'ship') continue;
     const dist = length(sub(g.pos, hostPos));
     let bias = 1.0;
     if (weaponClass === 'agm-arm' && (g.type.kind === 'sam' || g.type.kind === 'radar')) bias = 0.25;
     else if (weaponClass === 'ashm' && g.type.kind === 'ship') bias = 0.20;
     else if (g.type.kind === 'sam' || g.type.kind === 'radar') bias = 0.65;
+    if (g.burning || g.withdrawing) bias *= 2.5; // prefer active combat-effective threats over burning withdrawing hulls
     const score = dist * bias;
     if (score < bestScore) {
       bestScore = score;
@@ -253,6 +259,8 @@ export class WsoDirector {
   private flareCooldownS = 0;
   private bingoStage: 0 | 1 | 2 = 0;
   private lastAutoRadarKey = '';
+  private wasNavalTracked = false;
+  private wasCapAlerted = false;
   private simTimeS = 0;
 
   constructor(aircraftId?: string | null) {
@@ -493,6 +501,10 @@ export class WsoDirector {
       env: SensorEnvironment;
       airThreats?: ReadonlyArray<WsoAirThreat>;
       incomingSams?: ReadonlyArray<WsoIncomingMissile>;
+      /** Live Soviet shipborne air-search radar status on the player's jet. */
+      navalRadar?: PlayerNavalRadarStatus;
+      /** Number of hostile CAP fighters currently alerted & vectored by Soviet shipborne GCI. */
+      capAlertedCount?: number;
       selectedAaWeapon?: WeaponSpec | null;
       sarhInFlight?: boolean;
       masterArm?: boolean;
@@ -519,6 +531,8 @@ export class WsoDirector {
         this.lastAutoRadarKey = desiredKey;
         if (desiredKey === 'SEA' && opts.radar.mode !== 'SEA') {
           opts.radar.setMode('SEA');
+          // Sea Eagle reaches 60 NM (110 km) — step SEA radar scope to at least 80 NM so surface fleets appear immediately.
+          if (opts.radar.rangeIndex < 3) opts.radar.rangeIndex = 3;
           this.say(`${p.radarName} in sea search for Sea Eagle.`, 'auto-rdr-sea', 15.0);
         } else if (desiredKey === 'TWS' && (opts.radar.mode === 'SEA' || opts.radar.mode === 'GMTI')) {
           opts.radar.setMode('TWS');
@@ -527,40 +541,66 @@ export class WsoDirector {
       }
     }
 
-    // 1. Incoming SAM launch warnings, break calls, Auto-ECM, and Auto-Chaff defense
+    // 1. Incoming SAM & Hostile AAM launch warnings, break calls, Auto-ECM, and Auto-Chaff / Auto-Flare defense
     const activeSams = opts.incomingSams ?? [];
-    let closestSamDist = Infinity;
-    let closestSam: WsoIncomingMissile | null = null;
+    let closestRadarDist = Infinity;
+    let closestRadar: WsoIncomingMissile | null = null;
+    let closestIrDist = Infinity;
+    let closestIr: WsoIncomingMissile | null = null;
     for (const m of activeSams) {
       const d = length(sub(m.pos, host.pos));
-      if (d < closestSamDist) {
-        closestSamDist = d;
-        closestSam = m;
+      if (m.kind === 'aam-ir') {
+        if (d < closestIrDist) {
+          closestIrDist = d;
+          closestIr = m;
+        }
+      } else if (d < closestRadarDist) {
+        closestRadarDist = d;
+        closestRadar = m;
       }
       if (!this.warnedSamIds.has(m.id)) {
         this.warnedSamIds.add(m.id);
         const rel = relBearingAndRange(host, m.pos);
         const breakDir = rel.relBearingDeg >= 0 ? 'break left' : 'break right';
-        const chaffNote = this.autoDefend ? ', chaff out!' : '!';
-        this.say(
-          `SAM launch! ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — ${breakDir}${chaffNote}`,
-          `sam:${m.id}`,
-          3.0,
-          'urgent',
-        );
+        if (m.kind === 'aam-ir') {
+          const flareNote = this.autoDefend ? ', flares out!' : '!';
+          this.say(
+            `Missile launch! ${m.name}, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — ${breakDir}${flareNote}`,
+            `aam:${m.id}`,
+            3.0,
+            'urgent',
+          );
+        } else if (m.kind === 'aam-sarh') {
+          const chaffNote = this.autoDefend ? ', chaff out!' : '!';
+          this.say(
+            `Fox One threat! ${m.name}, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — notch & ${breakDir}${chaffNote}`,
+            `aam:${m.id}`,
+            3.0,
+            'urgent',
+          );
+        } else {
+          const chaffNote = this.autoDefend ? ', chaff out!' : '!';
+          this.say(
+            `SAM launch! ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — ${breakDir}${chaffNote}`,
+            `sam:${m.id}`,
+            3.0,
+            'urgent',
+          );
+        }
       }
     }
     if (this.warnedSamIds.size > 0 && activeSams.length === 0) this.warnedSamIds.clear();
 
-    const spike = opts.rwr.primaryEmitter();
+    const spike = opts.rwr.primaryThreat ? opts.rwr.primaryThreat() : opts.rwr.primaryEmitter();
     if (spike && (spike.level === 'launch' || spike.level === 'lock')) {
       if (this.autoDefend && airborne && opts.rwr.ensureEcmOn(opts.stores)) {
         this.say(`${p.ecmName} ECM on — jamming ${spike.name}`, 'auto-ecm', 12.0);
       }
       if (spike.level === 'launch' && activeSams.length === 0) {
         const breakDir = spike.relBearingDeg >= 0 ? 'break left' : 'break right';
+        const prefix = spike.isEmitter ? 'SAM launch!' : 'Missile launch!';
         this.say(
-          `SAM launch! ${spike.name}, ${clockFromDeg(spike.relBearingDeg)}, ${milesText(spike.rangeM)} — ${breakDir}!`,
+          `${prefix} ${spike.name}, ${clockFromDeg(spike.relBearingDeg)}, ${milesText(spike.rangeM)} — ${breakDir}!`,
           `launch:${spike.id}`,
           5.0,
           'urgent',
@@ -579,11 +619,54 @@ export class WsoDirector {
     }
 
     if (this.autoDefend && airborne && opts.dispense && this.chaffCooldownS <= 0) {
-      if ((closestSam && closestSamDist < 7_500) || (spike?.level === 'launch' && spike.rangeM < 10_000)) {
+      const radarThreatRange = closestRadar?.kind === 'aam-sarh' ? 12_500 : 7_500;
+      if ((closestRadar && closestRadarDist < radarThreatRange) || (spike?.level === 'launch' && spike.rangeM < 12_500)) {
         if (opts.dispense('chaff')) {
           this.chaffCooldownS = 1.4;
         }
       }
+    }
+    if (this.autoDefend && airborne && opts.dispense && this.flareCooldownS <= 0 && closestIr && closestIrDist < 5_000) {
+      if (opts.dispense('flare')) {
+        this.flareCooldownS = 1.2;
+      }
+    }
+
+    // 1b. Soviet Shipborne Radar Painting & Carrier CAP GCI Vector Warnings
+    const nr = opts.navalRadar;
+    const capAlerted = (opts.capAlertedCount ?? 0) > 0;
+    if (airborne && nr) {
+      if (nr.tracked && capAlerted && !this.wasCapAlerted) {
+        const ship = nr.detectingShipName ?? 'Soviet warship';
+        const radar = nr.radarName ?? 'shipboard search radar';
+        const rng = Number.isFinite(nr.rangeM) ? `, ${milesText(nr.rangeM)}` : '';
+        this.say(
+          `${ship} ${radar} painting us${rng} — carrier CAP vectoring to intercept! Drop low or push speed!`,
+          'naval-gci-cap',
+          28.0,
+          'urgent',
+        );
+      } else if (nr.detected && nr.tracked && !this.wasNavalTracked) {
+        const ship = nr.detectingShipName ?? 'Soviet warship';
+        const radar = nr.radarName ?? 'shipboard search radar';
+        const rng = Number.isFinite(nr.rangeM) ? `, ${milesText(nr.rangeM)}` : '';
+        this.say(
+          `Painted by ${ship} ${radar}${rng} — recommend drop below radar horizon or terrain mask.`,
+          'naval-gci-paint',
+          35.0,
+        );
+      } else if (!nr.tracked && this.wasNavalTracked && nr.activeRadarShips > 0) {
+        const why = nr.bestBlockedBy === 'terrain'
+          ? 'terrain masked'
+          : nr.bestBlockedBy === 'horizon'
+            ? 'below radar horizon'
+            : nr.bestBlockedBy === 'clutter' || nr.bestBlockedBy === 'notch'
+              ? 'lost in clutter'
+              : 'clear of coverage';
+        this.say(`Broke Soviet shipboard radar track — ${why}.`, 'naval-gci-clear', 25.0);
+      }
+      this.wasNavalTracked = nr.tracked;
+      this.wasCapAlerted = nr.tracked && capAlerted;
     }
 
     // 2. Air-to-Air RIO / WSO Duties: Bandit BRA callouts, Check-Six, Auto-STT for BVR SARH, Gimbal Guard
@@ -671,11 +754,16 @@ export class WsoDirector {
       } else {
         this.say(`Shack! ${rawDesignated.type.name} destroyed — target area clear!`, `kill:gnd:${rawDesignated.uid}`, 4.0);
       }
-    } else if (!opts.designatedUid && opts.designateGround && airborne && opts.selectedAgWeapon && opts.ground.length > 0) {
-      // Automatically acquire the primary strike target when carrying A/G ordnance so the pilot never has to hunt keys!
-      const autoPick = pickPriorityGroundTarget(host.pos, opts.ground, opts.selectedAgWeapon.class);
-      if (autoPick && length(sub(autoPick.pos, host.pos)) < 80_000) {
-        opts.designateGround(autoPick.uid);
+    } else if (opts.designateGround && airborne && opts.selectedAgWeapon && opts.ground.length > 0) {
+      const isAshm = opts.selectedAgWeapon.class === 'ashm';
+      const maxAutoRangeM = isAshm ? 115_000 : 80_000;
+      const needsShipReassign = isAshm && rawDesignated && !rawDesignated.destroyed && rawDesignated.type.kind !== 'ship';
+      if (!opts.designatedUid || needsShipReassign) {
+        // Automatically acquire the primary strike/maritime target when carrying A/G ordnance so the pilot never has to hunt keys!
+        const autoPick = pickPriorityGroundTarget(host.pos, opts.ground, opts.selectedAgWeapon.class);
+        if (autoPick && (!needsShipReassign || autoPick.type.kind === 'ship') && length(sub(autoPick.pos, host.pos)) <= maxAutoRangeM) {
+          opts.designateGround(autoPick.uid);
+        }
       }
     }
 
@@ -859,18 +947,34 @@ export class WsoDirector {
         cueText: ok ? `ALARM LOCK · ${targetName}` : 'ALARM: NO ACTIVE EMITTER',
       };
     } else if (w.class === 'ashm') {
-      const seaContact = opts.radar.contacts.find((c) => c.id === opts.radar.selectedId && c.kind !== 'air') ?? opts.radar.contacts.find((c) => c.kind !== 'air');
-      const targetId = seaContact?.id ?? designated?.uid ?? null;
-      const targetName = seaContact?.name ?? designated?.type.name ?? null;
-      const rangeM = seaContact?.rangeM ?? (designated ? length(sub(designated.pos, host.pos)) : Infinity);
+      // Prefer a locked/selected hostile ship from SEA radar, else designated live ship, else nearest live hostile warship within 110 km (inertial + active terminal radar seeker).
+      const seaShip = opts.radar.contacts.find((c) => c.id === opts.radar.selectedId && c.kind === 'ship')
+        ?? opts.radar.contacts.find((c) => c.kind === 'ship');
+      const designatedShip = designated && designated.type.kind === 'ship' && designated.type.faction !== 'nato' ? designated : null;
+      const nearestShip = pickPriorityGroundTarget(host.pos, opts.ground, 'ashm');
+      const chosenShip = designatedShip
+        ?? (seaShip ? opts.ground.find((g) => g.uid === seaShip.id && !g.destroyed) ?? null : null)
+        ?? (nearestShip && nearestShip.type.kind === 'ship' ? nearestShip : null)
+        ?? designated;
+      const targetId = chosenShip?.uid ?? seaShip?.id ?? null;
+      const targetName = chosenShip?.type.name ?? seaShip?.name ?? null;
+      const rangeM = chosenShip ? length(sub(chosenShip.pos, host.pos)) : (seaShip?.rangeM ?? Infinity);
       const ok = !!targetId && rangeM <= 110_000;
+      if (ok && targetId && opts.designateGround && !designatedShip && chosenShip?.type.kind === 'ship') {
+        opts.designateGround(targetId);
+      }
       if (ok && targetName) this.say(`Sea Eagle locked on ${targetName}, ${milesText(rangeM)} — shoot!`, `ashm:${targetId}`, 10.0);
+      const shortName = targetName ? targetName.split(' (')[0]!.slice(0, 18) : '';
       st.weaponLock = {
         weaponClass: 'ashm',
         locked: ok,
         targetUid: ok ? targetId : null,
         targetName: ok ? targetName : null,
-        cueText: ok ? `SEA EAGLE GATE · ${(rangeM / NM_M).toFixed(1)} NM` : 'SEA EAGLE: SEARCHING SEA',
+        cueText: ok
+          ? `SEA EAGLE LOCK · ${shortName} ${(rangeM / NM_M).toFixed(1)} NM`
+          : targetId && Number.isFinite(rangeM)
+            ? `SEA EAGLE: CLOSING ${(rangeM / NM_M).toFixed(0)} NM (MAX 60)`
+            : 'SEA EAGLE: SEARCHING SEA',
       };
     } else {
       st.weaponLock = { weaponClass: w.class, locked: false, targetUid: designated?.uid ?? null, targetName: designated?.type.name ?? null, cueText: '' };

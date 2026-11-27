@@ -1,4 +1,4 @@
-import type { CampaignState } from './engine';
+import { ensureCampaignAccounting, type CampaignState } from './engine';
 
 // Campaign Save & Snapshot Manager for Operation Northern Watch (1986).
 // Supports three complementary persistence layers so progress never gets lost in a browser-based sim:
@@ -65,11 +65,11 @@ export function cloneCampaignState(c: CampaignState): CampaignState {
   return JSON.parse(JSON.stringify(c)) as CampaignState;
 }
 
-/** Validate that an unknown value is a structurally sound v3 CampaignState. */
+/** Validate that an unknown value is a structurally sound v4 (or legacy v3) CampaignState. */
 export function isValidCampaignState(v: unknown): v is CampaignState {
   if (!v || typeof v !== 'object') return false;
   const c = v as Record<string, unknown>;
-  return c.version === 3
+  return (c.version === 4 || c.version === 3)
     && typeof c.day === 'number' && Number.isFinite(c.day)
     && typeof c.turn === 'number' && Number.isFinite(c.turn)
     && typeof c.phase === 'number'
@@ -81,6 +81,40 @@ export function isValidCampaignState(v: unknown): v is CampaignState {
     && Array.isArray(c.formations)
     && Array.isArray(c.fronts)
     && Boolean(c.score && typeof c.score === 'object');
+}
+
+/** Upgrade a legacy v3 CampaignState snapshot in-place to v4 defaults so old saved files remain loadable. */
+function normalizeCampaignState(raw: CampaignState): CampaignState {
+  const c = cloneCampaignState(raw) as CampaignState & Record<string, unknown>;
+  if ((c.version as number) !== 4) {
+    c.version = 4;
+    if (typeof c.elapsedHours !== 'number') c.elapsedHours = Math.max(0, (c.turn - 1) * 3);
+    if (typeof c.territorialWatersBreached !== 'boolean') c.territorialWatersBreached = Boolean(c.hostilitiesOpen);
+    if (typeof c.natoReliefArrived !== 'boolean') c.natoReliefArrived = false;
+    if (!c.squadron) {
+      c.squadron = {
+        name: 'RAF No. 617 Sqn Detachment (NAS Keflavík)',
+        homeBase: 'BIKF',
+        airframesAvailable: 14,
+        airframesMax: 16,
+        airframesLost: 0,
+        nextReplacementHour: c.elapsedHours + 12,
+        sortieTempo: c.hostilitiesOpen ? 'surge' : 'routine',
+      };
+    }
+    if (typeof c.score.airKills !== 'number') c.score.airKills = 0;
+    for (const af of c.airfields) {
+      if (!af.airheadStage) af.airheadStage = af.owner === 'soviet' ? (af.operational ? 'fighter-ops' : 'cratered') : 'none';
+      if (af.stageNextHour === undefined) af.stageNextHour = null;
+      if (af.repairCompleteHour === undefined) af.repairCompleteHour = null;
+    }
+    for (const tf of c.taskForces) {
+      if (typeof tf.anchored !== 'boolean') tf.anchored = false;
+      if (typeof tf.offloadWaves !== 'number') tf.offloadWaves = tf.landed ? 1 : 0;
+      if (tf.nextOffloadHour === undefined) tf.nextOffloadHour = null;
+    }
+  }
+  return ensureCampaignAccounting(c);
 }
 
 /** Generate a readable default snapshot name for the current theater turn. */
@@ -159,7 +193,7 @@ export function parseCampaignSave(input: string | unknown, fallbackName = 'Impor
   const obj = raw as Record<string, unknown>;
   // Full save envelope
   if (obj.format === CAMPAIGN_SAVE_FORMAT && isValidCampaignState(obj.campaign)) {
-    const c = cloneCampaignState(obj.campaign);
+    const c = normalizeCampaignState(obj.campaign);
     return {
       format: CAMPAIGN_SAVE_FORMAT,
       saveVersion: CAMPAIGN_SAVE_VERSION,
@@ -177,9 +211,9 @@ export function parseCampaignSave(input: string | unknown, fallbackName = 'Impor
   }
   // Raw CampaignState fallback
   if (isValidCampaignState(obj)) {
-    return createCampaignSave(obj, fallbackName);
+    return createCampaignSave(normalizeCampaignState(obj), fallbackName);
   }
-  throw new Error('Unrecognized or outdated campaign save file (expected Operation Northern Watch v3 save).');
+  throw new Error('Unrecognized or outdated campaign save file (expected Operation Northern Watch save).');
 }
 
 /** Concise one-line theater summary for a save card. */

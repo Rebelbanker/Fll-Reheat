@@ -1,7 +1,7 @@
 import { DEG, add, cross, dot, length, normalize, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import type { SeekerSpec } from '../sensors/seeker';
-import { newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
+import { closestApproach, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
 import type { GroundTarget } from './groundTargets';
 import type { Rng } from '../battle/rng';
 import type { Decoy } from '../countermeasures';
@@ -173,6 +173,10 @@ export interface HostileSamMissile {
   guideOmega: Vec3;
   done: boolean;
   lostTrackS: number;
+  /** Chaff decoy id this SAM is currently seduced onto (null when tracking the player). */
+  decoyedChaffId?: string | null;
+  /** Sim time until which this SAM stays seduced onto the chaff cloud. */
+  decoyedUntilS?: number;
 }
 
 export interface SamSiteState {
@@ -239,7 +243,7 @@ export class SamDefenseDirector {
       const stepS = this.scanAccumS;
       this.scanAccumS = 0;
       for (const g of ground) {
-        if (g.destroyed || g.type.faction === 'nato') continue;
+        if (g.destroyed || g.burning || g.withdrawing || g.type.faction === 'nato') continue;
         const baseSpec = SAM_CATALOG[g.type.id];
         if (!baseSpec) continue;
         const origin: Vec3 = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(4, g.type.sizeM[2]) };
@@ -299,7 +303,7 @@ export class SamDefenseDirector {
       const m = this.missiles[i]!;
       m.prevPos = { ...m.st.pos };
       const shooter = ground.find((g) => g.uid === m.shooterUid);
-      const shooterAlive = !!shooter && !shooter.destroyed && this.hasSupportingRadar(shooter, m.spec.requiresRadarType, ground);
+      const shooterAlive = !!shooter && !shooter.destroyed && !shooter.burning && !shooter.withdrawing && this.hasSupportingRadar(shooter, m.spec.requiresRadarType, ground);
       let guided = false;
       let aimPos = player.pos;
       let jitterDeg = 0.25;
@@ -307,14 +311,38 @@ export class SamDefenseDirector {
       if (shooterAlive) {
         const origin: Vec3 = { x: shooter!.pos.x, y: shooter!.pos.y, z: shooter!.pos.z + Math.max(4, shooter!.type.sizeM[2]) };
         const det = observeRadar(m.spec.radar, origin, { x: 0, y: 0, z: 0 }, player, env, true);
-        // Check nearby chaff cloud decoying if player is beaming or jammed
-        const nearChaff = decoys.find((d) => d.kind === 'chaff' && d.ageS < 6 && length(sub(d.pos, player.pos)) < 650);
         if (det.obs.blocked === null && det.obs.snr >= m.spec.radar.loseSnr) {
           guided = true;
           m.lostTrackS = 0;
           jitterDeg = Math.hypot(m.spec.radar.noiseDeg, det.obs.multipathDeg ?? 0);
-          if (nearChaff && (player.ecmDb ?? 0) > 0 && rng.chance(0.08 * dt * 10)) {
-            aimPos = nearChaff.pos;
+
+          // Check persistent chaff seduction (works with OR without ECM; beaming + Sky Shadow ECM strongly boost decoy chance!)
+          if (m.decoyedChaffId && (m.decoyedUntilS ?? 0) > time) {
+            const seduced = decoys.find((d) => d.id === m.decoyedChaffId && d.kind === 'chaff');
+            if (seduced) {
+              aimPos = seduced.pos;
+            } else {
+              m.decoyedChaffId = null;
+            }
+          } else {
+            m.decoyedChaffId = null;
+            const dToMsl = length(sub(m.st.pos, player.pos));
+            if (dToMsl <= 14_000) {
+              const nearChaff = decoys.find((d) => d.kind === 'chaff' && d.ageS >= 0.15 && d.ageS < 6.5 && length(sub(d.pos, player.pos)) < 750);
+              if (nearChaff) {
+                const toOrigin = normalize(sub(origin, player.pos));
+                const pSpeed = Math.max(1, length(player.vel));
+                const radialFrac = Math.abs(dot(player.vel, toOrigin)) / pSpeed; // 0 = beaming, 1 = nose-on
+                const beamBonus = radialFrac < 0.35 ? 2.2 : radialFrac < 0.65 ? 1.35 : 0.75;
+                const ecmBonus = (player.ecmDb ?? 0) > 0 ? 1.9 : 1.0;
+                const ratePerS = 0.32 * beamBonus * ecmBonus;
+                if (rng.chance(1 - Math.exp(-ratePerS * dt))) {
+                  m.decoyedChaffId = nearChaff.id;
+                  m.decoyedUntilS = time + 2.4;
+                  aimPos = nearChaff.pos;
+                }
+              }
+            }
           }
         } else {
           m.lostTrackS += dt;
@@ -342,8 +370,11 @@ export class SamDefenseDirector {
 
       stepMissileFlight(m.spec.flight, m.st, cmd, { x: 0, y: 0, z: 0 }, dt);
 
+      // Swept-segment closest-approach proximity fuze (prevents Mach 4 SA-10 / SA-N-6 tunneling at 1,700 m/s closure!)
+      const playerPrev = sub(player.pos, scale(player.vel, dt));
+      const dPlayerSwept = closestApproach(sub(m.prevPos, playerPrev), sub(m.st.vel, player.vel), dt).distanceM;
       const dPlayer = length(sub(m.st.pos, player.pos));
-      if (m.st.t > 1.0 && dPlayer <= m.spec.proximityM) {
+      if (m.st.t > 1.0 && dPlayerSwept <= m.spec.proximityM) {
         m.done = true;
         events.push({ kind: 'samHit', time, missileId: m.id, systemName: m.spec.name, pos: { ...m.st.pos }, damage: Math.round(m.spec.warheadDamage * this.lethalityScale) });
         this.missiles.splice(i, 1);

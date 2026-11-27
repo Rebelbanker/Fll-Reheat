@@ -1,12 +1,12 @@
 import { SOVIET_VESSEL_SPECS } from '../sim';
 import {
-  activeSovietAirhead, frontPosition, isKievAlive,
+  LANDING_SHIP_IDS, activeSovietAirhead, activeSovietFighterAirhead, formatCampaignClock,
+  friendlyNatoAirfields, frontDistanceToReykjavikKm, frontPosition, isKievAlive, upcomingMilestones,
   type CampaignState, type GeneratedMission,
 } from './engine';
 
-// Dynamic Cold War narrative & tactical briefing builder for Operation Northern Watch (May 1986).
-// Pure TypeScript (zero DOM/Three.js) — reacts to Soviet posture, recon results, pilot success/failure,
-// wartime luck/friction, airfield-gated fighters, Ring Road frontlines, Victory, or Evacuation of Iceland.
+// Dynamic Cold War narrative & SF2 tactical briefing builder for Operation Northern Watch (May 1986).
+// Pure TypeScript (zero DOM/Three.js).
 
 export interface BriefingWaypoint {
   leg: string;
@@ -25,6 +25,7 @@ export interface ThreatIntelItem {
 
 export interface BriefingDossier {
   classification: string;
+  dateLabel: string;
   zuluClock: string;
   roeBadge: string;
   roeTone: 'amber' | 'red' | 'critical' | 'green';
@@ -33,18 +34,12 @@ export interface BriefingDossier {
   narrativeParagraphs: string[];
   lastTurnBanner: string | null;
   luckBanner: string | null;
+  milestones: string[];
   waypoints: BriefingWaypoint[];
   threatIntel: ThreatIntelItem[];
   tacticalGuidance: string[];
   friendlySupport: string[];
 }
-
-const ZULU_BY_TOD: Record<CampaignState['timeOfDay'], string> = {
-  dawn: '06:00Z',
-  morning: '12:00Z',
-  afternoon: '18:00Z',
-  dusk: '00:00Z',
-};
 
 function bearingAndNm(x0: number, y0: number, x1: number, y1: number): { brg: number; nm: number } {
   const dx = x1 - x0;
@@ -54,99 +49,99 @@ function bearingAndNm(x0: number, y0: number, x1: number, y1: number): { brg: nu
   return { brg, nm };
 }
 
-/** Build the complete narrative & tactical briefing dossier for the current turn and selected campaign sortie. */
+/** Build the complete SF2-style narrative & tactical briefing dossier for the current turn and selected campaign sortie. */
 export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, aircraftName = 'BAC TSR-2 GR.2'): BriefingDossier {
+  const clk = formatCampaignClock(c.elapsedHours);
   const maxFront = Math.max(...c.fronts.map((f) => f.progressPct));
-  const airhead = activeSovietAirhead(c);
+  const vtaAirhead = activeSovietAirhead(c);
+  const fighterAirhead = activeSovietFighterAirhead(c);
   const kievAlive = isKievAlive(c);
   const shipsAlive = c.taskForces.reduce((a, tf) => a + tf.ships.filter((s) => !s.destroyed).length, 0);
   const lstLeft = c.taskForces.find((t) => t.id === 'tf-deso')?.ships
-    .filter((s) => !s.destroyed && (s.typeId === 'ship-alligator' || s.typeId === 'ship-ropucha')).length ?? 0;
+    .filter((s) => !s.destroyed && LANDING_SHIP_IDS.has(s.typeId)).length ?? 0;
   const oilerAlive = c.taskForces.some((tf) => tf.ships.some((s) => s.typeId === 'ship-chilikin' && !s.destroyed));
   const murmanskAlive = c.taskForces.some((tf) => tf.ships.some((s) => s.typeId === 'ship-sverdlov' && !s.destroyed));
   const liraAlive = c.taskForces.some((tf) => tf.ships.some((s) => s.typeId === 'ship-balzam' && !s.destroyed));
+  const natoFields = friendlyNatoAirfields(c);
+  const natoGround = Math.max(...c.fronts.map((f) => f.natoStrength));
 
   // ---- 1. ROE Badge, Chapter Title & Dynamic Cold War Narrative ----
   let roeBadge = 'WAR WARNING — WEAPONS FREE';
   let roeTone: BriefingDossier['roeTone'] = 'red';
-  let chapterTitle = 'Chapter III · Battle for the Eastern Airfields & Sea Lanes';
-  let situationHeadline = 'Heavy fighting across East Iceland and the Norwegian Sea approaches.';
+  let chapterTitle = 'Chapter III · High-Tempo Defense of Reykjavík';
+  let situationHeadline = 'Heavy air-sea-ground fighting across Iceland as Soviet forces push toward Reykjavík.';
   const narrativeParagraphs: string[] = [];
 
   if (c.status === 'victory') {
     roeBadge = 'OPERATION COMPLETE — VICTORY';
     roeTone = 'green';
-    chapterTitle = 'Epilogue · The GIUK Line Held';
-    situationHeadline = 'Soviet invasion defeated — the Northern Fleet is withdrawing northeast into the Norwegian Sea.';
+    chapterTitle = 'Epilogue · Reykjavík Saved & The GIUK Line Held';
+    situationHeadline = 'Soviet invasion shattered — the Northern Fleet is withdrawing northeast into the Norwegian Sea.';
     narrativeParagraphs.push(
-      `After ${c.day} days and ${c.score.sortiesFlown} Keflavík combat sorties, the Soviet gamble for Iceland has collapsed. With their 37th Landing Ship Division shattered (${c.score.shipsSunk} vessels sunk), East Iceland airheads neutralized (${c.score.airfieldsDisabled} cratered), and ground spearheads broken in the volcanic highlands, Moscow has ordered the surviving Northern Fleet surface groups back toward Severomorsk.`,
-      'Keflavík (BIKF) remains firmly in NATO hands. SOSUS hydrophones across the GIUK Gap are online, transatlantic MAC C-141B and RAF VC10 flights are landing unopposed, and the sea bridge reinforcing Europe is secure. You may still fly a victory patrol sortie or reset the theater for a new campaign.',
+      `After ${c.day} days (${c.elapsedHours}h) and ${c.score.sortiesFlown} high-tempo Keflavík combat sorties, the Soviet gamble for Iceland has collapsed. With their landing craft sunk (${c.score.shipsSunk} vessels destroyed), East Iceland airheads hammered (${c.score.airfieldsDisabled} cratered), and mechanized columns broken before reaching Reykjavík, Moscow has ordered the surviving Northern Fleet back toward Severomorsk.`,
+      'Reykjavík (BIRK) and Keflavík (BIKF) remain firmly in NATO hands. SOSUS hydrophones across the GIUK Gap are online and the Atlantic bridge to Europe is secure. You may fly a victory sweep or reset the theater for a new campaign.',
     );
   } else if (c.status === 'defeat') {
-    roeBadge = 'OPERATION LOST — ICELAND EVACUATED';
+    roeBadge = 'OPERATION LAST WATCH — EVACUATE TO GREENLAND';
     roeTone = 'critical';
-    chapterTitle = 'Epilogue · Evacuation of Iceland';
-    situationHeadline = 'Keflavík has fallen. Remaining NATO aircrews have evacuated toward Scotland and Greenland.';
+    chapterTitle = 'Final Mission · Evacuation of Iceland';
+    situationHeadline = 'Reykjavík has been captured. Take off from Keflavík and head West out to sea toward Greenland.';
     narrativeParagraphs.push(
-      `Despite ${c.score.sortiesFlown} desperate sorties from Keflavík, a combination of relentless Soviet pressure, missed strikes, and hard North Atlantic luck allowed Red Army spearheads to break through the Ring Road defenses and reach the Reykjanes Peninsula.`,
-      'Under low Arctic cloud, the final RAF VC10 and USAF C-141B Starlifters lifted off from BIKF as ground crews scuttled the hangars and fuel farms. With Iceland lost, NATO’s GIUK barrier has been breached and Soviet naval aviation now commands the North Atlantic approaches. Start a New Campaign to refight May 1986.',
+      `Despite ${c.score.sortiesFlown} desperate high-tempo sorties from Keflavík, Soviet troops and armour broke through the Ring Road and entered Reykjavík (BIRK). With the capital fallen and Soviet vanguard units turning down the Reykjanes road toward Keflavík, SACLANT has executed Operation Last Watch.`,
+      `Your ${aircraftName} is fuelled for a one-way ferry escape across the Denmark Strait to Kulusuk / East Greenland. Launch from the Keflavík runway, climb out, and turn WEST out to sea — once airborne and ~10 NM feet-wet westbound, the sortie concludes automatically.`,
     );
   } else if (!c.hostilitiesOpen) {
     roeBadge = 'PEACETIME SHADOWING — WEAPONS HOLD';
     roeTone = 'amber';
-    chapterTitle = 'Chapter I · Uncertain Intentions (Exercise or Invasion?)';
-    situationHeadline = 'Soviet Northern Fleet armada detected ~195 NM east of Iceland — intentions unconfirmed.';
+    chapterTitle = 'Chapter I · 200 NM Offshore — Exercise or Invasion?';
+    situationHeadline = 'Soviet Northern Fleet armada detected ~200 NM east of Iceland — intentions unconfirmed.';
     narrativeParagraphs.push(
-      'At 04:30Z, SOSUS arrays and GIUK maritime patrol plots picked up a massive Soviet Red Banner Northern Fleet deployment pushing southwest out of the Norwegian Sea: the aviation cruiser Kiev, nuclear battlecruiser Kirov, missile cruiser Marshal Ustinov, gun cruiser Murmansk, and landing ships of the 37th Landing Ship Division.',
-      `Whitehall and SACLANT are divided. Moscow announced a spring naval exercise (SUMMEREX-86), and Soviet warships are sailing in strict peacetime posture — radars sweeping, weapons silent — hoping NATO hesitates until it is too late. Your ${aircraftName} has been scrambled from Keflavík for a routine Cold War photo and maritime radar overflight to inspect their decks and confirm whether they turn north or press on toward Iceland.`,
-      'ROE IS WEAPONS HOLD. Soviet vessels will NOT fire on your overflight pass. Fly close enough to verify the task force on radar (within 24 NM) or visually overhead, then RTB to Keflavík and debrief Intelligence.',
+      'At 04:30Z, SOSUS arrays and GIUK maritime patrol plots detected a major Soviet Red Banner Northern Fleet task group steaming southwest out of the Norwegian Sea ~200 NM off Iceland’s east shore: heavy aviation cruiser Kiev, nuclear battlecruiser Kirov, missile cruiser Marshal Ustinov, gun cruiser Murmansk, and landing ships of the 37th Landing Ship Division.',
+      `Moscow announced a spring naval exercise (SUMMEREX-86), and Soviet warships are holding fire in strict peacetime posture. NATO has NO standing ground army on Iceland and NO air-to-air tankers on station — your ${aircraftName} has been tasked from Keflavík for a long-range (~435 NM one-way) photo overflight to inspect the landing ships’ decks and verify whether this is an exercise or an invasion.`,
+      'ROE IS WEAPONS HOLD. Soviet vessels will NOT fire during this overflight. Fly visually overhead to photograph the flagship and loaded tank decks, then RTB Keflavík (or divert to a NATO-held eastern airfield if short on fuel).',
     );
   } else if (c.turn === 2) {
-    roeBadge = 'WAR WARNING — WEAPONS FREE';
+    roeBadge = 'SCENARIO HOT — ANTI-SHIP AUTHORIZED';
     roeTone = 'red';
-    chapterTitle = 'Chapter II · They Did Not Turn Around';
-    situationHeadline = 'Surprise Soviet invasion underway! 76th Guards VDV have seized Egilsstaðir (BIEG) in East Iceland.';
+    chapterTitle = 'Chapter II · 12 NM Breached & Egilsstaðir Taken!';
+    situationHeadline = 'Soviet fleet ignored the 12 NM limit & VDV seized Egilsstaðir (BIEG) — TSR-2 Anti-Ship strikes unlocked!';
     narrativeParagraphs.push(
-      'The worst-case estimate in Whitehall just came true. At 12:00Z the Northern Fleet did not turn north — every KUG and KPUG warship broke EMCON and went WEAPONS FREE, while low-flying Il-76MD transports dropped the 76th Guards Air Assault Division straight onto Egilsstaðir airfield (BIEG) in East Iceland.',
-      'Because Kola Peninsula airbases are 1,100 NM away, Soviet tactical fighters (MiG-29, Su-27S, Su-25) cannot reach Iceland unless they hold an operational airfield ashore. Right now BIEG is operational and Soviet airlifters are pouring fuel and SA-11 batteries into the airhead — while the 37th Landing Ship Division steams closer to the East Coast beaches.',
-      `Your ${aircraftName} detachment at Keflavík is now WEAPONS FREE. Top priority: crater Egilsstaðir (BIEG) to shut down Soviet tactical fighter cover, or strike the approaching Alligator/Ropucha LSTs before the 61st Naval Infantry Brigade lands!`,
+      'The Soviet Northern Fleet DID NOT turn around at the 12 NM territorial waters boundary. Under low Atlantic cloud, Kirov, Marshal Ustinov, Sovremenny, and Krivak escorts pushed inside 12 NM and ANCHORED off East/SE Iceland to erect a dense naval SAM air-cover umbrella, while carrier Kiev took station seaward launching Yak-38M Forger air support — and 76th Guards VDV paratroopers seized Egilsstaðir (BIEG)!',
+      'With Egilsstaðir in Soviet hands, the scenario is HOT and NATO has switched Keflavík to 3-hour HIGH-TEMPO SURGE operations. NATO has ZERO ground forces on Iceland: your What-if 1986 TSR-2s are immediately authorized for Sea Eagle Anti-Ship strikes against the invasion fleet, plus OCA strikes on BIEG before VTA Il-76MD/An-22 airlifts finish staging MiGs onto the island!',
     );
   } else if (maxFront >= 75) {
-    roeBadge = 'CRITICAL — EVACUATION WATCH';
+    roeBadge = 'CRITICAL — REYKJAVÍK IN DANGER';
     roeTone = 'critical';
-    chapterTitle = 'Chapter V · Last Stand & Evacuation Contingency';
-    situationHeadline = `Soviet armour has pushed ${maxFront}% of the way to Keflavík — Evacuation of Iceland orders drafted!`;
+    chapterTitle = 'Chapter V · Last Stand Before Reykjavík';
+    situationHeadline = `Soviet forces at ${maxFront}% — closing on Selfoss, Borgarnes & Hellisheiði Pass outside Reykjavík!`;
     narrativeParagraphs.push(
-      'The situation on Iceland is critical. Soviet mechanised columns have battered NATO’s forward garrisons back along the Ring Road toward Reykjavík and the Reykjanes Peninsula. SACLANT has placed MAC C-141B and RAF VC10 wings on Operation LAST WATCH evacuation standby at Keflavík.',
-      c.consecutiveFailures > 0
-        ? `Our last ${c.consecutiveFailures} sortie${c.consecutiveFailures > 1 ? 's' : ''} failed to blunt the Soviet offensive, and hard luck in the North Atlantic weather has compounded the crisis. Every remaining TSR-2 GR.2 airframe is being armed for maximum effort.`
-        : 'Your previous strikes have inflicted painful losses, yet Soviet weight of numbers is still pressing hard toward Keflavík. Shatter the lead armoured columns now or Iceland will have to be evacuated.',
+      'The fate of Reykjavík hangs by a thread. Soviet mechanized columns and Naval Infantry are pushing through the final passes guarding the capital. If they enter Reykjavík (100%), Operation Last Watch evacuation West to Greenland will be triggered immediately.',
+      natoGround <= 0
+        ? 'NATO still has ZERO ground forces blocking the Ring Road — every 3-hour TSR-2 surge sortie stands directly between Soviet tanks and downtown Reykjavík!'
+        : `Emergency air-landed NATO Marine blocking teams (${natoGround}% strength) are fighting desperately on the outskirts of Reykjavík and urgently need close air interdiction.`,
     );
   } else if (c.phase >= 3 || maxFront >= 35) {
-    roeBadge = 'WAR WARNING — WEAPONS FREE';
+    roeBadge = 'HIGH-TEMPO SURGE — WEAPONS FREE';
     roeTone = 'red';
-    chapterTitle = 'Chapter IV · The Battle Along the Ring Road';
-    situationHeadline = `Ground war raging across Iceland (frontline ${maxFront}% toward Keflavík; ${shipsAlive} Soviet vessels afloat).`;
+    chapterTitle = 'Chapter IV · Battle Along the Ring Road to Reykjavík';
+    situationHeadline = `Invasion raging across Iceland (${maxFront}% to Reykjavík; ${shipsAlive} Soviet vessels afloat; NATO ground forces: ${natoGround <= 0 ? 'NONE' : `${natoGround}%`}).`;
     narrativeParagraphs.push(
-      `The invasion has evolved into a grinding mechanized battle across Iceland's volcanic highlands and coastal roads. ${airhead ? `Soviet MiG-29, Su-27S, and Su-25 sorties flying out of ${airhead.id} are giving Red Army columns dangerous close air support — cratering ${airhead.id} remains decisive.` : 'With East Iceland airheads cratered, Kola tactical fighters cannot reach the battlefield — leaving Soviet armour exposed to low-level TSR-2 strikes!'}`,
-      c.consecutiveFailures > 0
-        ? 'After an unsuccessful previous sortie, Soviet forces seized the initiative and pushed west. RAF Keflavík Wing needs decisive hits on SAM radars, armour, or surviving landing ships to turn the tide.'
-        : 'RAF BAC Lightnings and USAF F-15Cs continue contesting the skies while transatlantic C-141B and VC10 flights keep Keflavík supplied. Keep bleeding the Soviet spearheads before they can threaten Akureyri (BIAR) or Reykjavík.',
+      `Soviet troops and armour offloaded from landing craft and Egilsstaðir are driving relentlessly toward Reykjavík. ${fighterAirhead ? `Soviet ${fighterAirhead.id} (${fighterAirhead.airheadStage.toUpperCase()}) is actively launching forward-staged MiGs/Su-27s/Su-25s — cratering ${fighterAirhead.id} will ground them for 9–15 hours.` : vtaAirhead ? `Soviet VTA transports are still staging fuel into ${vtaAirhead.id} — hit the runway before MiGs ferry in from Kola!` : 'With Soviet airheads cratered, Kola tactical fighters (1,100 NM away) cannot reach Iceland — leaving only carrier Kiev Yak-38Ms and ground SAMs.'}`,
+      natoGround <= 0
+        ? 'NATO has NO ground forces on the island yet — high-tempo TSR-2 air strikes are the only force stopping the march on Reykjavík.'
+        : `Emergency air-landed NATO Marines (${natoGround}%) are holding blocking positions while your TSR-2s hammer Soviet armour and landing ships.`,
     );
   } else {
-    roeBadge = 'WAR WARNING — WEAPONS FREE';
+    roeBadge = 'HIGH-TEMPO SURGE — WEAPONS FREE';
     roeTone = 'red';
-    chapterTitle = 'Chapter III · Battle for the Eastern Airfields & Sea Lanes';
-    situationHeadline = `Northern Fleet closing on East Iceland (${lstLeft} LSTs left) while VDV forces consolidate around Egilsstaðir.`;
+    chapterTitle = 'Chapter III · Battle for the Beaches & Airheads';
+    situationHeadline = `Anchored Soviet fleet inside 12 NM (${lstLeft} landing craft left) while Soviet columns form up for Reykjavík.`;
     narrativeParagraphs.push(
-      `The opening 48 hours will decide Iceland’s fate. ${airhead ? `Soviet engineers are running ${airhead.id} as a forward fighter airhead — destroying its runway and POL tanks immediately grounds Soviet MiG-29/Su-27 cover over Iceland.` : 'Cratering Egilsstaðir has stripped Soviet ground troops of forward tactical fighter cover, forcing them to rely solely on shipborne Yak-38Ms off Kiev and ground SAM batteries.'}`,
-      lstLeft > 0
-        ? `Offshore, ${lstLeft} Alligator and Ropucha tank landing ships of the 37th Division are still steaming west toward Hornafjörður (BIHN)${murmanskAlive ? ' under the 152mm guns of cruiser Murmansk' : ''}${oilerAlive ? '' : ' — though sinking oiler Genrikh Gasanov has slowed their advance by 35%'}. Sinking the remaining LSTs before beaching will break the invasion’s back.`
-        : 'With the amphibious landing ships destroyed at sea, the Soviet troops already ashore on East Iceland are isolated — finish off their SAM batteries and armoured columns to win the campaign.',
+      `Inside the 12 NM line, anchored Soviet cruisers project a heavy SAM umbrella while ${kievAlive ? 'carrier Kiev launches Yak-38M Forger air support seaward' : 'with Kiev sunk, the fleet has lost all shipborne air support'}. ${lstLeft > 0 ? `${lstLeft} Alligator, Ropucha, Aist hovercraft & Ondatra landing craft are still afloat${murmanskAlive ? ' backed by cruiser Murmansk' : ''}${oilerAlive ? '' : ' (slowed to 9h offload cycle after oiler Genrikh Gasanov was sunk)'} — sink them to choke off fresh waves of troops and tanks!` : 'All Soviet landing craft have been sunk — finish off the ground columns already ashore to win the campaign!'}`,
+      `Remember: if damaged or low on fuel (no tankers!), you can safely divert and land at any NATO-held airfield (${natoFields.map((a) => a.id).join(', ')}).`,
     );
   }
 
-  // Last-turn outcome & wartime luck banners
   const lastTurnBanner = c.lastDebrief
     ? `LAST SORTIE (Day ${c.lastDebrief.day} T${c.lastDebrief.turnCompleted} · ${c.lastDebrief.outcome}): ${c.lastDebrief.playerSummary}`
     : null;
@@ -158,49 +153,82 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
   const leg1 = bearingAndNm(bikfX, bikfY, m.ipX, m.ipY);
   const leg2 = bearingAndNm(m.ipX, m.ipY, m.targetX, m.targetY);
   const totalLeg = bearingAndNm(bikfX, bikfY, m.targetX, m.targetY);
-  const biArOwner = c.airfields.find((a) => a.id === 'BIAR')?.owner ?? 'nato';
+  const divertList = natoFields.filter((a) => a.id !== 'BIKF').map((a) => a.id).join(' / ');
 
-  const waypoints: BriefingWaypoint[] = [
-    {
-      leg: 'WP 0',
-      label: 'Keflavík (BIKF) — Departure',
-      bearingDeg: leg1.brg,
-      distNm: 0,
-      altFt: 'Runway / Air',
-      notes: `TACAN KEF 51X · Weather: ${c.weather.toUpperCase()} (${ZULU_BY_TOD[c.timeOfDay]})`,
-    },
-    {
-      leg: 'WP 1 (IP)',
-      label: 'Initial Point — Press Shift+N to Skip Transit',
-      bearingDeg: leg1.brg,
-      distNm: leg1.nm,
-      altFt: `${m.transitAltFt.toLocaleString('en-US')} ft → 200 ft TFR`,
-      notes: 'Hi-Lo-Hi internal fuel cruise; drop to 200 ft TFR / radar horizon at IP.',
-    },
-    {
-      leg: 'WP 2 (TGT)',
-      label: `${m.kind}: ${m.targetName}`,
-      bearingDeg: leg2.brg,
-      distNm: leg2.nm,
-      altFt: m.kind === 'RECON' ? '1,500–10,000 ft' : '200 ft TFR / Pop-up',
-      notes: `Total range from BIKF: ${totalLeg.nm} NM brg ${String(totalLeg.brg).padStart(3, '0')}°.`,
-    },
-    {
-      leg: 'WP 3 (RTB)',
-      label: biArOwner === 'nato' ? 'RTB Keflavík (BIKF) / Divert Akureyri (BIAR)' : 'RTB Keflavík (BIKF)',
-      bearingDeg: (totalLeg.brg + 180) % 360,
-      distNm: totalLeg.nm,
-      altFt: '25,000 ft → Final',
-      notes: 'Press Shift+N after mission complete to skip RTB to 12 NM final, then Esc to Debrief.',
-    },
-  ];
+  const waypoints: BriefingWaypoint[] = m.kind === 'EVACUATION'
+    ? [
+        {
+          leg: 'WP 0',
+          label: 'Keflavík (BIKF) — Emergency Runway Takeoff',
+          bearingDeg: 278,
+          distNm: 0,
+          altFt: 'Runway',
+          notes: `Weather: ${c.weather.toUpperCase()} (${clk.zuluTime}) · Clean/ferry trim recommended.`,
+        },
+        {
+          leg: 'WP 1 (COAST)',
+          label: 'Feet-Wet Westbound — Denmark Strait (~10 NM West)',
+          bearingDeg: 279,
+          distNm: 13,
+          altFt: '3,000–15,000 ft',
+          notes: 'Turn West (heading 225°–315°) out to sea — mission completes automatically once feet-wet westbound!',
+        },
+        {
+          leg: 'WP 2 (DEST)',
+          label: 'Kulusuk / East Greenland (Ferry Destination)',
+          bearingDeg: 280,
+          distNm: 420,
+          altFt: '30,000 ft Cruise',
+          notes: 'One-way evacuation across the Denmark Strait (no tankers).',
+        },
+      ]
+    : [
+        {
+          leg: 'WP 0',
+          label: 'Keflavík (BIKF) — Departure',
+          bearingDeg: leg1.brg,
+          distNm: 0,
+          altFt: 'Runway / Air',
+          notes: `TACAN KEF 51X · ${clk.dateLabel} ${clk.zuluTime} · WX: ${c.weather.toUpperCase()}`,
+        },
+        {
+          leg: 'WP 1 (IP)',
+          label: 'Initial Point — Press Shift+N for Unrefueled Cruise Skip',
+          bearingDeg: leg1.brg,
+          distNm: leg1.nm,
+          altFt: `${m.transitAltFt.toLocaleString('en-US')} ft → 200 ft TFR`,
+          notes: 'Strict internal fuel only (no air-to-air tankers). Drop to 200 ft TFR at IP.',
+        },
+        {
+          leg: 'WP 2 (TGT)',
+          label: `${m.kind}: ${m.targetName}`,
+          bearingDeg: leg2.brg,
+          distNm: leg2.nm,
+          altFt: m.kind === 'RECON' ? '1,500–8,000 ft' : '200 ft TFR / Pop-up',
+          notes: `Total range from BIKF: ${totalLeg.nm} NM brg ${String(totalLeg.brg).padStart(3, '0')}°.`,
+        },
+        {
+          leg: 'WP 3 (RTB)',
+          label: divertList ? `RTB BIKF · NATO Diverts: ${divertList}` : 'RTB Keflavík (BIKF)',
+          bearingDeg: (totalLeg.brg + 180) % 360,
+          distNm: totalLeg.nm,
+          altFt: '25,000 ft → Final',
+          notes: 'If damaged or low fuel, land safely at any NATO-held airfield to recover & end sortie.',
+        },
+      ];
 
   // ---- 3. Live Threat & Order of Battle Intelligence ----
   const threatIntel: ThreatIntelItem[] = [];
-  if (!c.hostilitiesOpen) {
+  if (m.kind === 'EVACUATION') {
+    threatIntel.push({
+      name: 'Reykjavík Captured — Soviet Forces Advancing on Reykjanes',
+      detail: 'Avoid flying east toward Reykjavík; climb out westbound over the Denmark Strait immediately after takeoff.',
+      severity: 'high',
+    });
+  } else if (!c.hostilitiesOpen) {
     threatIntel.push({
       name: '1986 Soviet Northern Fleet (PEACETIME / HOLD FIRE)',
-      detail: 'Kirov, Marshal Ustinov, Kiev, Kresta II, Sovremenny, Murmansk, Udaloy, Kashin, Krivak & 37th LSD LSTs. Radars sweeping in SEARCH mode only — ships are NOT firing during this overflight.',
+      detail: 'Kirov, Marshal Ustinov, Kiev, Kresta II, Sovremenny, Murmansk, Udaloy, Kashin, Krivak & 37th LSD landing ships/craft. Radars sweeping in SEARCH mode only — ships are NOT firing during Turn 1.',
       severity: 'low',
     });
   } else {
@@ -213,11 +241,12 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
         const vs = SOVIET_VESSEL_SPECS[s.typeId];
         if (!vs) continue;
         const sam = vs.aaArmament.primarySam;
+        const anchorNote = focusTf.anchored ? ' [ANCHORED AIR COVER]' : '';
         const detail = sam
           ? `${sam.system} (${sam.nato}): ${Math.round(sam.maxRangeM / 1000)} km range, ${sam.minAltM} m min alt, ${sam.channels} ch · ${vs.aaArmament.ciwsGuns}`
           : `NO radar SAM (${vs.aaArmament.ciwsGuns}) · ${vs.surfaceWeapons}`;
         threatIntel.push({
-          name: `${s.hullName ?? vs.name} (${vs.project})`,
+          name: `${s.hullName ?? vs.name}${anchorNote}`,
           detail,
           severity: sam && sam.minAltM <= 30 ? 'high' : sam ? 'med' : 'low',
         });
@@ -227,28 +256,35 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     if (focusFm) {
       threatIntel.push({
         name: focusFm.name,
-        detail: `${focusFm.units.filter((u) => !u.destroyed).length} live units in target sector. Watch for mobile SA-11/SA-6/SA-8 & ZSU-23-4 Shilka.`,
+        detail: `${focusFm.units.filter((u) => !u.destroyed).length} live units in sector. Watch for mobile SA-11/SA-6/SA-8 & ZSU-23-4 Shilka.`,
         severity: focusFm.kind === 'sam-battery' ? 'high' : 'med',
       });
     }
-    // Always summarize air threat (airfield-gated!)
-    if (airhead) {
+    if (fighterAirhead) {
       threatIntel.push({
-        name: `AIR THREAT HIGH — Soviet ${airhead.id} Forward Airhead OPERATIONAL`,
-        detail: 'MiG-29 Fulcrum, Su-27S Flanker, Su-25 Frogfoot & Mi-24V Hind actively flying over East Iceland! Destroy runway/POL to ground them.',
+        name: `SOVIET AIRHEAD ACTIVE — ${fighterAirhead.id} (${fighterAirhead.airheadStage.toUpperCase()})`,
+        detail: fighterAirhead.airheadStage === 'fighter-ops'
+          ? 'One-way Kola ferries complete: Su-27S Flankers, MiG-29 Fulcrums, Su-25s & Mi-24Vs flying out of Iceland! Crater runway/POL to ground them for 9–15h.'
+          : 'VTA airlift staging complete: Su-25 Frogfoot, Mi-24V Hind & ferried MiG-23MLDs operating from East Iceland!',
         severity: 'high',
+      });
+    } else if (vtaAirhead) {
+      threatIntel.push({
+        name: `VTA AIRLIFT STAGING — ${vtaAirhead.id} (NO MIGS YET)`,
+        detail: `Il-76MD & An-22 heavy transports are ferrying fuel & crews into ${vtaAirhead.id}. Crater the strip NOW before Kola fighters stage in!`,
+        severity: 'med',
       });
     } else {
       threatIntel.push({
-        name: kievAlive ? 'AIR THREAT LOW — Kiev Yak-38M Forgers & Kola Bombers Only' : 'AIR THREAT MINIMAL — Kola Long-Range Bombers Only',
-        detail: 'No operational Soviet airfield on Iceland; Kola MiG-29/Su-27 fighters (1,100 NM away) are out of combat radius.',
-        severity: 'low',
+        name: kievAlive ? 'CARRIER AIR SUPPORT ONLY — Kiev Yak-38M Forgers' : 'AIR THREAT MINIMAL — Kola Long-Range Bombers Only',
+        detail: 'No operational Soviet airheads on Iceland; Kola tactical fighters (1,100 NM away) are out of combat radius.',
+        severity: kievAlive ? 'med' : 'low',
       });
     }
     if (liraAlive) {
       threatIntel.push({
         name: 'SIGINT Threat — Balzam AGI Lira Afloat',
-        detail: 'Shadowing GIUK NATO traffic and increasing Soviet ambush luck until sunk.',
+        detail: 'Monitoring Keflavík scramble nets until sunk.',
         severity: 'med',
       });
     }
@@ -256,59 +292,63 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
 
   // ---- 4. Mission-Specific Tactical Guidance ----
   const tacticalGuidance: string[] = [];
-  if (m.kind === 'RECON') {
+  if (m.kind === 'EVACUATION') {
     tacticalGuidance.push(
-      'Press Shift+N once airborne to autopilot-skip the long cruise across Iceland directly to the IP (28 NM west of the fleet) with realistic fuel burn.',
-      'Ensure Blue Vixen radar is in SEA mode (PageUp) and close within 24 NM (or fly visually overhead within 12 NM) until OVERFLIGHT IMAGERY CONFIRMED flashes.',
-      'Hold fire — observe the 3D silhouettes of Kiev, Kirov, Marshal Ustinov, Murmansk, and the loaded Alligator/Ropucha LSTs, then press Shift+N to RTB Keflavík and Esc to Debrief.',
+      'Start on Keflavík (BIKF) runway, retract gear promptly, climb through low cloud, and bank onto a WEST heading (225°–315°).',
+      'Stay westbound out over the Denmark Strait — once ~10 NM west of Keflavík over open sea, the evacuation completes automatically in-flight.',
     );
-  } else if (m.kind === 'AIRFIELD-STRIKE') {
+  } else if (m.kind === 'RECON') {
     tacticalGuidance.push(
-      'Use Shift+N to skip transit to the IP, then descend to 200 ft TFR (K) using Icelandic ridges to mask from the VDV SA-11 / SA-8 battery guarding the strip.',
-      'Press E to cycle ground targets onto the Main Runway and Jet Fuel Depot; press Tab for AI WSO auto-lasing with TIALD, press F8 (delay fuze) for hardened runway concrete, and drop Paveway II LGBs or MC 1000 lb.',
-      'Destroying the runway (or 2+ airhead fuel/FARP/ammo sites) immediately shuts down Soviet MiG-29 / Su-27S / Su-25 air cover across Iceland!',
+      'Press Shift+N once airborne to cruise-skip to the IP with honest unrefueled fuel burn (check fuel panel before launching!).',
+      'Hold fire — fly visually over the Soviet flagship and Alligator/Ropucha LST decks (within 2.2 NM) to confirm invasion cargo until OVERFLIGHT COMPLETE flashes.',
+      'RTB Keflavík (BIKF) or divert safely to any NATO-held airfield (BIEG / BIAR / BIRK) if running low on fuel.',
     );
   } else if (m.kind === 'ANTI-SHIP') {
     tacticalGuidance.push(
-      'Drop to 200 ft (60 m) TFR at the IP: Kiev, Kresta II (SA-N-3), and Kashin (SA-N-1) all have a 100 m minimum altitude floor — sea-skimming under-flies them cleanly!',
-      'Watch Kirov & Marshal Ustinov (S-300F Fort, 25 m floor) and Sovremenny (SA-N-7, 18 m floor): turn on Sky Shadow ECM (Z), stay below radar horizon until pop-up, and fire Sea Eagles in 2+ missile salvos to overwhelm AK-630 CIWS and PK-2 chaff.',
-      'Priority targets: Alligator & Ropucha LSTs (stops beach landing), MMP Ro-Ro Inzhener Machulskiy (stops T-72B wave), fleet oiler Genrikh Gasanov (-35% Soviet fleet speed), and gun cruiser Murmansk (152mm guns, NO SAMs!).',
+      'Drop to 200 ft (60 m) TFR at the IP: Kiev, Kresta II (SA-N-3), and Kashin (SA-N-1) have a 100 m min-alt floor — sea-skimming under-flies them!',
+      'Anchored Kirov & Marshal Ustinov (S-300F Fort, 25 m floor) and Sovremenny (SA-N-7, 18 m floor) shield the landing craft: engage Sky Shadow ECM (Z) and fire 2+ Sea Eagle salvos to overwhelm AK-630 CIWS.',
+      'Sinking Alligator/Ropucha/Aist/Ondatra landing craft stops follow-on troops & tanks; sinking Kiev eliminates Yak-38M carrier air support!',
+    );
+  } else if (m.kind === 'AIRFIELD-STRIKE') {
+    tacticalGuidance.push(
+      'Fly low on 200 ft TFR using Icelandic ridges to mask from the airhead SA-11 / SA-8 battery.',
+      'Press E to designate the Main Runway & Jet Fuel Depot; use F8 (delay fuze) for runway concrete and Paveway II / MC 1000 lb.',
+      'Cratering the runway + POL knocks the strip offline for ~15h (9h runway-only), halting VTA airlift and grounding MiGs until Soviet engineers patch it!',
     );
   } else if (m.kind === 'SEAD') {
     tacticalGuidance.push(
-      'Engage Sky Shadow ECM (Z) and stay low behind terrain ridges on 200 ft TFR (K) until inside BAe ALARM range.',
-      'Press Tab → 1 (WSO Acquire Highest Threat) to lock the active SA-11 / SA-6 / SA-10 fire-control radar, select BAe ALARM (\\), and launch from standoff range.',
-      'Destroying an SA-6 Straight Flush or SA-10 Flap Lid radar immediately blinds all surrounding TEL launchers!',
+      'Engage Sky Shadow ECM (Z) and stay low behind ridges on 200 ft TFR until inside BAe ALARM range.',
+      'Press Tab → 1 (WSO Acquire Highest Threat) to lock active SA-11 / SA-6 radars and launch BAe ALARM from standoff.',
     );
   } else {
     tacticalGuidance.push(
-      'Use Shift+N to jump to the IP, switch Blue Vixen to GMTI (PageUp), and let your AI WSO cue TIALD (Tab) onto mobile SA-8/SA-13 and ZSU-23-4 escorts first.',
-      'Use AGM-65D Mavericks or Paveway II LGBs to snipe tanks and air-defence vehicles, then ripple BL755 cluster bombs along the Ring Road column.',
-      'Every vehicle destroyed directly slows or reverses the Soviet ground advance toward Keflavík.',
+      'Switch Blue Vixen to GMTI (PageUp) and let your WSO cue TIALD (Tab) onto mobile SA-8/SA-13 and ZSU-23-4 escorts first.',
+      'Snipe PT-76B/T-80BV/T-72B tanks & BM-21 Grads with AGM-65D Mavericks or Paveway II, then blanket Naval Infantry & trucks with BL755 clusters.',
+      'NATO has no standing army on Iceland — every vehicle & platoon destroyed directly stalls the advance on Reykjavík!',
     );
   }
 
-  // ---- 5. Friendly Living Airspace Support ----
   const friendlySupport = [
-    'RAF BAC Lightning F.6 QRA (LIGHTNING 1 & 2) — intercepting probing Tu-95RTs Bear-D flights off East Iceland',
-    'USAF 57th FIS F-15C (EAGLE 1) & NATO E-3A AWACS (MAGIC 01) — Keflavík air defense & radar picture',
-    'USN P-3C Orion (TRIDENT 4) — GIUK Gap maritime patrol & SOSUS coordination',
-    'MAC C-141B (REACH 41), C-130H (HERKY 12) & RAF VC10 (ASCOT 07) — transatlantic airlift arriving from the West',
+    `${c.squadron.name} — ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes ready (${c.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE'})`,
+    `Friendly NATO Airfields (Safe Divert): ${natoFields.map((a) => a.id).join(', ') || 'NONE'}`,
+    'RAF BAC Lightning F.6 QRA & USAF 57th FIS F-15C CAP — Keflavík air defense & Bear intercepts',
+    'MAC C-141B, C-130H & RAF VC10 — Transatlantic ordnance & UK airframe replacement airlift (NO air-to-air tankers)',
   ];
 
-  // Add active frontlines summary to narrative if active
   const activeFronts = c.fronts.filter((f) => f.active);
   if (c.status === 'active' && activeFronts.length > 0) {
     const frontLines = activeFronts.map((f) => {
       const p = frontPosition(f);
-      return `${f.id === 'north' ? 'North' : 'South'} Front at ${p.sectorName} (${f.progressPct}% to BIKF, NATO garrisons ${f.natoStrength}%)`;
+      const km = frontDistanceToReykjavikKm(f);
+      return `${f.id === 'north' ? 'North' : 'South'} Axis at ${p.sectorName} (${f.progressPct}%, ${km} km from Reykjavík · NATO Ground: ${f.natoStrength <= 0 ? 'NONE' : `${f.natoStrength}%`})`;
     });
     narrativeParagraphs.push(`Current Frontline Plot: ${frontLines.join(' · ')}.`);
   }
 
   return {
     classification: 'NATO SECRET // OPERATION NORTHERN WATCH · MAY 1986',
-    zuluClock: ZULU_BY_TOD[c.timeOfDay],
+    dateLabel: clk.dateLabel,
+    zuluClock: clk.zuluTime,
     roeBadge,
     roeTone,
     chapterTitle,
@@ -316,6 +356,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     narrativeParagraphs,
     lastTurnBanner,
     luckBanner,
+    milestones: upcomingMilestones(c),
     waypoints,
     threatIntel,
     tacticalGuidance,

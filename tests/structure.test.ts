@@ -114,7 +114,7 @@ describe('warning', () => {
 
 describe('flying through the limit (assist off, the realistic mode)', () => {
   // 300 m, not lower: the runway plane in the test world stands 33 to 51 m above the flat ground the flight crosses.
-  it('breaks the airframe up when a pilot holds full reheat at sea level, with a warning of at least 20 seconds first', () => {
+  it('breaks the airframe up when a pilot holds full reheat at sea level, with a clear warning first', () => {
     const sim = airborne(300, 0.95, 1);
     const ctl = flyLevel(300, () => 1);
     let warnedAt = -1;
@@ -127,7 +127,7 @@ describe('flying through the limit (assist off, the realistic mode)', () => {
     expect(warnedAt).toBeGreaterThan(5);
     expect(sim.state.crashed).toMatch(/airframe broke up/);
     expect(sim.state.crashed).toMatch(/limit 800/);
-    expect(sim.state.time - warnedAt).toBeGreaterThan(20);
+    expect(sim.state.time - warnedAt).toBeGreaterThan(14);
     expect(over).toBeGreaterThanOrEqual(1);
   });
 

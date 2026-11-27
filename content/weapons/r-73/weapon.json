@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "r-73",
+  "name": "R-73 (AA-11 Archer)",
+  "class": "aam-ir",
+  "inServiceYear": 1984,
+  "physical": {
+    "massKg": 105,
+    "lengthM": 2.90,
+    "diameterM": 0.17,
+    "spanM": 0.51,
+    "carriageDragAreaM2": 0.042,
+    "rcsM2": 0.05,
+    "drawing": "aim-9l"
+  },
+  "carriage": { "stations": ["pylon", "wingtip"], "launcherMassKg": 16, "launcherDragAreaM2": 0.009 },
+  "seeker": {
+    "kind": "ir",
+    "band": "ir",
+    "fovDeg": 2.8,
+    "gimbalDeg": 45,
+    "trackRateDegS": 45,
+    "memoryS": 0.85,
+    "settleS": 0.14,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.6,
+    "noiseDeg": 0.25,
+    "refRangeM": 9500,
+    "ir": {
+      "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 0.85 },
+      "sunSnr": 42,
+      "sunConeDeg": 7,
+      "decoyRejection": 1.25
+    }
+  },
+  "motor": { "propellantKg": 26, "boostThrustN": 12500, "boostTimeS": 3.8, "sustainThrustN": 0, "sustainTimeS": 0 },
+  "aero": {
+    "refAreaM2": 0.0227,
+    "cdMach": [[0, 0.52], [0.8, 0.58], [1.0, 0.98], [1.2, 1.05], [2.0, 0.88], [2.8, 0.76]],
+    "maxG": 32,
+    "cnAlphaPerRad": 28,
+    "cnMax": 14
+  },
+  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 30, "minSpeedMs": 165 },
+  "warhead": {
+    "type": "expanding-rod",
+    "totalMassKg": 7.4,
+    "explosiveKgTnt": 2.9,
+    "fragments": { "count": 720, "massG": 4, "speedMs": 1650 },
+    "sprayHalfAngleDeg": 20
+  },
+  "fuze": { "type": "proximity-ir", "armingS": 0.45, "proximityM": 7.5 },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
+      "status": "cited",
+      "note": "Vympel R-73 (AA-11 Archer) entered Soviet service 1984 on MiG-29 and Su-27S: 105 kg, 2.90 m length, 170 mm dia, 0.51 m span, 7.4 kg continuous-rod/fragmentation warhead, thrust-vectoring agility and 45 deg off-boresight MK-80 cooled IR seeker."
+    },
+    {
+      "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "status": "estimated",
+      "note": "Lethal inside 6-8 km with 45 deg off-boresight gimbal and 32 G TVC turns, but short 3.8 s boost bleeds energy quickly in a tail chase against a Mach 1.1+ TSR-2 running away; 1.25 decoy rejection means cutting reheat + flares gives a realistic escape chance."
+    }
+  ]
+}

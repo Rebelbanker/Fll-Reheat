@@ -6,7 +6,6 @@ import { parseAircraft } from './aircraftLoader';
 
 const files = import.meta.glob('../../content/aircraft/*/aircraft.json', { eager: true, import: 'default' }) as Record<string, unknown>;
 const models = import.meta.glob('../../content/aircraft/*/*.glb', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-const skins = import.meta.glob('../../content/aircraft/*/skins/*/*.{jpg,jpeg,png}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 let library: Map<string, AircraftSpec> | null = null;
 
@@ -38,23 +37,4 @@ export function aircraftModelUrl(spec: AircraftSpec): string | null {
   if (!spec.visual?.model) return null;
   const hit = Object.entries(models).find(([p]) => p.endsWith(`/aircraft/${spec.id}/${spec.visual!.model}`));
   return hit ? hit[1] : null;
-}
-
-/** URL of an aircraft's optional imported 3D cockpit .glb (e.g. `tsr2-gr3a-cockpit.glb`), or null. */
-export function aircraftCockpitUrl(spec: AircraftSpec): string | null {
-  const hit = Object.entries(models).find(([p]) => p.endsWith(`/aircraft/${spec.id}/${spec.id}-cockpit.glb`));
-  return hit ? hit[1] : null;
-}
-
-/** Map of texture filename (lowercase, e.g. `fuselage.jpg`) -> bundled URL for an alternate livery skin. */
-export function aircraftSkinTextures(aircraftId: string, skinId: string): Record<string, string> {
-  const prefix = `/aircraft/${aircraftId}/skins/${skinId}/`;
-  const out: Record<string, string> = {};
-  for (const [path, url] of Object.entries(skins)) {
-    const idx = path.indexOf(prefix);
-    if (idx < 0) continue;
-    const file = path.slice(idx + prefix.length).toLowerCase();
-    out[file] = url;
-  }
-  return out;
 }

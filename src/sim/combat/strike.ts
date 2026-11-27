@@ -312,10 +312,17 @@ export class Strike {
     this.stepBombs(dt, p);
   }
 
-  /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged, stopping offshore). */
+  /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged; burning ships turn NE to withdraw). */
   private stepShips(dt: number): void {
+    const withdrawHdg = (48 * Math.PI) / 180; // NE toward Murmansk / Kola Peninsula
     for (const gt of this.ground) {
-      if (gt.destroyed || gt.type.kind !== 'ship') continue;
+      if (gt.destroyed || gt.type.kind !== 'ship' || gt.anchored) continue;
+      if (gt.withdrawing) {
+        let dh = withdrawHdg - gt.headingRad;
+        while (dh > Math.PI) dh -= Math.PI * 2;
+        while (dh < -Math.PI) dh += Math.PI * 2;
+        gt.headingRad += clamp(dh, -0.035 * dt, 0.035 * dt);
+      }
       const id = gt.type.id;
       const baseSpeed = (id === 'ship-kirov' || id === 'ship-slava' || id === 'ship-sovremenny' || id === 'ship-udaloy' || id === 'ship-kashin' || id === 'ship-krivak')
         ? 12.0
@@ -324,7 +331,7 @@ export class Strike {
           : (id === 'ship-alligator' || id === 'ship-ropucha')
             ? 8.8
             : 7.8;
-      const speed = baseSpeed * Math.max(0.25, 1 - gt.damage * 0.65);
+      const speed = baseSpeed * Math.max(0.32, 1 - gt.damage * 0.55);
       const sx = Math.sin(gt.headingRad);
       const sy = Math.cos(gt.headingRad);
       const nx = gt.pos.x + sx * speed * dt;

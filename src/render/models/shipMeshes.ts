@@ -27,6 +27,8 @@ const S = {
   mmpRed: pbr('#b43428', 0.48, 0.18),
   containerBlue: pbr('#365a74', 0.55, 0.25),
   containerRust: pbr('#8c4932', 0.62, 0.22),
+  cargoOlive: pbr('#4a5539', 0.72, 0.18),
+  skirtRubber: pbr('#1c2024', 0.88, 0.08),
 };
 
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
@@ -89,6 +91,8 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
     : t.id === 'ship-roro' ? 8.2
     : t.id === 'ship-sverdlov' ? 7.8
     : t.id === 'ship-ropucha' || t.id === 'ship-alligator' ? 5.8
+    : t.id === 'ship-aist' ? 3.2
+    : t.id === 'ship-ondatra' ? 2.0
     : 7.0;
 
   const root = new Group();
@@ -275,7 +279,7 @@ function populateShipHull(g: Group, t: GroundTargetType, L: number, W: number, H
   }
 
   if (t.id === 'ship-alligator') {
-    // Project 1171 Alligator Heavy LST: long flat cargo deck + bow ramp + midships crane + aft bridge
+    // Project 1171 Alligator Heavy LST: long flat cargo deck + visible loaded Soviet vehicles + bow ramp + midships crane + aft bridge
     g.add(box(W * 0.86, 6.2, L * 0.26, S.superGrey, 0, fb + 3.1, L * 0.25));
     g.add(box(W * 0.42, 3.6, L * 0.08, S.darkGrey, 0, fb + 7.8, L * 0.30));
     addMast(g, 0, fb + 9.2, L * 0.20, 6.0, 0);
@@ -284,15 +288,73 @@ function populateShipHull(g: Group, t: GroundTargetType, L: number, W: number, H
     const boom = box(1.2, 1.2, 16.0, S.radarGrey, 0, fb + 8.5, -L * 0.14);
     boom.rotation.x = -0.35;
     g.add(boom);
+    // Visible olive Soviet tanks/APCs & trucks lashed on the open foredeck (Turn 1 recon overflight giveaway!)
+    for (const zOff of [-0.36, -0.26, -0.17, 0.04]) {
+      for (const side of [-1, 1]) {
+        g.add(box(3.1, 2.1, 6.6, S.cargoOlive, side * (W * 0.22), fb + 1.25, L * zOff));
+        g.add(box(1.9, 0.8, 2.6, S.darkGrey, side * (W * 0.22), fb + 2.55, L * zOff));
+      }
+    }
     g.add(box(W * 0.56, 3.8, 1.4, S.darkGrey, 0, fb * 0.52, -L * 0.48)); // bow doors
     return;
   }
 
   if (t.id === 'ship-ropucha') {
-    // Project 775 Ropucha LST: clean flush tank deck forward with bow doors + aft bridge superstructure
+    // Project 775 Ropucha LST: clean flush tank deck forward with bow doors, deck-parked amphibious armour + aft bridge superstructure
     g.add(box(W * 0.84, 5.8, L * 0.28, S.superGrey, 0, fb + 2.9, L * 0.22));
     addMast(g, 0, fb + 8.5, L * 0.18, 6.2, 0);
+    for (const zOff of [-0.34, -0.23, -0.12, -0.02]) {
+      for (const side of [-1, 1]) {
+        g.add(box(2.9, 1.9, 6.2, S.cargoOlive, side * (W * 0.21), fb + 1.15, L * zOff));
+      }
+    }
     g.add(box(W * 0.5, 3.2, 1.2, S.darkGrey, 0, fb * 0.5, -L * 0.48)); // bow doors
+    return;
+  }
+
+  if (t.id === 'ship-aist') {
+    // Project 1232.1 Aist Air-Cushion Assault Hovercraft: wide rubber skirt, flat vehicle deck, twin rear ducted propulsion fans, twin AK-230s
+    g.add(box(W * 0.98, 1.6, L * 0.96, S.skirtRubber, 0, 0.8, 0));
+    g.add(box(W * 0.88, 2.0, L * 0.88, S.hullGrey, 0, 2.4, 0));
+    g.add(box(W * 0.80, 0.3, L * 0.82, S.flightDeck, 0, 3.5, 0));
+    // Port & starboard superstructure deckhouses flanking the central vehicle lane
+    for (const side of [-1, 1]) {
+      g.add(box(W * 0.22, 3.6, L * 0.56, S.superGrey, side * (W * 0.33), 5.2, L * 0.04));
+      // Rear ducted lift/propulsion fan shrouds
+      const shroud = cyl(2.6, 2.6, 2.2, 14, S.darkGrey, side * (W * 0.26), 6.2, L * 0.34);
+      shroud.rotation.x = Math.PI / 2;
+      g.add(shroud);
+      // Forward twin AK-230 beach suppression turrets
+      addTurret(g, side * (W * 0.26), 3.6, -L * 0.30, 2, 2.4, false, 0.45);
+    }
+    // Bridge spanning forward over vehicle bay
+    g.add(box(W * 0.48, 2.4, L * 0.16, S.superGrey, 0, 6.2, -L * 0.18));
+    g.add(box(W * 0.42, 0.8, 0.3, S.bridgeGlass, 0, 6.6, -L * 0.26));
+    addMast(g, 0, 7.4, -L * 0.14, 3.8, 2.8);
+    // Visible PT-76 / BTR-80 loaded in central bow ramp bay
+    g.add(box(3.2, 2.0, 7.0, S.cargoOlive, 0, 4.5, -L * 0.05));
+    g.add(box(W * 0.38, 2.8, 0.8, S.darkGrey, 0, 2.2, -L * 0.46)); // bow ramp
+    return;
+  }
+
+  if (t.id === 'ship-ondatra') {
+    // Project 1176 Ondatra Beach Landing Craft (LCM): open well deck, lowered bow ramp, aft wheelhouse, loaded amphibious tank
+    g.add(box(W * 0.94, 1.5, L * 0.92, S.hullGrey, 0, 0.75, 0));
+    // Side gunwales framing the open cargo well
+    for (const side of [-1, 1]) {
+      g.add(box(0.55, 1.4, L * 0.68, S.superGrey, side * (W * 0.44), 1.9, -L * 0.08));
+    }
+    // Aft wheelhouse & small mast
+    g.add(box(W * 0.82, 2.4, L * 0.24, S.superGrey, 0, 2.6, L * 0.32));
+    g.add(box(W * 0.64, 0.65, 0.25, S.bridgeGlass, 0, 3.1, L * 0.20));
+    addMast(g, 0, 3.8, L * 0.32, 2.2, 1.2);
+    // Bow landing ramp
+    const ramp = box(W * 0.74, 2.2, 0.45, S.darkGrey, 0, 1.6, -L * 0.46);
+    ramp.rotation.x = -0.22;
+    g.add(ramp);
+    // Tank/APC cargo carried inside the well deck
+    g.add(box(3.0, 1.8, 6.6, S.cargoOlive, 0, 2.0, -L * 0.08));
+    g.add(box(1.6, 0.7, 2.0, S.darkGrey, 0, 3.1, -L * 0.08));
     return;
   }
 

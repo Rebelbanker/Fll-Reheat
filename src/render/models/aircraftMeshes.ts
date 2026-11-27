@@ -3,6 +3,7 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, MeshPhongMaterial, SphereGeometry, Vector2, Vector3, type Material,
 } from 'three';
 import type { AircraftSpec } from '../../sim';
+import { buildF4jPhantom } from './f4jMesh';
 
 // Simple procedural 3D aircraft meshes for every NATO and Soviet aircraft in the campaign.
 // Model axes match hull.ts and aircraftModel.ts: x right, y up, -z forward, metres, origin at CG (about mid-length).
@@ -484,8 +485,9 @@ export function buildSimpleAircraftMesh(id: string, spec?: Pick<AircraftSpec, 'g
   const H = spec?.geometry.heightM ?? FALLBACK_DIMS[id]?.[2];
   if (!L || !S || !H) return null;
 
-  if (id === 'lightning-f6' || id === 'tsr2-gr3a') return buildLightning(L, S, H);
-  if (id === 'f-4j' || id === 'f-15c' || id === 'su-27s' || id === 'mig-29' || id === 'mig-31') return buildTwinFinFighter(id, L, S, H);
+  if (id === 'f-4j') return buildF4jPhantom();
+  if (id === 'lightning-f6' || id === 'tsr2') return buildLightning(L, S, H);
+  if (id === 'f-15c' || id === 'su-27s' || id === 'mig-29' || id === 'mig-31') return buildTwinFinFighter(id, L, S, H);
   if (id === 'tornado-gr1' || id === 'tornado-f3' || id === 'tu-22m3' || id === 'su-24m' || id === 'mig-23mld') return buildSwingWing(id, L, S, H);
   if (id === 'sea-harrier' || id === 'yak-38' || id === 'su-25' || id === 'tu-16k') return buildSubsonicJet(id, L, S, H);
   if (id === 'c-130h' || id === 'c-141b' || id === 'vc10-c1' || id === 'e-3a' || id === 'p-3c' || id === 'tu-95' || id === 'il-76md' || id === 'an-12' || id === 'an-22' || id === 'a-50') {
@@ -498,7 +500,7 @@ export function buildSimpleAircraftMesh(id: string, spec?: Pick<AircraftSpec, 'g
 /** Published [lengthM, spanM, heightM] for target-only callers that do not pass an AircraftSpec. */
 const FALLBACK_DIMS: Record<string, [number, number, number]> = {
   'lightning-f6': [16.84, 10.62, 5.97],
-  'tsr2-gr3a': [27.13, 11.27, 6.31],
+  'tsr2': [27.13, 11.27, 6.31],
   'f-4j': [17.76, 11.71, 5.02],
   'f-15c': [19.43, 13.05, 5.63],
   'tornado-gr1': [16.72, 13.91, 5.95],

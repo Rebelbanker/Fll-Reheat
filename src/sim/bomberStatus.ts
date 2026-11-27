@@ -14,6 +14,20 @@ export interface BomberStatus {
   trigger: 'air' | 'ground';
   /** The bomb type picked (null: none), how many of it are left, and how many of those are in the bay. */
   bomb: { id: string; name: string; count: number; inBay: number } | null;
+  /** The standoff A/G missile picked (Sea Eagle, ALARM, Maverick), if any, with live WSO lock state. */
+  agMissile: {
+    id: string;
+    name: string;
+    count: number;
+    inBay: number;
+    weaponClass: string;
+    locked: boolean;
+    targetUid: string | null;
+    targetName: string | null;
+    targetPos: Vec3 | null;
+    rangeM: number;
+    cueText: string;
+  } | null;
   bombsTotal: number;
   /** 0 shut .. 1 fully open, and what the doors have been told to do. */
   bayDoor: number;
@@ -37,20 +51,40 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     tfr: { switchOn: tfr.switchOn, mode: tfr.mode, reason: tfr.reason, clearanceFt: tfr.clearanceFt, clearanceIdx: tfr.clearanceIdx, ride: tfr.ride, gammaCmdDeg: (tfr.gammaCmd * 180) / Math.PI },
   };
   if (!eng) {
-    return { ...base, armed: true, trigger: 'air', bomb: null, bombsTotal: 0, bayDoor: 0, bayCommand: 'closed', fuze: 'instant', ripple: 1, rippleWords: '1', rippleIntervalS: 0.2, queued: 0, pipper: null, target: null, inFlight: 0 };
+    return { ...base, armed: true, trigger: 'air', bomb: null, agMissile: null, bombsTotal: 0, bayDoor: 0, bayCommand: 'closed', fuze: 'instant', ripple: 1, rippleWords: '1', rippleIntervalS: 0.2, queued: 0, pipper: null, target: null, inFlight: 0 };
   }
   const st = eng.strike;
   const onBoard = st.bombsOnBoard();
   const bomb = onBoard.find((b) => b.id === st.selectedId) ?? null;
+  const agmEntry = eng.selectedAgMissile ? eng.agMissilesOnBoard().find((m) => m.id === eng.selectedAgMissile) ?? null : null;
+  const lock = eng.wso.status.weaponLock;
   const p = eng.strikePlayer();
   const pip = bomb ? st.ccip(p) : null;
   const d = st.designated();
   const me = p.pos;
+  const lockTgt = lock.targetUid ? st.ground.find((g) => g.uid === lock.targetUid && !g.destroyed) ?? null : null;
+  const agmTgt = lockTgt ?? d;
+  const agMissile = agmEntry
+    ? {
+        id: agmEntry.id,
+        name: agmEntry.name,
+        count: agmEntry.count,
+        inBay: agmEntry.inBay,
+        weaponClass: agmEntry.weapon.class,
+        locked: lock.locked,
+        targetUid: lock.targetUid ?? agmTgt?.uid ?? null,
+        targetName: lock.targetName ?? agmTgt?.type.name ?? null,
+        targetPos: agmTgt ? { ...agmTgt.pos } : null,
+        rangeM: agmTgt ? Math.hypot(agmTgt.pos.x - me.x, agmTgt.pos.y - me.y, agmTgt.pos.z - me.z) : 0,
+        cueText: lock.cueText,
+      }
+    : null;
   return {
     ...base,
     armed: st.masterArm,
     trigger: eng.trigger,
     bomb,
+    agMissile,
     bombsTotal: onBoard.reduce((n, b) => n + b.count, 0),
     bayDoor: st.bayDoor,
     bayCommand: st.bayCommand,
@@ -58,7 +92,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     ripple: st.rippleCount,
     rippleWords: rippleWords(st.rippleCount),
     rippleIntervalS: st.rippleIntervalS,
-    queued: st.queued,
+    queued: st.queued + eng.pendingAgCount,
     pipper: pip ? { pos: pip.pos, timeS: pip.timeS } : null,
     target: d ? { uid: d.uid, name: d.type.name, pos: d.pos, rangeM: Math.hypot(d.pos.x - me.x, d.pos.y - me.y, d.pos.z - me.z), destroyed: d.destroyed } : null,
     inFlight: st.bombs.length,

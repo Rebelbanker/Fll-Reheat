@@ -25,14 +25,7 @@ export interface AircraftSkinChoice {
   blurb: string;
 }
 
-export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {
-  'tsr2-gr3a': [
-    { id: '617-arctic', name: '617 Sqn "Dambusters" Arctic Camo', blurb: 'White & dark green RAF winter camouflage tailored for Iceland operations.' },
-    { id: '16-sqn', name: '16 Sqn RAF Germany Camo', blurb: 'Classic Cold War RAF Dark Green / Dark Sea Grey tactical strike scheme.' },
-    { id: '41-sqn', name: '41 Sqn Tactical Grey', blurb: 'Low-visibility North Atlantic maritime & air-defence grey.' },
-    { id: '2-sqn', name: 'II(AC) Sqn RAFG 1980s', blurb: '1980s RAF Germany reconnaissance & strike squadron markings.' },
-  ],
-};
+export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {};
 
 export const AIRCRAFT_CHOICES: AircraftChoice[] = [
   {
@@ -41,14 +34,9 @@ export const AIRCRAFT_CHOICES: AircraftChoice[] = [
     blurb: 'Upgraded 1986 British supersonic strike-fighter: twin Olympus reheat engines, TFR, Blue Vixen radar, AI WSO backseat, 4 wing pylons, 2 cheek pod stations (TIALD & Sky Shadow), 6 internal bay stations, 2 wingtip AIM-9 rails, no gun.',
   },
   {
-    id: 'tsr2-gr3a',
-    name: 'BAC TSR-2 GR.3A (2017 SF2 Port)',
-    blurb: 'Sundowner TSR2_2017 Strike Fighters 2 port: upgraded 150.7 kN Olympus 22R-320A engines, imported 3D SF2 cockpit, 4 selectable RAF squadron liveries, and ported SF2 weapons.',
-  },
-  {
     id: 'f-4j',
     name: 'McDonnell Douglas F-4J Phantom II',
-    blurb: 'USMC VMFA-232 Red Devils Phantom II (ported SF2 3D model): twin J79-GE-10B afterburning engines, Mach 2.23, 4 recessed Sparrow/Sky Flash wells, 4 AIM-9L rails and 5 strike pylons.',
+    blurb: 'USMC VMFA-232 Red Devils Phantom II: twin J79-GE-10B afterburning engines, Mach 2.23, AN/AWG-10 radar with AI RIO, 20mm Vulcan gunpod, 4 recessed Sparrow/Sky Flash wells, 4 AIM-9L rails and 5 strike pylons.',
   },
 ];
 
@@ -294,7 +282,7 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['ac', 'cmp', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target', 'skin'] as const;
+export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target', 'skin'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */

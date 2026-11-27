@@ -516,7 +516,7 @@
     ]
   },
   "visual": {
-    "model": "f-4j.glb",
+    "model": "f-4j.procedural",
     "yawDeg": 0,
     "noseToCgM": 8.88,
     "topAboveCgM": 2.6,
@@ -540,7 +540,7 @@
     {
       "fields": ["mass.*", "geometry.meanChordM", "aero.*", "propulsion.*", "gear.*", "controls.*", "assist.*", "limits.*", "stations.*", "loadouts.*", "signatures.*", "countermeasures.*", "damage.*", "visual.*"],
       "status": "estimated",
-      "note": "Sim-lite F-4J Phantom II flight model, stations, loadouts, damage boxes and signatures fitted to the Sundowner SF2 F-4J_69_ND.LOD (VMFA-232 Red Devils Late 1969 livery, converted via tools/model/lod_to_glb.py for personal use)."
+      "note": "Original sim-lite F-4J Phantom II flight model, stations, loadouts, damage boxes, signatures, procedural exterior model and procedural cockpit based on published F-4J specifications."
     }
   ]
 }

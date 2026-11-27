@@ -209,11 +209,11 @@ export class AirborneRadar {
         this.mode = 'TWS';
       }
     } else {
-      // Air-to-surface modes: SEA (maritime / ships) and GMTI (ground vehicles, SAMs, radars, structures).
+      // Air-to-surface modes: SEA (maritime / hostile warships) and GMTI (hostile ground vehicles, SAMs, radars, structures).
       for (const g of groundTargets) {
-        if (g.destroyed || g.type.scoring) continue;
+        if (g.destroyed || g.type.scoring || g.type.faction === 'nato') continue;
         const isShip = g.type.kind === 'ship';
-        if (this.mode === 'SEA' && !isShip && g.pos.z > 15) continue;
+        if (this.mode === 'SEA' && !isShip) continue;
 
         const targetPos = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) };
         const d = sub(targetPos, host.pos);

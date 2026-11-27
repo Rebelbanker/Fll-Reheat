@@ -235,6 +235,28 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       const barrel = new Mesh(new CylinderGeometry(0.08, 0.09, L * 0.66, 8).rotateX(Math.PI / 2), M.dark);
       barrel.position.set(0, H * 0.76, -L * 0.45);
       g.add(barrel);
+      if (t.id === 't-80bv' || t.id === 't-72b') {
+        // Kontakt-1 ERA brick rack on glacis & rear external drum tanks
+        g.add(box(W * 0.78, 0.18, 0.9, M.sovietDark, 0, H * 0.58, -L * 0.30));
+        for (const sx of [-0.75, 0.75]) {
+          const drum = cyl(0.24, 0.24, 0.95, 8, M.rust, sx, H * 0.56, L * 0.44);
+          drum.rotation.z = Math.PI / 2;
+          g.add(drum);
+        }
+      }
+      return g;
+    }
+    case 'pt-76': {
+      // PT-76B Amphibious Light Tank: long low boat-shaped sloped hull, conical turret, 76mm gun
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.88, H * 0.36, L * 0.94, hullMat, 0, H * 0.36, 0));
+      const prow = box(W * 0.82, H * 0.24, L * 0.22, hullMat, 0, H * 0.40, -L * 0.44);
+      prow.rotation.x = 0.24;
+      g.add(prow);
+      g.add(cyl(W * 0.24, W * 0.38, H * 0.30, 10, trimMat, 0, H * 0.68, -0.25));
+      const barrel = new Mesh(new CylinderGeometry(0.06, 0.07, L * 0.58, 8).rotateX(Math.PI / 2), M.dark);
+      barrel.position.set(0, H * 0.70, -L * 0.42);
+      g.add(barrel);
       return g;
     }
     case 'bmd-2':
@@ -247,7 +269,19 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
         const cannon = new Mesh(new CylinderGeometry(0.05, 0.06, L * 0.42, 6).rotateX(Math.PI / 2), M.dark);
         cannon.position.set(0, H * 0.86, -L * 0.32);
         g.add(cannon);
+        // Roof AT-5 Spandrel ATGM launcher tube
+        const atgm = cyl(0.07, 0.07, 1.3, 6, M.missileWhite, 0.42, H * 1.02, 0.05);
+        atgm.rotation.x = Math.PI / 2;
+        g.add(atgm);
       }
+      return g;
+    }
+    case 'mt-lb': {
+      // MT-LB Arctic Amphibious Tracked APC: wide low flat hull, forward sloped cab, small front MG turret
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.90, H * 0.56, L * 0.92, hullMat, 0, H * 0.46, 0));
+      g.add(box(W * 0.84, H * 0.26, L * 0.30, trimMat, 0, H * 0.80, -L * 0.22));
+      g.add(cyl(0.32, 0.38, 0.42, 8, trimMat, 0.55, H * 0.92, -L * 0.26));
       return g;
     }
     case 'btr-80':
@@ -270,6 +304,35 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       howitzer.position.set(0, H * 0.82, -L * 0.36);
       howitzer.rotation.x = 0.22;
       g.add(howitzer);
+      return g;
+    }
+    case 'bm-21': {
+      // BM-21 Grad 122mm Multiple Rocket Launcher: 6x6 Ural truck + elevated 40-tube rocket pod
+      g.add(box(W * 0.88, 1.35, L * 0.28, trimMat, 0, 1.35, -L * 0.30));
+      g.add(box(W * 0.92, 0.55, L * 0.64, hullMat, 0, 0.95, L * 0.14));
+      addWheels(g, W, L, 3, 0.52);
+      const pod = box(1.95, 0.95, 3.1, M.sovietDark, 0, 2.25, L * 0.18);
+      pod.rotation.x = 0.34; // elevated rocket tubes
+      g.add(pod);
+      return g;
+    }
+    case 'naval-infantry': {
+      // 61st Naval Infantry Troop Platoon / Beachhead Emplacement: sandbagged pits, command tent, supply crates & dark-uniformed infantry squads
+      g.add(box(W * 0.36, 2.1, L * 0.26, M.sovietDark, -W * 0.20, 1.05, L * 0.15)); // command tent
+      g.add(box(2.4, 1.2, 2.0, M.rust, W * 0.22, 0.6, L * 0.22)); // ammo/ration crates
+      // Sandbagged firing arcs facing forward (-z)
+      for (const sx of [-W * 0.26, 0, W * 0.26]) {
+        g.add(box(3.4, 0.85, 1.1, M.sand, sx, 0.42, -L * 0.28));
+        // Naval Infantry troopers in iconic black naval-infantry jackets behind sandbags
+        for (const ox of [-0.9, 0.1, 1.0]) {
+          g.add(box(0.55, 1.45, 0.45, M.black, sx + ox, 0.72, -L * 0.22));
+        }
+      }
+      // Mortar / ATGM tripod pit at center
+      g.add(cyl(1.4, 1.5, 0.65, 10, M.sand, 0, 0.32, 0));
+      const mortar = cyl(0.12, 0.14, 1.5, 6, M.dark, 0, 1.0, 0);
+      mortar.rotation.x = -0.45;
+      g.add(mortar);
       return g;
     }
     case 'ural-4320':

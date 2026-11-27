@@ -119,7 +119,7 @@ describe('campaign save/load & savedmissions/ snapshots', () => {
     });
 
     const f2 = await writeDiskSave(createCampaignSave(t2, 'Branch A · Pre-Strike', { aircraft: 'tsr2' }, new Date('2026-05-15T12:00:00Z')), dir);
-    const f3 = await writeDiskSave(createCampaignSave(t3, 'Branch B · 2 LSTs Sunk', { aircraft: 'tsr2-gr3a' }, new Date('2026-05-15T18:00:00Z')), dir);
+    const f3 = await writeDiskSave(createCampaignSave(t3, 'Branch B · 2 LSTs Sunk', { aircraft: 'tsr2' }, new Date('2026-05-15T18:00:00Z')), dir);
     files.set('README.md', '# ignored');
     files.set('unrelated.json', '{"hello":true}');
 

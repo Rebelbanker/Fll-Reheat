@@ -9,9 +9,9 @@ import { SortieLog, formatMissionTime, gradeLanding } from '../src/mission/debri
 import type { GeneratedMission } from '../src/campaign/engine';
 
 describe('realistic 1986 Soviet naval gunfire, ejection, manual waypoints & sortie debrief', () => {
-  it('defines historically researched 1986 gun/CIWS profiles for all 14 ship classes in content/ground/targets.json', () => {
+  it('defines historically researched 1986 gun/CIWS profiles for all 16 ship classes in content/ground/targets.json', () => {
     const shipTypes = groundContent().types.filter((t) => t.kind === 'ship');
-    expect(shipTypes.length).toBe(14);
+    expect(shipTypes.length).toBe(16);
     for (const s of shipTypes) {
       expect(NAVAL_GUN_PROFILES[s.id], `Missing naval gun profile for ${s.id}`).toBeDefined();
     }
@@ -156,5 +156,48 @@ describe('realistic 1986 Soviet naval gunfire, ejection, manual waypoints & sort
     expect(stats.timeline.length).toBeGreaterThanOrEqual(6);
     expect(stats.timeline[0]!.tag).toBe('LAUNCH');
     expect(stats.timeline[stats.timeline.length - 1]!.tag).toBe('LANDING');
+  });
+
+  it('uses swept-segment physical hitboxes for naval AAA/CIWS (no 13m/26m phantom hits and zero tunneling at 890 m/s)', () => {
+    const guns = new NavalGunSystem();
+    const player = { pos: { x: 0, y: 0, z: 500 }, vel: { x: 0, y: 0, z: 0 }, nz: 1, alive: true };
+
+    // 1. 30mm AK-630 round passing 9 m lateral from player: MUST miss (physical radius is 5.5 m, not old 13 m!)
+    guns.projectiles.push({
+      id: 1, shipUid: 'ship-1', weapon: 'AK-630', kind: 'ciws', caliberMm: 30,
+      pos: { x: 9, y: -10, z: 500 }, vel: { x: 0, y: 890, z: 0 },
+      ageS: 0.5, maxLifeS: 3, flakRadiusM: 0, damagePoints: 8,
+    });
+    const missOut = guns.step(0.02, [], player, [], false);
+    expect(missOut.playerHits).toHaveLength(0);
+
+    // 2. 30mm AK-630 round flying straight through player at 890 m/s (moves 17.8 m in one 0.02 s step!):
+    //    Starts at y = -9 m and ends at y = +8.8 m -> swept segment catches the 3.5 m lateral pass with zero tunneling!
+    guns.projectiles.push({
+      id: 2, shipUid: 'ship-1', weapon: 'AK-630', kind: 'ciws', caliberMm: 30,
+      pos: { x: 3.5, y: -9, z: 500 }, vel: { x: 0, y: 890, z: 0 },
+      ageS: 0.5, maxLifeS: 3, flakRadiusM: 0, damagePoints: 8,
+    });
+    const hitOut = guns.step(0.02, [], player, [], false);
+    expect(hitOut.playerHits).toHaveLength(1);
+
+    // 3. 30mm AK-630 round passing 4 m off a falling bomb: MUST miss (2.0 m physical contact radius, not old 26 m!)
+    const bomb = { id: 'bomb:b1', pos: { x: 0, y: 0, z: 300 }, vel: { x: 0, y: 0, z: -80 } };
+    guns.projectiles.push({
+      id: 3, shipUid: 'ship-1', weapon: 'AK-630', kind: 'ciws', caliberMm: 30,
+      pos: { x: 4, y: -9, z: 300 }, vel: { x: 0, y: 890, z: 0 },
+      ageS: 0.5, maxLifeS: 3, flakRadiusM: 0, damagePoints: 8, targetOrdnanceId: 'bomb:b1',
+    });
+    const bombMiss = guns.step(0.02, [], { ...player, alive: false }, [bomb], false);
+    expect(bombMiss.interceptedOrdnanceIds).toHaveLength(0);
+
+    // 4. Direct pass (1.2 m lateral) hits the bomb via swept segment!
+    guns.projectiles.push({
+      id: 4, shipUid: 'ship-1', weapon: 'AK-630', kind: 'ciws', caliberMm: 30,
+      pos: { x: 1.2, y: -9, z: 300 }, vel: { x: 0, y: 890, z: 0 },
+      ageS: 0.5, maxLifeS: 3, flakRadiusM: 0, damagePoints: 8, targetOrdnanceId: 'bomb:b1',
+    });
+    const bombHit = guns.step(0.02, [], { ...player, alive: false }, [bomb], false);
+    expect(bombHit.interceptedOrdnanceIds).toEqual(['bomb:b1']);
   });
 });

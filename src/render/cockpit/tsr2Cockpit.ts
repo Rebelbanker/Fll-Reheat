@@ -326,7 +326,8 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const mfdL = new Mfd('Left display', false, 'ADI', map);
   const mfdC = new Mfd('Centre display', true, 'MAP', map);
   const mfdR = new Mfd('Right display', false, 'TFR', map);
-  const mfds = [mfdL, mfdC, mfdR];
+  const mfdFuel = new Mfd('Fuel & Range MPD', true, 'FUEL', map);
+  const mfds = [mfdL, mfdC, mfdR, mfdFuel];
 
   const tilt = (20 * Math.PI) / 180;
   const panelUp = new Vector3(0, Math.cos(tilt), -Math.sin(tilt));
@@ -360,9 +361,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     atlasQuad(panel, name, u, v, dia, dia, false, true);
   };
   /** A multi-function display: bezel with twenty buttons and the screen. */
-  const mfdUnit = (panel: Panel, mfd: Mfd, u: number, v: number) => {
-    const size = 0.172;
-    const screen = 0.128;
+  const mfdUnit = (panel: Panel, mfd: Mfd, u: number, v: number, size = 0.172, screen = 0.128) => {
     const m = new Matrix4().makeBasis(panel.right, panel.up, panel.normal);
     const place = (du: number, dv: number, w: number) => m.clone().setPosition(panel.at(u + du, v + dv, w));
     const t = 0.014;
@@ -417,9 +416,13 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   mfdUnit(centre, mfdR, 0.2, 0.07);
   mfdUnit(centre, mfdC, 0, -0.08);
   {
-    // Up-front controller (radio and navigation keypad) under the HUD.
+    // Countermeasures (Chaff / Flare) live digital display immediately beneath the HUD glare shield.
+    centre.rect(0, 0.149, 0.19, 0.044, '#141619', 'rgba(255,255,255,0.28)');
+    centre.text('CHAFF   /   FLARE', 0, 0.167, 0.0036, { color: '#9aa4ac' });
+
+    // Up-front controller (radio and navigation keypad) below the Chaff/Flare display.
     const u0 = 0;
-    const v0 = 0.128;
+    const v0 = 0.074;
     centre.rect(u0, v0, 0.19, 0.088, '#1a1c1f', 'rgba(255,255,255,0.25)');
     const keys = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['CLR', '0', 'ENT']];
     keys.forEach((row, r) => row.forEach((k, cIdx) => centre.push(u0 + 0.034 + cIdx * 0.019, v0 + 0.028 - r * 0.018, 0.016, 0.014, k, { sizeM: k.length > 1 ? 0.0034 : 0.0052 })));
@@ -441,7 +444,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   dial(centre, 'fuel', 0.136, -0.142, 0.052);
   dial(centre, 'gmeter', 0.2, -0.142, 0.052);
   dial(centre, 'clock', 0.264, -0.142, 0.048);
-  centre.text('TSR-2 GR.2  •  NAV / ATTACK', 0, 0.172, 0.0042, { color: '#9aa0a6' });
+  centre.text('TSR-2 GR.2  •  NAV / ATTACK', 0, 0.018, 0.0038, { color: '#9aa0a6' });
 
   // Left wing panel: master warning, fire lamp, the gear and flap lights (the levers are on the left console), and the
   // navigation computer's screen.
@@ -457,18 +460,13 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   wingL.rect(0.0, -0.1, 0.156, 0.094, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.35)');
   wingL.text('INS  NAVIGATION', 0.0, -0.157, 0.0038);
 
-  // Right wing panel: master caution, fire lamp, radar warning scope and the chaff and flare counters.
+  // Right wing panel: master caution, fire lamp, radar warning scope and the dedicated Fuel & Range MPD (in the old chaff/flare slot).
   wingR.cornerScrews();
   atlasQuad(wingR, 'mcaution', -0.03, 0.14, 0.05, 0.025, true);
   atlasQuad(wingR, 'firer', 0.045, 0.14, 0.05, 0.022, true);
   dial(wingR, 'rwr', -0.01, 0.055, 0.09);
-  wingR.text('THREAT WARNING', -0.01, -0.004, 0.0042);
-  wingR.group(-0.01, -0.075, 0.17, 0.06, 'CHAFF  /  FLARE');
-  wingR.rect(-0.05, -0.078, 0.05, 0.022, '#0c0703', 'rgba(255,255,255,0.3)');
-  wingR.rect(0.03, -0.078, 0.05, 0.022, '#0c0703', 'rgba(255,255,255,0.3)');
-  wingR.text('CHF 30', -0.05, -0.078, 0.006, { color: '#ffb347' });
-  wingR.text('FLR 15', 0.03, -0.078, 0.006, { color: '#ffb347' });
-  wingR.text('GR.2', -0.01, -0.15, 0.007, { color: '#6c7278' });
+  wingR.text('THREAT WARNING', -0.01, -0.006, 0.0042);
+  mfdUnit(wingR, mfdFuel, -0.005, -0.096, 0.152, 0.116);
 
   for (const p of [centre, wingL, wingR]) p.finish(C, PM, aniso);
   // Back faces and edges of the panel block (the panel is a slab, not a sheet), and the knee-well undersides.
@@ -642,9 +640,10 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     armLamp: new LiveText(conR, 0, 0.259, 0.238, 0.036),
     navSwitch: liveToggle(conR, -0.06, -0.292, M.metal),
     navLamp: new LiveText(conR, 0.045, -0.293, 0.092, 0.022),
+    cmdsLamp: new LiveText(centre, 0, 0.144, 0.178, 0.025),
   };
   for (const part of [live.tfrSwitch, live.clearance, live.ride, live.master, live.trigger, live.bay, live.fuze, live.navSwitch] as Array<LiveToggle | LiveKnob>) art.add(part.group);
-  art.add(live.tfrLamp.mesh, live.armLamp.mesh, live.navLamp.mesh);
+  art.add(live.tfrLamp.mesh, live.armLamp.mesh, live.navLamp.mesh, live.cmdsLamp.mesh);
   const pad = (panel: typeof conL, u: number, v: number, w: number, h: number, token: string) => {
     const m = clickPad(panel, u, v, w, h, token);
     pickables.push(m);
@@ -660,6 +659,8 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   armButtons.forEach(([, token], i) => pad(conR, -0.1 + i * 0.03, 0.292, 0.027, 0.018, token));
   pad(conR, 0.1, 0.335, 0.056, 0.04, 'do:jettisonStores');
   pad(conR, -0.01, -0.29, 0.18, 0.048, 'do:navLights');
+  pad(centre, -0.045, 0.146, 0.088, 0.036, 'do:dispenseChaff');
+  pad(centre, 0.045, 0.146, 0.088, 0.036, 'do:dispenseFlare');
 
   // The two levers on the left console. Both swing fore and aft about a pivot on the console top: forward is down.
   const consoleLever = (u: number, v: number, kind: 'wheel' | 'grip'): Group => {
@@ -899,9 +900,12 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     const bay = b.bayDoor >= 0.98 ? 'BAY OPEN' : b.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY SHUT';
     // A short label for the window (the full name is on the HUD): "1000 LB MC x10" or "1000 LB RET x10".
     const shortBomb = (id: string, name: string) => (/ret/.test(id) ? '1000 LB RET' : /^mc-1000/.test(id) ? '1000 LB MC' : name.toUpperCase());
-    const what = b.trigger === 'ground' ? (b.bomb ? `${shortBomb(b.bomb.id, b.bomb.name)} x${b.bomb.count}` : 'NO BOMB SELECTED') : 'A/A MISSILE';
+    const shortAgm = (id: string, name: string) => (id === 'sea-eagle' ? 'SEA EAGLE' : id === 'alarm' ? 'ALARM' : id === 'agm-65d' ? 'AGM-65D' : name.toUpperCase());
+    const what = b.trigger === 'ground'
+      ? (b.agMissile ? `${shortAgm(b.agMissile.id, b.agMissile.name)} x${b.agMissile.count}  ${b.agMissile.locked ? 'LOCK' : 'SRCH'}` : b.bomb ? `${shortBomb(b.bomb.id, b.bomb.name)} x${b.bomb.count}` : 'NO A/G STORE')
+      : 'A/A MISSILE';
     live.armLamp.set([
-      { t: `${what}   RIP ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, c: b.trigger === 'ground' ? GREEN_LAMP : undefined },
+      { t: b.agMissile && b.trigger === 'ground' ? what : `${what}   RIP ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, c: b.trigger === 'ground' ? GREEN_LAMP : undefined },
       { t: `${b.armed ? 'ARMED' : 'SAFE'}   ${bay}   ${b.fuze === 'delay' ? 'DELAY' : 'INSTANT'}`, c: b.armed ? undefined : DIM_LAMP },
     ]);
   };
@@ -926,16 +930,23 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     const nl = c.navLights ?? 'off';
     live.navSwitch.set(nl === 'steady' ? 1 : nl === 'flash' ? 0 : -1);
     live.navLamp.set([{ t: nl === 'off' ? 'NAV OFF' : nl === 'flash' ? 'NAV FLASH' : 'NAV STEADY', c: nl === 'off' ? DIM_LAMP : GREEN_LAMP }]);
+    const cm = c.countermeasures;
+    if (cm) {
+      const lineCol = cm.chaff <= 0 || cm.flare <= 0 ? RED_LAMP : cm.chaff <= 10 || cm.flare <= 10 ? '#ffb347' : GREEN_LAMP;
+      live.cmdsLamp.set([{ t: `CHF ${String(cm.chaff).padStart(2, '0')}      FLR ${String(cm.flare).padStart(2, '0')}`, c: lineCol }]);
+    } else {
+      live.cmdsLamp.set([{ t: 'CHF --      FLR --', c: DIM_LAMP }]);
+    }
     hud.draw(c);
     frame++;
     if (c.now - lastDraw > 66) {
       lastDraw = c.now;
       atlas.draw(c);
     }
-    // One display redrawn per frame in turn, so each runs at a third of the frame rate (20 to 40 times a second).
+    // One display redrawn per frame in turn, so each runs at a quarter of the frame rate (15 to 30 times a second).
     if (c.now - lastMfd > 15) {
       lastMfd = c.now;
-      mfds[frame % 3]!.draw(c);
+      mfds[frame % mfds.length]!.draw(c);
     }
   };
 

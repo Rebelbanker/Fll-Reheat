@@ -15,7 +15,7 @@ import {
 import { KT, runway } from './helpers';
 
 const ALL_AIRCRAFT_IDS = [
-  'tsr2', 'tsr2-gr3a',
+  'tsr2',
   // NATO combat
   'f-4j', 'lightning-f6', 'f-15c', 'tornado-gr1', 'tornado-f3', 'sea-harrier',
   // NATO support & transport
@@ -30,7 +30,7 @@ const CAMPAIGN_GROUND_IDS = [
   'sa-10-tel', 'sa-10-radar', 'sa-11-telar', 'sa-11-radar', 'sa-6-tel', 'sa-6-radar',
   'sa-8-telar', 'sa-13-telar', 'zsu-23-4', 'ewr-bar-lock', 'ewr-spoon-rest',
   'ihawk-launcher', 'ihawk-radar', 'rapier-launcher', 'm163-vads', 'nato-radome',
-  't-80bv', 't-72b', 'bmd-2', 'bmp-2', 'btr-80', 'spg-2s3', 'ural-4320', 'kamaz-fuel',
+  't-80bv', 't-72b', 'pt-76', 'bmd-2', 'bmp-2', 'btr-80', 'mt-lb', 'spg-2s3', 'bm-21', 'naval-infantry', 'ural-4320', 'kamaz-fuel',
   'lav-25', 'm113', 'scorpion', 'm109', 'm35-truck',
   'fuel-tank', 'ammo-dump', 'has-shelter', 'farp-pad', 'pontoon-bridge',
 ] as const;
@@ -56,13 +56,13 @@ function countMeshes(root: { traverse: (cb: (o: unknown) => void) => void }): nu
 describe('campaign aircraft library and flight models', () => {
   const lib = aircraftLibrary();
 
-  it('loads all 31 NATO and Soviet aircraft specs with TSR-2 GR.2, TSR-2 GR.3A and F-4J Phantom II flyable in Free Flight', () => {
+  it('loads all 30 NATO and Soviet aircraft specs with TSR-2 GR.2 and F-4J Phantom II flyable in Free Flight', () => {
     expect(lib.size).toBe(ALL_AIRCRAFT_IDS.length);
     for (const id of ALL_AIRCRAFT_IDS) {
       expect(lib.has(id), `missing aircraft spec ${id}`).toBe(true);
       expect(aircraftById(id).id).toBe(id);
     }
-    expect(AIRCRAFT_CHOICES.map((c) => c.id)).toEqual(['tsr2', 'tsr2-gr3a', 'f-4j']);
+    expect(AIRCRAFT_CHOICES.map((c) => c.id)).toEqual(['tsr2', 'f-4j']);
     const weapons = weaponLibrary();
     for (const c of AIRCRAFT_CHOICES) {
       const spec = aircraftById(c.id);
@@ -126,7 +126,7 @@ describe('campaign aircraft library and flight models', () => {
   });
 
   it('supersonic interceptors, fighters and Backfire break Mach 1.2 at 10,000 m in full reheat', () => {
-    for (const id of ['tsr2-gr3a', 'f-4j', 'f-15c', 'su-27s', 'mig-29', 'mig-31', 'tornado-f3', 'tu-22m3']) {
+    for (const id of ['tsr2', 'f-4j', 'f-15c', 'su-27s', 'mig-29', 'mig-31', 'tornado-f3', 'tu-22m3']) {
       const spec = aircraftById(id);
       const sim = startAirborne(spec, world, { x: 0, y: -30000, altitudeMslM: 10000, headingRad: 0, speedMs: 270, throttle: 1 });
       const fullAb = { ...neutralInput(), throttle: 1, gearDown: false, assist: true };
@@ -184,8 +184,8 @@ describe('procedural 3D aircraft models', () => {
 describe('campaign ground vehicles, SAMs, radars and structures', () => {
   const types = new Map(groundContent().types.map((t) => [t.id, t]));
 
-  it('parses all 8 original range types, 34 campaign ground types, and 14 strictly-1986 Northern Fleet warships (56 total)', () => {
-    expect(types.size).toBe(8 + CAMPAIGN_GROUND_IDS.length + 14);
+  it('parses all 8 original range types, 38 campaign ground types, and 16 strictly-1986 Northern Fleet warships (62 total)', () => {
+    expect(types.size).toBe(8 + CAMPAIGN_GROUND_IDS.length + 16);
     for (const id of ['circle', 'truck', 'tank', 'radar-van', 'sam-launcher', 'bunker', 'hangar', 'runway']) {
       expect(types.has(id), `missing original range target ${id}`).toBe(true);
     }

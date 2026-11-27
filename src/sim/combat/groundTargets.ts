@@ -53,6 +53,16 @@ export interface GroundTarget {
   /** 0 untouched, 1 destroyed. */
   damage: number;
   destroyed: boolean;
+  /** True for ships anchored inside territorial waters (providing stationary air cover / beachhead offload; hides underway V-wake). */
+  anchored?: boolean;
+  /** True for mobile ground convoy units that advance along their campaign front route during flight. */
+  mobile?: boolean;
+  /** Campaign front axis for mobile ground columns ('north' | 'south'). */
+  frontId?: 'north' | 'south';
+  /** True when a hit warship is on fire (smoke/flames active in 3D, main radars knocked offline). */
+  burning?: boolean;
+  /** True when a mission-killed capital ship has broken off combat and is steaming away from Iceland. */
+  withdrawing?: boolean;
 }
 
 const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'ship', 'marker'];
@@ -158,7 +168,20 @@ export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho:
   const r = Math.max(0.5, Math.hypot(flat, Math.max(0, burst.z - t.pos.z - t.type.sizeM[2])));
   const yieldKg = w.explosiveKgTnt * SURFACE_BURST_FACTOR * (buried ? (t.type.hard ? BURIED_HARD : BURIED_SOFT) : 1);
   const kpa = blastKpa(r, yieldKg);
-  let damage = Math.min(3, (kpa / t.type.killKpa) ** 2);
+  let damage: number;
+  if (t.type.kind === 'ship') {
+    // Compartmentalized warship hull damage: prevents a single 140 kg warhead from generating 13,936 kPa across a 270 m hull.
+    // SAP delay-fuzed anti-ship missiles (buried=true) penetrate inside the hull (1.35x); surface HE bursts deal 0.85x.
+    // killKpa on ship types represents effective kg TNT-equivalent needed to sink the hull outright
+    // (Kiev ~4 Sea Eagles, Kirov ~3-4, Slava/Moskva ~2, destroyers 1-2, frigates/amphibs 1).
+    const dz = Math.max(0, burst.z - t.pos.z - t.type.sizeM[2]);
+    const standOff = Math.hypot(flat, dz);
+    const attenuation = 1 / (1 + (standOff / 12) ** 2);
+    const sapMult = buried ? 1.35 : 0.85;
+    damage = (w.explosiveKgTnt * sapMult * attenuation) / Math.max(40, t.type.killKpa);
+  } else {
+    damage = Math.min(3, (kpa / t.type.killKpa) ** 2);
+  }
   // Fragments: spread over the half-sphere above the ground, thinning with distance squared from the burst to the middle of the target.
   const rc = Math.max(1, Math.hypot(t.pos.x - burst.x, t.pos.y - burst.y, t.pos.z + t.type.sizeM[2] / 2 - burst.z));
   let hits = 0;
@@ -170,6 +193,14 @@ export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho:
   if (damage < 0.001) return { uid: t.uid, name: t.type.name, r, kpa, fragmentHits: hits, damageAdded: 0, destroyedNow: false };
   t.damage = Math.min(1, t.damage + damage);
   const destroyedNow = t.damage >= 1;
-  if (destroyedNow) t.destroyed = true;
+  if (destroyedNow) {
+    t.destroyed = true;
+    t.burning = t.type.burns;
+  } else if (t.type.kind === 'ship' && t.damage >= 0.22) {
+    // Even a single Sea Eagle / heavy bomb hit sets a warship on fire and forces capital ships to break off & withdraw!
+    t.burning = true;
+    t.withdrawing = true;
+    t.anchored = false;
+  }
   return { uid: t.uid, name: t.type.name, r, kpa, fragmentHits: hits, damageAdded: damage, destroyedNow };
 }

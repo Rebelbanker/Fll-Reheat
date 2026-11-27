@@ -50,6 +50,8 @@ export * from './avionics/rwr';
 export * from './avionics/wso';
 export * from './avionics/awacs';
 export * from './combat/navalSpecs';
+export * from './combat/navalRadar';
 export * from './combat/navalGuns';
 export * from './combat/fighterAi';
+export * from './combat/groundWar';
 export * from './ejection';

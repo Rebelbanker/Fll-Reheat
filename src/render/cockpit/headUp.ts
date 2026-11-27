@@ -278,14 +278,22 @@ export class HeadUpDisplay {
       const cy = clamp(y, 130, H - 130);
       return { x: cx, y: cy, off: cx !== x || cy !== y };
     };
-    const air = !s.data.weightOnWheels && b.trigger === 'ground' && b.bomb !== null;
+    const air = !s.data.weightOnWheels && b.trigger === 'ground' && (b.bomb !== null || b.agMissile !== null);
     if (air) {
-      const tgt = b.target && !b.target.destroyed ? place(pointOnHud(s, b.target.pos)) : null;
+      const boxPos = b.agMissile?.targetPos ?? (b.target && !b.target.destroyed ? b.target.pos : null);
+      const boxRangeM = b.agMissile?.targetPos ? b.agMissile.rangeM : (b.target?.rangeM ?? 0);
+      const tgt = boxPos ? place(pointOnHud(s, boxPos)) : null;
       if (tgt) {
         ctx.lineWidth = 3;
         ctx.strokeRect(tgt.x - 20, tgt.y - 20, 40, 40);
+        if (b.agMissile?.locked) {
+          ctx.beginPath();
+          ctx.moveTo(tgt.x, tgt.y - 12); ctx.lineTo(tgt.x + 12, tgt.y); ctx.lineTo(tgt.x, tgt.y + 12); ctx.lineTo(tgt.x - 12, tgt.y); ctx.closePath();
+          ctx.stroke();
+        }
         font(ctx, 22, 'bold');
-        text(ctx, `${(b.target!.rangeM / 1000).toFixed(1)}`, tgt.x + 30, tgt.y - 24, 'left');
+        const rangeLabel = b.agMissile ? `${(boxRangeM / 1852).toFixed(1)}NM${b.agMissile.locked ? ' LCK' : ''}` : `${(boxRangeM / 1000).toFixed(1)}`;
+        text(ctx, rangeLabel, tgt.x + 30, tgt.y - 24, 'left');
         if (tgt.off) { line(ctx, tgt.x - 20, tgt.y - 20, tgt.x + 20, tgt.y + 20); line(ctx, tgt.x - 20, tgt.y + 20, tgt.x + 20, tgt.y - 20); }
       }
       const pip = place(b.pipper ? pointOnHud(s, b.pipper.pos) : null);
@@ -314,10 +322,14 @@ export class HeadUpDisplay {
     }
     // Words down the sides (left: the switches; right: what is picked).
     font(ctx, 25, 'bold');
-    if (b.trigger === 'ground' && b.bomb) text(ctx, 'A/G', 70, H - 90 - 0, 'left');
+    if (b.trigger === 'ground' && (b.bomb || b.agMissile)) text(ctx, 'A/G', 70, H - 90 - 0, 'left');
     text(ctx, b.armed ? 'ARM' : 'SAFE', 70, H - 122, 'left');
     if (b.bayCommand === 'open' || b.bayDoor > 0.02) text(ctx, b.bayDoor >= 0.98 ? 'BAY OPEN' : 'BAY', 70, H - 154, 'left');
-    if (b.bomb) {
+    if (b.agMissile) {
+      const shortAgm = b.agMissile.id === 'sea-eagle' ? 'SEA EAGLE' : b.agMissile.id === 'alarm' ? 'ALARM' : b.agMissile.id === 'agm-65d' ? 'MAVERICK' : b.agMissile.name.toUpperCase();
+      text(ctx, `${shortAgm} ${b.agMissile.count}`, W - 70, H - 122, 'right');
+      text(ctx, b.agMissile.locked ? 'LOCK · SHOOT' : 'SEARCHING', W - 70, H - 154, 'right');
+    } else if (b.bomb) {
       text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right'); // without the bracketed detail: the full name ran across the pipper held at the glass edge
       text(ctx, `${b.fuze === 'delay' ? 'DLY' : 'INST'}  ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, W - 70, H - 154, 'right');
     }

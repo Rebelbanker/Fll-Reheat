@@ -3,15 +3,15 @@
   "id": "lightning-f6",
   "name": "BAC Lightning F.6",
   "mass": {
-    "emptyKg": 12719,
+    "emptyKg": 14092,
     "crewKg": 100,
-    "fuelCapacityKg": 4900,
-    "defaultFuelKg": 3800,
-    "referenceMassKg": 16619,
+    "fuelCapacityKg": 5150,
+    "defaultFuelKg": 4900,
+    "referenceMassKg": 18500,
     "inertiaKgM2": {
-      "ixx": 90719,
-      "iyy": 188516,
-      "izz": 343571,
+      "ixx": 96000,
+      "iyy": 205000,
+      "izz": 365000,
       "ixz": 0
     }
   },
@@ -54,7 +54,7 @@
         1.8
       ]
     ],
-    "alphaStallDeg": 22,
+    "alphaStallDeg": 19,
     "stallBlendDeg": 3.5,
     "cd0": [
       [
@@ -67,45 +67,45 @@
       ],
       [
         0.9,
-        0.017
+        0.0165
       ],
       [
         1.05,
-        0.021
-      ],
-      [
-        1.3,
-        0.022
-      ],
-      [
-        1.8,
         0.02
       ],
       [
-        2.2,
+        1.3,
+        0.0205
+      ],
+      [
+        1.8,
         0.019
+      ],
+      [
+        2.2,
+        0.0185
       ]
     ],
     "inducedK": [
       [
         0,
-        0.19
+        0.22
       ],
       [
         0.8,
-        0.21
+        0.25
       ],
       [
         1.1,
-        0.23
+        0.28
       ],
       [
         1.6,
-        0.27
+        0.32
       ],
       [
         2.5,
-        0.31
+        0.36
       ]
     ],
     "cdGear": 0.022,
@@ -279,30 +279,34 @@
       ],
       [
         0.4,
-        0.95
+        0.96
       ],
       [
         0.8,
-        0.85
+        0.92
       ],
       [
         1,
-        0.82
+        0.96
       ],
       [
         1.5,
-        0.8
+        1.08
+      ],
+      [
+        2,
+        1.12
       ],
       [
         2.2,
-        0.84
+        1.06
       ],
       [
         3,
-        0.82
+        0.95
       ]
     ],
-    "inletTempExponent": 1.4,
+    "inletTempExponent": 1.05,
     "inletTempLapseMax": 1.25,
     "inletTempFadeStartK": 396,
     "inletTempFadeEndK": 420,
@@ -336,11 +340,11 @@
     "spoolUpS": 2.6,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
-    "sfcDry": 0.000022,
-    "sfcReheat": 0.000056,
+    "sfcDry": 0.0000235,
+    "sfcReheat": 0.000058,
     "militaryDetent": 0.8,
     "reheatDetent": 0.85,
-    "machLimiter": 2
+    "machLimiter": 2.05
   },
   "gear": {
     "retractTimeS": 8,
@@ -509,9 +513,9 @@
     "flapRatePerS": 0.15
   },
   "assist": {
-    "nzMax": 7,
+    "nzMax": 6.5,
     "nzMin": -3,
-    "alphaLimitDeg": 17,
+    "alphaLimitDeg": 16,
     "rollRateMaxDegPerS": 165,
     "fullAuthorityMs": 75,
     "blendStartMs": 50,
@@ -532,7 +536,7 @@
     "overspeedLeadS": 3
   },
   "limits": {
-    "machMax": 2,
+    "machMax": 2.05,
     "vmoKias": 700,
     "overstress": {
       "excessFrac": 0.1,
@@ -572,8 +576,23 @@
   "loadouts": [
     {
       "id": "qra",
-      "name": "QRA Bear Intercept",
-      "blurb": "Two AIM-9L all-aspect missiles on the forward fuselage pylons for high-speed QRA intercepts against Tu-95 Bears.",
+      "name": "QRA Red Top Intercept",
+      "blurb": "Authentic RAF Binbrook QRA fit: 2× Hawker Siddeley Red Top bomber-killer IR missiles (31 kg warhead) + twin 30mm ADEN Mk.4 cannons (240 rounds).",
+      "stores": [
+        {
+          "station": "fus-l",
+          "weapon": "red-top"
+        },
+        {
+          "station": "fus-r",
+          "weapon": "red-top"
+        }
+      ]
+    },
+    {
+      "id": "escort-aim9l",
+      "name": "Escort AIM-9L War-Mod",
+      "blurb": "1986 war-emergency TSR-2 escort fit: 2× AIM-9L all-aspect Sidewinders + twin 30mm ADEN Mk.4 cannons (240 rounds).",
       "stores": [
         {
           "station": "fus-l",

@@ -155,7 +155,7 @@ describe('kinetic heating budget', () => {
   });
 });
 
-describe('drag and dry supercruise (what-if 1980s drag, tools/drag-scan.ts)', () => {
+describe('drag and high-fineness supersonic performance (Concorde-adjacent ~13:1 slenderness)', () => {
   const MASS = 32000;
   const S = spec.geometry.wingAreaM2;
   /** Drag in newtons in level flight at this height and Mach. */
@@ -165,46 +165,49 @@ describe('drag and dry supercruise (what-if 1980s drag, tools/drag-scan.ts)', ()
     const cl = (massKg * 9.80665) / (q * S);
     return (lookup(spec.aero.cd0, mach) + lookup(spec.aero.inducedK, mach) * cl * cl) * q * S;
   }
+  function levelLD(altM: number, mach: number, massKg = MASS): number {
+    const a = atmosphere(altM);
+    const q = 0.5 * a.density * (mach * a.soundSpeed) ** 2;
+    const cl = (massKg * 9.80665) / (q * S);
+    const cd = lookup(spec.aero.cd0, mach) + lookup(spec.aero.inducedK, mach) * cl * cl;
+    return cl / cd;
+  }
   const ratio = (altM: number, mach: number, reheat: boolean, massKg = MASS) => thrustN(altM, mach, reheat) / levelDragN(altM, mach, massKg);
 
-  it('flies level on dry power at Mach 1.2 from 6,000 to 11,000 m (supercruise)', () => {
-    for (const h of [6000, 9000, 11000]) expect(ratio(h, 1.2, false)).toBeGreaterThanOrEqual(1);
+  it('delivers high-fineness transonic and Mach 2 supersonic L/D (~5.5-6.2 at 50,000 ft, just behind Concorde)', () => {
+    expect(levelLD(11000, 1.05)).toBeGreaterThan(6.2);
+    const ldM2 = levelLD(15240, 2.0);
+    expect(ldM2).toBeGreaterThan(5.2);
+    expect(ldM2).toBeLessThan(6.8);
   });
 
-  it('can hold about Mach 1.25 dry at the best height but nowhere near Mach 1.5', () => {
-    expect(ratio(9000, 1.24, false)).toBeGreaterThanOrEqual(1);
-    for (const h of [3000, 6000, 9000, 11000]) expect(ratio(h, 1.5, false)).toBeLessThan(0.85);
+  it('supercruises cleanly on dry Olympus power across the transonic & supersonic corridor (Mach 1.2 to 2.0 at altitude)', () => {
+    for (const h of [9000, 11000, 13000]) expect(ratio(h, 1.2, false)).toBeGreaterThanOrEqual(1);
+    expect(ratio(15240, 2.0, false)).toBeGreaterThanOrEqual(1);
   });
 
-  it('cannot supercruise dry at Mach 2 or 2.2 at any height, or at all above 12,000 m', () => {
-    for (const h of [9000, 11000, 12000, 13000, 15240]) {
-      for (const m of [1.8, 2.0, 2.2]) expect(ratio(h, m, false)).toBeLessThan(0.97);
-    }
-    for (const h of [13000, 15240]) expect(ratio(h, 1.2, false)).toBeLessThan(0.9);
-  });
-
-  it('loses the dry supercruise when heavy and gains it when light', () => {
-    expect(ratio(11000, 1.2, false, 36000)).toBeLessThan(1);
-    expect(ratio(11000, 1.25, false, 28000)).toBeGreaterThan(1);
+  it('still requires altitude and speed management at 15,240 m transonically (cannot hold Mach 1.2 dry at 50,000 ft)', () => {
+    expect(ratio(15240, 1.2, false)).toBeLessThan(0.8);
+    expect(ratio(15240, 2.0, false, 36000)).toBeLessThan(ratio(15240, 2.0, false, 28000));
   });
 
   it('holds Mach 2.2 on reheat at 11,000 to 15,240 m with room to spare', () => {
-    for (const h of [11000, 13000, 15240]) expect(ratio(h, 2.2, true)).toBeGreaterThan(1.3);
+    for (const h of [11000, 13000, 15240]) expect(ratio(h, 2.2, true)).toBeGreaterThan(1.5);
   });
 
   it('has plenty of reheat thrust at sea level at Mach 1.5: the structure (800 knots indicated, Mach 1.21 there), not drag, stops the jet', () => {
     expect(ratio(30, 1.5, true)).toBeGreaterThan(1.1);
   });
 
-  it('can still accelerate on reheat at 15,240 m through Mach 1.3 to 1.6', () => {
-    for (const m of [1.4, 1.5, 1.6]) expect(ratio(15240, m, true)).toBeGreaterThan(1.03);
-    expect(ratio(15240, 1.3, true)).toBeGreaterThan(1);
+  it('accelerates briskly on reheat at 15,240 m through Mach 1.3 to 1.6', () => {
+    for (const m of [1.4, 1.5, 1.6]) expect(ratio(15240, m, true)).toBeGreaterThan(1.2);
+    expect(ratio(15240, 1.3, true)).toBeGreaterThan(1.1);
   });
 
-  it('has no hump in zero-lift drag: it rises to a plateau between Mach 1.4 and 1.6 and then falls', () => {
+  it('has a gentle high-fineness wave-drag peak around Mach 1.35 and falls smoothly to Mach 2.4', () => {
     const cd = (m: number) => lookup(spec.aero.cd0, m);
-    expect(cd(1.4)).toBeGreaterThanOrEqual(cd(1.3));
-    expect(cd(1.5)).toBeLessThanOrEqual(cd(1.4) * 1.02);
-    for (const m of [1.6, 1.7, 1.8, 1.9, 2.0, 2.2, 2.4]) expect(cd(m)).toBeLessThanOrEqual(cd(m - 0.1) + 1e-9);
+    expect(cd(1.35)).toBeLessThan(0.025);
+    expect(cd(2.0)).toBeLessThan(0.021);
+    for (const m of [1.5, 1.7, 2.0, 2.2, 2.4]) expect(cd(m)).toBeLessThan(cd(m - 0.15));
   });
 });

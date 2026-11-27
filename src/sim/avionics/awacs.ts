@@ -46,6 +46,10 @@ export interface AwacsAirContact {
   pos: Vec3;
   vel: Vec3;
   alive: boolean;
+  /** True when this contact is an active fighter/interceptor (MiG-23/29/Su-27/MiG-31/Yak-38). */
+  isFighter?: boolean;
+  /** True when a hostile fighter is flying Soviet Lazur radar-off EMCON (invisible to player's RWR!). */
+  radarSilent?: boolean;
 }
 
 export interface AwacsTrackedContact {
@@ -59,6 +63,8 @@ export interface AwacsTrackedContact {
   sensor: ControllerSource;
   /** True if detected at high confidence / NCTR range (or IFF friendly). */
   identified: boolean;
+  isFighter?: boolean;
+  radarSilent?: boolean;
 }
 
 export interface AwacsStepInput {
@@ -219,6 +225,8 @@ export class AwacsController {
   private prevAwacsOnline: boolean | null = null;
   private lastPopUpAt = -1e9;
   private lastThreatAt = -1e9;
+  private lastSilentWarnAt = -1e9;
+  private lastPictureAt = -1e9;
   private lastMergedAt = -1e9;
   private lastFadeAt = -1e9;
   private hadHostiles = false;
@@ -235,6 +243,8 @@ export class AwacsController {
     this.judy = false;
     this.lastPopUpAt = -1e9;
     this.lastThreatAt = -1e9;
+    this.lastSilentWarnAt = -1e9;
+    this.lastPictureAt = -1e9;
     this.lastMergedAt = -1e9;
     this.lastFadeAt = -1e9;
     this.hadHostiles = false;
@@ -393,6 +403,8 @@ export class AwacsController {
         lastSeenS: inp.timeS,
         sensor: detectedBy,
         identified: c.team === 'blue' || distPlayer < 120 * NM_M || detectedBy === 'MAGIC 01',
+        isFighter: c.isFighter,
+        radarSilent: c.radarSilent,
       });
 
       // Proactive POP-UP warning for newly appearing close-in hostile (< 38 NM)
@@ -461,6 +473,35 @@ export class AwacsController {
           } else if (distNm <= 18 && asp === 'hot' && !this.judy && inp.timeS - this.lastThreatAt >= 30) {
             this.lastThreatAt = inp.timeS;
             this.emitSingleBraa(inp, closest, 'THREAT', 'urgent');
+          } else if (
+            inp.hostilitiesOpen
+            && !this.judy
+            && inp.timeS - this.lastSilentWarnAt >= 32
+          ) {
+            // Live E-3A AWACS counter to Soviet Constant Peg Lazur radar-off EMCON & stern-conversion ambushes!
+            const silentThreat = hostiles
+              .filter((h) => h.isFighter && h.radarSilent)
+              .map((h) => ({
+                h,
+                nm: Math.hypot(h.pos.x - inp.playerPos.x, h.pos.y - inp.playerPos.y) / NM_M,
+                asp: targetAspect(inp.playerPos, h.pos, h.vel),
+              }))
+              .filter((x) => x.nm <= 52 && (x.asp === 'hot' || x.asp === 'flanking'))
+              .sort((a, b) => a.nm - b.nm)[0];
+            if (silentThreat) {
+              this.lastSilentWarnAt = inp.timeS;
+              const ctrl = this.activeController;
+              const brg = Math.round(bearingDegFrom(inp.playerPos, silentThreat.h.pos));
+              const nm = Math.max(1, Math.round(silentThreat.nm));
+              const alt = formatHostileAltitude(silentThreat.h.pos.z);
+              const text = `${inp.playerCallsign.toUpperCase()}, ${ctrl} — CAUTION RADAR-SILENT ${silentThreat.h.natoName.toUpperCase()}: BRAA ${String(brg).padStart(3, '0')} / ${nm} NM, ${alt.text}, ${silentThreat.asp.toUpperCase()} — POSSIBLE GCI AMBUSH!`;
+              const spoken = `${inp.playerCallsign}, ${this.spokenCtrl(ctrl)}, caution radar silent ${silentThreat.h.natoName}, Bra ${speakHeading(brg)} for ${nm} miles, ${alt.spoken}, ${silentThreat.asp}. Possible G C I ambush.`;
+              this.pushCallout(ctrl, text, spoken, 'urgent');
+            } else if (inp.timeS >= 45 && inp.timeS - this.lastPictureAt >= 65) {
+              // Periodic live E-3A AWACS Bullseye Picture update so airspace awareness stays current
+              this.lastPictureAt = inp.timeS;
+              this.emitPicture(inp, false);
+            }
           }
         }
       } else if (this.hadHostiles && !this.judy) {

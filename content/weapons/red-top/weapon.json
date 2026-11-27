@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "red-top",
+  "name": "Hawker Siddeley Red Top",
+  "class": "aam-ir",
+  "inServiceYear": 1964,
+  "physical": {
+    "massKg": 150,
+    "lengthM": 3.27,
+    "diameterM": 0.225,
+    "spanM": 0.908,
+    "carriageDragAreaM2": 0.068,
+    "rcsM2": 0.09,
+    "drawing": "aim-9l"
+  },
+  "carriage": {
+    "stations": ["pylon", "wingtip"],
+    "launcherMassKg": 22,
+    "launcherDragAreaM2": 0.014
+  },
+  "seeker": {
+    "kind": "ir",
+    "band": "ir",
+    "fovDeg": 3.0,
+    "gimbalDeg": 36,
+    "trackRateDegS": 24,
+    "memoryS": 0.9,
+    "settleS": 0.2,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.6,
+    "noiseDeg": 0.3,
+    "refRangeM": 13500,
+    "ir": {
+      "sees": { "tailpipe": 1.0, "plume": 0.95, "skin": 0.85 },
+      "sunSnr": 45,
+      "sunConeDeg": 9,
+      "decoyRejection": 0.95
+    }
+  },
+  "motor": {
+    "propellantKg": 42,
+    "boostThrustN": 22000,
+    "boostTimeS": 3.6,
+    "sustainThrustN": 0,
+    "sustainTimeS": 0
+  },
+  "aero": {
+    "refAreaM2": 0.0398,
+    "cdMach": [[0, 0.48], [0.8, 0.54], [1.0, 0.96], [1.2, 1.04], [2.0, 0.82], [3.2, 0.68]],
+    "maxG": 16,
+    "cnAlphaPerRad": 20,
+    "cnMax": 10
+  },
+  "guidance": {
+    "law": "pn",
+    "navGain": 3.6,
+    "maxFlightS": 45,
+    "minSpeedMs": 175
+  },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 31.0,
+    "explosiveKgTnt": 18.0,
+    "fragments": { "count": 2400, "massG": 8, "speedMs": 1850 },
+    "sprayHalfAngleDeg": 24
+  },
+  "fuze": {
+    "type": "proximity-ir",
+    "armingS": 0.65,
+    "proximityM": 14
+  },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],
+      "status": "cited",
+      "note": "Hawker Siddeley Red Top (RAF Lightning F.6 primary AAM, 1964-1988): 150 kg launch mass, 3.27 m length, 225 mm body diameter, 0.908 m span, massive 31 kg Mk.4 blast-fragmentation warhead, Mach 3.2 speed, ~12 km range, cooled PbTe collision-course/all-aspect IR seeker capable of engaging supersonic bombers (Tu-22M3 Backfire) from beam/head-on via kinetic skin heating."
+    },
+    {
+      "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.*", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "status": "estimated",
+      "note": "Fitted to sim missile physics: heavy 31 kg bomber-killer warhead and Mach 3+ sprint with 16 G airframe limit and 1960s 0.95 flare rejection — devastating against Soviet bombers and non-maneuvering targets, less nimble in high-G fighter dogfights than AIM-9L."
+    }
+  ]
+}

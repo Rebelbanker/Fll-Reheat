@@ -21,7 +21,11 @@ export interface LandingCheckInput {
   crashed: boolean;
   /** True once the sortie objective was completed or combat occurred (recon confirmed, enemy killed, or RTB called). */
   missionProgressed: boolean;
+  /** True when aircraft is battle-damaged or low on fuel — allows immediate safe diversion recovery at any NATO airfield. */
+  diversionEmergency?: boolean;
   friendlyAirfields: readonly FriendlyAirfieldRef[];
+  /** Soviet-captured airfields: touching down & stopping here results in aircraft capture! */
+  hostileAirfields?: readonly FriendlyAirfieldRef[];
 }
 
 export interface LandingTrackerState {
@@ -34,8 +38,10 @@ export interface LandingCheckResult {
   state: LandingTrackerState;
   /** Non-null on the exact frame the aircraft first touches down at a friendly airfield after being airborne. */
   touchdownAirfield: FriendlyAirfieldRef | null;
-  /** Non-null once the rollout is complete and the campaign sortie should automatically end & debrief. */
+  /** Non-null once the rollout is complete at a NATO-held airfield and the sortie should end safely. */
   completedAirfield: FriendlyAirfieldRef | null;
+  /** Non-null if the aircraft rolled to a stop at a Soviet-captured airfield (airframe captured!). */
+  capturedAirfield: FriendlyAirfieldRef | null;
 }
 
 export const FRIENDLY_LANDING_RADIUS_M = 5500;
@@ -79,7 +85,7 @@ export function stepLandingCompletion(prev: LandingTrackerState, input: LandingC
   const next: LandingTrackerState = { ...prev };
   if (input.crashed) {
     next.rolloutHoldS = 0;
-    return { state: next, touchdownAirfield: null, completedAirfield: null };
+    return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: null };
   }
 
   // Must climb cleanly off the runway before a landing can ever be registered.
@@ -87,18 +93,29 @@ export function stepLandingCompletion(prev: LandingTrackerState, input: LandingC
     next.hasBeenAirborne = true;
     next.touchdownAnnounced = false;
     next.rolloutHoldS = 0;
-    return { state: next, touchdownAirfield: null, completedAirfield: null };
+    return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: null };
   }
 
   if (!next.hasBeenAirborne || !input.weightOnWheels) {
     next.rolloutHoldS = 0;
-    return { state: next, touchdownAirfield: null, completedAirfield: null };
+    return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: null };
   }
 
+  const dt = Math.max(0, Math.min(input.dtS, 0.25));
   const af = findNearestFriendlyAirfield(input.posX, input.posY, input.friendlyAirfields);
   if (!af) {
+    const hostile = input.hostileAirfields
+      ? findNearestFriendlyAirfield(input.posX, input.posY, input.hostileAirfields)
+      : null;
+    if (hostile && input.groundSpeedMs <= MISSION_COMPLETE_SPEED_MS) {
+      next.rolloutHoldS += dt;
+      if (next.rolloutHoldS >= 2.0) {
+        return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: hostile };
+      }
+      return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: null };
+    }
     next.rolloutHoldS = 0;
-    return { state: next, touchdownAirfield: null, completedAirfield: null };
+    return { state: next, touchdownAirfield: null, completedAirfield: null, capturedAirfield: null };
   }
 
   let touchdownAirfield: FriendlyAirfieldRef | null = null;
@@ -107,13 +124,12 @@ export function stepLandingCompletion(prev: LandingTrackerState, input: LandingC
     touchdownAirfield = af;
   }
 
-  const dt = Math.max(0, Math.min(input.dtS, 0.25));
-  if (input.missionProgressed) {
+  if (input.missionProgressed || input.diversionEmergency) {
     if (input.groundSpeedMs <= MISSION_COMPLETE_SPEED_MS) {
       next.rolloutHoldS += dt;
       const reqHold = input.groundSpeedMs <= FULL_STOP_SPEED_MS ? FULL_STOP_HOLD_S : MISSION_COMPLETE_HOLD_S;
       if (next.rolloutHoldS >= reqHold) {
-        return { state: next, touchdownAirfield, completedAirfield: af };
+        return { state: next, touchdownAirfield, completedAirfield: af, capturedAirfield: null };
       }
     } else {
       next.rolloutHoldS = 0;
@@ -121,11 +137,11 @@ export function stepLandingCompletion(prev: LandingTrackerState, input: LandingC
   } else if (input.simTimeS >= ABORT_RTB_MIN_FLIGHT_S && input.groundSpeedMs <= ABORT_RTB_SPEED_MS) {
     next.rolloutHoldS += dt;
     if (next.rolloutHoldS >= ABORT_RTB_HOLD_S) {
-      return { state: next, touchdownAirfield, completedAirfield: af };
+      return { state: next, touchdownAirfield, completedAirfield: af, capturedAirfield: null };
     }
   } else {
     next.rolloutHoldS = 0;
   }
 
-  return { state: next, touchdownAirfield, completedAirfield: null };
+  return { state: next, touchdownAirfield, completedAirfield: null, capturedAirfield: null };
 }

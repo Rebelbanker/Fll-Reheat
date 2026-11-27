@@ -1,5 +1,7 @@
-import { length, sub, type Vec3 } from '../vec';
+import { length, scale, sub, type Vec3 } from '../vec';
+import { K_OPTICAL, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import type { GroundTarget } from './groundTargets';
+import { closestApproach } from './missileFlight';
 
 // Historically accurate 1986 Soviet Northern Fleet naval anti-aircraft artillery (AAA) & CIWS simulation.
 // Every ship class in content/ground/targets.json carries its real 1986 deck gun & CIWS battery
@@ -61,7 +63,7 @@ const AK_130: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 5.5,
   cooldownS: 3.5,
   spreadRad: 0.016,
-  flakRadiusM: 32,
+  flakRadiusM: 20,
   antiOrdnance: false,
   damagePoints: 34,
 };
@@ -79,7 +81,7 @@ const AK_100: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 5.0,
   cooldownS: 3.2,
   spreadRad: 0.017,
-  flakRadiusM: 26,
+  flakRadiusM: 16,
   antiOrdnance: false,
   damagePoints: 26,
 };
@@ -97,7 +99,7 @@ const SM_5_1: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 6.0,
   cooldownS: 4.0,
   spreadRad: 0.028, // 1950s electromechanical director
-  flakRadiusM: 25,
+  flakRadiusM: 15,
   antiOrdnance: false,
   damagePoints: 25,
 };
@@ -115,7 +117,7 @@ const AK_726: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 4.5,
   cooldownS: 3.8,
   spreadRad: 0.019,
-  flakRadiusM: 20,
+  flakRadiusM: 12,
   antiOrdnance: false,
   damagePoints: 18,
 };
@@ -133,7 +135,7 @@ const AK_725: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 4.0,
   cooldownS: 3.2,
   spreadRad: 0.021,
-  flakRadiusM: 14,
+  flakRadiusM: 8,
   antiOrdnance: false,
   damagePoints: 14,
 };
@@ -151,7 +153,7 @@ const ZIF_31B: Omit<NavalGunMountSpec, 'mounts'> = {
   burstDurationS: 3.8,
   cooldownS: 3.5,
   spreadRad: 0.032,
-  flakRadiusM: 12,
+  flakRadiusM: 6,
   antiOrdnance: false,
   damagePoints: 13,
 };
@@ -208,6 +210,34 @@ const AK_630: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 0,
   antiOrdnance: true,
   damagePoints: 8,
+};
+
+/** Soviet ZSU-23-4 Shilka quad 23mm AZP-23 radar-guided SPAAG (1RL33 Gun Dish). */
+const AZP_23_SHILKA: Omit<NavalGunMountSpec, 'mounts'> = {
+  weapon: 'AZP-23 Shilka',
+  caliberMm: 23,
+  kind: 'autocannon',
+  muzzleVelMs: 970,
+  maxRangeM: 2_600,
+  minRangeM: 120,
+  maxAltM: 2_000,
+  radarGuided: true, // 1RL33 Gun Dish
+  salvoIntervalS: 0.085,
+  burstDurationS: 2.0,
+  cooldownS: 2.4,
+  spreadRad: 0.017,
+  flakRadiusM: 0,
+  antiOrdnance: false,
+  damagePoints: 6,
+};
+
+/** Land-based Soviet AAA / SPAAG gun profiles stepped alongside warship batteries. */
+export const GROUND_AAA_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
+  'zsu-23-4': {
+    shipClass: 'ZSU-23-4 Shilka SPAAG',
+    summary: '4x 23mm AZP-23 autocannon (1RL33 Gun Dish radar)',
+    batteries: [{ ...AZP_23_SHILKA, mounts: 1 }],
+  },
 };
 
 /** Researched 1986 Northern Fleet naval gun & CIWS suites for all 14 ship classes in content/ground/targets.json. */
@@ -298,6 +328,18 @@ export const NAVAL_GUN_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
       { ...AK_725, mounts: 2 },
     ],
   },
+  'ship-aist': {
+    shipClass: 'Aist-class Assault Hovercraft (Proj. 1232.1)',
+    summary: '2x2 30mm AK-230 radar/optical autocannons (MR-104 Drum Tilt)',
+    batteries: [
+      { ...AK_630, weapon: 'AK-230', kind: 'autocannon', antiOrdnance: false, salvoIntervalS: 0.14, mounts: 2 },
+    ],
+  },
+  'ship-ondatra': {
+    shipClass: 'Ondatra-class Beach Landing Craft (Proj. 1176)',
+    summary: 'Unarmed beaching LCM (small arms / MANPADS only)',
+    batteries: [],
+  },
   'ship-balzam': {
     shipClass: 'Balzam-class SIGINT AGI (Proj. 1826)',
     summary: '1x6 30mm AK-630 CIWS self-defense mount',
@@ -369,6 +411,12 @@ export interface IncomingOrdnance {
   id: string;
   pos: Vec3;
   vel: Vec3;
+  /**
+   * When true, AK-630 CIWS fires live visual tracers at this ordnance without rolling a duplicate
+   * kill check (used for anti-ship missiles whose terminal CIWS/chaff defense is authoritatively
+   * resolved in Engagement.stepMissile with channel saturation, sea clutter & ECM).
+   */
+  visualCiwsOnly?: boolean;
 }
 
 const MAX_PROJECTILES = 220;
@@ -411,6 +459,8 @@ export class NavalGunSystem {
     player: NavalThreatTarget,
     ordnance: ReadonlyArray<IncomingOrdnance>,
     hostilitiesOpen: boolean,
+    los?: LosTerrain | null,
+    groundAt?: (x: number, y: number) => number,
   ): NavalFireOutcome {
     const outcome: NavalFireOutcome = {
       playerHits: [],
@@ -426,39 +476,48 @@ export class NavalGunSystem {
       if (b.ageS >= b.maxAgeS) this.bursts.splice(i, 1);
     }
 
-    // 2. Advance ballistic projectiles & check proximity/direct hits
+    // 2. Advance ballistic projectiles & check swept-segment closest-approach proximity/direct hits (zero tunneling!)
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i]!;
+      const prevPos: Vec3 = { ...p.pos };
+      const stepVel: Vec3 = { ...p.vel };
       p.ageS += dt;
       p.pos.x += p.vel.x * dt;
       p.pos.y += p.vel.y * dt;
       p.pos.z += p.vel.z * dt;
       p.vel.z -= 9.81 * dt;
 
-      let remove = p.ageS >= p.maxLifeS || p.pos.z <= 0;
+      const surfaceZ = groundAt ? Math.max(0, groundAt(p.pos.x, p.pos.y)) : (los ? Math.max(0, los.heightAt(p.pos.x, p.pos.y)) : 0);
+      let remove = p.ageS >= p.maxLifeS || p.pos.z <= surfaceZ;
 
-      // CIWS anti-ordnance interception check
+      // CIWS anti-ordnance interception check (swept direct-impact 30mm shell vs free-fall ordnance: 2.0 m physical radius;
+      // anti-ship missiles with visualCiwsOnly=true are resolved authoritatively in Engagement.stepMissile).
       if (!remove && p.targetOrdnanceId) {
         const ord = ordnance.find((o) => o.id === p.targetOrdnanceId);
-        if (ord && length(sub(p.pos, ord.pos)) < 26) {
-          outcome.interceptedOrdnanceIds.push(ord.id);
-          this.pushBurst(p.pos, p.caliberMm, p.weapon, p.shipUid, 0.9);
-          outcome.newBursts++;
-          remove = true;
+        if (ord && !ord.visualCiwsOnly) {
+          const ordPrev = sub(ord.pos, scale(ord.vel, dt));
+          const missM = closestApproach(sub(prevPos, ordPrev), sub(stepVel, ord.vel), dt).distanceM;
+          if (missM <= 2.0) {
+            outcome.interceptedOrdnanceIds.push(ord.id);
+            this.pushBurst(p.pos, p.caliberMm, p.weapon, p.shipUid, 0.9);
+            outcome.newBursts++;
+            remove = true;
+          }
         }
       }
 
-      // Check player hit or proximity flak burst
+      // Check player hit or proximity flak burst using swept closest-approach (accurate physical hitboxes, zero tunneling!)
       if (!remove && player.alive) {
-        const dist = length(sub(p.pos, player.pos));
+        const playerPrev = sub(player.pos, scale(player.vel, dt));
+        const dist = closestApproach(sub(prevPos, playerPrev), sub(stepVel, player.vel), dt).distanceM;
         if (p.flakRadiusM > 0) {
           // Proximity-fuzed DP shell bursts near aircraft OR at end of fuze flight time
-          const fuzeTrigger = dist <= p.flakRadiusM * 1.65 || p.ageS >= p.maxLifeS - dt * 1.5;
+          const fuzeTrigger = dist <= p.flakRadiusM * 1.15 || p.ageS >= p.maxLifeS - dt * 1.5;
           if (fuzeTrigger && p.ageS > 0.35) {
             this.pushBurst(p.pos, p.caliberMm, p.weapon, p.shipUid, p.caliberMm >= 100 ? 4.2 : 3.0);
             outcome.newBursts++;
             if (dist <= p.flakRadiusM) {
-              const falloff = Math.max(0.25, 1 - dist / p.flakRadiusM);
+              const falloff = Math.max(0.18, 1 - dist / p.flakRadiusM);
               outcome.playerHits.push({
                 weapon: p.weapon,
                 shipUid: p.shipUid,
@@ -469,8 +528,8 @@ export class NavalGunSystem {
             }
             remove = true;
           }
-        } else if (dist <= 13) {
-          // Direct-impact 25/30/37mm autocannon / CIWS round
+        } else if (dist <= 5.5) {
+          // Direct-impact 25/30/37mm autocannon / CIWS round against aircraft (~11.3-11.7 m wingspan -> 5.5 m half-span)
           outcome.playerHits.push({
             weapon: p.weapon,
             shipUid: p.shipUid,
@@ -487,15 +546,17 @@ export class NavalGunSystem {
 
     if (!hostilitiesOpen) return outcome;
 
-    // 3. Fire live Soviet warship gun & CIWS batteries within historical engagement envelopes
+    // 3. Fire live Soviet warship gun & CIWS batteries + land-based ZSU-23-4 Shilka SPAAGs within historical envelopes
     for (const ship of ships) {
-      if (ship.destroyed || ship.type.kind !== 'ship' || ship.type.faction === 'nato') continue;
-      const profile = NAVAL_GUN_PROFILES[ship.type.id];
+      if (ship.destroyed || ship.type.faction === 'nato') continue;
+      const isShip = ship.type.kind === 'ship';
+      const profile = isShip ? NAVAL_GUN_PROFILES[ship.type.id] : GROUND_AAA_PROFILES[ship.type.id];
       if (!profile || profile.batteries.length === 0) continue;
 
       const shipLen = ship.type.sizeM[0] ?? 150;
       const shipBeam = ship.type.sizeM[1] ?? 18;
-      const shipDeckH = Math.max(8, (ship.type.sizeM[2] ?? 22) * 0.48);
+      const shipDeckH = isShip ? Math.max(8, (ship.type.sizeM[2] ?? 22) * 0.48) : Math.max(2.6, ship.type.sizeM[2] ?? 2.6);
+      const burningPenalty = ship.burning || ship.withdrawing;
       const fwdX = Math.sin(ship.headingRad);
       const fwdY = Math.cos(ship.headingRad);
       const rightX = fwdY;
@@ -503,6 +564,8 @@ export class NavalGunSystem {
 
       for (let bi = 0; bi < profile.batteries.length; bi++) {
         const bat = profile.batteries[bi]!;
+        // Burning/withdrawing ships lose heavy radar-directed DP flak; only sporadic close-in self-defense guns fire
+        if (burningPenalty && bat.kind === 'dp-flak') continue;
         const key = `${ship.uid}:${bi}`;
         let rt = this.runtime.get(key);
         if (!rt) {
@@ -510,14 +573,15 @@ export class NavalGunSystem {
           this.runtime.set(key, rt);
         }
 
-        // Pick target: CIWS prioritizes incoming ordnance within 3.5 km heading toward this ship, else player aircraft
+        // Pick target: CIWS prioritizes incoming ordnance within 2.2 km heading toward this ship, else player aircraft
         let aimPos: Vec3 | null = null;
         let aimVel: Vec3 | null = null;
         let aimNz = 1;
         let targetOrdId: string | undefined;
 
         if (bat.antiOrdnance && ordnance.length > 0) {
-          let bestDist = Math.min(bat.maxRangeM, 3600);
+          // Real MR-123 Bass Tilt + AK-630 effective engagement window against sea-skimming ordnance: ~2.2 km down to 180 m
+          let bestDist = Math.min(bat.maxRangeM, 2_200);
           for (const o of ordnance) {
             const rel = sub(o.pos, ship.pos);
             const d = length(rel);
@@ -549,6 +613,13 @@ export class NavalGunSystem {
           continue;
         }
 
+        // Terrain line-of-sight check: warships in fjords and ZSU-23-4 Shilkas CANNOT shoot through Icelandic mountains!
+        const checkOrigin: Vec3 = { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z + shipDeckH };
+        if (los && !lineOfSight(los, checkOrigin, aimPos, { k: K_OPTICAL, stepM: 350 }).clear) {
+          rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
+          continue;
+        }
+
         if (rt.cooldownLeftS > 0) {
           rt.cooldownLeftS -= dt;
           continue;
@@ -557,7 +628,7 @@ export class NavalGunSystem {
         rt.burstLeftS -= dt;
         rt.shotTimerS -= dt;
         if (rt.burstLeftS <= 0) {
-          rt.cooldownLeftS = bat.cooldownS * (0.75 + this.rand() * 0.5);
+          rt.cooldownLeftS = bat.cooldownS * (burningPenalty ? 2.4 : 1.0) * (0.75 + this.rand() * 0.5);
           rt.burstLeftS = bat.burstDurationS * (0.7 + this.rand() * 0.6);
           continue;
         }
@@ -566,16 +637,16 @@ export class NavalGunSystem {
 
         // Effective active mounts on the engaged beam (roughly half of port/starboard flank mounts can bear at once)
         const activeMounts = Math.max(1, Math.min(3, Math.ceil(bat.mounts * 0.5)));
-        rt.shotTimerS = bat.salvoIntervalS / Math.sqrt(activeMounts);
+        rt.shotTimerS = (bat.salvoIntervalS / Math.sqrt(activeMounts)) * (burningPenalty ? 1.8 : 1.0);
 
         if (this.projectiles.length >= MAX_PROJECTILES) continue;
 
-        // Place muzzle on a realistic superstructure/deck station of the ship
+        // Place muzzle on a realistic superstructure/deck station (or turret roof for ZSU-23-4)
         const mountIdx = Math.floor(this.rand() * bat.mounts);
-        const along = bat.kind === 'ciws'
+        const along = !isShip ? 0 : bat.kind === 'ciws'
           ? (mountIdx % 2 === 0 ? 0.12 : -0.18) * shipLen
           : (mountIdx % 2 === 0 ? 0.3 : -0.28) * shipLen;
-        const side = (mountIdx % 2 === 0 ? 1 : -1) * (bat.kind === 'ciws' ? shipBeam * 0.42 : 0);
+        const side = !isShip ? 0 : (mountIdx % 2 === 0 ? 1 : -1) * (bat.kind === 'ciws' ? shipBeam * 0.42 : 0);
         const origin: Vec3 = {
           x: ship.pos.x + fwdX * along + rightX * side,
           y: ship.pos.y + fwdY * along + rightY * side,

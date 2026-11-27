@@ -54,7 +54,8 @@ export class WingmanDirector {
   private readonly pending: PendingStrike[] = [];
 
   constructor(aircraftId: string) {
-    const callsign = aircraftId === 'f-4j' ? 'DEVIL 2' : 'VULCAN 2';
+    const callsign = aircraftId === 'f-4j' ? 'DEVIL 2' : aircraftId === 'lightning-f6' ? 'LIGHTNING 2' : 'VULCAN 2';
+    const isInterceptor = aircraftId === 'lightning-f6';
     this.state = {
       active: false,
       alive: true,
@@ -71,8 +72,8 @@ export class WingmanDirector {
       targetId: null,
       targetKind: null,
       targetName: null,
-      aamLeft: 4,
-      agmLeft: 4,
+      aamLeft: isInterceptor ? 2 : 4,
+      agmLeft: isInterceptor ? 0 : 4,
     };
   }
 
@@ -158,7 +159,9 @@ export class WingmanDirector {
       }
     }
     if (eng.strike.designatedUid) {
-      const gt = eng.strike.ground.find((g) => g.uid === eng.strike.designatedUid && !g.destroyed);
+      const gt = eng.strike.ground.find(
+        (g) => g.uid === eng.strike.designatedUid && !g.destroyed && g.type.faction !== 'nato' && g.type.faction !== 'neutral' && !g.type.scoring,
+      );
       if (gt) {
         this.state.targetId = gt.uid;
         this.state.targetKind = 'ground';
@@ -168,9 +171,14 @@ export class WingmanDirector {
         return `${cs}: ${msg}`;
       }
     }
-    // Fallback to nearest live ground/ship or air target
-    const nearGt = eng.strike.ground
-      .filter((g) => !g.destroyed && g.type.kind !== 'marker')
+    // Fallback to nearest live HOSTILE ground/ship target (strictly exclude NATO friendlies and neutral infrastructure,
+    // and prefer combat-effective targets ahead of already-burning withdrawing ships!)
+    const hostileGround = eng.strike.ground.filter(
+      (g) => !g.destroyed && g.type.kind !== 'marker' && !g.type.scoring && g.type.faction !== 'nato' && g.type.faction !== 'neutral',
+    );
+    const activeHostile = hostileGround.filter((g) => !g.burning && !g.withdrawing);
+    const pool = activeHostile.length > 0 ? activeHostile : hostileGround;
+    const nearGt = pool
       .sort((a, b) => Math.hypot(a.pos.x - this.state.pos.x, a.pos.y - this.state.pos.y) - Math.hypot(b.pos.x - this.state.pos.x, b.pos.y - this.state.pos.y))[0];
     if (nearGt && Math.hypot(nearGt.pos.x - this.state.pos.x, nearGt.pos.y - this.state.pos.y) < 75_000) {
       this.state.targetId = nearGt.uid;
@@ -223,9 +231,38 @@ export class WingmanDirector {
           this.pushCallout(`Splash one ${p.targetName}!`, 'urgent');
         }
       } else {
-        const destroyed = eng.strike.destroyGround(p.targetId);
-        if (destroyed) {
-          this.pushCallout(`Direct hit — ${p.targetName} destroyed!`, 'urgent');
+        const gt = eng.strike.ground.find((g) => g.uid === p.targetId && !g.destroyed);
+        if (gt) {
+          if (gt.type.kind === 'ship') {
+            // Wingman anti-ship strike respects realistic warship durability & CIWS (cripples capital ships, sinks escorts!)
+            const isCapital = gt.type.id === 'ship-kiev' || gt.type.id === 'ship-kirov' || gt.type.id === 'ship-slava' || gt.type.id === 'ship-sverdlov';
+            const ciwsDefeat = isCapital ? 0.18 : 0.10;
+            if (eng.b.rng.chance(ciwsDefeat)) {
+              this.pushCallout(`Missile intercepted by ${p.targetName} CIWS — re-attacking!`, 'normal');
+            } else {
+              const dmgAdd = gt.type.id === 'ship-kiev' ? 0.34
+                : gt.type.id === 'ship-kirov' ? 0.36
+                  : gt.type.id === 'ship-slava' ? 0.58
+                    : gt.type.id === 'ship-sverdlov' ? 0.48
+                      : (gt.type.id === 'ship-kresta2' || gt.type.id === 'ship-sovremenny' || gt.type.id === 'ship-udaloy') ? 0.65
+                        : 1.0;
+              gt.damage = Math.min(1, gt.damage + dmgAdd);
+              if (gt.damage >= 1) {
+                eng.strike.destroyGround(p.targetId);
+                this.pushCallout(`Direct hit — ${p.targetName} destroyed!`, 'urgent');
+              } else {
+                gt.burning = true;
+                gt.withdrawing = true;
+                gt.anchored = false;
+                this.pushCallout(`Direct hit on ${p.targetName} — she's on fire and withdrawing!`, 'urgent');
+              }
+            }
+          } else {
+            const destroyed = eng.strike.destroyGround(p.targetId);
+            if (destroyed) {
+              this.pushCallout(`Direct hit — ${p.targetName} destroyed!`, 'urgent');
+            }
+          }
         }
       }
     }

@@ -45,7 +45,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
 
   const totalKills = stats.playerAirKills + stats.playerNavalKills + stats.playerGroundKills;
   const headline = campaign
-    ? `Day ${campaign.debrief.day} · Turn ${campaign.debrief.turnCompleted} — ${campaign.debrief.outcome}`
+    ? `${campaign.debrief.clockLabel || `Day ${campaign.debrief.day}`} · Turn ${campaign.debrief.turnCompleted} — ${campaign.debrief.outcome}`
     : stats.endReason === 'ejected'
       ? 'PILOT EJECTED — SORTIE TERMINATED'
       : stats.endReason === 'crashed'
@@ -124,6 +124,18 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
       }, debrief.narrativeDispatch),
       el('p', { style: 'color:#d7e8f5;font-weight:600;margin:4px 0 6px;font-size:12.5px;' }, debrief.playerSummary),
     );
+    if (debrief.strategicImpacts && debrief.strategicImpacts.length > 0) {
+      campaignNodes.push(
+        el('div', {
+          style: 'background:rgba(125,255,142,0.08);border:1px solid rgba(125,255,142,0.34);border-radius:7px;padding:8px 11px;margin:6px 0;',
+        },
+          el('div', { style: 'font-size:10.5px;letter-spacing:0.14em;text-transform:uppercase;color:#7dff8e;font-weight:700;margin-bottom:4px;' }, 'STRATEGIC IMPACT ON CAMPAIGN'),
+          ...debrief.strategicImpacts.map((imp) =>
+            el('p', { style: 'margin:2px 0;font-size:11.8px;color:#e6f7ea;line-height:1.4;' }, `★ ${imp}`),
+          ),
+        ),
+      );
+    }
     if (debrief.luckEvent) {
       campaignNodes.push(
         el('p', { style: 'color:#7cc4ff;font-size:12px;background:rgba(124,196,255,0.09);padding:6px 10px;border-radius:6px;margin:4px 0;' }, debrief.luckEvent),
@@ -136,7 +148,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
       campaignNodes.push(
         el('p', {
           style: `color:${nextState.status === 'victory' ? '#7dff8e' : '#ff6b63'};font-weight:700;margin-top:8px;font-size:13.5px;`,
-        }, `${nextState.status === 'victory' ? 'CAMPAIGN VICTORY' : 'EVACUATION OF ICELAND'}: ${nextState.statusReason ?? ''}`),
+        }, `${nextState.status === 'victory' ? 'CAMPAIGN VICTORY' : nextState.evacuationFlown ? 'ICELAND EVACUATED — GREENLAND BOUND' : 'REYKJAVÍK CAPTURED — FINAL EVACUATION ORDERED'}: ${nextState.statusReason ?? ''}`),
       );
     }
     exportNote = el('p', { style: 'margin:6px 0 0;font-size:11.5px;color:#8ad4ff;min-height:14px;' }, '');
@@ -174,7 +186,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
     ? (campaign.nextState.status === 'victory'
         ? 'View Victory Briefing'
         : campaign.nextState.status === 'defeat'
-          ? 'View Evacuation Dispatch'
+          ? (campaign.nextState.evacuationFlown ? 'Return to Command Screen' : 'Proceed to Greenland Evacuation')
           : `Continue to Day ${campaign.nextState.day} · Turn ${campaign.nextState.turn}`)
     : 'Return to Mission Setup';
   const contBtn = el('button', { type: 'button', class: 'fly small' }, contLabel);

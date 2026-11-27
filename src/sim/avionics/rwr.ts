@@ -1,9 +1,10 @@
 import { DEG, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
-import { K_RADAR, lineOfSight } from '../sensors/lineOfSight';
+import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensorEnvironment } from '../sensors/observe';
 import type { CarriedStore } from '../weapons';
 import type { GroundTarget } from '../combat/groundTargets';
 import { SOVIET_VESSEL_SPECS } from '../combat/navalSpecs';
+import { NAVAL_RADAR_SPECS } from '../combat/navalRadar';
 
 // Sky Guardian 200 Radar Warning Receiver (RWR) & Marconi Sky Shadow ECM Jammer (pure sim, deterministic).
 // Detects active hostile ground SAM/EWR radars and radar-equipped hostile aircraft within radar line-of-sight.
@@ -24,7 +25,7 @@ export interface RwrThreat {
 }
 
 function emitterMeta(t: GroundTarget): { symbol: string; rangeM: number; lockRangeM: number } | null {
-  if (t.destroyed || t.type.faction === 'nato') return null;
+  if (t.destroyed || t.burning || t.withdrawing || t.type.faction === 'nato') return null;
   const id = t.type.id;
   const ship = SOVIET_VESSEL_SPECS[id];
   if (ship) {
@@ -96,12 +97,36 @@ export class RwrSystem {
     return best;
   }
 
+  /** Highest-priority RWR threat including BOTH surface SAM emitters and hostile airborne intercept radars. */
+  primaryThreat(): RwrThreat | null {
+    const rank = (l: RwrThreatLevel) => (l === 'launch' ? 3 : l === 'lock' ? 2 : 1);
+    let best: RwrThreat | null = null;
+    for (const t of this.threats) {
+      if (!best || rank(t.level) > rank(best.level) || (rank(t.level) === rank(best.level) && t.rangeM < best.rangeM)) {
+        best = t;
+      }
+    }
+    return best;
+  }
+
   step(
     dt: number,
     host: { pos: Vec3; q: Quat },
     stores: ReadonlyArray<CarriedStore>,
     groundTargets: ReadonlyArray<GroundTarget>,
-    airTargets: ReadonlyArray<{ id: string; name: string; pos: Vec3 }>,
+    airTargets: ReadonlyArray<{
+      id: string;
+      name: string;
+      pos: Vec3;
+      /** Airborne radar RWR symbol ('23', '29', '27', '31', 'AI'). Pass `null` for radar-less aircraft (e.g. Yak-38M). */
+      symbol?: string | null;
+      /** Live onboard STT/track lock state (when provided, replaces legacy range-only heuristic). */
+      locking?: boolean;
+      /** True while actively illuminating an in-flight SARH missile. */
+      launching?: boolean;
+      /** Optional radar search visibility range (m). */
+      maxRangeM?: number;
+    }>,
     env: SensorEnvironment,
     force = false,
     launchingShooters?: ReadonlySet<string>,
@@ -118,10 +143,14 @@ export class RwrSystem {
     for (const g of groundTargets) {
       const meta = emitterMeta(g);
       if (!meta) continue;
-      const ePos = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(3, g.type.sizeM[2]) };
+      const shipRadar = NAVAL_RADAR_SPECS[g.type.id];
+      const mastZ = shipRadar ? shipRadar.mastHeightM : Math.max(3, g.type.sizeM[2]);
+      const ePos = { x: g.pos.x, y: g.pos.y, z: g.pos.z + mastZ };
       const d = sub(ePos, host.pos);
       const R = length(d);
       if (R > meta.rangeM || R < 1) continue;
+      const horiz = Math.hypot(d.x, d.y);
+      if (shipRadar && horiz > horizonDistanceM(ePos.z, Math.max(0, host.pos.z), K_RADAR)) continue;
       if (env.los && !lineOfSight(env.los, ePos, host.pos, { k: K_RADAR }).clear) continue;
 
       const body = qRotateInv(host.q, normalize(d));
@@ -149,20 +178,29 @@ export class RwrSystem {
     }
 
     for (const a of airTargets) {
+      if (a.symbol === null) continue;
       const d = sub(a.pos, host.pos);
       const R = length(d);
-      if (R > 110_000 || R < 1) continue;
+      const maxR = a.maxRangeM ?? 110_000;
+      if (R > maxR || R < 1) continue;
       if (env.los && !lineOfSight(env.los, a.pos, host.pos, { k: K_RADAR }).clear) continue;
       const body = qRotateInv(host.q, normalize(d));
       const relBearingDeg = Math.atan2(body.y, body.x) / DEG;
+      const level: RwrThreatLevel = holdFire
+        ? 'search'
+        : a.launching
+          ? 'launch'
+          : a.locking !== undefined
+            ? (a.locking ? 'lock' : 'search')
+            : (R < 28_000 * ecmScale ? 'lock' : 'search');
       out.push({
         id: a.id,
-        symbol: 'AI',
+        symbol: a.symbol ?? 'AI',
         name: a.name,
         pos: { ...a.pos },
         rangeM: R,
         relBearingDeg,
-        level: R < 28_000 * ecmScale ? 'lock' : 'search',
+        level,
         isEmitter: false,
       });
     }

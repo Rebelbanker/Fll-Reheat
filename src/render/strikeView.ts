@@ -222,10 +222,12 @@ export class StrikeView {
     group.rotation.y = -gt.headingRad;
     this.group.add(group);
     const swellPhase = (gt.pos.x * 0.013 + gt.pos.y * 0.017) % (Math.PI * 2);
+    const wake = group.getObjectByName('ship-wake') ?? null;
+    if (wake && gt.anchored) wake.visible = false;
     this.targets.set(gt.uid, {
       group,
       hull: group.getObjectByName('ship-hull') ?? null,
-      wake: group.getObjectByName('ship-wake') ?? null,
+      wake,
       dead: false,
       deadAt: 0,
       nextSmoke: 0,
@@ -346,18 +348,40 @@ export class StrikeView {
         this.kill(d, gt.type, nowS);
         d.nextPop = nowS + 2 + Math.random() * 3;
       }
+      // Live advancing Route 1 ground convoys: sync moving vehicle pose & kick up subtle road-dust plumes behind tracked/wheeled vehicles.
+      if (!d.dead && gt.mobile && gt.type.kind !== 'ship') {
+        toThree(gt.pos, d.group.position);
+        d.group.rotation.y = -gt.headingRad;
+        if (nowS >= d.nextSpray) {
+          d.nextSpray = nowS + 0.9 + Math.random() * 0.9;
+          const pos = d.group.position;
+          const back = gt.type.sizeM[0] * 0.55;
+          const sinH = Math.sin(gt.headingRad);
+          const cosH = Math.cos(gt.headingRad);
+          // Behind vehicle = (-sinH, +cosH) in Three.js XZ
+          this.fx.smoke(
+            this.tmp.set(pos.x - sinH * back + (Math.random() - 0.5) * 1.4, pos.y + 1.2 + Math.random() * 0.8, pos.z + cosH * back + (Math.random() - 0.5) * 1.4),
+            nowS,
+            3.8 + Math.random() * 2.0,
+            3.6 + Math.random() * 2.2,
+            0.54 + Math.random() * 0.1,
+          );
+        }
+      }
       // Subtle North Atlantic swell pitch/roll/heave on live ships while keeping the Kelvin wake flat on y = 0.
       if (!d.dead && gt.type.kind === 'ship' && d.hull) {
+        if (d.wake) d.wake.visible = !gt.anchored;
         // Sync underway ship position as the Soviet Northern Fleet steams across the North Atlantic
         toThree(gt.pos, d.group.position);
+        d.group.rotation.y = -gt.headingRad;
         const L = gt.type.sizeM[0];
         const scale = Math.min(1.0, 140 / Math.max(L, 70));
         const p = d.swellPhase;
         d.hull.position.y = Math.sin(nowS * 0.68 + p) * 0.42 * scale;
         d.hull.rotation.x = Math.sin(nowS * 0.62 + p * 1.3) * 0.011 * scale;
         d.hull.rotation.z = Math.sin(nowS * 0.47 + p * 0.7) * 0.022 * scale;
-        // Occasional wind-blown white bow spray mist off the stem as ships plow through North Atlantic swells
-        if (nowS >= d.nextSpray) {
+        // Occasional wind-blown white bow spray mist off the stem only while underway (anchored ships sit quietly on the hook)
+        if (!gt.anchored && nowS >= d.nextSpray) {
           d.nextSpray = nowS + 0.55 + Math.random() * 0.65;
           const pos = d.group.position;
           const bowDist = L * 0.47;
@@ -385,8 +409,36 @@ export class StrikeView {
         this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 3, p.y + 2, p.z + (Math.random() - 0.5) * 3), nowS, 9, 6 * big, 0.12 + Math.random() * 0.1);
         if (nowS - d.deadAt < 40) this.fx.glow(this.tmp.set(p.x, p.y + 1.5, p.z), nowS, 0.5, 3.5 * big, 0.5 + Math.random() * 0.4);
       }
-      // Iconic Soviet fossil-fuel warship bunker-oil funnel exhaust plumes while steaming (nuclear Kirov stays clean!).
-      if (!d.dead && gt.type.kind === 'ship' && gt.type.id !== 'ship-kirov' && nowS >= d.nextSmoke) {
+      // Live burning / withdrawing crippled warship: continuous heavy black oil smoke, deck fires & occasional secondary pops!
+      if (!d.dead && gt.burning && gt.type.kind === 'ship') {
+        if (nowS >= d.nextSmoke) {
+          d.nextSmoke = nowS + 0.24;
+          const p = d.group.position;
+          const deckH = Math.max(8, gt.type.sizeM[2] * 0.36);
+          const spread = Math.min(28, gt.type.sizeM[0] * 0.16);
+          this.fx.smoke(
+            this.tmp.set(p.x + (Math.random() - 0.5) * spread, p.y + deckH, p.z + (Math.random() - 0.5) * spread),
+            nowS,
+            14,
+            15 + Math.random() * 6,
+            0.09 + Math.random() * 0.08,
+          );
+          this.fx.glow(
+            this.tmp.set(p.x + (Math.random() - 0.5) * (spread * 0.6), p.y + deckH * 0.85, p.z + (Math.random() - 0.5) * (spread * 0.6)),
+            nowS,
+            0.65,
+            8.5 + Math.random() * 4,
+            0.65 + Math.random() * 0.35,
+          );
+        }
+        if (nowS >= d.nextPop) {
+          d.nextPop = nowS + 5 + Math.random() * 7;
+          const p = d.group.position;
+          const deckH = Math.max(8, gt.type.sizeM[2] * 0.38);
+          this.boom.explosion(this.tmp.set(p.x + (Math.random() - 0.5) * 14, p.y + deckH, p.z + (Math.random() - 0.5) * 14), nowS, 14 + Math.random() * 8);
+        }
+      } else if (!d.dead && gt.type.kind === 'ship' && gt.type.id !== 'ship-kirov' && nowS >= d.nextSmoke) {
+        // Iconic Soviet fossil-fuel warship bunker-oil funnel exhaust plumes while steaming (nuclear Kirov stays clean!).
         d.nextSmoke = nowS + 0.65 + Math.random() * 0.35;
         const p = d.group.position;
         const funnelH = Math.max(12, gt.type.sizeM[2] * 0.62);

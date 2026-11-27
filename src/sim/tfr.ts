@@ -270,6 +270,11 @@ export class TerrainFollower {
     // Slew limit so engaging does not jolt the aircraft.
     const maxStep = (this.mode === 'flyup' ? 12 : 3) * dt;
     this.stick += clamp(clamp(want, -1, 1) - this.stick, -maxStep, maxStep);
-    return { ...input, pitch: this.stick };
+    // During emergency FLY UP, actively roll wings level so the 4.6 G pull climbs over the ridge instead of turning into a valley wall!
+    let rollOut = input.roll;
+    if (this.mode === 'flyup' && Math.abs(s.data.roll) > 0.14) {
+      rollOut = clamp(-s.data.roll * 1.6, -0.85, 0.85);
+    }
+    return { ...input, pitch: this.stick, roll: rollOut };
   }
 }

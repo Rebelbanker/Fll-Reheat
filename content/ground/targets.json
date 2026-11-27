@@ -1,67 +1,931 @@
 {
   "note": "Build W1. Ground targets for the weapons range. Every number here is an ESTIMATE made for the game (claude/BUILD-W1-tfr-and-bombing.md): killKpa is the blast overpressure that destroys the thing by itself, fragHitsToKill how many fragments from the bomb (null = fragments cannot hurt it) destroy it, presentedM2 the area the fragments see. hard targets gain from a delay fuze.",
   "types": [
-    { "id": "circle", "name": "Bombing circle", "kind": "marker", "sizeM": [60, 60, 0], "killKpa": 100000, "fragHitsToKill": null, "presentedM2": 0, "scoring": true },
-    { "id": "truck", "name": "Truck", "kind": "vehicle", "sizeM": [7, 2.5, 3], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 10, "burns": true },
-    { "id": "tank", "name": "Tank", "kind": "armour", "sizeM": [7, 3.4, 2.3], "killKpa": 250, "fragHitsToKill": null, "presentedM2": 14, "burns": true },
-    { "id": "radar-van", "name": "Radar van", "kind": "radar", "sizeM": [7, 2.6, 3.6], "killKpa": 40, "fragHitsToKill": 5, "presentedM2": 12 },
-    { "id": "sam-launcher", "name": "Missile launcher", "kind": "sam", "sizeM": [9, 3, 3.5], "killKpa": 45, "fragHitsToKill": 6, "presentedM2": 16, "burns": true },
-    { "id": "bunker", "name": "Bunker", "kind": "bunker", "sizeM": [16, 10, 4], "killKpa": 3000, "fragHitsToKill": null, "presentedM2": 40, "hard": true },
-    { "id": "hangar", "name": "Hangar", "kind": "hangar", "sizeM": [40, 30, 9], "killKpa": 60, "fragHitsToKill": 120, "presentedM2": 250, "burns": true },
-    { "id": "runway", "name": "Runway section", "kind": "runway", "sizeM": [120, 30, 0], "killKpa": 1500, "fragHitsToKill": null, "presentedM2": 0, "hard": true },
-
-    { "id": "sa-10-tel", "name": "SA-10 Grumble TEL (5P85S)", "kind": "sam", "faction": "soviet", "sizeM": [13.1, 3.1, 9.2], "killKpa": 45, "fragHitsToKill": 6, "presentedM2": 24, "burns": true },
-    { "id": "sa-10-radar", "name": "SA-10 Flap Lid FCR (30N6)", "kind": "radar", "faction": "soviet", "sizeM": [12.5, 3.1, 8.8], "killKpa": 40, "fragHitsToKill": 5, "presentedM2": 22, "burns": true },
-    { "id": "sa-11-telar", "name": "SA-11 Gadfly TELAR (9A310)", "kind": "sam", "faction": "soviet", "sizeM": [9.3, 3.25, 3.8], "killKpa": 75, "fragHitsToKill": 10, "presentedM2": 18, "burns": true },
-    { "id": "sa-11-radar", "name": "SA-11 Snow Drift TAR (9S18)", "kind": "radar", "faction": "soviet", "sizeM": [9.0, 3.2, 4.4], "killKpa": 60, "fragHitsToKill": 7, "presentedM2": 17, "burns": true },
-    { "id": "sa-6-tel", "name": "SA-6 Gainful TEL (2P25)", "kind": "sam", "faction": "soviet", "sizeM": [7.4, 3.18, 3.5], "killKpa": 75, "fragHitsToKill": 9, "presentedM2": 16, "burns": true },
-    { "id": "sa-6-radar", "name": "SA-6 Straight Flush FCR (1S91)", "kind": "radar", "faction": "soviet", "sizeM": [7.4, 3.18, 4.5], "killKpa": 65, "fragHitsToKill": 7, "presentedM2": 16, "burns": true },
-    { "id": "sa-8-telar", "name": "SA-8 Gecko TELAR (9A33M3)", "kind": "sam", "faction": "soviet", "sizeM": [9.14, 2.75, 4.2], "killKpa": 55, "fragHitsToKill": 8, "presentedM2": 18, "burns": true },
-    { "id": "sa-13-telar", "name": "SA-13 Gopher TELAR (9A35)", "kind": "sam", "faction": "soviet", "sizeM": [6.6, 2.85, 2.9], "killKpa": 75, "fragHitsToKill": 10, "presentedM2": 13, "burns": true },
-    { "id": "zsu-23-4", "name": "ZSU-23-4 Shilka SPAAG", "kind": "spaag", "faction": "soviet", "sizeM": [6.54, 3.12, 3.2], "killKpa": 90, "fragHitsToKill": 14, "presentedM2": 14, "burns": true },
-    { "id": "ewr-bar-lock", "name": "P-37 Bar Lock EWR", "kind": "radar", "faction": "soviet", "sizeM": [9.5, 3.2, 7.6], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 22, "burns": true },
-    { "id": "ewr-spoon-rest", "name": "P-18 Spoon Rest VHF EWR", "kind": "radar", "faction": "soviet", "sizeM": [8.4, 2.8, 7.2], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 18, "burns": true },
-
-    { "id": "ihawk-launcher", "name": "MIM-23 I-HAWK Launcher", "kind": "sam", "faction": "nato", "sizeM": [5.2, 2.9, 3.2], "killKpa": 40, "fragHitsToKill": 5, "presentedM2": 11, "burns": true },
-    { "id": "ihawk-radar", "name": "AN/MPQ-46 I-HAWK HPI Radar", "kind": "radar", "faction": "nato", "sizeM": [4.8, 2.6, 3.4], "killKpa": 38, "fragHitsToKill": 5, "presentedM2": 10 },
-    { "id": "rapier-launcher", "name": "Rapier FSB1 Launcher", "kind": "sam", "faction": "nato", "sizeM": [4.1, 2.2, 2.2], "killKpa": 38, "fragHitsToKill": 4, "presentedM2": 8, "burns": true },
-    { "id": "m163-vads", "name": "M163 VADS 20mm SPAAG", "kind": "spaag", "faction": "nato", "sizeM": [4.86, 2.85, 2.92], "killKpa": 95, "fragHitsToKill": 14, "presentedM2": 12, "burns": true },
-    { "id": "nato-radome", "name": "Iceland IADS Radar Dome", "kind": "radar", "faction": "nato", "sizeM": [16, 16, 18], "killKpa": 55, "fragHitsToKill": 40, "presentedM2": 140 },
-
-    { "id": "t-80bv", "name": "T-80BV Main Battle Tank", "kind": "armour", "faction": "soviet", "sizeM": [7.01, 3.58, 2.22], "killKpa": 280, "fragHitsToKill": null, "presentedM2": 15, "burns": true },
-    { "id": "t-72b", "name": "T-72B Main Battle Tank", "kind": "armour", "faction": "soviet", "sizeM": [6.95, 3.59, 2.23], "killKpa": 270, "fragHitsToKill": null, "presentedM2": 15, "burns": true },
-    { "id": "bmd-2", "name": "BMD-2 Airborne IFV", "kind": "armour", "faction": "soviet", "sizeM": [5.91, 2.70, 1.97], "killKpa": 110, "fragHitsToKill": 18, "presentedM2": 11, "burns": true },
-    { "id": "bmp-2", "name": "BMP-2 Infantry Fighting Vehicle", "kind": "armour", "faction": "soviet", "sizeM": [6.74, 3.15, 2.45], "killKpa": 120, "fragHitsToKill": 20, "presentedM2": 13, "burns": true },
-    { "id": "btr-80", "name": "BTR-80 8x8 APC", "kind": "vehicle", "faction": "soviet", "sizeM": [7.65, 2.90, 2.41], "killKpa": 95, "fragHitsToKill": 14, "presentedM2": 14, "burns": true },
-    { "id": "spg-2s3", "name": "2S3 Akatsiya 152mm SPG", "kind": "armour", "faction": "soviet", "sizeM": [7.77, 3.25, 3.05], "killKpa": 140, "fragHitsToKill": 24, "presentedM2": 18, "burns": true },
-    { "id": "ural-4320", "name": "Ural-4320 Supply Truck", "kind": "vehicle", "faction": "soviet", "sizeM": [7.37, 2.50, 2.72], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 11, "burns": true },
-    { "id": "kamaz-fuel", "name": "KamAZ-4310 Fuel Tanker", "kind": "vehicle", "faction": "soviet", "sizeM": [7.65, 2.50, 2.85], "killKpa": 30, "fragHitsToKill": 3, "presentedM2": 12, "burns": true },
-
-    { "id": "lav-25", "name": "LAV-25 Marine Recon", "kind": "vehicle", "faction": "nato", "sizeM": [6.39, 2.50, 2.69], "killKpa": 95, "fragHitsToKill": 14, "presentedM2": 12, "burns": true },
-    { "id": "m113", "name": "M113 Armoured Personnel Carrier", "kind": "armour", "faction": "nato", "sizeM": [4.86, 2.69, 2.50], "killKpa": 110, "fragHitsToKill": 18, "presentedM2": 10, "burns": true },
-    { "id": "scorpion", "name": "FV101 Scorpion CVR(T)", "kind": "armour", "faction": "nato", "sizeM": [4.79, 2.24, 2.10], "killKpa": 130, "fragHitsToKill": 22, "presentedM2": 9, "burns": true },
-    { "id": "m109", "name": "M109A2 155mm Howitzer", "kind": "armour", "faction": "nato", "sizeM": [6.12, 3.15, 3.28], "killKpa": 145, "fragHitsToKill": 24, "presentedM2": 16, "burns": true },
-    { "id": "m35-truck", "name": "M35A2 2.5-ton Truck", "kind": "vehicle", "faction": "nato", "sizeM": [6.71, 2.36, 2.85], "killKpa": 35, "fragHitsToKill": 5, "presentedM2": 10, "burns": true },
-
-    { "id": "fuel-tank", "name": "POL Fuel Storage Tank", "kind": "infrastructure", "faction": "neutral", "sizeM": [16, 16, 10], "killKpa": 45, "fragHitsToKill": 12, "presentedM2": 110, "burns": true },
-    { "id": "ammo-dump", "name": "Munitions Revetment", "kind": "infrastructure", "faction": "soviet", "sizeM": [22, 16, 4.5], "killKpa": 55, "fragHitsToKill": 16, "presentedM2": 95, "burns": true },
-    { "id": "has-shelter", "name": "Hardened Aircraft Shelter", "kind": "bunker", "faction": "nato", "sizeM": [34, 22, 8.5], "killKpa": 2600, "fragHitsToKill": null, "presentedM2": 180, "hard": true, "burns": true },
-    { "id": "farp-pad", "name": "Forward Arming & Refuel Pad", "kind": "infrastructure", "faction": "soviet", "sizeM": [24, 24, 0.4], "killKpa": 400, "fragHitsToKill": null, "presentedM2": 20, "burns": true },
-    { "id": "pontoon-bridge", "name": "PMP Pontoon Bridge Section", "kind": "infrastructure", "faction": "soviet", "sizeM": [48, 8.5, 1.4], "killKpa": 120, "fragHitsToKill": 60, "presentedM2": 80 },
-
-    { "id": "ship-kiev", "name": "Kiev-class Aviation Cruiser (Proj. 1143)", "kind": "ship", "faction": "soviet", "sizeM": [273, 53, 38], "killKpa": 480, "fragHitsToKill": null, "presentedM2": 900, "hard": true, "burns": true },
-    { "id": "ship-kirov", "name": "Kirov-class Nuclear Battlecruiser (Proj. 1144)", "kind": "ship", "faction": "soviet", "sizeM": [252, 28.5, 36], "killKpa": 520, "fragHitsToKill": null, "presentedM2": 750, "hard": true, "burns": true },
-    { "id": "ship-slava", "name": "Slava-class Missile Cruiser (Marshal Ustinov)", "kind": "ship", "faction": "soviet", "sizeM": [186, 20.8, 30], "killKpa": 360, "fragHitsToKill": null, "presentedM2": 520, "hard": true, "burns": true },
-    { "id": "ship-kresta2", "name": "Kresta II-class Cruiser (Proj. 1134A)", "kind": "ship", "faction": "soviet", "sizeM": [159, 17, 26], "killKpa": 280, "fragHitsToKill": null, "presentedM2": 430, "hard": true, "burns": true },
-    { "id": "ship-sverdlov", "name": "Sverdlov-class Gun Cruiser (Murmansk)", "kind": "ship", "faction": "soviet", "sizeM": [210, 22, 28], "killKpa": 420, "fragHitsToKill": null, "presentedM2": 580, "hard": true, "burns": true },
-    { "id": "ship-sovremenny", "name": "Sovremenny-class Destroyer (Proj. 956)", "kind": "ship", "faction": "soviet", "sizeM": [156, 17.3, 25], "killKpa": 260, "fragHitsToKill": null, "presentedM2": 400, "hard": true, "burns": true },
-    { "id": "ship-udaloy", "name": "Udaloy-class ASW Destroyer (Proj. 1155)", "kind": "ship", "faction": "soviet", "sizeM": [163, 19.3, 25], "killKpa": 260, "fragHitsToKill": null, "presentedM2": 410, "hard": true, "burns": true },
-    { "id": "ship-kashin", "name": "Kashin-class Radar Picket Destroyer (Proj. 61M)", "kind": "ship", "faction": "soviet", "sizeM": [144, 15.8, 22], "killKpa": 210, "fragHitsToKill": 170, "presentedM2": 340, "burns": true },
-    { "id": "ship-krivak", "name": "Krivak I/II-class Frigate (Proj. 1135)", "kind": "ship", "faction": "soviet", "sizeM": [123, 14.2, 21], "killKpa": 180, "fragHitsToKill": 140, "presentedM2": 290, "burns": true },
-    { "id": "ship-alligator", "name": "Alligator-class Heavy LST (Proj. 1171)", "kind": "ship", "faction": "soviet", "sizeM": [113, 15.6, 18], "killKpa": 165, "fragHitsToKill": 120, "presentedM2": 280, "burns": true },
-    { "id": "ship-ropucha", "name": "Ropucha-class Tank Landing Ship (Proj. 775)", "kind": "ship", "faction": "soviet", "sizeM": [112.5, 15, 18], "killKpa": 150, "fragHitsToKill": 110, "presentedM2": 260, "burns": true },
-    { "id": "ship-roro", "name": "Mobilized MMP Arctic Ro-Ro Transport", "kind": "ship", "faction": "soviet", "sizeM": [140, 19.2, 21], "killKpa": 125, "fragHitsToKill": 85, "presentedM2": 340, "burns": true },
-    { "id": "ship-chilikin", "name": "Boris Chilikin-class Fleet Oiler (Proj. 1559V)", "kind": "ship", "faction": "soviet", "sizeM": [162, 21.4, 22], "killKpa": 115, "fragHitsToKill": 75, "presentedM2": 380, "burns": true },
-    { "id": "ship-balzam", "name": "Balzam-class SIGINT AGI (Lira)", "kind": "ship", "faction": "soviet", "sizeM": [105, 15.5, 21], "killKpa": 135, "fragHitsToKill": 90, "presentedM2": 240, "burns": true }
+    {
+      "id": "circle",
+      "name": "Bombing circle",
+      "kind": "marker",
+      "sizeM": [
+        60,
+        60,
+        0
+      ],
+      "killKpa": 100000,
+      "fragHitsToKill": null,
+      "presentedM2": 0,
+      "scoring": true
+    },
+    {
+      "id": "truck",
+      "name": "Truck",
+      "kind": "vehicle",
+      "sizeM": [
+        7,
+        2.5,
+        3
+      ],
+      "killKpa": 35,
+      "fragHitsToKill": 5,
+      "presentedM2": 10,
+      "burns": true
+    },
+    {
+      "id": "tank",
+      "name": "Tank",
+      "kind": "armour",
+      "sizeM": [
+        7,
+        3.4,
+        2.3
+      ],
+      "killKpa": 250,
+      "fragHitsToKill": null,
+      "presentedM2": 14,
+      "burns": true
+    },
+    {
+      "id": "radar-van",
+      "name": "Radar van",
+      "kind": "radar",
+      "sizeM": [
+        7,
+        2.6,
+        3.6
+      ],
+      "killKpa": 40,
+      "fragHitsToKill": 5,
+      "presentedM2": 12
+    },
+    {
+      "id": "sam-launcher",
+      "name": "Missile launcher",
+      "kind": "sam",
+      "sizeM": [
+        9,
+        3,
+        3.5
+      ],
+      "killKpa": 45,
+      "fragHitsToKill": 6,
+      "presentedM2": 16,
+      "burns": true
+    },
+    {
+      "id": "bunker",
+      "name": "Bunker",
+      "kind": "bunker",
+      "sizeM": [
+        16,
+        10,
+        4
+      ],
+      "killKpa": 3000,
+      "fragHitsToKill": null,
+      "presentedM2": 40,
+      "hard": true
+    },
+    {
+      "id": "hangar",
+      "name": "Hangar",
+      "kind": "hangar",
+      "sizeM": [
+        40,
+        30,
+        9
+      ],
+      "killKpa": 60,
+      "fragHitsToKill": 120,
+      "presentedM2": 250,
+      "burns": true
+    },
+    {
+      "id": "runway",
+      "name": "Runway section",
+      "kind": "runway",
+      "sizeM": [
+        120,
+        30,
+        0
+      ],
+      "killKpa": 1500,
+      "fragHitsToKill": null,
+      "presentedM2": 0,
+      "hard": true
+    },
+    {
+      "id": "sa-10-tel",
+      "name": "SA-10 Grumble TEL (5P85S)",
+      "kind": "sam",
+      "faction": "soviet",
+      "sizeM": [
+        13.1,
+        3.1,
+        9.2
+      ],
+      "killKpa": 45,
+      "fragHitsToKill": 6,
+      "presentedM2": 24,
+      "burns": true
+    },
+    {
+      "id": "sa-10-radar",
+      "name": "SA-10 Flap Lid FCR (30N6)",
+      "kind": "radar",
+      "faction": "soviet",
+      "sizeM": [
+        12.5,
+        3.1,
+        8.8
+      ],
+      "killKpa": 40,
+      "fragHitsToKill": 5,
+      "presentedM2": 22,
+      "burns": true
+    },
+    {
+      "id": "sa-11-telar",
+      "name": "SA-11 Gadfly TELAR (9A310)",
+      "kind": "sam",
+      "faction": "soviet",
+      "sizeM": [
+        9.3,
+        3.25,
+        3.8
+      ],
+      "killKpa": 75,
+      "fragHitsToKill": 10,
+      "presentedM2": 18,
+      "burns": true
+    },
+    {
+      "id": "sa-11-radar",
+      "name": "SA-11 Snow Drift TAR (9S18)",
+      "kind": "radar",
+      "faction": "soviet",
+      "sizeM": [
+        9,
+        3.2,
+        4.4
+      ],
+      "killKpa": 60,
+      "fragHitsToKill": 7,
+      "presentedM2": 17,
+      "burns": true
+    },
+    {
+      "id": "sa-6-tel",
+      "name": "SA-6 Gainful TEL (2P25)",
+      "kind": "sam",
+      "faction": "soviet",
+      "sizeM": [
+        7.4,
+        3.18,
+        3.5
+      ],
+      "killKpa": 75,
+      "fragHitsToKill": 9,
+      "presentedM2": 16,
+      "burns": true
+    },
+    {
+      "id": "sa-6-radar",
+      "name": "SA-6 Straight Flush FCR (1S91)",
+      "kind": "radar",
+      "faction": "soviet",
+      "sizeM": [
+        7.4,
+        3.18,
+        4.5
+      ],
+      "killKpa": 65,
+      "fragHitsToKill": 7,
+      "presentedM2": 16,
+      "burns": true
+    },
+    {
+      "id": "sa-8-telar",
+      "name": "SA-8 Gecko TELAR (9A33M3)",
+      "kind": "sam",
+      "faction": "soviet",
+      "sizeM": [
+        9.14,
+        2.75,
+        4.2
+      ],
+      "killKpa": 55,
+      "fragHitsToKill": 8,
+      "presentedM2": 18,
+      "burns": true
+    },
+    {
+      "id": "sa-13-telar",
+      "name": "SA-13 Gopher TELAR (9A35)",
+      "kind": "sam",
+      "faction": "soviet",
+      "sizeM": [
+        6.6,
+        2.85,
+        2.9
+      ],
+      "killKpa": 75,
+      "fragHitsToKill": 10,
+      "presentedM2": 13,
+      "burns": true
+    },
+    {
+      "id": "zsu-23-4",
+      "name": "ZSU-23-4 Shilka SPAAG",
+      "kind": "spaag",
+      "faction": "soviet",
+      "sizeM": [
+        6.54,
+        3.12,
+        3.2
+      ],
+      "killKpa": 90,
+      "fragHitsToKill": 14,
+      "presentedM2": 14,
+      "burns": true
+    },
+    {
+      "id": "ewr-bar-lock",
+      "name": "P-37 Bar Lock EWR",
+      "kind": "radar",
+      "faction": "soviet",
+      "sizeM": [
+        9.5,
+        3.2,
+        7.6
+      ],
+      "killKpa": 35,
+      "fragHitsToKill": 5,
+      "presentedM2": 22,
+      "burns": true
+    },
+    {
+      "id": "ewr-spoon-rest",
+      "name": "P-18 Spoon Rest VHF EWR",
+      "kind": "radar",
+      "faction": "soviet",
+      "sizeM": [
+        8.4,
+        2.8,
+        7.2
+      ],
+      "killKpa": 35,
+      "fragHitsToKill": 5,
+      "presentedM2": 18,
+      "burns": true
+    },
+    {
+      "id": "ihawk-launcher",
+      "name": "MIM-23 I-HAWK Launcher",
+      "kind": "sam",
+      "faction": "nato",
+      "sizeM": [
+        5.2,
+        2.9,
+        3.2
+      ],
+      "killKpa": 40,
+      "fragHitsToKill": 5,
+      "presentedM2": 11,
+      "burns": true
+    },
+    {
+      "id": "ihawk-radar",
+      "name": "AN/MPQ-46 I-HAWK HPI Radar",
+      "kind": "radar",
+      "faction": "nato",
+      "sizeM": [
+        4.8,
+        2.6,
+        3.4
+      ],
+      "killKpa": 38,
+      "fragHitsToKill": 5,
+      "presentedM2": 10
+    },
+    {
+      "id": "rapier-launcher",
+      "name": "Rapier FSB1 Launcher",
+      "kind": "sam",
+      "faction": "nato",
+      "sizeM": [
+        4.1,
+        2.2,
+        2.2
+      ],
+      "killKpa": 38,
+      "fragHitsToKill": 4,
+      "presentedM2": 8,
+      "burns": true
+    },
+    {
+      "id": "m163-vads",
+      "name": "M163 VADS 20mm SPAAG",
+      "kind": "spaag",
+      "faction": "nato",
+      "sizeM": [
+        4.86,
+        2.85,
+        2.92
+      ],
+      "killKpa": 95,
+      "fragHitsToKill": 14,
+      "presentedM2": 12,
+      "burns": true
+    },
+    {
+      "id": "nato-radome",
+      "name": "Iceland IADS Radar Dome",
+      "kind": "radar",
+      "faction": "nato",
+      "sizeM": [
+        16,
+        16,
+        18
+      ],
+      "killKpa": 55,
+      "fragHitsToKill": 40,
+      "presentedM2": 140
+    },
+    {
+      "id": "t-80bv",
+      "name": "T-80BV Main Battle Tank",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        7.01,
+        3.58,
+        2.22
+      ],
+      "killKpa": 280,
+      "fragHitsToKill": null,
+      "presentedM2": 15,
+      "burns": true
+    },
+    {
+      "id": "t-72b",
+      "name": "T-72B Main Battle Tank",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        6.95,
+        3.59,
+        2.23
+      ],
+      "killKpa": 270,
+      "fragHitsToKill": null,
+      "presentedM2": 15,
+      "burns": true
+    },
+    {
+      "id": "pt-76",
+      "name": "PT-76B Amphibious Light Tank",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        6.91,
+        3.15,
+        2.26
+      ],
+      "killKpa": 115,
+      "fragHitsToKill": 18,
+      "presentedM2": 13,
+      "burns": true
+    },
+    {
+      "id": "bmd-2",
+      "name": "BMD-2 Airborne IFV",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        5.91,
+        2.7,
+        1.97
+      ],
+      "killKpa": 110,
+      "fragHitsToKill": 18,
+      "presentedM2": 11,
+      "burns": true
+    },
+    {
+      "id": "bmp-2",
+      "name": "BMP-2 Infantry Fighting Vehicle",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        6.74,
+        3.15,
+        2.45
+      ],
+      "killKpa": 120,
+      "fragHitsToKill": 20,
+      "presentedM2": 13,
+      "burns": true
+    },
+    {
+      "id": "btr-80",
+      "name": "BTR-80 8x8 APC",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        7.65,
+        2.9,
+        2.41
+      ],
+      "killKpa": 95,
+      "fragHitsToKill": 14,
+      "presentedM2": 14,
+      "burns": true
+    },
+    {
+      "id": "mt-lb",
+      "name": "MT-LB Arctic Amphibious APC",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        6.45,
+        2.86,
+        1.87
+      ],
+      "killKpa": 95,
+      "fragHitsToKill": 16,
+      "presentedM2": 12,
+      "burns": true
+    },
+    {
+      "id": "spg-2s3",
+      "name": "2S3 Akatsiya 152mm SPG",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        7.77,
+        3.25,
+        3.05
+      ],
+      "killKpa": 140,
+      "fragHitsToKill": 24,
+      "presentedM2": 18,
+      "burns": true
+    },
+    {
+      "id": "bm-21",
+      "name": "BM-21 Grad 122mm MRL",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        7.35,
+        2.4,
+        3.09
+      ],
+      "killKpa": 38,
+      "fragHitsToKill": 6,
+      "presentedM2": 13,
+      "burns": true
+    },
+    {
+      "id": "naval-infantry",
+      "name": "61st Naval Infantry Troop Platoon",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        18,
+        14,
+        2.8
+      ],
+      "killKpa": 26,
+      "fragHitsToKill": 5,
+      "presentedM2": 28,
+      "burns": true
+    },
+    {
+      "id": "ural-4320",
+      "name": "Ural-4320 Supply Truck",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        7.37,
+        2.5,
+        2.72
+      ],
+      "killKpa": 35,
+      "fragHitsToKill": 5,
+      "presentedM2": 11,
+      "burns": true
+    },
+    {
+      "id": "kamaz-fuel",
+      "name": "KamAZ-4310 Fuel Tanker",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        7.65,
+        2.5,
+        2.85
+      ],
+      "killKpa": 30,
+      "fragHitsToKill": 3,
+      "presentedM2": 12,
+      "burns": true
+    },
+    {
+      "id": "lav-25",
+      "name": "LAV-25 Marine Recon",
+      "kind": "vehicle",
+      "faction": "nato",
+      "sizeM": [
+        6.39,
+        2.5,
+        2.69
+      ],
+      "killKpa": 95,
+      "fragHitsToKill": 14,
+      "presentedM2": 12,
+      "burns": true
+    },
+    {
+      "id": "m113",
+      "name": "M113 Armoured Personnel Carrier",
+      "kind": "armour",
+      "faction": "nato",
+      "sizeM": [
+        4.86,
+        2.69,
+        2.5
+      ],
+      "killKpa": 110,
+      "fragHitsToKill": 18,
+      "presentedM2": 10,
+      "burns": true
+    },
+    {
+      "id": "scorpion",
+      "name": "FV101 Scorpion CVR(T)",
+      "kind": "armour",
+      "faction": "nato",
+      "sizeM": [
+        4.79,
+        2.24,
+        2.1
+      ],
+      "killKpa": 130,
+      "fragHitsToKill": 22,
+      "presentedM2": 9,
+      "burns": true
+    },
+    {
+      "id": "m109",
+      "name": "M109A2 155mm Howitzer",
+      "kind": "armour",
+      "faction": "nato",
+      "sizeM": [
+        6.12,
+        3.15,
+        3.28
+      ],
+      "killKpa": 145,
+      "fragHitsToKill": 24,
+      "presentedM2": 16,
+      "burns": true
+    },
+    {
+      "id": "m35-truck",
+      "name": "M35A2 2.5-ton Truck",
+      "kind": "vehicle",
+      "faction": "nato",
+      "sizeM": [
+        6.71,
+        2.36,
+        2.85
+      ],
+      "killKpa": 35,
+      "fragHitsToKill": 5,
+      "presentedM2": 10,
+      "burns": true
+    },
+    {
+      "id": "fuel-tank",
+      "name": "POL Fuel Storage Tank",
+      "kind": "infrastructure",
+      "faction": "neutral",
+      "sizeM": [
+        16,
+        16,
+        10
+      ],
+      "killKpa": 45,
+      "fragHitsToKill": 12,
+      "presentedM2": 110,
+      "burns": true
+    },
+    {
+      "id": "ammo-dump",
+      "name": "Munitions Revetment",
+      "kind": "infrastructure",
+      "faction": "soviet",
+      "sizeM": [
+        22,
+        16,
+        4.5
+      ],
+      "killKpa": 55,
+      "fragHitsToKill": 16,
+      "presentedM2": 95,
+      "burns": true
+    },
+    {
+      "id": "has-shelter",
+      "name": "Hardened Aircraft Shelter",
+      "kind": "bunker",
+      "faction": "nato",
+      "sizeM": [
+        34,
+        22,
+        8.5
+      ],
+      "killKpa": 2600,
+      "fragHitsToKill": null,
+      "presentedM2": 180,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "farp-pad",
+      "name": "Forward Arming & Refuel Pad",
+      "kind": "infrastructure",
+      "faction": "soviet",
+      "sizeM": [
+        24,
+        24,
+        0.4
+      ],
+      "killKpa": 400,
+      "fragHitsToKill": null,
+      "presentedM2": 20,
+      "burns": true
+    },
+    {
+      "id": "pontoon-bridge",
+      "name": "PMP Pontoon Bridge Section",
+      "kind": "infrastructure",
+      "faction": "soviet",
+      "sizeM": [
+        48,
+        8.5,
+        1.4
+      ],
+      "killKpa": 120,
+      "fragHitsToKill": 60,
+      "presentedM2": 80
+    },
+    {
+      "id": "ship-kiev",
+      "name": "Kiev-class Aviation Cruiser (Proj. 1143)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        273,
+        53,
+        38
+      ],
+      "killKpa": 620,
+      "fragHitsToKill": null,
+      "presentedM2": 900,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-kirov",
+      "name": "Kirov-class Nuclear Battlecruiser (Proj. 1144)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        252,
+        28.5,
+        36
+      ],
+      "killKpa": 560,
+      "fragHitsToKill": null,
+      "presentedM2": 750,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-slava",
+      "name": "Slava-class Missile Cruiser (Marshal Ustinov)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        186,
+        20.8,
+        30
+      ],
+      "killKpa": 330,
+      "fragHitsToKill": null,
+      "presentedM2": 520,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-kresta2",
+      "name": "Kresta II-class Cruiser (Proj. 1134A)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        159,
+        17,
+        26
+      ],
+      "killKpa": 310,
+      "fragHitsToKill": null,
+      "presentedM2": 430,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-sverdlov",
+      "name": "Sverdlov-class Gun Cruiser (Murmansk)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        210,
+        22,
+        28
+      ],
+      "killKpa": 430,
+      "fragHitsToKill": null,
+      "presentedM2": 580,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-sovremenny",
+      "name": "Sovremenny-class Destroyer (Proj. 956)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        156,
+        17.3,
+        25
+      ],
+      "killKpa": 280,
+      "fragHitsToKill": null,
+      "presentedM2": 400,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-udaloy",
+      "name": "Udaloy-class ASW Destroyer (Proj. 1155)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        163,
+        19.3,
+        25
+      ],
+      "killKpa": 280,
+      "fragHitsToKill": null,
+      "presentedM2": 410,
+      "hard": true,
+      "burns": true
+    },
+    {
+      "id": "ship-kashin",
+      "name": "Kashin-class Radar Picket Destroyer (Proj. 61M)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        144,
+        15.8,
+        22
+      ],
+      "killKpa": 180,
+      "fragHitsToKill": 170,
+      "presentedM2": 340,
+      "burns": true
+    },
+    {
+      "id": "ship-krivak",
+      "name": "Krivak I/II-class Frigate (Proj. 1135)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        123,
+        14.2,
+        21
+      ],
+      "killKpa": 165,
+      "fragHitsToKill": 140,
+      "presentedM2": 290,
+      "burns": true
+    },
+    {
+      "id": "ship-alligator",
+      "name": "Alligator-class Heavy LST (Proj. 1171)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        113,
+        15.6,
+        18
+      ],
+      "killKpa": 165,
+      "fragHitsToKill": 120,
+      "presentedM2": 280,
+      "burns": true
+    },
+    {
+      "id": "ship-ropucha",
+      "name": "Ropucha-class Tank Landing Ship (Proj. 775)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        112.5,
+        15,
+        18
+      ],
+      "killKpa": 150,
+      "fragHitsToKill": 110,
+      "presentedM2": 260,
+      "burns": true
+    },
+    {
+      "id": "ship-aist",
+      "name": "Aist-class Assault Hovercraft (Proj. 1232.1)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        47.3,
+        17.5,
+        11.5
+      ],
+      "killKpa": 85,
+      "fragHitsToKill": 40,
+      "presentedM2": 140,
+      "burns": true
+    },
+    {
+      "id": "ship-ondatra",
+      "name": "Ondatra-class Beach Landing Craft (Proj. 1176)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        24.5,
+        5.4,
+        5.2
+      ],
+      "killKpa": 65,
+      "fragHitsToKill": 24,
+      "presentedM2": 65,
+      "burns": true
+    },
+    {
+      "id": "ship-roro",
+      "name": "Mobilized MMP Arctic Ro-Ro Transport",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        140,
+        19.2,
+        21
+      ],
+      "killKpa": 125,
+      "fragHitsToKill": 85,
+      "presentedM2": 340,
+      "burns": true
+    },
+    {
+      "id": "ship-chilikin",
+      "name": "Boris Chilikin-class Fleet Oiler (Proj. 1559V)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        162,
+        21.4,
+        22
+      ],
+      "killKpa": 115,
+      "fragHitsToKill": 75,
+      "presentedM2": 380,
+      "burns": true
+    },
+    {
+      "id": "ship-balzam",
+      "name": "Balzam-class SIGINT AGI (Lira)",
+      "kind": "ship",
+      "faction": "soviet",
+      "sizeM": [
+        105,
+        15.5,
+        21
+      ],
+      "killKpa": 135,
+      "fragHitsToKill": 90,
+      "presentedM2": 240,
+      "burns": true
+    }
   ]
 }

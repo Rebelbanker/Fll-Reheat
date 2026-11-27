@@ -42,9 +42,13 @@ export interface CockpitContext {
   rain?: number;
   /** Exterior navigation, anti-collision strobe, and nose landing lights state (toggleable via cockpit switch or N key). */
   navLights?: NavLightMode;
+  /** Live chaff and flare cartridges remaining on the aircraft (for the under-HUD CMDS counter). */
+  countermeasures?: { chaff: number; flare: number };
+  /** Effective mission fuel capacity (kg), including TSR-2's +2,200 kg empty-bay aux tank when fitted. */
+  fuelCapacityKg?: number;
 }
 
-export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP' | 'RDR' | 'TGP';
+export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP' | 'RDR' | 'TGP' | 'FUEL';
 export const MFD_PAGES: MfdPage[] = ['ADI', 'TFR', 'HSI', 'ENG', 'MAP'];
 
 /** Which button is which: 0-4 along the top (left to right), 5-9 down the right, 10-14 along the bottom (left to right), 15-19 down the left. */
@@ -52,6 +56,7 @@ export const OSB_COUNT = 20;
 
 const TFR_CLEARANCES_FT = [200, 500, 1000];
 const MAP_RANGES_NM = [10, 20, 40, 80, 160];
+const BINGO_STEPS_KG = [1500, 2000, 2500, 3000];
 
 /** Heights for the moving map, sampled a few rows per frame so it never causes a hitch, then turned into a picture. */
 export class MovingMap {
@@ -131,6 +136,8 @@ export class Mfd {
   page: MfdPage;
   private tfrIndex = 1;
   private mapIndex = 1;
+  private bingoIndex = 1;
+  private fuelInLb = false;
   private flirWhiteHot = true;
   private gray: HTMLCanvasElement | null = null;
 
@@ -153,10 +160,12 @@ export class Mfd {
     if (i >= 10 && i <= 14) return MFD_PAGES[i - 10]!;
     if (i === 5) return 'RDR';
     if (i === 6) return 'FLIR';
+    if (i === 7) return 'FUEL';
     if (this.page === 'TFR') return i === 0 ? 'CLR' : i === 1 ? 'TFR' : i === 2 ? 'RIDE' : '';
     if (i === 0 && this.page === 'MAP') return 'RNG';
     if (this.page === 'RDR') return i === 0 ? 'MOD' : i === 1 ? 'RNG' : i === 2 ? 'LCK' : '';
     if (this.page === 'TGP') return i === 0 ? (this.flirWhiteHot ? 'WHOT' : 'BHOT') : i === 1 ? 'THR' : i === 2 ? 'ECM' : '';
+    if (this.page === 'FUEL') return i === 0 ? 'BNGO' : i === 1 ? (this.fuelInLb ? 'LB' : 'KG') : '';
     return '';
   }
 
@@ -168,6 +177,7 @@ export class Mfd {
     }
     if (i === 5) { this.page = 'RDR'; return `${this.name}: RDR`; }
     if (i === 6) { this.page = 'TGP'; return `${this.name}: TGP`; }
+    if (i === 7) { this.page = 'FUEL'; return `${this.name}: FUEL & RANGE`; }
     // The terrain-following settings belong to the autopilot itself (W1), so these buttons pass the action up: the same as the K keys and the console.
     if (this.page === 'TFR' && i === 0) return 'do:tfrClearance';
     if (this.page === 'TFR' && i === 1) return 'do:tfrToggle';
@@ -185,6 +195,14 @@ export class Mfd {
     }
     if (this.page === 'TGP' && i === 1) return 'do:wsoAcquireThreat';
     if (this.page === 'TGP' && i === 2) return 'do:ecmJammer';
+    if (this.page === 'FUEL' && i === 0) {
+      this.bingoIndex = (this.bingoIndex + 1) % BINGO_STEPS_KG.length;
+      return `Bingo fuel set to ${BINGO_STEPS_KG[this.bingoIndex]!.toLocaleString('en-US')} kg`;
+    }
+    if (this.page === 'FUEL' && i === 1) {
+      this.fuelInLb = !this.fuelInLb;
+      return `Fuel MPD units: ${this.fuelInLb ? 'LB' : 'KG'}`;
+    }
     return null;
   }
 
@@ -206,6 +224,7 @@ export class Mfd {
     else if (this.page === 'HSI') this.drawHsi(c);
     else if (this.page === 'RDR') this.drawRdr(c);
     else if (this.page === 'TGP') this.drawTgp(c);
+    else if (this.page === 'FUEL') this.drawFuel(c);
     else this.drawEng(c);
     this.drawLabels();
     ctx.restore();
@@ -226,7 +245,8 @@ export class Mfd {
       const { x, y } = osbScreenPos(i, S);
       const selected = (i >= 10 && i <= 14 && MFD_PAGES[i - 10] === this.page)
         || (i === 5 && this.page === 'RDR')
-        || (i === 6 && this.page === 'TGP');
+        || (i === 6 && this.page === 'TGP')
+        || (i === 7 && this.page === 'FUEL');
       if (selected) {
         boxedText(ctx, t, x, y, 'center', 4, this.colour ? '#03060a' : CRT_BG, this.ink());
       } else {
@@ -666,6 +686,160 @@ export class Mfd {
       font(ctx, 20, 'bold');
       text(ctx, 'REHEAT', 60, 410, 'left');
     }
+  }
+
+  /** Dedicated Fuel & Range MPD page: live fuel state, tank breakdown, burn rate, endurance, live & dry-cruise range, and RTB fuel margin. */
+  private drawFuel(c: CockpitContext): void {
+    const ctx = this.ctx;
+    const S = this.size;
+    const s = c.s;
+    const capKg = Math.max(1, c.fuelCapacityKg ?? c.spec.mass.fuelCapacityKg);
+    const hasBayAux = capKg > c.spec.mass.fuelCapacityKg + 100;
+    const fuelKg = Math.max(0, s.fuelKg);
+    const frac = clamp(fuelKg / capKg, 0, 1);
+    const bingoKg = BINGO_STEPS_KG[this.bingoIndex]!;
+    const emergKg = Math.round(capKg * 0.09);
+    const unitMul = this.fuelInLb ? 2.20462 : 1;
+    const unitLbl = this.fuelInLb ? 'LB' : 'KG';
+    const fmtFuel = (kg: number) => Math.round(kg * unitMul).toLocaleString('en-US');
+
+    const totalFlowKgS = s.engines.reduce((a, e) => a + e.fuelFlowKgS, 0);
+    const flowPerHrKg = totalFlowKgS * 3600;
+    const reheat = s.engines.some((e) => e.reheat > 0.05);
+    const gsKt = Math.max(0, s.data.groundSpeed / KT);
+    const tasKt = Math.max(0, s.data.tas / KT);
+    const refKt = gsKt > 60 ? gsKt : tasKt;
+
+    // Live remaining range at current burn (NM) and optimal high-altitude dry-cruise range estimate (NM)
+    const enduMin = enduranceMin(s);
+    const curRangeNm = enduMin !== null && refKt > 50 ? Math.min(9999, Math.round((enduMin / 60) * refKt)) : null;
+    // Estimate optimal dry-cruise burn rate (~M0.85, L/D ~9.4 on TSR-2 / ~7.5 on F-4J) so pilot always sees dry-cruise reach even in reheat!
+    const optLd = c.spec.id === 'tsr2' ? 9.2 : 7.0;
+    const optCruiseKt = c.spec.id === 'tsr2' ? 500 : 460;
+    const optBurnKgS = ((s.data.massKg * 9.80665) / optLd) * c.spec.propulsion.sfcDry * 1.05;
+    const optRangeNm = optBurnKgS > 0.05 ? Math.min(9999, Math.round((fuelKg / optBurnKgS / 3600) * optCruiseKt)) : 0;
+    const specNmPerTon = totalFlowKgS > 0.05 && refKt > 50 ? ((refKt / 3600) / totalFlowKgS) * 1000 : null;
+
+    // Home / TACAN return distance, bearing & projected fuel remaining at recovery
+    const homeNav = bearingTo(s.pos, c.tacan);
+    const homeDistNm = homeNav.rangeM / NM;
+    const homeBrg = compass3(homeNav.bearing);
+    const optKgPerNm = optCruiseKt > 1 ? (optBurnKgS * 3600) / optCruiseKt : 5;
+    const homeReqKg = homeDistNm * optKgPerNm * 1.06;
+    const remAtHomeKg = fuelKg - homeReqKg;
+
+    const isEmerg = fuelKg <= emergKg;
+    const isBingo = fuelKg <= bingoKg;
+    const statusCol = this.colour
+      ? (isEmerg ? '#ff4a3a' : isBingo ? '#ffb347' : '#5be37f')
+      : this.ink();
+    const cyan = this.colour ? '#66dcff' : this.ink(0.85);
+    const amber = this.colour ? '#ffb347' : this.ink();
+    const red = this.colour ? '#ff5247' : this.ink();
+
+    glow(ctx, statusCol, 5);
+    font(ctx, 18, 'bold');
+    ctx.fillStyle = cyan;
+    text(ctx, hasBayAux ? 'FUEL & RANGE (+BAY AUX)' : 'FUEL & RANGE', S / 2, 58);
+
+    // Big total onboard fuel readout + status badge
+    font(ctx, 38, 'bold');
+    ctx.fillStyle = statusCol;
+    text(ctx, `${fmtFuel(fuelKg)} ${unitLbl}`, 56, 102, 'left');
+    font(ctx, 17, 'bold');
+    const stateTag = isEmerg ? 'EMERG' : isBingo ? 'BINGO' : `${Math.round(frac * 100)}%`;
+    boxedText(ctx, stateTag, S - 78, 98, 'center', 5, '#000', statusCol);
+
+    // Master horizontal fuel gauge bar with EMERG & BINGO tick marks
+    const bx = 54, by = 122, bw = S - 128, bh = 22;
+    ctx.strokeStyle = this.ink(0.75);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.fillStyle = statusCol;
+    ctx.fillRect(bx + 3, by + 3, Math.max(0, (bw - 6) * frac), bh - 6);
+    const bingoX = bx + bw * clamp(bingoKg / capKg, 0, 1);
+    const emergX = bx + bw * clamp(emergKg / capKg, 0, 1);
+    ctx.strokeStyle = amber;
+    ctx.lineWidth = 2.5;
+    line(ctx, bingoX, by - 4, bingoX, by + bh + 4);
+    ctx.strokeStyle = red;
+    line(ctx, emergX, by - 4, emergX, by + bh + 4);
+
+    // Three proportional tank indicators (FWD / AFT / WING)
+    const tankFracs = [
+      { label: 'FWD', f: clamp((frac - 0.15) / 0.85, 0, 1) },
+      { label: 'AFT', f: clamp((frac - 0.05) / 0.90, 0, 1) },
+      { label: 'WING', f: clamp(frac / 0.85, 0, 1) },
+    ];
+    font(ctx, 13, 'bold');
+    tankFracs.forEach((tk, i) => {
+      const tx = bx + i * 128;
+      const ty = 158;
+      ctx.fillStyle = this.ink(0.78);
+      text(ctx, tk.label, tx, ty + 10, 'left');
+      ctx.strokeStyle = this.ink(0.5);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tx + 44, ty + 2, 70, 12);
+      ctx.fillStyle = statusCol;
+      ctx.fillRect(tx + 46, ty + 4, 66 * tk.f, 8);
+    });
+
+    // Divider
+    ctx.strokeStyle = this.ink(0.28);
+    ctx.lineWidth = 1.5;
+    line(ctx, 50, 186, S - 72, 186);
+
+    // Live Fuel Flow, Endurance & Specific Range
+    font(ctx, 16, 'bold');
+    ctx.fillStyle = this.ink(0.75);
+    text(ctx, 'FLOW', 56, 208, 'left');
+    text(ctx, 'ENDURANCE', S / 2 + 12, 208, 'left');
+    font(ctx, 24, 'bold');
+    ctx.fillStyle = reheat ? amber : this.ink();
+    text(ctx, `${fmtFuel(flowPerHrKg)} ${unitLbl}/H`, 56, 234, 'left');
+    ctx.fillStyle = statusCol;
+    const enduTxt = enduMin === null
+      ? '--:--'
+      : `${Math.floor(Math.min(599, enduMin) / 60)}H ${String(Math.round(enduMin) % 60).padStart(2, '0')}M`;
+    text(ctx, enduTxt, S / 2 + 12, 234, 'left');
+
+    font(ctx, 15, 'bold');
+    ctx.fillStyle = reheat ? red : cyan;
+    text(ctx, reheat ? 'REHEAT ACTIVE (HIGH BURN)' : specNmPerTon ? `SPEC RNG ${specNmPerTon.toFixed(0)} NM / 1000 KG` : 'DRY POWER · GROUND / IDLE', 56, 258, 'left');
+
+    // Divider
+    ctx.strokeStyle = this.ink(0.28);
+    line(ctx, 50, 274, S - 72, 274);
+
+    // Live Range vs Optimal Dry-Cruise Range
+    font(ctx, 15, 'bold');
+    ctx.fillStyle = this.ink(0.75);
+    text(ctx, 'CURRENT RANGE', 54, 296, 'left');
+    text(ctx, 'DRY CRUISE RNG', S / 2 + 4, 296, 'left');
+    font(ctx, 30, 'bold');
+    ctx.fillStyle = reheat ? amber : statusCol;
+    text(ctx, curRangeNm !== null ? `${curRangeNm} NM` : '--- NM', 54, 328, 'left');
+    ctx.fillStyle = cyan;
+    text(ctx, `${optRangeNm} NM`, S / 2 + 4, 328, 'left');
+
+    // Home Base / RTB Return Margin Box
+    const rtbCol = this.colour
+      ? (remAtHomeKg < 300 ? '#ff4a3a' : remAtHomeKg < bingoKg * 0.75 ? '#ffb347' : '#5be37f')
+      : this.ink();
+    ctx.strokeStyle = rtbCol;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(52, 348, S - 124, 88);
+    font(ctx, 15, 'bold');
+    ctx.fillStyle = cyan;
+    text(ctx, `RTB ${c.tacan.ident}  ${Math.round(homeDistNm)} NM · BRG ${homeBrg}°`, 64, 370, 'left');
+    font(ctx, 15, 'bold');
+    ctx.fillStyle = this.ink(0.82);
+    text(ctx, `REQ ${fmtFuel(homeReqKg)} ${unitLbl}   BINGO ${fmtFuel(bingoKg)}`, 64, 394, 'left');
+    font(ctx, 18, 'bold');
+    ctx.fillStyle = rtbCol;
+    const marginPrefix = remAtHomeKg >= 0 ? '+' : '-';
+    const marginVerdict = remAtHomeKg < 300 ? 'DIVERT' : remAtHomeKg < bingoKg * 0.75 ? 'TIGHT' : 'OK';
+    text(ctx, `AT HOME: ${marginPrefix}${fmtFuel(Math.abs(remAtHomeKg))} ${unitLbl} (${marginVerdict})`, 64, 422, 'left');
   }
 
   private drawMap(c: CockpitContext): void {

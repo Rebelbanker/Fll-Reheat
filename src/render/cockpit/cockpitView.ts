@@ -4,7 +4,6 @@ import {
 } from 'three';
 import { bodyToModel } from '../frames';
 import { buildF4jCockpit } from './f4jCockpit';
-import { buildGlbCockpit } from './glbCockpit';
 import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
 import type { CockpitContext } from './mfd';
 
@@ -66,12 +65,10 @@ export class CockpitView {
   private tmpPad = new Vector3();
   private tmpQ = new Quaternion();
 
-  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string; cockpitUrl?: string | null }) {
-    this.build = opts.cockpitUrl
-      ? buildGlbCockpit(eye, opts.cockpitUrl, opts)
-      : opts.aircraftId === 'f-4j'
-        ? buildF4jCockpit(eye, opts)
-        : buildTsr2Cockpit(eye, opts);
+  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string }) {
+    this.build = opts.aircraftId === 'f-4j'
+      ? buildF4jCockpit(eye, opts)
+      : buildTsr2Cockpit(eye, opts);
     this.scene.environment = opts.envMap ?? null;
     this.eyeModel = bodyToModel(eye.fwd, eye.right, eye.down);
     this.scene.add(this.build.root);

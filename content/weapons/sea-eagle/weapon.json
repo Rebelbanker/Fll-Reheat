@@ -14,7 +14,7 @@
     "drawing": "none"
   },
   "carriage": {
-    "stations": ["pylon"],
+    "stations": ["pylon", "bay"],
     "launcherMassKg": 45,
     "launcherDragAreaM2": 0.02
   },
@@ -37,7 +37,7 @@
     "boostThrustN": 5200,
     "boostTimeS": 5.0,
     "sustainThrustN": 3500,
-    "sustainTimeS": 260.0
+    "sustainTimeS": 360.0
   },
   "aero": {
     "refAreaM2": 0.125,
@@ -47,7 +47,7 @@
   "guidance": {
     "law": "pn",
     "navGain": 3.0,
-    "maxFlightS": 380,
+    "maxFlightS": 420,
     "minSpeedMs": 140
   },
   "warhead": {

@@ -9,6 +9,7 @@ import { EjectionView } from './ejectionView';
 import { velocityAttitude } from '../sim/combat/engagement';
 import { modelOrientation, toThree } from './frames';
 import { makeAim9L } from './sidewinder';
+import { cloneWeaponModel } from './weaponModels';
 import { HDR_GAIN } from './postfx';
 import { StrikeView } from './strikeView';
 import { DamageView } from './damageView';
@@ -175,6 +176,10 @@ class Puffs {
 interface TargetDraw {
   root: Group;
   crashedAt: number | null;
+  /** Additive glowing afterburner cones at each exhaust nozzle (visible whenever AI lights reheat!). */
+  reheatCones: Mesh[];
+  /** Exhaust nozzle positions in body axes [forward, right, down] for glow & smoky kerosene trails. */
+  exhaustBody: Array<readonly [number, number, number]>;
 }
 
 export class CombatView {
@@ -207,12 +212,18 @@ export class CombatView {
   /** The weapons range, bombs in flight and craters (build W1). */
   private readonly strikeView: StrikeView;
   private readonly ejectionView: EjectionView;
+  /** Shared HDR smoke & glow particle sink for theater/battlefield atmosphere effects. */
+  readonly effects: {
+    glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => void;
+    smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number) => void;
+  };
 
   constructor(private readonly envMap: Texture | null, private readonly maxAnisotropy: number) {
     const fxSink = {
       glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => this.glow.add(p, nowS, life, size, k),
       smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number) => this.smoke.add(p, nowS, life, size, shade),
     };
+    this.effects = fxSink;
     this.strikeView = new StrikeView(fxSink);
     this.ejectionView = new EjectionView(fxSink);
     this.vapour.points.renderOrder = 10;
@@ -289,7 +300,33 @@ export class CombatView {
       }
     }
     this.group.add(root);
-    d = { root, crashedAt: null };
+    // Attach additive supersonic afterburner reheat cones at each engine exhaust nozzle (body [fwd, right, down] -> model [right, -down, -fwd])
+    const exhaustBody: Array<readonly [number, number, number]> =
+      t.data.enginesM && t.data.enginesM.length > 0
+        ? t.data.enginesM
+        : t.data.id === 'mig-23mld' || t.data.id === 'yak-38'
+          ? [[-7.2, 0, 0.1]]
+          : [[-8.2, -0.75, 0.1], [-8.2, 0.75, 0.1]];
+    const reheatCones: Mesh[] = [];
+    const coneGeo = new ConeGeometry(0.46, 4.8, 8);
+    const isBlue = t.team === 'blue';
+    const coneMat = new MeshBasicMaterial({
+      color: isBlue ? '#ffbe66' : '#ff9442',
+      transparent: true,
+      opacity: 0.88,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    for (const noz of exhaustBody) {
+      const cone = new Mesh(coneGeo, coneMat);
+      cone.rotation.x = Math.PI / 2; // cone apex points aft along +z (model forward is -z)
+      // Model axes: +x = right, +y = up (-down), -z = forward -> aft of nozzle by half cone length (2.4 m)
+      cone.position.set(noz[1], -noz[2], -noz[0] + 2.4);
+      cone.visible = false;
+      root.add(cone);
+      reheatCones.push(cone);
+    }
+    d = { root, crashedAt: null, reheatCones, exhaustBody };
     this.drawn.set(t.id, d);
     return d;
   }
@@ -336,6 +373,34 @@ export class CombatView {
       const e = t.entity;
       toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
       modelOrientation(e.q, d.root.quaternion);
+
+      // Supersonic afterburner reheat plumes & smoky 1980s Soviet turbofan exhaust!
+      const reheat = !t.fall ? Math.max(0, Math.min(1, e.engine?.reheat ?? 0)) : 0;
+      const reheatOn = reheat > 0.15;
+      for (const cone of d.reheatCones) {
+        cone.visible = reheatOn;
+        if (reheatOn) {
+          const flk = 0.85 + 0.35 * Math.random();
+          cone.scale.set(0.85 + 0.2 * reheat, (0.75 + 0.75 * reheat) * flk, 0.85 + 0.2 * reheat);
+        }
+      }
+      if (emit && !t.fall) {
+        if (reheatOn) {
+          for (const noz of d.exhaustBody) {
+            this.bodyPoint(t, [noz[0] - 1.4, noz[1], noz[2]], ahead, this.tmp);
+            this.glow.add(this.tmp, nowS, 0.14, 4.4 + 2.6 * reheat, 0.75 + 0.25 * Math.random());
+          }
+        }
+        // Signature smoky RD-33 / R-35 / R-28 exhaust trail on 1980s Soviet jets at high military/combat power!
+        const smokySoviet = t.team === 'red' && (e.engine?.power ?? 0) > 0.72
+          && (t.data.id === 'mig-29' || t.data.id === 'mig-23mld' || t.data.id === 'yak-38' || t.data.id === 'mig-31');
+        if (smokySoviet && d.exhaustBody.length > 0) {
+          const noz = d.exhaustBody[Math.floor(Math.random() * d.exhaustBody.length)]!;
+          this.bodyPoint(t, [noz[0] - 2.2, noz[1], noz[2]], ahead, this.tmp);
+          this.vapour.add(this.tmp, nowS, reheatOn ? 4.5 : 3.2, reheatOn ? 3.2 : 2.4, 0.28);
+        }
+      }
+
       if (!emit || !t.damage || !t.data.damage) continue;
       // What its damage looks like (build D1): smoke by how hurt each part is, fire, fuel vapour; a falling wreck trails both.
       this.damageView.emitParts(t.id, t.data.damage, t.damage, (part, out) => this.bodyPoint(t, this.anchorOf(t.data.damage!.parts, part, t.data.enginesM), ahead, out), nowS);
@@ -364,24 +429,38 @@ export class CombatView {
       tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: 0.5 });
     }
     this.tracers.set(tr, pxScale);
-    // Missiles (player A/A & A/G missiles + hostile Soviet SAMs): body along velocity, motor flame, smoke trail.
+    // Missiles (player, RAF escort & Soviet A/A + A/G missiles + SAMs): body along velocity, bright motor flame, heavy 1980s booster smoke!
     const live = new Set<string>();
-    const drawMissileList: Array<{ id: string; st: { pos: Vec3; vel: Vec3; motorOn: boolean; t: number; speedMs: number }; hostile: boolean }> = [
-      ...eng.missiles.map((m) => ({ id: m.id, st: m.st, hostile: false })),
+    const drawMissileList: Array<{ id: string; weaponId?: string; lengthM?: number; st: { pos: Vec3; vel: Vec3; motorOn: boolean; t: number; speedMs: number }; hostile: boolean }> = [
+      ...eng.missiles.map((m) => ({ id: m.id, weaponId: m.weapon.id, lengthM: m.weapon.physical.lengthM, st: m.st, hostile: m.team === 'red' })),
       ...eng.samDefense.missiles.map((m) => ({ id: m.id, st: m.st, hostile: true })),
     ];
     for (const m of drawMissileList) {
       live.add(m.id);
+      const wid = m.weaponId ?? '';
+      const isHeavyBooster = (m.hostile && (!wid || wid === 'r-33' || wid === 'r-27r' || wid === 'r-24r'));
+      const isMedBooster = wid === 'red-top' || wid === 'skyflash' || wid === 'sea-eagle' || wid === 'alarm' || wid === 'agm-65d';
+      const isSovietIr = wid === 'r-73' || wid === 'r-60m';
       let d = this.missiles.get(m.id);
       if (!d) {
         const root = new Group();
-        const body = makeAim9L();
-        body.rotation.y = Math.PI / 2; // its nose along local +x -> model -z (forward)
-        if (m.hostile) body.scale.setScalar(1.8);
-        root.add(body);
-        const flame = new Mesh(new ConeGeometry(m.hostile ? 0.22 : 0.09, m.hostile ? 3.5 : 1.6, 8), new MeshBasicMaterial({ color: m.hostile ? '#ff9944' : '#ffd28a', transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false }));
+        const custom = m.weaponId ? cloneWeaponModel(m.weaponId, m.lengthM) : null;
+        if (custom) {
+          root.add(custom);
+        } else {
+          const body = makeAim9L();
+          body.rotation.y = Math.PI / 2; // its nose along local +x -> model -z (forward)
+          if (m.hostile) body.scale.setScalar(1.8);
+          root.add(body);
+        }
+        const fRad = isHeavyBooster ? 0.28 : isMedBooster ? 0.17 : 0.11;
+        const fLen = isHeavyBooster ? 4.6 : isMedBooster ? 2.9 : 2.0;
+        const flame = new Mesh(
+          new ConeGeometry(fRad, fLen, 8),
+          new MeshBasicMaterial({ color: m.hostile ? '#ff9944' : '#ffd28a', transparent: true, opacity: 0.92, blending: AdditiveBlending, depthWrite: false }),
+        );
         flame.rotation.x = Math.PI / 2; // the cone's tip points back along +z (model axes: forward is -z)
-        flame.position.z = m.hostile ? 3.8 : 2.2;
+        flame.position.z = isHeavyBooster ? 4.2 : (m.lengthM ? m.lengthM * 0.5 + fLen * 0.45 : 2.3);
         root.add(flame);
         this.group.add(root);
         d = { root, flame, last: null };
@@ -392,15 +471,32 @@ export class CombatView {
       toThree({ x: p.x + v.x * ahead, y: p.y + v.y * ahead, z: p.z + v.z * ahead }, d.root.position);
       modelOrientation(velocityAttitude(v), d.root.quaternion);
       d.flame.visible = m.st.motorOn;
-      d.flame.scale.setScalar(0.8 + 0.4 * Math.random());
-      // The trail: puffs every few metres back along the line flown since the last frame (thick while the motor burns, then thin).
+      d.flame.scale.setScalar(0.8 + 0.45 * Math.random());
+      // Heavy 1980s solid-rocket booster smoke trail: thick, bright-white lingering column visible from miles away!
       const here = this.tmp.copy(d.root.position);
+      if (m.st.motorOn && emit) {
+        this.glow.add(here, nowS, 0.12, isHeavyBooster ? 6.5 : isMedBooster ? 4.2 : 2.8, 0.85);
+      }
       if (d.last) {
         const gap = here.distanceTo(d.last);
-        const n = Math.min(40, Math.ceil(gap / (m.st.motorOn ? 5 : 12)));
+        const stepM = m.st.motorOn ? (isHeavyBooster ? 3.5 : 4.5) : 10;
+        const n = Math.min(48, Math.ceil(gap / stepM));
+        const burnLife = isHeavyBooster ? 18 : isMedBooster ? 13 : isSovietIr ? 11 : 8.5;
+        const burnSize = isHeavyBooster ? 5.4 : isMedBooster ? 3.6 : isSovietIr ? 2.9 : 2.2;
+        const coastLife = isHeavyBooster ? 8.5 : 4.5;
+        const coastSize = isHeavyBooster ? 2.6 : 1.4;
+        const coastCutoffS = isHeavyBooster ? 15 : 10;
         for (let i = 0; i < n; i++) {
           this.tmp2.lerpVectors(d.last, here, (i + 1) / n);
-          if (m.st.motorOn || m.st.t < 9) this.smoke.add(this.tmp2, nowS - (gap * (1 - (i + 1) / n)) / Math.max(m.st.speedMs, 1), m.st.motorOn ? 9 : 4, m.st.motorOn ? (m.hostile ? 3.8 : 2.2) : 1.2, 0.92);
+          if (m.st.motorOn || m.st.t < coastCutoffS) {
+            this.smoke.add(
+              this.tmp2,
+              nowS - (gap * (1 - (i + 1) / n)) / Math.max(m.st.speedMs, 1),
+              m.st.motorOn ? burnLife : coastLife,
+              m.st.motorOn ? burnSize : coastSize,
+              isHeavyBooster ? 0.90 : 0.93,
+            );
+          }
         }
       }
       d.last = (d.last ?? new Vector3()).copy(here);
