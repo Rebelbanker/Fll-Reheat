@@ -1,8 +1,12 @@
-import { friendlyNatoAirfields, type CampaignState, type GeneratedMission, type TurnDebrief } from '../campaign/engine';
-import type { MissionFuelPlan } from '../campaign/fuelPlan';
+import {
+  buildStrategicForecast, buildStrikePackage, computeSovietCapZones, formatTotOffset, friendlyNatoAirfields,
+  recomputePackageTot, type CampaignState, type GeneratedMission, type StrikePackagePlan, type TurnDebrief,
+} from '../campaign/engine';
+import { evaluateWaypointFuelProfile, type MissionFuelPlan } from '../campaign/fuelPlan';
 import { buildBriefingDossier } from '../campaign/narrative';
 import { createCampaignSave, exportSaveToFile, upsertBrowserSave } from '../campaign/saves';
 import { airfieldById } from '../data/airfields';
+import type { StationAssignment } from '../mission/loadoutBuilder';
 import { AIRCRAFT_CHOICES, AIRCRAFT_SKINS, loadoutLine, realismForChoice, type LoadoutCard, type MissionChoice } from '../mission/mission';
 import { describeRealism } from '../mission/realism';
 import {
@@ -10,6 +14,14 @@ import {
   setRecoveryAirfield, setWaypointAltitude, summarizeRouteLegs,
   type PlannedWaypoint, type RoutePresetId,
 } from '../mission/routePlan';
+import {
+  analyzeRouteLegThreats, autoFlankRouteAroundThreats, extractCampaignThreatRings, sampleRouteElevationProfile,
+  type RouteThreatReport,
+} from '../mission/routeThreat';
+import type { AircraftSpec, LoadoutSpec, WeaponSpec } from '../sim';
+import { loadVoiceTrafficMode, saveVoiceTrafficMode, voiceTrafficLabel, type VoiceTrafficMode } from './crewComms';
+import { createLoadoutMakerWidget } from './loadoutMaker';
+import { drawRouteProfileCanvas } from './routeProfileCanvas';
 import {
   DEFAULT_MAP_LAYERS, DEFAULT_VIEWPORT, canvasToWorld, clampViewport, drawCampaignStrategicMap,
   fitViewportToWaypoints, worldToCanvas, zoomViewport,
@@ -24,6 +36,10 @@ export type BriefingResult = 'launch' | 'launch-ip' | 'back' | 'new-campaign';
 export interface BriefingOutcome {
   action: BriefingResult;
   waypoints: PlannedWaypoint[];
+  /** Custom or re-selected loadout from the interactive Loadout Maker inside Mission Briefing. */
+  customLoadout?: LoadoutSpec | null;
+  /** Selected preset loadout ID (or 'custom' if modified per-station). */
+  loadoutId?: string;
 }
 
 export interface MissionBriefingOptions {
@@ -31,13 +47,20 @@ export interface MissionBriefingOptions {
   mission: GeneratedMission;
   choice: MissionChoice;
   aircraftName?: string;
+  /** Optional full AircraftSpec + WeaponSpec map to enable the interactive per-station Loadout Maker & live fuel profile. */
+  aircraftSpec?: AircraftSpec;
+  weapons?: ReadonlyMap<string, WeaponSpec>;
+  initialCustomStores?: ReadonlyArray<StationAssignment>;
   loadout?: LoadoutCard;
   weaponsList: string[];
   fuelPlan?: MissionFuelPlan | null;
   /** Optional real Iceland DEM sampler for topographic relief & cursor terrain elevation readout. */
   groundAt?: (x: number, y: number) => number;
-  /** Optional live fuel re-evaluator called whenever the pilot drags, adds, removes, or re-altitudes waypoints. */
-  evaluateFuelForRoute?: (waypoints: ReadonlyArray<PlannedWaypoint>) => MissionFuelPlan;
+  /** Optional live fuel re-evaluator called whenever the pilot edits waypoints or custom station ordnance. */
+  evaluateFuelForRoute?: (
+    waypoints: ReadonlyArray<PlannedWaypoint>,
+    customStores?: ReadonlyArray<StationAssignment>,
+  ) => MissionFuelPlan;
   /** Optional initial custom waypoints if returning from a previous edit. */
   initialWaypoints?: ReadonlyArray<PlannedWaypoint>;
 }
@@ -61,7 +84,7 @@ function fmtAlt(ft: number, kind: PlannedWaypoint['kind']): string {
   return `${ft.toLocaleString('en-US')} ft`;
 }
 
-/** Check whether world point `(x, y)` lies inside any live hostile SAM / carrier air-support threat ring. */
+/** Check whether world point `(x, y)` lies inside any live hostile SAM / progressive Soviet CAP threat ring. */
 function threatWarningAt(c: CampaignState, x: number, y: number): string | null {
   if (!c.hostilitiesOpen) return null;
   for (const tf of c.taskForces) {
@@ -69,10 +92,14 @@ function threatWarningAt(c: CampaignState, x: number, y: number): string | null 
     if (alive === 0) continue;
     const d = Math.hypot(x - tf.x, y - tf.y);
     if (tf.role === 'kug' && d <= (tf.anchored ? 70_000 : 62_000)) return 'INSIDE KUG SA-N-6 / SA-N-4 ENVELOPE';
-    if (tf.role === 'carrier' && tf.ships.some((s) => s.typeId === 'ship-kiev' && !s.destroyed) && d <= 55_000) return 'INSIDE KIEV YAK-38M CAP / SA-N-3 ZONE';
+  }
+  for (const cap of computeSovietCapZones(c)) {
+    if (Math.hypot(x - cap.x, y - cap.y) <= cap.radiusM) {
+      return `INSIDE ${cap.label} (${Math.round(cap.radiusM / 1852)} NM)`;
+    }
   }
   for (const fm of c.formations) {
-    if (fm.kind !== 'sam-battery' || !fm.units.some((u) => !u.destroyed)) continue;
+    if (fm.faction !== 'soviet' || fm.kind !== 'sam-battery' || !fm.units.some((u) => !u.destroyed)) continue;
     const hasSa10 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-10'));
     const hasSa11 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-11'));
     const ringM = hasSa10 ? 65_000 : hasSa11 ? 32_000 : 24_000;
@@ -100,13 +127,22 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const homeAf = airfieldById(m.homeAirfield) ?? { id: 'BIKF', name: 'Keflavik', x: -886, y: 1 };
   const friendlyAfs = friendlyNatoAirfields(c);
 
-  // ---- Interactive Route & Map State ----
+  // ---- Interactive Route, Loadout & Map State ----
   let waypoints: PlannedWaypoint[] = opts.initialWaypoints && opts.initialWaypoints.length >= 2
     ? opts.initialWaypoints.map((w) => ({ ...w }))
     : buildDefaultMissionRoute(m, homeAf, 'default');
   let activePreset: RoutePresetId | 'custom' = 'default';
+  let activeLoadoutId: string = loadout?.id ?? choice.loadout;
+  let activeLoadoutLabel: string = loadout?.name ?? choice.loadout;
+  let activeStores: ReadonlyArray<StationAssignment> | undefined = opts.initialCustomStores;
+  let activeCustomLoadout: LoadoutSpec | null = null;
+
+  const threatRings = extractCampaignThreatRings(c);
+  const hasSamRings = threatRings.some((r) => r.kind !== 'cap');
+  let currentLegThreats: RouteThreatReport = analyzeRouteLegThreats(waypoints, threatRings);
+
   let currentFuelPlan: MissionFuelPlan | null = opts.evaluateFuelForRoute
-    ? opts.evaluateFuelForRoute(waypoints)
+    ? opts.evaluateFuelForRoute(waypoints, activeStores)
     : (opts.fuelPlan ?? null);
 
   let toolMode: 'move' | 'add' = 'move';
@@ -119,6 +155,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   let addPreviewPos: { x: number; y: number } | null = null;
 
   const layers: MapLayerOptions = { ...DEFAULT_MAP_LAYERS };
+  let briefFogOfWar = true;
   const MAP_W = 1080;
   const MAP_H = 500;
   const ASPECT = MAP_W / MAP_H;
@@ -126,9 +163,28 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
 
   // ---- Header ----
   const roeEl = el('span', { class: `roe-badge roe-${d.roeTone}` }, d.roeBadge);
+  let briefVoiceMode: VoiceTrafficMode = loadVoiceTrafficMode();
+  const voiceBriefBtn = el('button', {
+    type: 'button',
+    class: 'mpill',
+    title: 'Filter voice radio traffic: All (ATC + ambient chatter + combat), Essential Only (combat/urgent only), or Muted',
+  }, voiceTrafficLabel(briefVoiceMode)) as HTMLButtonElement;
+  const syncVoiceBriefBtn = (): void => {
+    voiceBriefBtn.textContent = briefVoiceMode === 'all'
+      ? '🔊 Voice: All Radio'
+      : briefVoiceMode === 'essential'
+        ? '🎯 Voice: Essential Only'
+        : '🔇 Voice: Muted';
+  };
+  syncVoiceBriefBtn();
+  voiceBriefBtn.addEventListener('click', () => {
+    briefVoiceMode = briefVoiceMode === 'all' ? 'essential' : briefVoiceMode === 'essential' ? 'muted' : 'all';
+    saveVoiceTrafficMode(briefVoiceMode);
+    syncVoiceBriefBtn();
+  });
   const topBar = el('div', { class: 'brief-top' },
     el('span', { class: 'brand' }, d.classification),
-    roeEl);
+    el('div', { style: 'display:flex;align-items:center;gap:8px;' }, voiceBriefBtn, roeEl));
   const realismDesc = describeRealism(realismForChoice(choice));
   const head = el('header', { class: 'brief-head' },
     topBar,
@@ -163,6 +219,28 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
 
   const moveModeBtn = mkPill('✋ Move Waypoints', () => { toolMode = 'move'; addPreviewPos = null; syncToolbar(); redrawMap(); });
   const addModeBtn = mkPill('+ Add Waypoint', () => { toolMode = toolMode === 'add' ? 'move' : 'add'; if (toolMode !== 'add') addPreviewPos = null; syncToolbar(); redrawMap(); });
+  const autoFlankBtn = m.kind !== 'EVACUATION' && hasSamRings
+    ? mkPill('⚡ Auto-Flank SAMs', () => {
+        const res = autoFlankRouteAroundThreats(waypoints, threatRings);
+        if (res.bypassedCount > 0) {
+          waypoints = res.waypoints;
+          activePreset = 'custom';
+          onRouteChanged();
+        }
+      }, 'mpill flank')
+    : null;
+  const addSecTargetBtn = m.kind !== 'EVACUATION' && m.secondaryTarget
+    ? mkPill('+ Add 2nd Target', () => {
+        const sec = m.secondaryTarget!;
+        const ins = insertWaypointAt(waypoints, sec.x, sec.y, m.transitAltFt);
+        if (ins.insertedId) {
+          waypoints = ins.waypoints;
+          selectedWpId = ins.insertedId;
+          activePreset = 'custom';
+          onRouteChanged();
+        }
+      }, 'mpill flank')
+    : null;
   const resetRouteBtn = mkPill('↺ Reset', () => {
     waypoints = buildDefaultMissionRoute(m, homeAf, 'default');
     activePreset = 'default';
@@ -203,6 +281,12 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     }),
   }));
 
+  const briefFogBtn = mkPill('☁ Fog of War', () => {
+    briefFogOfWar = !briefFogOfWar;
+    syncToolbar();
+    redrawMap();
+  });
+
   const zoomFullBtn = mkPill('Theater 1×', () => { viewport = { ...DEFAULT_VIEWPORT }; redrawMap(); });
   const zoomFitBtn = mkPill('Fit Route', () => { viewport = fitViewportToWaypoints(waypoints, ASPECT); redrawMap(); });
   const zoomInBtn = mkPill('+', () => {
@@ -221,7 +305,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const mapToolbar = el('div', { class: 'map-toolbar' },
     el('div', { class: 'map-tb-group' },
       el('span', { class: 'map-tb-lbl' }, 'ROUTE:'),
-      moveModeBtn, addModeBtn, resetRouteBtn),
+      moveModeBtn, addModeBtn, autoFlankBtn, addSecTargetBtn, resetRouteBtn),
     m.kind !== 'EVACUATION'
       ? el('div', { class: 'map-tb-group' },
           el('span', { class: 'map-tb-lbl' }, 'PROFILE:'),
@@ -229,7 +313,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       : null,
     el('div', { class: 'map-tb-group' },
       el('span', { class: 'map-tb-lbl' }, 'LAYERS:'),
-      ...layerBtns.map((l) => l.btn)),
+      ...layerBtns.map((l) => l.btn), briefFogBtn),
     el('div', { class: 'map-tb-group' },
       el('span', { class: 'map-tb-lbl' }, 'VIEW:'),
       zoomFullBtn, zoomFitBtn, zoomInBtn, zoomOutBtn));
@@ -240,7 +324,16 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     el('span', {}, el('i', { class: 'leg-sw atk' }), 'IP → Target Attack'),
     el('span', {}, el('i', { class: 'leg-sw ret' }), 'Egress / RTB'),
     el('span', {}, el('i', { class: 'leg-sw sam' }), 'Soviet SAM / CAP Ring'),
-    el('span', {}, el('i', { class: 'leg-sw af' }), 'NATO Friendly Base'));
+    el('span', {}, el('i', { class: 'leg-sw af' }), 'NATO Base & I-HAWK / Rapier SAM'));
+
+  const samExpBadge = el('span', { class: 'sam-exp-badge clear' }, '0 NM SAM EXPOSURE ✓');
+  const profileCanvas = el('canvas', { class: 'route-profile-canvas' }) as HTMLCanvasElement;
+  const profileMetaEl = el('span', {}, '');
+  const profileWrap = el('div', { class: 'route-profile-wrap' },
+    el('div', { class: 'route-profile-head' },
+      el('strong', {}, 'VERTICAL TERRAIN, SAM EXPOSURE & FUEL-PER-WAYPOINT PROFILE'),
+      profileMetaEl),
+    profileCanvas);
 
   const mapCard = el('div', { class: 'brief-box brief-map-hero' },
     el('div', { class: 'brief-top' },
@@ -248,10 +341,13 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
         m.kind === 'EVACUATION'
           ? 'INTERACTIVE TACTICAL THEATER CHART · EVACUATION WEST TO GREENLAND'
           : 'INTERACTIVE TACTICAL THEATER CHART · DRAG WAYPOINTS & PLAN ATTACK AXIS'),
-      el('span', { class: 'wp-note', style: 'margin:0;' }, 'Drag waypoints · Double-click to add · Wheel to zoom · Drag background to pan')),
+      el('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+        samExpBadge,
+        el('span', { class: 'wp-note', style: 'margin:0;' }, 'Drag waypoints · Double-click to add · Wheel to zoom'))),
     mapToolbar,
     mapCanvas,
     cursorReadout,
+    profileWrap,
     mapLegend);
 
   // ---- Interactive Flight Plan Table ----
@@ -273,7 +369,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       : `Out ${sum.outboundNm} NM · Return ${sum.returnNm} NM · Total ${sum.totalNm} NM${sum.lowLevelOutboundNm + sum.lowLevelReturnNm > 0 ? ` (${sum.lowLevelOutboundNm + sum.lowLevelReturnNm} NM low-level)` : ''}`;
 
     wpTableBody.replaceChildren();
-    for (const leg of sum.legs) {
+    sum.legs.forEach((leg, idx) => {
       const w = leg.waypoint;
       const isSel = selectedWpId === w.id;
       const tr = el('tr', { class: isSel ? 'wp-row sel' : 'wp-row' });
@@ -288,6 +384,10 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       const northNm = Math.round(w.y / 1852);
       const elevFt = opts.groundAt ? Math.round(Math.max(0, opts.groundAt(w.x, w.y)) / 0.3048) : null;
       const threat = w.kind !== 'home' && w.kind !== 'rtb' ? threatWarningAt(c, w.x, w.y) : null;
+      const legThreat = idx > 0 ? currentLegThreats.legs[idx - 1] : null;
+      const legSamWarn = !threat && legThreat && legThreat.exposedSamNm > 0
+        ? `LEG CROSSES SAM RING (${legThreat.exposedSamNm} NM)`
+        : null;
 
       let detailNode: Child;
       if (w.kind === 'rtb' && friendlyAfs.length > 1) {
@@ -315,7 +415,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
         detailNode = el('div', {},
           el('strong', {}, w.label),
           el('span', { class: 'wp-note' }, hintParts.join(' · ')),
-          threat ? el('span', { class: 'wp-warn' }, `⚠ ${threat}`) : null);
+          threat ? el('span', { class: 'wp-warn' }, `⚠ ${threat}`) : legSamWarn ? el('span', { class: 'wp-warn' }, `⚠ ${legSamWarn}`) : null);
       }
 
       let altNode: Child;
@@ -360,7 +460,56 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
         el('td', { class: 'wp-act' }, actionNode),
       );
       wpTableBody.append(tr);
+    });
+  };
+
+  const renderSamBadge = (): void => {
+    currentLegThreats = analyzeRouteLegThreats(waypoints, threatRings);
+    if (!c.hostilitiesOpen || !hasSamRings) {
+      samExpBadge.className = 'sam-exp-badge clear';
+      samExpBadge.textContent = 'PEACETIME / NO SAM ENVELOPES';
+      return;
     }
+    if (currentLegThreats.totalSamExposedNm > 0) {
+      const nSites = currentLegThreats.samRingsCrossed.length;
+      samExpBadge.className = 'sam-exp-badge warn';
+      samExpBadge.textContent = `⚠ ${currentLegThreats.totalSamExposedNm} NM IN SAM RINGS (${nSites} ${nSites === 1 ? 'site' : 'sites'})`;
+    } else {
+      samExpBadge.className = 'sam-exp-badge clear';
+      samExpBadge.textContent = '0 NM SAM EXPOSURE ✓';
+    }
+  };
+
+  const renderRouteProfile = (): void => {
+    const profile = sampleRouteElevationProfile(waypoints, opts.groundAt, threatRings);
+    const fallbackCap = currentFuelPlan?.availableFuelKg ?? 11_500;
+    const fuelProf = opts.aircraftSpec && opts.weapons
+      ? evaluateWaypointFuelProfile(
+          opts.aircraftSpec,
+          activeLoadoutId,
+          opts.weapons,
+          { kind: m.kind, transitAltFt: m.transitAltFt, oneWay: m.oneWay },
+          waypoints,
+          activeStores,
+        )
+      : {
+          totalFuelKg: fallbackCap,
+          reserveFuelKg: Math.round(fallbackCap * 0.12),
+          points: [],
+        };
+    drawRouteProfileCanvas(profileCanvas, {
+      profile,
+      fuelPoints: fuelProf.points,
+      totalFuelKg: fuelProf.totalFuelKg,
+      reserveFuelKg: fuelProf.reserveFuelKg,
+    });
+    const lastPt = fuelProf.points[fuelProf.points.length - 1];
+    const rtbPct = lastPt && fuelProf.totalFuelKg > 0 ? Math.max(0, Math.round((lastPt.fuelRemainingKg / fuelProf.totalFuelKg) * 100)) : 0;
+    const rtbTxt = lastPt ? `Est. RTB Fuel: ${lastPt.fuelRemainingKg.toLocaleString('en-US')} kg (${rtbPct}%)` : '';
+    const clrTxt = profile.lowClearanceCount > 0
+      ? `⚠ Min Terrain Clearance ${profile.minClearanceFt} ft`
+      : `Min Terrain Clearance ${profile.minClearanceFt.toLocaleString('en-US')} ft`;
+    profileMetaEl.textContent = [clrTxt, rtbTxt].filter(Boolean).join(' · ');
   };
 
   const syncToolbar = (): void => {
@@ -369,6 +518,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     mapCanvas.style.cursor = draggingWpId ? 'grabbing' : toolMode === 'add' ? 'crosshair' : hoveredWpId ? 'grab' : panning ? 'grabbing' : 'default';
     for (const p of presetBtns) p.btn.classList.toggle('on', activePreset === p.id);
     for (const l of layerBtns) l.btn.classList.toggle('on', layers[l.key]);
+    briefFogBtn.classList.toggle('on', briefFogOfWar);
   };
 
   const redrawMap = (): void => {
@@ -380,16 +530,21 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       selectedWaypointId: selectedWpId,
       hoveredWaypointId: hoveredWpId,
       addPreviewPos,
+      legThreats: currentLegThreats,
+      fogOfWar: briefFogOfWar,
       interactive: true,
     });
   };
 
   const onRouteChanged = (): void => {
+    renderSamBadge();
     if (opts.evaluateFuelForRoute) {
-      currentFuelPlan = opts.evaluateFuelForRoute(waypoints);
+      currentFuelPlan = opts.evaluateFuelForRoute(waypoints, activeStores);
     }
     renderFuelBanner();
     renderWaypointTable();
+    renderPackageCard();
+    renderRouteProfile();
     syncToolbar();
     redrawMap();
     updateLaunchButtonLabel();
@@ -494,9 +649,12 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       waypoints = moveWaypoint(waypoints, draggingWpId, wpt.x, wpt.y);
       activePreset = 'custom';
       const moved = waypoints.find((w) => w.id === draggingWpId) ?? null;
-      if (opts.evaluateFuelForRoute) currentFuelPlan = opts.evaluateFuelForRoute(waypoints);
+      renderSamBadge();
+      if (opts.evaluateFuelForRoute) currentFuelPlan = opts.evaluateFuelForRoute(waypoints, activeStores);
       renderFuelBanner();
       renderWaypointTable();
+      renderPackageCard();
+      renderRouteProfile();
       redrawMap();
       updateLaunchButtonLabel();
       updateCursorReadout(moved?.x ?? wpt.x, moved?.y ?? wpt.y, moved);
@@ -536,6 +694,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       draggingWpId = null;
       panning = false;
       try { mapCanvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+      renderPackageCard();
       syncToolbar();
       redrawMap();
     }
@@ -581,11 +740,29 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     d.lastTurnBanner ? el('div', { class: 'brief-callout' }, d.lastTurnBanner) : null,
     d.luckBanner ? el('div', { class: 'brief-callout luck' }, d.luckBanner) : null);
 
-  const milestoneCard = d.milestones.length > 0
-    ? el('div', { class: 'brief-box' },
-        el('div', { class: 'brief-kicker' }, 'THEATER CLOCK & INTELLIGENCE MILESTONES'),
-        el('ul', { class: 'brief-list' }, ...d.milestones.map((line) => el('li', {}, line))))
-    : null;
+  const briefForecast = buildStrategicForecast(c);
+  const milestoneCard = el('div', { class: 'brief-box' },
+    el('div', { class: 'brief-top' },
+      el('div', { class: 'brief-kicker', style: 'margin-bottom:0;' }, 'STRATEGIC SITUATION FORECAST & SQUADRON READINESS'),
+      el('span', { class: `forecast-posture ${briefForecast.theaterPosture}` }, briefForecast.theaterPosture)),
+    el('div', { class: `forecast-race ${briefForecast.reliefRace.verdict}`, style: 'margin:6px 0;' }, briefForecast.reliefRace.summary),
+    briefForecast.upcomingClocks.length > 0
+      ? el('div', { class: 'forecast-clocks', style: 'margin-bottom:6px;' },
+          ...briefForecast.upcomingClocks.slice(0, 5).map((ck) =>
+            el('div', { class: `forecast-clock ${ck.severity}` },
+              el('span', {}, ck.label),
+              el('strong', { style: 'white-space:nowrap;' }, `T+${ck.hoursRemaining}h`))))
+      : null,
+    briefForecast.squadron.maintenanceQueue.length > 0
+      ? el('div', { class: 'forecast-clock warn', style: 'margin-bottom:4px;' },
+          el('span', {}, `HAS Maint: ${briefForecast.squadron.maintenanceQueue.map((mq) => `${mq.callsign} (~${mq.hoursRemaining}h)`).join(', ')}`),
+          el('strong', {}, `${briefForecast.squadron.airframesReady}/${briefForecast.squadron.airframesMax} READY`))
+      : null,
+    briefForecast.squadron.lowOrdnanceAlerts.length > 0
+      ? el('div', { class: 'forecast-clock critical' },
+          el('span', {}, `Depot Alert: ${briefForecast.squadron.lowOrdnanceAlerts.join(' · ')}`),
+          el('strong', {}, `RESUPPLY ~${briefForecast.squadron.nextResupplyHours}h`))
+      : null);
 
   const departLabel = m.kind === 'EVACUATION'
     ? 'Keflavík Runway (Forced Evac Takeoff)'
@@ -594,11 +771,12 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       : choice.start === 'air'
         ? 'Airborne over Keflavik'
         : 'Keflavik Runway';
+  const hasInteractiveHangar = Boolean(opts.aircraftSpec && opts.weapons && (opts.aircraftSpec.stations?.length ?? 0) > 0);
+  const tacLoadTitleEl = el('strong', {}, loadout ? `${loadout.name} (${loadoutLine(loadout)})` : choice.loadout);
+  const tacLoadWeaponsEl = el('span', { class: 'wp-note' }, weaponsList.length > 0 ? weaponsList.join(' · ') : `Internal fuel & avionics pods · Departure: ${departLabel}`);
   const tacCard = el('div', { class: 'brief-box' },
-    el('div', { class: 'brief-kicker' }, 'ASSIGNED LOADOUT & TACTICAL EMPLOYMENT'),
-    el('div', { class: 'brief-load' },
-      el('strong', {}, loadout ? `${loadout.name} (${loadoutLine(loadout)})` : choice.loadout),
-      el('span', { class: 'wp-note' }, weaponsList.length > 0 ? weaponsList.join(' · ') : `Internal fuel & avionics pods · Departure: ${departLabel}`)),
+    el('div', { class: 'brief-kicker' }, hasInteractiveHangar ? 'TACTICAL EMPLOYMENT & DOCTRINE' : 'ASSIGNED LOADOUT & TACTICAL EMPLOYMENT'),
+    hasInteractiveHangar ? null : el('div', { class: 'brief-load' }, tacLoadTitleEl, tacLoadWeaponsEl),
     el('ul', { class: 'brief-list' }, ...d.tacticalGuidance.map((line) => el('li', {}, line))));
 
   const threatRows = d.threatIntel.map((t) => el('div', { class: `threat-row sev-${t.severity}` },
@@ -612,8 +790,66 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     el('div', { class: 'brief-kicker' }, 'SQUADRON STATUS, FRIENDLY AIRFIELDS & NATO SUPPORT'),
     el('ul', { class: 'brief-list' }, ...d.friendlySupport.map((s) => el('li', {}, s))));
 
+  // ---- Falcon 4.0–style Coordinated ATO Strike Package & TOT Card ----
+  const initialSum = summarizeRouteLegs(waypoints);
+  let activePkg: StrikePackagePlan = buildStrikePackage(c, m, {
+    outboundNm: choice.start === 'ip' ? undefined : initialSum.outboundNm,
+    startAtIp: choice.start === 'ip',
+    playerAircraftId: choice.aircraft,
+    playerAircraftLabel: acName,
+    playerLoadoutId: choice.loadout,
+    playerLoadoutLabel: loadout?.name ?? choice.loadout,
+    homePos: homeAf,
+  });
+  const pkgBody = el('tbody', {});
+  const pkgTotSummary = el('div', { class: 'wp-summary' }, '');
+  const renderPackageCard = (): void => {
+    const sum = summarizeRouteLegs(waypoints);
+    activePkg = recomputePackageTot(activePkg, choice.start === 'ip' ? activePkg.outboundNm : sum.outboundNm, choice.start === 'ip');
+    const playerFl = activePkg.flights.find((fl) => fl.isPlayer);
+    if (playerFl) playerFl.loadoutLabel = activeLoadoutLabel;
+    const totM = Math.floor(activePkg.strikeTotS / 60);
+    const totS = activePkg.strikeTotS % 60;
+    pkgTotSummary.textContent = `PKG ${activePkg.packageNumber} · Strike TOT T+${String(totM).padStart(2, '0')}:${String(totS).padStart(2, '0')} · ${activePkg.packName}`;
+    pkgBody.replaceChildren(
+      ...activePkg.flights.map((fl) => {
+        const fM = Math.floor(fl.totS / 60);
+        const fS = fl.totS % 60;
+        const roleCol = fl.role === 'sead' ? '#ffd24a' : fl.role === 'escort' ? '#7cc4ff' : '#7dff8e';
+        const priEl = el('div', { class: 'tgt-pri' },
+          `PRI (${fl.primaryTarget.kind}): ${fl.primaryTarget.name}`,
+          el('span', { class: 'tgt-det' }, fl.primaryTarget.detail));
+        const secEl = fl.secondaryTarget
+          ? el('div', { class: 'tgt-sec' },
+              `2ND (${fl.secondaryTarget.kind}): ${fl.secondaryTarget.name}`,
+              el('span', { class: 'tgt-det' }, fl.secondaryTarget.detail))
+          : el('div', { class: 'wp-note' }, '2ND: None assigned');
+        return el('tr', { class: fl.isPlayer ? 'wp-row sel' : 'wp-row' },
+          el('td', { style: `font-weight:700;color:${roleCol};white-space:nowrap;` }, `${fl.role.toUpperCase()}${fl.isPlayer ? ' ★' : ''}`),
+          el('td', {}, el('strong', {}, fl.callsign), el('span', { class: 'wp-note' }, `${fl.aircraftCount}× ${fl.aircraftLabel}`)),
+          el('td', {},
+            el('span', {}, fl.loadoutLabel),
+            el('span', { class: 'wp-note' }, fl.taskSummary),
+            el('div', { class: 'tgt-badges' }, priEl, secEl)),
+          el('td', { style: 'white-space:nowrap;font-family:ui-monospace,monospace;' },
+            `T+${String(fM).padStart(2, '0')}:${String(fS).padStart(2, '0')}`,
+            el('span', { class: 'wp-note' }, `TOT ${formatTotOffset(fl.totOffsetS)}`)));
+      }),
+    );
+  };
+  const packageCard = m.kind !== 'EVACUATION'
+    ? el('div', { class: 'brief-box' },
+        el('div', { class: 'brief-top' },
+          el('div', { class: 'brief-kicker', style: 'margin-bottom:0;' }, 'COORDINATED ATO STRIKE PACKAGE & TIME-ON-TARGET (TOT)'),
+          pkgTotSummary),
+        el('table', { class: 'wp-table' },
+          el('thead', {}, el('tr', {},
+            el('th', {}, 'Role'), el('th', {}, 'Flight / Aircraft'), el('th', {}, 'Ordnance, Primary & Secondary Targets'), el('th', {}, 'TOT'))),
+          pkgBody))
+    : null;
+
   const leftCol = el('div', { class: 'brief-col' }, flightPlanCard, narrativeCard, tacCard);
-  const rightCol = el('div', { class: 'brief-col' }, milestoneCard, threatCard, supportCard);
+  const rightCol = el('div', { class: 'brief-col' }, packageCard, milestoneCard, threatCard, supportCard);
 
   // ---- Footer Buttons ----
   const backBtn = el('button', { type: 'button', class: 'card brief-btn' }, '← Back to Command Map');
@@ -639,27 +875,63 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   };
   const btnWrap = el('div', { class: 'brief-actions' }, backBtn, resetBtn, launchIpBtn, launchBtn);
   const summary = el('div', { class: 'summary' },
-    `${acLabel} · ${loadout?.name ?? choice.loadout} · ${departLabel} · ${realismDesc}`);
+    `${acLabel} · ${activeLoadoutLabel} · ${departLabel} · ${realismDesc}`);
   const footer = el('footer', {}, summary, btnWrap);
 
+  // ---- Interactive Per-Station Visual Loadout Maker ("Ordnance Hangar") ----
+  const loadoutMakerCard = hasInteractiveHangar
+    ? (() => {
+        const lm = createLoadoutMakerWidget({
+          spec: opts.aircraftSpec!,
+          weapons: opts.weapons!,
+          initialLoadoutId: activeLoadoutId,
+          initialStores: activeStores,
+          depot: c.ordnanceDepot,
+          onChange: (nextLoadout, _sum, presetId) => {
+            activeLoadoutId = presetId;
+            activeLoadoutLabel = nextLoadout.name;
+            activeStores = nextLoadout.stores;
+            activeCustomLoadout = nextLoadout;
+            summary.textContent = `${acLabel} · ${activeLoadoutLabel} · ${departLabel} · ${realismDesc}`;
+            onRouteChanged();
+          },
+        });
+        return el('div', { class: 'brief-box' },
+          el('div', { class: 'brief-top' },
+            el('div', { class: 'brief-kicker', style: 'margin-bottom:0;' },
+              `INTERACTIVE ORDNANCE HANGAR · PER-STATION LOADOUT MAKER (${opts.aircraftSpec!.name.toUpperCase()})`),
+            el('span', { class: 'wp-note', style: 'margin:0;' },
+              'Click any wing, cheek, or internal-bay station · Live Weight, External Drag, Supercruise & Fuel Recalculation')),
+          lm.element);
+      })()
+    : null;
+
   // Initial render
+  renderSamBadge();
   renderFuelBanner();
+  renderPackageCard();
   renderWaypointTable();
   syncToolbar();
   redrawMap();
   updateLaunchButtonLabel();
 
   root.replaceChildren(
-    el('div', { class: 'sheet brief-sheet' }, head, fuelBanner, mapCard, el('div', { class: 'brief-grid' }, leftCol, rightCol)),
+    el('div', { class: 'sheet brief-sheet' }, head, fuelBanner, mapCard, loadoutMakerCard, el('div', { class: 'brief-grid' }, leftCol, rightCol)),
     footer,
   );
   root.hidden = false;
+  requestAnimationFrame(() => renderRouteProfile());
   launchBtn.focus({ preventScroll: true });
 
   return new Promise<BriefingOutcome>((resolve) => {
     const finish = (action: BriefingResult): void => {
       window.removeEventListener('keydown', onKey);
-      const outcome: BriefingOutcome = { action, waypoints: waypoints.map((w) => ({ ...w })) };
+      const outcome: BriefingOutcome = {
+        action,
+        waypoints: waypoints.map((w) => ({ ...w })),
+        customLoadout: activeCustomLoadout,
+        loadoutId: activeLoadoutId,
+      };
       if (action === 'launch' || action === 'launch-ip') {
         root.classList.add('leaving');
         window.setTimeout(() => {

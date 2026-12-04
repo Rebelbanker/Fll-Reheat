@@ -148,6 +148,8 @@ describe('airbrake, sea impact plumes, moving fleet, autopilot, F-4J gunpod & AI
     eng.strike.designatedUid = 'sam-1';
 
     const wm = new WingmanDirector('f-4j');
+    wm.state.weapons.push({ weaponId: 'agm-65d', name: 'AGM-65D Maverick', weaponClass: 'agm-tv', count: 2 });
+    wm.state.agmLeft = 2;
     expect(wm.state.callsign).toBe('DEVIL 2');
     wm.spawnInFormation(sim.state);
     expect(wm.state.active).toBe(true);

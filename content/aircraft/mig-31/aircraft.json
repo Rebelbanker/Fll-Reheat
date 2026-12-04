@@ -822,6 +822,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -849,6 +853,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -952,46 +960,6 @@
       }
     ]
   },
-  "countermeasures": {
-    "dispensers": [
-      {
-        "id": "cm-fl",
-        "name": "flare dispenser",
-        "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 30,
-        "posM": [
-          -7.37,
-          -0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -0.5,
-          -0.35,
-          0.8
-        ],
-        "ejectMs": 30
-      },
-      {
-        "id": "cm-ch",
-        "name": "chaff dispenser",
-        "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 60,
-        "posM": [
-          -7.37,
-          0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -1,
-          0.2,
-          0.2
-        ],
-        "ejectMs": 30
-      }
-    ]
-  },
   "visual": {
     "model": "mig-31.procedural",
     "yawDeg": 0,
@@ -1043,7 +1011,7 @@
         "limits.machMax"
       ],
       "status": "cited",
-      "note": "Mikoyan MiG-31 Foxhound published specs: length 22.69 m, span 13.46 m, wing area 61.6 m2, empty 21,820 kg, fuel 16,350 kg, twin D-30F6 (93.2 kN dry / 152 kN reheat), Mach 2.83."
+      "note": "Mikoyan MiG-31 Foxhound published specs: length 22.69 m, span 13.46 m, wing area 61.6 m2, empty 21,820 kg, fuel 16,350 kg, twin D-30F6 (93.2 kN dry / 152 kN reheat), Mach 2.83. Historical 1986 audit: baseline operational MiG-31 (Izdeliye 01) interceptors flew without chaff/flare dispensers installed."
     },
     {
       "fields": [
@@ -1057,8 +1025,7 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."

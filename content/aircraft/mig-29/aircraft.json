@@ -822,6 +822,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -849,6 +853,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -956,9 +964,9 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "BVP-30-26M fin-root flare dispenser",
         "kind": "flare",
-        "cartridge": "mju-7",
+        "cartridge": "app-50-flare",
         "count": 30,
         "posM": [
           -5.63,
@@ -974,9 +982,9 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "BVP-30-26M fin-root chaff dispenser",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 30,
         "posM": [
           -5.63,
@@ -1057,11 +1065,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "MiG-29 (9.12) Fulcrum-A carried twin BVP-30-26M fin-root dispensers (60x 26mm cartridges total: 30 flares, 30 chaff)."
     }
   ]
 }

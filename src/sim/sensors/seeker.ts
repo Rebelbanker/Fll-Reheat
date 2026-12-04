@@ -82,6 +82,10 @@ export interface SeekerObservation {
   blocked: string | null;
   /** Extra tracking angle jitter from low-altitude ground/sea multipath reflections, degrees. */
   multipathDeg?: number;
+  /** Target engine afterburner setting [0..1] for throttle-aware IRCCM flare rejection. */
+  irTargetReheat?: number;
+  /** Target dry military engine throttle setting [0..1] for throttle-aware IRCCM flare rejection. */
+  irTargetPower?: number;
 }
 
 export interface SeekerState {
@@ -148,6 +152,31 @@ export function trackingJitterDeg(spec: SeekerSpec, snr: number): number {
   return spec.noiseDeg * Math.sqrt(spec.loseSnr / Math.max(snr, spec.loseSnr * 0.05));
 }
 
+/**
+ * Effective IR flare rejection factor combining baseline seeker IRCCM with live target throttle state.
+ * Keeping afterburners lit boosts modern IRCCM discrimination (AIM-9L/R-73); chopping toward idle cuts it.
+ * Dry military cruise (reheat === 0, power >= 0.45) stays at exact baseline `decoyRejection`.
+ */
+export function effectiveIrDecoyRejection(spec: SeekerSpec, targetObs?: SeekerObservation): number {
+  if (spec.kind !== 'ir' || !spec.ir) return 1;
+  const baseRej = spec.ir.decoyRejection;
+  if (!targetObs || (targetObs.irTargetReheat === undefined && targetObs.irTargetPower === undefined)) {
+    return baseRej;
+  }
+  const reheat = clamp(targetObs.irTargetReheat ?? 0, 0, 1);
+  const power = clamp(targetObs.irTargetPower ?? 0.85, 0, 1);
+  if (baseRej <= 1.05) {
+    return baseRej * (1 + reheat * 0.15);
+  }
+  if (reheat > 0.05) {
+    return baseRej * (1 + reheat * (baseRej - 1) * 2.4);
+  }
+  if (power < 0.45) {
+    return baseRej * (0.55 + 0.45 * clamp(power / 0.45, 0, 1));
+  }
+  return baseRej;
+}
+
 export interface SeekerStepOptions {
   /** Held on the carrier's nose until it locks (a missile on the rail before the pilot uncages it). */
   caged?: boolean;
@@ -177,14 +206,17 @@ export function stepSeeker(spec: SeekerSpec, s: SeekerState, obs: SeekerObservat
   const why = (o: SeekerObservation | undefined): string =>
     !o ? 'gone' : o.blocked ?? (o.snr < spec.loseSnr ? 'weak signal' : !inView(o) ? 'outside view' : 'lost');
 
+  const primaryRealObs = obs.find((x) => !x.decoy && x.blocked === null && x.snr > 0);
+  const effRej = effectiveIrDecoyRejection(spec, primaryRealObs);
+
   // Look for something to lock: the strongest thing in view above the lock threshold, which must stay there for the settling time.
   const lockCandidate = (): SeekerObservation | null => {
     let best: SeekerObservation | null = null;
     for (const o of obs) {
       if (!seen(o, spec.acquireSnr) || !inView(o)) continue;
       // While reacquiring after a loss, the real target wins over a decoy of similar strength.
-      const score = o.decoy ? o.snr : o.snr * (spec.ir?.decoyRejection ?? 1);
-      const bestScore = best ? (best.decoy ? best.snr : best.snr * (spec.ir?.decoyRejection ?? 1)) : -1;
+      const score = o.decoy ? o.snr : o.snr * effRej;
+      const bestScore = best ? (best.decoy ? best.snr : best.snr * effRej) : -1;
       if (score > bestScore) best = o;
     }
     return best;
@@ -224,10 +256,16 @@ export function stepSeeker(spec: SeekerSpec, s: SeekerState, obs: SeekerObservat
       // Everything it cannot tell apart from what it follows: what it can see inside its beam around where it looks (a radar's range and
       // Doppler gates were applied when it looked; anything it can tell apart arrives blocked). The thing it follows may have moved a little
       // beyond the edge since the last look.
-      const rej = spec.ir?.decoyRejection ?? 1;
       const blendHalf = ((spec.beamDeg ?? spec.fovDeg) / 2) * DEG;
-      const weight = (x: SeekerObservation) => (x.decoy ? x.snr / rej : x.snr);
-      const blend = obs.filter((x) => x.blocked === null && x.snr > 0 && angleBetween(s.pointing, x.dir) <= blendHalf + (x.id === s.trackedId ? maxTurn : 0));
+      const weight = (x: SeekerObservation) => (x.decoy ? x.snr / effRej : x.snr);
+      const blend = obs.filter((x) => {
+        if (x.blocked !== null || x.snr <= 0) return false;
+        const terminalMargin = (!x.decoy && x.id === s.trackedId && x.rangeM < 260)
+          ? Math.min(8 * DEG, (1 - x.rangeM / 260) * 8 * DEG)
+          : 0;
+        const cap = blendHalf + (x.id === s.trackedId ? maxTurn + terminalMargin : 0);
+        return angleBetween(s.pointing, x.dir) <= cap;
+      });
       const total = blend.reduce((a, x) => a + x.snr, 0);
       if (blend.length === 0 || total < spec.loseSnr) {
         const o = obs.find((x) => x.id === s.trackedId);
@@ -256,7 +294,10 @@ export function stepSeeker(spec: SeekerSpec, s: SeekerState, obs: SeekerObservat
       s.aim = length(sum) > 1e-12 ? normalize(sum) : best.dir;
       // Follow that middle. The turn rate of the line is filtered, so memory keeps looking in a sensible place.
       const before = s.pointing;
-      s.pointing = rotateTowards(s.pointing, s.aim, maxTurn);
+      const terminalSlewBoost = (!best.decoy && best.id === s.trackedId && best.rangeM < 220)
+        ? 1 + (1 - best.rangeM / 220) * 1.1
+        : 1;
+      s.pointing = rotateTowards(s.pointing, s.aim, maxTurn * terminalSlewBoost);
       const turn = cross(before, s.pointing);
       const k = clamp(dt / 0.25, 0, 1);
       s.rate = add(scale(s.rate, 1 - k), scale(turn, k / Math.max(dt, 1e-6)));

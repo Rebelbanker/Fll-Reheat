@@ -9,6 +9,7 @@ import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveToggle, type LiveToggle } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
+import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
 import type { CockpitBuild, CockpitEye } from './tsr2Cockpit';
 
 // Dedicated McDonnell Douglas F-4J Phantom II front cockpit (1969 USMC VMFA-232 Red Devils layout).
@@ -37,13 +38,15 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
 
   // ---------------- materials ----------------
   const stripeTex = stripeTexture();
+  const CRINKLE = cockpitCrinkleMaps();
+  const PANEL_TEX = cockpitPanelMaps();
   const M = {
-    tub: new MeshStandardMaterial({ color: '#5b6268', roughness: 0.84, metalness: 0.05, side: DoubleSide }),
-    tubDark: new MeshStandardMaterial({ color: '#383d42', roughness: 0.88, side: DoubleSide }),
-    antiGlare: new MeshStandardMaterial({ color: '#151719', roughness: 0.97, side: DoubleSide }),
-    frame: new MeshStandardMaterial({ color: '#2b2f34', roughness: 0.56, metalness: 0.28 }),
-    frameDark: new MeshStandardMaterial({ color: '#1d2024', roughness: 0.66, metalness: 0.16 }),
-    bezel: new MeshStandardMaterial({ color: '#17191c', roughness: 0.52, metalness: 0.12 }),
+    tub: new MeshStandardMaterial({ color: '#5b6268', roughness: 0.78, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
+    tubDark: new MeshStandardMaterial({ color: '#383d42', roughness: 0.84, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
+    antiGlare: new MeshStandardMaterial({ color: '#151719', roughness: 0.95, bumpMap: CRINKLE.bumpMap, bumpScale: 0.005, roughnessMap: CRINKLE.roughnessMap, side: DoubleSide }),
+    frame: new MeshStandardMaterial({ color: '#2b2f34', roughness: 0.54, metalness: 0.30, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.003, roughnessMap: PANEL_TEX.roughnessMap }),
+    frameDark: new MeshStandardMaterial({ color: '#1d2024', roughness: 0.62, metalness: 0.20, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.003 }),
+    bezel: new MeshStandardMaterial({ color: '#17191c', roughness: 0.52, metalness: 0.16, bumpMap: CRINKLE.bumpMap, bumpScale: 0.003 }),
     knob: new MeshStandardMaterial({ color: '#111315', roughness: 0.42 }),
     grip: new MeshStandardMaterial({ color: '#26292d', roughness: 0.54 }),
     metal: new MeshStandardMaterial({ color: '#aeb4ba', roughness: 0.28, metalness: 0.86 }),
@@ -86,22 +89,28 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
       .replace(
         '#include <dithering_fragment>',
         `#include <dithering_fragment>
-        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);
-        gl_FragColor.rgb += vec3(0.45, 0.62, 0.78) * canFresnel * 0.14;
-        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.12, 0.0, 0.45);
+        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.2);
+        vec3 arTint = mix(vec3(0.42, 0.64, 0.78), vec3(0.76, 0.68, 0.52), smoothstep(0.35, 0.9, canFresnel));
+        gl_FragColor.rgb += arTint * canFresnel * 0.15;
+        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.11, 0.0, 0.42);
         if (uRain > 0.01) {
-          float speed = mix(0.6, 4.8, clamp(uFlow, 0.0, 1.0));
-          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 18.0, -vCanopyPos.z * 14.0);
-          vec2 cellA = floor(vec2(gUv.x, gUv.y - uTime * speed));
-          vec2 fA = fract(vec2(gUv.x, gUv.y - uTime * speed));
+          float speed = mix(0.55, 4.4, clamp(uFlow, 0.0, 1.0));
+          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 22.0, -vCanopyPos.z * 16.0);
+          vec2 pA = vec2(gUv.x, gUv.y + uTime * speed);
+          vec2 cellA = floor(pA);
+          vec2 fA = fract(pA);
           float hA = rHash(cellA);
-          float dropA = smoothstep(0.28, 0.04, length((fA - vec2(0.5, 0.5)) * vec2(1.4, mix(0.9, 0.24, clamp(uFlow, 0.0, 1.0))))) * step(0.68, hA);
-          vec2 cellB = floor(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
-          vec2 fB = fract(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
-          float dropB = smoothstep(0.24, 0.03, length((fB - vec2(0.5, 0.5)) * vec2(1.5, mix(1.0, 0.22, clamp(uFlow, 0.0, 1.0))))) * step(0.74, rHash(cellB));
-          float rainMask = clamp((dropA + dropB * 0.8) * uRain, 0.0, 1.0);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.76, 0.84, 0.92), rainMask * 0.65);
-          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.28, 0.0, 0.52);
+          vec2 jA = vec2(0.25 + 0.5 * rHash(cellA + 3.1), 0.25 + 0.5 * rHash(cellA + 7.9));
+          float stretch = mix(1.0, 0.18, clamp(uFlow, 0.0, 1.0));
+          float dropA = smoothstep(0.18, 0.02, length((fA - jA) * vec2(1.8, stretch))) * step(0.76, hA);
+          vec2 pB = vec2(gUv.x * 1.65 + 7.3, gUv.y * 1.35 + uTime * speed * 1.32);
+          vec2 cellB = floor(pB);
+          vec2 fB = fract(pB);
+          vec2 jB = vec2(0.25 + 0.5 * rHash(cellB + 5.4), 0.25 + 0.5 * rHash(cellB + 11.2));
+          float dropB = smoothstep(0.15, 0.02, length((fB - jB) * vec2(2.0, stretch * 0.9))) * step(0.80, rHash(cellB));
+          float rainMask = clamp((dropA + dropB * 0.75) * uRain, 0.0, 1.0);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.84, 0.90, 0.96), rainMask * 0.58);
+          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.20, 0.0, 0.44);
         }`,
       );
   };

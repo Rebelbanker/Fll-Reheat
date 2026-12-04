@@ -810,6 +810,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -837,6 +841,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -944,10 +952,10 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "APP-50A dorsal flare dispenser",
         "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 32,
+        "cartridge": "app-50-flare",
+        "count": 24,
         "posM": [
           -7.32,
           -0.7,
@@ -962,10 +970,10 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "APP-50A dorsal chaff dispenser",
         "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 64,
+        "cartridge": "app-50-chaff",
+        "count": 30,
         "posM": [
           -7.32,
           0.7,
@@ -1045,11 +1053,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Su-24M Fencer-D carried APP-50A dorsal dispensers (54x 50mm cartridges standard: 24 flares, 30 chaff)."
     }
   ]
 }

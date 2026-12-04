@@ -60,23 +60,40 @@ export interface StationSpec {
   /** A pylon that is fitted only when something hangs on it: its own weight and drag. 0 for bays and built-in rails. */
   pylonMassKg: number;
   pylonDragAreaM2: number;
+  /** Optional F-111-style BRU-3/A Multiple Ejection Rack (MER) max store count on this pylon (up to 6). */
+  merMaxCount?: number;
+  /** Optional total structural weight rating (kg) when carrying a multi-store MER/TER rack. */
+  merMaxKg?: number;
 }
 
-/** A named set of stores, as chosen on the quick-start screen. */
+/** One station assignment inside a LoadoutSpec (optional `count` > 1 mounts an F-111-style TER/MER rack). */
+export interface LoadoutStoreEntry {
+  station: string;
+  weapon: string;
+  count?: number;
+}
+
+/** A named set of stores, as chosen on the quick-start screen or briefing hangar. */
 export interface LoadoutSpec {
   id: string;
   name: string;
   blurb: string;
-  /** station id -> weapon id. */
-  stores: Array<{ station: string; weapon: string }>;
+  /** station id -> weapon id (plus optional MER/TER count). */
+  stores: LoadoutStoreEntry[];
   /** Not yet flyable: the build that brings it (shown greyed on the screen until then). */
   comingIn?: string;
 }
 
-/** One store actually on the aircraft. */
+/** One store actually on the aircraft (a 6-store MER expands into 6 individually fireable CarriedStore entries). */
 export interface CarriedStore {
   station: StationSpec;
   weapon: WeaponSpec;
+  /** Parent pylon ID when mounted on a multi-store MER/TER rack. */
+  rackGroupId?: string;
+  /** 0-based slot index within the MER/TER rack (slot 0 carries the rack beam & pylon). */
+  rackIndex?: number;
+  /** Total initial slots on this MER/TER rack (2, 3, 4, or 6). */
+  rackSize?: number;
 }
 
 /** What the stores do to the aircraft, in the flight model's terms. */
@@ -97,28 +114,119 @@ export interface StoresEffect {
 
 export const NO_STORES: StoresEffect = { massKg: 0, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2: 0, rcsM2: 0, stores: [] };
 
-/** Store drag rises through the transonic: a generic factor on the carriage drag area (estimated). */
+/**
+ * External store drag rises sharply through the transonic & supersonic regimes because external underwing
+ * ordnance breaks the fuselage/wing area-rule cross-section distribution (Hoerner / DATCOM wave-drag rise).
+ * Internal bomb-bay weapons carry ZERO drag penalty while the doors are shut.
+ */
 export const STORE_DRAG_MACH: Table = [
-  [0, 1],
-  [0.8, 1],
-  [0.95, 1.6],
-  [1.1, 2.0],
-  [1.5, 1.7],
-  [2.5, 1.4],
+  [0, 1.0],
+  [0.78, 1.0],
+  [0.92, 1.65],
+  [1.08, 2.75],
+  [1.35, 2.45],
+  [1.80, 2.15],
+  [2.50, 1.90],
 ];
 
 export const storeDragFactor = (mach: number): number => lookup(STORE_DRAG_MACH, mach);
 
+/**
+ * Station aerodynamic installation / mutual wing-store interference multiplier:
+ *  - bay: 0 while doors are shut (internal carriage has zero aerodynamic drag penalty)
+ *  - wingtip: 1.00 (clean wingtip rail acts as a mild endplate)
+ *  - cheek: 1.15 (semi-conformal fuselage pod boundary-layer interference)
+ *  - pylon: 1.35 (swept-wing + pylon + sway-brace + store mutual interference drag)
+ */
+export const STATION_DRAG_INTERFERENCE: Record<StationKind, number> = {
+  bay: 0,
+  wingtip: 1.0,
+  cheek: 1.15,
+  pylon: 1.35,
+};
+
 /** Rough radar cross section of a fitted pylon, X band, square metres (estimated). */
 const PYLON_RCS_M2 = 0.3;
+/** F-111 BRU-3/A Multiple Ejection Rack (MER) beam mass (kg) and low-Mach parasitic drag area (m2). */
+export const MER_BEAM_MASS_KG = 100;
+export const MER_BEAM_DRAG_M2 = 0.055;
+/** Tandem/clustered wake shielding multiplier for additional stores (slots 1..5) on a MER/TER rack. */
+const MER_EXTRA_STORE_DRAG_SCALE = 0.78;
 
 export class LoadoutError extends Error {}
 
-/** Turn a loadout into the stores it puts on which stations, checking every store fits where it is put. */
+/**
+ * Maximum physically legal store count on `station` for `weapon` using an F-111-style BRU-3/A MER / TER.
+ * Returns 1 for non-MER stations, pods, wingtips, bays, and oversized 4 m anti-ship missiles (Sea Eagle).
+ */
+export function maxRackCountFor(station: StationSpec, weapon: WeaponSpec): number {
+  if (station.kind !== 'pylon') return 1;
+  const cap = station.merMaxCount ?? 1;
+  if (cap <= 1) return 1;
+  if (!weapon.carriage.stations.includes('pylon')) return 1;
+  // Never multi-rack targeting/ECM pods, wingtip/AAM rails, or giant 4+ metre Sea Eagle anti-ship missiles
+  if (weapon.class === 'pod' || weapon.class === 'ashm' || weapon.class === 'aam-ir' || weapon.class === 'aam-sarh') return 1;
+  const maxTotalKg = station.merMaxKg ?? station.maxKg;
+  const unitKg = weapon.physical.massKg + (weapon.carriage.launcherMassKg > 0 ? Math.round(weapon.carriage.launcherMassKg * 0.5) : 0);
+  const byMass = Math.floor(Math.max(0, maxTotalKg - MER_BEAM_MASS_KG) / Math.max(1, unitKg));
+  // Compact stores (<= 300 kg, e.g. AGM-65D Maverick, BL755, ALARM) fit up to 6 on a BRU-3/A MER;
+  // heavy 1000 lb bombs / LGBs fit up to 3 on a TER (or 4 on heavy inner pylons)
+  const bySize = weapon.physical.massKg <= 300 && weapon.physical.lengthM <= 3.1 ? 6 : 3;
+  return Math.max(1, Math.min(cap, bySize, byMass));
+}
+
+/** Valid MER/TER rack count choices for UI selectors (e.g. [1, 2, 3, 6] for 6-slot Mavericks, [1, 2, 3] for 1000 lb bombs). */
+export function allowedRackCountsFor(station: StationSpec, weapon: WeaponSpec): number[] {
+  const maxN = maxRackCountFor(station, weapon);
+  if (maxN <= 1) return [1];
+  const presets = [1, 2, 3, 4, 6].filter((n) => n <= maxN);
+  if (!presets.includes(maxN)) presets.push(maxN);
+  return presets;
+}
+
+/** Physical [forward, right, down] local metre offsets around a pylon center for an F-111 BRU-3/A MER / TER.
+ *  Cantilevered forward beneath the wing leading edge so heavy 4×/6× racks keep ground CG well ahead of the main gear
+ *  and leave the trailing-edge blown flaps unobstructed (just like an F-111 / Tornado BRU-3/A installation). */
+function merSlotOffsets(count: number): Vec3Tuple[] {
+  if (count === 2) {
+    return [
+      [0.35, -0.34, 0.12],
+      [0.35, 0.34, 0.12],
+    ];
+  }
+  if (count === 3) {
+    // Classic TER inverted-Y cluster (left shoulder, bottom center, right shoulder), shifted forward onto the main spar
+    return [
+      [0.35, -0.38, 0.10],
+      [0.35, 0, 0.46],
+      [0.35, 0.38, 0.10],
+    ];
+  }
+  if (count === 4) {
+    return [
+      [1.97, -0.36, 0.12],
+      [1.97, 0.36, 0.12],
+      [-0.47, -0.36, 0.12],
+      [-0.47, 0.36, 0.12],
+    ];
+  }
+  // 5 or 6: forward-cantilevered F-111 BRU-3/A tandem 2×3 Multiple Ejection Rack (+0.85 m forward bias, 2.60 m row spacing)
+  const six: Vec3Tuple[] = [
+    [2.15, -0.38, 0.10],
+    [2.15, 0, 0.46],
+    [2.15, 0.38, 0.10],
+    [-0.45, -0.38, 0.10],
+    [-0.45, 0, 0.46],
+    [-0.45, 0.38, 0.10],
+  ];
+  return six.slice(0, count);
+}
+
+/** Turn a loadout into the stores it puts on which stations, expanding F-111 MER/TER multi-rack entries cleanly. */
 export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], weapons: ReadonlyMap<string, WeaponSpec>): CarriedStore[] {
   const out: CarriedStore[] = [];
   const used = new Set<string>();
-  for (const { station, weapon } of loadout.stores) {
+  for (const { station, weapon, count: rawCount } of loadout.stores) {
     const st = stations.find((s) => s.id === station);
     if (!st) throw new LoadoutError(`Loadout "${loadout.id}" uses a station "${station}" the aircraft does not have.`);
     if (used.has(station)) throw new LoadoutError(`Loadout "${loadout.id}" puts two stores on station "${station}".`);
@@ -126,8 +234,39 @@ export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], we
     const w = weapons.get(weapon);
     if (!w) throw new LoadoutError(`Loadout "${loadout.id}" uses a weapon "${weapon}" that has no data file.`);
     if (!w.carriage.stations.includes(st.kind)) throw new LoadoutError(`Loadout "${loadout.id}": a ${w.name} cannot go on a ${st.kind} station ("${station}").`);
-    if (w.physical.massKg > st.maxKg) throw new LoadoutError(`Loadout "${loadout.id}": a ${w.name} (${w.physical.massKg} kg) is too heavy for station "${station}" (${st.maxKg} kg).`);
-    out.push({ station: st, weapon: w });
+    const count = rawCount ?? 1;
+    if (count <= 1) {
+      if (w.physical.massKg > st.maxKg) throw new LoadoutError(`Loadout "${loadout.id}": a ${w.name} (${w.physical.massKg} kg) is too heavy for station "${station}" (${st.maxKg} kg).`);
+      out.push({ station: st, weapon: w });
+    } else {
+      const maxN = maxRackCountFor(st, w);
+      if (count > maxN) {
+        throw new LoadoutError(`Loadout "${loadout.id}": ${count}× ${w.name} exceeds MER/TER capacity (${maxN}×) on station "${station}".`);
+      }
+      const offsets = merSlotOffsets(count);
+      const isMer = count >= 4;
+      const beamMass = isMer ? MER_BEAM_MASS_KG : Math.round(MER_BEAM_MASS_KG * 0.65);
+      const beamDrag = isMer ? MER_BEAM_DRAG_M2 : MER_BEAM_DRAG_M2 * 0.68;
+      for (let i = 0; i < count; i++) {
+        const off = offsets[i]!;
+        const slotStation: StationSpec = {
+          ...st,
+          id: `${st.id}#${i + 1}`,
+          name: `${st.name} (${isMer ? 'MER' : 'TER'} #${i + 1})`,
+          posM: [st.posM[0] + off[0], st.posM[1] + off[1], st.posM[2] + off[2]],
+          // Only slot 0 owns the wing pylon + MER/TER rack beam mass/drag so they are counted once and retained when empty
+          pylonMassKg: i === 0 ? st.pylonMassKg + beamMass : 0,
+          pylonDragAreaM2: i === 0 ? st.pylonDragAreaM2 + beamDrag : 0,
+        };
+        out.push({
+          station: slotStation,
+          weapon: w,
+          rackGroupId: st.id,
+          rackIndex: i,
+          rackSize: count,
+        });
+      }
+    }
   }
   return out;
 }
@@ -136,14 +275,24 @@ export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], we
 export const BAY_DOOR_DRAG_M2 = 0.9;
 
 /**
- * Add up what the stores do to the aircraft. `bayDoors` (0 shut, 1 open) is how far the bomb-bay doors are open: shut, the bay stores add no
- * drag at all; open, the doors, the cavity and the bombs standing in the airstream all do.
+ * Add up what the stores do to the aircraft.
+ * - `bayDoors` (0 shut, 1 open): when shut, internal bay stores add **zero** drag and **zero** RCS; when open,
+ *   the open bay cavity and exposed stores add temporary release-window drag.
+ * - External stations (`pylon`, `cheek`, `wingtip`) apply realistic aerodynamic installation/interference drag
+ *   (`STATION_DRAG_INTERFERENCE`).
+ * - Optional `fittedStations`: external pylons/cheek mounts installed for the sortie still contribute their
+ *   empty pylon mass, residual pylon drag, and RCS even after their ordnance has been fired or dropped.
  */
-export function storesEffect(stores: CarriedStore[], bayDoors = 0): StoresEffect {
+export function storesEffect(
+  stores: CarriedStore[],
+  bayDoors = 0,
+  fittedStations?: ReadonlyArray<StationSpec>,
+): StoresEffect {
   const e: StoresEffect = { massKg: 0, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2: 0, rcsM2: 0, stores };
-  for (const { station, weapon } of stores) {
-    const m = weapon.physical.massKg + weapon.carriage.launcherMassKg + station.pylonMassKg;
-    const [x, y, z] = station.posM;
+  const occupiedIds = new Set<string>();
+  const addMassAt = (m: number, posM: Vec3Tuple): void => {
+    if (m <= 0) return;
+    const [x, y, z] = posM;
     e.massKg += m;
     e.momentKgM.x += m * x;
     e.momentKgM.y += m * y;
@@ -152,13 +301,39 @@ export function storesEffect(stores: CarriedStore[], bayDoors = 0): StoresEffect
     e.inertia.iyy += m * (x * x + z * z);
     e.inertia.izz += m * (x * x + y * y);
     e.inertia.ixz += m * x * z;
+  };
+
+  for (const c of stores) {
+    const { station, weapon } = c;
+    occupiedIds.add(station.id);
+    const launcherKg = (c.rackSize && c.rackSize > 1) ? weapon.carriage.launcherMassKg * 0.5 : weapon.carriage.launcherMassKg;
+    const m = weapon.physical.massKg + launcherKg + station.pylonMassKg;
+    addMassAt(m, station.posM);
     if (station.kind !== 'bay') {
-      e.dragAreaM2 += weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2 + station.pylonDragAreaM2;
-      e.rcsM2 += weapon.physical.rcsM2 + (station.pylonMassKg > 0 ? PYLON_RCS_M2 : 0);
+      const kInt = STATION_DRAG_INTERFERENCE[station.kind];
+      // Tandem/clustered MER stores after slot 0 experience partial wake shielding (0.78×) instead of raw isolated drag
+      const clusterScale = (c.rackIndex ?? 0) > 0 ? MER_EXTRA_STORE_DRAG_SCALE : 1.0;
+      const storeDrag = (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2 * 0.5) * clusterScale;
+      const rawSingleDrag = (c.rackSize && c.rackSize > 1) ? storeDrag : (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2);
+      e.dragAreaM2 += (rawSingleDrag + station.pylonDragAreaM2) * kInt;
+      e.rcsM2 += weapon.physical.rcsM2 * clusterScale + (station.pylonMassKg > 0 ? PYLON_RCS_M2 : 0);
     } else if (bayDoors > 0) {
       e.dragAreaM2 += (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2) * bayDoors;
     }
   }
+
+  // Residual empty-pylon drag, mass & RCS for external pylons/cheek mounts whose weapons have already been expended
+  if (fittedStations) {
+    for (const st of fittedStations) {
+      if (st.kind === 'bay' || occupiedIds.has(st.id)) continue;
+      addMassAt(st.pylonMassKg, st.posM);
+      if (st.pylonDragAreaM2 > 0) {
+        e.dragAreaM2 += st.pylonDragAreaM2 * STATION_DRAG_INTERFERENCE[st.kind];
+      }
+      if (st.pylonMassKg > 0) e.rcsM2 += PYLON_RCS_M2;
+    }
+  }
+
   if (bayDoors > 0) e.dragAreaM2 += BAY_DOOR_DRAG_M2 * bayDoors;
   return e;
 }
@@ -184,6 +359,9 @@ export function storesToDraw(stores: CarriedStore[]): StoreSpec[] {
       lengthM: c.weapon.physical.lengthM,
       diameterM: c.weapon.physical.diameterM,
       retarded: c.weapon.class === 'bomb-retarded',
+      merBeam: Boolean(c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) === 0),
+      merRackSize: c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) === 0 ? c.rackSize : undefined,
+      suppressPylon: Boolean(c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) > 0),
     }));
 }
 

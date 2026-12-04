@@ -1,10 +1,10 @@
-import { DEG, dot, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
+import { DEG, clamp, dot, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
+import { daylightVisualFactor, visualSizeFactor, type SensorEnvironment } from '../sensors/observe';
 import { transmission } from '../sensors/transmission';
-import type { SensorEnvironment } from '../sensors/observe';
 import type { DecoyKind } from '../countermeasures';
 import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
-import type { GroundTarget } from '../combat/groundTargets';
+import { isTargetObscuredBySmoke, type GroundTarget } from '../combat/groundTargets';
 import type { PlayerNavalRadarStatus } from '../combat/navalRadar';
 import type { AirborneRadar, RadarContact } from './radar';
 import type { RwrSystem } from './rwr';
@@ -20,6 +20,9 @@ export type PodMode = 'NONE' | 'STBY' | 'TRACK' | 'MASKED' | 'CLOUD' | 'NIGHT';
 
 export type WsoCalloutPriority = 'normal' | 'urgent';
 
+/** Radio traffic category used by the "Voice Traffic" filter so pilots can mute unnecessary ambient chatter/ATC while keeping combat warnings. */
+export type WsoCalloutCategory = 'critical' | 'tactical' | 'chatter' | 'atc';
+
 export interface WsoCallout {
   callsign: string;
   /** Concise text shown in the cockpit crew comms popup (without callsign prefix). */
@@ -27,6 +30,8 @@ export interface WsoCallout {
   /** Natural spoken phrasing for Web Speech cockpit intercom synthesis. */
   spoken: string;
   priority: WsoCalloutPriority;
+  /** Optional traffic class: 'chatter' & 'atc' are muted when "Essential Voice Only" is enabled. */
+  category?: WsoCalloutCategory;
 }
 
 export type WsoOrder =
@@ -132,6 +137,8 @@ export interface WsoHost {
   weightOnWheels?: boolean;
   fuelKg?: number;
   fuelCapacityKg?: number;
+  /** Player reheat [0..1] so WSO warns to cut burners on IR missile threats. */
+  reheat?: number;
 }
 
 export interface WsoAirThreat {
@@ -139,6 +146,8 @@ export interface WsoAirThreat {
   name: string;
   pos: Vec3;
   vel: Vec3;
+  inReheat?: boolean;
+  visualAreaM2?: number;
 }
 
 export interface WsoIncomingMissile {
@@ -163,9 +172,13 @@ function milesText(rangeM: number): string {
   return r === 1 ? '1 mile' : `${r} miles`;
 }
 
-function angelsStr(altM: number): string {
-  const ang = Math.max(1, Math.round((altM * FT_PER_M) / 1000));
-  return `Angels ${ang}`;
+/** Authentic 1986 NATO hostile altitude brevity (never "Angels", which is friendly-only!). */
+function hostileAltStr(altM: number): string {
+  const ft = Math.max(0, altM * FT_PER_M);
+  if (ft <= 450) return 'on the deck';
+  if (ft <= 1500) return 'low';
+  const k = Math.max(2, Math.round(ft / 1000));
+  return `${k},000 ft`;
 }
 
 function toSpoken(text: string): string {
@@ -261,6 +274,7 @@ export class WsoDirector {
   private lastAutoRadarKey = '';
   private wasNavalTracked = false;
   private wasCapAlerted = false;
+  private wasNavalDistracted = false;
   private simTimeS = 0;
 
   constructor(aircraftId?: string | null) {
@@ -334,6 +348,11 @@ export class WsoDirector {
     }
   }
 
+  /** Mark an incoming missile ID as already announced (prevents duplicate launch speech from event router + WSO tick). */
+  markMissileWarned(missileId: string): void {
+    this.warnedSamIds.add(missileId);
+  }
+
   /** Call out a confirmed air-to-air kill. */
   notifyAirKill(targetName: string): void {
     this.say(`Splash one! ${targetName} going down!`, `kill:air:${targetName}`, 3.0);
@@ -398,7 +417,7 @@ export class WsoDirector {
         }
         ctx.radar.selectedId = best.id;
         ctx.radar.lockSelected();
-        return reply(`Locked ${best.name} STT — ${milesText(best.rangeM)}, ${angelsStr(best.altitudeM)}!`);
+        return reply(`Locked ${best.name} STT — ${milesText(best.rangeM)}, ${hostileAltStr(best.altitudeM)}!`);
       }
       case 'cycleBandit': {
         if (ctx.radar.mode === 'OFF' || ctx.radar.mode === 'SEA' || ctx.radar.mode === 'GMTI') {
@@ -410,7 +429,7 @@ export class WsoDirector {
         const next = airOnly[(curIdx + 1) % airOnly.length]!;
         ctx.radar.selectedId = next.id;
         if (ctx.radar.mode === 'STT') ctx.radar.lockSelected();
-        return reply(`Stepped to ${next.name}, ${milesText(next.rangeM)}, ${angelsStr(next.altitudeM)}.`);
+        return reply(`Stepped to ${next.name}, ${milesText(next.rangeM)}, ${hostileAltStr(next.altitudeM)}.`);
       }
       case 'nextGroundTarget': {
         const hostPos = ctx.hostPos ?? { x: 0, y: 0, z: 0 };
@@ -550,6 +569,12 @@ export class WsoDirector {
     for (const m of activeSams) {
       const d = length(sub(m.pos, host.pos));
       if (m.kind === 'aam-ir') {
+        // 1986 jets have zero IR missile approach warners: WSO/RIO can only spot an IR missile plume visually!
+        const losOpt = !opts.env.los || lineOfSight(opts.env.los, host.pos, m.pos, { k: K_OPTICAL }).clear;
+        const visT = transmission(opts.env.air, host.pos, m.pos, 'visible').t;
+        const sunZ = host.sunElevDeg !== undefined ? Math.sin(host.sunElevDeg * DEG) : opts.env.sunDir.z;
+        const dayF = daylightVisualFactor(sunZ, true);
+        if (!losOpt || visT < 0.18 || d > 6_500 * Math.max(0.5, dayF) * Math.sqrt(visT)) continue;
         if (d < closestIrDist) {
           closestIrDist = d;
           closestIr = m;
@@ -564,8 +589,9 @@ export class WsoDirector {
         const breakDir = rel.relBearingDeg >= 0 ? 'break left' : 'break right';
         if (m.kind === 'aam-ir') {
           const flareNote = this.autoDefend ? ', flares out!' : '!';
+          const cutNote = (host.reheat ?? 0) > 0.15 ? 'cut reheat, ' : '';
           this.say(
-            `Missile launch! ${m.name}, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — ${breakDir}${flareNote}`,
+            `Missile launch! ${m.name}, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — ${cutNote}${breakDir}${flareNote}`,
             `aam:${m.id}`,
             3.0,
             'urgent',
@@ -655,6 +681,12 @@ export class WsoDirector {
           'naval-gci-paint',
           35.0,
         );
+      } else if (!nr.detected && nr.bestBlockedBy === 'distracted' && !this.wasNavalDistracted) {
+        this.say(
+          'Soviet radar fixated on high cover — we\'re masked low!',
+          'naval-distracted',
+          35.0,
+        );
       } else if (!nr.tracked && this.wasNavalTracked && nr.activeRadarShips > 0) {
         const why = nr.bestBlockedBy === 'terrain'
           ? 'terrain masked'
@@ -667,6 +699,7 @@ export class WsoDirector {
       }
       this.wasNavalTracked = nr.tracked;
       this.wasCapAlerted = nr.tracked && capAlerted;
+      this.wasNavalDistracted = !nr.detected && nr.bestBlockedBy === 'distracted';
     }
 
     // 2. Air-to-Air RIO / WSO Duties: Bandit BRA callouts, Check-Six, Auto-STT for BVR SARH, Gimbal Guard
@@ -676,17 +709,35 @@ export class WsoDirector {
       this.announcedBandits.add(hotBandit.id);
       const aspect = hotBandit.closingMs > 60 ? ', hot' : '';
       this.say(
-        `Bandit, ${clockFromDeg(hotBandit.azDeg)}, ${milesText(hotBandit.rangeM)}, ${angelsStr(hotBandit.altitudeM)}${aspect}`,
+        `Bandit, ${clockFromDeg(hotBandit.azDeg)}, ${milesText(hotBandit.rangeM)}, ${hostileAltStr(hotBandit.altitudeM)}${aspect}`,
         `bandit:${hotBandit.id}`,
         14.0,
       );
     }
 
-    // Visual / close bandit callouts (including outside radar cone / behind our six)
+    // Visual / close bandit callouts (respecting optical LOS, cloud/rain, twilight/night, target size,
+    // look-down ground camo, and cockpit rear-window visibility limits)
     if (airborne && opts.airThreats && opts.airThreats.length > 0) {
+      const sunZ = host.sunElevDeg !== undefined ? Math.sin(host.sunElevDeg * DEG) : opts.env.sunDir.z;
       for (const b of opts.airThreats) {
         const rel = relBearingAndRange(host, b.pos);
-        if (rel.rangeM < 11_000 && Math.abs(rel.relBearingDeg) > 115) {
+        const absBrg = Math.abs(rel.relBearingDeg);
+        const isRear = absBrg > 115;
+        const baseCap = isRear ? (p.aircraftId === 'tsr2' ? 4_500 : 7_500) : 11_500;
+        if (rel.rangeM >= baseCap * 1.85) continue;
+        if (opts.env.los && !lineOfSight(opts.env.los, host.pos, b.pos, { k: K_OPTICAL }).clear) continue;
+        const visT = transmission(opts.env.air, host.pos, b.pos, 'visible').t;
+        if (visT < 0.12) continue;
+        const bExt = b as { inReheat?: boolean; visualAreaM2?: number };
+        const dayF = daylightVisualFactor(sunZ, Boolean(bExt.inReheat));
+        const sizeF = visualSizeFactor(bExt.visualAreaM2);
+        const gnd = opts.env.los ? Math.max(0, opts.env.los.heightAt(b.pos.x, b.pos.y)) : 0;
+        const bAgl = Math.max(0, b.pos.z - gnd);
+        const lookDownCamo = rel.elDeg < -4 && bAgl < 650 ? (bExt.inReheat ? 0.55 : 0.35) : 1.0;
+        const effMax = baseCap * Math.sqrt(visT) * dayF * sizeF * lookDownCamo;
+        if (rel.rangeM > effMax) continue;
+
+        if (isRear) {
           this.say(
             `Check six! Bandit, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)} — break!`,
             `six:${b.id}`,
@@ -697,10 +748,10 @@ export class WsoDirector {
             if (opts.dispense('flare')) this.flareCooldownS = 1.6;
           }
           break;
-        } else if (rel.rangeM < 14_000 && !this.announcedBandits.has(b.id)) {
+        } else if (!this.announcedBandits.has(b.id)) {
           this.announcedBandits.add(b.id);
           this.say(
-            `Bandit, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)}, ${angelsStr(b.pos.z)}`,
+            `Bandit, ${clockFromDeg(rel.relBearingDeg)}, ${milesText(rel.rangeM)}, ${hostileAltStr(b.pos.z)}`,
             `visbandit:${b.id}`,
             12.0,
           );
@@ -722,7 +773,7 @@ export class WsoDirector {
       opts.radar.selectedId = hotBandit.id;
       opts.radar.lockSelected();
       this.say(
-        `Locked ${hotBandit.name} STT, ${milesText(hotBandit.rangeM)}, ${angelsStr(hotBandit.altitudeM)} — Fox One ready!`,
+        `Locked ${hotBandit.name} STT, ${milesText(hotBandit.rangeM)}, ${hostileAltStr(hotBandit.altitudeM)} — Fox One ready!`,
         `autostt:${hotBandit.id}`,
         12.0,
       );
@@ -756,11 +807,25 @@ export class WsoDirector {
       }
     } else if (opts.designateGround && airborne && opts.selectedAgWeapon && opts.ground.length > 0) {
       const isAshm = opts.selectedAgWeapon.class === 'ashm';
+      const isArm = opts.selectedAgWeapon.class === 'agm-arm';
       const maxAutoRangeM = isAshm ? 115_000 : 80_000;
       const needsShipReassign = isAshm && rawDesignated && !rawDesignated.destroyed && rawDesignated.type.kind !== 'ship';
       if (!opts.designatedUid || needsShipReassign) {
-        // Automatically acquire the primary strike/maritime target when carrying A/G ordnance so the pilot never has to hunt keys!
-        const autoPick = pickPriorityGroundTarget(host.pos, opts.ground, opts.selectedAgWeapon.class);
+        // Gate automatic target designation to real onboard radar contacts, emitting SAMs (ARM), or clear optical LOS <= 22 km
+        const radarDetectedIds = new Set(opts.radar.contacts.map((c) => c.id));
+        const sensorGround = opts.ground.filter((g) => {
+          if (g.destroyed || g.type.faction === 'nato' || g.type.scoring) return false;
+          if (radarDetectedIds.has(g.uid)) return true;
+          if (isArm && (g.type.kind === 'sam' || g.type.kind === 'radar') && g.type.id !== 'sa-13-telar') return true;
+          const gPos: Vec3 = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) };
+          const d = length(sub(gPos, host.pos));
+          if (d <= 22_000) {
+            const losOk = !opts.env.los || lineOfSight(opts.env.los, host.pos, gPos, { k: K_OPTICAL }).clear;
+            if (losOk) return true;
+          }
+          return false;
+        });
+        const autoPick = pickPriorityGroundTarget(host.pos, sensorGround, opts.selectedAgWeapon.class);
         if (autoPick && (!needsShipReassign || autoPick.type.kind === 'ship') && length(sub(autoPick.pos, host.pos)) <= maxAutoRangeM) {
           opts.designateGround(autoPick.uid);
         }
@@ -872,6 +937,7 @@ export class WsoDirector {
       const dark = pod.pod.daylightOnly && (host.sunElevDeg ?? 20) < 2;
       const losOk = !opts.env.los || lineOfSight(opts.env.los, host.pos, targetPos, { k: K_OPTICAL }).clear;
       const transLaser = transmission(opts.env.air, host.pos, targetPos, 'laser').t;
+      const smokeBlocked = isTargetObscuredBySmoke(designated, opts.ground);
 
       if (dark) {
         st.mode = 'NIGHT';
@@ -883,6 +949,10 @@ export class WsoDirector {
       } else if (!losOk) {
         st.mode = 'MASKED';
         st.laserReason = 'TERRAIN MASKED';
+      } else if (smokeBlocked) {
+        st.mode = 'CLOUD';
+        st.laserReason = 'SMOKE OBSCURED';
+        if (opts.lgbInFlight) this.say('Target popped smoke — laser spot obscured!', 'smoke', 6.0, 'urgent');
       } else if (transLaser < 0.08) {
         st.mode = 'CLOUD';
         st.laserReason = 'CLOUD BLOCKED';
@@ -915,15 +985,17 @@ export class WsoDirector {
       let ok = false;
       let cue = 'MAV: SEARCHING';
       if (designated) {
-        const d = sub(designated.pos, host.pos);
+        const targetPos: Vec3 = { x: designated.pos.x, y: designated.pos.y, z: designated.pos.z + Math.max(2, designated.type.sizeM[2] * 0.5) };
+        const d = sub(targetPos, host.pos);
         const R = length(d);
         const body = qRotateInv(host.q, normalize(d));
         const off = Math.acos(Math.max(-1, Math.min(1, body.x))) / DEG;
-        const losOk = !opts.env.los || lineOfSight(opts.env.los, host.pos, designated.pos, { k: K_OPTICAL }).clear;
-        const irT = transmission(opts.env.air, host.pos, designated.pos, 'ir').t;
+        const losOk = !opts.env.los || lineOfSight(opts.env.los, host.pos, targetPos, { k: K_OPTICAL }).clear;
+        const irT = transmission(opts.env.air, host.pos, targetPos, 'ir').t;
         if (R > 16_000) cue = `MAV: CLOSING ${(R / NM_M).toFixed(1)} NM`;
         else if (off > 30) cue = 'MAV: POINT NOSE AT TGT';
         else if (!losOk) cue = 'MAV: TERRAIN BLOCKED';
+        else if (isTargetObscuredBySmoke(designated, opts.ground) && R > 4_500) cue = 'MAV: SMOKE OBSCURED';
         else if (irT < 0.08) cue = 'MAV: CLOUD BLOCKED';
         else {
           ok = true;
@@ -934,9 +1006,10 @@ export class WsoDirector {
       st.weaponLock = { weaponClass: 'agm-tv', locked: ok, targetUid: ok ? designated!.uid : null, targetName: ok ? designated!.type.name : null, cueText: cue };
     } else if (w.class === 'agm-arm') {
       const em = opts.rwr.primaryEmitter();
-      const targetId = em?.id ?? (designated && (designated.type.kind === 'radar' || designated.type.kind === 'sam') ? designated.uid : null);
-      const targetName = em?.name ?? designated?.type.name ?? null;
-      const rangeM = em?.rangeM ?? (designated ? length(sub(designated.pos, host.pos)) : Infinity);
+      const validDesig = designated && designated.type.id !== 'sa-13-telar' && (designated.type.kind === 'radar' || designated.type.kind === 'sam');
+      const targetId = em?.id ?? (validDesig ? designated!.uid : null);
+      const targetName = em?.name ?? (validDesig ? designated!.type.name : null);
+      const rangeM = em?.rangeM ?? (validDesig ? length(sub(designated!.pos, host.pos)) : Infinity);
       const ok = !!targetId && rangeM <= 93_000;
       if (ok && targetName) this.say(`ALARM locked on ${targetName}, ${milesText(rangeM)} — ready!`, `arm:${targetId}`, 10.0);
       st.weaponLock = {
@@ -944,7 +1017,11 @@ export class WsoDirector {
         locked: ok,
         targetUid: ok ? targetId : null,
         targetName: ok ? targetName : null,
-        cueText: ok ? `ALARM LOCK · ${targetName}` : 'ALARM: NO ACTIVE EMITTER',
+        cueText: ok
+          ? `ALARM LOCK · ${targetName}`
+          : designated?.type.id === 'sa-13-telar'
+            ? 'ALARM: PASSIVE IR (NO RF)'
+            : 'ALARM: NO ACTIVE EMITTER',
       };
     } else if (w.class === 'ashm') {
       // Prefer a locked/selected hostile ship from SEA radar, else designated live ship, else nearest live hostile warship within 110 km (inertial + active terminal radar seeker).

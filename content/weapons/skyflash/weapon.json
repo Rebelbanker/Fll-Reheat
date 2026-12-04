@@ -31,7 +31,8 @@
     "type": "expanding-rod",
     "totalMassKg": 39.5,
     "explosiveKgTnt": 12,
-    "fragments": { "count": 1, "massG": 20000, "speedMs": 1500 }
+    "fragments": { "count": 1150, "massG": 12, "speedMs": 1700 },
+    "sprayHalfAngleDeg": 22
   },
   "fuze": { "type": "proximity-rf", "armingS": 1.5, "proximityM": 12 },
   "provenance": [
@@ -47,9 +48,9 @@
       "note": "Seeker, motor, drag and guidance numbers estimated to give about Mach 4 and roughly 45 km (cited); the TSR-2's radar must keep illuminating the target (W4). Its monopulse receiver sorts echoes by Doppler (CM1): chaff, which moves with the air, only competes with a target flying nearly across its line of sight (within 15 m/s, estimated). Not offered until W4 and not drawn yet."
     },
     {
-      "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
-      "note": "Explosive share, fuze, carriage drag, radar cross section and launcher estimated."
+      "note": "Explosive share, annular fragmentation spray, fuze, carriage drag, radar cross section and launcher estimated."
     }
   ]
 }

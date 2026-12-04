@@ -1,6 +1,8 @@
 import type { CampaignState, TurnDebrief } from '../campaign/engine';
 import { createCampaignSave, exportSaveToFile, upsertBrowserSave } from '../campaign/saves';
 import { formatMissionTime, type SortieSummaryStats, type TimelineTag } from '../mission/debrief';
+import type { TacviewTape } from '../mission/tacviewTape';
+import { createTacviewReplayWidget, type TacviewReplayHandle } from './tacviewReplay';
 
 // Detailed SF2-style Sortie Debrief & Chronological Flight Timeline modal.
 // Works cleanly for BOTH Campaign sorties (integrating the intelligence dispatch & campaign save export)
@@ -32,6 +34,8 @@ const TAG_COLORS: Record<TimelineTag, string> = {
 
 export interface DebriefModalOptions {
   stats: SortieSummaryStats;
+  /** Optional recorded sortie telemetry tape for interactive Post-Sortie Tacview tactical replay. */
+  tape?: TacviewTape | null;
   campaign?: {
     debrief: TurnDebrief;
     nextState: CampaignState;
@@ -40,7 +44,7 @@ export interface DebriefModalOptions {
 }
 
 export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'continue' | 'fly-again'> {
-  const { stats, campaign } = opts;
+  const { stats, tape, campaign } = opts;
   const dialog = document.getElementById('endmission') as HTMLElement;
 
   const totalKills = stats.playerAirKills + stats.playerNavalKills + stats.playerGroundKills;
@@ -151,6 +155,27 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
         }, `${nextState.status === 'victory' ? 'CAMPAIGN VICTORY' : nextState.evacuationFlown ? 'ICELAND EVACUATED — GREENLAND BOUND' : 'REYKJAVÍK CAPTURED — FINAL EVACUATION ORDERED'}: ${nextState.statusReason ?? ''}`),
       );
     }
+    if (nextState.squadron.roster && nextState.squadron.roster.length > 0) {
+      campaignNodes.push(
+        el('div', { class: 'debrief-section' },
+          el('div', { class: 'debrief-sec-h' }, `${nextState.squadron.name.toUpperCase()} — FLIGHT ROSTER & KILL MARKINGS`),
+          ...nextState.squadron.roster.slice(0, 6).map((p) => {
+            const kTot = p.airKills + p.navalKills + p.groundKills;
+            const medals = p.medals.length > 0 ? ` · 🎖 ${p.medals.join(', ')}` : '';
+            const stCol = p.status === 'mia' ? '#ff6b63' : p.isPlayer ? '#7dff8e' : '#cfe5f4';
+            return el('div', {
+              class: 'debrief-list-item',
+              style: `color:${stCol};display:flex;justify-content:space-between;gap:8px;`,
+            },
+              el('span', {}, `${p.callsign} · ${p.rank} ${p.name}${medals}`),
+              el('span', { style: 'opacity:0.88;white-space:nowrap;' },
+                p.status === 'mia'
+                  ? 'MIA'
+                  : `${p.sorties} Sorties · ${kTot} Kills (${p.airKills}A / ${p.navalKills}N / ${p.groundKills}G)`));
+          }),
+        ),
+      );
+    }
     exportNote = el('p', { style: 'margin:6px 0 0;font-size:11.5px;color:#8ad4ff;min-height:14px;' }, '');
     exportBtn = el('button', { type: 'button', class: 'card' }, 'Save Progress (.json)');
     exportBtn.addEventListener('click', () => {
@@ -171,16 +196,40 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
     });
   }
 
-  // Chronological Event Timeline
+  // Chronological Event Timeline (clicking any event jumps the Tacview replay right to that moment!)
+  let replay: TacviewReplayHandle | null = null;
+  const timelineRows: Array<{ row: HTMLElement; timeS: number }> = [];
   const timelineList = el('div', { class: 'debrief-timeline' },
-    ...stats.timeline.map((e) =>
-      el('div', { class: 'debrief-tl-row' },
+    ...stats.timeline.map((e) => {
+      const row = el('div', { class: tape && tape.frames.length >= 2 ? 'debrief-tl-row clickable' : 'debrief-tl-row' },
         el('span', { class: 'debrief-tl-time' }, formatMissionTime(e.timeS)),
         el('span', { class: 'debrief-tl-tag', style: `color:${TAG_COLORS[e.tag]};border-color:${TAG_COLORS[e.tag]}55;` }, e.tag),
         el('span', { class: 'debrief-tl-text' }, e.text),
-      ),
-    ),
+      );
+      if (tape && tape.frames.length >= 2) {
+        row.addEventListener('click', () => {
+          replay?.seekTo(Math.max(0, e.timeS - 1.5), true);
+        });
+      }
+      timelineRows.push({ row, timeS: e.timeS });
+      return row;
+    }),
   );
+
+  let lastActiveIdx = -1;
+  if (tape && tape.frames.length >= 2) {
+    replay = createTacviewReplayWidget(tape, stats.timeline, (t) => {
+      let activeIdx = -1;
+      for (let i = 0; i < timelineRows.length; i++) {
+        if (timelineRows[i]!.timeS <= t + 0.5) activeIdx = i;
+      }
+      if (activeIdx !== lastActiveIdx) {
+        if (lastActiveIdx >= 0) timelineRows[lastActiveIdx]!.row.classList.remove('active');
+        if (activeIdx >= 0) timelineRows[activeIdx]!.row.classList.add('active');
+        lastActiveIdx = activeIdx;
+      }
+    });
+  }
 
   const contLabel = campaign
     ? (campaign.nextState.status === 'victory'
@@ -197,8 +246,9 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
     el('h2', { style: 'margin:0 0 2px;' }, el('span', { style: `color:${tone};` }, headline)),
     el('div', { class: 'debrief-subtitle' }, `${stats.aircraftName} · ${stats.loadoutName} · ${stats.missionTitle} · Flight ${formatMissionTime(stats.durationS).slice(2)}`),
     kpiRow,
+    replay?.element ?? null,
     ...campaignNodes,
-    el('div', { class: 'debrief-tl-head' }, `CHRONOLOGICAL FLIGHT TIMELINE (${stats.timeline.length} events)`),
+    el('div', { class: 'debrief-tl-head' }, `CHRONOLOGICAL FLIGHT TIMELINE (${stats.timeline.length} events${replay ? ' · click any row to jump replay' : ''})`),
     timelineList,
     exportNote,
     el('div', { class: 'buttons', style: 'margin-top:12px;' }, exportBtn, flyAgainBtn, contBtn),
@@ -210,13 +260,20 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
 
   return new Promise<'continue' | 'fly-again'>((resolve) => {
     const done = (result: 'continue' | 'fly-again') => {
+      replay?.dispose();
       window.removeEventListener('keydown', onKey, true);
       dialog.hidden = true;
       dialog.replaceChildren();
       resolve(result);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'Space') {
+      if (e.code === 'Space' && replay) {
+        e.preventDefault();
+        e.stopPropagation();
+        replay.togglePlay();
+        return;
+      }
+      if (e.code === 'Enter' || e.code === 'Escape' || (e.code === 'Space' && !replay)) {
         e.preventDefault();
         e.stopPropagation();
         done('continue');

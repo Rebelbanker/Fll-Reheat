@@ -101,6 +101,22 @@ export function makeSky(): Mesh {
       uniform vec3 sunTint; uniform vec4 skyLight; // skyLight: x day, y twilight, z night, w sun beam
       varying vec3 vDir;
       float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+      float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vnoise2(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      // Wispy high-altitude Arctic cirrus ice streaks (~10 km ceiling, gently domain-warped)
+      float cirrus(vec3 d) {
+        if (d.y < 0.03) return 0.0;
+        vec2 uv = d.xz / (d.y + 0.18) * 1.45;
+        vec2 warp = vec2(vnoise2(uv * 1.4 + 3.1), vnoise2(uv * 1.4 + vec2(9.2, 5.7))) - 0.5;
+        vec2 p = uv * vec2(1.8, 0.55) + warp * 0.85;
+        float f = 0.55 * vnoise2(p * 2.2) + 0.30 * vnoise2(p * 4.9 + 4.3) + 0.15 * vnoise2(p * 10.4 + 1.7);
+        float wisp = smoothstep(0.56, 0.86, f) * smoothstep(0.03, 0.20, d.y) * (1.0 - smoothstep(0.68, 0.96, d.y));
+        return wisp;
+      }
       // Stars: a point in a few of the cells of a fine 3D grid laid over the sky, each with its own brightness.
       float stars(vec3 d) {
         vec3 p = d * 220.0;
@@ -114,19 +130,32 @@ export function makeSky(): Mesh {
         float h = d.y;
         // Richer physical Rayleigh gradient: deeper Arctic cobalt zenith, luminous airglow band right at the horizon.
         vec3 col = mix(horizon, zenith, pow(clamp(h * 1.18, 0.0, 1.0), 0.50));
-        float horizonGlow = exp(-abs(h) * 14.0) * 0.14 * skyLight.x;
+        float horizonGlow = exp(-abs(h) * 13.0) * 0.16 * skyLight.x;
         col += horizon * horizonGlow;
         col = mix(col, below, smoothstep(0.0, -0.12, h));
-        // Sunrise/sunset Rayleigh-Mie horizon band strongest toward the sun.
+        // Sunrise/sunset Rayleigh-Mie horizon band strongest toward the sun + subtle anti-solar Belt of Venus twilight arch.
         vec2 hv = d.xz / max(length(d.xz), 1e-4);
         vec2 sv = sunDir.xz / max(length(sunDir.xz), 1e-4);
-        float toSun = pow(max(dot(hv, sv), 0.0), 2.2);
-        col += vec3(1.0, 0.44, 0.17) * skyLight.y * toSun * exp(-max(h, 0.0) * 5.8) * 0.62 * smoothstep(-0.1, 0.0, h);
+        float sunAz = dot(hv, sv);
+        float toSun = pow(max(sunAz, 0.0), 2.1);
+        float antiSun = pow(max(-sunAz, 0.0), 1.6);
+        col += vec3(1.0, 0.44, 0.17) * skyLight.y * toSun * exp(-max(h, 0.0) * 5.4) * 0.68 * smoothstep(-0.1, 0.0, h);
+        // Belt of Venus: warm dusty-rose band hovering above Earth's blue shadow opposite a low sun
+        float venusBand = exp(-pow((h - 0.085) * 14.0, 2.0)) * antiSun * skyLight.y * 0.24;
+        col += vec3(0.86, 0.48, 0.56) * venusBand;
+        // High-altitude Arctic cirrus filaments catching golden sunlight or pale polar light
+        float cir = cirrus(d) * (0.35 + 0.65 * sunStrength) * (0.25 + 0.75 * skyLight.x);
+        if (cir > 0.002) {
+          float sFwd = max(dot(d, normalize(sunDir)), 0.0);
+          vec3 cirCol = mix(horizon * 1.12, vec3(1.0, 0.95, 0.88) * (0.72 + 0.45 * sunTint), 0.55 + 0.35 * pow(sFwd, 3.0));
+          cirCol = mix(cirCol, vec3(1.0, 0.56, 0.32), skyLight.y * 0.65);
+          col = mix(col, cirCol, clamp(cir * 0.42, 0.0, 0.42));
+        }
         // Dual-lobe Mie forward-scattering solar aureole + crisp solar disc.
         float s = max(dot(d, normalize(sunDir)), 0.0);
-        float mieBroad = pow(s, 5.0) * 0.12 * exp(-max(h, 0.0) * 2.5);
-        float mieTight = pow(s, 28.0) * 0.24;
-        float sunDisc = pow(s, 750.0) * 1.85 * hdrGain;
+        float mieBroad = pow(s, 5.0) * 0.14 * exp(-max(h, 0.0) * 2.4);
+        float mieTight = pow(s, 28.0) * 0.28;
+        float sunDisc = pow(s, 780.0) * 2.05 * hdrGain;
         col += sunTint * (mieBroad + mieTight + sunDisc) * sunStrength;
         col += vec3(0.85, 0.9, 1.0) * stars(d) * skyLight.z * smoothstep(0.0, 0.12, h) * 2.0;
         gl_FragColor = vec4(col, 1.0);

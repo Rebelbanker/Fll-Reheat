@@ -2,33 +2,39 @@ import {
   BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, type Material,
 } from 'three';
 import type { GroundTargetType } from '../../sim';
+import { navalHullMaps } from '../pbrTextures';
 import { buildShipWaterInteraction } from '../shipWake';
 
-// Distinct PBR procedural 3D placeholder models for all 14 strictly authentic 1986 Soviet Northern Fleet ship classes.
+// Distinct PBR procedural 3D models for all 16 strictly authentic 1986 Soviet Northern Fleet ship classes,
+// enhanced with welded steel hull-plate & salt-spray weathering micro-detail maps.
 // Axes match strikeView.ts: bow along -z, beam along x, waterline at y = 0.
 
-const pbr = (color: string, roughness: number, metalness: number) =>
-  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.95 });
+const NAVAL = navalHullMaps();
+const pbr = (color: string, roughness: number, metalness: number, plated = true) =>
+  new MeshStandardMaterial({
+    color, roughness, metalness, envMapIntensity: metalness > 0.6 ? 1.35 : 1.05,
+    ...(plated ? { bumpMap: NAVAL.bumpMap, bumpScale: 0.06, roughnessMap: NAVAL.roughnessMap } : {}),
+  });
 
 const S = {
-  hullGrey: pbr('#5b6772', 0.50, 0.38),      // painted Soviet naval steel hull
-  superGrey: pbr('#6e7b87', 0.54, 0.34),     // painted steel superstructure
-  darkGrey: pbr('#363e45', 0.46, 0.48),      // gun turrets, funnels, masts
-  bridgeGlass: pbr('#1c2a35', 0.12, 0.88),   // glossy dark bridge windows
-  redDeck: pbr('#7e3d35', 0.80, 0.08),       // iconic Soviet navy matte red-oxide weather deck
-  flightDeck: pbr('#2d3238', 0.86, 0.05),    // non-skid Kiev flight deck
-  deckLine: pbr('#d9dfe4', 0.68, 0.04),
-  missileWhite: pbr('#cfd6db', 0.38, 0.18),  // satin-white P-500 / SS-N-22 tubes
-  radarGrey: pbr('#9aa4ad', 0.32, 0.72),     // metallic radar dishes & gantries
-  radomeWhite: pbr('#e6ecf0', 0.34, 0.10),   // fiberglass Top Dome / Balzam golf-ball radomes
-  merchantHull: pbr('#28323b', 0.56, 0.30),
-  merchantBoot: pbr('#7a2e26', 0.65, 0.15),
-  merchantWhite: pbr('#cfd7dc', 0.52, 0.12),
-  mmpRed: pbr('#b43428', 0.48, 0.18),
-  containerBlue: pbr('#365a74', 0.55, 0.25),
-  containerRust: pbr('#8c4932', 0.62, 0.22),
-  cargoOlive: pbr('#4a5539', 0.72, 0.18),
-  skirtRubber: pbr('#1c2024', 0.88, 0.08),
+  hullGrey: pbr('#5b6772', 0.48, 0.40),             // painted Soviet naval steel hull
+  superGrey: pbr('#6e7b87', 0.52, 0.36),            // painted steel superstructure
+  darkGrey: pbr('#363e45', 0.44, 0.52),             // gun turrets, funnels, masts
+  bridgeGlass: pbr('#152430', 0.06, 0.85, false),   // mirror-glossy dark bridge windows
+  redDeck: pbr('#7e3d35', 0.78, 0.08),              // iconic Soviet navy matte red-oxide weather deck
+  flightDeck: pbr('#2a2f35', 0.84, 0.06),           // non-skid Kiev flight deck
+  deckLine: pbr('#d9dfe4', 0.66, 0.04, false),
+  missileWhite: pbr('#cfd6db', 0.36, 0.22, false),  // satin-white P-500 / SS-N-22 tubes
+  radarGrey: pbr('#9aa4ad', 0.28, 0.76, false),     // metallic radar dishes & gantries
+  radomeWhite: pbr('#e6ecf0', 0.32, 0.12, false),   // fiberglass Top Dome / Balzam golf-ball radomes
+  merchantHull: pbr('#28323b', 0.54, 0.34),
+  merchantBoot: pbr('#7a2e26', 0.64, 0.16),
+  merchantWhite: pbr('#cfd7dc', 0.50, 0.14),
+  mmpRed: pbr('#b43428', 0.46, 0.20),
+  containerBlue: pbr('#365a74', 0.54, 0.28),
+  containerRust: pbr('#8c4932', 0.60, 0.24),
+  cargoOlive: pbr('#4a5539', 0.70, 0.18),
+  skirtRubber: pbr('#1c2024', 0.88, 0.08, false),
 };
 
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
@@ -67,7 +73,9 @@ function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isC
 function addMast(g: Group, x: number, yBase: number, z: number, h: number, radarWidth = 5.2): void {
   g.add(box(1.4, h, 1.4, S.darkGrey, x, yBase + h * 0.5, z));
   if (radarWidth > 0) {
-    g.add(box(radarWidth, 2.0, 0.8, S.radarGrey, x, yBase + h + 0.9, z));
+    const dish = box(radarWidth, 2.0, 0.8, S.radarGrey, x, yBase + h + 0.9, z);
+    dish.userData.spinRadS = radarWidth > 6 ? 0.95 : 1.35;
+    g.add(dish);
   }
 }
 

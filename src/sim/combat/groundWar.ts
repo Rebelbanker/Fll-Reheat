@@ -199,7 +199,7 @@ export class GroundWarSystem {
         continue;
       }
 
-      if (gt.mobile && gt.frontId) {
+      if (gt.mobile && gt.frontId && (gt.haltedRemainingS ?? 0) <= 0 && !gt.scoot?.active) {
         // Group formation cohesion: all units sharing the same frontId march in sync so convoy spacing stays crisp
         let dir = formationBearings.get(gt.frontId);
         if (!dir) {

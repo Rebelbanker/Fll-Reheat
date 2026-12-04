@@ -734,6 +734,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -761,6 +765,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -912,9 +920,9 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "APP-50 sponson flare dispensers",
         "kind": "flare",
-        "cartridge": "mju-7",
+        "cartridge": "app-50-flare",
         "count": 48,
         "posM": [
           -15.14,
@@ -930,9 +938,9 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "APP-50 sponson chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 96,
         "posM": [
           -15.14,
@@ -1023,11 +1031,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Beriev A-50 Mainstay (Il-76MD airframe derivative) retained APP-50 rear sponson self-protection dispensers (48 flares, 96 chaff)."
     }
   ]
 }

@@ -734,6 +734,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -761,6 +765,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -912,10 +920,10 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "APP-50R rear-fuselage flare dispensers",
         "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 64,
+        "cartridge": "app-50-flare",
+        "count": 96,
         "posM": [
           -15.14,
           -0.7,
@@ -930,10 +938,10 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "APP-50R rear-fuselage chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 64,
+        "cartridge": "app-50-chaff",
+        "count": 96,
         "posM": [
           -15.14,
           0.7,
@@ -1023,11 +1031,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Il-76MD Candid-B military transport carried APP-50R 50mm countermeasure dispensers in rear fuselage/gear pods (192 rounds modeled: 96 flares, 96 chaff)."
     }
   ]
 }

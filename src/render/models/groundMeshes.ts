@@ -3,12 +3,18 @@ import {
   SphereGeometry, type Material,
 } from 'three';
 import type { GroundTargetType } from '../../sim';
+import { armorMaps } from '../pbrTextures';
 
-// PBR procedural Three.js models for NATO & Soviet Cold War ground vehicles, SAM systems, radars and structures.
+// PBR procedural Three.js models for NATO & Soviet Cold War ground vehicles, SAM systems, radars and structures,
+// enhanced with rolled-steel / concrete micro-relief bump & roughness maps.
 // Axes match strikeView.ts: length along -z (front is -z), width along x, standing on y = 0.
 
-const pbr = (color: string, roughness = 0.72, metalness = 0.18) =>
-  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.75 });
+const ARMOR = armorMaps();
+const pbr = (color: string, roughness = 0.72, metalness = 0.18, textured = true) =>
+  new MeshStandardMaterial({
+    color, roughness, metalness, envMapIntensity: metalness > 0.5 ? 1.1 : 0.82,
+    ...(textured ? { bumpMap: ARMOR.bumpMap, bumpScale: 0.04, roughnessMap: ARMOR.roughnessMap } : {}),
+  });
 
 const M = {
   sovietGreen: pbr('#4a5539', 0.68, 0.22),
@@ -135,6 +141,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       addWheels(g, W, L, 3, 0.56);
       for (const sx of [-0.95, 0.95]) g.add(box(0.75, 0.85, 2.9, trimMat, sx, 2.3, 0.2));
       const dish = box(2.1, 0.75, 0.24, M.grey, 0, 3.35, 0.4);
+      dish.userData.spinRadS = 1.9;
       g.add(dish);
       return g;
     }
@@ -167,14 +174,17 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       g.add(box(W * 0.8, 1.8, L * 0.72, hullMat, 0, 1.2, 0));
       addWheels(g, W, L * 0.75, 3, 0.5);
       g.add(cyl(0.28, 0.35, H * 0.45, 8, M.dark, 0, 2.1 + H * 0.2, 0));
+      const rotor = new Group();
+      rotor.userData.spinRadS = 1.25;
       if (t.id === 'ewr-bar-lock') {
-        g.add(box(6.4, 1.1, 0.35, M.grey, 0, H * 0.78, 0));
-        g.add(box(5.6, 0.95, 0.35, M.lightGrey, 0, H * 0.94, 0));
+        rotor.add(box(6.4, 1.1, 0.35, M.grey, 0, H * 0.78, 0));
+        rotor.add(box(5.6, 0.95, 0.35, M.lightGrey, 0, H * 0.94, 0));
       } else {
         // P-18 Spoon Rest VHF Yagi antenna lattice
-        g.add(box(7.2, 0.25, 0.25, M.lightGrey, 0, H * 0.82, 0));
-        for (const sx of [-3.0, -1.8, -0.6, 0.6, 1.8, 3.0]) g.add(box(0.14, 1.6, 1.8, M.grey, sx, H * 0.82, 0));
+        rotor.add(box(7.2, 0.25, 0.25, M.lightGrey, 0, H * 0.82, 0));
+        for (const sx of [-3.0, -1.8, -0.6, 0.6, 1.8, 3.0]) rotor.add(box(0.14, 1.6, 1.8, M.grey, sx, H * 0.82, 0));
       }
+      g.add(rotor);
       return g;
     }
 
@@ -190,11 +200,14 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
     }
     case 'ihawk-radar': {
       g.add(box(W * 0.7, 0.85, L * 0.7, M.natoDark, 0, 0.55, 0));
+      const hawkRotor = new Group();
+      hawkRotor.userData.spinRadS = 1.6;
       for (const sx of [-0.85, 0.85]) {
         const d = new Mesh(new CylinderGeometry(0.95, 0.28, 0.35, 14).rotateX(Math.PI / 2), M.natoOlive);
         d.position.set(sx, 2.2, -0.2);
-        g.add(d);
+        hawkRotor.add(d);
       }
+      g.add(hawkRotor);
       return g;
     }
     case 'rapier-launcher': {

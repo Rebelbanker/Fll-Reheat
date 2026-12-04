@@ -32,6 +32,7 @@ function emitterMeta(t: GroundTarget): { symbol: string; rangeM: number; lockRan
     if (!ship.rwrSymbol || ship.searchRadarRangeM <= 0) return null;
     return { symbol: ship.rwrSymbol, rangeM: ship.searchRadarRangeM, lockRangeM: ship.lockRadarRangeM };
   }
+  if (id === 'sa-13-telar') return null; // Passive IR SHORAD: zero RF emission!
   if (id === 'sa-10-radar' || id === 'sa-10-tel') return { symbol: '10', rangeM: 140_000, lockRangeM: 75_000 };
   if (id === 'sa-11-radar' || id === 'sa-11-telar') return { symbol: '11', rangeM: 85_000, lockRangeM: 32_000 };
   if (id === 'sa-6-radar' || id === 'sa-6-tel') return { symbol: '6', rangeM: 70_000, lockRangeM: 24_000 };
@@ -131,6 +132,14 @@ export class RwrSystem {
     force = false,
     launchingShooters?: ReadonlySet<string>,
     holdFire = false,
+    samRadarState?: {
+      locking: ReadonlySet<string>;
+      launching: ReadonlySet<string>;
+      suppressed: ReadonlySet<string>;
+      disabled: ReadonlySet<string>;
+      managed?: ReadonlySet<string>;
+      activeGunLocks?: ReadonlySet<string>;
+    },
   ): void {
     if (this.podEcmDb(stores) <= 0) this.ecmOn = false;
     this.accumS += dt;
@@ -143,6 +152,7 @@ export class RwrSystem {
     for (const g of groundTargets) {
       const meta = emitterMeta(g);
       if (!meta) continue;
+      if (samRadarState && (samRadarState.suppressed.has(g.uid) || samRadarState.disabled.has(g.uid))) continue;
       const shipRadar = NAVAL_RADAR_SPECS[g.type.id];
       const mastZ = shipRadar ? shipRadar.mastHeightM : Math.max(3, g.type.sizeM[2]);
       const ePos = { x: g.pos.x, y: g.pos.y, z: g.pos.z + mastZ };
@@ -150,7 +160,7 @@ export class RwrSystem {
       const R = length(d);
       if (R > meta.rangeM || R < 1) continue;
       const horiz = Math.hypot(d.x, d.y);
-      if (shipRadar && horiz > horizonDistanceM(ePos.z, Math.max(0, host.pos.z), K_RADAR)) continue;
+      if (horiz > horizonDistanceM(ePos.z, Math.max(0, host.pos.z), K_RADAR)) continue;
       if (env.los && !lineOfSight(env.los, ePos, host.pos, { k: K_RADAR }).clear) continue;
 
       const body = qRotateInv(host.q, normalize(d));
@@ -158,13 +168,24 @@ export class RwrSystem {
       const lockR = meta.lockRangeM * ecmScale;
       const agl = env.los ? Math.max(0, host.pos.z - Math.max(env.los.heightAt(host.pos.x, host.pos.y), 0)) : host.pos.z;
       const lowAltFactor = agl < 90 ? 0.55 : agl < 200 ? 0.8 : 1.0;
+      const isLaunching = Boolean(samRadarState?.launching.has(g.uid) || launchingShooters?.has(g.uid));
+      const isGunDishLock = g.type.id === 'zsu-23-4' && samRadarState?.activeGunLocks
+        ? samRadarState.activeGunLocks.has(g.uid)
+        : false;
+      const isLocking = (samRadarState?.locking.has(g.uid) ?? false) || isGunDishLock;
+      const isManaged = (samRadarState?.managed?.has(g.uid) ?? false)
+        || (g.type.id === 'zsu-23-4' && Boolean(samRadarState?.activeGunLocks));
       const level: RwrThreatLevel = holdFire
         ? 'search'
-        : launchingShooters?.has(g.uid)
+        : isLaunching
           ? 'launch'
-          : lockR > 0 && R < lockR * lowAltFactor
+          : isLocking
             ? 'lock'
-            : 'search';
+            : isManaged
+              ? 'search'
+              : lockR > 0 && R < lockR * lowAltFactor
+                ? 'lock'
+                : 'search';
       out.push({
         id: g.uid,
         symbol: meta.symbol,
@@ -183,6 +204,7 @@ export class RwrSystem {
       const R = length(d);
       const maxR = a.maxRangeM ?? 110_000;
       if (R > maxR || R < 1) continue;
+      if (Math.hypot(d.x, d.y) > horizonDistanceM(Math.max(50, a.pos.z), Math.max(20, host.pos.z), K_RADAR)) continue;
       if (env.los && !lineOfSight(env.los, a.pos, host.pos, { k: K_RADAR }).clear) continue;
       const body = qRotateInv(host.q, normalize(d));
       const relBearingDeg = Math.atan2(body.y, body.x) / DEG;

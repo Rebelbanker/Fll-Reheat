@@ -93,8 +93,11 @@ describe('Operation Northern Watch — 200 NM -> 12 NM & Egilsstaðir HOT -> Rey
     expect(missions[0]!.aircraft).toBe('tsr2');
 
     const spawned = spawnCampaignWorldTargets(c, flatGround, groundTypes);
-    expect(spawned.length).toBe(c.taskForces.reduce((a, tf) => a + tf.ships.length, 0));
-    expect(spawned.every((g) => g.type.kind === 'ship' && !g.anchored)).toBe(true);
+    const hostileSpawned = spawned.filter((g) => g.type.faction !== 'nato');
+    const natoSpawned = spawned.filter((g) => g.type.faction === 'nato');
+    expect(hostileSpawned.length).toBe(c.taskForces.reduce((a, tf) => a + tf.ships.length, 0));
+    expect(hostileSpawned.every((g) => g.type.kind === 'ship' && !g.anchored)).toBe(true);
+    expect(natoSpawned.some((g) => g.type.id === 'ihawk-launcher')).toBe(true);
   });
 
   it('breaches 12 NM & seizes Egilsstaðir on Turn 2 turning scenario HOT, anchors air-cover vessels, unlocks Anti-Ship first, and tracks clock milestones & runway repair', () => {

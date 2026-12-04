@@ -10,6 +10,7 @@ import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveKnob, liveToggle, type LiveKnob, type LiveToggle } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
+import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
 
 // The front cockpit of a "what if" TSR-2 GR.2: the aircraft as it might have looked after a mid-1980s update, had it
 // gone into RAF service and the Cold War turned hot. Built in code from simple shapes and painted canvas panels.
@@ -65,28 +66,34 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const isPhantom = opts.aircraftId === 'f-4j';
   // ---------------- materials ----------------
   const stripeTex = stripeTexture();
+  const CRINKLE = cockpitCrinkleMaps();
+  const PANEL_TEX = cockpitPanelMaps();
   const M = {
-    tub: new MeshStandardMaterial({ color: isPhantom ? '#5a6066' : '#7d8389', roughness: 0.82, metalness: 0.05, side: DoubleSide }),
-    tubDark: new MeshStandardMaterial({ color: isPhantom ? '#3b4045' : '#4e5357', roughness: 0.88, side: DoubleSide }),
-    antiGlare: new MeshStandardMaterial({ color: '#17181a', roughness: 0.96, side: DoubleSide }),
-    frame: new MeshStandardMaterial({ color: isPhantom ? '#363a3f' : '#6c7278', roughness: 0.62, metalness: 0.2 }),
-    frameDark: new MeshStandardMaterial({ color: '#2f3236', roughness: 0.7, metalness: 0.1 }),
-    bezel: new MeshStandardMaterial({ color: '#1d1f22', roughness: 0.55, metalness: 0.1 }),
+    // 1986 RAF Dark Admiralty Grey (BS381C 632) tub & frames paired with Matte Black (RAL 9005) bezels
+    tub: new MeshStandardMaterial({ color: isPhantom ? '#52585e' : '#4a5258', roughness: 0.80, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
+    tubDark: new MeshStandardMaterial({ color: isPhantom ? '#34393e' : '#2b3136', roughness: 0.86, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
+    antiGlare: new MeshStandardMaterial({ color: '#141618', roughness: 0.95, bumpMap: CRINKLE.bumpMap, bumpScale: 0.005, roughnessMap: CRINKLE.roughnessMap, side: DoubleSide }),
+    frame: new MeshStandardMaterial({ color: isPhantom ? '#363a3f' : '#434b51', roughness: 0.56, metalness: 0.24, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.003, roughnessMap: PANEL_TEX.roughnessMap }),
+    frameDark: new MeshStandardMaterial({ color: '#1d2125', roughness: 0.68, metalness: 0.16, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.003 }),
+    bezel: new MeshStandardMaterial({ color: '#141618', roughness: 0.52, metalness: 0.16, bumpMap: CRINKLE.bumpMap, bumpScale: 0.003 }),
     knob: new MeshStandardMaterial({ color: '#121314', roughness: 0.42 }),
-    grip: new MeshStandardMaterial({ color: '#2c2e32', roughness: 0.55 }),
+    grip: new MeshStandardMaterial({ color: '#272a2e', roughness: 0.55 }),
     metal: new MeshStandardMaterial({ color: '#b3b8bd', roughness: 0.3, metalness: 0.85 }),
     white: new MeshStandardMaterial({ color: '#e6e6e2', roughness: 0.6 }),
-    red: new MeshStandardMaterial({ color: '#b52520', roughness: 0.55 }),
+    red: new MeshStandardMaterial({ color: '#c42722', roughness: 0.52 }),
     stripe: new MeshStandardMaterial({ map: stripeTex, roughness: 0.6 }),
     cushion: new MeshStandardMaterial({ map: cushionTexture(), roughness: 1 }),
-    seatFrame: new MeshStandardMaterial({ color: '#2a2d30', roughness: 0.7, metalness: 0.2 }),
+    seatFrame: new MeshStandardMaterial({ color: '#26292d', roughness: 0.7, metalness: 0.2 }),
     rubber: new MeshStandardMaterial({ color: '#161617', roughness: 0.95 }),
+    visor: new MeshStandardMaterial({ color: '#0d151b', roughness: 0.08, metalness: 0.45 }),
+    helmet: new MeshStandardMaterial({ color: '#cfd6d9', roughness: 0.36, metalness: 0.12 }),
+    crtGlass: new MeshStandardMaterial({ color: '#b8e8cf', transparent: true, opacity: 0.07, roughness: 0.06, metalness: 0.12, depthWrite: false, envMapIntensity: 0.9 }),
     glass: new MeshStandardMaterial({
       color: '#cfe3ea', transparent: true, opacity: 0.08, roughness: 0.04, metalness: 0.05, depthWrite: false, side: DoubleSide,
       envMapIntensity: 0.85,
     }),
     combiner: new MeshStandardMaterial({ color: '#9effc4', transparent: true, opacity: 0.1, roughness: 0.05, depthWrite: false, side: DoubleSide, envMapIntensity: 0.4 }),
-    screen: new MeshStandardMaterial({ color: '#05080a', roughness: 0.15, metalness: 0.2 }),
+    screen: new MeshStandardMaterial({ color: '#030608', roughness: 0.18, metalness: 0.2 }),
   };
   // Procedural canopy Fresnel tint & animated airspeed-swept windshield rain streaks in wet weather!
   const glassUniforms = { uRain: { value: 0 }, uTime: { value: 0 }, uFlow: { value: 1 } };
@@ -110,24 +117,31 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
       .replace(
         '#include <dithering_fragment>',
         `#include <dithering_fragment>
-        // Grazing Fresnel sky sheen along canopy curves (keeps forward HUD glass crystal-clear)
-        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.0);
-        gl_FragColor.rgb += vec3(0.45, 0.62, 0.78) * canFresnel * 0.14;
-        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.12, 0.0, 0.45);
-        // Animated rain droplets & airspeed-swept streaks rushing aft across the curved windscreen
+        // Grazing Fresnel polycarbonate sheen & subtle anti-reflective tint along canopy curves (keeps forward HUD glass crystal-clear)
+        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.2);
+        vec3 arTint = mix(vec3(0.42, 0.64, 0.78), vec3(0.76, 0.68, 0.52), smoothstep(0.35, 0.9, canFresnel));
+        gl_FragColor.rgb += arTint * canFresnel * 0.15;
+        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.11, 0.0, 0.42);
+        // Animated rain beads & airspeed-swept streaks rushing UP & AFT over the curved windscreen
         if (uRain > 0.01) {
-          float speed = mix(0.6, 4.8, clamp(uFlow, 0.0, 1.0));
-          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 18.0, -vCanopyPos.z * 14.0);
-          vec2 cellA = floor(vec2(gUv.x, gUv.y - uTime * speed));
-          vec2 fA = fract(vec2(gUv.x, gUv.y - uTime * speed));
+          float speed = mix(0.55, 4.4, clamp(uFlow, 0.0, 1.0));
+          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 22.0, -vCanopyPos.z * 16.0);
+          // Positive +uTime*speed moves droplets toward smaller -z (aft over the canopy!)
+          vec2 pA = vec2(gUv.x, gUv.y + uTime * speed);
+          vec2 cellA = floor(pA);
+          vec2 fA = fract(pA);
           float hA = rHash(cellA);
-          float dropA = smoothstep(0.28, 0.04, length((fA - vec2(0.5, 0.5)) * vec2(1.4, mix(0.9, 0.24, clamp(uFlow, 0.0, 1.0))))) * step(0.68, hA);
-          vec2 cellB = floor(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
-          vec2 fB = fract(vec2(gUv.x * 1.7 + 7.3, gUv.y * 1.3 - uTime * speed * 1.35));
-          float dropB = smoothstep(0.24, 0.03, length((fB - vec2(0.5, 0.5)) * vec2(1.5, mix(1.0, 0.22, clamp(uFlow, 0.0, 1.0))))) * step(0.74, rHash(cellB));
-          float rainMask = clamp((dropA + dropB * 0.8) * uRain, 0.0, 1.0);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.76, 0.84, 0.92), rainMask * 0.65);
-          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.28, 0.0, 0.52);
+          vec2 jA = vec2(0.25 + 0.5 * rHash(cellA + 3.1), 0.25 + 0.5 * rHash(cellA + 7.9));
+          float stretch = mix(1.0, 0.18, clamp(uFlow, 0.0, 1.0));
+          float dropA = smoothstep(0.18, 0.02, length((fA - jA) * vec2(1.8, stretch))) * step(0.76, hA);
+          vec2 pB = vec2(gUv.x * 1.65 + 7.3, gUv.y * 1.35 + uTime * speed * 1.32);
+          vec2 cellB = floor(pB);
+          vec2 fB = fract(pB);
+          vec2 jB = vec2(0.25 + 0.5 * rHash(cellB + 5.4), 0.25 + 0.5 * rHash(cellB + 11.2));
+          float dropB = smoothstep(0.15, 0.02, length((fB - jB) * vec2(2.0, stretch * 0.9))) * step(0.80, rHash(cellB));
+          float rainMask = clamp((dropA + dropB * 0.75) * uRain, 0.0, 1.0);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.84, 0.90, 0.96), rainMask * 0.58);
+          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.20, 0.0, 0.44);
         }`,
       );
   };
@@ -174,17 +188,17 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const centroid = (pts: Vector3[]) => pts.reduce((a, p) => a.add(p), new Vector3()).multiplyScalar(1 / pts.length);
   const archC = centroid(arch).setY(SILL_Y);
   const hoopC = centroid(hoop).setY(SILL_Y);
-  beamPath(C, arch, 0.05, 0.04, (i) => arch[i]!.clone().add(arch[i + 1]!).multiplyScalar(0.5).sub(archC).normalize(), M.frame);
-  beamPath(C, hoop, 0.075, 0.05, (i) => hoop[i]!.clone().add(hoop[i + 1]!).multiplyScalar(0.5).sub(hoopC).normalize(), M.frame);
-  // Canopy sills (the rails the canopy sits on), each with a yellow-and-black jettison handle.
+  // Slimmed TSR.2 GR.4 canopy arch & windscreen posts for wide, unobstructed low-level & landing sightlines
+  beamPath(C, arch, 0.034, 0.032, (i) => arch[i]!.clone().add(arch[i + 1]!).multiplyScalar(0.5).sub(archC).normalize(), M.frame);
+  beamPath(C, hoop, 0.062, 0.044, (i) => hoop[i]!.clone().add(hoop[i + 1]!).multiplyScalar(0.5).sub(hoopC).normalize(), M.frame);
+  // Slimmed TSR.2 GR.4 canopy sills so the angled left/right front sub-panels stay 100% unobstructed.
   for (const s of [-1, 1]) {
     const pts: Vector3[] = [];
-    for (let d = REAR_D; d <= ARCH_D + 0.001; d += 0.1) pts.push(P(s * (hw(d, SILL_Y) - INSET - 0.012), SILL_Y - 0.012, d));
-    beamPath(C, pts, 0.075, 0.045, () => new Vector3(0, 1, 0), M.frameDark);
+    for (let d = REAR_D; d <= ARCH_D + 0.001; d += 0.1) pts.push(P(s * (hw(d, SILL_Y) - INSET - 0.002), SILL_Y - 0.014, d));
+    beamPath(C, pts, 0.036, 0.028, () => new Vector3(0, 1, 0), M.frameDark);
   }
 
-  // Windscreen: a wide centre panel between two raked posts, and a narrow quarter-light each side. The posts stand about
-  // 20 degrees either side of the nose so the HUD's field of view is clear.
+  // Windscreen: a wide centre panel between two slim raked posts, and a clear quarter-light each side.
   const postBase = (s: number) => P(s * 0.47, -0.33, 1.15);
   const archTopY = top(ARCH_D) - INSET;
   const postTopY = 0.12;
@@ -197,11 +211,11 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     const archSide = arch.filter((p) => Math.sign(p.x) === s && Math.abs(p.x) >= postTopX - 0.01 && p.y <= postTopY + 0.01);
     archSide.sort((a, b) => b.y - a.y);
     glassC.add(fan([postBase(s), postTop(s), ...archSide]), M.glass);
-    const { geo, matrix } = beam(postBase(s), postTop(s), 0.045, 0.04, centreNormal);
+    const { geo, matrix } = beam(postBase(s), postTop(s), 0.028, 0.028, centreNormal);
     C.add(geo, M.frame, matrix);
     // Bottom edge of the quarter-light, along the coaming.
     const corner = archSide[archSide.length - 1]!;
-    const e = beam(postBase(s), corner, 0.035, 0.03, new Vector3(0, 1, 0));
+    const e = beam(postBase(s), corner, 0.028, 0.025, new Vector3(0, 1, 0));
     C.add(e.geo, M.frameDark, e.matrix);
   }
   {
@@ -227,7 +241,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   }
   C.add(quad(P(-0.6, FLOOR_Y, REAR_D), P(0.6, FLOOR_Y, REAR_D), P(0.6, FLOOR_Y, FWD_D), P(-0.6, FLOOR_Y, FWD_D)), M.tubDark);
   C.add(quad(P(-0.6, FLOOR_Y, FWD_D), P(0.6, FLOOR_Y, FWD_D), P(0.6, -0.35, FWD_D), P(-0.6, -0.35, FWD_D)), M.tubDark);
-  // Behind the canopy's rear hoop the top is solid: a roof following the skin back to the rear bulkhead.
+  // Behind the canopy's rear hoop: rear bulkhead partition + helmeted AI Navigator/WSO silhouette & rear CRT glow bounce.
   {
     const rows: Vector3[][] = [];
     for (let d = HOOP_D; d >= REAR_D - 0.001; d -= 0.06) rows.push(outline(d, INSET + 0.01));
@@ -235,6 +249,19 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     const back = outline(REAR_D, INSET + 0.01);
     C.add(fan([P(0, SILL_Y, REAR_D), ...back]), M.tubDark);
     C.add(quad(P(-0.62, FLOOR_Y, REAR_D), P(0.62, FLOOR_Y, REAR_D), P(0.62, SILL_Y, REAR_D), P(-0.62, SILL_Y, REAR_D)), M.tubDark);
+    // Helmeted Navigator/WSO silhouette visible behind the rear bulkhead window when looking aft
+    const wsoZ = -REAR_D + 0.14;
+    const wsoM = (x: number, y: number, z: number) => new Matrix4().makeTranslation(x, y, z);
+    // Recessed dark partition aperture framing the back-seater
+    C.add(new BoxGeometry(0.42, 0.24, 0.02), M.bezel, wsoM(0, -0.04, -REAR_D + 0.012));
+    // Mk.4 / Mk.10 RAF helmet dome, dark smoked visor, black oxygen mask, and flight-suit shoulders
+    C.add(new SphereGeometry(0.115, 16, 12), M.helmet, wsoM(0, -0.02, wsoZ));
+    C.add(new SphereGeometry(0.108, 14, 10, -Math.PI * 0.45, Math.PI * 0.9, Math.PI * 0.22, Math.PI * 0.36), M.visor, wsoM(0, -0.01, wsoZ - 0.015));
+    C.add(new CylinderGeometry(0.032, 0.042, 0.07, 10).rotateX(0.45), M.rubber, wsoM(0, -0.09, wsoZ - 0.085));
+    C.add(new BoxGeometry(0.38, 0.18, 0.18), M.cushion, wsoM(0, -0.22, wsoZ + 0.02));
+    // Rear WSO green CRT bounce strips glowing along the rear bulkhead rim
+    const wsoGlowMat = new MeshBasicMaterial({ color: '#3aff8a', transparent: true, opacity: 0.45, toneMapped: false });
+    C.add(new PlaneGeometry(0.36, 0.018), wsoGlowMat, wsoM(0, -0.155, -REAR_D + 0.025));
   }
   // Consoles: a box each side of the seat.
   for (const s of [-1, 1]) {
@@ -291,18 +318,23 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const hud = new HeadUpDisplay();
   root.add(hud.mesh);
   {
-    // Projector body on the coaming, a small control panel on its face, and the combiner glass in a thin frame.
-    C.add(new BoxGeometry(0.21, 0.085, 0.2), M.bezel, new Matrix4().makeTranslation(0, -0.212, -0.83));
-    C.add(new BoxGeometry(0.17, 0.016, 0.14), M.bezel, new Matrix4().makeTranslation(0, -0.18, -0.81));
-    const hp = new Panel(0.2, 0.07, { center: P(0, -0.212, 0.729), right: new Vector3(1, 0, 0), up: new Vector3(0, 1, 0.12) }, 1800, '#1f2124');
-    hp.text('HUD', -0.075, 0.022, 0.006);
-    hp.dial(-0.06, -0.008, 0.01, [[-120, 'OFF'], [0, ''], [120, 'BRT']], 0.0038);
-    hp.knob(-0.06, -0.008, 0.007, 0.01, 60);
-    hp.text('MODE', 0.0, 0.022, 0.0045);
-    hp.push(0.0, -0.006, 0.026, 0.018, 'NAV', { sizeM: 0.0045 });
-    hp.text('DCLT', 0.055, 0.022, 0.0045);
-    hp.toggle(0.055, -0.006, 0);
+    // Sleek low-profile projector body on the coaming so the full bottom row of the HUD combiner sits completely clear.
+    C.add(new BoxGeometry(0.21, 0.064, 0.19), M.bezel, new Matrix4().makeTranslation(0, -0.232, -0.83));
+    C.add(new BoxGeometry(0.17, 0.012, 0.13), M.bezel, new Matrix4().makeTranslation(0, -0.202, -0.81));
+    const hp = new Panel(0.2, 0.058, { center: P(0, -0.232, 0.734), right: new Vector3(1, 0, 0), up: new Vector3(0, 1, 0.12) }, 1800, '#141618');
+    hp.text('HUD', -0.075, 0.018, 0.0056);
+    hp.dial(-0.06, -0.006, 0.009, [[-120, 'OFF'], [0, ''], [120, 'BRT']], 0.0036);
+    hp.knob(-0.06, -0.006, 0.0065, 0.009, 60);
+    hp.text('NIGHT VIS', 0.005, 0.018, 0.0042, { color: '#7dff9a' });
+    hp.push(0.005, -0.006, 0.044, 0.020, 'FLIR', { sizeM: 0.0050 });
+    hp.text('NVIS', 0.066, 0.018, 0.0042, { color: '#7dff9a' });
+    hp.push(0.066, -0.006, 0.038, 0.020, 'LITE', { sizeM: 0.0046 });
     hp.finish(C, PM, aniso);
+    // Clickable HUD FLIR (Night Vision) & Cockpit NVIS Lighting buttons right on the HUD projector face
+    const flirPad = clickPad(hp, 0.005, -0.006, 0.048, 0.026, 'do:hudFlirToggle');
+    const nvisPad = clickPad(hp, 0.066, -0.006, 0.044, 0.026, 'do:cockpitNvisToggle');
+    pickables.push(flirPad, nvisPad);
+    root.add(flirPad, nvisPad);
     const bottom = HUD_DISTANCE_M * Math.tan(HUD_FIELD.down * Math.PI / 180) - 0.012;
     const topY = HUD_DISTANCE_M * Math.tan(HUD_FIELD.up * Math.PI / 180) + 0.012;
     const half = HUD_DISTANCE_M * 1.12 * Math.tan(HUD_FIELD.right * Math.PI / 180) + 0.012;
@@ -318,23 +350,25 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     C.add(tb.geo, M.frame, tb.matrix);
   }
 
-  // ---------------- instrument panel ----------------
+  // ---------------- instrument panel (1986 BAC TSR.2 GR.4 — 3 Recessed Square CRTs) ----------------
   const atlas = new InstrumentAtlas();
   const atlasLit = new MeshStandardMaterial({ map: atlas.texture, roughness: 0.4, emissiveMap: atlas.texture, emissive: '#5a5a5a' });
   const atlasGlow = new MeshBasicMaterial({ map: atlas.texture, toneMapped: false });
   const map = new MovingMap();
-  const mfdL = new Mfd('Left display', false, 'ADI', map);
-  const mfdC = new Mfd('Centre display', true, 'MAP', map);
-  const mfdR = new Mfd('Right display', false, 'TFR', map);
-  const mfdFuel = new Mfd('Fuel & Range MPD', true, 'FUEL', map);
-  const mfds = [mfdL, mfdC, mfdR, mfdFuel];
+  // Left 5×5" Mono Green CRT (Dynamic Sensor Scope: auto-switches A-A Radar / TFR Profile with Master Mode)
+  const mfdL = new Mfd('Left display', false, 'TFR', map, 512, true);
+  // Center 6×6" 4-Color Vector CRT (Unified Tactical Moving Map + Marconi RWR Threat Ring)
+  const mfdC = new Mfd('Centre display', true, 'MAP', map, 512, false);
+  // Right 5×5" Mono Green CRT (AI-WSO TIALD FLIR Targeting View + Live Stores/MER Strip)
+  const mfdR = new Mfd('Right display', false, 'TGP', map, 512, false);
+  const mfds = [mfdL, mfdC, mfdR];
 
   const tilt = (20 * Math.PI) / 180;
   const panelUp = new Vector3(0, Math.cos(tilt), -Math.sin(tilt));
-  const centre = new Panel(0.6, 0.36, { center: P(0, -0.445, 0.78), right: new Vector3(1, 0, 0), up: panelUp }, 1500);
+  const centre = new Panel(0.62, 0.36, { center: P(0, -0.445, 0.78), right: new Vector3(1, 0, 0), up: panelUp }, 1500, '#141618');
   const yaw = (24 * Math.PI) / 180;
-  const wingL = new Panel(0.22, 0.36, { center: P(-0.3 - Math.cos(yaw) * 0.11, -0.445, 0.78 - Math.sin(yaw) * 0.11), right: new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), up: panelUp }, 1500);
-  const wingR = new Panel(0.22, 0.36, { center: P(0.3 + Math.cos(yaw) * 0.11, -0.445, 0.78 - Math.sin(yaw) * 0.11), right: new Vector3(Math.cos(yaw), 0, Math.sin(yaw)), up: panelUp }, 1500);
+  const wingL = new Panel(0.22, 0.36, { center: P(-0.31 - Math.cos(yaw) * 0.11, -0.445, 0.78 - Math.sin(yaw) * 0.11), right: new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), up: panelUp }, 1500, '#191d20');
+  const wingR = new Panel(0.22, 0.36, { center: P(0.31 + Math.cos(yaw) * 0.11, -0.445, 0.78 - Math.sin(yaw) * 0.11), right: new Vector3(Math.cos(yaw), 0, Math.sin(yaw)), up: panelUp }, 1500, '#191d20');
 
   /** A quad on a panel, textured from part of the atlas. */
   const atlasQuad = (panel: Panel, name: AtlasName, u: number, v: number, w: number, h: number, glow: boolean, round = false) => {
@@ -360,25 +394,30 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     C.add(lip, M.bezel, new Matrix4().makeBasis(panel.right, panel.up, panel.normal).setPosition(panel.at(u, v, 0.012)));
     atlasQuad(panel, name, u, v, dia, dia, false, true);
   };
-  /** A multi-function display: bezel with twenty buttons and the screen. */
-  const mfdUnit = (panel: Panel, mfd: Mfd, u: number, v: number, size = 0.172, screen = 0.128) => {
+  /** Deep-recessed 1986 1:1 square curved CRT display: hooded matte-black cowl, 20 tactile OSBs, curved glass specular cap. */
+  const mfdUnit = (panel: Panel, mfd: Mfd, u: number, v: number, size = 0.164, screen = 0.124) => {
     const m = new Matrix4().makeBasis(panel.right, panel.up, panel.normal);
     const place = (du: number, dv: number, w: number) => m.clone().setPosition(panel.at(u + du, v + dv, w));
-    const t = 0.014;
+    const t = 0.024; // deep-recessed 1986 CRT bezel hood
     const bar = (cu: number, cv: number, bw: number, bh: number) => C.add(new BoxGeometry(bw, bh, t), M.bezel, place(cu, cv, t / 2));
     const side = (size - screen) / 2;
     bar(0, (screen + side) / 2, size, side);
     bar(0, -(screen + side) / 2, size, side);
     bar((screen + side) / 2, 0, side, screen);
     bar(-(screen + side) / 2, 0, side, screen);
-    C.add(new PlaneGeometry(screen + 0.002, screen + 0.002), M.screen, place(0, 0, 0.003));
+    C.add(new PlaneGeometry(screen + 0.003, screen + 0.003), M.screen, place(0, 0, 0.003));
     const scr = new Mesh(new PlaneGeometry(screen, screen), new MeshBasicMaterial({ map: mfd.texture, toneMapped: false }));
-    scr.applyMatrix4(place(0, 0, 0.0035));
+    scr.applyMatrix4(place(0, 0, 0.004));
     art.add(scr);
+    // Subtle convex 1986 CRT glass reflection dome recessed inside the cowl
+    const domeGeo = new SphereGeometry(screen * 0.72, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.22);
+    domeGeo.rotateX(Math.PI / 2);
+    domeGeo.scale(0.95, 0.95, 0.16);
+    glassC.add(domeGeo, M.crtGlass, place(0, 0, -screen * 0.095));
     // Buttons, matching osbScreenPos() in mfd.ts.
     const along = (k: number) => -screen / 2 + screen * (0.16 + 0.17 * k);
     const off = screen / 2 + side * 0.5;
-    const btn = (cu: number, cv: number) => C.add(new BoxGeometry(0.014, 0.011, 0.006), M.knob, place(cu, cv, t + 0.003));
+    const btn = (cu: number, cv: number) => C.add(new BoxGeometry(0.013, 0.010, 0.006), M.knob, place(cu, cv, t + 0.003));
     for (let k = 0; k < 5; k++) {
       btn(along(k), off);
       btn(off, -along(k));
@@ -386,14 +425,13 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
       btn(-off, -along(k));
     }
     // Rocker switches in the corners (brightness, contrast).
-    for (const [cu, cv] of [[-1, 1], [1, 1], [-1, -1], [1, -1]] as const) C.add(new BoxGeometry(0.012, 0.012, 0.007), M.knob, place(cu * off, cv * off, t + 0.0035));
+    for (const [cu, cv] of [[-1, 1], [1, 1], [-1, -1], [1, -1]] as const) C.add(new BoxGeometry(0.011, 0.011, 0.007), M.knob, place(cu * off, cv * off, t + 0.0035));
     // Invisible click target over the whole bezel.
     const pick = new Mesh(new PlaneGeometry(size, size), new MeshBasicMaterial({ visible: false }));
     pick.applyMatrix4(place(0, 0, t + 0.008));
     pick.userData.click = (local: Vector3) => {
-      // local x, y are in metres on the bezel; find the nearest button.
       let best = -1;
-      let bestD = 0.012;
+      let bestD = 0.013;
       for (let i = 0; i < 20; i++) {
         const k = i % 5;
         const [bu, bv] = i < 5 ? [along(k), off] : i < 10 ? [off, -along(k)] : i < 15 ? [along(k), -off] : [-off, -along(k)];
@@ -406,67 +444,79 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     root.add(pick);
   };
 
-  // Centre panel. Top row: left display, up-front controller, right display (the HUD's own readouts are above them).
-  // Under the left display, the basic T of flight instruments: airspeed, attitude and altitude across the top with the
-  // heading indicator under the attitude indicator, then angle of attack and climb rate. Under the right display: the
-  // engine monitor, fuel, g and the clock. The colour display (the moving map) sits low in the middle, as in the Tornado.
-  // There are no switches on this panel: those are on the side consoles.
+  // Centre panel:
+  //  - Glareshield bar (top): 3-way clickable Master Mode (NAV / A-A / A-G), BAY AUTO/OPEN toggle, CMDS (CHF/FLR)
+  //  - Three deep-recessed 1:1 square CRTs across prime sightline:
+  //      Left 5×5" Mono Green (A-A Radar / TFR Profile), Center 6×6" 4-Color (Map + Marconi RWR), Right 5×5" Mono Green (WSO FLIR + Stores)
+  //  - Mechanical Standby Dials directly beneath Center CRT: ASI, Standby ADI, Altimeter (+ AoA & G-meter flanking)
   centre.cornerScrews();
-  mfdUnit(centre, mfdL, -0.2, 0.07);
-  mfdUnit(centre, mfdR, 0.2, 0.07);
-  mfdUnit(centre, mfdC, 0, -0.08);
+  mfdUnit(centre, mfdL, -0.214, 0.012, 0.168, 0.128);
+  mfdUnit(centre, mfdC, 0, 0.010, 0.194, 0.150);
+  mfdUnit(centre, mfdR, 0.214, 0.012, 0.168, 0.128);
   {
-    // Countermeasures (Chaff / Flare) live digital display immediately beneath the HUD glare shield.
-    centre.rect(0, 0.149, 0.19, 0.044, '#141619', 'rgba(255,255,255,0.28)');
-    centre.text('CHAFF   /   FLARE', 0, 0.167, 0.0036, { color: '#9aa4ac' });
+    // Upper glareshield combat bar: Master Mode (NAV / A-A / A-G) left, CMDS middle, Weapons Bay AUTO/OPEN right
+    centre.rect(-0.19, 0.146, 0.195, 0.046, '#101214', 'rgba(130,255,165,0.32)');
+    centre.text('MASTER MODE', -0.19, 0.164, 0.0038, { color: '#9ee6b2' });
+    centre.push(-0.245, 0.138, 0.052, 0.022, 'NAV', { sizeM: 0.0052 });
+    centre.push(-0.190, 0.138, 0.052, 0.022, 'A-A', { sizeM: 0.0052 });
+    centre.push(-0.135, 0.138, 0.052, 0.022, 'A-G', { sizeM: 0.0052 });
 
-    // Up-front controller (radio and navigation keypad) below the Chaff/Flare display.
-    const u0 = 0;
-    const v0 = 0.074;
-    centre.rect(u0, v0, 0.19, 0.088, '#1a1c1f', 'rgba(255,255,255,0.25)');
-    const keys = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['CLR', '0', 'ENT']];
-    keys.forEach((row, r) => row.forEach((k, cIdx) => centre.push(u0 + 0.034 + cIdx * 0.019, v0 + 0.028 - r * 0.018, 0.016, 0.014, k, { sizeM: k.length > 1 ? 0.0034 : 0.0052 })));
-    ['TCN', 'ILS', 'UHF', 'IFF'].forEach((k, i) => centre.push(u0 - 0.083, v0 + 0.028 - i * 0.018, 0.02, 0.014, k, { sizeM: 0.0036 }));
-    centre.text('UP FRONT CONTROL', u0 - 0.03, v0 - 0.037, 0.0036);
-    atlasQuad(centre, 'ufc', u0 - 0.03, v0 + 0.012, 0.085, 0.024, true);
-    centre.rect(u0 - 0.03, v0 + 0.012, 0.089, 0.028, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.4)');
+    centre.rect(0.0, 0.146, 0.172, 0.046, '#101214', 'rgba(255,255,255,0.28)');
+    centre.text('CHAFF  /  FLARE', 0.0, 0.164, 0.0036, { color: '#9aa4ac' });
+
+    centre.rect(0.19, 0.146, 0.195, 0.046, '#101214', 'rgba(255,196,80,0.35)');
+    centre.text('INTERNAL BAY', 0.155, 0.164, 0.0036, { color: '#ffd26a' });
+    centre.push(0.155, 0.138, 0.095, 0.022, 'AUTO / OPEN', { sizeM: 0.0044 });
+    centre.text('WSO', 0.248, 0.164, 0.0036, { color: '#7dff9a' });
+    centre.push(0.248, 0.138, 0.058, 0.022, 'CUE', { sizeM: 0.0048 });
   }
-  // The basic T (left of centre, under the left display).
-  dial(centre, 'asi', -0.266, -0.058, 0.052);
-  dial(centre, 'sadi', -0.196, -0.058, 0.058);
-  dial(centre, 'alt', -0.126, -0.058, 0.052);
-  dial(centre, 'aoa', -0.266, -0.142, 0.052);
-  dial(centre, 'hdg', -0.196, -0.142, 0.056);
-  dial(centre, 'vvi', -0.126, -0.142, 0.052);
-  // Engine monitor, fuel, g and clock (under the right display).
-  atlasQuad(centre, 'emd', 0.2, -0.062, 0.13, 0.081, true);
-  centre.rect(0.2, -0.062, 0.138, 0.089, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.45)');
-  dial(centre, 'fuel', 0.136, -0.142, 0.052);
-  dial(centre, 'gmeter', 0.2, -0.142, 0.052);
-  dial(centre, 'clock', 0.264, -0.142, 0.048);
-  centre.text('TSR-2 GR.2  •  NAV / ATTACK', 0, 0.018, 0.0038, { color: '#9aa0a6' });
+  // Mechanical Standby Row directly beneath the 3 CRTs: ASI, Standby ADI, Altimeter (+ AoA left, G-meter & Clock right)
+  dial(centre, 'aoa', -0.242, -0.134, 0.050);
+  dial(centre, 'asi', -0.148, -0.134, 0.054);
+  dial(centre, 'sadi', -0.058, -0.134, 0.060);
+  dial(centre, 'alt', 0.036, -0.134, 0.054);
+  dial(centre, 'gmeter', 0.132, -0.134, 0.050);
+  dial(centre, 'clock', 0.228, -0.134, 0.050);
+  centre.text('BAC TSR.2 GR.4  •  1986 STRIKE', 0, -0.173, 0.0038, { color: '#95a3ad' });
 
-  // Left wing panel: master warning, fire lamp, the gear and flap lights (the levers are on the left console), and the
-  // navigation computer's screen.
+  // Left wing sub-panel: Master Warning + ENG FIRE + Guarded Red Fire Extinguisher, 3-Green Gear Lights,
+  // TSR.2 Blown-Flap & BLC indicator, and quick-access TFR (ON/OFF + 100/200/500 FT) controls.
   wingL.cornerScrews();
-  atlasQuad(wingL, 'mwarn', 0.03, 0.14, 0.05, 0.025, true);
-  atlasQuad(wingL, 'firel', -0.045, 0.14, 0.05, 0.022, true);
-  atlasQuad(wingL, 'gear', 0.0, 0.07, 0.062, 0.043, true);
-  wingL.rect(0.0, 0.07, 0.066, 0.047, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.45)');
-  wingL.text('GEAR', 0.0, 0.103, 0.0045);
-  atlasQuad(wingL, 'flap', 0.0, 0.0, 0.062, 0.025, true);
-  wingL.text('FLAPS', 0.0, 0.02, 0.0045);
-  atlasQuad(wingL, 'ins', 0.0, -0.1, 0.15, 0.0875, true);
-  wingL.rect(0.0, -0.1, 0.156, 0.094, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.35)');
-  wingL.text('INS  NAVIGATION', 0.0, -0.157, 0.0038);
+  atlasQuad(wingL, 'mwarn', 0.052, 0.146, 0.072, 0.028, true);
+  atlasQuad(wingL, 'firel', -0.032, 0.130, 0.070, 0.026, true);
+  wingL.stripes(-0.038, 0.080, 0.084, 0.030);
+  wingL.push(-0.038, 0.080, 0.072, 0.022, 'EXTING', { sizeM: 0.0046 });
+  wingL.text('HALON FIRE', -0.038, 0.102, 0.0034, { color: '#ff8e80' });
+  atlasQuad(wingL, 'gear', 0.054, 0.082, 0.074, 0.048, true);
+  wingL.rect(0.054, 0.082, 0.078, 0.052, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.45)');
+  wingL.text('GEAR (G)', 0.054, 0.115, 0.0038);
+  atlasQuad(wingL, 'flap', 0.0, 0.012, 0.172, 0.034, true);
+  wingL.rect(0.0, 0.012, 0.178, 0.038, 'rgba(0,0,0,0)', 'rgba(110,255,150,0.42)');
+  wingL.text('BLOWN FLAPS  •  BLC (F)', 0.0, 0.039, 0.0038, { color: '#8effad' });
+  // Quick-click TFR block right on the front-left sub-panel (ON/OFF + 100/200/500 FT)
+  wingL.group(0.0, -0.084, 0.192, 0.124, 'TFR AUTOPILOT');
+  wingL.push(-0.048, -0.056, 0.076, 0.026, 'TFR ON', { sizeM: 0.0046 });
+  wingL.push(0.048, -0.056, 0.076, 0.026, 'ALT FT', { sizeM: 0.0046 });
+  wingL.text('100 · 200 · 500 FT', 0.0, -0.132, 0.0038, { color: '#9ee6b2' });
 
-  // Right wing panel: master caution, fire lamp, radar warning scope and the dedicated Fuel & Range MPD (in the old chaff/flare slot).
+  // Right wing sub-panel: Guarded Master Arm (inboard, prime sightline) + Master Caution, 8-Tile Backlit CWP,
+  // Olympus 22R Vertical Engine & Fuel LED Bar, Stores Jettison, and DAY / NIGHT-NVIS Lighting switch.
   wingR.cornerScrews();
-  atlasQuad(wingR, 'mcaution', -0.03, 0.14, 0.05, 0.025, true);
-  atlasQuad(wingR, 'firer', 0.045, 0.14, 0.05, 0.022, true);
-  dial(wingR, 'rwr', -0.01, 0.055, 0.09);
-  wingR.text('THREAT WARNING', -0.01, -0.006, 0.0042);
-  mfdUnit(wingR, mfdFuel, -0.005, -0.096, 0.152, 0.116);
+  wingR.stripes(-0.044, 0.142, 0.086, 0.032);
+  wingR.text('MASTER ARM', -0.044, 0.165, 0.0036, { color: '#ffd26a' });
+  wingR.push(-0.044, 0.142, 0.074, 0.023, 'ARM/SAFE', { sizeM: 0.0040 });
+  atlasQuad(wingR, 'mcaution', 0.044, 0.134, 0.070, 0.028, true);
+  // Central Warning Panel (CWP — 8 backlit tiles: ENG FIRE, LOW FUEL, TFR OFF, RWR LOCK, BAY OPEN, DAMAGE, BLC ON, MSTR ARM)
+  atlasQuad(wingR, 'caution', 0.0, 0.052, 0.192, 0.112, true);
+  wingR.rect(0.0, 0.052, 0.196, 0.116, 'rgba(0,0,0,0)', 'rgba(255,255,255,0.42)');
+  // Olympus 22R Vertical Engine & Fuel Bar + BINGO FUEL
+  atlasQuad(wingR, 'emd', 0.0, -0.068, 0.192, 0.104, true);
+  wingR.rect(0.0, -0.068, 0.196, 0.108, 'rgba(0,0,0,0)', 'rgba(110,255,150,0.40)');
+  wingR.text('OLYMPUS 22R  •  FUEL', 0.0, -0.008, 0.0036, { color: '#8effad' });
+  // Bottom row: Guarded Stores Jettison + Cockpit Lighting (DAY / NVIS)
+  wingR.stripes(-0.048, -0.146, 0.088, 0.030);
+  wingR.push(-0.048, -0.146, 0.076, 0.022, 'JETTISON', { sizeM: 0.0042 });
+  wingR.push(0.052, -0.146, 0.082, 0.024, 'DAY/NVIS', { sizeM: 0.0042 });
 
   for (const p of [centre, wingL, wingR]) p.finish(C, PM, aniso);
   // Back faces and edges of the panel block (the panel is a slab, not a sheet), and the knee-well undersides.
@@ -640,15 +690,17 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     armLamp: new LiveText(conR, 0, 0.259, 0.238, 0.036),
     navSwitch: liveToggle(conR, -0.06, -0.292, M.metal),
     navLamp: new LiveText(conR, 0.045, -0.293, 0.092, 0.022),
-    cmdsLamp: new LiveText(centre, 0, 0.144, 0.178, 0.025),
+    cmdsLamp: new LiveText(centre, 0, 0.140, 0.160, 0.024),
+    frontTfrLamp: new LiveText(wingL, 0.0, -0.100, 0.172, 0.034),
   };
   for (const part of [live.tfrSwitch, live.clearance, live.ride, live.master, live.trigger, live.bay, live.fuze, live.navSwitch] as Array<LiveToggle | LiveKnob>) art.add(part.group);
-  art.add(live.tfrLamp.mesh, live.armLamp.mesh, live.navLamp.mesh, live.cmdsLamp.mesh);
+  art.add(live.tfrLamp.mesh, live.armLamp.mesh, live.navLamp.mesh, live.cmdsLamp.mesh, live.frontTfrLamp.mesh);
   const pad = (panel: typeof conL, u: number, v: number, w: number, h: number, token: string) => {
     const m = clickPad(panel, u, v, w, h, token);
     pickables.push(m);
     root.add(m);
   };
+  // Console switches
   pad(conL, innerU - 0.036, tv + 0.046, 0.026, 0.026, 'do:tfrToggle');
   pad(conL, innerU - 0.035, tv - 0.005, 0.04, 0.04, 'do:tfrClearance');
   pad(conL, innerU + 0.04, tv - 0.005, 0.04, 0.04, 'do:tfrRide');
@@ -659,8 +711,22 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   armButtons.forEach(([, token], i) => pad(conR, -0.1 + i * 0.03, 0.292, 0.027, 0.018, token));
   pad(conR, 0.1, 0.335, 0.056, 0.04, 'do:jettisonStores');
   pad(conR, -0.01, -0.29, 0.18, 0.048, 'do:navLights');
-  pad(centre, -0.045, 0.146, 0.088, 0.036, 'do:dispenseChaff');
-  pad(centre, 0.045, 0.146, 0.088, 0.036, 'do:dispenseFlare');
+  // Front-panel clickable TSR.2 GR.4 controls (~10 core controls within primary sightline!)
+  pad(centre, -0.245, 0.138, 0.054, 0.028, 'do:masterModeNav');
+  pad(centre, -0.190, 0.138, 0.054, 0.028, 'do:masterModeAa');
+  pad(centre, -0.135, 0.138, 0.054, 0.028, 'do:masterModeAg');
+  pad(centre, -0.042, 0.144, 0.080, 0.036, 'do:dispenseChaff');
+  pad(centre, 0.042, 0.144, 0.080, 0.036, 'do:dispenseFlare');
+  pad(centre, 0.155, 0.138, 0.098, 0.028, 'do:bayDoors');
+  pad(centre, 0.248, 0.138, 0.062, 0.028, 'do:cueWso');
+  pad(wingL, -0.038, 0.080, 0.086, 0.032, 'do:extinguishFire');
+  pad(wingL, 0.054, 0.082, 0.080, 0.054, 'gear');
+  pad(wingL, 0.0, 0.012, 0.178, 0.040, 'do:flapCycle');
+  pad(wingL, -0.048, -0.056, 0.080, 0.030, 'do:tfrToggle');
+  pad(wingL, 0.048, -0.056, 0.080, 0.030, 'do:tfrClearance');
+  pad(wingR, -0.044, 0.142, 0.086, 0.034, 'do:masterArm');
+  pad(wingR, -0.048, -0.146, 0.088, 0.032, 'do:jettisonStores');
+  pad(wingR, 0.052, -0.146, 0.086, 0.032, 'do:cockpitNvisToggle');
 
   // The two levers on the left console. Both swing fore and aft about a pivot on the console top: forward is down.
   const consoleLever = (u: number, v: number, kind: 'wheel' | 'grip'): Group => {
@@ -687,13 +753,20 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const gearLever = consoleLever(gearU, 0.455, 'wheel');
   const flapLever = consoleLever(flapU, 0.455, 'grip');
   {
-    // Clicking the gear lever raises or lowers the gear.
+    // Clicking the gear lever raises or lowers the gear; clicking the blown-flap lever cycles UP -> T-O -> LAND.
     const pick = new Mesh(new BoxGeometry(0.05, 0.1, 0.08), new MeshBasicMaterial({ visible: false }));
     pick.position.copy(conL.at(gearU, 0.455, 0.04));
     pick.quaternion.copy(gearLever.quaternion);
     pick.userData.click = () => 'gear';
     pickables.push(pick);
     root.add(pick);
+
+    const pickFlap = new Mesh(new BoxGeometry(0.05, 0.1, 0.08), new MeshBasicMaterial({ visible: false }));
+    pickFlap.position.copy(conL.at(flapU, 0.455, 0.04));
+    pickFlap.quaternion.copy(flapLever.quaternion);
+    pickFlap.userData.click = () => 'do:flapCycle';
+    pickables.push(pickFlap);
+    root.add(pickFlap);
   }
 
   // Throttle housing on the left console.
@@ -804,8 +877,8 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
 
   // Master caution: pressing the lamp resets it.
   {
-    const pick = new Mesh(new PlaneGeometry(0.06, 0.035), new MeshBasicMaterial({ visible: false }));
-    pick.applyMatrix4(new Matrix4().makeBasis(wingR.right, wingR.up, wingR.normal).setPosition(wingR.at(-0.03, 0.14, 0.006)));
+    const pick = new Mesh(new PlaneGeometry(0.076, 0.034), new MeshBasicMaterial({ visible: false }));
+    pick.applyMatrix4(new Matrix4().makeBasis(wingR.right, wingR.up, wingR.normal).setPosition(wingR.at(0.044, 0.134, 0.006)));
     pick.userData.click = () => { atlas.resetMasterCaution(); return 'Master caution reset'; };
     pickables.push(pick);
     root.add(pick);
@@ -857,7 +930,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   wallR.push(0.11, 0.02, 0.04, 0.022, 'DIM', { sizeM: 0.0042 });
   wallR.group(0.28, 0.0, 0.24, 0.18, 'MAP CASE');
   wallR.rect(0.28, -0.005, 0.2, 0.13, '#2a2d31', 'rgba(0,0,0,0.6)');
-  wallR.text('CHECKLIST  •  GR.2', 0.28, 0.02, 0.0055, { color: '#c9ced2' });
+  wallR.text('CHECKLIST  •  GR.4', 0.28, 0.02, 0.0055, { color: '#c9ced2' });
   wallR.stripes(-0.39, -0.05, 0.06, 0.03);
   wallR.text('CANOPY JETT', -0.39, -0.08, 0.0042);
   wallR.addLocal(new BoxGeometry(0.05, 0.014, 0.014), 'stripe', -0.39, -0.05, 0.012);
@@ -865,7 +938,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
 
   // AOA indexer standing beside the HUD.
   {
-    const m = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 1, 0.25).normalize(), new Vector3(0, -0.25, 1).normalize()).setPosition(P(-0.155, -0.2, 0.77));
+    const m = new Matrix4().makeBasis(new Vector3(1, 0, 0), new Vector3(0, 1, 0.25).normalize(), new Vector3(0, -0.25, 1).normalize()).setPosition(P(-0.155, -0.218, 0.77));
     C.add(new BoxGeometry(0.03, 0.06, 0.03), M.bezel, m);
     const [u0, v0, u1, v1] = atlas.uvRect('aoaidx');
     const g = new PlaneGeometry(0.022, 0.044);
@@ -886,13 +959,18 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const updateLive = (b: NonNullable<CockpitContext['bomber']>, now: number) => {
     const t = b.tfr;
     live.tfrSwitch.set(t.switchOn ? 1 : -1);
-    live.clearance.set([-90, 0, 90][t.clearanceIdx] ?? 0);
+    live.clearance.set([-90, -30, 30, 90][t.clearanceIdx] ?? 0);
     live.ride.set(t.ride === 'soft' ? -60 : t.ride === 'hard' ? 60 : 0);
     const flash = Math.floor(now / 300) % 2 === 0;
-    if (t.mode === 'flyup') live.tfrLamp.set([{ t: flash ? 'FLY UP' : '', c: RED_LAMP }, { t: 'TFR', c: RED_LAMP }]);
-    else if (t.mode === 'on') live.tfrLamp.set([{ t: 'TFR ON', c: GREEN_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: GREEN_LAMP }]);
-    else if (t.mode === 'standby') live.tfrLamp.set([{ t: 'TFR STBY' }, { t: t.reason }]);
-    else live.tfrLamp.set([{ t: 'TFR OFF', c: DIM_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: DIM_LAMP }]);
+    const tfrLines = t.mode === 'flyup'
+      ? [{ t: flash ? 'FLY UP' : '', c: RED_LAMP }, { t: 'TFR PULL', c: RED_LAMP }]
+      : t.mode === 'on'
+        ? [{ t: 'TFR ON', c: GREEN_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: GREEN_LAMP }]
+        : t.mode === 'standby'
+          ? [{ t: 'TFR STBY' }, { t: t.reason }]
+          : [{ t: 'TFR OFF', c: DIM_LAMP }, { t: `${t.clearanceFt} FT ${t.ride.toUpperCase()}`, c: DIM_LAMP }];
+    live.tfrLamp.set(tfrLines);
+    live.frontTfrLamp.set(tfrLines);
     live.master.set(b.armed ? 1 : -1);
     live.trigger.set(b.trigger === 'ground' ? 1 : -1);
     live.bay.set(b.bayCommand === 'open' || b.bayDoor > 0.5 ? 1 : -1);

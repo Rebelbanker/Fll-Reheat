@@ -328,8 +328,18 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     );
   }
 
+  if (m.secondaryTarget && m.kind !== 'EVACUATION') {
+    tacticalGuidance.push(
+      `Secondary / Opportunity Target (${m.secondaryTarget.kind}): ${m.secondaryTarget.name} — ${m.secondaryTarget.detail} (press W in flight to cycle 2ND TGT).`,
+    );
+  }
+
+  const maintCount = c.squadron.maintenanceQueue?.length ?? 0;
+  const maintNote = maintCount > 0
+    ? ` (+${maintCount} in HAS battle-damage repair)`
+    : '';
   const friendlySupport = [
-    `${c.squadron.name} — ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes ready (${c.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE'})`,
+    `${c.squadron.name} — ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes ready${maintNote} (${c.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE'})`,
     `Friendly NATO Airfields (Safe Divert): ${natoFields.map((a) => a.id).join(', ') || 'NONE'}`,
     'RAF BAC Lightning F.6 QRA & USAF 57th FIS F-15C CAP — Keflavík air defense & Bear intercepts',
     'MAC C-141B, C-130H & RAF VC10 — Transatlantic ordnance & UK airframe replacement airlift (NO air-to-air tankers)',

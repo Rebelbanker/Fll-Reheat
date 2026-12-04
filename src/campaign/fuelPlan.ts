@@ -1,6 +1,8 @@
 import type { AircraftSpec } from '../sim/aircraft';
 import type { WeaponSpec } from '../sim/weapons';
-import { loadoutEffect } from '../sim/weapons';
+import { loadoutEffect, resolveLoadout, storesEffect } from '../sim/weapons';
+
+export type CustomStoreList = ReadonlyArray<{ station: string; weapon: string; count?: number }>;
 
 // Unrefueled Mission Fuel & Combat-Radius Planner (pure TypeScript — zero DOM/Three.js).
 // No air-to-air tankers are modeled in this campaign: every sortie must be flown strictly on
@@ -79,19 +81,26 @@ export interface MissionFuelPlan {
 const NM_M = 1852;
 const TSR2_BAY_AUX_FUEL_KG = 2200;
 
-/** True if the aircraft has bomb-bay stations and the chosen loadout leaves all of them unoccupied. */
-export function hasEmptyBombBay(spec: AircraftSpec, loadoutId: string): boolean {
+/** True if the aircraft has bomb-bay stations and the chosen loadout (or custom store list) leaves all of them unoccupied. */
+export function hasEmptyBombBay(spec: AircraftSpec, loadoutId: string, customStores?: CustomStoreList): boolean {
   const bayIds = new Set((spec.stations ?? []).filter((s) => s.kind === 'bay').map((s) => s.id));
   if (bayIds.size === 0) return false;
+  if (customStores) {
+    return !customStores.some((st) => bayIds.has(st.station));
+  }
   const lo = (spec.loadouts ?? []).find((l) => l.id === loadoutId);
   if (!lo) return true;
   return !lo.stores.some((st) => bayIds.has(st.station));
 }
 
 /** Total onboard fuel capacity (kg) for an aircraft + loadout (TSR-2 fits internal bay aux tank when bay is empty). */
-export function missionFuelCapacityKg(spec: AircraftSpec, loadoutId: string): { baseFuelKg: number; bayAuxFuelKg: number; totalFuelKg: number } {
+export function missionFuelCapacityKg(
+  spec: AircraftSpec,
+  loadoutId: string,
+  customStores?: CustomStoreList,
+): { baseFuelKg: number; bayAuxFuelKg: number; totalFuelKg: number } {
   const baseFuelKg = spec.mass.fuelCapacityKg;
-  const bayAuxFuelKg = spec.id === 'tsr2' && hasEmptyBombBay(spec, loadoutId)
+  const bayAuxFuelKg = spec.id === 'tsr2' && hasEmptyBombBay(spec, loadoutId, customStores)
     ? TSR2_BAY_AUX_FUEL_KG
     : 0;
   return { baseFuelKg, bayAuxFuelKg, totalFuelKg: baseFuelKg + bayAuxFuelKg };
@@ -109,9 +118,12 @@ export function estimateFuelBurnRates(
   spec: AircraftSpec,
   loadoutId: string,
   weapons: ReadonlyMap<string, WeaponSpec>,
+  customStores?: CustomStoreList,
 ): { cruiseKgPerNm: number; lowLevelKgPerNm: number; extraMassKg: number; extraDragM2: number } {
-  const { effect } = loadoutEffect(spec, loadoutId, weapons);
-  const { totalFuelKg } = missionFuelCapacityKg(spec, loadoutId);
+  const effect = customStores
+    ? storesEffect(resolveLoadout({ id: 'custom', name: 'Custom', blurb: '', stores: [...customStores] }, spec.stations ?? [], weapons))
+    : loadoutEffect(spec, loadoutId, weapons).effect;
+  const { totalFuelKg } = missionFuelCapacityKg(spec, loadoutId, customStores);
 
   // Representative mid-cruise weight & aerodynamic drag drag-rise from external stores
   const midMassKg = spec.mass.emptyKg + spec.mass.crewKg + effect.massKg + totalFuelKg * 0.52;
@@ -154,9 +166,10 @@ export function evaluateMissionFuel(
   weapons: ReadonlyMap<string, WeaponSpec>,
   mission: MissionFuelRequest,
   friendlyAirfields: readonly FriendlyDivertCandidate[] = [],
+  customStores?: CustomStoreList,
 ): MissionFuelPlan {
-  const { baseFuelKg, bayAuxFuelKg, totalFuelKg } = missionFuelCapacityKg(spec, loadoutId);
-  const { cruiseKgPerNm, lowLevelKgPerNm } = estimateFuelBurnRates(spec, loadoutId, weapons);
+  const { baseFuelKg, bayAuxFuelKg, totalFuelKg } = missionFuelCapacityKg(spec, loadoutId, customStores);
+  const { cruiseKgPerNm, lowLevelKgPerNm } = estimateFuelBurnRates(spec, loadoutId, weapons, customStores);
 
   const isEvac = Boolean(mission.oneWay) || mission.kind === 'EVACUATION';
   const toIpNm = Math.hypot(mission.ipX - mission.homeX, mission.ipY - mission.homeY) / NM_M;
@@ -325,8 +338,74 @@ export function calculateLegFuelBurnKg(
   weapons: ReadonlyMap<string, WeaponSpec>,
   distM: number,
   lowLevel = false,
+  customStores?: CustomStoreList,
 ): number {
-  const { cruiseKgPerNm, lowLevelKgPerNm } = estimateFuelBurnRates(spec, loadoutId, weapons);
+  const { cruiseKgPerNm, lowLevelKgPerNm } = estimateFuelBurnRates(spec, loadoutId, weapons, customStores);
   const nm = Math.max(0, distM) / NM_M;
   return Math.round(nm * (lowLevel ? lowLevelKgPerNm : cruiseKgPerNm));
+}
+
+export interface WaypointFuelPoint {
+  code: string;
+  cumDistNm: number;
+  fuelRemainingKg: number;
+  belowReserve: boolean;
+}
+
+/**
+ * Compute estimated fuel remaining (kg) at every waypoint along a planned route, including takeoff climb
+ * and on-station combat burn at TGT, so the Vertical Mission Profile Strip can plot exact fuel-vs-Bingo!
+ */
+export function evaluateWaypointFuelProfile(
+  spec: AircraftSpec,
+  loadoutId: string,
+  weapons: ReadonlyMap<string, WeaponSpec>,
+  mission: Pick<MissionFuelRequest, 'kind' | 'transitAltFt' | 'oneWay'>,
+  waypoints: ReadonlyArray<{ code: string; kind: string; x: number; y: number; altitudeFt: number }>,
+  customStores?: CustomStoreList,
+): { totalFuelKg: number; reserveFuelKg: number; points: WaypointFuelPoint[] } {
+  const { totalFuelKg } = missionFuelCapacityKg(spec, loadoutId, customStores);
+  const { cruiseKgPerNm, lowLevelKgPerNm } = estimateFuelBurnRates(spec, loadoutId, weapons, customStores);
+  const reserveFuelKg = Math.round(totalFuelKg * 0.12);
+  if (waypoints.length === 0) return { totalFuelKg, reserveFuelKg, points: [] };
+
+  const isEvac = Boolean(mission.oneWay) || mission.kind === 'EVACUATION';
+  const climbFuelKg = Math.round(totalFuelKg * 0.045);
+  const combatMinutes = isEvac ? 0 : mission.kind === 'RECON' ? 4.5 : 8.5;
+  const combatFuelKg = Math.round((combatMinutes / 60) * 480 * lowLevelKgPerNm * (mission.kind === 'RECON' ? 0.55 : 0.72));
+  const tgtIdx = waypoints.findIndex((w) => w.kind === 'target');
+
+  let fuel = totalFuelKg;
+  let cumNm = 0;
+  const points: WaypointFuelPoint[] = [
+    { code: waypoints[0]!.code, cumDistNm: 0, fuelRemainingKg: Math.round(fuel), belowReserve: false },
+  ];
+
+  for (let i = 1; i < waypoints.length; i++) {
+    const prev = waypoints[i - 1]!;
+    const cur = waypoints[i]!;
+    const legNm = Math.hypot(cur.x - prev.x, cur.y - prev.y) / NM_M;
+    cumNm += legNm;
+
+    const legAltFt = cur.kind === 'ip' && prev.kind === 'home'
+      ? Math.max(mission.transitAltFt, 10_000)
+      : cur.kind === 'rtb'
+        ? (prev.kind === 'egress' ? prev.altitudeFt : Math.max(mission.transitAltFt, 10_000))
+        : cur.altitudeFt;
+    const isLow = legAltFt > 0 && legAltFt <= 2500;
+    const isReturn = tgtIdx >= 0 && i > tgtIdx;
+    const rate = (isLow ? lowLevelKgPerNm : cruiseKgPerNm) * (isReturn ? 0.90 : 1.0);
+    fuel -= legNm * rate;
+    if (i === 1) fuel -= climbFuelKg;
+    if (cur.kind === 'target') fuel -= combatFuelKg;
+
+    points.push({
+      code: cur.code,
+      cumDistNm: cumNm,
+      fuelRemainingKg: Math.round(fuel),
+      belowReserve: fuel < reserveFuelKg,
+    });
+  }
+
+  return { totalFuelKg, reserveFuelKg, points };
 }

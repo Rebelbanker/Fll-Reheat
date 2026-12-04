@@ -1,0 +1,27 @@
+---
+name: add-expansion-pack
+description: Step-by-step recipe for adding a new Strike Fighters 2 expansion pack (theater, scenario package doctrine, squadrons, airfields, and campaign OOB) without modifying core engine code.
+---
+
+# Add SF2 Expansion Pack Workflow
+
+Use this workflow when adding a new licensed Strike Fighters 2 theater or campaign expansion pack.
+
+## 1. Confirm Asset Rights & Historical Doctrine
+- Confirm all 3D models, skins, and data assets in the expansion pack are freeware/licensed with author permission (`DECISIONS.md` ADR-005).
+- Define the pack's force structure: which aircraft & squadrons fill `strike`, `sead`, `escort`, and `recon` roles.
+
+## 2. Register the Scenario Package Doctrine (`src/campaign/packages.ts`)
+Register a `ScenarioPackageDoctrine` via `registerPackageDoctrine(...)` (never overwrite `OPERATION_NORTHERN_WATCH_DOCTRINE`, which stays strictly RAF TSR-2 + Lightning F.6 for Iceland 1986):
+- Set unique `packId`, `packName`, `factionName`, `description`.
+- Configure `roles.strike`, `roles.sead`, `roles.escort`, and optional `roles.recon` with valid `aircraftId`s from `content/aircraft/`, `loadoutId`s, `callsignPrefix`, `cruiseKt`, `cruiseAltFt`, `totOffsetS` (negative = pushes ahead of Strike TOT), and `aircraftCount`.
+
+## 3. Wire Theater Data & Campaign State
+- **Airfields & Terrain**: Add theater airfields under `content/airfields/` and optional streamed terrain tiles under `world/`.
+- **Aircraft, Weapons & Ground/Naval OOB**: Add any new specs under `content/aircraft/`, `content/weapons/`, and `content/ground/targets.json`.
+- **Campaign Modules**: Keep all campaign logic in `src/campaign/` pure (zero `three` or DOM imports) and pass `{ packId }` into `buildStrikePackage(...)`.
+
+## 4. Tests, Documentation & Packaging
+1. Add a unit test in `tests/strikePackages.test.ts` verifying the new pack's doctrine resolves valid aircraft/weapons and steps cleanly through `StrikePackageDirector`.
+2. Update `ARCHITECTURE.md` with the new pack's `packId`, aircraft roster, and theater details.
+3. Run `npm run ship` to confirm TypeScript, all Vitest suites (including referential integrity checks in `tests/architecture.test.ts`), Vite production build, and `Play-SF2-Modern.html` packing are 100% green.

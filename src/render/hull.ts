@@ -2,6 +2,7 @@ import { Box3, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader,
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
 import type { AircraftSpec } from '../sim';
+import { aircraftSkinMaps } from './pbrTextures';
 
 // The aircraft's 3D body (fuselage, wings, fin, tail) comes from a model file supplied by Alex. Everything that moves
 // (landing gear, afterburner flames) is still built in code and attached around it by aircraftModel.ts.
@@ -38,12 +39,27 @@ export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOption
   const box = new Box3().setFromObject(scene);
   scene.position.set(-(box.min.x + box.max.x) / 2, visual.topAboveCgM - box.max.y, -visual.noseToCgM - box.min.z);
 
+  const skinMaps = aircraftSkinMaps();
   scene.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
     const mat = mesh.material as MeshStandardMaterial;
     if (options.envMap) mat.envMap = options.envMap;
-    for (const tex of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap]) {
+    // Enhance PBR specular depth & subtle riveted panel micro-relief on GLB hulls lacking bespoke normal maps
+    const isGlass = mat.transparent || /glass|canopy|wind/i.test(mat.name || '');
+    if (!mat.normalMap && !mat.bumpMap && !isGlass) {
+      mat.bumpMap = skinMaps.bumpMap;
+      mat.bumpScale = 0.008;
+    }
+    if (isGlass) {
+      mat.roughness = Math.min(mat.roughness ?? 0.15, 0.08);
+      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.55);
+    } else if ((mat.metalness ?? 0) >= 0.45) {
+      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.3);
+    } else {
+      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.05);
+    }
+    for (const tex of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap, mat.bumpMap]) {
       if (tex) tex.anisotropy = options.maxAnisotropy;
     }
     mat.needsUpdate = true;

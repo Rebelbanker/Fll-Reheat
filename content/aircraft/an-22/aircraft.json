@@ -750,6 +750,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -777,6 +781,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -924,46 +932,6 @@
       }
     ]
   },
-  "countermeasures": {
-    "dispensers": [
-      {
-        "id": "cm-fl",
-        "name": "flare dispenser",
-        "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 48,
-        "posM": [
-          -18.82,
-          -0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -0.5,
-          -0.35,
-          0.8
-        ],
-        "ejectMs": 30
-      },
-      {
-        "id": "cm-ch",
-        "name": "chaff dispenser",
-        "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 64,
-        "posM": [
-          -18.82,
-          0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -1,
-          0.2,
-          0.2
-        ],
-        "ejectMs": 30
-      }
-    ]
-  },
   "visual": {
     "model": "an-22.procedural",
     "yawDeg": 0,
@@ -1025,7 +993,7 @@
         "limits.machMax"
       ],
       "status": "cited",
-      "note": "Antonov An-22 Antei published specs: length 57.92 m, span 64.40 m, wing area 345 m2, empty 114,000 kg, four NK-12MA contra-rotating turboprops (~122 kN static equiv each), max ~360 kt."
+      "note": "Antonov An-22 Antei published specs: length 57.92 m, span 64.40 m, wing area 345 m2, empty 114,000 kg, four NK-12MA contra-rotating turboprops (~122 kN static equiv each), max ~360 kt. Historical 1986 audit: unarmed strategic turboprop An-22 Antaeus had no standard fleet chaff/flare dispenser installation."
     },
     {
       "fields": [
@@ -1039,8 +1007,7 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."

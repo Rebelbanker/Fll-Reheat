@@ -1,7 +1,37 @@
-// The sim's first sounds (build W3), made by the browser's Web Audio, no sound files: the Sidewinder's growl (it gets louder as the seeker
-// sees more heat) and its steady lock tone, a whoosh at launch, a thump for each flare or chaff cartridge, and a thud for a burst (late and quiet
-// when it is far away).
-// Browsers only allow sound after the person has pressed a key or clicked, so it starts on the first key press. `?sound=0` turns it off.
+// Procedural Web Audio soundscape (zero external audio files, 100% self-contained in Play-SF2-Modern.html):
+//  - Continuous twin-jet turbine whine + exhaust roar + afterburner light-off thump & crackling reheat
+//  - Dynamic pressure (q) cockpit wind rush, high-AoA/low-level buffet rumble, runway rolling rumble, G-suit strain
+//  - Sidewinder IR seeker growl & lock tone, M61A1 Vulcan cannon brrrt, missile launch, bomb clunk, chaff/flare pops,
+//    distant flak/explosions with speed-of-sound delay, sonic boom, gear hydraulic clunk, tyre touchdown chirp
+//  - Sky Guardian / APR-36 RWR search/lock/launch tones, RAF cockpit warnings (Master Caution, Pull-Up, Overspeed clacker)
+//  - Distinct ICS intercom click & UHF AWACS/GCI/ATC radio squelch.
+// Browsers only allow audio after a user gesture, so unlock happens on first key/click. `?sound=0` turns it off.
+
+export interface EngineAudioInput {
+  /** Normalized engine spool RPM (0 idle .. 1 full military/reheat). */
+  rpm: number;
+  /** Reheat / afterburner fraction (0..1). */
+  reheat: number;
+  /** Calibrated airspeed (m/s) for dynamic-pressure wind rush. */
+  casMs: number;
+  /** True airspeed (m/s). */
+  tasMs: number;
+  /** Angle of attack (degrees) for aerodynamic buffet. */
+  aoaDeg: number;
+  /** Normal G-load for anti-G suit hiss / breathing strain. */
+  nz: number;
+  /** Ground speed (m/s) when weight-on-wheels. */
+  groundSpeedMs: number;
+  weightOnWheels: boolean;
+  /** True in F1 cockpit view (muffles exterior roar, emphasizes wind/avionics/buffet). */
+  inCockpit: boolean;
+  /** Distance from camera to aircraft (m), 0 in cockpit, > 0 in external/fly-by cameras. */
+  cameraDistM: number;
+  /** Optional Doppler pitch multiplier (1.0 in cockpit/chase, ~0.75..1.35 in fly-by/tower). */
+  doppler?: number;
+  /** False when crashed or engines completely dead. */
+  alive: boolean;
+}
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -10,9 +40,27 @@ export class Sound {
   private lockGain: GainNode | null = null;
   private airbrakeGain: GainNode | null = null;
   private vulcanGain: GainNode | null = null;
+
+  // Continuous engine, reheat, wind, buffet & G-suit nodes
+  private turbineOsc: OscillatorNode | null = null;
+  private turbineOsc2: OscillatorNode | null = null;
+  private turbineGain: GainNode | null = null;
+  private jetFilter: BiquadFilterNode | null = null;
+  private jetGain: GainNode | null = null;
+  private reheatFilter: BiquadFilterNode | null = null;
+  private reheatGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private buffetGain: GainNode | null = null;
+  private gSuitGain: GainNode | null = null;
+
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private nextRwrToneAt = 0;
+  private nextPullUpAt = 0;
+  private nextOverspeedAt = 0;
+  private nextMasterCautionAt = 0;
+  private prevReheatOn = false;
 
   constructor(private readonly enabled: boolean) {
     if (!enabled) return;
@@ -31,9 +79,16 @@ export class Sound {
       const ctx = new Ctx();
       this.ctx = ctx;
       this.master = ctx.createGain();
-      this.master.gain.value = 0.5;
+      this.master.gain.value = 0.52;
       this.master.connect(ctx.destination);
-      // Growl: a buzzy low tone, warbling, through a soft filter.
+
+      // 2 seconds of white noise for continuous loops & percussive effects (reduces audible loop seam)
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+
+      // ---- Sidewinder IR seeker growl & lock tone ----
       const osc = ctx.createOscillator();
       osc.type = 'sawtooth';
       osc.frequency.value = 180;
@@ -51,7 +106,7 @@ export class Sound {
       osc.start();
       lfo.start();
       this.growlOsc = osc;
-      // Lock tone: a steady high note.
+
       const tone = ctx.createOscillator();
       tone.type = 'sine';
       tone.frequency.value = 1150;
@@ -59,13 +114,95 @@ export class Sound {
       this.lockGain.gain.value = 0;
       tone.connect(this.lockGain).connect(this.master);
       tone.start();
-      // A second of white noise for whooshes, thuds and continuous aerodynamic buffet.
-      const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      this.noise = buf;
 
-      // Continuous speedbrake wind-buffet loop (modulated by airbrakePos × airspeed).
+      // ---- Continuous twin-jet compressor turbine whine (slightly detuned twin Olympus 320 / J79 harmonic pair) ----
+      const tOsc1 = ctx.createOscillator();
+      tOsc1.type = 'triangle';
+      tOsc1.frequency.value = 340;
+      const tOsc2 = ctx.createOscillator();
+      tOsc2.type = 'sine';
+      tOsc2.frequency.value = 684;
+      const tFilt = ctx.createBiquadFilter();
+      tFilt.type = 'bandpass';
+      tFilt.frequency.value = 900;
+      tFilt.Q.value = 1.4;
+      this.turbineGain = ctx.createGain();
+      this.turbineGain.gain.value = 0;
+      tOsc1.connect(tFilt);
+      tOsc2.connect(tFilt);
+      tFilt.connect(this.turbineGain).connect(this.master);
+      tOsc1.start();
+      tOsc2.start();
+      this.turbineOsc = tOsc1;
+      this.turbineOsc2 = tOsc2;
+
+      // ---- Continuous dry jet exhaust rumble ----
+      const jSrc = ctx.createBufferSource();
+      jSrc.buffer = buf;
+      jSrc.loop = true;
+      const jFilt = ctx.createBiquadFilter();
+      jFilt.type = 'lowpass';
+      jFilt.frequency.value = 260;
+      this.jetGain = ctx.createGain();
+      this.jetGain.gain.value = 0;
+      jSrc.connect(jFilt).connect(this.jetGain).connect(this.master);
+      jSrc.start();
+      this.jetFilter = jFilt;
+
+      // ---- Continuous afterburner / reheat roar & crackle ----
+      const rSrc = ctx.createBufferSource();
+      rSrc.buffer = buf;
+      rSrc.loop = true;
+      const rFilt = ctx.createBiquadFilter();
+      rFilt.type = 'bandpass';
+      rFilt.frequency.value = 165;
+      rFilt.Q.value = 0.65;
+      this.reheatGain = ctx.createGain();
+      this.reheatGain.gain.value = 0;
+      rSrc.connect(rFilt).connect(this.reheatGain).connect(this.master);
+      rSrc.start();
+      this.reheatFilter = rFilt;
+
+      // ---- Dynamic pressure (q) cockpit wind rush ----
+      const wSrc = ctx.createBufferSource();
+      wSrc.buffer = buf;
+      wSrc.loop = true;
+      const wFilt = ctx.createBiquadFilter();
+      wFilt.type = 'bandpass';
+      wFilt.frequency.value = 920;
+      wFilt.Q.value = 0.85;
+      this.windGain = ctx.createGain();
+      this.windGain.gain.value = 0;
+      wSrc.connect(wFilt).connect(this.windGain).connect(this.master);
+      wSrc.start();
+      this.windFilter = wFilt;
+
+      // ---- Low-frequency AoA / low-level turbulence / runway roll buffet rumble ----
+      const bSrc = ctx.createBufferSource();
+      bSrc.buffer = buf;
+      bSrc.loop = true;
+      const bFilt = ctx.createBiquadFilter();
+      bFilt.type = 'lowpass';
+      bFilt.frequency.value = 95;
+      this.buffetGain = ctx.createGain();
+      this.buffetGain.gain.value = 0;
+      bSrc.connect(bFilt).connect(this.buffetGain).connect(this.master);
+      bSrc.start();
+
+      // ---- Anti-G suit inflation hiss & pilot strain under sustained high G ----
+      const gSrc = ctx.createBufferSource();
+      gSrc.buffer = buf;
+      gSrc.loop = true;
+      const gFilt = ctx.createBiquadFilter();
+      gFilt.type = 'bandpass';
+      gFilt.frequency.value = 2100;
+      gFilt.Q.value = 2.2;
+      this.gSuitGain = ctx.createGain();
+      this.gSuitGain.gain.value = 0;
+      gSrc.connect(gFilt).connect(this.gSuitGain).connect(this.master);
+      gSrc.start();
+
+      // ---- Continuous speedbrake wind-buffet loop ----
       const abSrc = ctx.createBufferSource();
       abSrc.buffer = buf;
       abSrc.loop = true;
@@ -78,7 +215,7 @@ export class Sound {
       abSrc.connect(abFilter).connect(this.airbrakeGain).connect(this.master);
       abSrc.start();
 
-      // Continuous M61A1 20mm Vulcan rotary cannon buzz (~100 Hz firing rate sawtooth).
+      // ---- Continuous M61A1 20mm Vulcan rotary cannon buzz ----
       const vOsc = ctx.createOscillator();
       vOsc.type = 'sawtooth';
       vOsc.frequency.value = 98;
@@ -93,6 +230,146 @@ export class Sound {
     } catch {
       this.ctx = null;
     }
+  }
+
+  /**
+   * Update continuous twin-jet engine whine, exhaust roar, afterburner crackle, high-speed wind rush,
+   * AoA/runway buffet, and anti-G suit strain every animation frame.
+   */
+  engine(inp: EngineAudioInput): void {
+    if (!this.ctx || !this.turbineGain || !this.jetGain || !this.reheatGain || !this.windGain || !this.buffetGain || !this.gSuitGain) return;
+    const t = this.ctx.currentTime;
+    if (!inp.alive) {
+      this.turbineGain.gain.setTargetAtTime(0, t, 0.15);
+      this.jetGain.gain.setTargetAtTime(0, t, 0.15);
+      this.reheatGain.gain.setTargetAtTime(0, t, 0.12);
+      this.windGain.gain.setTargetAtTime(0, t, 0.15);
+      this.buffetGain.gain.setTargetAtTime(0, t, 0.12);
+      this.gSuitGain.gain.setTargetAtTime(0, t, 0.12);
+      this.prevReheatOn = false;
+      return;
+    }
+
+    const rpm = Math.max(0, Math.min(1, inp.rpm));
+    const reheat = Math.max(0, Math.min(1, inp.reheat));
+    const doppler = Math.max(0.65, Math.min(1.45, inp.doppler ?? 1.0));
+    // Distance attenuation in external/fly-by/tower cameras (full in cockpit & close chase)
+    const distAtten = inp.inCockpit ? 1.0 : Math.min(1.0, 58 / Math.max(36, inp.cameraDistM));
+    const extBoost = inp.inCockpit ? 0.42 : 1.0;
+
+    // Trigger visceral afterburner ignition thump on light-off transition!
+    const reheatOn = reheat > 0.12;
+    if (reheatOn && !this.prevReheatOn) {
+      this.reheatLightOff(distAtten);
+    }
+    this.prevReheatOn = reheatOn;
+
+    // 1. Twin turbine compressor whine
+    const baseHz = (255 + rpm * 540 + reheat * 95) * doppler;
+    this.turbineOsc?.frequency.setTargetAtTime(baseHz, t, 0.08);
+    this.turbineOsc2?.frequency.setTargetAtTime(baseHz * 2.015, t, 0.08);
+    const turbVol = (0.014 + rpm * 0.036) * (inp.inCockpit ? 0.72 : 1.15) * distAtten;
+    this.turbineGain.gain.setTargetAtTime(turbVol, t, 0.08);
+
+    // 2. Dry jet exhaust rumble (deeper inside insulated cockpit, roaring externally)
+    this.jetFilter?.frequency.setTargetAtTime((inp.inCockpit ? 210 : 480) + rpm * 340, t, 0.08);
+    const jetVol = (0.03 + rpm * rpm * 0.18) * extBoost * distAtten;
+    this.jetGain.gain.setTargetAtTime(jetVol, t, 0.08);
+
+    // 3. Afterburner / reheat roar & crackle
+    this.reheatFilter?.frequency.setTargetAtTime((inp.inCockpit ? 135 : 280) + reheat * 260, t, 0.07);
+    const rhVol = reheat * (inp.inCockpit ? 0.15 : 0.34) * distAtten;
+    this.reheatGain.gain.setTargetAtTime(rhVol, t, 0.07);
+
+    // 4. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed!)
+    const kias = inp.casMs / 0.514444;
+    const windFrac = Math.max(0, Math.min(1, (kias - 160) / 720));
+    this.windFilter?.frequency.setTargetAtTime(520 + windFrac * 1400, t, 0.08);
+    const windVol = inp.inCockpit ? windFrac * windFrac * 0.16 : windFrac * 0.04 * distAtten;
+    this.windGain.gain.setTargetAtTime(windVol, t, 0.08);
+
+    // 5. Aerodynamic buffet (high AoA > 13°, transonic 0.96–1.04 Mach, or runway roll rumble)
+    const aoaBuf = inp.weightOnWheels ? 0 : Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
+    const rwyBuf = inp.weightOnWheels ? Math.max(0, Math.min(1, (inp.groundSpeedMs - 10) / 80)) * 0.65 : 0;
+    const speedBuf = !inp.weightOnWheels && kias > 740 ? Math.min(0.45, (kias - 740) / 360) : 0;
+    const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16) * (inp.inCockpit ? 1.0 : 0.35));
+    this.buffetGain.gain.setTargetAtTime(bufVol, t, 0.06);
+
+    // 6. Anti-G suit inflation hiss above +4.2 G in cockpit view
+    const gFrac = inp.inCockpit ? Math.max(0, Math.min(1, (inp.nz - 4.0) / 3.0)) : 0;
+    this.gSuitGain.gain.setTargetAtTime(gFrac * 0.075, t, 0.09);
+  }
+
+  /** Deep muffled combustion thump when Olympus 320 / J79 afterburners light off. */
+  private reheatLightOff(atten = 1.0): void {
+    this.burstOfNoise(0, 0.34, 155, 0.36 * atten);
+  }
+
+  /** Touchdown main-wheel tyre chirp + oleo strut thump. */
+  touchdownChirp(sinkMs = 2.0): void {
+    if (!this.ctx || !this.master) return;
+    const k = Math.max(0.4, Math.min(1.0, sinkMs / 4.5));
+    this.burstOfNoise(0, 0.24, 210, 0.42 * k);
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1650, t);
+    osc.frequency.exponentialRampToValueAtTime(920, t + 0.14);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.09 * k, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.15);
+    osc.connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  /** RAF Cockpit Master Caution / Bingo attention-getter dual chime. */
+  masterCaution(nowS: number): void {
+    if (!this.ctx || !this.master || nowS < this.nextMasterCautionAt) return;
+    this.nextMasterCautionAt = nowS + 4.5;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = i === 0 ? 780 : 620;
+      const g = this.ctx.createGain();
+      const ts = t + i * 0.14;
+      g.gain.setValueAtTime(0.0005, ts);
+      g.gain.linearRampToValueAtTime(0.11, ts + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0005, ts + 0.12);
+      osc.connect(g).connect(this.master);
+      osc.start(ts);
+      osc.stop(ts + 0.13);
+    }
+  }
+
+  /** Urgent low-altitude terrain clearance / TFR PULL-UP swept whoop tone. */
+  pullUpTone(nowS: number): void {
+    if (!this.ctx || !this.master || nowS < this.nextPullUpAt) return;
+    this.nextPullUpAt = nowS + 0.55;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(1260, t + 0.24);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1000;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.26);
+    osc.connect(f).connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.27);
+  }
+
+  /** Mechanical cockpit overspeed clacker when exceeding structural Vmo placard. */
+  overspeedClacker(nowS: number): void {
+    if (!this.ctx || !this.master || nowS < this.nextOverspeedAt) return;
+    this.nextOverspeedAt = nowS + 0.22;
+    this.burstOfNoise(0, 0.045, 2400, 0.16);
   }
 
   /** The seeker tone: `level` 0 (silent) to 1 (the seeker sees a strong target), `locked` gives the steady lock tone instead. */
@@ -163,7 +440,6 @@ export class Sound {
   intercom(urgent = false): void {
     if (!this.ctx || !this.noise || !this.master) return;
     const t = this.ctx.currentTime;
-    // Bandpass radio squelch pop (35 ms)
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const bp = this.ctx.createBiquadFilter();
@@ -179,7 +455,6 @@ export class Sound {
     src.stop(t + 0.05);
 
     if (urgent) {
-      // Short 2-tone cockpit attention beep (960 Hz -> 1280 Hz)
       for (let k = 0; k < 2; k++) {
         const osc = this.ctx.createOscillator();
         osc.type = 'triangle';
@@ -229,7 +504,6 @@ export class Sound {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     if (level === 'launch') {
-      // Piercing alternating high-low warble every 0.26 s
       this.nextRwrToneAt = nowS + 0.26;
       osc.type = 'square';
       osc.frequency.setValueAtTime(1480, t);
@@ -241,7 +515,6 @@ export class Sound {
       osc.start(t);
       osc.stop(t + 0.23);
     } else if (level === 'lock') {
-      // Rapid crisp pulse-Doppler lock beep every 0.48 s
       this.nextRwrToneAt = nowS + 0.48;
       osc.type = 'triangle';
       osc.frequency.value = 1120;
@@ -252,7 +525,6 @@ export class Sound {
       osc.start(t);
       osc.stop(t + 0.13);
     } else {
-      // Soft periodic search radar sweep ping every 2.8 s
       this.nextRwrToneAt = nowS + 2.8;
       osc.type = 'sine';
       osc.frequency.value = 660;
@@ -304,37 +576,38 @@ export class Sound {
     src.stop(t + 0.38);
   }
 
-  /** Distinct 1986 UHF military radio squelch burst for AWACS (MAGIC 01) & GCI (LOKI) transmissions. */
-  radioSquelch(urgent = false): void {
+  /** Distinct 1986 UHF military radio squelch burst for AWACS (MAGIC 01), GCI (LOKI), Flight UHF & ATC transmissions. */
+  radioSquelch(urgent = false, isTail = false): void {
     if (!this.ctx || !this.master || !this.noise) return;
     const t = this.ctx.currentTime;
-    // Bandpass white-noise UHF squelch burst (1.6 kHz, narrow radio bandwidth)
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const f = this.ctx.createBiquadFilter();
     f.type = 'bandpass';
-    f.frequency.value = 1650;
-    f.Q.value = 1.8;
+    f.frequency.value = isTail ? 2100 : 1650;
+    f.Q.value = isTail ? 2.4 : 1.8;
     const g = this.ctx.createGain();
+    const dur = isTail ? 0.068 : 0.11;
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(urgent ? 0.14 : 0.09, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    g.gain.linearRampToValueAtTime(isTail ? 0.065 : urgent ? 0.13 : 0.085, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(f).connect(g).connect(this.master);
     src.start(t);
-    src.stop(t + 0.12);
+    src.stop(t + dur + 0.01);
 
-    // Subtle crisp carrier tone pip (higher dual-tone for urgent POP-UP / MERGED)
+    if (isTail) return; // release tail is pure brief static "kshh" without a wake chirp
+
     const osc = this.ctx.createOscillator();
     const og = this.ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(urgent ? 1280 : 940, t);
     if (urgent) osc.frequency.setValueAtTime(1520, t + 0.045);
     og.gain.setValueAtTime(0.0005, t);
-    og.gain.linearRampToValueAtTime(urgent ? 0.075 : 0.045, t + 0.008);
-    og.gain.exponentialRampToValueAtTime(0.0005, t + (urgent ? 0.095 : 0.06));
+    og.gain.linearRampToValueAtTime(urgent ? 0.072 : 0.042, t + 0.008);
+    og.gain.exponentialRampToValueAtTime(0.0005, t + (urgent ? 0.095 : 0.055));
     osc.connect(og).connect(this.master);
     osc.start(t);
-    osc.stop(t + 0.11);
+    osc.stop(t + 0.105);
   }
 
   pause(paused: boolean): void {

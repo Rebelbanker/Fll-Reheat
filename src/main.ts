@@ -13,30 +13,32 @@ import { weaponLibrary } from './data/weapons';
 import { buildGroundRange, groundContent } from './data/ground';
 import { difficultyById } from './campaign/theater';
 import {
-  DEV_CAMPAIGN_STAGES, activeSovietAirhead, activeSovietFighterAirhead, createCampaignAtStage,
-  friendlyNatoAirfields, generateMissions, isKievAlive, loadSavedCampaign, newCampaign,
-  resolveCampaignTurn, saveCampaign, sovietAirLiveCounts, spawnCampaignWorldTargets,
-  type CampaignState, type DevCampaignStageId, type GeneratedMission, type SortieReport,
+  DEV_CAMPAIGN_STAGES, activeSovietAirhead, activeSovietFighterAirhead, buildStrikePackage, computeSovietCapZones,
+  createCampaignAtStage, friendlyNatoAirfields, generateMissions, isKievAlive, loadSavedCampaign,
+  newCampaign, resolveCampaignTurn, saveCampaign, sovietAirLiveCounts, spawnCampaignWorldTargets,
+  type CampaignState, type DevCampaignStageId, type GeneratedMission, type SortieReport, type StrikePackagePlan,
 } from './campaign/engine';
 import { calculateLegFuelBurnKg, evaluateMissionFuel, missionFuelCapacityKg } from './campaign/fuelPlan';
 import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan } from './campaign/atmospherePlan';
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  AwacsController, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, LoadoutError, NavalGunSystem, PLAYER, TerrainFollower, WingmanDirector, bomberStatus, buildCampaignAirTraffic, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, length, loadoutEffect, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
+  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, StrikePackageDirector, TerrainFollower, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, length, loadoutEffect, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, storesToDraw, sub, syncPlayer, tasFromKias,
-  qRotate, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap,
-  type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
+  qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap,
+  type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
 } from './sim';
+import { daylightVisualFactor } from './sim/sensors/observe';
 import {
   CHOICE_PARAMS, DEFAULT_AIRFIELD, KT_MS, applyChoice, applyGraphicsParam, choiceFromParams, describeChoice, fuelKgFor, placeById, realismForChoice, showsMissionScreen, startAltitudeMslM,
   parseTargetChoice, startSpeedKt, type LoadoutCard, type TargetCard,
 } from './mission/mission';
 import { describeRealism } from './mission/realism';
 import { buildWaypointRoute, findPrimaryObjectiveTarget, reconOverflightRadiusM, resolveActiveWaypoint, type DiversionAirfield } from './mission/waypoints';
-import type { PlannedWaypoint } from './mission/routePlan';
+import { buildDefaultMissionRoute, summarizeRouteLegs, type PlannedWaypoint } from './mission/routePlan';
 import { createLandingTracker, findNearestFriendlyAirfield, stepLandingCompletion, type FriendlyAirfieldRef } from './mission/landing';
 import { SortieLog, type SortieEndReason } from './mission/debrief';
+import { TacviewRecorder } from './mission/tacviewTape';
 import { confirmEndMission, loadSavedChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
 import { showMissionBriefing } from './ui/missionBriefing';
 import { showDetailedDebriefModal } from './ui/debriefModal';
@@ -56,7 +58,7 @@ import { preloadWeaponModels } from './render/weaponModels';
 import { modelOrientation, toThree } from './render/frames';
 import { BlobShadow } from './render/shadow';
 import { SunShadow, type ShadowQuality } from './render/sunShadow';
-import { HORIZON, SKY_LIGHT, SUN_DIRECTION, makeSky, setSun } from './render/sky';
+import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, makeSky, setSun } from './render/sky';
 import { DEFAULT_TIME_OF_DAY_ID, clockText, hourAfter, parseHour, sunPosition, timeOfDayPreset } from './sim/timeOfDay';
 import { WeatherRig, seaStateFromWeather, type CloudQuality } from './render/weatherRig';
 import { buildTerrain } from './render/terrain';
@@ -81,12 +83,26 @@ import { humidityFromWeather } from './sim/airEffects';
 import { WeaponHud, type WaypointMarker } from './ui/weaponHud';
 import { TheaterMap } from './ui/theaterMap';
 import { WsoMenu } from './ui/wsoMenu';
-import { CrewComms } from './ui/crewComms';
+import { CrewComms, voiceTrafficLabel } from './ui/crewComms';
+import { CockpitOverlayFx } from './ui/cockpitFx';
 import { Sound } from './ui/sound';
 import { sensorPanelLines } from './ui/sensorPanel';
 import { WorldLosTerrain } from './world/losTerrain';
 import { ScriptBlobSource } from './world/blobs';
 import { loadWorld, type LoadedWorld } from './world/loadWorld';
+import { addressWithoutChoices, buildLoadoutCards, buildTargetCards, resolveAirStartPlace } from './app/worldSetup';
+import { runPreFlightFlow } from './app/preFlightFlow';
+import { handleCameraBarAction } from './app/cameraBarController';
+import {
+  listExternalAircraft as findExternalAircraft,
+  listExternalGround as findExternalGround,
+  nearestAirfieldTower as findNearestAirfieldTower,
+  resolveDesignatedSubject as findDesignatedSubject,
+} from './app/cameraSubjects';
+import { collectCampaignSortieReport } from './app/debriefCollector';
+import { routeCombatEvent } from './app/combatEventRouter';
+import { dispatchBomberCommand } from './app/bomberCommands';
+import { dispatchKeyEvent } from './app/inputDispatcher';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -96,37 +112,6 @@ function fatal(message: string): void {
   el.textContent = message;
   $('mission').hidden = true;
   $('loading').classList.add('done');
-}
-
-/** Which start places the loaded world has scenery for. Without a world folder only the built-in Keflavik terrain is there. */
-function worldInfoFor(w: LoadedWorld | null): WorldInfo {
-  return {
-    placeAvailable: (id) => {
-      const p = placeById(id);
-      if (!p) return false;
-      if (!w) return id === 'keflavik' || id === 'range'; // the built-in Keflavik terrain reaches the weapons range
-      const tx = w.grid.tileX(p.x);
-      const ty = w.grid.tileY(p.y);
-      return w.grid.inGrid(tx, ty) && w.grid.hasLand(tx, ty);
-    },
-    airfieldAvailable: (id) => {
-      const a = airfieldById(id);
-      if (!a) return false;
-      if (!w) return id === DEFAULT_AIRFIELD; // only Keflavik is on the built-in terrain
-      const tx = w.grid.tileX(a.x);
-      const ty = w.grid.tileY(a.y);
-      return w.grid.inGrid(tx, ty) && w.grid.hasLand(tx, ty);
-    },
-    groundAt: w ? (x: number, y: number) => w.heights.heightAt(x, y) : undefined,
-  };
-}
-
-/** The address without the choices the quick-start screen makes, so that going back to the screen starts from what was last picked there. */
-function addressWithoutChoices(): string {
-  const q = new URLSearchParams(location.search);
-  for (const k of CHOICE_PARAMS) q.delete(k);
-  const text = q.toString();
-  return location.pathname + (text ? '?' + text : '');
 }
 
 async function boot(): Promise<void> {
@@ -142,26 +127,8 @@ async function boot(): Promise<void> {
   // Flares and chaff (CM1): look the cartridges up now, so a broken file stops the game here with a message saying which.
   const targetCm = new Map([...targets.values()].map((t) => [t.id, fitFor(t.countermeasures, `The target file content/targets/${t.id}/target.json`)]));
   const drone = targets.get('drone')!;
-  // Practice targets on the quick-start screen (W3): none, or each target that flies at set heights (the Bear), at each of them.
-  const targetCards: TargetCard[] = [{ value: 'none', title: 'None', lines: ['Free flight, nothing to shoot at'] }];
-  for (const t of targets.values()) {
-    for (const ft of t.heightsFt ?? []) {
-      const tas = t.speedKias ? tasFromKias(t.speedKias, ft * 0.3048) / KT_MS : t.cruiseMs / KT_MS;
-      targetCards.push({
-        value: `${t.id}@${ft}`,
-        title: `${t.name}, ${ft.toLocaleString('en-US')} ft`,
-        lines: t.kind === 'fighter'
-          ? ['Active dogfight AI · 2x R-60M + 23mm gunpod', `${t.speedKias ?? Math.round(tas)} kt IAS · subsonic high wing loading`]
-          : [`${t.speedKias ?? Math.round(tas)} knots indicated`, `${Math.round(tas)} knots true at that height`],
-      });
-    }
-  }
-  const loadoutsFor = (acId: string): LoadoutCard[] => {
-    const s = aircraft.get(acId);
-    return (s?.loadouts ?? []).map((l) => ({
-      id: l.id, name: l.name, blurb: l.blurb, comingIn: l.comingIn, extraKg: storesEffect(resolveLoadout(l, s?.stations ?? [], weapons)).massKg,
-    }));
-  };
+  const targetCards = buildTargetCards(targets);
+  const loadoutsFor = (acId: string) => buildLoadoutCards(aircraft, weapons, acId);
 
   // The quick-start screen (aircraft, weather, start, loadout, fuel, graphics) writes its choices as the same address options the game has
   // always had, so a link with options and a click on the screen do the same thing. `?menu=0` skips the screen (the tools use it).
@@ -172,98 +139,14 @@ async function boot(): Promise<void> {
     const devCmp = createCampaignAtStage(devStageParam as DevCampaignStageId, 'normal');
     saveCampaign(devCmp);
   }
-  const evaluateCampaignFuel = (
-    acId: string,
-    loadId: string,
-    gm: GeneratedMission,
-    friendlyAfs: readonly { id: string; name: string; x: number; y: number }[],
-    routeWaypoints?: ReadonlyArray<PlannedWaypoint>,
-  ) => {
-    const acSpec = aircraftById(acId);
-    const homeAf = airfieldById(gm.homeAirfield) ?? { x: -886, y: 1 };
-    return evaluateMissionFuel(
-      acSpec,
-      loadId,
-      weapons,
-      {
-        kind: gm.kind,
-        homeX: homeAf.x,
-        homeY: homeAf.y,
-        ipX: gm.ipX,
-        ipY: gm.ipY,
-        targetX: gm.targetX,
-        targetY: gm.targetY,
-        transitAltFt: gm.transitAltFt,
-        oneWay: gm.oneWay,
-        routeWaypoints,
-      },
-      friendlyAfs,
-    );
-  };
-  const showScreen = showsMissionScreen(address);
-  let params = applyGraphicsParam(address);
-  let plannedWaypoints: PlannedWaypoint[] = [];
-  if (showScreen) {
-    let initialChoice = choiceFromParams(address, loadSavedChoice());
-    const worldReady = worldLoad.then(worldInfoFor, () => worldInfoFor(null));
-    while (true) {
-      const picked = await showMissionScreen({
-        initial: initialChoice,
-        worldReady,
-        loadouts: loadoutsFor('tsr2'),
-        loadoutsFor,
-        fuelEvaluator: evaluateCampaignFuel,
-        targets: targetCards,
-        targetName: (id) => targets.get(id)?.name,
-      });
-      if (!picked.campaign) {
-        plannedWaypoints = [];
-        params = applyChoice(address, picked);
-        break;
-      }
-      // Campaign mode: open the dedicated RAF / NATO Mission Briefing Room with interactive Theater Map & Waypoint Planner!
-      const cmp = loadSavedCampaign() ?? newCampaign(picked.difficulty ?? 'normal');
-      const gen = generateMissions(cmp);
-      const gm = gen.find((m) => m.id === picked.campaign) ?? gen[0];
-      if (!gm) {
-        plannedWaypoints = [];
-        params = applyChoice(address, picked);
-        break;
-      }
-      const acSpec = aircraftById(picked.aircraft);
-      const { loadout: lSpec, effect: lFx } = loadoutEffect(acSpec, picked.loadout, weapons);
-      const wCounts = new Map<string, number>();
-      for (const st of lFx.stores) wCounts.set(st.weapon.name, (wCounts.get(st.weapon.name) ?? 0) + 1);
-      const weaponsList = [...wCounts.entries()].map(([name, n]) => `${n}× ${name}`);
-      const friendlyAfs = friendlyNatoAirfields(cmp);
-      const loadedForBrief = await worldLoad.catch(() => null);
-      const briefGroundAt = loadedForBrief ? (x: number, y: number) => loadedForBrief.heights.heightAt(x, y) : undefined;
-      const fuelPlan = evaluateCampaignFuel(picked.aircraft, lSpec?.id ?? picked.loadout, gm, friendlyAfs);
-      const res = await showMissionBriefing({
-        campaign: cmp,
-        mission: gm,
-        choice: picked,
-        aircraftName: acSpec.name,
-        loadout: loadoutsFor(picked.aircraft).find((l) => l.id === (lSpec?.id ?? picked.loadout)),
-        weaponsList,
-        fuelPlan,
-        groundAt: briefGroundAt,
-        evaluateFuelForRoute: (wps) => evaluateCampaignFuel(picked.aircraft, lSpec?.id ?? picked.loadout, gm, friendlyAfs, wps),
-      });
-      if (res.action === 'launch' || res.action === 'launch-ip') {
-        plannedWaypoints = res.waypoints;
-        if (res.action === 'launch-ip' && gm.kind !== 'EVACUATION') picked.start = 'ip';
-        if (gm.kind === 'EVACUATION') picked.start = 'auto';
-        params = applyChoice(address, picked);
-        break;
-      }
-      if (res.action === 'new-campaign') {
-        const fresh = newCampaign(cmp.difficulty, Math.floor(Date.now() % 100000));
-        saveCampaign(fresh);
-      }
-      initialChoice = picked;
-    }
-  }
+  const { showScreen, params, plannedWaypoints, customLoadout } = await runPreFlightFlow({
+    address,
+    worldLoad,
+    weapons,
+    targets,
+    targetCards,
+    loadoutsFor,
+  });
   const mission = choiceFromParams(params);
   const realism = realismForChoice(mission);
   const enemyDiff = difficultyById(realism.enemySkill);
@@ -284,9 +167,15 @@ async function boot(): Promise<void> {
   }
   const spec = aircraftById(mission.aircraft);
   const playerCm = fitFor(spec.countermeasures, `The aircraft file for the ${spec.name}`);
-  // What the jet carries (`?load=` or the screen): its weight, drag, balance and inertia go into the flight model, its radar size into the
-  // sensors. An unknown or not-yet-flyable loadout falls back to the first one.
-  const { loadout, effect: storesFx } = loadoutEffect(spec, mission.loadout, weapons);
+  // What the jet carries (`?load=` or the screen, or custom per-station rack from the Briefing Loadout Maker):
+  // its weight, drag, balance and inertia go into the flight model, its radar size into the sensors.
+  const customStores = customLoadout ? customLoadout.stores : undefined;
+  const resolvedPreset = loadoutEffect(spec, mission.loadout, weapons);
+  const loadout = customLoadout ?? resolvedPreset.loadout;
+  const resolvedCustomStores = customLoadout ? resolveLoadout(customLoadout, spec.stations ?? [], weapons) : null;
+  const storesFx = resolvedCustomStores
+    ? storesEffect(resolvedCustomStores, 0, resolvedCustomStores.map((st) => st.station))
+    : resolvedPreset.effect;
   const targetChoice = parseTargetChoice(mission.target);
   const targetSpec = targetChoice ? targets.get(targetChoice.id) ?? null : null;
   const loadoutNote = params.has('load') && loadout && loadout.id !== params.get('load') ? `Loadout "${params.get('load')}" is not flyable yet; using ${loadout.name}` : null;
@@ -347,35 +236,7 @@ async function boot(): Promise<void> {
   const rw = runwayFrame(mainRunway);
   const countryRunways = loadedWorld ? allRunways() : homeAirfield.runways;
   // Where the flight starts: on the runway, over a free-flight start place (`at=<place>`), or in-flight 15 NM inbound to the campaign objective (`at=ip`).
-  let airPlace: ReturnType<typeof placeById> | null = null;
-  if (mission.start === 'ip' && activeMission) {
-    // 15 NM (27.78 km) out from the objective along the briefed IP-to-target attack axis, pointed straight at the objective.
-    const standoffM = 15 * 1852;
-    let dx = activeMission.ipX - activeMission.targetX;
-    let dy = activeMission.ipY - activeMission.targetY;
-    let len = Math.hypot(dx, dy);
-    if (len < 1000) {
-      dx = homeAirfield.x - activeMission.targetX;
-      dy = homeAirfield.y - activeMission.targetY;
-      len = Math.hypot(dx, dy);
-    }
-    const ux = len > 1 ? dx / len : -1;
-    const uy = len > 1 ? dy / len : 0;
-    const spawnX = activeMission.targetX + ux * standoffM;
-    const spawnY = activeMission.targetY + uy * standoffM;
-    const headingDeg = ((Math.atan2(activeMission.targetX - spawnX, activeMission.targetY - spawnY) * 180) / Math.PI + 360) % 360;
-    airPlace = {
-      id: 'ip',
-      name: `${activeMission.title} (15 NM IP)`,
-      note: 'In-flight near the campaign objective.',
-      x: spawnX,
-      y: spawnY,
-      headingDeg,
-    };
-  } else if (mission.start === 'air') {
-    const place = placeById(mission.place) ?? null;
-    airPlace = place && (loadedWorld || place.id === 'keflavik' || place.id === 'range') ? place : null;
-  }
+  const airPlace = resolveAirStartPlace(mission, activeMission, homeAirfield, Boolean(loadedWorld));
   const startX = airPlace ? airPlace.x : homeAirfield.x;
   const startY = airPlace ? airPlace.y : homeAirfield.y;
   let world: World;
@@ -594,14 +455,42 @@ async function boot(): Promise<void> {
   const navalGuns = new NavalGunSystem();
   const ejection = new EjectionSequence();
   const awacs = new AwacsController();
+  const radioChatter = new RadioChatterDirector();
+  const cockpitFx = new CockpitOverlayFx(document.body);
+  let prevWeightOnWheels = !airPlace;
   const wingman = activeCampaign ? new WingmanDirector(spec.id) : null;
+  const wingmanBriefRoute = activeMission
+    ? (plannedWaypoints.length >= 2
+      ? plannedWaypoints
+      : buildDefaultMissionRoute(activeMission, { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y }))
+    : [];
+  const configureWingman = (): void => {
+    if (!wingman) return;
+    wingman.setLoadout(storesFx.stores);
+    if (wingmanBriefRoute.length >= 2) {
+      wingman.setRoute(wingmanBriefRoute.map((w) => ({
+        code: w.code,
+        label: w.label,
+        kind: w.kind,
+        x: w.x,
+        y: w.y,
+        altitudeFt: w.altitudeFt,
+      })));
+    }
+  };
+  configureWingman();
   let padlockOn = false;
   let gunlessWarnAt = 0;
   let prevMachAbove1 = false;
+  let prevHeatLevel = 0;
+  let lastHeatS = -Infinity;
   let lastWaypointHeadingRad: number | undefined;
   let lastWaypointLabel: string | undefined;
   let manualWaypointIndex: number | null = null;
   let navLightMode: NavLightMode = activeMission && mission.start === 'ip' ? 'off' : 'flash';
+  let hudFlirOn = false;
+  let cockpitNvis = false;
+  let crtHitFlicker = 0;
   let extAircraftIndex = 0;
   let extGroundIndex = 0;
   let actionEnlarged = false;
@@ -609,6 +498,63 @@ async function boot(): Promise<void> {
   let crashDebriefAt: number | null = null;
   let lastAirborneSinkFpm = 0;
   let sortieLog: SortieLog = new SortieLog(spec.name, loadout?.name ?? mission.loadout, activeMission?.title ?? 'Free Flight', fuelKgFor(mission.fuel, spec.mass));
+  let activePackagePlan: StrikePackagePlan | null = null;
+  let packageDirector: StrikePackageDirector | null = null;
+  let latestPackageTot: PackageTotSnapshot | null = null;
+  const pendingPackageCallouts: Array<{ callsign: string; text: string; spoken: string; priority: 'normal' | 'urgent' }> = [];
+  const pendingPackageImpacts: Array<{ pos: Vec3; targetName: string; destroyed: boolean; suppressedCount: number }> = [];
+  let tacview: TacviewRecorder = new TacviewRecorder(activeMission?.title ?? 'Free Flight', spec.name);
+  const sampleTacview = (force = false): void => {
+    const wm = wingman?.state;
+    const samMissiles = eng.samDefense.missiles
+      .filter((sm) => !sm.done)
+      .map((sm) => ({ id: `sam:${sm.id}`, team: 'red' as const, kind: 'sam' as const, x: sm.st.pos.x, y: sm.st.pos.y, z: sm.st.pos.z }));
+    const aamMissiles = eng.missiles
+      .filter((m) => !m.done)
+      .map((m) => ({
+        id: m.id,
+        team: (m.team ?? 'blue') as 'blue' | 'red',
+        kind: (m.weapon.class === 'ashm' || m.weapon.class === 'agm-tv' || m.weapon.class === 'agm-arm' ? 'ashm' : 'aam') as 'aam' | 'ashm',
+        x: m.st.pos.x,
+        y: m.st.pos.y,
+        z: m.st.pos.z,
+      }));
+    const bombs = eng.strike.bombs
+      .map((b) => ({ id: `b:${b.id}`, team: 'blue' as const, kind: 'bomb' as const, x: b.st.pos.x, y: b.st.pos.y, z: b.st.pos.z }));
+    tacview.sample({
+      t: sim.state.time,
+      force,
+      player: {
+        x: sim.state.pos.x,
+        y: sim.state.pos.y,
+        z: sim.state.pos.z,
+        hdgRad: sim.state.data.heading,
+        speedKt: sim.state.data.tas / KT_MS,
+        alive: !sim.state.crashed && !ejection.active,
+      },
+      wingman: wm && wm.active
+        ? { x: wm.pos.x, y: wm.pos.y, z: wm.pos.z, hdgRad: wm.headingRad, speedKt: wm.speedMs / KT_MS, alive: wm.alive }
+        : null,
+      air: eng.targets.map((t) => ({
+        id: t.id,
+        team: t.team,
+        name: t.data.name,
+        x: t.entity.pos.x,
+        y: t.entity.pos.y,
+        z: t.entity.pos.z,
+        hdgRad: Math.atan2(t.entity.vel.x, t.entity.vel.y),
+        down: t.down || Boolean(t.fall),
+      })),
+      missiles: [...aamMissiles, ...samMissiles, ...bombs],
+      ground: eng.strike.ground.map((g) => ({
+        uid: g.uid,
+        x: g.pos.x,
+        y: g.pos.y,
+        destroyed: g.destroyed,
+        burning: Boolean(g.burning),
+      })),
+    });
+  };
   const padlockVec = new Vector3();
   const velVec = new Vector3();
   const tmpSubjectPos = new Vector3();
@@ -629,9 +575,12 @@ async function boot(): Promise<void> {
   const drawPos = new Vector3();
   const wreckSpin = new Quaternion();
   const AXIS_X = new Vector3(1, 0, 0);
+  const AXIS_Y = new Vector3(0, 1, 0);
   const AXIS_Z = new Vector3(0, 0, 1);
-  // The player's jet after it is shot down (D1): the model is hidden, a wreck falls on in the view only, and trails fire and smoke to the ground.
-  let wreck: { pos: Vec3; vel: Vec3; landed: boolean; roll: number; rollRate: number; pitch: number; pitchRate: number } | null = null;
+  // Physics-based crash & breakup sequence: models ground skids, cartwheeling bounces, water slams, mid-air breakups,
+  // detached ballistic airframe debris (wings, fin, engines, panels), and secondary fuel-tank cook-off explosions.
+  const crashSeq = new CrashSequence();
+  let crashMidAirHint = false;
   const drawQ = new Quaternion();
   const forward = new Vector3();
   const focus = new Vector3();
@@ -661,7 +610,7 @@ async function boot(): Promise<void> {
     return best;
   }
   const missionCapKg = activeCampaign
-    ? missionFuelCapacityKg(spec, mission.loadout).totalFuelKg
+    ? missionFuelCapacityKg(spec, mission.loadout, customStores).totalFuelKg
     : spec.mass.fuelCapacityKg;
   const fuelKg = activeCampaign && mission.fuel === 'full'
     ? missionCapKg
@@ -681,7 +630,7 @@ async function boot(): Promise<void> {
     const startFuelKg = isCampaignIp
       ? Math.max(
           220,
-          missionCapKg - calculateLegFuelBurnKg(spec, mission.loadout, weapons, Math.hypot(p.x - homeAirfield.x, p.y - homeAirfield.y)),
+          missionCapKg - calculateLegFuelBurnKg(spec, mission.loadout, weapons, Math.hypot(p.x - homeAirfield.x, p.y - homeAirfield.y), false, customStores),
         )
       : fuelKg;
     const opts = { x: p.x, y: p.y, altitudeMslM, headingRad: (p.headingDeg * Math.PI) / 180, speedMs: speedKt * KT_MS, fuelKg: startFuelKg, stores: storesFx };
@@ -715,16 +664,25 @@ async function boot(): Promise<void> {
     landingTracker = createLandingTracker(airPlace !== null);
     autopilot.reset();
     navalGuns.reset();
+    model.clearDamageMarks();
     ejection.reset();
     awacs.reset();
+    radioChatter.reset();
+    cockpitFx.reset();
+    prevWeightOnWheels = !airPlace;
+    prevHeatLevel = 0;
+    lastHeatS = -Infinity;
     padlockOn = false;
     manualWaypointIndex = null;
     crashDebriefAt = null;
     lastAirborneSinkFpm = 0;
     navLightMode = activeMission && mission.start === 'ip' ? 'off' : 'flash';
     model.setNavLights(navLightMode);
+    configureWingman();
     if (wingman && airPlace) wingman.spawnInFormation(sim.state);
-    wreck = null;
+    crashSeq.reset();
+    crashMidAirHint = false;
+    combatView.clearCrashDebris();
     model.root.visible = true;
     capture();
     prevPos.copy(curPos);
@@ -738,6 +696,31 @@ async function boot(): Promise<void> {
       activeMission ? `${activeMission.kind}: ${activeMission.title}` : describeChoice(mission, loadout?.name, targetSpec?.name),
       sim.state.fuelKg,
     );
+    const samRangeByUid = new Map<string, number>();
+    for (const [uid, s] of eng.samDefense.sites) {
+      samRangeByUid.set(uid, Math.max(samRangeByUid.get(uid) ?? 0, s.spec.maxRangeM));
+    }
+    const defaultSamRange = (typeId: string): number | undefined =>
+      typeId === 'sa-10-tel' || typeId === 'ship-kirov' ? 68_000
+      : typeId === 'ship-slava' ? 65_000
+      : typeId === 'ship-kara' || typeId === 'ship-kiev' ? 36_000
+      : typeId === 'sa-11-telar' || typeId === 'ship-sovremenny' ? 30_000
+      : typeId === 'sa-6-tel' ? 24_000
+      : typeId === 'sa-8-telar' || typeId === 'ship-krivak' || typeId === 'ship-udaloy' ? 12_000
+      : undefined;
+    tacview = new TacviewRecorder(
+      activeMission ? `${activeMission.kind}: ${activeMission.title}` : describeChoice(mission, loadout?.name, targetSpec?.name),
+      spec.name,
+      eng.strike.ground.map((g) => ({
+        uid: g.uid,
+        kind: g.type.kind,
+        name: g.type.name,
+        x: g.pos.x,
+        y: g.pos.y,
+        samRangeM: samRangeByUid.get(g.uid) ?? defaultSamRange(g.type.id),
+      })),
+    );
+    sampleTacview(true);
     weaponCam = null;
     tfr.setSwitch(false);
     tfr.reset();
@@ -887,8 +870,10 @@ async function boot(): Promise<void> {
       hostilitiesOpen: activeCampaign ? activeCampaign.hostilitiesOpen : true,
       seed: Number(params.get('seed') ?? 7),
     });
+    eng.setActiveGunLocks(new Set());
     model.showStores(() => true);
     model.setBayDoor(0);
+    model.clearDamageMarks();
     // Apply customizable enemy skill & lethality scaling in both Campaign and Free Flight.
     eng.enemySkill = enemyDiff.enemyPilotSkill;
     eng.samDefense.reactionScale = enemyDiff.samReactionScale;
@@ -916,9 +901,12 @@ async function boot(): Promise<void> {
       } else {
         eng.strike.designatedUid = null;
       }
-      // Set Blue Vixen radar to 40 NM (for 15 NM IP start) or 80 NM SEA/GMTI for normal departure.
+      // Set radar range to 40 NM (15 NM IP start) or 80 NM (clamped per airframe, e.g. Lightning AI.23B <= 40 NM) & mode.
       eng.radar.rangeIndex = mission.start === 'ip' ? 2 : 3;
-      eng.radar.setMode(activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI');
+      const desiredInitMode = activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI';
+      if (eng.radar.profile.supportedModes.includes(desiredInitMode)) {
+        eng.radar.setMode(desiredInitMode);
+      }
       // Spawn living dynamic NATO & strictly 1986 clock-staged Soviet AI flights!
       const liveFleet = activeCampaign.taskForces.find((tf) => tf.role === 'carrier' && tf.ships.some((s) => !s.destroyed))
         ?? activeCampaign.taskForces.find((tf) => tf.ships.some((s) => !s.destroyed))
@@ -926,6 +914,72 @@ async function boot(): Promise<void> {
       const fighterAh = activeSovietFighterAirhead(activeCampaign);
       const anyAh = fighterAh ?? activeSovietAirhead(activeCampaign);
       const biarAf = activeCampaign.airfields.find((a) => a.id === 'BIAR');
+      // Build Falcon 4.0–style Coordinated ATO Strike Package (pluggable by scenario doctrine:
+      // Operation Northern Watch 1986 runs strictly RAF TSR-2 Strike/SEAD + RAF BAC Lightning F.6 Escort!)
+      activePackagePlan = activeMission.kind !== 'EVACUATION'
+        ? buildStrikePackage(activeCampaign, activeMission, {
+            outboundNm: plannedWaypoints.length >= 2 && mission.start !== 'ip'
+              ? summarizeRouteLegs(plannedWaypoints).outboundNm
+              : undefined,
+            startAtIp: mission.start === 'ip',
+            playerAircraftId: spec.id,
+            playerAircraftLabel: spec.name,
+            playerLoadoutId: loadout?.id ?? mission.loadout,
+            playerLoadoutLabel: loadout?.name ?? mission.loadout,
+            homePos: homeAirfield,
+          })
+        : null;
+      const seadPlan = activePackagePlan?.flights.find((f) => f.role === 'sead' && !f.isPlayer) ?? null;
+      const escortPlan = activePackagePlan?.flights.find((f) => f.role === 'escort' && !f.isPlayer) ?? null;
+      packageDirector = activePackagePlan
+        ? new StrikePackageDirector({
+            packageNumber: activePackagePlan.packageNumber,
+            packName: activePackagePlan.packName,
+            strikeTotS: activePackagePlan.strikeTotS,
+            targetName: activePackagePlan.targetName,
+            targetPos: { x: activePackagePlan.targetX, y: activePackagePlan.targetY },
+            hostilitiesOpen: activePackagePlan.hostilitiesOpen,
+            startAtIp: activePackagePlan.startAtIp,
+            seadFlight: seadPlan ? {
+              callsign: seadPlan.callsign,
+              aircraftId: seadPlan.aircraftId,
+              aircraftLabel: seadPlan.aircraftLabel,
+              totOffsetS: seadPlan.totOffsetS,
+              totS: seadPlan.totS,
+            } : null,
+            escortFlight: escortPlan ? {
+              callsign: escortPlan.callsign,
+              aircraftId: escortPlan.aircraftId,
+              aircraftLabel: escortPlan.aircraftLabel,
+              totOffsetS: escortPlan.totOffsetS,
+              totS: escortPlan.totS,
+            } : null,
+          })
+        : null;
+      latestPackageTot = null;
+      pendingPackageCallouts.length = 0;
+      pendingPackageImpacts.length = 0;
+
+      const packageSpawns = [
+        ...(seadPlan ? [{
+          role: 'sead' as const,
+          aircraftId: seadPlan.aircraftId,
+          callsign: seadPlan.callsign,
+          cruiseKt: seadPlan.cruiseKt,
+          altM: seadPlan.cruiseAltFt * 0.3048,
+          count: seadPlan.aircraftCount,
+        }] : []),
+        ...(escortPlan ? [{
+          role: 'escort' as const,
+          aircraftId: escortPlan.aircraftId,
+          callsign: escortPlan.callsign,
+          cruiseKt: escortPlan.cruiseKt,
+          altM: escortPlan.cruiseAltFt * 0.3048,
+          count: escortPlan.aircraftCount,
+          weaponIdOverride: escortPlan.loadoutId,
+        }] : []),
+      ];
+
       const aiFlights = buildCampaignAirTraffic({
         phase: activeCampaign.phase,
         turn: activeCampaign.turn,
@@ -940,7 +994,10 @@ async function boot(): Promise<void> {
         sovietAirheadStage: anyAh ? anyAh.airheadStage : 'none',
         biarSovietFighterOps: Boolean(biarAf && biarAf.owner === 'soviet' && biarAf.operational && biarAf.airheadStage === 'fighter-ops'),
         sovietAir: sovietAirLiveCounts(activeCampaign),
+        sovietCapZones: computeSovietCapZones(activeCampaign),
+        packageFlights: packageSpawns,
         aircraftLookup: (id) => aircraft.get(id),
+        countermeasureLookup: (acSpec) => fitFor(acSpec.countermeasures, `The aircraft file for the ${acSpec.name}`),
       });
       for (const fl of aiFlights) {
         eng.addTarget(fl.data, fl.track, fl.s0, fl.team, {
@@ -976,15 +1033,6 @@ async function boot(): Promise<void> {
   let rtbAnnounced = false;
   let divertPrompted = false;
   let airKills = 0;
-  /** What a burst did, in a sentence. */
-  function burstWords(e: Extract<CombatEvent, { kind: 'burst' }>): string {
-    const name = e.targetName ?? 'the target';
-    const where = e.direct ? `Direct hit on the ${name}` : `Hit: burst ${Math.max(1, Math.round(e.missM))} m from the ${name}`;
-    const gone = e.hits.filter((h) => h.destroyedNow).map((h) => `${h.name} destroyed${h.fireNow ? ' (fire)' : ''}`);
-    const hurt = e.hits.filter((h) => !h.destroyedNow && h.points > 20).slice(0, 2).map((h) => `${h.name} damaged`);
-    const what = [...gone, ...hurt].slice(0, 4).join(', ');
-    return `${where}${what ? ': ' + what : ''}${e.killed ? `. ${name} going down (${e.cause})` : ''}`;
-  }
   // The weapon camera (6 / F9 behind missile or bomb, Shift+F9 looking from behind weapon toward target), held briefly on impact.
   let damageWords: string[] = [];
   let damageWordsAt = 0;
@@ -1011,7 +1059,7 @@ async function boot(): Promise<void> {
   /** Initiate emergency Martin-Baker ejection — pilot floats under canopy to the ground/sea and the sortie ends cleanly. */
   const triggerEjection = (now: number): void => {
     if (ejection.active) return;
-    if (sim.state.crashed && !wreck) return;
+    if (sim.state.crashed && !(crashSeq.hulk && !crashSeq.hulk.groundContacted)) return;
     const ok = ejection.trigger(sim.state.pos, sim.state.vel, sim.state.q, groundAtFn);
     if (!ok) return;
     sound.ejectionBoom();
@@ -1027,74 +1075,10 @@ async function boot(): Promise<void> {
     hud.flash(`EJECTION! Martin-Baker seat fired at ${Math.round(aglFt).toLocaleString('en-US')} ft AGL — descending under canopy`, now, 6500);
   };
 
-  /** All live external aircraft subjects (wingman + enemy/friendly flights) for F6 / Shift+F6 cycling. */
-  const listExternalAircraft = (): Array<{ id: string; label: string; pos: Vec3; radiusM: number }> => {
-    const out: Array<{ id: string; label: string; pos: Vec3; radiusM: number }> = [];
-    if (wingman && wingman.state.active && wingman.state.alive) {
-      out.push({ id: 'wingman', label: `${wingman.state.callsign} (WINGMAN)`, pos: wingman.state.pos, radiusM: 14 });
-    }
-    for (const t of eng.targets) {
-      if (t.down) continue;
-      out.push({ id: t.id, label: `${t.data.name}${t.team === 'blue' ? ' (NATO)' : ' (HOSTILE)'}`, pos: t.entity.pos, radiusM: 16 });
-    }
-    return out;
-  };
-
-  /** All live naval ships & ground targets (Soviet warships prioritized flagship-first) for F7 / Shift+F7 cycling. */
-  const listExternalGround = (): Array<{ id: string; label: string; pos: Vec3; radiusM: number }> => {
-    const live = eng.strike.ground.filter((g) => !g.destroyed && !g.type.scoring);
-    const ships = live.filter((g) => g.type.kind === 'ship').sort((a, b) => (b.type.sizeM[0] ?? 0) - (a.type.sizeM[0] ?? 0));
-    const others = live.filter((g) => g.type.kind !== 'ship');
-    return [...ships, ...others].map((g) => ({
-      id: g.uid,
-      label: g.type.name.split(' — ')[0]!,
-      pos: g.pos,
-      radiusM: Math.max(14, (g.type.sizeM[0] ?? 20) * 0.52),
-    }));
-  };
-
-  /** Resolve currently designated air or ground/ship target for F8 / Shift+F8 action views. */
-  const resolveDesignatedSubject = (): CameraSubject | null => {
-    const airTgt = eng.target(eng.designatedId);
-    if (airTgt && !airTgt.down) {
-      toThree(airTgt.entity.pos, tmpActionPos);
-      return { id: airTgt.id, label: airTgt.data.name, pos: tmpActionPos, radiusM: 16 };
-    }
-    if (eng.strike.designatedUid) {
-      const gt = eng.strike.ground.find((g) => g.uid === eng.strike.designatedUid && !g.destroyed);
-      if (gt) {
-        toThree(gt.pos, tmpActionPos);
-        return { id: gt.uid, label: gt.type.name.split(' — ')[0]!, pos: tmpActionPos, radiusM: Math.max(14, (gt.type.sizeM[0] ?? 20) * 0.5) };
-      }
-    }
-    // Fallback: closest live warship or hostile aircraft so F8 / Shift+F8 always shows something dramatic!
-    const ship = eng.strike.ground.find((g) => !g.destroyed && g.type.kind === 'ship');
-    if (ship) {
-      toThree(ship.pos, tmpActionPos);
-      return { id: ship.uid, label: ship.type.name.split(' — ')[0]!, pos: tmpActionPos, radiusM: Math.max(20, (ship.type.sizeM[0] ?? 100) * 0.5) };
-    }
-    const bandit = eng.targets.find((t) => !t.down);
-    if (bandit) {
-      toThree(bandit.entity.pos, tmpActionPos);
-      return { id: bandit.id, label: bandit.data.name, pos: tmpActionPos, radiusM: 16 };
-    }
-    return null;
-  };
-
-  /** Find the tower position of whichever Icelandic airfield is closest to the player right now. */
-  const nearestAirfieldTower = (): { name: string; pos: Vector3 } => {
-    let best = homeAirfield;
-    let bestD = Infinity;
-    for (const af of airfields()) {
-      const d = Math.hypot(af.x - sim.state.pos.x, af.y - sim.state.pos.y);
-      if (d < bestD) { bestD = d; best = af; }
-    }
-    const midX = best.x;
-    const midY = best.y;
-    const groundZ = Math.max(0, groundAtFn(midX + 180, midY + 120));
-    toThree({ x: midX + 180, y: midY + 120, z: groundZ + 28 }, tmpTowerPos);
-    return { name: `${best.id} (${best.name})`, pos: tmpTowerPos };
-  };
+  const listExternalAircraft = () => findExternalAircraft(eng, wingman);
+  const listExternalGround = () => findExternalGround(eng);
+  const resolveDesignatedSubject = () => findDesignatedSubject(eng, tmpActionPos);
+  const nearestAirfieldTower = () => findNearestAirfieldTower(sim.state.pos, homeAirfield, airfields(), groundAtFn, tmpTowerPos);
 
   /** Attach weapon camera to the newest active missile OR dropped bomb (toggles off if already active). */
   const toggleWeaponCamera = (look: 'weapon' | 'los', now: number): void => {
@@ -1244,8 +1228,34 @@ async function boot(): Promise<void> {
     for (const c of wingman.drainCallouts()) crewComms.emit(c, now);
     hud.flash(msg, now, 4500);
   };
+  const computeActiveNatoGci = () => {
+    const spawnedRadomes = eng.strike.ground.filter((g) => g.type.faction === 'nato' && g.type.id === 'nato-radome');
+    const h1Spawned = spawnedRadomes.find((g) => !g.uid.includes('h3') && g.pos.x <= 180_000);
+    const h3Spawned = spawnedRadomes.find((g) => g.uid.includes('h3') || g.pos.x > 180_000);
+    const h1Base = ICELAND_GCI_SITES[0]!;
+    const h3Base = ICELAND_GCI_SITES[1]!;
+    const out: Array<{ id: string; name: string; pos: Vec3; maxRangeM: number }> = [];
+    if (!h1Spawned) {
+      out.push(h1Base);
+    } else if (!h1Spawned.destroyed && !h1Spawned.burning) {
+      out.push({ id: 'H-1', name: h1Spawned.type.name, pos: { x: h1Spawned.pos.x, y: h1Spawned.pos.y, z: h1Spawned.pos.z + Math.max(24, h1Spawned.type.sizeM[2]) }, maxRangeM: 389_000 });
+    }
+    const stokksnesHeldBySoviet = Boolean(activeCampaign?.airfields.some((a) => a.id === 'BIHN' && a.owner === 'soviet'));
+    if (h3Spawned) {
+      if (!h3Spawned.destroyed && !h3Spawned.burning && !stokksnesHeldBySoviet) {
+        out.push({ id: 'H-3', name: h3Spawned.type.name, pos: { x: h3Spawned.pos.x, y: h3Spawned.pos.y, z: h3Spawned.pos.z + Math.max(24, h3Spawned.type.sizeM[2]) }, maxRangeM: 389_000 });
+      }
+    } else if (!stokksnesHeldBySoviet) {
+      out.push(h3Base);
+    }
+    return out;
+  };
   const buildAwacsInput = (dtS: number): AwacsStepInput => {
     const rwyFrame = runwayFrame(mainRunway);
+    const activeGciSites = computeActiveNatoGci();
+    const jammers = eng.targets
+      .filter((t) => t.team === 'red' && t.data.id === 'tu-16k' && !t.down && !t.fall && !(t.damage?.destroyed ?? false))
+      .map((t) => ({ id: t.id, pos: t.entity.pos, powerDb: 7 }));
     return {
       timeS: sim.state.time,
       dt: dtS,
@@ -1264,7 +1274,9 @@ async function boot(): Promise<void> {
         vel: t.entity.vel,
         alive: !t.down && !t.fall && !(t.damage?.destroyed ?? false),
         isFighter: Boolean(t.fighterAi),
-        radarSilent: Boolean(t.fighterAi && !t.fighterAi.radarEmitting),
+        // Only flag radar-equipped Soviet fighters running Lazur EMCON (never radar-less Yak-38M Forgers!)
+        radarSilent: Boolean(t.fighterAi && t.fighterAi.spec.radar && !t.fighterAi.radarEmitting),
+        rcsM2: t.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5,
       })),
       los: losTerrain,
       hostilitiesOpen: activeCampaign ? activeCampaign.hostilitiesOpen : true,
@@ -1276,6 +1288,8 @@ async function boot(): Promise<void> {
         runwayHeadingDeg: (rwyFrame.heading * 180) / Math.PI,
       },
       weatherLabel: weather.info().label,
+      activeGciSites,
+      jammers,
     };
   };
   const runAwacsRequest = (req: AwacsRequest, now: number): void => {
@@ -1293,10 +1307,16 @@ async function boot(): Promise<void> {
       wingmanOrder: wingman?.state.order,
       awacsController: awacs.activeController,
       awacsJudy: awacs.judy,
+      voiceMode: crewComms.voiceMode,
     }),
     (wo) => runWingmanOrder(wo, performance.now()),
     wingman?.state.callsign,
     (req) => runAwacsRequest(req, performance.now()),
+    () => {
+      const next = crewComms.cycleVoiceMode();
+      hud.flash(`Radio Voice Filter → ${voiceTrafficLabel(next)}`, performance.now(), 3200);
+      return next;
+    },
   );
   window.addEventListener('keydown', (e) => {
     if (wsoMenu.visible && wsoMenu.handleKey(e.code)) {
@@ -1313,263 +1333,63 @@ async function boot(): Promise<void> {
     }
   }, true);
 
-  const compass8 = (deg: number): string => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8]!;
-  const bombWords = (): string => {
-    const st = eng.strike;
-    if (eng.selectedAgMissile) {
-      const m = eng.agMissilesOnBoard().find((x) => x.id === eng.selectedAgMissile);
-      if (m) {
-        const cue = eng.wso.status.weaponLock.cueText;
-        return `${m.name} selected (${m.count} left)${cue ? ` · ${cue}` : ''}`;
-      }
-    }
-    const b = st.bombsOnBoard().find((x) => x.id === st.selectedId);
-    if (!b) return st.bombsOnBoard().length || eng.agMissilesOnBoard().length ? 'Air-to-ground weapons off' : 'No air-to-ground weapons on board';
-    return `${b.name} selected (${b.count} left${b.inBay ? `, ${b.inBay} in the bay` : ''}) · ${st.fuze} fuze · ripple ${rippleWords(st.rippleCount)}${st.rippleCount > 1 ? ` at ${st.rippleIntervalS} s` : ''}`;
-  };
-  /** Carry out one of the bomber's or Phase B avionics/WSO actions. Returns true if it was one. */
-  const bomberEvent = (ev: KeyEvent | string, now: number): boolean => {
-    const st = eng.strike;
-    switch (ev) {
-      case 'tfrToggle':
-        if (demoActive) hud.flash('The demo pilot has the controls', now);
-        else hud.flash(tfr.toggle(), now);
-        return true;
-      case 'tfrClearance': hud.flash(tfr.cycleClearance(), now); return true;
-      case 'tfrRide': hud.flash(tfr.cycleRide(), now); return true;
-      case 'bayDoors': hud.flash(st.toggleBay().message, now); return true;
-      case 'masterArm': hud.flash(st.toggleMaster() ? 'MASTER ARM: ARMED' : 'MASTER ARM: SAFE', now); return true;
-      case 'fuzeToggle': hud.flash(`Fuze: ${st.toggleFuze() === 'delay' ? 'DELAY (0.15 s: good against bunkers and runways)' : 'INSTANT (best against soft targets)'}`, now); return true;
-      case 'weaponAgNext':
-      case 'weaponAgPrev':
-        eng.selectAgNext(ev === 'weaponAgPrev' ? -1 : 1);
-        eng.trigger = 'ground';
-        hud.flash(bombWords(), now, 4000);
-        return true;
-      case 'rippleNext':
-      case 'ripplePrev': {
-        const n = st.cycleRipple(ev === 'ripplePrev' ? -1 : 1);
-        hud.flash(`Ripple: ${rippleWords(n)} ${n === 1 ? 'bomb' : 'bombs'} per press of Enter`, now);
-        return true;
-      }
-      case 'rippleIntervalNext':
-      case 'rippleIntervalPrev':
-        hud.flash(`Ripple interval ${st.cycleInterval(ev === 'rippleIntervalPrev' ? -1 : 1)} s`, now);
-        return true;
-      case 'triggerToggle':
-        if (eng.trigger === 'ground') { eng.trigger = 'air'; hud.flash('A/A: Enter fires the missile (Backspace picks it)', now); }
-        else { eng.trigger = 'ground'; if (!st.selectedId && !eng.selectedAgMissile) eng.selectAgNext(1); hud.flash(bombWords(), now, 4000); }
-        return true;
-      case 'jettisonStores': hud.flash(st.jettison(eng.strikePlayer()).message, now, 4000); return true;
-      case 'jettisonTanks': hud.flash('No drop tanks are carried (TSR-2 flies on internal fuel)', now); return true;
-      case 'targetGroundNext':
-      case 'targetGroundPrev':
-      case 'targetGroundClosest': {
-        if (realism.targeting === 'radar-only') {
-          const detected = new Set<string>([
-            ...eng.radar.contacts.filter((c) => c.kind !== 'air').map((c) => c.id),
-            ...eng.rwr.threats.map((th) => th.id),
-          ]);
-          const pool = st.ground.filter((g) => !g.destroyed && !g.type.scoring && detected.has(g.uid));
-          if (pool.length === 0) {
-            hud.flash('Radar-Only Targeting: no ground/sea contacts on radar or RWR (use SEA/GMTI mode or WSO)', now, 4000);
-            return true;
-          }
-          let picked = pool[0]!;
-          if (ev === 'targetGroundClosest') {
-            picked = pool.reduce((a, b) => (length(sub(a.pos, sim.state.pos)) <= length(sub(b.pos, sim.state.pos)) ? a : b));
-          } else {
-            const idx = pool.findIndex((g) => g.uid === st.designatedUid);
-            const step = ev === 'targetGroundPrev' ? -1 : 1;
-            picked = pool[(idx + step + pool.length) % pool.length]!;
-          }
-          st.designatedUid = picked.uid;
-          hud.flash(`Sensor ground target: ${picked.type.name}, ${(Math.hypot(picked.pos.x - sim.state.pos.x, picked.pos.y - sim.state.pos.y) / 1000).toFixed(1)} km`, now);
-          return true;
-        }
-        const t = st.designate(ev === 'targetGroundNext' ? 'next' : ev === 'targetGroundPrev' ? 'prev' : 'closest', sim.state.pos);
-        hud.flash(t ? `Ground target: ${t.type.name}, ${(Math.hypot(t.pos.x - sim.state.pos.x, t.pos.y - sim.state.pos.y) / 1000).toFixed(1)} km, bearing ${Math.round((Math.atan2(t.pos.x - sim.state.pos.x, t.pos.y - sim.state.pos.y) * 180 / Math.PI + 360) % 360)}°` : 'No ground targets left', now);
-        return true;
-      }
-      case 'radioMenu':
-        wsoMenu.toggle();
-        return true;
-      case 'theaterMap':
-        theaterMap.toggle();
-        return true;
-      case 'ecmJammer':
-        hud.flash(eng.rwr.toggleEcm(eng.stores).message, now, 4000);
-        return true;
-      case 'radarOff':
-        eng.radar.setMode('OFF');
-        hud.flash('Blue Vixen radar: OFF', now);
-        return true;
-      case 'radarModeNext':
-      case 'radarModePrev': {
-        const m = eng.radar.cycleMode(ev === 'radarModePrev' ? -1 : 1);
-        hud.flash(`Blue Vixen radar: ${m} (${eng.radar.rangeNm} NM)`, now);
-        return true;
-      }
-      case 'radarRangeNext':
-      case 'radarRangePrev': {
-        const r = eng.radar.cycleRange(ev === 'radarRangePrev' ? -1 : 1);
-        hud.flash(`Blue Vixen range: ${r} NM`, now);
-        return true;
-      }
-      case 'radarTargetNext':
-      case 'radarTargetPrev': {
-        const c = eng.radar.selectNext(ev === 'radarTargetPrev' ? -1 : 1);
-        hud.flash(c ? `Radar contact: ${c.name} (${(c.rangeM / 1852).toFixed(1)} NM)` : 'No radar contacts', now);
-        return true;
-      }
-      case 'radarLock': {
-        const c = eng.radar.lockSelected();
-        if (c && c.kind === 'air') eng.designatedId = c.id;
-        else if (c) eng.strike.designatedUid = c.id;
-        hud.flash(c ? `Blue Vixen LOCK: ${c.name} (${(c.rangeM / 1852).toFixed(1)} NM)` : 'No radar contact to lock', now);
-        return true;
-      }
-      case 'radarDeselect':
-        eng.radar.unlock();
-        hud.flash('Blue Vixen radar unlocked', now);
-        return true;
-      case 'wsoToggleAutoLase':
-        runWsoOrder('toggleAutoLase', now);
-        return true;
-      case 'wsoAcquireThreat':
-        runWsoOrder('acquireThreat', now);
-        return true;
-      case 'skipEncounter': {
-        if (!activeMission) {
-          hud.flash('Autopilot Skip (Shift+N) is used on Campaign sorties — press Shift+M for Theater Map', now, 4500);
-          return true;
-        }
-        if (activeMission.kind === 'EVACUATION') {
-          hud.flash('EVACUATION: Take off from BIKF runway and turn West out to sea — sortie ends automatically feet-wet!', now, 5500);
-          return true;
-        }
-        if (sim.state.crashed) return true;
-        const distToTgt = Math.hypot(sim.state.pos.x - activeMission.targetX, sim.state.pos.y - activeMission.targetY);
-        const anyKills = eng.strike.ground.some((g) => g.destroyed);
-        if (!reconConfirmed && !anyKills && distToTgt > 65_000) {
-          // Honest unrefueled outbound transit skip to IP (NO tankers!)
-          const legM = Math.hypot(activeMission.ipX - sim.state.pos.x, activeMission.ipY - sim.state.pos.y);
-          const legBurnKg = calculateLegFuelBurnKg(spec, mission.loadout, weapons, legM, false);
-          const nextFuelKg = Math.max(180, sim.state.fuelKg - legBurnKg);
-          const burnedKg = Math.max(0, Math.round(sim.state.fuelKg - nextFuelKg));
-          const gIp = Math.max(0, groundAtFn(activeMission.ipX, activeMission.ipY));
-          const altM = Math.max(gIp + 900, activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 3200 : 1400);
-          const hdg = Math.atan2(activeMission.targetX - activeMission.ipX, activeMission.targetY - activeMission.ipY);
-          const opts = { x: activeMission.ipX, y: activeMission.ipY, altitudeMslM: altM, headingRad: hdg, speedMs: 225, fuelKg: nextFuelKg, stores: sim.stores };
-          const thr = trimThrottle(spec, world, opts);
-          sim = startAirborne(spec, world, { ...opts, throttle: thr });
-          keys.adopt({ ...neutralInput(), throttle: thr, gearDown: false, flapSetting: 0, parkingBrake: false, assist: allowAssist });
-          landingTracker.hasBeenAirborne = true;
-          autopilot.reset();
-          if (wingman) wingman.spawnInFormation(sim.state);
-          demoActive = false;
-          tfr.setSwitch(false);
-          tfr.reset();
-          eng.syncPlayer(sim.state, sim.stores.rcsM2);
-          capture();
-          prevPos.copy(curPos);
-          prevQ.copy(curQ);
-          if (loadedWorld) void loadedWorld.streamer.preload(activeMission.ipX, activeMission.ipY);
-          const rdrHint = activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI';
-          const rdrName = spec.id === 'f-4j' ? 'AWG-10' : 'Blue Vixen';
-          const bingoWarn = nextFuelKg < missionCapKg * 0.30 ? ' ⚠ LOW FUEL — CONSIDER NATO DIVERT (W)!' : '';
-          hud.flash(`UNREFUELED SKIP → IP (${Math.round(legM / 1852)} NM, burned ${burnedKg} kg, ${Math.round(nextFuelKg)} kg left). ${rdrName} ${rdrHint} ready!${bingoWarn}`, now, 8500);
-        } else {
-          // Honest unrefueled RTB skip to nearest friendly NATO airfield (prefers BIKF if fuel allows, else nearest NATO divert!)
-          const rtbDistBikf = Math.hypot(sim.state.pos.x - (-22_000), sim.state.pos.y);
-          const bikfBurn = calculateLegFuelBurnKg(spec, mission.loadout, weapons, rtbDistBikf, false);
-          let destAf: FriendlyAirfieldRef = { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y };
-          if (sim.state.fuelKg - bikfBurn < 450 && friendlyLandingFields.length > 1) {
-            let bestDist = Infinity;
-            for (const f of friendlyLandingFields) {
-              const d = Math.hypot(sim.state.pos.x - f.x, sim.state.pos.y - f.y);
-              if (d < bestDist) { bestDist = d; destAf = f; }
-            }
-          }
-          const rtbX = destAf.x - 18_000;
-          const rtbY = destAf.y;
-          const legM = Math.hypot(sim.state.pos.x - rtbX, sim.state.pos.y - rtbY);
-          const burnedKg = calculateLegFuelBurnKg(spec, mission.loadout, weapons, legM, false);
-          const nextFuelKg = Math.max(150, sim.state.fuelKg - burnedKg);
-          const gRtb = Math.max(0, groundAtFn(rtbX, rtbY));
-          const hdg = Math.atan2(destAf.x - rtbX, destAf.y - rtbY);
-          const opts = { x: rtbX, y: rtbY, altitudeMslM: Math.max(gRtb + 900, 1100), headingRad: hdg, speedMs: 175, fuelKg: nextFuelKg, stores: sim.stores };
-          const thr = trimThrottle(spec, world, opts);
-          sim = startAirborne(spec, world, { ...opts, throttle: thr });
-          keys.adopt({ ...neutralInput(), throttle: thr, gearDown: false, flapSetting: 0, parkingBrake: false, assist: allowAssist });
-          landingTracker.hasBeenAirborne = true;
-          autopilot.reset();
-          if (wingman) wingman.spawnInFormation(sim.state);
-          demoActive = false;
-          tfr.setSwitch(false);
-          tfr.reset();
-          eng.syncPlayer(sim.state, sim.stores.rcsM2);
-          capture();
-          prevPos.copy(curPos);
-          prevQ.copy(curQ);
-          if (loadedWorld) void loadedWorld.streamer.preload(rtbX, rtbY);
-          const fuelNote = nextFuelKg <= 250 ? '⚠ FUMES — DEAD-STICK APPROACH!' : `${Math.round(nextFuelKg)} kg left`;
-          hud.flash(`UNREFUELED SKIP → ${destAf.id === 'BIKF' ? 'RTB' : 'DIVERT'} ${destAf.name} (${destAf.id}, 10 NM final, burned ${burnedKg} kg, ${fuelNote}). Land to complete sortie!`, now, 8500);
-        }
-        return true;
-      }
-      default: return false;
-    }
-  };
+  const bomberEvent = (ev: KeyEvent | string, now: number): boolean => dispatchBomberCommand(ev, now, {
+    eng,
+    tfr,
+    autopilot,
+    spec,
+    world,
+    weapons,
+    loadoutId: mission.loadout,
+    customStores,
+    missionCapKg,
+    realism,
+    allowAssist,
+    activeMission,
+    homeAirfield: { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y },
+    friendlyLandingFields,
+    groundAt: groundAtFn,
+    getSim: () => sim,
+    setSim: (next) => { sim = next; },
+    getDemoActive: () => demoActive,
+    setDemoActive: (v) => { demoActive = v; },
+    getReconConfirmed: () => reconConfirmed,
+    getWingman: () => wingman,
+    adoptControls: (inp) => keys.adopt(inp),
+    markAirborne: () => { landingTracker.hasBeenAirborne = true; },
+    captureAndSnapPose: () => {
+      capture();
+      prevPos.copy(curPos);
+      prevQ.copy(curQ);
+    },
+    preloadWorldAt: (x, y) => { if (loadedWorld) void loadedWorld.streamer.preload(x, y); },
+    toggleRadioMenu: () => wsoMenu.toggle(),
+    toggleTheaterMap: () => theaterMap.toggle(),
+    runWsoOrder,
+    flash: (text, t, dur) => hud.flash(text, t, dur),
+  });
 
   const cameraBar = new CameraHudBar((action: CameraBarAction) => {
-    const now = performance.now();
-    if (cockpitLocked && cockpit && action !== 'cockpit') {
-      hud.flash('External views disabled (Cockpit Only realism)', now);
-      return;
-    }
-    if (action === 'cockpit') { weaponCam = null; padlockOn = false; enterCockpit('front', now); return; }
-    if (action === 'weapon') { toggleWeaponCamera('weapon', now); return; }
-    weaponCam = null;
-    if (action === 'chase') { rig.setMode('chase'); hud.flash('CHASE VIEW', now, 1600); }
-    else if (action === 'rear') { rig.setMode('rear'); hud.flash('EXTERNAL REAR VIEW', now, 1600); }
-    else if (action === 'orbit') { rig.setMode('orbit'); hud.flash('ORBIT VIEW (drag to look)', now, 1600); }
-    else if (action === 'flyby') { rig.setMode('flyby'); rig.replantFlyby(); hud.flash('FLY-BY CAMERA', now, 1600); }
-    else if (action === 'tower') { rig.setMode('tower'); hud.flash(`TOWER VIEW · ${nearestAirfieldTower().name}`, now, 2000); }
-    else if (action === 'action' || action === 'enlarged') {
-      const tgt = resolveDesignatedSubject();
-      if (!tgt) { hud.flash('No target available for Action / Target camera', now); return; }
-      actionEnlarged = action === 'enlarged';
-      rig.setMode('action');
-      hud.flash(actionEnlarged ? `TARGET ZOOM · ${tgt.label}` : `LINE-OF-SIGHT · ${tgt.label}`, now, 2200);
-    } else if (action === 'aircraftNext' || action === 'aircraftPrev') {
-      const list = listExternalAircraft();
-      if (list.length === 0) {
-        rig.setMode('orbit');
-        hud.flash('No other aircraft airborne — orbiting own jet', now, 2000);
-        return;
-      }
-      if (rig.mode === 'aircraft') {
-        extAircraftIndex = (extAircraftIndex + (action === 'aircraftPrev' ? -1 : 1) + list.length) % list.length;
-      } else {
-        extAircraftIndex = 0;
-        rig.setMode('aircraft');
-      }
-      hud.flash(`AIRCRAFT VIEW · ${list[extAircraftIndex]!.label}`, now, 2200);
-    } else if (action === 'groundNext' || action === 'groundPrev') {
-      const list = listExternalGround();
-      if (list.length === 0) {
-        hud.flash('No naval ships or ground targets in theater', now, 2000);
-        return;
-      }
-      if (rig.mode === 'ground') {
-        extGroundIndex = (extGroundIndex + (action === 'groundPrev' ? -1 : 1) + list.length) % list.length;
-      } else {
-        extGroundIndex = 0;
-        rig.setMode('ground');
-      }
-      hud.flash(`SURFACE VIEW · ${list[extGroundIndex]!.label}`, now, 2200);
-    }
+    handleCameraBarAction(action, {
+      nowMs: performance.now(),
+      cockpitLocked,
+      hasCockpit: Boolean(cockpit),
+      rig,
+      hud,
+      clearWeaponCam: () => { weaponCam = null; },
+      clearPadlock: () => { padlockOn = false; },
+      enterCockpit,
+      toggleWeaponCamera,
+      nearestAirfieldTower,
+      resolveDesignatedSubject,
+      listExternalAircraft,
+      listExternalGround,
+      setActionEnlarged: (v) => { actionEnlarged = v; },
+      getExtAircraftIndex: () => extAircraftIndex,
+      setExtAircraftIndex: (v) => { extAircraftIndex = v; },
+      getExtGroundIndex: () => extGroundIndex,
+      setExtGroundIndex: (v) => { extGroundIndex = v; },
+    });
   });
 
   // ---- Main loop ----
@@ -1582,53 +1402,29 @@ async function boot(): Promise<void> {
     evacuationCompleted = false,
     capturedAtAirfield: string | null = null,
   ): Promise<void> => {
+    sampleTacview(true);
+    const tape = tacview.finalize(sim.state.time);
     const stats = sortieLog.finalize(sim.state.time, sim.state.fuelKg, endReason, reconConfirmed || evacuationCompleted);
     let campaignBundle: { debrief: NonNullable<CampaignState['lastDebrief']>; nextState: CampaignState; aircraftId?: string } | null = null;
     if (activeCampaign && activeMission) {
-      const destroyedUids = eng.strike.ground.filter((g) => g.destroyed).map((g) => g.uid);
-      const damagedUnits = eng.strike.ground
-        .filter((g) => !g.destroyed && g.damage >= 0.15)
-        .map((g) => ({ uid: g.uid, damage: g.damage, burning: Boolean(g.burning) }));
-      // Persistent air-to-air kills: include EVERY Soviet aircraft splashed (falling wreck, destroyed damage state, or crashed)
-      // whether killed by the player, wingman, or RAF Lightning F.6 escorts!
-      const destroyedAirIds = eng.targets
-        .filter((t) => t.team === 'red' && (t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed)))
-        .map((t) => t.data.id);
-      const destroyedBlueAirIds = eng.targets
-        .filter((t) => t.team === 'blue' && (t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed)))
-        .map((t) => t.data.id);
-      // Compute exact ordnance expended from Keflavík depot (if airframe crashed/captured, full carried stores are lost)
-      const lostAirframe = sim.state.crashed !== null || endReason === 'ejected' || Boolean(capturedAtAirfield);
-      const expendedWeapons: Record<string, number> = {};
-      for (const st of storesFx.stores) {
-        if (st.weapon.class === 'pod') continue;
-        expendedWeapons[st.weapon.id] = (expendedWeapons[st.weapon.id] ?? 0) + 1;
-      }
-      if (!lostAirframe) {
-        for (const rem of eng.stores) {
-          if (rem.weapon.class === 'pod') continue;
-          expendedWeapons[rem.weapon.id] = Math.max(0, (expendedWeapons[rem.weapon.id] ?? 0) - 1);
-        }
-      }
-      let landedAtAirfield: string | null = landedAtOverride ?? null;
-      if (!landedAtAirfield && !capturedAtAirfield && endReason !== 'ejected' && sim.state.data.weightOnWheels && !sim.state.crashed) {
-        landedAtAirfield = findNearestFriendlyAirfield(sim.state.pos.x, sim.state.pos.y, friendlyLandingFields)?.id ?? null;
-      }
-      const report: SortieReport = {
-        missionId: activeMission.id,
-        kind: activeMission.kind,
-        destroyedUids,
-        damagedUnits,
-        reconConfirmed,
-        playerCrashed: sim.state.crashed !== null || endReason === 'ejected',
-        landedAtAirfield,
+      const report = collectCampaignSortieReport({
+        mission: activeMission,
+        simState: sim.state,
+        endReason,
+        landedAtOverride,
         capturedAtAirfield,
         evacuationCompleted,
-        airKills: Math.max(airKills, destroyedAirIds.length),
-        destroyedAirIds,
-        destroyedBlueAirIds,
-        expendedWeapons,
-      };
+        reconConfirmed,
+        airKillsCount: airKills,
+        groundTargets: eng.strike.ground,
+        airTargets: eng.targets,
+        initialStores: storesFx.stores,
+        remainingStores: eng.stores,
+        friendlyLandingFields,
+        playerDamage: eng.playerDamage,
+        wingmanKills: stats.wingmanKills,
+        wingmanAlive: wingman ? wingman.state.alive : undefined,
+      });
       const nextState = resolveCampaignTurn(activeCampaign, report);
       saveCampaign(nextState);
       const autoSnap = recordTurnAutosave(nextState, spec.id);
@@ -1639,9 +1435,11 @@ async function boot(): Promise<void> {
         campaignBundle = { debrief: nextState.lastDebrief, nextState, aircraftId: spec.id };
       }
     }
-    const res = await showDetailedDebriefModal({ stats, campaign: campaignBundle });
+    const res = await showDetailedDebriefModal({ stats, tape, campaign: campaignBundle });
     if (res === 'fly-again' && !activeCampaign) {
       restart();
+      theaterMap.resetFog();
+      crewComms.clear();
       endAsked = false;
       paused = false;
       return;
@@ -1650,6 +1448,10 @@ async function boot(): Promise<void> {
   };
 
   let last = performance.now();
+  let lastFogBgUpdateS = -10;
+  const friendlyAirfieldIdSet = activeCampaign
+    ? new Set<string>(friendlyLandingFields.map((f) => f.id))
+    : undefined;
   let fps = 60;
   let simRate = 1;
   let manual: ControlInput = keys.read(0, maxFlap);
@@ -1707,8 +1509,8 @@ async function boot(): Promise<void> {
       checkCam = { index, offset: { x: offset[0], y: offset[1], z: offset[2] } };
       weaponCam = { look: 'weapon', kind: 'missile', weaponId: '__check__', label: 'CHECK', holdUntil: Number.POSITIVE_INFINITY, at: new Vector3(), lookAt: new Vector3() };
     },
-    /** The shot-down player's falling wreck (D1), or null. */
-    wreck: () => wreck,
+    /** The player's active physics crash hulk, or null. */
+    wreck: () => crashSeq.hulk,
     weaponCam: () => (weaponCam ? { look: weaponCam.look, kind: weaponCam.kind, missileId: weaponCam.weaponId, holding: weaponCam.holdUntil !== null } : null),
     /** The sensor check (W0), or null when it is off: `battle()`, `sensorCheck(true|false)`. */
     battle: () => battle,
@@ -1789,19 +1591,64 @@ async function boot(): Promise<void> {
         id: `msl:${m.id}`, pos: m.st.pos, vel: m.st.vel, visualCiwsOnly: m.weapon.class === 'ashm',
       })),
     ];
+    const aiGunThreatTargets = eng.targets
+      .filter((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false))
+      .map((t) => ({
+        id: t.id,
+        pos: t.entity.pos,
+        vel: t.entity.vel,
+        nz: t.fighterAi?.lastG ?? 1,
+        alive: true,
+        q: t.entity.q,
+        team: t.team,
+        damageSpec: t.data.damage,
+      }));
+    const cuedTargets = eng.iads.cuedTargetsForNavalGuns(sim.state.time);
+    const natoCuedTargets = eng.natoIads.cuedTargetsForGuns(sim.state.time);
+    for (const st of eng.samDefense.sites.values()) {
+      if (!st.locking || !st.lockedTargetId) continue;
+      const g = eng.strike.ground.find((x) => x.uid === st.uid && !x.destroyed);
+      if (g) {
+        cuedTargets.push({ targetId: st.lockedTargetId, pos: g.pos, branch: sovietBranchForGroundType(g.type.id) });
+      }
+    }
+    const alertSources: Array<{ x: number; y: number; z: number }> = [];
+    for (const c of eng.strike.craters) {
+      if (sim.state.time - c.time <= 180) alertSources.push(c.pos);
+    }
+    for (const m of eng.samDefense.missiles) {
+      if (!m.done) alertSources.push(m.st.pos);
+    }
     const navalOut = navalGuns.step(
       SIM_DT,
       eng.strike.ground,
-      { pos: sim.state.pos, vel: sim.state.vel, nz: sim.state.data.nz, alive: !sim.state.crashed && !ejection.active },
+      {
+        id: 'me',
+        pos: sim.state.pos,
+        vel: sim.state.vel,
+        nz: sim.state.data.nz,
+        alive: !sim.state.crashed && !ejection.active,
+        q: sim.state.q,
+        team: 'blue',
+        damageSpec: eng.playerSpec ?? undefined,
+        ecmDb: eng.rwr.activeEcmDb(eng.stores),
+      },
       incomingOrdnance,
       navalHostilities,
       eng.b.env.los,
       groundAtFn,
+      aiGunThreatTargets,
+      { air: eng.b.env.air, cuedTargets, alertSources, natoCuedTargets, sunDir: eng.b.env.sunDir },
     );
+    eng.ingestAaaSpots(navalOut.spottedContacts);
+    eng.setActiveGunLocks(navalGuns.activeRadarLockUids('me'));
     if (navalOut.newBursts > 0) pendingNavalFlakAudio = Math.min(1, pendingNavalFlakAudio + 0.35 * navalOut.newBursts);
     for (const hit of navalOut.playerHits) {
-      eng.applyExternalHit(hit.damagePoints, hit.weapon, hit.caliberMm <= 57);
+      eng.applyExternalProjectileHit(hit, 'me');
       sortieLog.recordDamage(sim.state.time, `Hit by Soviet ${hit.weapon} (${hit.caliberMm}mm naval AAA, ${Math.round(hit.damagePoints)} dmg)`, true);
+    }
+    for (const hit of navalOut.aiHits) {
+      eng.applyExternalProjectileHit(hit, hit.targetId);
     }
     for (const ordId of navalOut.interceptedOrdnanceIds) {
       if (ordId.startsWith('bomb:')) {
@@ -1809,17 +1656,34 @@ async function boot(): Promise<void> {
         const idx = eng.strike.bombs.findIndex((x) => x.id === bid);
         if (idx >= 0) {
           const b = eng.strike.bombs[idx]!;
+          tacview.recordFlash({ t: sim.state.time, x: b.st.pos.x, y: b.st.pos.y, kind: 'ciws', label: 'CIWS INT' });
           eng.strike.bombs.splice(idx, 1);
           sortieLog.add(sim.state.time, 'THREAT', `Soviet AK-630 CIWS intercepted ${b.weapon.name} in flight!`);
         }
       } else if (ordId.startsWith('msl:')) {
         const mid = ordId.slice(4);
         const m = eng.missiles.find((x) => x.id === mid && !x.done);
-        if (m) { m.done = true; sortieLog.add(sim.state.time, 'THREAT', `Soviet AK-630 CIWS intercepted ${m.weapon.name} in flight!`); }
+        if (m) {
+          m.done = true;
+          tacview.recordFlash({ t: sim.state.time, x: m.st.pos.x, y: m.st.pos.y, kind: 'ciws', label: 'CIWS INT' });
+          sortieLog.add(sim.state.time, 'THREAT', `Soviet AK-630 CIWS intercepted ${m.weapon.name} in flight!`);
+        }
       }
     }
     if (wingman) {
       wingman.step(SIM_DT, sim.state, eng, groundAtFn, Boolean(activeCampaign?.hostilitiesOpen));
+    }
+    if (packageDirector) {
+      const seadPrefix = packageDirector.cfg.seadFlight?.callsign.split(' ')[0]?.toUpperCase();
+      const escPrefix = packageDirector.cfg.escortFlight?.callsign.split(' ')[0]?.toUpperCase();
+      const seadMembers = seadPrefix ? eng.targets.filter((t) => t.team === 'blue' && t.data.name.toUpperCase().startsWith(seadPrefix)) : [];
+      const escMembers = escPrefix ? eng.targets.filter((t) => t.team === 'blue' && t.data.name.toUpperCase().startsWith(escPrefix)) : [];
+      const seadAlive = seadMembers.length === 0 || seadMembers.some((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false));
+      const escortAlive = escMembers.length === 0 || escMembers.some((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false));
+      const pkgStep = packageDirector.step(sim.state.time, sim.state.pos, sim.state.data.groundSpeed, eng, eng.b.rng, { seadAlive, escortAlive });
+      latestPackageTot = pkgStep.snapshot;
+      if (pkgStep.callouts.length > 0) pendingPackageCallouts.push(...pkgStep.callouts);
+      if (pkgStep.seadImpacts.length > 0) pendingPackageImpacts.push(...pkgStep.seadImpacts);
     }
     awacs.step(buildAwacsInput(SIM_DT));
     if (ejection.active) {
@@ -1828,8 +1692,12 @@ async function boot(): Promise<void> {
     const door = eng.strike.bayDoor;
     if (eng.takeStoresChanged() || door !== lastBayDoor) {
       // A store has left the jet (lighter, empty rail or bay), or the bay doors have moved (they add drag).
+      // External pylons/cheek mounts fitted at takeoff retain their empty-pylon drag & mass after firing/dropping.
       lastBayDoor = door;
-      sim.stores = storesEffect(eng.stores, door);
+      const fittedExternalStations = storesFx.stores
+        .map((c) => c.station)
+        .filter((st) => st.kind !== 'bay' && (st.pylonDragAreaM2 > 0 || st.pylonMassKg > 0));
+      sim.stores = storesEffect(eng.stores, door, fittedExternalStations);
       model.showStores((st) => eng.stores.some((c) => c.station.posM === st.mountM));
       model.setBayDoor(door);
     }
@@ -1837,6 +1705,7 @@ async function boot(): Promise<void> {
       syncPlayer(battle, sim.state, sim.stores.rcsM2);
       battle.step(SIM_DT);
     }
+    sampleTacview(false);
     capture();
   };
 
@@ -1866,136 +1735,69 @@ async function boot(): Promise<void> {
     const gpSample = gamepad.poll(dt);
     const allEvents: KeyEvent[] = [...keys.consumeEvents(), ...gamepad.consumeEvents()];
     for (const ev of allEvents) {
-      const onGround = sim.state.data.weightOnWheels;
-      if (ev === 'viewCockpit') { weaponCam = null; padlockOn = false; enterCockpit('front', now); }
-      else if (ev === 'viewCockpitWide') { weaponCam = null; padlockOn = false; enterCockpit('wide', now); }
-      else if (ev === 'viewCockpitNarrow') { weaponCam = null; padlockOn = false; enterCockpit('narrow', now); }
-      else if (ev === 'viewCockpitTilted') { weaponCam = null; padlockOn = false; enterCockpit('tilted', now); }
-      else if (ev === 'padlock') {
-        if (!inCockpit() && cockpit) enterCockpit('front', now);
-        padlockOn = !padlockOn;
-        hud.flash(padlockOn ? 'PADLOCK ON — tracking designated target' : 'PADLOCK OFF', now);
-      }
-      else if (ev === 'cockpitArt') {
-        if (cockpitLocked) {
-          hud.flash('Cockpit frame locked ON (Cockpit Only realism)', now);
-        } else if (inCockpit()) {
-          cockpit!.artVisible = !cockpit!.artVisible;
-          hud.flash(cockpit!.artVisible ? 'Cockpit shown' : 'HUD only', now);
-        }
-      } else if (
-        ev === 'viewChase' || ev === 'viewRear' || ev === 'viewOrbit' || ev === 'viewAircraftPrev'
-        || ev === 'viewGroundNext' || ev === 'viewGroundPrev' || ev === 'viewTargetEnlarged'
-        || ev === 'viewLosTarget' || ev === 'viewFlyby' || ev === 'viewTower'
-      ) {
-        if (cockpitLocked && cockpit) {
-          hud.flash('External views disabled (Cockpit Only realism)', now);
-        } else {
-          weaponCam = null;
-          if (ev === 'viewChase') { rig.setMode('chase'); hud.flash('CHASE VIEW', now, 1600); }
-          else if (ev === 'viewRear') { rig.setMode('rear'); hud.flash('EXTERNAL REAR VIEW', now, 1600); }
-          else if (ev === 'viewFlyby') { rig.setMode('flyby'); rig.replantFlyby(); hud.flash('FLY-BY CAMERA', now, 1600); }
-          else if (ev === 'viewTower') { rig.setMode('tower'); hud.flash(`TOWER VIEW · ${nearestAirfieldTower().name}`, now, 2000); }
-          else if (ev === 'viewOrbit') {
-            // 5 / F6 enters Orbit on own jet first; pressing again cycles Wingman and other aircraft
-            const others = listExternalAircraft();
-            if (rig.mode !== 'orbit' && rig.mode !== 'aircraft') {
-              rig.setMode('orbit');
-              hud.flash('ORBIT VIEW (press 5 / F6 again to cycle aircraft)', now, 2000);
-            } else if (others.length > 0) {
-              if (rig.mode === 'orbit') {
-                extAircraftIndex = 0;
-                rig.setMode('aircraft');
-              } else {
-                extAircraftIndex++;
-                if (extAircraftIndex >= others.length) {
-                  rig.setMode('orbit');
-                  hud.flash('ORBIT VIEW · OWN AIRCRAFT', now, 1800);
-                  continue;
-                }
-              }
-              hud.flash(`AIRCRAFT VIEW · ${others[extAircraftIndex]!.label}`, now, 2200);
-            } else {
-              rig.setMode('orbit');
-            }
-          } else if (ev === 'viewAircraftPrev') {
-            const others = listExternalAircraft();
-            if (others.length === 0) {
-              rig.setMode('orbit');
-              hud.flash('No other aircraft airborne — orbiting own jet', now, 1800);
-            } else {
-              extAircraftIndex = rig.mode === 'aircraft' ? (extAircraftIndex - 1 + others.length) % others.length : others.length - 1;
-              rig.setMode('aircraft');
-              hud.flash(`AIRCRAFT VIEW · ${others[extAircraftIndex]!.label}`, now, 2200);
-            }
-          } else if (ev === 'viewGroundNext' || ev === 'viewGroundPrev') {
-            const list = listExternalGround();
-            if (list.length === 0) {
-              hud.flash('No naval ships or ground targets in theater', now, 2000);
-            } else {
-              if (rig.mode === 'ground') {
-                extGroundIndex = (extGroundIndex + (ev === 'viewGroundPrev' ? -1 : 1) + list.length) % list.length;
-              } else {
-                extGroundIndex = ev === 'viewGroundPrev' ? list.length - 1 : 0;
-                rig.setMode('ground');
-              }
-              hud.flash(`SURFACE VIEW · ${list[extGroundIndex]!.label}`, now, 2200);
-            }
-          } else if (ev === 'viewTargetEnlarged' || ev === 'viewLosTarget') {
-            const tgt = resolveDesignatedSubject();
-            if (!tgt) {
-              hud.flash('No target available for Action / Target camera', now, 2000);
-            } else {
-              actionEnlarged = ev === 'viewTargetEnlarged';
-              rig.setMode('action');
-              hud.flash(actionEnlarged ? `TARGET ZOOM · ${tgt.label}` : `LINE-OF-SIGHT · ${tgt.label}`, now, 2200);
-            }
+      dispatchKeyEvent(ev, now, {
+        eng,
+        keys,
+        rig,
+        cockpit,
+        autopilot,
+        realism,
+        cockpitLocked,
+        allowAssist,
+        maxFlap,
+        showScreen,
+        getSim: () => sim,
+        inCockpit,
+        enterCockpit,
+        clearWeaponCam: () => { weaponCam = null; },
+        toggleWeaponCamera,
+        getPadlock: () => padlockOn,
+        setPadlock: (v) => { padlockOn = v; },
+        nearestAirfieldTower,
+        listExternalAircraft,
+        listExternalGround,
+        resolveDesignatedSubject,
+        getExtAircraftIndex: () => extAircraftIndex,
+        setExtAircraftIndex: (v) => { extAircraftIndex = v; },
+        getExtGroundIndex: () => extGroundIndex,
+        setExtGroundIndex: (v) => { extGroundIndex = v; },
+        setActionEnlarged: (v) => { actionEnlarged = v; },
+        cycleNavLights,
+        triggerEjection,
+        cycleWaypoint: (dir, t) => {
+          const wpQuery = {
+            playerPos: sim.state.pos,
+            homeAirfield: { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y },
+            groundAt: groundAtFn,
+            mission: activeMission,
+            hostilitiesOpen: Boolean(activeCampaign?.hostilitiesOpen),
+            reconConfirmed,
+            groundTargets: eng.strike.ground,
+            airTargets: eng.targets,
+            designatedAirId: eng.designatedId,
+            hasAgOrdnance: eng.strike.bombsOnBoard().length > 0 || eng.agMissilesOnBoard().length > 0,
+            rangeEnabled: params.get('range') !== '0',
+            customWaypoints: plannedWaypoints.length >= 2 ? plannedWaypoints : undefined,
+          };
+          const route = buildWaypointRoute(wpQuery, diversionAirfields);
+          if (route.length > 0) {
+            const curActive = resolveActiveWaypoint(wpQuery, manualWaypointIndex, diversionAirfields);
+            const nextIdx = (curActive.index - 1 + dir + route.length) % route.length;
+            manualWaypointIndex = nextIdx;
+            const wp = route[nextIdx]!;
+            const distNm = Math.hypot(wp.pos.x - sim.state.pos.x, wp.pos.y - sim.state.pos.y) / 1852;
+            hud.flash(`WP ${wp.index}/${wp.total} · ${wp.label} (${distNm.toFixed(1)} NM)`, t, 3200);
+            sortieLog.add(sim.state.time, 'NAV', `Selected WP ${wp.index}/${wp.total}: ${wp.label}`);
           }
-        }
-      }
-      else if (ev === 'navLights') {
-        cycleNavLights(now);
-      } else if (ev === 'eject') {
-        triggerEjection(now);
-      } else if (ev === 'waypointNext' || ev === 'waypointPrev') {
-        const wpQuery = {
-          playerPos: sim.state.pos,
-          homeAirfield: { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y },
-          groundAt: groundAtFn,
-          mission: activeMission,
-          hostilitiesOpen: Boolean(activeCampaign?.hostilitiesOpen),
-          reconConfirmed,
-          groundTargets: eng.strike.ground,
-          airTargets: eng.targets,
-          designatedAirId: eng.designatedId,
-          hasAgOrdnance: eng.strike.bombsOnBoard().length > 0 || eng.agMissilesOnBoard().length > 0,
-          rangeEnabled: params.get('range') !== '0',
-          customWaypoints: plannedWaypoints.length >= 2 ? plannedWaypoints : undefined,
-        };
-        const route = buildWaypointRoute(wpQuery, diversionAirfields);
-        if (route.length > 0) {
-          const curActive = resolveActiveWaypoint(wpQuery, manualWaypointIndex, diversionAirfields);
-          const curIdx = curActive.index - 1;
-          const nextIdx = (curIdx + (ev === 'waypointPrev' ? -1 : 1) + route.length) % route.length;
-          manualWaypointIndex = nextIdx;
-          const wp = route[nextIdx]!;
-          const distNm = Math.hypot(wp.pos.x - sim.state.pos.x, wp.pos.y - sim.state.pos.y) / 1852;
-          hud.flash(`WP ${wp.index}/${wp.total} · ${wp.label} (${distNm.toFixed(1)} NM)`, now, 3200);
-          sortieLog.add(sim.state.time, 'NAV', `Selected WP ${wp.index}/${wp.total}: ${wp.label}`);
-        }
-      }
-      else if (ev === 'pause') {
-        paused = !paused;
-        helpSavedPaused = null;
-      } else if (ev === 'timeCompression') {
-        warp = WARP_STEPS.find((w) => w > warp + 1e-6) ?? 1;
-        hud.flash(`Time compression x${warp}`, now);
-      } else if (ev === 'timeNormal') {
-        warp = 1;
-        hud.flash('Time compression x1', now);
-      } else if (ev === 'endMission') {
-        if (!showScreen) hud.flash('The quick-start screen is switched off (menu=0 in the address)', now, 3500);
-        else if (!endAsked) {
+        },
+        getPaused: () => paused,
+        setPaused: (v) => { paused = v; },
+        getHelpSavedPaused: () => helpSavedPaused,
+        setHelpSavedPaused: (v) => { helpSavedPaused = v; },
+        getWarp: () => warp,
+        setWarp: (v) => { warp = v; },
+        requestEndMission: () => {
+          if (endAsked) return;
           endAsked = true;
           const wasPaused = paused;
           paused = true;
@@ -2003,85 +1805,21 @@ async function boot(): Promise<void> {
             if (!yes) { paused = wasPaused; endAsked = false; return; }
             await finishSortie();
           });
-        }
-      }
-      else if (ev === 'help') {
-        const helpOpen = hud.toggleHelp();
-        if (helpOpen) {
-          helpSavedPaused = paused;
-          paused = true;
-        } else if (helpSavedPaused !== null) {
-          paused = helpSavedPaused;
-          helpSavedPaused = null;
-        }
-      }
-      else if (ev === 'weaponAaNext' || ev === 'weaponAaPrev') {
-        eng.trigger = 'air';
-        const id = eng.selectNext();
-        const w = eng.airToAir().find((x) => x.id === id);
-        hud.flash(w ? `${w.name} selected (${w.count} left)${eng.designatedId ? '' : eng.targets.length ? ' · T picks a target' : ''}` : eng.airToAir().length ? 'Missiles off' : 'No air-to-air missiles on board', now);
-      } else if (ev === 'fireWeapon') {
-        const r = eng.fireCurrent();
-        hud.flash(r.message, now, r.ok ? 3000 : 4000);
-      } else if (ev === 'dropFlare' || ev === 'dropChaff') {
-        const r = eng.drop(ev === 'dropFlare' ? 'flare' : 'chaff');
-        if (!r.ok) hud.flash(r.message, now);
-      } else if (ev === 'targetAirNext' || ev === 'targetAirPrev' || ev === 'targetAirClosest') {
-        if (realism.targeting === 'radar-only') {
-          const airIds = eng.radar.contacts.filter((c) => c.kind === 'air').map((c) => c.id);
-          const pool = eng.targets.filter((t) => !t.down && airIds.includes(t.id));
-          if (pool.length === 0) {
-            hud.flash('Radar-Only Targeting: no air contacts on Blue Vixen radar (PageUp for A/A mode)', now, 4000);
-          } else {
-            const picked = ev === 'targetAirClosest'
-              ? pool.reduce((a, b) => (eng.b.range('me', a.id) <= eng.b.range('me', b.id) ? a : b))
-              : pool[(pool.findIndex((x) => x.id === eng.designatedId) + (ev === 'targetAirPrev' ? -1 : 1) + pool.length) % pool.length]!;
-            eng.designatedId = picked.id;
-            hud.flash(`Radar target: ${picked.data.name}, ${(eng.b.range('me', picked.id) / 1000).toFixed(0)} km`, now);
-          }
-        } else {
-          const t = eng.designateNext(ev === 'targetAirClosest');
-          hud.flash(t ? `Target: ${t.data.name}, ${(eng.b.range('me', t.id) / 1000).toFixed(0)} km` : 'No targets', now);
-        }
-      } else if (ev === 'viewWeapon' || ev === 'viewLosWeapon') {
-        toggleWeaponCamera(ev === 'viewWeapon' ? 'weapon' : 'los', now);
-      }
-      else if (ev === 'sensorCheck') {
-        if (battle) { stopSensorCheck(); hud.flash('Sensor check off', now); }
-        else { startSensorCheck(); hud.flash('Sensor check: a test radar and a ground heat-seeker at Keflavik watch you (X flares, C chaff); a test heat-seeker on your nose watches the orange drone ahead', now, 7000); }
-      }
-      else if (ev === 'hitsToggle') {
-        if (realism.hud === 'instruments-only') {
-          hud.flash('Highway in the sky disabled (Instruments Only realism)', now);
-        } else {
-          hitsOn = !hitsOn;
-          hud.flash(hitsOn ? 'Highway in the sky: ON (head-up display, lined up on a runway)' : 'Highway in the sky: OFF', now);
-        }
-      }
-      else if (bomberEvent(ev, now)) { /* done */ }
-      else if (!demoActive) {
-        if (ev === 'gearToggle' && (!onGround || !keys.gearDown)) {
-          keys.gearDown = !keys.gearDown;
-          sound.gearClunk();
-        } else if (ev === 'parkingBrake') keys.parkingBrake = !keys.parkingBrake;
-        else if (ev === 'flapsRetract') {
-          if (keys.flapSetting > 0) sound.gearClunk();
-          keys.flapSetting = Math.max(0, keys.flapSetting - 1);
-        } else if (ev === 'flapsExtend') {
-          if (keys.flapSetting < maxFlap) sound.gearClunk();
-          keys.flapSetting = Math.min(maxFlap, keys.flapSetting + 1);
-        } else if (ev === 'speedBrake') {
-          keys.speedBrake = !keys.speedBrake;
-          hud.flash(keys.speedBrake ? 'AIRBRAKES EXTENDED' : 'AIRBRAKES RETRACTED', now);
-        } else if (ev === 'autopilot') {
-          hud.flash(autopilot.toggleCruise(sim.state, lastWaypointHeadingRad, lastWaypointLabel), now, 3500);
-        } else if (ev === 'wingLeveler') {
-          hud.flash(autopilot.toggleWingLeveler(sim.state), now, 3000);
-        } else if (ev === 'stabilityAssist') {
-          if (!allowAssist) hud.flash('Stability Assist locked OFF (Raw Airframe realism)', now);
-          else keys.assist = !keys.assist;
-        }
-      }
+        },
+        toggleHelp: () => hud.toggleHelp(),
+        toggleSensorCheck: (t) => {
+          if (battle) { stopSensorCheck(); hud.flash('Sensor check off', t); }
+          else { startSensorCheck(); hud.flash('Sensor check: a test radar and a ground heat-seeker at Keflavik watch you (X flares, C chaff); a test heat-seeker on your nose watches the orange drone ahead', t, 7000); }
+        },
+        getHitsOn: () => hitsOn,
+        setHitsOn: (v) => { hitsOn = v; },
+        dispatchBomber: bomberEvent,
+        getDemoActive: () => demoActive,
+        getLastWaypointHeadingRad: () => lastWaypointHeadingRad,
+        getLastWaypointLabel: () => lastWaypointLabel,
+        playGearClunk: () => sound.gearClunk(),
+        flash: (text, t, dur) => hud.flash(text, t, dur),
+      });
     }
     for (const message of keys.consumeNotices()) hud.flash(message, now);
     for (let n = tfr.takeNotice(); n; n = tfr.takeNotice()) hud.flash(n, now, tfr.mode === 'flyup' ? 2500 : 4000);
@@ -2126,116 +1864,57 @@ async function boot(): Promise<void> {
 
     if (pendingNavalFlakAudio > 0.05 && !paused) {
       sound.flakBurst(pendingNavalFlakAudio);
+      cockpit?.addImpulse(Math.min(0.85, pendingNavalFlakAudio * 0.9));
       pendingNavalFlakAudio = 0;
     }
 
     for (const e of eng.events.splice(0)) {
       combatView.onEvent(e, now / 1000);
-      if (e.kind === 'bombRelease') {
-        sound.clunk();
-        sortieLog.recordBombReleased(sim.state.time, e.weapon, 1);
-      } else if (e.kind === 'bombBurst') {
-        sound.boom(length(sub(e.pos, sim.state.pos)));
-        const parts: string[] = [];
-        if (e.score) parts.push(e.score.distM < 4 ? `Direct on the ${e.score.targetName}` : `${Math.round(e.score.distM)} m ${compass8(e.score.bearingDeg)} of the ${e.score.targetName}`);
-        for (const h of e.hits) if (!h.destroyedNow && h.damage > 0.2) parts.push(`${h.name} damaged`);
-        if (e.hits.length > 0) sortieLog.recordWeaponHit(sim.state.time, parts.join(' · ') || 'Ordnance impact on target');
-        hud.flash(parts.length ? parts.join(' · ') : `Bomb burst${e.buried ? ' (delay fuze)' : ''}: nothing hit`, now, 5000);
-      } else if (e.kind === 'bombDud') hud.flash(`Dud: ${e.why}`, now, 5000);
-      else if (e.kind === 'groundKill') {
-        const gt = eng.strike.ground.find((g) => g.uid === e.uid);
-        const domain = gt?.type.kind === 'ship' ? 'naval' : 'ground';
-        sortieLog.recordPlayerKill(sim.state.time, domain, e.name, 'Ordnance hit');
-        hud.flash(`${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
-      } else if (e.kind === 'selfHit') {
-        if (e.destroyed) {
-          sim.state.crashed = 'Blown up by your own bomb';
-          sortieLog.recordCrash(sim.state.time, 'Destroyed by own bomb blast');
-          hud.flash(`Your own bomb went off ${Math.round(e.distM)} m from the jet and broke it up. Drop from higher, or use the retarded bombs from low level.`, now, 8000);
-        } else {
-          sortieLog.recordDamage(sim.state.time, `Own bomb blast fragments (${Math.round(e.distM)} m)`);
-          hud.flash(`Fragments from your own bomb hit the jet (${Math.round(e.distM)} m away)`, now, 5000);
-        }
-      } else if (e.kind === 'launch') {
-        sound.launch();
-        sortieLog.recordMissileFired(sim.state.time, e.weapon);
-      } else if (e.kind === 'enemyMissileLaunch') {
-        sound.launch();
-        const isSarh = /R-24R|R-27R|R-33|Apex|Alamo|Amos/i.test(e.weapon);
-        const fox = isSarh ? 'FOX ONE' : 'FOX TWO';
-        const counter = isSarh ? 'NOTCH, CHAFF (C) & ECM!' : 'CUT REHEAT, BREAK & POP FLARES (X)!';
-        sortieLog.recordSamThreat(sim.state.time, `${fox}! ${e.shooterName} fired ${e.weapon}`);
-        hud.flash(`MISSILE LAUNCH! ${e.shooterName} fired ${e.weapon} — ${counter}`, now, 6500);
-        crewComms.emit({
-          callsign: eng.wso.profile.callsign,
-          text: `MISSILE LAUNCH! ${e.shooterName} ${fox} (${e.weapon}) — ${counter}`,
-          spoken: isSarh ? `Missile launch! Hostile fox one! Notch and chaff!` : `Missile launch! Hostile fox two! Break and pop flares!`,
-          priority: 'urgent',
-        }, now);
-      } else if (e.kind === 'escortCallout') {
-        const cs = e.shooterName.split(' (')[0] ?? 'LIGHTNING';
-        hud.flash(`${cs}: ${e.text}`, now, 4500);
-        crewComms.emit({
-          callsign: cs,
-          text: e.text,
-          spoken: `${cs}, ${e.text}`,
-          priority: 'normal',
-        }, now);
-      } else if (e.kind === 'dispense') {
-        if (e.ownerId === PLAYER) sound.pop();
-      } else if (e.kind === 'crewSaw') hud.flash(`The ${e.targetName}'s crew has seen your missile: flares and chaff`, now, 4500);
-      else if (e.kind === 'burst') {
-        hud.flash(burstWords(e), now, 6000);
-        if (e.hits.length > 0 && !e.killed) sortieLog.recordWeaponHit(sim.state.time, burstWords(e));
-        sound.boom(length(sub(e.pos, sim.state.pos)));
-      } else if (e.kind === 'miss') {
-        const fooled = e.fooledBy === 'flare' ? 'went for a flare, then ' : e.fooledBy === 'chaff' ? 'went for the chaff, then ' : e.fooledBy === 'sun' ? 'went for the sun, then ' : '';
-        hud.flash(`Missed: the missile ${fooled}${e.reason}${Number.isFinite(e.closestM) ? ` (closest ${Math.round(e.closestM)} m)` : ''}`, now, 4500);
-        if (e.reason !== 'hit the ground' && e.reason !== 'lost its target') sound.boom(length(sub(e.pos, sim.state.pos)));
-      } else if (e.kind === 'kill') {
-        if (e.targetId === PLAYER) {
-          // Shot down: the jet breaks up where it is (the fireball is drawn by the combat view).
-          if (!sim.state.crashed) sim.state.crashed = `Shot down: ${e.cause}`;
-          sortieLog.recordCrash(sim.state.time, `Shot down (${e.cause})`);
-          if (!wreck) wreck = { pos: { ...sim.state.pos }, vel: { ...sim.state.vel }, landed: false, roll: 0, rollRate: (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random()), pitch: 0, pitchRate: 0.12 + 0.1 * Math.random() };
-          hud.flash(`You are hit: ${e.cause} — Press Shift+X to Eject!`, now, 8000);
-          sound.boom(0);
-        } else {
-          const killedTgt = eng.targets.find((t) => t.id === e.targetId);
-          if (killedTgt?.team === 'blue') {
-            hud.flash(`NATO ESCORT LOST: ${e.targetName} shot down (${e.cause})`, now, 6500);
-          } else {
-            airKills++;
-            sortieLog.recordPlayerKill(sim.state.time, 'air', e.targetName, e.cause);
-            hud.flash(`${e.targetName} destroyed: ${e.cause}`, now, 6000);
-          }
-        }
-      } else if (e.kind === 'samLaunch') {
-        const brg = Math.round(((e.relBearingDeg % 360) + 360) % 360);
-        sortieLog.recordSamThreat(sim.state.time, `SAM launch: ${e.systemName} (brg ${String(brg).padStart(3, '0')}°)`);
-        hud.flash(`SAM LAUNCH! ${e.systemName} bearing ${String(brg).padStart(3, '0')}° — drop low, chaff (C) & ECM (Z)!`, now, 6500);
-        sound.launch();
-      } else if (e.kind === 'samHit') {
-        sortieLog.recordDamage(sim.state.time, `SAM impact: ${e.systemName} (${Math.round(e.damage)} dmg)`);
-        hud.flash(`SAM IMPACT! ${e.systemName} proximity burst (${Math.round(e.damage)} dmg)`, now, 6500);
-        sound.boom(0);
-      } else if (e.kind === 'samMiss') {
-        hud.flash(`SAM defeated: ${e.systemName} (${e.reason})`, now, 4500);
-      } else if (e.kind === 'gunBurst') {
-        sound.cannon(length(sub(e.pos, sim.state.pos)), e.durS);
-        if (!gunWarned) { gunWarned = true; hud.flash(`The ${e.shooterName}'s tail gunner is firing at you: get out of its cone, behind the tail`, now, 6000); }
-      } else if (e.kind === 'hit') {
-        if (e.targetId === PLAYER) {
-          sortieLog.recordDamage(sim.state.time, `Airframe hit: ${e.partName}${e.destroyedNow ? ' destroyed' : ''}${e.fireNow ? ' (FIRE)' : ''}`);
-          hud.flash(`Hit: ${e.partName}${e.destroyedNow ? ' destroyed' : ''}${e.fireNow ? ', FIRE' : ''}`, now, 4000);
-          sound.thump(e.points / 60);
-        }
-      } else if (e.kind === 'crash') {
-        hud.flash(`The ${e.targetName} has hit the ${groundOrSea(e.pos.x, e.pos.y) > 0 ? 'ground' : 'sea'}`, now, 5000);
-        sound.boom(length(sub(e.pos, sim.state.pos)));
-      }
+      routeCombatEvent(e, {
+        nowMs: now,
+        simState: sim.state,
+        eng,
+        wsoCallsign: eng.wso.profile.callsign,
+        groundOrSea,
+        sound,
+        hud,
+        crewComms,
+        radioChatter,
+        sortieLog,
+        onTacviewFlash: (fl) => tacview.recordFlash(fl),
+        addCockpitImpulse: (str) => {
+          cockpit?.addImpulse(str);
+          if (str >= 0.35) crtHitFlicker = Math.min(1, Math.max(crtHitFlicker, str));
+        },
+        onPlayerAirKill: () => { airKills++; },
+        onPlayerMidAirBreakup: (reason) => {
+          crashMidAirHint = true;
+          if (!sim.state.crashed) sim.state.crashed = reason;
+        },
+        getGunWarned: () => gunWarned,
+        setGunWarned: () => { gunWarned = true; },
+      });
     }
     for (const c of eng.wso.drainCallouts()) crewComms.emit(c, now);
+    if (pendingPackageCallouts.length > 0) {
+      for (const pc of pendingPackageCallouts.splice(0)) {
+        crewComms.emit(pc, now);
+        if (pc.priority === 'urgent') hud.flash(`${pc.callsign}: ${pc.text}`, now, 6500);
+        sortieLog.add(sim.state.time, pc.priority === 'urgent' ? 'WINGMAN' : 'NAV', `${pc.callsign}: ${pc.text}`);
+      }
+    }
+    if (pendingPackageImpacts.length > 0) {
+      for (const imp of pendingPackageImpacts.splice(0)) {
+        combatView.triggerCrashBlast(imp.pos, now / 1000, imp.destroyed ? 18 : 11, imp.pos.z <= 2, imp.pos.z > 2);
+        tacview.recordFlash({
+          t: sim.state.time,
+          x: imp.pos.x,
+          y: imp.pos.y,
+          kind: imp.destroyed ? 'kill' : 'explosion',
+          label: imp.destroyed ? 'SEAD ALARM KILL' : 'SEAD MAGNUM',
+        });
+      }
+    }
     for (const c of awacs.drainCallouts()) {
       crewComms.emit(c, now);
       if (c.priority === 'urgent') sortieLog.add(sim.state.time, 'THREAT', `${c.callsign}: ${c.text}`);
@@ -2247,6 +1926,32 @@ async function boot(): Promise<void> {
           sortieLog.recordWingmanKill(sim.state.time, c.callsign, c.text.replace(/^Splash one |^Direct hit — | destroyed!?$/gi, '').trim());
         }
       }
+    }
+    if (!paused && !sim.state.crashed) {
+      const rwyId = mainRunway.ends[reverse ? 1 : 0].id;
+      const wxNow = weather.system.target;
+      const inHotCombat = eng.rwr.threats.some((t) => t.level === 'lock' || t.level === 'launch')
+        || eng.targets.some((t) => t.team === 'red' && !t.down && !t.fall && Math.hypot(t.entity.pos.x - sim.state.pos.x, t.entity.pos.y - sim.state.pos.y) < 18_000);
+      radioChatter.step({
+        timeS: sim.state.time,
+        playerCallsign: spec.id === 'f-4j' ? 'Devil 1' : spec.id === 'lightning-f6' ? 'Lightning 1' : 'Vulcan 1',
+        playerPos: sim.state.pos,
+        playerVel: sim.state.vel,
+        playerSpeedMs: sim.state.data.groundSpeed,
+        playerThrottle: sim.state.lastInput.throttle,
+        playerWeightOnWheels: sim.state.data.weightOnWheels,
+        playerCrashed: Boolean(sim.state.crashed),
+        hasBeenAirborne: landingTracker.hasBeenAirborne,
+        inCombat: inHotCombat,
+        hostilitiesOpen: activeCampaign ? activeCampaign.hostilitiesOpen : true,
+        weatherLabel: weather.info().label,
+        windFromDeg: wxNow.windFromDeg,
+        windKt: wxNow.windMs / KT_MS,
+        homeAirfield: { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y, runwayId: rwyId },
+        friendlyAirfields: friendlyLandingFields,
+        friendlyCallsigns: eng.targets.filter((t) => t.team === 'blue' && !t.down).map((t) => t.data.name.split(' (')[0] ?? t.data.name),
+      });
+      for (const rc of radioChatter.drainCallouts()) crewComms.emit(rc, now);
     }
     crewComms.update(now);
     if (activeMission?.kind === 'RECON' && !reconConfirmed && !sim.state.crashed && !ejection.active) {
@@ -2275,11 +1980,33 @@ async function boot(): Promise<void> {
       hud.flash('PILOT TOUCHDOWN — Sortie ended. Opening Debrief…', now, 4000);
       void finishSortie('ejected', null);
     }
-    // Automatically open Debrief briefly after a fatal crash (unless player ejected).
+    // Start physics-based crash & breakup sequence the moment sim.state.crashed triggers (ground impact, water slam, or mid-air breakup!)
+    if (sim.state.crashed && !crashSeq.active) {
+      const gndAtCrash = Math.max(0, groundAtFn(sim.state.pos.x, sim.state.pos.y));
+      const isMidAir = crashMidAirHint || (sim.state.pos.z - gndAtCrash > 24);
+      crashSeq.start({
+        pos: sim.state.pos,
+        vel: sim.state.vel,
+        q: sim.state.q,
+        groundAt: groundAtFn,
+        isMidAir,
+        fuelKg: sim.state.fuelKg,
+        seed: Math.round(now) & 0x7fffffff,
+      });
+      // Switch to dramatic external orbit camera so the player watches the physics-based breakup, fireballs & tumbling debris!
+      if (!ejection.active && !vista && !weaponCam) {
+        padlockOn = false;
+        rig.setMode('orbit');
+        rig.distance = isMidAir ? 48 : 62;
+        rig.setPitchDeg(18);
+      }
+      sound.boom(0);
+    }
+    // Automatically open Debrief after letting the physics-based crash sequence & secondary blasts play out (unless player ejected).
     if (sim.state.crashed && !ejection.active && showScreen && !endAsked && !paused) {
       if (crashDebriefAt === null) {
         sortieLog.recordCrash(sim.state.time, sim.state.crashed);
-        crashDebriefAt = now + 2800;
+        crashDebriefAt = now + 5200;
       } else if (now >= crashDebriefAt) {
         endAsked = true;
         paused = true;
@@ -2378,51 +2105,118 @@ async function boot(): Promise<void> {
             ? 'search'
             : 'none';
       if (!paused && !sim.state.crashed) {
-        sound.rwrTone(rwrTop, now / 1000);
-        if (!prevMachAbove1 && sim.state.data.mach >= 1.0) sound.sonicBoom();
+        const nowS = now / 1000;
+        const nEng = Math.max(1, sim.state.engines.length);
+        const rpmAvg = sim.state.engines.reduce((s, e) => s + e.n, 0) / nEng;
+        const rhAvg = sim.state.engines.reduce((s, e) => s + e.reheat, 0) / nEng;
+        const camDist = inCockpit() ? 0 : camera.position.distanceTo(curPos);
+        // Subtle fly-by / tower Doppler pitch shift based on radial closing velocity toward camera
+        let doppler = 1.0;
+        if (!inCockpit() && (rig.mode === 'flyby' || rig.mode === 'tower') && camDist > 8) {
+          toThree(sim.state.vel, velVec);
+          const toCamX = (camera.position.x - curPos.x) / camDist;
+          const toCamY = (camera.position.y - curPos.y) / camDist;
+          const toCamZ = (camera.position.z - curPos.z) / camDist;
+          const closing = velVec.x * toCamX + velVec.y * toCamY + velVec.z * toCamZ;
+          doppler = 340 / Math.max(200, Math.min(540, 340 - closing * 0.45));
+        }
+        sound.engine({
+          rpm: rpmAvg,
+          reheat: rhAvg,
+          casMs: sim.state.data.cas,
+          tasMs: sim.state.data.tas,
+          aoaDeg: (sim.state.data.alpha * 180) / Math.PI,
+          nz: sim.state.data.nz,
+          groundSpeedMs: sim.state.data.groundSpeed,
+          weightOnWheels: sim.state.data.weightOnWheels,
+          inCockpit: inCockpit(),
+          cameraDistM: camDist,
+          doppler,
+          alive: !sim.state.crashed && !ejection.active,
+        });
+        sound.rwrTone(rwrTop, nowS);
+        if (!prevMachAbove1 && sim.state.data.mach >= 1.0) {
+          sound.sonicBoom();
+          cockpit?.addImpulse(0.45);
+        }
         prevMachAbove1 = sim.state.data.mach >= 0.98;
+        // Touchdown tyre chirp & oleo thump when wheels kiss the runway
+        if (!prevWeightOnWheels && sim.state.data.weightOnWheels && landingTracker.hasBeenAirborne) {
+          sound.touchdownChirp(Math.max(1.2, -sim.state.vel.z));
+          cockpit?.addImpulse(Math.min(0.9, 0.35 + Math.abs(sim.state.vel.z) * 0.12));
+        }
+        prevWeightOnWheels = sim.state.data.weightOnWheels;
+        // Authentic RAF cockpit audio warnings: overspeed clacker, low-AGL terrain pull-up, bingo caution
+        if (overspeedWarning(sim.state, spec)) sound.overspeedClacker(nowS);
+        // Temperature limit (TSR-2): a tone when the countdown starts, and again when the limit takes the power away.
+        const heatLevel = sim.state.heatLimited ? 2 : spec.propulsion.heatSoak.releaseHeat !== undefined && sim.state.heatMinutesLeft !== null ? 1 : 0;
+        if (heatLevel > prevHeatLevel && (heatLevel === 2 || nowS - lastHeatS > 20)) sound.masterCaution(nowS);
+        if (heatLevel > 0) lastHeatS = nowS;
+        prevHeatLevel = heatLevel;
+        if (!sim.state.data.weightOnWheels && sim.state.data.altitudeAgl < 42 && sim.state.vel.z < -8 && !sim.state.gearPos) {
+          sound.pullUpTone(nowS);
+        }
+        if (sim.state.fuelKg < missionCapKg * 0.14 && !sim.state.data.weightOnWheels) {
+          sound.masterCaution(nowS);
+        }
+      } else {
+        sound.engine({
+          rpm: 0, reheat: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
+          groundSpeedMs: 0, weightOnWheels: true, inCockpit: true, cameraDistM: 0, alive: false,
+        });
       }
+      // Update visceral G-greyout/redout & cockpit windscreen rain streaks (rain stops above cloud deck tops!)
+      const localPrecip = sim.state.pos.z < 3200
+        ? (weather.system.sampleMapAt(sim.state.pos.x, sim.state.pos.y)?.precip ?? weather.system.target.rain)
+        : 0;
+      cockpitFx.update({
+        dt,
+        nz: sim.state.data.nz,
+        casMs: sim.state.data.cas,
+        precip: localPrecip,
+        inCockpit: inCockpit() && !weaponCam,
+        active: !paused && !sim.state.crashed && !ejection.active,
+      });
       sound.pause(paused);
+      if (paused) crewComms.setPaused(true);
     }
 
     const bomber = bomberStatus(tfr, eng);
     const a = paused || sim.state.crashed ? 1 : acc / SIM_DT;
-    if (wreck && !paused) {
-      // The wreck falls on under gravity and drag; it trails flames and smoke, and hits the ground in a last big explosion.
-      const w = wreck;
-      if (!w.landed) {
-        const sp = length(w.vel);
-        w.vel.z -= 9.81 * dt;
-        w.vel.x -= w.vel.x * sp * 3e-4 * dt;
-        w.vel.y -= w.vel.y * sp * 3e-4 * dt;
-        w.vel.z -= w.vel.z * sp * 3e-4 * dt;
-        w.pos.x += w.vel.x * dt;
-        w.pos.y += w.vel.y * dt;
-        w.pos.z += w.vel.z * dt;
-        const ground = groundOrSea(w.pos.x, w.pos.y);
-        if (w.pos.z <= ground) {
-          w.pos.z = ground;
-          w.landed = true;
-          const crash: CombatEvent = { kind: 'crash', time: eng.time, targetId: PLAYER, targetName: spec.name, pos: { ...w.pos } };
-          combatView.onEvent(crash, now / 1000);
-          sound.boom(0);
+    if (crashSeq.active && crashSeq.hulk) {
+      const nowS = now / 1000;
+      if (!paused) {
+        crashSeq.step(dt, groundAtFn);
+        for (const ce of crashSeq.events.splice(0)) {
+          const radiusM = ce.kind === 'initialImpact' || ce.kind === 'waterImpact'
+            ? 26 * ce.intensity
+            : ce.kind === 'secondaryExplosion'
+              ? 20 * ce.intensity
+              : 10 * ce.intensity;
+          const onGround = !ce.water && (ce.pos.z - Math.max(0, groundAtFn(ce.pos.x, ce.pos.y))) < 8;
+          combatView.triggerCrashBlast(ce.pos, nowS, radiusM, ce.water, onGround);
+          if (ce.kind !== 'debrisImpact' || ce.intensity > 0.4) {
+            sound.boom(ce.kind === 'initialImpact' || ce.kind === 'waterImpact' ? 0 : 120);
+          }
         }
-        // It tumbles as it falls: rolling about its length, and slowly nosing over.
-        w.roll += w.rollRate * dt;
-        w.pitch = Math.min(1.2, w.pitch + w.pitchRate * dt);
+        combatView.syncCrashDebris(crashSeq.debris, nowS);
       }
-      toThree(w.pos, curPos);
+      const h = crashSeq.hulk;
+      toThree(h.pos, curPos);
       prevPos.copy(curPos);
-      modelOrientation(sim.state.q, curQ);
-      curQ.multiply(wreckSpin.setFromAxisAngle(AXIS_Z, w.roll)).multiply(wreckSpin.setFromAxisAngle(AXIS_X, -w.pitch));
+      modelOrientation(h.baseQ, curQ);
+      curQ.multiply(wreckSpin.setFromAxisAngle(AXIS_Z, h.roll))
+        .multiply(wreckSpin.setFromAxisAngle(AXIS_X, -h.pitch))
+        .multiply(wreckSpin.setFromAxisAngle(AXIS_Y, h.yaw));
       prevQ.copy(curQ);
-      if (!w.landed) combatView.wreckTrail(curPos, now / 1000);
+      if (!paused && !h.inWater) combatView.wreckTrail(curPos, nowS);
     }
     drawPos.lerpVectors(prevPos, curPos, a);
     drawQ.slerpQuaternions(prevQ, curQ, a);
     model.root.position.copy(drawPos);
     model.root.quaternion.copy(drawQ);
     model.update(sim.state);
+    model.syncDamageMarks(eng.playerDamage?.marks);
     {
       const wx = weather.info();
       airfx.update({
@@ -2488,6 +2282,7 @@ async function boot(): Promise<void> {
       camera.updateMatrixWorld();
       pendingClicks.length = 0;
     } else if (inCockpit()) {
+      crtHitFlicker = Math.max(0, crtHitFlicker - dt * 1.4);
       const ctx: CockpitContext = {
         s: sim.state, spec, groundAt: groundAtFn, now, tacan, runway: runwayEnds, otherRunways, bomber, damage: damageWords,
         avionics: eng.playerFx.avionics, hits: { on: hitsOn, ends: hitsEnds },
@@ -2496,6 +2291,11 @@ async function boot(): Promise<void> {
         navLights: navLightMode,
         countermeasures: eng.countermeasuresLeft(),
         fuelCapacityKg: missionCapKg,
+        routeWaypoints: wingmanBriefRoute.length >= 2 ? wingmanBriefRoute : undefined,
+        activeWaypointIdx: manualWaypointIndex ?? Math.min(1, Math.max(0, wingmanBriefRoute.length - 1)),
+        hudFlirOn,
+        cockpitNvis,
+        hitFlicker: crtHitFlicker,
       };
       // Cockpit target padlock: keep pilot head tracking designated air bandit or ground/ship target
       if (padlockOn) {
@@ -2517,13 +2317,28 @@ async function boot(): Promise<void> {
       }
       cockpit!.update(dt, { held: (a) => keys.viewHeld(a) }, drawQ, sun, hemi, ctx);
       cockpit!.applyToWorldCamera(camera, drawPos, drawQ);
-      cameraSubjectLine = `COCKPIT · ${spec.name.toUpperCase()}${padlockOn ? ' · PADLOCK' : ''} · NAV LTS ${navLightMode.toUpperCase()}`;
+      cameraSubjectLine = `COCKPIT · ${spec.name.toUpperCase()} · ${bomber.masterMode.toUpperCase()}${hudFlirOn ? ' · FLIR' : ''}${cockpitNvis ? ' · NVIS' : ''}${padlockOn ? ' · PADLOCK' : ''}`;
       for (const c of pendingClicks.splice(0)) {
         const what = cockpit!.click(c.x, c.y);
         if (what === 'gear') {
           if (demoActive) hud.flash('The demo pilot has the controls', now);
           else if (sim.state.data.weightOnWheels && keys.gearDown) hud.flash('Gear lever locked: weight on wheels', now);
           else { keys.gearDown = !keys.gearDown; sound.gearClunk(); hud.flash(keys.gearDown ? 'Gear down' : 'Gear up', now); }
+        } else if (what === 'do:flapCycle') {
+          if (demoActive) hud.flash('The demo pilot has the controls', now);
+          else {
+            const maxF = Math.max(1, spec.aero.flaps.length - 1);
+            const nextF = (keys.flapSetting + 1) % (maxF + 1);
+            keys.adopt({ ...sim.state.lastInput, flapSetting: nextF });
+            const lbl = nextF === 0 ? 'FLAPS: UP' : nextF === 1 ? 'FLAPS: T-O (BLC ACTIVE)' : 'FLAPS: LAND (BLC ACTIVE)';
+            hud.flash(lbl, now, 2600);
+          }
+        } else if (what === 'do:hudFlirToggle') {
+          hudFlirOn = !hudFlirOn;
+          hud.flash(hudFlirOn ? 'HUD NIGHT VISION (FLIR): ON' : 'HUD NIGHT VISION (FLIR): OFF', now, 2600);
+        } else if (what === 'do:cockpitNvisToggle') {
+          cockpitNvis = !cockpitNvis;
+          hud.flash(cockpitNvis ? 'COCKPIT LIGHTING: NIGHT-NVIS GREEN' : 'COCKPIT LIGHTING: DAY', now, 2600);
         } else if (what === 'do:navLights') {
           cycleNavLights(now);
         } else if (what === 'do:dispenseChaff') {
@@ -2533,7 +2348,8 @@ async function boot(): Promise<void> {
           if (eng.dispense(PLAYER, 'flare')) hud.flash(`Flare out (${eng.countermeasuresLeft().flare} left)`, now, 1800);
           else hud.flash('Out of flares', now, 1800);
         } else if (what && what.startsWith('do:')) {
-          if (demoActive && what !== 'do:masterArm') hud.flash('The demo pilot has the controls', now);
+          const allowDuringDemo = what === 'do:masterArm' || what === 'do:masterModeNav' || what === 'do:masterModeAa' || what === 'do:masterModeAg' || what === 'do:extinguishFire' || what === 'do:cueWso';
+          if (demoActive && !allowDuringDemo) hud.flash('The demo pilot has the controls', now);
           else bomberEvent(what.slice(3), now);
         } else if (what) hud.flash(what, now);
         else selectClickedTarget(c.clientX, c.clientY, now);
@@ -2692,7 +2508,19 @@ async function boot(): Promise<void> {
     // Hide exterior airframe hull while in F1 cockpit view on ported SF2 aircraft so the exterior canopy/dash never ghosts through the windscreen.
     const hideExteriorInPit = inCockpit() && !weaponCam && spec.id !== 'tsr2';
     const prevModelVis = model.root.visible;
+    combatView.updateWingman(wingman?.state ?? null, (a - 1) * SIM_DT, now / 1000);
     if (hideExteriorInPit) model.root.visible = false;
+    if (post) {
+      // Project sun direction to screen UV for optical corona & subtle anamorphic streak (fades naturally with clouds/dusk)
+      const sunWorld = tmpSubjectPos.copy(camera.position).addScaledVector(SUN_DIRECTION, 50_000);
+      sunWorld.project(camera);
+      const camFwd = velVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      const align = Math.max(0, camFwd.dot(SUN_DIRECTION));
+      const wxGlare = weather.info().sunVisible * SKY_LIGHT.beam;
+      const inFront = sunWorld.z < 1 && align > 0.25;
+      const glareStr = inFront ? Math.pow((align - 0.25) / 0.75, 1.8) * wxGlare * 0.88 : 0;
+      post.setSunGlare(sunWorld.x * 0.5 + 0.5, sunWorld.y * 0.5 + 0.5, glareStr, SUN_TINT.r, SUN_TINT.g, SUN_TINT.b);
+    }
     weather.renderClouds(renderer, camera);
     post?.begin();
     renderer.render(scene, camera);
@@ -2703,7 +2531,6 @@ async function boot(): Promise<void> {
       cockpit!.render(renderer);
     }
     post?.finish();
-    combatView.updateWingman(wingman?.state ?? null, (a - 1) * SIM_DT);
     const waypoints: WaypointMarker[] = [];
     const nextWp = resolveActiveWaypoint({
       playerPos: sim.state.pos,
@@ -2733,15 +2560,42 @@ async function boot(): Promise<void> {
         primary: true,
       });
     }
-    weaponHud.draw(eng, camera, params.get('hud') === '0', bomber, inCockpit() && !weaponCam, { hudMode: realism.hud, waypoints });
+    weaponHud.draw(eng, camera, params.get('hud') === '0', bomber, inCockpit() && !weaponCam, {
+      hudMode: realism.hud,
+      waypoints,
+      packageTot: latestPackageTot,
+    });
+    const activeGciIds = new Set(computeActiveNatoGci().map((s) => s.id));
+    const iadsAirIds = new Set<string>([
+      ...eng.natoIads.tracks(sim.state.time).map((tr) => tr.targetId),
+      ...awacs.trackedContacts().filter((tc) => tc.team === 'red').map((tc) => tc.id),
+    ]);
+    const mapRenderOpts = {
+      state: sim.state,
+      simTimeS: sim.state.time,
+      groundAt: groundAtFn,
+      radar: eng.radar,
+      rwr: eng.rwr,
+      groundTargets: eng.strike.ground,
+      airTargets: eng.targets,
+      designatedGroundUid: eng.strike.designatedUid,
+      mission: activeMission,
+      routeWaypoints: plannedWaypoints.length >= 2 ? plannedWaypoints : undefined,
+      weather: weather.system,
+      friendlyAirfieldIds: friendlyAirfieldIdSet,
+      fogOfWar: realism.waypoints === 'off',
+      activeGciIds,
+      authoritativeSensors: true,
+      iadsAirIds,
+      playerVisualRadiusM: 12_000 * daylightVisualFactor(eng.b.env.sunDir.z, false),
+      envLos: losTerrain,
+    };
     if (theaterMap.visible) {
-      theaterMap.render({
-        state: sim.state, groundAt: groundAtFn, radar: eng.radar, rwr: eng.rwr,
-        groundTargets: eng.strike.ground, airTargets: eng.targets, designatedGroundUid: eng.strike.designatedUid, mission: activeMission,
-        routeWaypoints: plannedWaypoints.length >= 2 ? plannedWaypoints : undefined,
-        weather: weather.system,
-        fogOfWar: realism.waypoints === 'off',
-      });
+      theaterMap.render(mapRenderOpts);
+      lastFogBgUpdateS = sim.state.time;
+    } else if (sim.state.time - lastFogBgUpdateS >= 1.0) {
+      theaterMap.updateFogOnly(mapRenderOpts);
+      lastFogBgUpdateS = sim.state.time;
     }
     cameraBar.update({
       visible: params.get('hud') !== '0' && !endAsked && !theaterMap.visible && !vista,

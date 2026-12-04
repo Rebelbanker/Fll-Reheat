@@ -750,6 +750,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -777,6 +781,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -928,9 +936,9 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "ASO-2I / APP-50 rear flare dispensers",
         "kind": "flare",
-        "cartridge": "mju-7",
+        "cartridge": "app-50-flare",
         "count": 48,
         "posM": [
           -10.76,
@@ -946,9 +954,9 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "ASO-2I / APP-50 rear chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 48,
         "posM": [
           -10.76,
@@ -1039,11 +1047,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "An-12BP Cub (1986 VTA Afghanistan-retrofitted standard) carried ASO-2I / APP-50 countermeasure blocks along the rear fuselage (48 flares, 48 chaff)."
     }
   ]
 }

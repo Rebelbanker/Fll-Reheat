@@ -18,8 +18,10 @@ export interface AirframeFx {
   thrust: number[];
   /** Fuel lost to leaks, kilograms per second. */
   fuelLeakKgS: number;
-  /** Extra drag area from torn-off or ragged panels, square metres. */
+  /** Extra drag area from torn-off or ragged panels, square metres (total and left/right wing split). */
   dragM2: number;
+  dragLeftM2: number;
+  dragRightM2: number;
   /** Fraction of the avionics still working (HUD, displays, sensors). */
   avionics: number;
   /** Which engines have a fire. */
@@ -29,7 +31,7 @@ export interface AirframeFx {
 export function noFx(engineCount: number): AirframeFx {
   return {
     liftLeft: 1, liftRight: 1, pitch: 1, roll: 1, yaw: 1, controlRate: 1,
-    thrust: new Array<number>(engineCount).fill(1), fuelLeakKgS: 0, dragM2: 0, avionics: 1,
+    thrust: new Array<number>(engineCount).fill(1), fuelLeakKgS: 0, dragM2: 0, dragLeftM2: 0, dragRightM2: 0, avionics: 1,
     engineFire: new Array<boolean>(engineCount).fill(false),
   };
 }
@@ -69,10 +71,16 @@ export function computeAirframeFx(spec: DamageSpec, st: DamageState, engineCount
     for (const e of effects) {
       const share = e.share ?? 1;
       switch (e.kind) {
-        case 'lift':
+        case 'lift': {
           add(e.side === 1 ? 'liftR' : 'liftL', share, cap);
-          if (e.dragM2) fx.dragM2 += e.dragM2 * (1 - cap);
+          if (e.dragM2) {
+            const d = e.dragM2 * (1 - cap);
+            fx.dragM2 += d;
+            if (e.side === -1) fx.dragLeftM2 += d;
+            else if (e.side === 1) fx.dragRightM2 += d;
+          }
           break;
+        }
         case 'pitch': add('pitch', share, cap); break;
         case 'roll': add('roll', share, cap); break;
         case 'yaw': add('yaw', share, cap); break;

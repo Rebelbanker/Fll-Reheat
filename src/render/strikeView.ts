@@ -1,10 +1,11 @@
 import {
-  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
+  AdditiveBlending, BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
 } from 'three';
 import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
 import { DamageView } from './damageView';
+import type { ExplosionPreset } from './explosionFx';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
 import { makeDetailedShipMesh } from './models/shipMeshes';
 import { updateShipWakes } from './shipWake';
@@ -13,10 +14,11 @@ import { updateShipWakes } from './shipWake';
 // only draws what src/sim/combat/strike.ts decides. Ground targets are boxes and a few simple shapes (they are not supposed to be pretty; they
 // have to be told apart from a few kilometres, and they have to look dead afterwards).
 
-/** Where the effects go: the combat view's smoke and glow systems. */
+/** Where the effects go: the combat view's smoke, glow, and unified documentary explosion system. */
 export interface EffectSink {
   glow(p: Vector3, nowS: number, lifeS: number, size: number, intensity: number): void;
   smoke(p: Vector3, nowS: number, lifeS: number, size: number, shade: number): void;
+  detonate?(p: Vector3, nowS: number, radiusM: number, water: boolean, onGround: boolean, preset: ExplosionPreset): void;
 }
 
 const mat = (c: string) => new MeshLambertMaterial({ color: c });
@@ -149,13 +151,16 @@ interface TargetDraw {
   group: Group;
   hull: Object3D | null;
   wake: Object3D | null;
+  spinners: Object3D[];
   dead: boolean;
   deadAt: number;
   nextSmoke: number;
   nextSpray: number;
   nextPop: number;
+  nextSteam: number;
   tilt: number;
   swellPhase: number;
+  sinkPitchSign: number;
 }
 interface BombDraw { group: Group; bomb: BombMesh; retarded: boolean; deployS: number }
 interface SplashRing { mesh: Mesh; mat: MeshBasicMaterial; bornAt: number; lifeS: number }
@@ -224,17 +229,24 @@ export class StrikeView {
     const swellPhase = (gt.pos.x * 0.013 + gt.pos.y * 0.017) % (Math.PI * 2);
     const wake = group.getObjectByName('ship-wake') ?? null;
     if (wake && gt.anchored) wake.visible = false;
+    const spinners: Object3D[] = [];
+    group.traverse((o) => {
+      if (typeof o.userData?.spinRadS === 'number') spinners.push(o);
+    });
     this.targets.set(gt.uid, {
       group,
       hull: group.getObjectByName('ship-hull') ?? null,
       wake,
+      spinners,
       dead: false,
       deadAt: 0,
       nextSmoke: 0,
       nextSpray: 0,
       nextPop: 0,
+      nextSteam: 0,
       tilt: (Math.sin(gt.pos.x * 0.37 + gt.pos.y) * 0.5) * 0.25,
       swellPhase,
+      sinkPitchSign: Math.sin(gt.pos.x * 0.11 - gt.pos.y * 0.07) >= 0 ? 1 : -1,
     });
   }
 
@@ -249,10 +261,11 @@ export class StrikeView {
     else if (type.kind === 'bunker') d.group.scale.set(1, 0.7, 1);
     else if (type.kind === 'runway') d.group.scale.set(1, 1, 1);
     else if (type.kind === 'ship' && d.hull) {
-      // Struck warship loses way, takes on water, and lists heavily instead of squashing the whole group.
-      d.hull.position.y = -2.2;
-      d.hull.rotation.x = 0.035;
-      d.hull.rotation.z = (d.tilt >= 0 ? 1 : -1) * (0.14 + Math.abs(d.tilt) * 0.8);
+      // Struck warship begins progressive flooding, listing, and sinking in update() rather than snapping instantly.
+      d.hull.position.y = -1.4;
+      d.hull.rotation.x = d.sinkPitchSign * 0.025;
+      d.hull.rotation.z = (d.tilt >= 0 ? 1 : -1) * 0.12;
+      d.nextSteam = nowS + 0.15;
     } else {
       d.group.scale.set(1, 0.6, 1);
       d.group.rotation.z = d.tilt;
@@ -307,7 +320,11 @@ export class StrikeView {
   onEvent(e: CombatEvent, nowS: number): void {
     if (e.kind === 'bombBurst') {
       const p = toThree(e.pos, new Vector3());
-      if (e.water) {
+      if (this.fx.detonate) {
+        const isWater = Boolean(e.water);
+        this.fx.detonate(p, nowS, e.buried ? 22 : 28, isWater, !isWater, isWater ? 'waterSplash' : 'groundBlast');
+        if (isWater) this.spawnFoamRing(p, nowS);
+      } else if (e.water) {
         // Sea impact: bright brief flash + towering white water geyser plume and spreading foam ring
         for (let i = 0; i < 4; i++) this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * 6, p.y + 2 + i * 2, p.z + (Math.random() - 0.5) * 6), nowS + i * 0.02, 0.45, 16 - i * 2, 0.65);
         this.spawnWaterPlume(p, nowS, e.buried ? 1.15 : 1.0);
@@ -327,12 +344,38 @@ export class StrikeView {
       const kind = this.strike?.ground.find((g) => g.uid === e.uid)?.type.kind ?? 'vehicle';
       if (kind !== 'runway' && kind !== 'marker') {
         const R = StrikeView.fireballM(kind);
-        this.boom.explosion(p.setY(p.y + R * 0.35), nowS, R);
-        if (kind === 'ship') this.spawnWaterPlume(new Vector3(p.x, 0, p.z), nowS, 1.35);
+        if (this.fx.detonate) {
+          const isShip = kind === 'ship';
+          this.fx.detonate(p.setY(p.y + (isShip ? 5 : R * 0.22)), nowS, R, false, !isShip, isShip ? 'shipCookoff' : 'groundBlast');
+          if (isShip) {
+            this.spawnWaterPlume(new Vector3(p.x, 0, p.z), nowS, 1.25);
+          }
+        } else {
+          this.boom.explosion(p.setY(p.y + R * 0.35), nowS, R);
+          if (kind === 'ship') this.spawnWaterPlume(new Vector3(p.x, 0, p.z), nowS, 1.35);
+        }
       } else {
         for (let i = 0; i < 4; i++) this.fx.glow(this.tmp.set(p.x, p.y + 2 + i, p.z), nowS + i * 0.05, 0.6, 12, 0.8);
       }
     }
+  }
+
+  private spawnFoamRing(p: Vector3, nowS: number): void {
+    const mat = new MeshBasicMaterial({
+      color: '#e8f5fb',
+      transparent: true,
+      opacity: 0.72,
+      side: DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
+    mesh.position.set(p.x, 0.28, p.z);
+    mesh.renderOrder = 3;
+    this.group.add(mesh);
+    this.splashes.push({ mesh, mat, bornAt: nowS, lifeS: 7.5 });
   }
 
   /** `ahead` moves bombs along their velocity to the moment being drawn (seconds, usually a little negative). */
@@ -348,11 +391,11 @@ export class StrikeView {
         this.kill(d, gt.type, nowS);
         d.nextPop = nowS + 2 + Math.random() * 3;
       }
-      // Live advancing Route 1 ground convoys: sync moving vehicle pose & kick up subtle road-dust plumes behind tracked/wheeled vehicles.
-      if (!d.dead && gt.mobile && gt.type.kind !== 'ship') {
+      // Live advancing Route 1 convoys & slowly scooting mobile SAMs: sync pose & road dust while moving (stops when halted).
+      if (!d.dead && gt.type.kind !== 'ship' && (gt.mobile || gt.scoot?.active)) {
         toThree(gt.pos, d.group.position);
         d.group.rotation.y = -gt.headingRad;
-        if (nowS >= d.nextSpray) {
+        if ((gt.haltedRemainingS ?? 0) <= 0 && nowS >= d.nextSpray) {
           d.nextSpray = nowS + 0.9 + Math.random() * 0.9;
           const pos = d.group.position;
           const back = gt.type.sizeM[0] * 0.55;
@@ -368,7 +411,19 @@ export class StrikeView {
           );
         }
       }
-      // Subtle North Atlantic swell pitch/roll/heave on live ships while keeping the Kelvin wake flat on y = 0.
+      // 81mm Tucha aerosol smoke screen on struck Soviet armored vehicles: dense light-grey/olive clouds blooming outward
+      if (!d.dead && (gt.smokeRemainingS ?? 0) > 0 && nowS >= d.nextSmoke) {
+        d.nextSmoke = nowS + 0.35 + Math.random() * 0.15;
+        const pos = d.group.position;
+        this.fx.smoke(
+          this.tmp.set(pos.x + (Math.random() - 0.5) * 16, pos.y + 2.5 + Math.random() * 3.5, pos.z + (Math.random() - 0.5) * 16),
+          nowS,
+          8.5 + Math.random() * 3.5,
+          9.5 + Math.random() * 4.5,
+          0.72 + Math.random() * 0.14,
+        );
+      }
+      // Subtle North Atlantic swell pitch/roll/heave on live ships + progressive battle-damage list & deeper draft.
       if (!d.dead && gt.type.kind === 'ship' && d.hull) {
         if (d.wake) d.wake.visible = !gt.anchored;
         // Sync underway ship position as the Soviet Northern Fleet steams across the North Atlantic
@@ -377,9 +432,13 @@ export class StrikeView {
         const L = gt.type.sizeM[0];
         const scale = Math.min(1.0, 140 / Math.max(L, 70));
         const p = d.swellPhase;
-        d.hull.position.y = Math.sin(nowS * 0.68 + p) * 0.42 * scale;
-        d.hull.rotation.x = Math.sin(nowS * 0.62 + p * 1.3) * 0.011 * scale;
-        d.hull.rotation.z = Math.sin(nowS * 0.47 + p * 0.7) * 0.022 * scale;
+        const dmg = Math.max(0, Math.min(1, gt.damage));
+        const dmgList = dmg > 0.15 ? (d.tilt >= 0 ? 1 : -1) * (dmg - 0.15) * 0.17 : 0;
+        const dmgDraft = dmg > 0.15 ? -(dmg - 0.15) * 1.9 : 0;
+        const dmgTrim = dmg > 0.2 ? d.sinkPitchSign * (dmg - 0.2) * 0.04 : 0;
+        d.hull.position.y = dmgDraft + Math.sin(nowS * 0.68 + p) * 0.42 * scale;
+        d.hull.rotation.x = dmgTrim + Math.sin(nowS * 0.62 + p * 1.3) * 0.011 * scale;
+        d.hull.rotation.z = dmgList + Math.sin(nowS * 0.47 + p * 0.7) * 0.022 * scale;
         // Occasional wind-blown white bow spray mist off the stem only while underway (anchored ships sit quietly on the hook)
         if (!gt.anchored && nowS >= d.nextSpray) {
           d.nextSpray = nowS + 0.55 + Math.random() * 0.65;
@@ -394,48 +453,94 @@ export class StrikeView {
           this.fx.smoke(this.tmp.set(bx, pos.y + 1.8 + Math.random() * 1.4, bz), nowS, 1.9, 4.2 + Math.random() * 2.2, 0.92);
         }
       }
+      // Progressive warship capsizing & sinking physics animation (settles beneath the North Atlantic over ~50 s with boiler steam & oil smoke!)
+      if (d.dead && gt.type.kind === 'ship' && d.hull) {
+        const age = Math.max(0, nowS - d.deadAt);
+        const sinkT = Math.min(1, age / 52);
+        const easeSink = sinkT * sinkT * (3 - 2 * sinkT);
+        const maxSinkM = Math.max(12, gt.type.sizeM[2] * 0.72);
+        const listSign = d.tilt >= 0 ? 1 : -1;
+        d.hull.position.y = -1.4 - easeSink * maxSinkM + Math.sin(nowS * 0.45 + d.swellPhase) * 0.25 * (1 - sinkT);
+        d.hull.rotation.z = listSign * (0.12 + easeSink * 0.62); // progressive capsize roll up to ~42°
+        d.hull.rotation.x = d.sinkPitchSign * (0.025 + easeSink * 0.21); // bow or stern settles deep into swells
+        // Billowing white waterline steam & foaming air-bubble boil while the hull goes under
+        if (sinkT < 0.92 && nowS >= d.nextSteam) {
+          d.nextSteam = nowS + 0.35 + Math.random() * 0.25;
+          const pos = d.group.position;
+          const spread = Math.min(34, gt.type.sizeM[0] * 0.24);
+          const bx = pos.x + (Math.random() - 0.5) * spread;
+          const bz = pos.z + (Math.random() - 0.5) * spread;
+          this.fx.smoke(this.tmp.set(bx, 1.4 + Math.random() * 2.2, bz), nowS, 4.8 + Math.random() * 2.5, 9 + Math.random() * 6, 0.86 + Math.random() * 0.1);
+        }
+      }
+      // Animate live rotating ground, SAM, and shipboard Top Pair/Top Steer radar dishes (stops immediately when destroyed!)
+      if (!d.dead && d.spinners.length > 0) {
+        for (const sp of d.spinners) {
+          const spin = sp.userData.spinRadS as number;
+          sp.rotation.y = nowS * spin;
+        }
+      }
       // What burns goes on popping for a while as fuel and ammunition go up: a smaller fireball every few seconds, less often as it dies down.
-      if (d.dead && gt.type.burns && nowS - d.deadAt < 40 && nowS >= d.nextPop) {
+      if (d.dead && gt.type.burns && nowS - d.deadAt < 46 && nowS >= d.nextPop) {
         const age = nowS - d.deadAt;
         d.nextPop = nowS + 2.5 + Math.random() * 3 + age * 0.15;
-        const R = StrikeView.fireballM(gt.type.kind) * (0.35 + 0.15 * Math.random());
+        const R = StrikeView.fireballM(gt.type.kind) * (0.35 + 0.18 * Math.random());
         const g = d.group.position;
-        this.boom.explosion(this.tmp.set(g.x + (Math.random() - 0.5) * 4, g.y + 1.5, g.z + (Math.random() - 0.5) * 4), nowS, R);
+        const spread = gt.type.kind === 'ship' ? Math.min(26, gt.type.sizeM[0] * 0.18) : 4;
+        const yOff = gt.type.kind === 'ship' ? Math.max(1.5, 6.5 * (1 - age / 52)) : 1.5;
+        const popPos = this.tmp.set(g.x + (Math.random() - 0.5) * spread, g.y + yOff, g.z + (Math.random() - 0.5) * spread);
+        if (this.fx.detonate) {
+          this.fx.detonate(popPos, nowS, R, false, gt.type.kind !== 'ship', gt.type.kind === 'ship' ? 'shipCookoff' : 'groundBlast');
+        } else {
+          this.boom.explosion(popPos, nowS, R);
+        }
       }
       if (d.dead && gt.type.burns && nowS - d.deadAt < 150 && nowS >= d.nextSmoke) {
-        d.nextSmoke = nowS + 0.25;
+        d.nextSmoke = nowS + 0.24;
         const p = d.group.position;
-        const big = gt.type.kind === 'hangar' || gt.type.kind === 'ship' ? 2.6 : 1;
-        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 3, p.y + 2, p.z + (Math.random() - 0.5) * 3), nowS, 9, 6 * big, 0.12 + Math.random() * 0.1);
-        if (nowS - d.deadAt < 40) this.fx.glow(this.tmp.set(p.x, p.y + 1.5, p.z), nowS, 0.5, 3.5 * big, 0.5 + Math.random() * 0.4);
+        const isShip = gt.type.kind === 'ship';
+        const big = gt.type.kind === 'hangar' || isShip ? 2.8 : 1;
+        const spread = isShip ? Math.min(24, gt.type.sizeM[0] * 0.16) : 3;
+        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * spread, p.y + (isShip ? 4 : 2), p.z + (Math.random() - 0.5) * spread), nowS, 11, 6.5 * big, 0.08 + Math.random() * 0.09);
+        if (nowS - d.deadAt < 44) {
+          this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * spread * 0.5, p.y + (isShip ? 4.5 : 1.5), p.z + (Math.random() - 0.5) * spread * 0.5), nowS, 0.55, 4.0 * big, 0.65 + Math.random() * 0.4);
+        }
       }
-      // Live burning / withdrawing crippled warship: continuous heavy black oil smoke, deck fires & occasional secondary pops!
-      if (!d.dead && gt.burning && gt.type.kind === 'ship') {
+      // Live burning or heavily damaged crippled warship: continuous heavy black oil smoke, deck fires & occasional secondary pops!
+      if (!d.dead && gt.type.kind === 'ship' && (gt.burning || gt.damage >= 0.35)) {
+        const heavy = gt.burning || gt.damage >= 0.55;
         if (nowS >= d.nextSmoke) {
-          d.nextSmoke = nowS + 0.24;
+          d.nextSmoke = nowS + (heavy ? 0.22 : 0.42);
           const p = d.group.position;
           const deckH = Math.max(8, gt.type.sizeM[2] * 0.36);
           const spread = Math.min(28, gt.type.sizeM[0] * 0.16);
           this.fx.smoke(
             this.tmp.set(p.x + (Math.random() - 0.5) * spread, p.y + deckH, p.z + (Math.random() - 0.5) * spread),
             nowS,
-            14,
-            15 + Math.random() * 6,
-            0.09 + Math.random() * 0.08,
+            heavy ? 15 : 10,
+            (heavy ? 16 : 10) + Math.random() * 6,
+            heavy ? 0.07 + Math.random() * 0.07 : 0.16 + Math.random() * 0.08,
           );
-          this.fx.glow(
-            this.tmp.set(p.x + (Math.random() - 0.5) * (spread * 0.6), p.y + deckH * 0.85, p.z + (Math.random() - 0.5) * (spread * 0.6)),
-            nowS,
-            0.65,
-            8.5 + Math.random() * 4,
-            0.65 + Math.random() * 0.35,
-          );
+          if (heavy) {
+            this.fx.glow(
+              this.tmp.set(p.x + (Math.random() - 0.5) * (spread * 0.6), p.y + deckH * 0.85, p.z + (Math.random() - 0.5) * (spread * 0.6)),
+              nowS,
+              0.65,
+              9.0 + Math.random() * 4.5,
+              0.72 + Math.random() * 0.38,
+            );
+          }
         }
-        if (nowS >= d.nextPop) {
+        if (heavy && nowS >= d.nextPop) {
           d.nextPop = nowS + 5 + Math.random() * 7;
           const p = d.group.position;
           const deckH = Math.max(8, gt.type.sizeM[2] * 0.38);
-          this.boom.explosion(this.tmp.set(p.x + (Math.random() - 0.5) * 14, p.y + deckH, p.z + (Math.random() - 0.5) * 14), nowS, 14 + Math.random() * 8);
+          const popPos = this.tmp.set(p.x + (Math.random() - 0.5) * 14, p.y + deckH, p.z + (Math.random() - 0.5) * 14);
+          if (this.fx.detonate) {
+            this.fx.detonate(popPos, nowS, 14 + Math.random() * 8, false, false, 'shipCookoff');
+          } else {
+            this.boom.explosion(popPos, nowS, 14 + Math.random() * 8);
+          }
         }
       } else if (!d.dead && gt.type.kind === 'ship' && gt.type.id !== 'ship-kirov' && nowS >= d.nextSmoke) {
         // Iconic Soviet fossil-fuel warship bunker-oil funnel exhaust plumes while steaming (nuclear Kirov stays clean!).
@@ -492,39 +597,73 @@ export class StrikeView {
     }
   }
 
-  private navalTracers = new Map<number, Mesh>();
+  private navalTracers = new Map<number, { root: Group; kind: NavalProjectile['kind']; lastPos: Vector3; nextTrail: number }>();
   private seenFlakBursts = new Set<number>();
-  private readonly ciwsMat = new MeshBasicMaterial({ color: '#ffd966', toneMapped: false });
-  private readonly aaMat = new MeshBasicMaterial({ color: '#ff8a3d', toneMapped: false });
-  private readonly flakShellMat = new MeshBasicMaterial({ color: '#ff5c28', toneMapped: false });
-  private readonly tracerGeo = new BoxGeometry(0.42, 0.42, 18);
+  private readonly ciwsCoreMat = new MeshBasicMaterial({ color: '#f4fff6', toneMapped: false });
+  private readonly ciwsHaloMat = new MeshBasicMaterial({ color: '#6eff9a', transparent: true, opacity: 0.72, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
+  private readonly aaCoreMat = new MeshBasicMaterial({ color: '#fff3d6', toneMapped: false });
+  private readonly aaHaloMat = new MeshBasicMaterial({ color: '#ff9638', transparent: true, opacity: 0.72, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
+  private readonly flakCoreMat = new MeshBasicMaterial({ color: '#ffe8cc', toneMapped: false });
+  private readonly flakHaloMat = new MeshBasicMaterial({ color: '#ff5222', transparent: true, opacity: 0.76, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
+  private readonly tracerCoreGeo = new BoxGeometry(0.28, 0.28, 22);
+  private readonly tracerHaloGeo = new BoxGeometry(0.95, 0.95, 28);
 
-  /** Render live Soviet warship CIWS/AAA tracer bolts and proximity-fuzed DP flak bursts. */
+  private makeNavalTracer(kind: NavalProjectile['kind']): Group {
+    const g = new Group();
+    const coreMat = kind === 'ciws' ? this.ciwsCoreMat : kind === 'dp-flak' ? this.flakCoreMat : this.aaCoreMat;
+    const haloMat = kind === 'ciws' ? this.ciwsHaloMat : kind === 'dp-flak' ? this.flakHaloMat : this.aaHaloMat;
+    g.add(new Mesh(this.tracerCoreGeo, coreMat));
+    g.add(new Mesh(this.tracerHaloGeo, haloMat));
+    const thickness = kind === 'ciws' ? 0.85 : kind === 'dp-flak' ? 1.55 : 1.12;
+    const lenScale = kind === 'ciws' ? 1.45 : kind === 'dp-flak' ? 1.5 : 1.15;
+    g.scale.set(thickness, thickness, lenScale);
+    return g;
+  }
+
+  /** Render live Soviet warship CIWS/AAA glowing tracer curtains, deck muzzle flashes, water splashes & proximity-fuzed DP flak bursts. */
   updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
     const alive = new Set<number>();
     for (const p of projectiles) {
       alive.add(p.id);
-      let m = this.navalTracers.get(p.id);
-      if (!m) {
-        const mat = p.kind === 'ciws' ? this.ciwsMat : p.kind === 'dp-flak' ? this.flakShellMat : this.aaMat;
-        m = new Mesh(this.tracerGeo, mat);
-        const thickness = p.kind === 'ciws' ? 0.75 : p.kind === 'dp-flak' ? 1.55 : 1.05;
-        const lenScale = p.kind === 'ciws' ? 1.2 : p.kind === 'dp-flak' ? 1.4 : 1.0;
-        m.scale.set(thickness, thickness, lenScale);
-        this.group.add(m);
-        this.navalTracers.set(p.id, m);
+      let entry = this.navalTracers.get(p.id);
+      if (!entry) {
+        const root = this.makeNavalTracer(p.kind);
+        toThree(p.pos, root.position);
+        this.group.add(root);
+        entry = { root, kind: p.kind, lastPos: root.position.clone(), nextTrail: nowS + 0.08 };
+        this.navalTracers.set(p.id, entry);
+
+        // Blazing deck-mount muzzle flash + gun-smoke puff on first frame of projectile birth!
+        const flashSize = p.kind === 'dp-flak' ? 11.5 : p.kind === 'ciws' ? 5.2 : 7.0;
+        const flashLife = p.kind === 'dp-flak' ? 0.24 : 0.12;
+        this.fx.glow(root.position, nowS, flashLife, flashSize, p.kind === 'dp-flak' ? 1.55 : 1.15);
+        if (p.kind === 'dp-flak' || Math.random() < 0.45) {
+          this.fx.smoke(root.position, nowS, p.kind === 'dp-flak' ? 3.8 : 1.8, p.kind === 'dp-flak' ? 6.5 : 3.2, 0.72);
+        }
       }
-      toThree(p.pos, m.position);
+      toThree(p.pos, entry.root.position);
+      entry.lastPos.copy(entry.root.position);
       const sp = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
       if (sp > 1) {
         this.dir.set(p.vel.x / sp, p.vel.z / sp, -p.vel.y / sp);
         this.q.setFromUnitVectors(this.fwd, this.dir);
-        m.quaternion.copy(this.q);
+        entry.root.quaternion.copy(this.q);
+      }
+      // Subtle glowing cordite wake behind heavy 100mm/130mm DP shells
+      if (p.kind === 'dp-flak' && nowS >= entry.nextTrail) {
+        entry.nextTrail = nowS + 0.14;
+        this.fx.smoke(entry.root.position, nowS, 1.4, 2.4, 0.62);
       }
     }
-    for (const [id, m] of this.navalTracers) {
+    for (const [id, entry] of this.navalTracers) {
       if (!alive.has(id)) {
-        this.group.remove(m);
+        // Missed low-angle shells impacting the sea throw up crisp white water-splash geysers!
+        if (entry.lastPos.y > -2 && entry.lastPos.y < 14) {
+          const splashSize = entry.kind === 'dp-flak' ? 10 : entry.kind === 'ciws' ? 4.2 : 6.2;
+          this.fx.smoke(this.tmp.set(entry.lastPos.x, 1.6, entry.lastPos.z), nowS, 2.2, splashSize, 0.94);
+          this.fx.smoke(this.tmp.set(entry.lastPos.x, 4.5, entry.lastPos.z), nowS + 0.04, 1.7, splashSize * 0.75, 0.96);
+        }
+        this.group.remove(entry.root);
         this.navalTracers.delete(id);
       }
     }

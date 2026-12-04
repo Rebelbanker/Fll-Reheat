@@ -5,7 +5,7 @@ import { clamp, dot, length, normalize, scale, sub, type Quat, type Vec3 } from 
 import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
 import { blastKpa, poisson } from './damage';
-import { burstOnGround, insideFootprint, type GroundTarget } from './groundTargets';
+import { burstOnGround, canDeployTuchaSmoke, insideFootprint, isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
 
 // The bomber's side of the fight (build W1): choosing a bomb, the bay doors, the master arm switch, releasing a ripple of bombs, bombs falling,
 // fuzes, bursts on the ground, and what they do to ground targets (and, if the pilot is careless, to the jet). The flight of the bomb is in
@@ -53,6 +53,9 @@ export interface StrikeHooks {
   groundAt(x: number, y: number): number;
   windAt(p: Vec3, t: number): Vec3;
   rng: Rng;
+  isStationOperable?: (stationId: string) => boolean;
+  isBayJammed?: () => boolean;
+  onWarheadBurst?: (pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean) => void;
 }
 
 /** The part of the jet's state the strike system reads. */
@@ -109,11 +112,12 @@ export class Strike {
 
   // ---- Choosing ----
 
-  /** Bombs on the jet, by weapon id, with how many are left (bay ones and wing ones together). */
+  /** Bombs on the jet, by weapon id, with how many are left (bay ones and wing ones together), excluding inoperable stations. */
   bombsOnBoard(): Array<{ id: string; name: string; count: number; inBay: number }> {
     const out = new Map<string, { id: string; name: string; count: number; inBay: number }>();
     for (const c of this.h.stores()) {
       if (!isBombClass(c.weapon.class)) continue;
+      if (this.h.isStationOperable && !this.h.isStationOperable(c.station.id)) continue;
       const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0, inBay: 0 };
       e.count++;
       if (c.station.kind === 'bay') e.inBay++;
@@ -161,6 +165,7 @@ export class Strike {
 
   /** The bay doors switch. Returns what the doors are now told to do, or a refusal. */
   toggleBay(): { ok: boolean; message: string } {
+    if (this.h.isBayJammed?.()) return { ok: false, message: 'Bomb bay doors jammed by battle damage' };
     if (this.pending > 0) return { ok: false, message: 'Bombs are still going: the doors stay open until the run is over' };
     this.autoDoors = false;
     this.bayCommand = this.bayCommand === 'open' ? 'closed' : 'open';
@@ -207,8 +212,16 @@ export class Strike {
     if (!this.masterArm) return { ok: false, message: 'Master arm is SAFE (M arms it)' };
     if (p.weightOnWheels) return { ok: false, message: 'Weight on wheels: no release on the ground' };
     if (this.pending > 0) return { ok: false, message: 'Release already running' };
-    const mine = this.h.stores().filter((c) => c.weapon.id === this.selectedId);
-    if (mine.length === 0) return { ok: false, message: 'Out of that bomb: \\ picks another' };
+    const allOfType = this.h.stores().filter((c) => c.weapon.id === this.selectedId);
+    if (allOfType.length === 0) return { ok: false, message: 'Out of that bomb: \\ picks another' };
+    const bayShutJammed = Boolean(this.h.isBayJammed?.() && this.bayDoor < BAY_OPEN_ENOUGH);
+    const mine = allOfType.filter((c) => (!this.h.isStationOperable || this.h.isStationOperable(c.station.id)) && (!bayShutJammed || c.station.kind !== 'bay'));
+    if (mine.length === 0) {
+      if (bayShutJammed && allOfType.some((c) => c.station.kind === 'bay')) {
+        return { ok: false, message: 'Bomb bay doors jammed — internal bombs inoperable' };
+      }
+      return { ok: false, message: 'Weapon station damaged — bomb inoperable' };
+    }
     const n = Math.min(this.rippleCount, mine.length);
     this.pending = n;
     this.pendingSafe = false;
@@ -245,7 +258,11 @@ export class Strike {
   /** Which store goes next: the doors decide what can leave; outboard before inboard, alternating sides, then forward before aft. */
   private pickStore(safe: boolean): CarriedStore | null {
     const door = this.bayDoor >= BAY_OPEN_ENOUGH;
-    const list = this.h.stores().filter((c) => (safe ? c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded' : c.weapon.id === this.selectedId) && (door || c.station.kind !== 'bay'));
+    const list = this.h.stores().filter((c) =>
+      (safe ? c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded' : c.weapon.id === this.selectedId)
+      && (door || c.station.kind !== 'bay')
+      && (safe || !this.h.isStationOperable || this.h.isStationOperable(c.station.id)),
+    );
     if (list.length === 0) return null;
     const side = -this.lastSide;
     const mine = list.filter((c) => Math.sign(c.station.posM[1] || 1) === side);
@@ -307,9 +324,79 @@ export class Strike {
     this.time += dt;
     this.player = p;
     this.stepShips(dt);
+    this.stepGroundTactics(dt);
     this.stepDoors(dt);
     this.stepRelease(dt, p);
     this.stepBombs(dt, p);
+  }
+
+  /** Tick down convoy halt friction, 81mm Tucha smoke durations, and slow mobile SAM shoot-and-scoot movement. */
+  private stepGroundTactics(dt: number): void {
+    const SAM_SCOOT_SPEED_MS = 6.5;
+    for (const gt of this.ground) {
+      if (gt.destroyed) continue;
+      if (gt.haltedRemainingS !== undefined && gt.haltedRemainingS > 0) {
+        gt.haltedRemainingS = Math.max(0, gt.haltedRemainingS - dt);
+      }
+      if (gt.smokeRemainingS !== undefined && gt.smokeRemainingS > 0) {
+        gt.smokeRemainingS = Math.max(0, gt.smokeRemainingS - dt);
+      }
+      const sc = gt.scoot;
+      if (sc && !sc.done) {
+        if (sc.delayS > 0) {
+          sc.delayS = Math.max(0, sc.delayS - dt);
+        } else {
+          sc.active = true;
+          const dx = sc.destX - gt.pos.x;
+          const dy = sc.destY - gt.pos.y;
+          const rem = Math.hypot(dx, dy);
+          if (rem <= 8) {
+            sc.active = false;
+            sc.done = true;
+          } else {
+            const step = Math.min(rem, SAM_SCOOT_SPEED_MS * dt);
+            const nx = gt.pos.x + (dx / rem) * step;
+            const ny = gt.pos.y + (dy / rem) * step;
+            const curGnd = this.h.groundAt(gt.pos.x, gt.pos.y);
+            const nextGnd = this.h.groundAt(nx, ny);
+            if (curGnd > 0.2 && nextGnd <= 0.25) {
+              sc.active = false;
+              sc.done = true;
+            } else {
+              gt.headingRad = Math.atan2(dx, dy);
+              gt.pos.x = nx;
+              gt.pos.y = ny;
+              gt.pos.z = Math.max(0, nextGnd);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** React nearby Soviet ground units to an airstrike detonation: uneven column halts, 81mm Tucha smoke, and slow SAM scoot. */
+  private reactGroundUnitsToBlast(pos: Vec3): void {
+    const RADIUS_M = 420;
+    for (const gt of this.ground) {
+      if (gt.destroyed || gt.type.faction === 'nato') continue;
+      const k = gt.type.kind;
+      if (k === 'ship' || k === 'runway' || k === 'infrastructure' || k === 'bunker' || k === 'hangar' || k === 'marker') continue;
+      const d = Math.hypot(gt.pos.x - pos.x, gt.pos.y - pos.y);
+      if (d > RADIUS_M) continue;
+      if (gt.mobile && this.h.rng.chance(0.80)) {
+        gt.haltedRemainingS = Math.max(gt.haltedRemainingS ?? 0, 14 + this.h.rng.next() * 18);
+      }
+      if (canDeployTuchaSmoke(gt)) {
+        if (gt.smokeCharges === undefined) gt.smokeCharges = 1;
+        if (gt.smokeCharges > 0 && (gt.smokeRemainingS ?? 0) <= 0 && this.h.rng.chance(0.65)) {
+          gt.smokeCharges--;
+          gt.smokeRemainingS = 26 + this.h.rng.next() * 14;
+        }
+      }
+      if (isMobileSamType(gt.type.id) && !gt.scoot) {
+        scheduleMobileSamScoot(gt, this.ground, this.h.groundAt, this.h.rng, 16, 30);
+      }
+    }
   }
 
   /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged; burning ships turn NE to withdraw). */
@@ -352,6 +439,7 @@ export class Strike {
   }
 
   private stepDoors(dt: number): void {
+    if (this.h.isBayJammed?.()) return;
     const target = this.bayCommand === 'open' ? 1 : 0;
     this.bayDoor = clamp(this.bayDoor + clamp(target - this.bayDoor, -dt / BAY_TRAVEL_S, dt / BAY_TRAVEL_S), 0, 1);
     // Doors the release opened close again a moment after the last bomb.
@@ -378,9 +466,12 @@ export class Strike {
     const c = this.pickStore(this.pendingSafe);
     if (!c) {
       // Nothing can leave yet: the doors are still opening (or nothing is left).
-      const more = this.h.stores().some((s) => (this.pendingSafe ? isBombClass(s.weapon.class) : s.weapon.id === this.selectedId));
+      const more = this.h.stores().some((s) => (
+        (this.pendingSafe ? isBombClass(s.weapon.class) : s.weapon.id === this.selectedId)
+        && (this.pendingSafe || !this.h.isStationOperable || this.h.isStationOperable(s.station.id))
+      ));
       this.waitS += dt;
-      if (!more || this.waitS > BAY_WAIT_LIMIT_S) this.pending = 0;
+      if (!more || this.waitS > BAY_WAIT_LIMIT_S || (this.h.isBayJammed?.() && this.bayDoor < BAY_OPEN_ENOUGH)) this.pending = 0;
       return;
     }
     this.waitS = 0;
@@ -516,8 +607,10 @@ export class Strike {
       if (this.craters.length > 60) this.craters.shift();
     }
     this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score });
+    if (!water) this.reactGroundUnitsToBlast(pos);
 
     // The jet itself: the blast and the fragments of its own bomb.
+    this.h.onWarheadBurst?.(pos, weaponName, w, buried);
     const r = Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y, p.pos.z - pos.z);
     if (r < SELF_REACH_M) {
       const kpa = blastKpa(Math.max(r, 0.5), w.explosiveKgTnt * 1.8 * (buried ? 0.7 : 1));

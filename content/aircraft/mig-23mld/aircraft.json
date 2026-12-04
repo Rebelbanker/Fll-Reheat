@@ -822,6 +822,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -849,6 +853,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -934,9 +942,9 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "BVP-50-60 dorsal flare dispenser",
         "kind": "flare",
-        "cartridge": "mju-7",
+        "cartridge": "app-50-flare",
         "count": 30,
         "posM": [
           -5.43,
@@ -952,9 +960,9 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "BVP-50-60 dorsal chaff dispenser",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 30,
         "posM": [
           -5.43,
@@ -1030,11 +1038,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "MiG-23MLD Flogger-K carried twin dorsal BVP-50-60 50mm dispensers (60 cartridges total; plus KDS-23 provision), modeled with Soviet APP-50 flare/chaff rounds."
     }
   ]
 }

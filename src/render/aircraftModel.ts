@@ -1,14 +1,16 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry,
-  Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhongMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3,
 } from 'three';
 import type { NavLightMode } from './cockpit/mfd';
-import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec } from '../sim';
+import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec, SurfaceDamageMark } from '../sim';
 import { atmosphere } from '../sim';
 import { makeStore } from './sidewinder';
 import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
+import { aircraftSkinMaps } from './pbrTextures';
+import { AircraftDamageDecals } from './damageDecals';
 
 
 // The moving parts of the BAC TSR-2 (landing gear, afterburner flames) and, as a fallback, a stand-in airframe built from
@@ -22,14 +24,15 @@ const CG_FROM_NOSE = 12.1;
 const PLUME_LIGHT_CD = 2;
 const P = (fx: number, ry: number, up: number): Vector3 => new Vector3(ry, up, fx - CG_FROM_NOSE);
 
-const paint = new MeshLambertMaterial({ color: '#d9dcdc' });
-const paintUnder = new MeshLambertMaterial({ color: '#b7bcc0' });
-const dark = new MeshLambertMaterial({ color: '#34373a' });
-const metal = new MeshPhongMaterial({ color: '#59554f', shininess: 30 });
-const glass = new MeshPhongMaterial({ color: '#16222c', shininess: 90, specular: '#7088a0' });
-const rubber = new MeshLambertMaterial({ color: '#1d1d1f' });
-const strutMat = new MeshPhongMaterial({ color: '#b4b8bb', shininess: 60 });
-const red = new MeshLambertMaterial({ color: '#b3262c' });
+const SKIN = aircraftSkinMaps();
+const paint = new MeshStandardMaterial({ color: '#dce0e2', roughness: 0.42, metalness: 0.16, envMapIntensity: 1.05, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap });
+const paintUnder = new MeshStandardMaterial({ color: '#b9c0c6', roughness: 0.46, metalness: 0.18, envMapIntensity: 1.0, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap });
+const dark = new MeshStandardMaterial({ color: '#2b2f33', roughness: 0.62, metalness: 0.25, envMapIntensity: 0.85 });
+const metal = new MeshStandardMaterial({ color: '#6b6761', roughness: 0.26, metalness: 0.86, envMapIntensity: 1.35 });
+const glass = new MeshStandardMaterial({ color: '#142330', roughness: 0.05, metalness: 0.28, envMapIntensity: 1.65 });
+const rubber = new MeshStandardMaterial({ color: '#18191b', roughness: 0.90, metalness: 0.04, envMapIntensity: 0.55 });
+const strutMat = new MeshStandardMaterial({ color: '#c4c9ce', roughness: 0.34, metalness: 0.68, envMapIntensity: 1.2 });
+const red = new MeshStandardMaterial({ color: '#b3262c', roughness: 0.46, metalness: 0.14, envMapIntensity: 0.95 });
 
 /** A thin flat panel through four coordinates (a convex quad), thickness t. */
 function panel(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: number): BufferGeometry {
@@ -98,8 +101,8 @@ interface GearRig {
   update: (compression: number, retract: number, steer: number) => void;
 }
 
-const hubMat = new MeshPhongMaterial({ color: '#8f9498', shininess: 50 });
-const linkMat = new MeshPhongMaterial({ color: '#4a4d50', shininess: 40 });
+const hubMat = new MeshStandardMaterial({ color: '#c8cfd6', roughness: 0.16, metalness: 0.92, envMapIntensity: 1.45 });
+const linkMat = new MeshStandardMaterial({ color: '#45494e', roughness: 0.42, metalness: 0.64, envMapIntensity: 1.0 });
 const DOWN = new Vector3(0, -1, 0);
 const smooth = (a: number, b: number, t: number): number => {
   const x = Math.min(Math.max((t - a) / (b - a), 0), 1);
@@ -107,7 +110,7 @@ const smooth = (a: number, b: number, t: number): number => {
 };
 
 /** A unit-height cylinder (radius baked in) that update code can stretch between two points with placeRod. */
-function rod(radius: number, material: MeshPhongMaterial, parent: Group): Mesh {
+function rod(radius: number, material: MeshStandardMaterial, parent: Group): Mesh {
   const m = new Mesh(new CylinderGeometry(radius, radius, 1, 10), material);
   parent.add(m);
   return m;
@@ -303,6 +306,10 @@ export interface AircraftModel {
   setBayDoor(open: number): void;
   /** Exterior navigation, anti-collision strobe, and nose-gear landing lights mode. */
   setNavLights(mode: NavLightMode): void;
+  /** Project/update exterior conformal battle-damage decals (bullet holes, shrapnel, scorches) on the airframe. */
+  syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined): void;
+  /** Remove all exterior damage decals (e.g., on sortie restart). */
+  clearDamageMarks(): void;
 }
 
 /** The bomb bay doors' footprint in the model (m): two flaps along the underside, hinged at the outer edges, swinging down to hang beside the bombs.
@@ -353,10 +360,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   let rudder: Group | undefined;
   let hinged = new Map<string, HingedSurface>();
   let hasAirframe = false;
+  let hullRoot: Object3D;
   if (hull) {
     body.add(hull);
     hinged = collectHingedSurfaces(hull);
     hasAirframe = true;
+    hullRoot = hull;
   } else {
     const simple = buildSimpleAircraftMesh(spec.id, spec);
     if (simple) {
@@ -364,10 +373,15 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       tails.push(...simple.tails);
       rudder = simple.rudder;
       hasAirframe = true;
+      hullRoot = simple.group;
     } else {
-      rudder = addPlaceholderAirframe(body, tails);
+      const placeholderGroup = new Group();
+      body.add(placeholderGroup);
+      rudder = addPlaceholderAirframe(placeholderGroup, tails);
+      hullRoot = placeholderGroup;
     }
   }
+  const decals = new AircraftDamageDecals(root, hullRoot);
 
   // Engine nozzles and afterburner plumes.
   // exhaustM is [forward, right, down] from the centre of gravity (the middle of each nozzle exit); model axes are x right, y up, -z forward.
@@ -377,7 +391,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   exhausts.forEach(([fx, ry, down]: [number, number, number], i: number) => {
     if (!hasAirframe) {
       const nozzle = new Mesh(new CylinderGeometry(0.66, 0.52, 1.6, 20, 1, true).rotateX(Math.PI / 2), metal);
-      (nozzle.material as MeshPhongMaterial).side = DoubleSide;
+      (nozzle.material as MeshStandardMaterial).side = DoubleSide;
       nozzle.position.set(ry, -down, -fx - 0.7);
       body.add(nozzle);
     }
@@ -548,6 +562,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     root,
     setNavLights(mode: NavLightMode) {
       navLightMode = mode;
+    },
+    syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined) {
+      decals.syncMarks(marks);
+    },
+    clearDamageMarks() {
+      decals.clear();
     },
     showStores(present: (s: StoreSpec) => boolean) {
       for (const d of drawnStores) {

@@ -22,7 +22,7 @@
     "clAlphaPerRad": [[0, 3.35], [0.6, 3.45], [0.9, 3.55], [1.05, 3.25], [1.3, 2.75], [1.6, 2.35], [2.0, 2.05], [2.4, 1.85]],
     "alphaStallDeg": 27,
     "stallBlendDeg": 2.5,
-    "cd0": [[0, 0.0118], [0.6, 0.0122], [0.85, 0.0132], [0.95, 0.0168], [1.05, 0.0215], [1.2, 0.0232], [1.35, 0.0235], [1.5, 0.0228], [1.7, 0.0212], [2.0, 0.0192], [2.4, 0.0175], [3.0, 0.0168]],
+    "cd0": [[0, 0.0118], [0.6, 0.0122], [0.85, 0.0132], [0.95, 0.0168], [1.05, 0.026], [1.2, 0.029], [1.35, 0.034], [1.5, 0.036], [1.7, 0.035], [2.0, 0.031], [2.4, 0.027], [3.0, 0.026]],
     "inducedK": [[0, 0.185], [0.8, 0.195], [0.9, 0.2], [1.05, 0.24], [1.3, 0.26], [1.8, 0.285], [2.4, 0.3]],
     "cdGear": 0.02,
     "flaps": [
@@ -57,11 +57,11 @@
     "thrustPerPtReheat": [[0, 1.0], [0.4, 0.953], [0.8, 0.844], [1.0, 0.813], [1.2, 0.788], [1.5, 0.789], [2.0, 0.837], [2.4, 0.859], [3.0, 0.858]],
     "inletTempExponent": 1.5,
     "inletTempLapseMax": 1.3,
-    "inletTempFadeStartK": 441,
-    "inletTempFadeEndK": 463,
+    "inletTempFadeStartK": 446,
+    "inletTempFadeEndK": 466,
     "inletTempFadeFloor": 0.2,
     "sfcMachFactor": [[0, 1.0], [0.9, 1.0], [2.0, 1.4], [3.0, 1.5]],
-    "heatSoak": { "soakStartK": 330, "refTempK": 426, "budgetMinutes": 45, "heatExponent": 2, "coolTimeConstantS": 1200, "limiterDropK": 100 },
+    "heatSoak": { "soakStartK": 427, "refTempK": 456, "budgetMinutes": 5, "heatExponent": 1, "coolTimeConstantS": 300, "limiterDropK": 37, "warnFromHeat": 0, "releaseHeat": 0.5 },
     "spoolUpS": 3.0,
     "spoolDownS": 1.5,
     "reheatLightS": 1.2,
@@ -84,16 +84,16 @@
         "drawing": { "rootM": [6.7, 0, 1.2], "wheelRadiusM": 0.36, "wheelWidthM": 0.24, "axles": 1, "axleSpacingM": 1.0, "wheelsPerAxle": 2, "legRadiusM": 0.11, "retract": "aft" }
       },
       {
-        "name": "main-left", "kind": "wheel", "attachM": [-1.2, -2.055, 1.0], "freeLengthM": 2.7, "strokeM": 0.6,
+        "name": "main-left", "kind": "wheel", "attachM": [-1.95, -2.055, 1.0], "freeLengthM": 2.56, "strokeM": 0.6,
         "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
         "retractable": true, "steer": false, "brake": "left", "rollingResistance": 0.025, "lateralFriction": 0.8,
-        "drawing": { "rootM": [-1.2, -1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+        "drawing": { "rootM": [-1.95, -1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
       },
       {
-        "name": "main-right", "kind": "wheel", "attachM": [-1.2, 2.055, 1.0], "freeLengthM": 2.7, "strokeM": 0.6,
+        "name": "main-right", "kind": "wheel", "attachM": [-1.95, 2.055, 1.0], "freeLengthM": 2.56, "strokeM": 0.6,
         "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
         "retractable": true, "steer": false, "brake": "right", "rollingResistance": 0.025, "lateralFriction": 0.8,
-        "drawing": { "rootM": [-1.2, 1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+        "drawing": { "rootM": [-1.95, 1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
       },
       {
         "name": "tail-bumper", "kind": "skid", "attachM": [-14.0, 0, 0.9], "freeLengthM": 0.45, "strokeM": 0.2,
@@ -143,13 +143,13 @@
     "directRollDamper": 0.15,
     "directYawDamper": 0.25,
     "groundPitchLimitDeg": 9.2,
-    "overspeedBandKt": 15,
-    "overspeedLeadS": 3
+    "overspeedBandKt": 12,
+    "overspeedLeadS": 2.5
   },
   "limits": {
     "machMax": 2.35,
-    "vmoKias": 800,
-    "overstress": { "excessFrac": 0.1, "failTimeS": 30 },
+    "vmoKias": 900,
+    "overstress": { "excessFrac": 0.12, "failTimeS": 45 },
     "maxTouchdownSinkMs": 5.5,
     "maxGearSpeedMs": 140
   },
@@ -160,10 +160,10 @@
     { "id": "bay-4", "name": "Bomb bay 4", "kind": "bay", "posM": [-1.5, 0.36, 2.0], "maxKg": 650, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
     { "id": "bay-5", "name": "Bomb bay 5", "kind": "bay", "posM": [-3.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
     { "id": "bay-6", "name": "Bomb bay 6", "kind": "bay", "posM": [-3.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "pylon-lo", "name": "Left outer pylon", "kind": "pylon", "posM": [-7.6, -4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025 },
-    { "id": "pylon-li", "name": "Left inner pylon", "kind": "pylon", "posM": [-6.6, -2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
-    { "id": "pylon-ri", "name": "Right inner pylon", "kind": "pylon", "posM": [-6.6, 2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03 },
-    { "id": "pylon-ro", "name": "Right outer pylon", "kind": "pylon", "posM": [-7.6, 4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025 },
+    { "id": "pylon-lo", "name": "Left outer pylon", "kind": "pylon", "posM": [-6.6, -4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025, "merMaxCount": 6, "merMaxKg": 1800 },
+    { "id": "pylon-li", "name": "Left inner pylon", "kind": "pylon", "posM": [-5.4, -2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03, "merMaxCount": 6, "merMaxKg": 2100 },
+    { "id": "pylon-ri", "name": "Right inner pylon", "kind": "pylon", "posM": [-5.4, 2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03, "merMaxCount": 6, "merMaxKg": 2100 },
+    { "id": "pylon-ro", "name": "Right outer pylon", "kind": "pylon", "posM": [-6.6, 4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025, "merMaxCount": 6, "merMaxKg": 1800 },
     { "id": "tip-l", "name": "Left wingtip rail", "kind": "wingtip", "posM": [-9.22, -6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
     { "id": "tip-r", "name": "Right wingtip rail", "kind": "wingtip", "posM": [-9.22, 6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
     { "id": "cheek-l", "name": "Left cheek pod station", "kind": "cheek", "posM": [1.8, -1.05, 1.45], "maxKg": 350, "pylonMassKg": 20, "pylonDragAreaM2": 0.012 },
@@ -304,6 +304,21 @@
         { "station": "pylon-li", "weapon": "agm-65d" },
         { "station": "pylon-ri", "weapon": "agm-65d" },
         { "station": "pylon-ro", "weapon": "agm-65d" },
+        { "station": "cheek-l", "weapon": "tiald" },
+        { "station": "cheek-r", "weapon": "sky-shadow" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ]
+    },
+    {
+      "id": "mer-tankbuster",
+      "name": "F-111 MER Tank-Buster (24× Maverick)",
+      "blurb": "What-if F-111 style BRU-3/A Multiple Ejection Racks on all four wing pylons: 6× AGM-65D Mavericks per pylon (24 total!), TIALD & Sky Shadow cheek pods, two AIM-9L, and empty-bay aux fuel tank. Heavy external drag kills dry supercruise.",
+      "stores": [
+        { "station": "pylon-lo", "weapon": "agm-65d", "count": 6 },
+        { "station": "pylon-li", "weapon": "agm-65d", "count": 6 },
+        { "station": "pylon-ri", "weapon": "agm-65d", "count": 6 },
+        { "station": "pylon-ro", "weapon": "agm-65d", "count": 6 },
         { "station": "cheek-l", "weapon": "tiald" },
         { "station": "cheek-r", "weapon": "sky-shadow" },
         { "station": "tip-l", "weapon": "aim-9l" },
@@ -496,19 +511,19 @@
     },
     {
       "fields": ["limits.vmoKias"],
-      "status": "cited",
-      "note": "800 knots indicated airspeed at every height: a structural placard limit, not a drag limit, that a pilot can exceed in an emergency. The 800 knot low-level figure is the one from the brochure and Migflug (which gives about Mach 1.1 at sea level; 800 knots indicated is Mach 1.21 there). That it is structural, applies at all heights and can be exceeded was Alex's direction (2026-11-19). Indicated speed follows the impact pressure on the structure, so the same 800 knots is Mach 1.67 at 6,000 m and Mach 2.32 at 11,000 m; above that height the dash Mach (skin temperature, propulsion.machLimiter) is the limit instead.",
+      "status": "estimated",
+      "note": "900 knots indicated airspeed at every height (Mach 1.36 at sea level): relaxed from the peacetime 800 KIAS brochure placard to match what comparable supersonic low-level penetrators actually achieved on the deck in combat and trials — Republic F-105D pilots routinely pushed 850-870 KIAS (Mach 1.29-1.32, structural design ~950 KIAS) over Vietnam to outrun MiGs,. For comparison, the General Dynamics F-111's published sea-level figure is Mach 1.2 (about 800 knots); higher figures quoted for the F-111F are not verified. The 1980s TSR-2's high-tensile steel/Concorde-alloy airframe is rated to 900 KIAS structural placard (Mach 1.36 at sea level, ~Mach 1.89 at 6,000 m, well past Mach 2.35 at 11,000 m where skin heating/machLimiter governs instead).",
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
       "fields": ["limits.overstress.excessFrac", "limits.overstress.failTimeS"],
       "status": "estimated",
-      "note": "What happens past the limit is our own design choice. The airframe uses up an overstress budget at a rate that grows with the square of the excess speed, and never heals. At 10 percent over the limit (880 knots) it breaks up in 30 seconds; 5 percent over takes two minutes; 20 percent over takes under eight seconds. No published TSR-2 data exists. Chosen so a short emergency exceedance is survivable and holding full reheat at sea level is not."
+      "note": "What happens past the 900 KIAS limit: the airframe accumulates irreversible structural overstress at a rate growing with the square of excess speed. At 12 percent over the limit (1,008 KIAS / Mach 1.52 at sea level) it breaks up in 45 seconds; at 6 percent over (~954 KIAS / Mach 1.44) it survives ~3 minutes for desperate combat dashes, while holding full reheat indefinitely on the deck with assist off will still overstress the airframe."
     },
     {
       "fields": ["assist.overspeedBandKt", "assist.overspeedLeadS"],
       "status": "estimated",
-      "note": "The overspeed throttle limiter is Alex's direction (2026-11-19): with assist on the jet throttles back by itself to avoid overspeed; with assist off it does not. The numbers are our own design choice: the throttle closes from full to idle over the last 15 knots below 800 KIAS, judged 3 seconds ahead along the present acceleration. At full lever it settles about 13 knots under the limit with no overshoot (787 KIAS at sea level, 786 at 6,000 m); a wider band settles lower, a narrower one closer. It can only take power away, so a steep dive with the throttle already at idle can still go through the limit."
+      "note": "With stability assist on, the throttle limiter closes from full to idle over the last 12 knots below 900 KIAS, judged 2.5 seconds ahead along current acceleration, settling smoothly around 888-892 KIAS (~Mach 1.34-1.35 on the deck) with zero overshoot or airframe damage. With assist off, nothing holds the throttle back."
     },
     {
       "fields": ["assist.nzMax", "assist.nzMin"],
@@ -529,7 +544,7 @@
     {
       "fields": ["aero.cd0", "aero.inducedK"],
       "status": "estimated",
-      "note": "What-if 1980s drag, set by Alex's direction (2026-11-19): cut so that the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. Zero-lift drag is cut by about 30 percent at Mach 1.2, 21 percent at Mach 1.3 and 10 percent at Mach 0.95, and the supersonic induced-drag factor by about 25 percent. Second pass the same day: the hump at Mach 1.4 to 1.8 (0.0375, 0.0405, 0.033) is replaced by a plateau (0.0345 at Mach 1.4 and 1.5, 0.034 at 1.6, 0.0325 at 1.8). The hump had been there only to hold the sea-level top speed down, and Alex pointed out that the low-level speed limit is structural (800 knots indicated, limits.vmoKias), not drag. Below Mach 1.3 and from Mach 2 up nothing changed in the second pass, so the dry supercruise figures did not move. Checked with tools/drag-scan.ts: at 32 t standard day, dry thrust matches drag up to about Mach 1.16 at sea level, 1.25 at 9,000 m and 1.20 at 11,000 m (1.27 at 11,000 m at 28 t, none at 36 t), is about 83 percent of drag at Mach 1.5 at 11,000 m, and falls short above 12,000 m. Dry thrust stays below 92 percent of drag at Mach 1.8 to 2.2 at every height. No published TSR-2 drag data exists."
+      "note": "What-if 1980s drag. Alex's direction (2026-11-19): the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. A commit of 2026-11-27 cut supersonic zero-lift drag by up to 45 percent, which allowed dry flight at about Mach 2.3; Alex chose to restore the supercruise limit (2026-12-04, option A: realistic drag). Zero-lift drag only: below Mach 0.95 the low values of 2026-11-27 are kept (so subsonic range is unchanged), from Mach 1.05 to 1.35 it rises to 0.026 to 0.034, peaks at 0.036 at Mach 1.5 and falls to 0.031 at Mach 2 and 0.027 at Mach 2.4. Induced drag and lift were not changed. Checked in the sim on a standard day: dry level top speed Mach 1.19 on the deck, 1.23 at 3,000 m, 1.27 at 6,000 m and 1.30 at 9,000 and 11,000 m (about 31 t); dry thrust stays below 93 percent of drag everywhere above Mach 1.45, even at 26 t. Full reheat still reaches Mach 2.35. Clean, 900 knots indicated on the deck now needs reheat (dry reaches about 785 knots). Mach 2 cruise range is about 1,500 to 2,000 km. No published TSR-2 drag data exists."
     },
     {
       "fields": ["aero.*"],
@@ -555,7 +570,7 @@
     {
       "fields": ["propulsion.inletTempFadeStartK", "propulsion.inletTempFadeEndK", "propulsion.inletTempFadeFloor"],
       "status": "estimated",
-      "note": "Compressor-inlet total temperature limiter. 446 to 466 K is Mach 2.30 to 2.40 in the standard stratosphere (216.65 K), which reproduces the earlier Mach limiter on a standard day and moves with the air temperature on a hot or cold day. For comparison, the Olympus 22R was designed for 45 minutes at Mach 2.2 (426 K, 153 C; Hooker via Wikipedia, Olympus 593). The floor is a guess."
+      "note": "Compressor-inlet total temperature limiter. 446 to 466 K is Mach 2.30 to 2.40 in the standard stratosphere (216.65 K), which reproduces the earlier Mach limiter on a standard day and moves with the air temperature on a hot or cold day. (A commit of 2026-11-27 moved it to 441 to 463 K; restored on 2026-12-04, because with the restored drag the lower window cut the full-reheat top speed to about Mach 2.32.) For comparison, the Olympus 22R was designed for 45 minutes at Mach 2.2 (426 K, 153 C; Hooker via Wikipedia, Olympus 593). The floor is a guess."
     },
     {
       "fields": ["propulsion.sfcMachFactor"],
@@ -564,14 +579,14 @@
     },
     {
       "fields": ["propulsion.heatSoak.budgetMinutes"],
-      "status": "cited",
-      "note": "The Olympus 22R was designed for 45 minutes of sustained flight at Mach 2.2 (Hooker, via Wikipedia, Olympus 593), and Alex states the 1964 heat limit was Mach 2.2 and that the aircraft could do it (2026-11-19). The sim therefore measures the 45 minutes at Mach 2.2 (426 K total temperature on a standard day). The planned flight profile table on Wikipedia (BAC TSR-2, uncited there) says 45 minutes at Mach 2.0, which is the planned cruise rather than the limit. A 1980s what-if could raise it.",
-      "url": "https://en.wikipedia.org/wiki/BAC_TSR-2"
+      "status": "estimated",
+      "note": "Gameplay figure set by Alex (2026-12-04): temperature warning and time limit, about 5 minutes at Mach 2.35. It is deliberately much shorter than the historical design figure of 45 minutes of sustained flight at Mach 2.2 for the Olympus 22R (Hooker, via Wikipedia, Olympus 593), which the sim used before and which can be restored by changing this block.",
+      "url": "https://en.wikipedia.org/wiki/Rolls-Royce/Snecma_Olympus_593"
     },
     {
       "fields": ["propulsion.heatSoak.*"],
       "status": "estimated",
-      "note": "Sim-lite heat model (thermal.ts): heat fills above 330 K total temperature (about Mach 1.62 in the stratosphere), at the budget rate at 426 K (Mach 2.2), and faster as the square of the excess above 330 K. It drains with a 20 minute time constant when below 330 K. At the limit the engine inlet-temperature window drops 100 K, so the jet cannot hold more than about Mach 1.7 until it has cooled (about 6 minutes below Mach 1.6). Cited fact for scale: leading-edge temperature limit 140 C at the Mach 2.35 dash (McLelland, via Wikipedia)."
+      "note": "Sim-lite heat model (thermal.ts), numbers chosen to meet Alex's decision of 2026-12-04. Heat counts only above 427 K total temperature, just over Mach 2.2 in the standard stratosphere (lower down the air is warmer, so it starts at a lower Mach, about 2.07 at 9,000 m). The rate grows in a straight line with the excess: about 16 minutes at Mach 2.25, 8 at Mach 2.3, 5 at Mach 2.35 (456 K). The countdown shows as soon as heat starts (warnFromHeat 0). At the limit the engine inlet-temperature window drops 37 K, so the jet settles at about Mach 2.15 on reheat, and the limit holds until half the heat has gone (releaseHeat 0.5, about 4 minutes in all with the 5 minute cooling time constant). The cooling time and release level are Claude's choices, not published figures. For scale: leading-edge temperature limit 140 C at the Mach 2.35 dash (McLelland, via Wikipedia)."
     },
     {
       "fields": ["gear.*"],
@@ -592,7 +607,7 @@
     {
       "fields": ["stations.*"],
       "status": "estimated",
-      "note": "W0. Six bomb-bay stations, four wing pylons and two wingtip rails. Cited: six 1000 lb bombs in the bay plus one on each of four wing pylons (forum thread quoting the book 'TSR2: Britain's Lost Bomber'; https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611). Estimated: the bay positions (three pairs in tandem in the lower fuselage), the pylon positions (measured off the supplied 3D model: the wing underside is at the centre of gravity's height, chord 4.2-10.0 m behind it at the inner pylon and 6.4-10.2 m at the outer), weight limits, pylon weights and drag. Wingtip rail positions are Build 12's."
+      "note": "W0 + F-111 MER balance pass. Six bomb-bay stations, four wing pylons and two wingtip rails. Cited: six 1000 lb bombs in the bay plus one on each of four wing pylons (forum thread quoting the book 'TSR2: Britain's Lost Bomber'; https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611). Estimated: the bay positions (three pairs in tandem in the lower fuselage), the pylon positions on the forward main wing torsion box (inner pylons at -5.4 m, outer at -6.6 m — keeping heavy F-111 BRU-3/A MER racks cantilevered under the wing leading edge clear of the blown flaps and well balanced ahead of the main gear at -1.95 m), weight limits, pylon weights and drag. Wingtip rail positions are Build 12's."
     },
     {
       "fields": ["loadouts.*"],

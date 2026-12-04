@@ -1,6 +1,6 @@
 import type { Vec3Tuple } from '../aircraft';
 import type { Rng } from '../battle/rng';
-import { clamp, type Vec3 } from '../vec';
+import { clamp, length, normalize, scale, sub, type Vec3 } from '../vec';
 
 // Damage by part, Strike Fighters 2 style (claude/WEAPONS-PLAN.md sections 5.7 and 6). An object is a list of parts, each a box in its own
 // body axes (forward, right, down metres). A warhead going off nearby does two things to every part:
@@ -70,11 +70,41 @@ export interface PartState {
   burning: boolean;
 }
 
+export type SurfaceMarkKind = 'bullet' | 'autocannon' | 'shrapnel' | 'blast';
+
+export interface SurfaceDamageMark {
+  id: number;
+  time: number;
+  partId: string;
+  /** Body-frame impact/entry position [fwd, right, down] (m from CG). */
+  localPos: Vec3;
+  /** Body-frame incoming projectile / blast travel unit vector. */
+  localDir: Vec3;
+  kind: SurfaceMarkKind;
+  caliberMm: number;
+  radiusM: number;
+  seed: number;
+}
+
+export const MAX_SURFACE_MARKS = 96;
+
 export interface DamageState {
   parts: Record<string, PartState>;
   enginesOut: number[];
   destroyed: boolean;
   cause: string | null;
+  /** Exterior surface impact marks (bullet holes, autocannon punctures, shrapnel, blast scorches). Capped at MAX_SURFACE_MARKS. */
+  marks?: SurfaceDamageMark[];
+  /** Weapon stations (e.g. 'pylon-lo', 'tip-l', 'bay-1') knocked inoperable by hits or host-wing damage. */
+  inopStations?: string[];
+  /** True if internal bomb bay doors/actuators are jammed at their current position. */
+  bayJammed?: boolean;
+  /** True if internal/pod cannon is damaged and inoperable. */
+  gunInop?: boolean;
+  /** True if fire-control/weapon bus is knocked out (severe avionics/radome damage). */
+  fireControlInop?: boolean;
+  /** Remaining cockpit halon fire-extinguisher bottle charges (default 2). */
+  extinguisherCharges?: number;
 }
 
 /** What one burst did to one part. */
@@ -137,7 +167,42 @@ export function newDamageState(spec: DamageSpec): DamageState {
     const hp = partMaxHp(spec, p);
     parts[p.id] = { hp, maxHp: hp, destroyed: false, burning: false };
   }
-  return { parts, enginesOut: [], destroyed: false, cause: null };
+  return {
+    parts,
+    enginesOut: [],
+    destroyed: false,
+    cause: null,
+    marks: [],
+    inopStations: [],
+    bayJammed: false,
+    gunInop: false,
+    fireControlInop: false,
+    extinguisherCharges: 2,
+  };
+}
+
+/** Discharge one halon fire-extinguisher bottle to put out active engine or fuel fires on an aircraft. */
+export function extinguishFires(st: DamageState): { ok: boolean; extinguished: string[]; chargesLeft: number; message: string } {
+  const charges = st.extinguisherCharges ?? 2;
+  const burningIds = Object.entries(st.parts).filter(([, p]) => p.burning).map(([id]) => id);
+  if (burningIds.length === 0) {
+    return { ok: false, extinguished: [], chargesLeft: charges, message: `Fire bottles ready (${charges} left) — no active fire` };
+  }
+  if (charges <= 0) {
+    return { ok: false, extinguished: [], chargesLeft: 0, message: 'FIRE EXTINGUISHER DEPLETED — no halon bottles remaining!' };
+  }
+  for (const id of burningIds) {
+    const p = st.parts[id];
+    if (p) p.burning = false;
+  }
+  const left = charges - 1;
+  st.extinguisherCharges = left;
+  return {
+    ok: true,
+    extinguished: burningIds,
+    chargesLeft: left,
+    message: `HALON DISCHARGED — fire extinguished (${left} ${left === 1 ? 'bottle' : 'bottles'} remaining)`,
+  };
 }
 
 /** Side-on blast overpressure, kPa, at `r` metres from `w` kg of TNT (Mills' fit to the standard curves; held at Z = 0.5 close in). */
@@ -176,6 +241,7 @@ export function poisson(rng: Rng, lambda: number): number {
  * the part takes the share of the belt its own outline covers, seen from the burst.
  */
 export function expectedFragments(w: WarheadSpec, part: DamagePart, burst: Vec3, axis: Vec3, relSpeedMs = 0): number {
+  if (boxDistance(part.box, burst) <= 0.05) return w.fragments.count * 0.45;
   const c = boxCentre(part.box);
   const d = { x: c.x - burst.x, y: c.y - burst.y, z: c.z - burst.z };
   const rc = Math.hypot(d.x, d.y, d.z);
@@ -396,4 +462,117 @@ export function applyDirectHit(spec: DamageSpec, st: DamageState, partId: string
     fireNow = true;
   }
   return { partId, name: p.name, fragments: 1, points, destroyedNow, fireNow };
+}
+
+/**
+ * Record an exterior surface damage mark (bullet hole, autocannon puncture, shrapnel cluster, or blast scorch)
+ * in aircraft body axes `[fwd, right, down]`, capped deterministically at MAX_SURFACE_MARKS (96).
+ */
+export function recordSurfaceMark(st: DamageState, mark: Omit<SurfaceDamageMark, 'id'>): SurfaceDamageMark {
+  if (!st.marks) st.marks = [];
+  const nextId = st.marks.length > 0 ? st.marks[st.marks.length - 1]!.id + 1 : 1;
+  const dirLen = length(mark.localDir);
+  const full: SurfaceDamageMark = {
+    id: nextId,
+    time: mark.time,
+    partId: mark.partId,
+    localPos: { ...mark.localPos },
+    localDir: dirLen > 1e-6 ? scale(mark.localDir, 1 / dirLen) : { x: 0, y: 0, z: 1 },
+    kind: mark.kind,
+    caliberMm: mark.caliberMm,
+    radiusM: mark.radiusM,
+    seed: mark.seed,
+  };
+  st.marks.push(full);
+  while (st.marks.length > MAX_SURFACE_MARKS) st.marks.shift();
+  return full;
+}
+
+/** Closest point on axis-aligned box `b` to point `p` (body axes). */
+function closestPointOnBox(b: [Vec3Tuple, Vec3Tuple], p: Vec3): Vec3 {
+  return {
+    x: clamp(p.x, Math.min(b[0][0], b[1][0]), Math.max(b[0][0], b[1][0])),
+    y: clamp(p.y, Math.min(b[0][1], b[1][1]), Math.max(b[0][1], b[1][1])),
+    z: clamp(p.z, Math.min(b[0][2], b[1][2]), Math.max(b[0][2], b[1][2])),
+  };
+}
+
+/**
+ * Deterministically generate exterior `blast` scorch and `shrapnel` puncture marks across parts hit by a flak, missile, or bomb burst.
+ */
+export function recordBurstSurfaceMarks(
+  spec: DamageSpec,
+  st: DamageState,
+  hits: readonly PartHit[],
+  burstBody: Vec3,
+  time: number,
+  rng: Rng,
+  kind: 'flak' | 'missile' | 'bomb',
+  caliberMm: number,
+): void {
+  if (hits.length === 0) return;
+  const candidates: Array<{ part: DamagePart; hit: PartHit }> = [];
+  for (const h of hits) {
+    const part = spec.parts.find((p) => p.id === h.partId);
+    if (!part) continue;
+    candidates.push({ part, hit: h });
+    if (candidates.length >= 4) break;
+  }
+  if (candidates.length === 0) return;
+
+  // Pick closest struck part to the detonation for the primary blast scorch
+  let primary = candidates[0]!;
+  let bestDist = boxDistance(primary.part.box, burstBody);
+  for (let i = 1; i < candidates.length; i++) {
+    const d = boxDistance(candidates[i]!.part.box, burstBody);
+    if (d < bestDist) {
+      bestDist = d;
+      primary = candidates[i]!;
+    }
+  }
+
+  const pSurf = closestPointOnBox(primary.part.box, burstBody);
+  const cPrim = boxCentre(primary.part.box);
+  const toSurf = sub(pSurf, burstBody);
+  const blastDir = length(toSurf) > 1e-4 ? normalize(toSurf) : normalize(sub(cPrim, burstBody));
+  const blastRadius = clamp(
+    (kind === 'bomb' ? 0.62 : kind === 'missile' ? 0.54 : 0.44) + Math.min(0.2, primary.hit.points / 180),
+    0.4,
+    0.76,
+  );
+  recordSurfaceMark(st, {
+    time,
+    partId: primary.part.id,
+    localPos: pSurf,
+    localDir: blastDir,
+    kind: 'blast',
+    caliberMm,
+    radiusM: blastRadius,
+    seed: Math.floor(rng.next() * 1_000_000),
+  });
+
+  // Scatter 2..5 shrapnel cluster marks on faces of struck parts facing the burst
+  const shrapnelCount = clamp(1 + candidates.length + (kind === 'missile' ? 1 : 0), 2, 5);
+  for (let i = 0; i < shrapnelCount; i++) {
+    const { part } = candidates[i % candidates.length]!;
+    const surf = closestPointOnBox(part.box, burstBody);
+    const sz = boxSize(part.box);
+    const jittered: Vec3 = {
+      x: clamp(surf.x + (rng.next() - 0.5) * Math.min(sz.x * 0.7, 1.8), Math.min(part.box[0][0], part.box[1][0]), Math.max(part.box[0][0], part.box[1][0])),
+      y: clamp(surf.y + (rng.next() - 0.5) * Math.min(sz.y * 0.7, 1.8), Math.min(part.box[0][1], part.box[1][1]), Math.max(part.box[0][1], part.box[1][1])),
+      z: clamp(surf.z + (rng.next() - 0.5) * Math.min(sz.z * 0.7, 1.2), Math.min(part.box[0][2], part.box[1][2]), Math.max(part.box[0][2], part.box[1][2])),
+    };
+    const rawDir = sub(jittered, burstBody);
+    const dir = length(rawDir) > 1e-4 ? normalize(rawDir) : blastDir;
+    recordSurfaceMark(st, {
+      time,
+      partId: part.id,
+      localPos: jittered,
+      localDir: dir,
+      kind: 'shrapnel',
+      caliberMm,
+      radiusM: 0.16 + rng.next() * 0.14,
+      seed: Math.floor(rng.next() * 1_000_000),
+    });
+  }
 }

@@ -35,5 +35,9 @@ export function damageWarnings(spec: DamageSpec | null | undefined, st: DamageSt
     if (liftFraction(fx) < 0.85) out.push('WING DAMAGE');
     if (fx.avionics < 0.6) out.push('AVIONICS');
   }
+  if (st.gunInop) out.push('GUN INOP');
+  if (st.bayJammed) out.push('BAY JAM');
+  if (st.fireControlInop) out.push('WPN BUS');
+  if ((st.inopStations?.length ?? 0) > 0) out.push('WPN INOP');
   return [...new Set(out)];
 }

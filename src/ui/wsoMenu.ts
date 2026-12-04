@@ -1,4 +1,5 @@
 import { wsoProfileFor, type AwacsRequest, type ControllerSource, type WingmanOrder, type WsoOrder, type WsoProfile } from '../sim';
+import { voiceTrafficLabel, type VoiceTrafficMode } from './crewComms';
 
 // Tab tactical radio & intercom menu:
 //  - Page 1 (WSO & Wingman): [1]-[6] AI WSO / RIO requests, [7]-[9] AI Wingman flight orders, [0] AWACS / GCI Radio
@@ -22,16 +23,24 @@ export interface WsoMenuLiveState {
   wingmanOrder?: WingmanOrder;
   awacsController?: ControllerSource;
   awacsJudy?: boolean;
+  voiceMode?: VoiceTrafficMode;
 }
 
 function crewItemsForProfile(p: WsoProfile, wingmanCallsign?: string): WsoMenuItem[] {
   const wm = wingmanCallsign ?? 'Wingman';
-  const wmItems: WsoMenuItem[] = [
-    { key: '7', label: `${wm}: Attack my target`, wingmanOrder: 'attack-target', badge: (s) => (s.wingmanOrder === 'attack-target' ? 'ENGAGE' : null) },
-    { key: '8', label: `${wm}: Engage air threats`, wingmanOrder: 'engage-air', badge: (s) => (s.wingmanOrder === 'engage-air' ? 'CAP' : null) },
-    { key: '9', label: `${wm}: Cover me / Rejoin`, wingmanOrder: 'cover-me', badge: (s) => (s.wingmanOrder === 'cover-me' || s.wingmanOrder === 'rejoin' ? 'FORM' : null) },
-    { key: '0', label: 'AWACS / GCI Radio (MAGIC 01 / LOKI) ▸', switchPage: 'awacs', badge: (s) => s.awacsController ?? 'LOKI' },
-  ];
+  const wmItems: WsoMenuItem[] = p.primaryRole === 'intercept'
+    ? [
+        { key: '7', label: `${wm}: Fly briefed route / Strike`, wingmanOrder: 'fly-route', badge: (s) => (s.wingmanOrder === 'fly-route' ? 'ROUTE' : null) },
+        { key: '8', label: `${wm}: Engage air threats`, wingmanOrder: 'engage-air', badge: (s) => (s.wingmanOrder === 'engage-air' ? 'CAP' : null) },
+        { key: '9', label: `${wm}: Cover me / Rejoin`, wingmanOrder: 'cover-me', badge: (s) => (s.wingmanOrder === 'cover-me' || s.wingmanOrder === 'rejoin' ? 'FORM' : null) },
+        { key: '0', label: 'AWACS / GCI Radio (MAGIC 01 / LOKI) ▸', switchPage: 'awacs', badge: (s) => s.awacsController ?? 'LOKI' },
+      ]
+    : [
+        { key: '7', label: `${wm}: Fly briefed route & strike`, wingmanOrder: 'fly-route', badge: (s) => (s.wingmanOrder === 'fly-route' ? 'ROUTE' : null) },
+        { key: '8', label: `${wm}: Attack my target`, wingmanOrder: 'attack-target', badge: (s) => (s.wingmanOrder === 'attack-target' ? 'ENGAGE' : null) },
+        { key: '9', label: `${wm}: Cover me / Rejoin`, wingmanOrder: 'cover-me', badge: (s) => (s.wingmanOrder === 'cover-me' || s.wingmanOrder === 'rejoin' ? 'FORM' : null) },
+        { key: '0', label: 'AWACS / GCI Radio (MAGIC 01 / LOKI) ▸', switchPage: 'awacs', badge: (s) => s.awacsController ?? 'LOKI' },
+      ];
   if (p.primaryRole === 'intercept') {
     return [
       { key: '1', label: `Lock nearest bandit (${p.radarName} STT)`, order: 'lockBandit' },
@@ -72,6 +81,7 @@ export class WsoMenu {
   private readonly awacsWrap: HTMLDivElement;
   private readonly tabCrewBtn: HTMLButtonElement;
   private readonly tabAwacsBtn: HTMLButtonElement;
+  private readonly voiceToggleBtn: HTMLButtonElement;
   private readonly awacsHeader: HTMLDivElement;
   private buttons: Array<{ item: WsoMenuItem; el: HTMLButtonElement; badgeEl: HTMLSpanElement }> = [];
 
@@ -83,6 +93,7 @@ export class WsoMenu {
     private readonly onWingmanOrder?: (order: WingmanOrder) => void,
     wingmanCallsign?: string,
     private readonly onAwacsRequest?: (req: AwacsRequest) => void,
+    private readonly onCycleVoiceMode?: () => VoiceTrafficMode,
   ) {
     this.crewItems = crewItemsForProfile(profile, wingmanCallsign);
     this.root = document.createElement('div');
@@ -105,10 +116,26 @@ export class WsoMenu {
     this.tabCrewBtn = makeTab(`${profile.callsign} & WINGMAN`, 'crew');
     this.tabAwacsBtn = makeTab('AWACS / GCI [0]', 'awacs');
     tabsLeft.append(this.tabCrewBtn, this.tabAwacsBtn);
+    const rightControls = document.createElement('div');
+    rightControls.style.cssText = 'display:flex;align-items:center;gap:6px;';
+    this.voiceToggleBtn = document.createElement('button');
+    this.voiceToggleBtn.type = 'button';
+    this.voiceToggleBtn.title = 'Toggle unnecessary voice traffic (All / Essential Only / Muted)';
+    this.voiceToggleBtn.textContent = 'VOICE: ALL';
+    this.voiceToggleBtn.style.cssText =
+      'all:unset;cursor:pointer;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:700;letter-spacing:0.05em;background:rgba(125,255,142,0.16);color:#9dffaa;border:1px solid rgba(125,255,142,0.35);';
+    this.voiceToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.onCycleVoiceMode) {
+        this.onCycleVoiceMode();
+        this.refresh();
+      }
+    });
     const closeHint = document.createElement('span');
     closeHint.style.cssText = 'opacity:0.6;font-size:10.5px;';
     closeHint.textContent = 'Tab / Esc';
-    tabBar.append(tabsLeft, closeHint);
+    rightControls.append(this.voiceToggleBtn, closeHint);
+    tabBar.append(tabsLeft, rightControls);
     this.root.append(tabBar);
 
     this.crewWrap = document.createElement('div');
@@ -191,6 +218,11 @@ export class WsoMenu {
     if (!this.getLiveState) return;
     const st = this.getLiveState();
     const ctrl = st.awacsController ?? 'LOKI';
+    const vm = st.voiceMode ?? 'all';
+    this.voiceToggleBtn.textContent = voiceTrafficLabel(vm);
+    this.voiceToggleBtn.style.color = vm === 'all' ? '#9dffaa' : vm === 'essential' ? '#ffd24a' : '#ff9a8a';
+    this.voiceToggleBtn.style.borderColor = vm === 'all' ? 'rgba(125,255,142,0.38)' : vm === 'essential' ? 'rgba(255,210,74,0.48)' : 'rgba(255,120,100,0.45)';
+    this.voiceToggleBtn.style.background = vm === 'all' ? 'rgba(125,255,142,0.15)' : vm === 'essential' ? 'rgba(255,210,74,0.14)' : 'rgba(255,100,90,0.14)';
     this.awacsHeader.textContent = ctrl === 'MAGIC 01'
       ? '◈ UHF CONTROL: MAGIC 01 (E-3A SENTRY AWACS · 6 RPM)'
       : '◈ UHF CONTROL: LOKI (ROCKVILLE H-1 / STOKKSNES H-3 GCI)';

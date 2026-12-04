@@ -7,7 +7,7 @@ import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type
 import type { WorldGrid } from '../world/grid';
 import { meshHeightAt } from '../world/tileMesh';
 import { fbm } from './noise';
-import { LIGHT_COLOURS, runwayLightMaterial } from './runwayLights';
+import { LIGHT_COLOURS, approachStrobeMaterial, runwayLightMaterial } from './runwayLights';
 import type { WeatherUniforms } from './weatherUniforms';
 
 // PBR runway surfaces with weathered asphalt/concrete markings, yellow blast-pad chevrons, streaked touchdown rubber,
@@ -373,9 +373,11 @@ export function buildAirfield(
   const group = new Group();
   const pts: number[] = [];
   const cols: number[] = [];
+  const strobePts: number[] = [];
+  const strobePhases: number[] = [];
   list.forEach((spec, k) => {
     group.add(runwaySurface(spec, k, world, renderer, weatherUniforms, grid));
-    if (runwayIsLit(spec)) addRunwayLights(spec, world, grid, k, pts, cols);
+    if (runwayIsLit(spec)) addRunwayLights(spec, world, grid, k, pts, cols, strobePts, strobePhases);
   });
   if (pts.length > 0) {
     const lightGeom = new BufferGeometry();
@@ -384,6 +386,14 @@ export function buildAirfield(
     const lights = new Points(lightGeom, runwayLightMaterial());
     lights.frustumCulled = false;
     group.add(lights);
+  }
+  if (strobePts.length > 0) {
+    const stGeom = new BufferGeometry();
+    stGeom.setAttribute('position', new BufferAttribute(new Float32Array(strobePts), 3));
+    stGeom.setAttribute('aPhase', new BufferAttribute(new Float32Array(strobePhases), 1));
+    const strobes = new Points(stGeom, approachStrobeMaterial());
+    strobes.frustumCulled = false;
+    group.add(strobes);
   }
   if (placeholders) group.add(placeholderBuildings(list[0]!, world));
   return group;
@@ -510,8 +520,17 @@ function runwaySurface(
   return mesh;
 }
 
-/** Edge lights every 60 m, green/red threshold bars, plus 4-light PAPI glideslope bars on paved runways. */
-function addRunwayLights(spec: RunwaySpec, world: World, grid: WorldGrid | null | undefined, order: number, pts: number[], cols: number[]): void {
+/** Edge lights every 60 m, green/red threshold bars, 4-light PAPI glideslope bars, and ALSF-2 sequenced approach lights on major paved runways. */
+function addRunwayLights(
+  spec: RunwaySpec,
+  world: World,
+  grid: WorldGrid | null | undefined,
+  order: number,
+  pts: number[],
+  cols: number[],
+  strobePts: number[],
+  strobePhases: number[],
+): void {
   const rw = runwayFrame(spec);
   const lx = -rw.uy;
   const ly = rw.ux;
@@ -548,6 +567,53 @@ function addRunwayLights(spec: RunwaySpec, world: World, grid: WorldGrid | null 
         pts.push(x, y + 0.55, z);
         const c = k < 2 ? edge : red;
         cols.push(c.r, c.g, c.b);
+      }
+    }
+  }
+  // ALSF-2 Approach Lighting System + Sequenced "Running Rabbit" Strobes on major military/instrument runways (>= 1,600 m)
+  if (rw.length >= 1600) {
+    const STATIONS = 16; // 600 m out to 60 m before threshold
+    for (const end of [0, 1]) {
+      const dir = end === 0 ? -1 : 1; // direction extending outward from threshold
+      const baseAlong = end === 0 ? 0 : rw.length;
+      for (let i = 0; i < STATIONS; i++) {
+        const frac = i / (STATIONS - 1); // 0 = outer 600 m, 1 = inner 60 m
+        const distOut = 600 - frac * 540;
+        const along = baseAlong + dir * distOut;
+        const gx = rw.x0 + rw.ux * along;
+        const gy = rw.y0 + rw.uy * along;
+        const groundY = world.groundHeight(gx, gy);
+        // Skip approach lights that would float out over deep water (coastal runways)
+        if (groundY < 0.5) continue;
+
+        // 3-light white centerline barrette every station
+        for (const off of [-3.2, 0, 3.2]) {
+          const ax = gx + lx * off;
+          const ay = gy + ly * off;
+          pts.push(ax, world.groundHeight(ax, ay) + 1.2, -ay);
+          cols.push(edge.r, edge.g, edge.b);
+        }
+        // 300 m decision crossbar (wide white horizontal bar)
+        if (Math.abs(distOut - 300) < 20) {
+          for (const off of [-18, -13, -8, 8, 13, 18]) {
+            const ax = gx + lx * off;
+            const ay = gy + ly * off;
+            pts.push(ax, world.groundHeight(ax, ay) + 1.35, -ay);
+            cols.push(edge.r, edge.g, edge.b);
+          }
+        }
+        // Red side-row barrettes in the final 240 m
+        if (distOut <= 240) {
+          for (const side of [-1, 1]) {
+            const ax = gx + lx * (side * (hw * 0.58));
+            const ay = gy + ly * (side * (hw * 0.58));
+            pts.push(ax, world.groundHeight(ax, ay) + 1.1, -ay);
+            cols.push(red.r, red.g, red.b);
+          }
+        }
+        // Sequenced "Running Rabbit" condenser-discharge strobe on centerline (phase 0 -> 1 races into threshold!)
+        strobePts.push(gx, groundY + 1.75, -gy);
+        strobePhases.push(frac * 0.88);
       }
     }
   }

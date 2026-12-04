@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { spindrift } from '../sim/airEffects';
 import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
+import { HDR_GAIN } from './postfx';
 import { cloudCommonGlsl } from './cloudShader';
 import {
   FOAM_GATE_HI, FOAM_GATE_LO, FOAM_SOFT, FOAM_TEX_BASE, FOAM_TEX_GAIN, FOAM_TRAIL_S, FOAM_TRAIL_WEIGHT, MAX_WAVES, buildWaveTable, travelDirection, type SeaState, type WaveTable, seaStateFromBeaufort,
@@ -55,13 +56,15 @@ uniform vec3 uOcHorizon;
 uniform vec3 uOcZenith;
 uniform vec3 uOcDeep;
 uniform vec3 uOcSss;
+uniform float uOcHdrGain;
 uniform sampler2D uOcFoamTex;
 
 vec3 ocSky(vec3 dir) {
   float h = max(dir.y, 0.0);
-  vec3 col = mix(uOcHorizon, uOcZenith, pow(clamp(h * 1.15, 0.0, 1.0), 0.55));
+  vec3 col = mix(uOcHorizon, uOcZenith, pow(clamp(h * 1.18, 0.0, 1.0), 0.50));
+  col += uOcHorizon * exp(-h * 13.0) * 0.12;
   float s = max(dot(dir, uOcSunDir), 0.0);
-  return col + uOcSunTint * (pow(s, 12.0) * 0.18);
+  return col + uOcSunTint * (pow(s, 6.0) * 0.12 + pow(s, 24.0) * 0.24);
 }
 
 // Foam texture coordinates: turned to the wind and stretched along it, so bubbles lie in streaks downwind.
@@ -253,25 +256,29 @@ vec3 oceanColour(vec2 rel, vec2 dRx, vec2 dRy, vec3 toCam, float shoreD, vec3 sh
   float F = F0 + (1.0 - F0) * pow(1.0 - NV, 5.0);
   vec3 sky = ocSky(R);
 
+  vec3 L = normalize(uOcSunDir);
   float sunUp = max(uOcSunDir.y, 0.0);
-  float crest = smoothstep(-1.6, 2.2, hgt / max(uOcParam.z * 0.5, 0.3));
-  vec3 body = uOcDeep * (0.55 + 0.45 * sunUp) + uOcSss * crest * (0.18 + 0.4 * sunUp);
+  float crest = smoothstep(-1.4, 2.0, hgt / max(uOcParam.z * 0.5, 0.3));
+  // Backlit North Atlantic emerald-turquoise subsurface scattering glowing through translucent wave crests toward the sun
+  float backLight = pow(max(dot(toCam, -L), 0.0), 3.0) * sunVis;
+  vec3 sssGlow = uOcSss * crest * (0.20 + 0.42 * sunUp + 0.85 * backLight * (1.0 - NV * 0.55));
+  vec3 body = uOcDeep * (0.52 + 0.48 * sunUp) + sssGlow;
   body = mix(body, shallow * 0.9, shallowW);
-  body *= mix(0.5, 1.0, sunVis) * uWxLight.y * uWxGrade;
+  body *= mix(0.48, 1.0, sunVis) * uWxLight.y * uWxGrade;
   vec3 col = body * (1.0 - F) + sky * F;
 
-  // Sun glitter: a rough-surface highlight (GGX). Waves too small to resolve make it wider instead of sparkling.
-  vec3 L = normalize(uOcSunDir);
+  // Sun glitter: a rough-surface highlight (GGX) with HDR peak boost so sun-path facets trigger cinematic Karis bloom.
   vec3 H = normalize(L + toCam);
   float NH = max(dot(N, H), 0.0);
-  float a2 = 0.0002 + tail + 0.0035;
+  float a2 = 0.00018 + tail + 0.0032;
   float dd = NH * NH * (a2 - 1.0) + 1.0;
   float D = a2 / (3.14159265 * dd * dd);
   float VH = max(dot(toCam, H), 0.0);
   float Fs = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
   float NL = dot(N, L);
   vec3 spec = uOcSunTint * uOcSunPower * (D * Fs * smoothstep(0.0, 0.1, NL) / (4.0 * max(NV, 0.06)));
-  spec = spec / (1.0 + 0.3 * spec) * sunVis;
+  float specLum = max(spec.r, max(spec.g, spec.b));
+  spec = (spec / (1.0 + 0.24 * spec)) * mix(1.0, max(uOcHdrGain * 0.65, 1.0), smoothstep(0.45, 2.0, specLum)) * sunVis;
 
   vec3 foamCol = ocFoamColour(NL) * mix(0.62, 1.0, sunVis) * uWxLight.y * uWxGrade;
   col = mix(col, foamCol, foamAmt * 0.92);
@@ -412,8 +419,9 @@ export class Ocean {
       uOcSunPower: { value: 3.0 },
       uOcHorizon: { value: HORIZON },
       uOcZenith: { value: ZENITH },
-      uOcDeep: { value: new Color().setRGB(0.011, 0.043, 0.07) },
-      uOcSss: { value: new Color().setRGB(0.02, 0.085, 0.1) },
+      uOcDeep: { value: new Color().setRGB(0.009, 0.040, 0.068) },
+      uOcSss: { value: new Color().setRGB(0.024, 0.115, 0.125) },
+      uOcHdrGain: HDR_GAIN,
       uOcFoamTex: { value: foamTexture() },
       // Lakes (lakeShader.ts) are ruffled by the same wind as the sea: x is its speed in m/s.
       uOcLake: { value: new Vector4(state.windMs, 0, 0, 0) },

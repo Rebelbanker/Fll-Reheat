@@ -336,6 +336,26 @@ export function buildWaypointRoute(
 
       raw.push(homeEntry(true));
     }
+
+    // Add cycleable Secondary Target steerpoint (`W` in flight) when mission has a secondaryTarget
+    const sec = m.secondaryTarget;
+    const alreadyInCustom = Boolean(sec && q.customWaypoints?.some((cw) => Math.hypot(cw.x - sec.x, cw.y - sec.y) <= 3_000));
+    if (sec && !alreadyInCustom) {
+      const liveNearSec = q.groundTargets.find(
+        (g) => !g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - sec.x, g.pos.y - sec.y) <= 28_000,
+      );
+      const secPos: Vec3 = liveNearSec
+        ? { x: liveNearSec.pos.x, y: liveNearSec.pos.y, z: liveNearSec.pos.z + 40 }
+        : { x: sec.x, y: sec.y, z: Math.max(0, q.groundAt(sec.x, sec.y)) + 80 };
+      raw.push({
+        kind: 'target',
+        code: '2ND',
+        label: `2ND TGT · ${sec.name}`,
+        pos: secPos,
+        color: '#ffb84d',
+        objectiveComplete: false,
+      });
+    }
   } else {
     // Free Flight route: Bandit (if any) -> Weapons Range (if active) -> Home Airfield
     const hostiles = q.airTargets.filter((t) => !t.down && !t.fall && t.team !== 'blue');
@@ -374,7 +394,7 @@ export function buildWaypointRoute(
       color: CYAN,
       objectiveComplete: true,
     });
-    if (raw.length >= 6) break;
+    if (raw.length >= 7) break;
   }
 
   const total = raw.length;

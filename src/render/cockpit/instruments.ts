@@ -190,18 +190,18 @@ export class InstrumentAtlas {
   private asi(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const kt = c.s.data.cas / KT;
-    const ang = (v: number) => (v <= 200 ? (v / 200) * 130 : 130 + ((v - 200) / 700) * 200) * DEG - 0 * DEG;
+    const ang = (v: number) => (v <= 200 ? (v / 200) * 120 : 120 + ((v - 200) / 800) * 215) * DEG;
     const cx = S / 2;
     const r = S * 0.46;
     ctx.fillStyle = '#0b0c0e';
     ctx.fillRect(0, 0, S, S);
     const ticks: number[] = [];
-    for (let v = 0; v <= 900; v += v < 200 ? 10 : 50) ticks.push(v);
-    dialFace(ctx, cx, cx, r, ticks, new Set([0, 100, 200, 300, 400, 500, 600, 700, 800, 900]), [[100, '1'], [200, '2'], [300, '3'], [400, '4'], [500, '5'], [600, '6'], [700, '7'], [800, '8']], ang, 'KNOTS');
+    for (let v = 0; v <= 1000; v += v < 200 ? 10 : 50) ticks.push(v);
+    dialFace(ctx, cx, cx, r, ticks, new Set([0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]), [[100, '1'], [200, '2'], [300, '3'], [400, '4'], [500, '5'], [600, '6'], [700, '7'], [800, '8'], [900, '9']], ang, 'KNOTS');
     ctx.fillStyle = '#eef0f2';
     font(ctx, S * 0.075, '600');
     text(ctx, `M ${c.s.data.mach.toFixed(2)}`, cx, cx - r * 0.3);
-    needle(ctx, cx, cx, ang(clamp(kt, 0, 900)), r * 0.86, S * 0.05);
+    needle(ctx, cx, cx, ang(clamp(kt, 0, 1000)), r * 0.86, S * 0.05);
     this.bezelRing(cx, cx, r);
   }
 
@@ -414,60 +414,129 @@ export class InstrumentAtlas {
     glowOff(ctx);
   }
 
+  /**
+   * 1986 Olympus 22R Vertical LED/LCD Engine & Fuel Bar Display:
+   * L & R engine thrust/reheat % vertical bars + Total Fuel bar (auto-scaled for TSR-2 aux bay tank) + BINGO FUEL warning.
+   */
   private emd(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
-    ctx.fillStyle = '#0c0703';
+    ctx.fillStyle = '#050a07';
     ctx.fillRect(0, 0, W, H);
-    const e = c.s.engines.map(engineReadout);
-    const amber = '#ffb347';
-    ctx.fillStyle = amber;
-    glow(ctx, 'rgba(255,170,60,0.8)', 5);
+    const e = c.s.engines;
+    const r = e.map(engineReadout);
+    const capKg = Math.max(1000, c.fuelCapacityKg ?? c.spec.mass.fuelCapacityKg);
+    const fuelKg = Math.max(0, c.s.fuelKg);
+    const fuelFrac = clamp(fuelKg / capKg, 0, 1);
+    const bingo = fuelKg < 2200;
+    const flash = Math.floor(c.now / 320) % 2 === 0;
+
+    const drawBar = (x: number, bw: number, frac: number, reheat: number, label: string, valTxt: string, warnCol?: string) => {
+      const top = 22;
+      const bot = H - 36;
+      const bh = bot - top;
+      const segs = 12;
+      const segH = bh / segs;
+      for (let i = 0; i < segs; i++) {
+        const segFrac = (i + 1) / segs;
+        const lit = frac >= segFrac - 0.04;
+        const isReheatSeg = reheat > 0.05 && i >= 9;
+        const y = bot - (i + 1) * segH + 1;
+        ctx.fillStyle = !lit
+          ? '#122017'
+          : warnCol
+            ? warnCol
+            : isReheatSeg
+              ? '#ff9a3c'
+              : '#48ff84';
+        ctx.fillRect(x, y, bw, segH - 2.5);
+      }
+      ctx.fillStyle = '#a6e8ba';
+      font(ctx, 13, 'bold', SANS);
+      text(ctx, label, x + bw / 2, 11);
+      ctx.fillStyle = warnCol ?? (reheat > 0.05 ? '#ffb347' : '#6dff98');
+      font(ctx, 15, 'bold', MONO);
+      text(ctx, valTxt, x + bw / 2, H - 18);
+    };
+
+    const pL = clamp(((r[0]?.rpmPct ?? 0) / 100) * 0.78 + (e[0]?.reheat ?? 0) * 0.22, 0, 1);
+    const pR = clamp(((r[1]?.rpmPct ?? 0) / 100) * 0.78 + (e[1]?.reheat ?? 0) * 0.22, 0, 1);
+    const txtL = (e[0]?.reheat ?? 0) > 0.05 ? `R${Math.round(100 + (e[0]!.reheat * 20))}` : `${Math.round(r[0]?.rpmPct ?? 0)}%`;
+    const txtR = (e[1]?.reheat ?? 0) > 0.05 ? `R${Math.round(100 + (e[1]!.reheat * 20))}` : `${Math.round(r[1]?.rpmPct ?? 0)}%`;
+
+    drawBar(14, 34, pL, e[0]?.reheat ?? 0, 'ENG L', txtL);
+    drawBar(60, 34, pR, e[1]?.reheat ?? 0, 'ENG R', txtR);
+
+    // Fuel vertical bar + numeric readout + BINGO FUEL tile
+    const fuelCol = fuelKg < 900 ? '#ff4842' : bingo ? '#ffb347' : undefined;
+    drawBar(116, 40, fuelFrac, 0, capKg > c.spec.mass.fuelCapacityKg + 500 ? 'FUEL+A' : 'FUEL', `${(fuelKg / 1000).toFixed(1)}t`, fuelCol);
+
+    // Right status column: FF kg/min + BINGO badge
+    const ffTotal = Math.round((r[0]?.ffKgMin ?? 0) + (r[1]?.ffKgMin ?? 0));
+    ctx.fillStyle = '#8ad8a2';
+    font(ctx, 12, 'bold', SANS);
+    text(ctx, 'FLOW', 206, 20);
+    ctx.fillStyle = '#6dff98';
+    font(ctx, 17, 'bold', MONO);
+    text(ctx, `${ffTotal}`, 206, 42);
+    ctx.fillStyle = '#7bb88e';
+    font(ctx, 11, 'bold', SANS);
+    text(ctx, 'KG/M', 206, 58);
+
+    // BINGO FUEL backlit tile
+    const bingoLit = bingo && (fuelKg >= 900 || flash);
+    ctx.fillStyle = bingoLit ? (fuelKg < 900 ? '#ff3a2a' : '#ffb020') : '#151c17';
+    ctx.fillRect(168, 78, 78, 44);
+    ctx.strokeStyle = bingoLit ? '#fff2c2' : '#2c3d32';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(168, 78, 78, 44);
+    ctx.fillStyle = bingoLit ? '#160800' : '#4a5c50';
     font(ctx, 15, 'bold', SANS);
-    text(ctx, 'L', W * 0.5, 14);
-    text(ctx, 'R', W * 0.8, 14);
-    const rows: Array<[string, (i: number) => string]> = [
-      ['RPM %', (i) => (e[i]?.rpmPct ?? 0).toFixed(0)],
-      ['JPT °C', (i) => (e[i]?.jptC ?? 0).toFixed(0)],
-      ['FF kg/m', (i) => (e[i]?.ffKgMin ?? 0).toFixed(0)],
-      ['NOZ %', (i) => (e[i]?.nozPct ?? 0).toFixed(0)],
-      ['OIL', (i) => (e[i]?.oilPsi ?? 0).toFixed(0)],
-    ];
-    rows.forEach(([label, get], k) => {
-      const y = 40 + k * 26;
-      font(ctx, 14, 'bold', SANS);
-      text(ctx, label, 8, y, 'left');
-      font(ctx, 22, 'bold', MONO);
-      text(ctx, get(0).padStart(3, ' '), W * 0.5, y);
-      text(ctx, get(1).padStart(3, ' '), W * 0.8, y);
-    });
-    glowOff(ctx);
+    text(ctx, 'BINGO', 207, 94);
+    text(ctx, 'FUEL', 207, 111);
   }
 
+  /** High-contrast 8-tile Central Warning Panel (CWP) for instant peripheral awareness. */
   private caution(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
-    ctx.fillStyle = '#121315';
+    ctx.fillStyle = '#0d0f11';
     ctx.fillRect(0, 0, W, H);
-    const cols = 4;
-    const rows = 6;
+    const b = c.bomber;
+    const flash = Math.floor(c.now / 280) % 2 === 0;
+    const rwrLock = Boolean(c.avionicsData?.rwr.threats.some((th) => th.level === 'lock' || th.level === 'launch'));
+    const rwrLaunch = Boolean(c.avionicsData?.rwr.threats.some((th) => th.level === 'launch'));
+    const lowFuel = c.s.fuelKg < 2200;
+    const tfrOffLow = Boolean(b && !b.tfr.switchOn && !c.s.data.weightOnWheels && c.s.data.altitudeAgl < 450);
+    const tfrFlyUp = b?.tfr.mode === 'flyup';
+    const bayOpen = Boolean(b && (b.bayDoor > 0.05 || b.bayCommand === 'open'));
+    const damaged = Boolean(c.damage && c.damage.length > 0);
+    const blcOn = c.s.flapPos >= 0.4 && c.s.engines.some((e) => e.thrustN > 2000);
+    const tiles: Array<{ label: string; on: boolean; tone: 'red' | 'amber' | 'green'; blink?: boolean }> = [
+      { label: 'ENG FIRE', on: Boolean(b?.anyFire), tone: 'red', blink: true },
+      { label: 'LOW FUEL', on: lowFuel, tone: c.s.fuelKg < 900 ? 'red' : 'amber', blink: c.s.fuelKg < 900 },
+      { label: tfrFlyUp ? 'FLY UP' : 'TFR OFF', on: tfrFlyUp || tfrOffLow, tone: tfrFlyUp ? 'red' : 'amber', blink: tfrFlyUp },
+      { label: rwrLaunch ? 'MSL LNCH' : 'RWR LOCK', on: rwrLock, tone: 'red', blink: rwrLaunch },
+      { label: 'BAY OPEN', on: bayOpen, tone: 'amber' },
+      { label: 'DAMAGE', on: damaged, tone: 'red', blink: damaged },
+      { label: 'BLC ON', on: blcOn, tone: 'green' },
+      { label: b?.armed ? 'MSTR ARM' : 'SAFE', on: Boolean(b?.armed), tone: 'amber' },
+    ];
+    const cols = 2;
+    const rows = 4;
     const cw = W / cols;
     const ch = H / rows;
-    this.lights.forEach((l, i) => {
+    tiles.forEach((t, i) => {
       const x = (i % cols) * cw;
       const y = Math.floor(i / cols) * ch;
-      const on = l.on && (l.level !== 'warning' || Math.floor(c.now / 300) % 2 === 0 || l.id === 'gear');
-      const col = l.level === 'warning' ? '#ff3a2a' : l.level === 'advisory' ? '#4cff7a' : '#ffb020';
-      ctx.fillStyle = on ? col : '#26282b';
-      ctx.fillRect(x + 4, y + 4, cw - 8, ch - 8);
-      if (on) {
-        const g = ctx.createRadialGradient(x + cw / 2, y + ch / 2, 2, x + cw / 2, y + ch / 2, cw * 0.6);
-        g.addColorStop(0, 'rgba(255,255,255,0.35)');
-        g.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(x + 4, y + 4, cw - 8, ch - 8);
-      }
-      ctx.fillStyle = on ? '#1a0e00' : '#6d7277';
-      font(ctx, 17, 'bold');
-      text(ctx, l.label, x + cw / 2, y + ch / 2 + 1);
+      const lit = t.on && (!t.blink || flash);
+      const col = t.tone === 'red' ? '#ff3a2a' : t.tone === 'green' ? '#42f57b' : '#ffb627';
+      ctx.fillStyle = lit ? col : '#1d2024';
+      ctx.fillRect(x + 5, y + 5, cw - 10, ch - 10);
+      ctx.strokeStyle = lit ? 'rgba(255,255,255,0.45)' : '#2f343a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
+      ctx.fillStyle = lit ? '#140800' : '#616970';
+      font(ctx, 24, 'bold', SANS);
+      text(ctx, t.label, x + cw / 2, y + ch / 2 + 2);
     });
   }
 
@@ -532,21 +601,27 @@ export class InstrumentAtlas {
     }
   }
 
+  /** TSR.2 Blown-Flap indicator (UP / T/O / LDG) with signature green BLC (Boundary Layer Control) active light. */
   private flap(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
-    ctx.fillStyle = '#121315';
+    ctx.fillStyle = '#101214';
     ctx.fillRect(0, 0, W, H);
-    const names = c.spec.aero.flaps.map((f) => (f.name === 'TAKEOFF' ? 'T/O' : f.name === 'LAND' ? 'LDG' : f.name));
     const pos = c.s.flapPos;
-    names.forEach((n, i) => {
-      const x = (W / names.length) * (i + 0.5);
-      const on = Math.abs(pos - i) < 0.15;
-      const moving = !on && Math.abs(pos - Math.round(pos)) > 0.05 && Math.abs(pos - i) < 1;
-      ctx.fillStyle = on ? '#3ee07a' : moving ? '#ffb020' : '#26282b';
-      ctx.fillRect(x - 22, 12, 44, 40);
-      ctx.fillStyle = on || moving ? '#05140a' : '#6d7277';
-      font(ctx, 16, 'bold');
-      text(ctx, n, x, 33);
+    const blcActive = pos >= 0.4 && c.s.engines.some((e) => e.thrustN > 2000);
+    const items: Array<{ label: string; on: boolean; moving?: boolean; green?: boolean }> = [
+      { label: 'UP', on: pos < 0.25 },
+      { label: 'T/O', on: pos >= 0.75 && pos < 1.35, moving: pos >= 0.25 && pos < 0.75 },
+      { label: 'LDG', on: pos >= 1.75, moving: pos >= 1.35 && pos < 1.75 },
+      { label: 'BLC', on: blcActive, green: true },
+    ];
+    const slotW = W / items.length;
+    items.forEach((it, i) => {
+      const x = slotW * (i + 0.5);
+      ctx.fillStyle = it.on ? (it.green ? '#42ff82' : '#3ee07a') : it.moving ? '#ffb020' : '#23262a';
+      ctx.fillRect(x - slotW * 0.42, 10, slotW * 0.84, H - 20);
+      ctx.fillStyle = it.on || it.moving ? '#041208' : '#656d73';
+      font(ctx, 15, 'bold');
+      text(ctx, it.label, x, H / 2 + 1);
     });
   }
 

@@ -1,0 +1,162 @@
+import type { DifficultyId } from './theater';
+import {
+  computeNatoAirSuperiorityPct, ensureCampaignAccounting, formatCampaignClock, frontPosition, newCampaign,
+  offloadAmphibiousWave, spawnCapturedAirfieldFacilities, spawnVdvAirhead, stageAirheadAircraft,
+} from './state';
+import { resolveCampaignTurn } from './turnResolver';
+import {
+  CAMPAIGN_STORAGE_KEY, EAST_COAST_X_M, LANDING_SHIP_IDS, TERRITORIAL_12NM_M,
+  type CampaignState, type DevCampaignStageId, type DevCampaignStagePreset,
+} from './types';
+
+// Developer campaign stage presets and localStorage save/load persistence.
+
+export const DEV_CAMPAIGN_STAGES: readonly DevCampaignStagePreset[] = [
+  { id: 'stage-1-200nm', label: 'Stage 1 · 200 NM Shadowing (Turn 1)', blurb: 'Peacetime Weapons Hold fleet 200 NM east — test F-4J fuel warning & TSR-2 recon.' },
+  { id: 'stage-2-hot-bieg', label: 'Stage 2 · 12 NM Breach & BIEG Taken (HOT!)', blurb: 'Anchored SAM ships + Kiev carrier air support, BIEG seized (VTA airlift), Anti-Ship unlocked.' },
+  { id: 'stage-3-beachhead', label: 'Stage 3 · Höfn Landing & Fighter Airhead', blurb: 'Landing craft offloading troops/armour at Hornafjörður, BIEG at fighter-ops (Su-27/MiG-29/Su-25), 0 NATO ground forces.' },
+  { id: 'stage-4-akureyri', label: 'Stage 4 · Akureyri Fallen & Ring Road Crisis', blurb: 'BIEG/BIHN/BIAR Soviet-held (divert limited to BIKF/BIRK/BIIS), columns closing on Selfoss & Borgarnes.' },
+  { id: 'stage-5-last-stand', label: 'Stage 5 · Last Stand at Hellisheiði Pass', blurb: 'Soviet spearhead at 90% (~22 km from Reykjavík) — one decisive sortie saves or loses the city.' },
+  { id: 'stage-6-evac', label: 'Stage 6 · Reykjavík Fallen (Evac to Greenland)', blurb: 'Final playable failure mission: Keflavík runway takeoff, turn West out to sea toward Greenland.' },
+  { id: 'stage-7-victory', label: 'Stage 7 · NATO Victory Epilogue', blurb: 'Invasion shattered and Northern Fleet withdrawing — preview victory state.' },
+];
+
+/** Construct a ready-to-fly CampaignState at any developer stage preset. */
+export function createCampaignAtStage(
+  stageId: DevCampaignStageId,
+  difficulty: DifficultyId = 'normal',
+  seed = 1986,
+): CampaignState {
+  let c = newCampaign(difficulty, seed);
+  if (stageId === 'stage-1-200nm') return c;
+
+  // Stage 2: Resolve Turn 1 -> 12 NM breached + Egilsstaðir seized -> HOT!
+  c = resolveCampaignTurn(c, {
+    missionId: 't1-recon-shadow',
+    kind: 'RECON',
+    destroyedUids: [],
+    reconConfirmed: true,
+    playerCrashed: false,
+    landedAtAirfield: 'BIKF',
+    airKills: 0,
+  });
+  if (stageId === 'stage-2-hot-bieg') return c;
+
+  // Stage 3: Hornafjörður beachhead offloaded + BIEG staged to fighter-ops (Su-27/MiG-29/Su-25 airborne)
+  c.turn = 4;
+  c.elapsedHours = 21;
+  const clk3 = formatCampaignClock(c.elapsedHours);
+  c.day = clk3.day;
+  c.timeOfDay = clk3.timeOfDay;
+  c.phase = 2;
+  const bieg = c.airfields.find((a) => a.id === 'BIEG')!;
+  bieg.airheadStage = 'fighter-ops';
+  bieg.stageNextHour = null;
+  stageAirheadAircraft(c, 'BIEG', 'supplying');
+  stageAirheadAircraft(c, 'BIEG', 'fighter-ops');
+  const deso = c.taskForces.find((t) => t.id === 'tf-deso')!;
+  deso.x = deso.destX; deso.y = deso.destY; deso.anchored = true;
+  offloadAmphibiousWave(c, deso);
+  const north = c.fronts.find((f) => f.id === 'north')!;
+  north.progressPct = 22;
+  const nPos3 = frontPosition(north);
+  const vdvCol = c.formations.find((f) => f.id === 'vdv-bieg-armour');
+  if (vdvCol) { vdvCol.x = nPos3.x; vdvCol.y = nPos3.y; }
+  c.natoAirSuperiorityPct = computeNatoAirSuperiorityPct(c);
+  c.history.unshift(`${clk3.dateLabel} ${clk3.zuluTime} — [DEV STAGE 3] 61st Naval Infantry landed at Hornafjörður (BIHN); BIEG now at FIGHTER-OPS (Su-27S/MiG-29/Su-25). Zero NATO ground forces.`);
+  if (stageId === 'stage-3-beachhead') return c;
+
+  // Stage 4: Akureyri (BIAR) captured, columns at Selfoss / Borgarnes
+  c.turn = 8;
+  c.elapsedHours = 33;
+  const clk4 = formatCampaignClock(c.elapsedHours);
+  c.day = clk4.day;
+  c.timeOfDay = clk4.timeOfDay;
+  c.phase = 3;
+  const biar = c.airfields.find((a) => a.id === 'BIAR')!;
+  spawnCapturedAirfieldFacilities(c, biar, 'north', 'supplying');
+  stageAirheadAircraft(c, 'BIAR', 'supplying');
+  const bihn = c.airfields.find((a) => a.id === 'BIHN')!;
+  bihn.airheadStage = 'fighter-ops'; bihn.stageNextHour = null;
+  stageAirheadAircraft(c, 'BIHN', 'fighter-ops');
+  c.natoAirSuperiorityPct = computeNatoAirSuperiorityPct(c);
+  north.progressPct = 68;
+  const south = c.fronts.find((f) => f.id === 'south')!;
+  south.progressPct = 74;
+  for (const fr of [north, south]) {
+    const p = frontPosition(fr);
+    for (const fm of c.formations) if (fm.frontId === fr.id && fm.kind === 'armour-column') { fm.x = p.x; fm.y = p.y; }
+  }
+  c.history.unshift(`${clk4.dateLabel} ${clk4.zuluTime} — [DEV STAGE 4] Akureyri (BIAR) fell to Soviets! Friendly diverts now restricted to BIKF, BIRK & BIIS.`);
+  if (stageId === 'stage-4-akureyri') return c;
+
+  // Stage 5: Last Stand at Hellisheiði Pass (90% to Reykjavík!)
+  c.turn = 11;
+  c.elapsedHours = 42;
+  const clk5 = formatCampaignClock(c.elapsedHours);
+  c.day = clk5.day;
+  c.timeOfDay = clk5.timeOfDay;
+  c.phase = 4;
+  north.progressPct = 84;
+  south.progressPct = 90;
+  for (const fr of [north, south]) {
+    const p = frontPosition(fr);
+    for (const fm of c.formations) if (fm.frontId === fr.id && fm.kind === 'armour-column') { fm.x = p.x; fm.y = p.y; }
+  }
+  c.history.unshift(`${clk5.dateLabel} ${clk5.zuluTime} — [DEV STAGE 5] CRITICAL: Soviet spearhead at Hellisheiði Pass (~22 km from Reykjavík)!`);
+  if (stageId === 'stage-5-last-stand') return c;
+
+  // Stage 6: Reykjavík Captured -> Evacuation West to Greenland!
+  if (stageId === 'stage-6-evac') {
+    south.progressPct = 100;
+    const birk = c.airfields.find((a) => a.id === 'BIRK')!;
+    birk.owner = 'soviet'; birk.operational = false;
+    c.status = 'defeat';
+    c.statusReason = 'Soviet troops and armour captured Reykjavík (BIRK). Operation Last Watch ordered — take off from Keflavík and head West to Greenland!';
+    c.history.unshift(`${clk5.dateLabel} ${clk5.zuluTime} — [DEV STAGE 6] REYKJAVÍK CAPTURED! Fly final Operation Last Watch evacuation West to Greenland.`);
+    return c;
+  }
+
+  // Stage 7: NATO Victory Epilogue
+  for (const tf of c.taskForces) {
+    for (const s of tf.ships) if (LANDING_SHIP_IDS.has(s.typeId)) s.destroyed = true;
+  }
+  for (const fm of c.formations) {
+    if (fm.kind !== 'airfield') for (const u of fm.units) u.destroyed = true;
+  }
+  c.score.shipsSunk = 9;
+  c.score.vehiclesDestroyed = 24;
+  c.score.airfieldsDisabled = 2;
+  c.status = 'victory';
+  c.statusReason = 'NATO VICTORY! High-tempo TSR-2 sorties shattered the Soviet landing craft and ground columns before they could reach Reykjavík. Surviving Northern Fleet warships have withdrawn northeast.';
+  c.history.unshift(`${clk5.dateLabel} ${clk5.zuluTime} — [DEV STAGE 7] NATO VICTORY! Reykjavík saved and Northern Fleet withdrawing.`);
+  return c;
+}
+
+export function loadSavedCampaign(): CampaignState | null {
+  try {
+    const raw = localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CampaignState;
+    return parsed && parsed.version === 4 ? ensureCampaignAccounting(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCampaign(c: CampaignState): void {
+  try {
+    localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(c));
+  } catch {
+    /* ignore storage errors in private windows */
+  }
+}
+
+export function clearSavedCampaign(): void {
+  try {
+    localStorage.removeItem(CAMPAIGN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+

@@ -1,14 +1,15 @@
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, MeshPhongMaterial, SphereGeometry, Vector2, Vector3, type Material,
+  MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, Vector2, Vector3, type Material,
 } from 'three';
 import type { AircraftSpec } from '../../sim';
+import { aircraftSkinMaps } from '../pbrTextures';
 import { buildF4jPhantom } from './f4jMesh';
 
-// Simple procedural 3D aircraft meshes for every NATO and Soviet aircraft in the campaign.
+// Procedural PBR 3D aircraft meshes for every NATO and Soviet aircraft in the campaign.
 // Model axes match hull.ts and aircraftModel.ts: x right, y up, -z forward, metres, origin at CG (about mid-length).
-// Built from crisp faceted panels, lathed fuselages, intakes, pods, rotodomes and prop/rotor discs so every airframe
-// has an unmistakable Cold War silhouette at visual and targeting-pod ranges, before optional .glb upgrades arrive.
+// Built from crisp faceted panels, lathed fuselages, intakes, pods, rotodomes and prop/rotor discs with riveted
+// aluminum PBR micro-detail maps so every airframe reflects live North Atlantic sky, sun & twilight lighting.
 
 export interface ProceduralAirframe {
   group: Group;
@@ -18,31 +19,39 @@ export interface ProceduralAirframe {
   rudder?: Group;
 }
 
-const mat = (color: string) => new MeshLambertMaterial({ color });
+const SKIN = aircraftSkinMaps();
+const pbrSkin = (color: string, roughness = 0.52, metalness = 0.20, envMapIntensity = 1.0) =>
+  new MeshStandardMaterial({
+    color, roughness, metalness, envMapIntensity,
+    bumpMap: SKIN.bumpMap, bumpScale: 0.014, roughnessMap: SKIN.roughnessMap,
+  });
+const pbrSolid = (color: string, roughness = 0.58, metalness = 0.14, envMapIntensity = 0.9) =>
+  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity });
+
 const MAT = {
-  rafGrey: mat('#8e969d'),
-  rafCamoGreen: mat('#4d5a42'),
-  rafDarkGrey: mat('#535b62'),
-  rafSilver: new MeshPhongMaterial({ color: '#c4cbd0', shininess: 65 }),
-  usafGrey: mat('#9aa4ae'),
-  usafDark: mat('#6a737d'),
-  usafWhite: mat('#d8dde2'),
-  navyGrey: mat('#5a646e'),
-  sovietBlueGrey: mat('#8798a6'),
-  sovietLightGrey: mat('#b4bcc2'),
-  sovietWhite: mat('#cfd5da'),
-  sovietCamo: mat('#566147'),
-  sovietNavyBlue: mat('#445261'),
-  sovietBellyGreen: mat('#3e5a4d'),
-  dark: mat('#2b2f33'),
-  radome: mat('#24272a'),
-  metal: new MeshPhongMaterial({ color: '#59554f', shininess: 35 }),
-  glass: new MeshPhongMaterial({ color: '#172532', shininess: 95, specular: '#7692ad' }),
-  red: mat('#b8282d'),
-  blue: mat('#234078'),
-  yellow: mat('#d6b235'),
-  propDisc: new MeshBasicMaterial({ color: '#1f2326', transparent: true, opacity: 0.24, side: DoubleSide, depthWrite: false }),
-  rotorDisc: new MeshBasicMaterial({ color: '#22262a', transparent: true, opacity: 0.28, side: DoubleSide, depthWrite: false }),
+  rafGrey: pbrSkin('#8f979f', 0.48, 0.22, 1.05),
+  rafCamoGreen: pbrSkin('#4a573f', 0.64, 0.12, 0.85),
+  rafDarkGrey: pbrSkin('#505860', 0.58, 0.16, 0.9),
+  rafSilver: pbrSkin('#cfd6dc', 0.22, 0.88, 1.45),        // gleaming bare-metal BAC Lightning F.6
+  usafGrey: pbrSkin('#9ba5b0', 0.46, 0.22, 1.05),
+  usafDark: pbrSkin('#67717b', 0.54, 0.20, 0.95),
+  usafWhite: pbrSkin('#dce1e6', 0.42, 0.14, 1.05),
+  navyGrey: pbrSkin('#57626c', 0.54, 0.20, 0.95),
+  sovietBlueGrey: pbrSkin('#8597a7', 0.50, 0.20, 1.0),
+  sovietLightGrey: pbrSkin('#b6bfc6', 0.46, 0.22, 1.05),
+  sovietWhite: pbrSkin('#d2d8de', 0.42, 0.16, 1.05),
+  sovietCamo: pbrSkin('#525e44', 0.64, 0.12, 0.85),
+  sovietNavyBlue: pbrSkin('#3e4d5c', 0.48, 0.22, 1.05),
+  sovietBellyGreen: pbrSkin('#3c594c', 0.58, 0.14, 0.9),
+  dark: pbrSolid('#23272b', 0.68, 0.28, 0.8),
+  radome: pbrSolid('#212428', 0.52, 0.10, 0.85),
+  metal: pbrSkin('#6a6660', 0.26, 0.84, 1.35),           // heat-blued titanium exhausts & bare metal
+  glass: new MeshStandardMaterial({ color: '#142330', roughness: 0.05, metalness: 0.28, envMapIntensity: 1.65 }),
+  red: pbrSolid('#b8282d', 0.46, 0.12, 0.95),
+  blue: pbrSolid('#234078', 0.48, 0.12, 0.95),
+  yellow: pbrSolid('#d6b235', 0.48, 0.14, 0.95),
+  propDisc: new MeshBasicMaterial({ color: '#1f2326', transparent: true, opacity: 0.22, side: DoubleSide, depthWrite: false }),
+  rotorDisc: new MeshBasicMaterial({ color: '#22262a', transparent: true, opacity: 0.26, side: DoubleSide, depthWrite: false }),
 };
 
 /** Convex quad panel through four 3D points, thickness t. */

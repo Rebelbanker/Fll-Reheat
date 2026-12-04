@@ -1,0 +1,88 @@
+import { Vector3 } from 'three';
+import type { Airfield } from '../data/airfieldLoader';
+import type { CameraSubject } from '../render/cameras';
+import { toThree } from '../render/frames';
+import type { Engagement, Vec3, WingmanDirector } from '../sim';
+
+// External camera subject discovery & airfield tower lookup extracted from src/main.ts.
+
+export interface ExternalSubjectInfo {
+  id: string;
+  label: string;
+  pos: Vec3;
+  radiusM: number;
+}
+
+/** All live external aircraft subjects (wingman + enemy/friendly flights) for F6 / Shift+F6 cycling. */
+export function listExternalAircraft(eng: Engagement, wingman: WingmanDirector | null): ExternalSubjectInfo[] {
+  const out: ExternalSubjectInfo[] = [];
+  if (wingman && wingman.state.active && wingman.state.alive) {
+    out.push({ id: 'wingman', label: `${wingman.state.callsign} (WINGMAN)`, pos: wingman.state.pos, radiusM: 14 });
+  }
+  for (const t of eng.targets) {
+    if (t.down) continue;
+    out.push({ id: t.id, label: `${t.data.name}${t.team === 'blue' ? ' (NATO)' : ' (HOSTILE)'}`, pos: t.entity.pos, radiusM: 16 });
+  }
+  return out;
+}
+
+/** All live naval ships & ground targets (Soviet warships prioritized flagship-first) for F7 / Shift+F7 cycling. */
+export function listExternalGround(eng: Engagement): ExternalSubjectInfo[] {
+  const live = eng.strike.ground.filter((g) => !g.destroyed && !g.type.scoring);
+  const ships = live.filter((g) => g.type.kind === 'ship').sort((a, b) => (b.type.sizeM[0] ?? 0) - (a.type.sizeM[0] ?? 0));
+  const others = live.filter((g) => g.type.kind !== 'ship');
+  return [...ships, ...others].map((g) => ({
+    id: g.uid,
+    label: g.type.name.split(' — ')[0]!,
+    pos: g.pos,
+    radiusM: Math.max(14, (g.type.sizeM[0] ?? 20) * 0.52),
+  }));
+}
+
+/** Resolve currently designated air or ground/ship target (with sensible warship/bandit fallback) for F8 action views. */
+export function resolveDesignatedSubject(eng: Engagement, outPos: Vector3): CameraSubject | null {
+  const airTgt = eng.target(eng.designatedId);
+  if (airTgt && !airTgt.down) {
+    toThree(airTgt.entity.pos, outPos);
+    return { id: airTgt.id, label: airTgt.data.name, pos: outPos, radiusM: 16 };
+  }
+  if (eng.strike.designatedUid) {
+    const gt = eng.strike.ground.find((g) => g.uid === eng.strike.designatedUid && !g.destroyed);
+    if (gt) {
+      toThree(gt.pos, outPos);
+      return { id: gt.uid, label: gt.type.name.split(' — ')[0]!, pos: outPos, radiusM: Math.max(14, (gt.type.sizeM[0] ?? 20) * 0.5) };
+    }
+  }
+  const ship = eng.strike.ground.find((g) => !g.destroyed && g.type.kind === 'ship');
+  if (ship) {
+    toThree(ship.pos, outPos);
+    return { id: ship.uid, label: ship.type.name.split(' — ')[0]!, pos: outPos, radiusM: Math.max(20, (ship.type.sizeM[0] ?? 100) * 0.5) };
+  }
+  const bandit = eng.targets.find((t) => !t.down);
+  if (bandit) {
+    toThree(bandit.entity.pos, outPos);
+    return { id: bandit.id, label: bandit.data.name, pos: outPos, radiusM: 16 };
+  }
+  return null;
+}
+
+/** Find the control tower vantage position of whichever Icelandic airfield is closest to the player. */
+export function nearestAirfieldTower(
+  playerPos: Vec3,
+  homeAirfield: Airfield,
+  allAirfields: ReadonlyArray<Airfield>,
+  groundAt: (x: number, y: number) => number,
+  outPos: Vector3,
+): { name: string; pos: Vector3 } {
+  let best = homeAirfield;
+  let bestD = Infinity;
+  for (const af of allAirfields) {
+    const d = Math.hypot(af.x - playerPos.x, af.y - playerPos.y);
+    if (d < bestD) { bestD = d; best = af; }
+  }
+  const midX = best.x;
+  const midY = best.y;
+  const groundZ = Math.max(0, groundAt(midX + 180, midY + 120));
+  toThree({ x: midX + 180, y: midY + 120, z: groundZ + 28 }, outPos);
+  return { name: `${best.id} (${best.name})`, pos: outPos };
+}

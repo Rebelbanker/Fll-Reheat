@@ -1,9 +1,10 @@
 import {
-  BoxGeometry, type BufferGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, LatheGeometry, Mesh, MeshPhongMaterial,
+  BoxGeometry, type BufferGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial,
   type Object3D, Shape, Vector2,
 } from 'three';
 import type { StoreSpec } from '../sim';
 import { makeBomb } from './bombModel';
+import { aircraftSkinMaps } from './pbrTextures';
 import { cloneWeaponModel } from './weaponModels';
 
 // An AIM-9L Sidewinder and the wingtip rail it hangs on, drawn from simple shapes. The model is original (nothing traced or
@@ -31,13 +32,16 @@ const L = AIM9L.lengthM;
 const R = AIM9L.diameterM / 2;
 const X = (d: number): number => L / 2 - d;
 
-const body = new MeshPhongMaterial({ color: '#c9cdcf', shininess: 40 });
-const finMat = new MeshPhongMaterial({ color: '#b8bdc0', shininess: 35, side: DoubleSide });
-const dome = new MeshPhongMaterial({ color: '#1b2630', shininess: 130, specular: '#8fa6bb' });
-const band = new MeshPhongMaterial({ color: '#d4aa10', shininess: 20 });
-const dark = new MeshPhongMaterial({ color: '#25272a', shininess: 20 });
-const wheel = new MeshPhongMaterial({ color: '#5f6468', shininess: 60, side: DoubleSide });
-const railMat = new MeshPhongMaterial({ color: '#7d8286', shininess: 45 });
+const SKIN = aircraftSkinMaps();
+const body = new MeshStandardMaterial({ color: '#d4d8db', roughness: 0.34, metalness: 0.22, envMapIntensity: 1.1, bumpMap: SKIN.bumpMap, bumpScale: 0.004 });
+const sovietBody = new MeshStandardMaterial({ color: '#dde1e3', roughness: 0.36, metalness: 0.18, envMapIntensity: 1.05, bumpMap: SKIN.bumpMap, bumpScale: 0.005 });
+const finMat = new MeshStandardMaterial({ color: '#aeb5ba', roughness: 0.32, metalness: 0.58, envMapIntensity: 1.2, side: DoubleSide });
+const dome = new MeshStandardMaterial({ color: '#14222e', roughness: 0.06, metalness: 0.35, envMapIntensity: 1.75 });
+const band = new MeshStandardMaterial({ color: '#dfb118', roughness: 0.42, metalness: 0.12 });
+const brownBand = new MeshStandardMaterial({ color: '#7a4420', roughness: 0.48, metalness: 0.10 });
+const dark = new MeshStandardMaterial({ color: '#222529', roughness: 0.48, metalness: 0.55 });
+const wheel = new MeshStandardMaterial({ color: '#6b7177', roughness: 0.26, metalness: 0.82, side: DoubleSide });
+const railMat = new MeshStandardMaterial({ color: '#7b8186', roughness: 0.44, metalness: 0.48 });
 
 /** A flat fin from (d, radius) points; thickness t, pointing up (+y) from the axis. */
 function fin(points: Array<[number, number]>, t: number): Mesh {
@@ -61,7 +65,7 @@ function cross(make: () => Object3D): Group {
 }
 
 /** A ring of paint or a joint line round the body between two distances from the nose. */
-function ring(d0: number, d1: number, material: MeshPhongMaterial, grow = 0.0008): Mesh {
+function ring(d0: number, d1: number, material: MeshStandardMaterial, grow = 0.0008): Mesh {
   const m = new Mesh(new CylinderGeometry(R + grow, R + grow, d1 - d0, 24, 1, true), material);
   m.rotation.z = Math.PI / 2; // cylinder axis y -> x
   m.position.x = X((d0 + d1) / 2);
@@ -98,7 +102,8 @@ export function makeAim9L(): Group {
   nozzle.position.x = X(L - 0.012);
   g.add(nozzle);
   for (const d of [0.62, 0.94, 1.1, 1.62, 2.1]) g.add(ring(d, d + 0.006, dark));
-  g.add(ring(1.36, 1.46, band));
+  g.add(ring(1.36, 1.46, band));      // yellow high-explosive warhead band
+  g.add(ring(1.92, 2.00, brownBand)); // brown low-explosive rocket motor band
   for (let k = 0; k < 4; k++) {
     const w = new Mesh(new BoxGeometry(0.075, 0.004, 0.045), dark);
     const a = Math.PI / 4 + (k * Math.PI) / 2;
@@ -125,6 +130,75 @@ export function makeAim9L(): Group {
     f.add(slot);
     return f;
   }));
+
+  return g;
+}
+
+/**
+ * Realistic procedural PBR medium/heavy SARH or SAM missile (nose along -z, origin at mid-length),
+ * used for SAMs (SA-6, SA-10, SA-11, I-HAWK, Sea Dart) and Soviet/NATO BVR missiles lacking a custom GLB.
+ */
+export function makeHeavyMissileMesh(lengthM = 4.6, diameterM = 0.34, hostile = true): Group {
+  const g = new Group();
+  const r = diameterM * 0.5;
+  const half = lengthM * 0.5;
+  const noseL = Math.min(lengthM * 0.24, diameterM * 3.1);
+
+  // Tapered ogive radar nosecone
+  const nosePts: Vector2[] = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const rad = r * Math.pow(t, 0.68);
+    nosePts.push(new Vector2(Math.max(0.004, rad), -half + t * noseL));
+  }
+  const noseGeo = new LatheGeometry(nosePts, 20);
+  noseGeo.rotateX(Math.PI / 2); // Lathe Y -> Z (nose at -half)
+  g.add(new Mesh(noseGeo, hostile ? sovietBody : body));
+
+  // Main cylindrical booster body + tapered boat-tail nozzle
+  const tubePts: Vector2[] = [
+    new Vector2(r, -half + noseL),
+    new Vector2(r, half - diameterM * 0.55),
+    new Vector2(r * 0.72, half),
+  ];
+  const tubeGeo = new LatheGeometry(tubePts, 22);
+  tubeGeo.rotateX(Math.PI / 2);
+  g.add(new Mesh(tubeGeo, hostile ? sovietBody : body));
+
+  // Dark exhaust throat + ordnance identification bands
+  const nozzle = new Mesh(new CylinderGeometry(r * 0.62, r * 0.68, diameterM * 0.28, 14).rotateX(Math.PI / 2), dark);
+  nozzle.position.z = half - diameterM * 0.1;
+  g.add(nozzle);
+
+  const warheadBand = new Mesh(new CylinderGeometry(r * 1.015, r * 1.015, diameterM * 0.35, 20, 1, true).rotateX(Math.PI / 2), band);
+  warheadBand.position.z = -half + noseL + lengthM * 0.16;
+  g.add(warheadBand);
+
+  const motorBand = new Mesh(new CylinderGeometry(r * 1.015, r * 1.015, diameterM * 0.26, 20, 1, true).rotateX(Math.PI / 2), brownBand);
+  motorBand.position.z = half - lengthM * 0.30;
+  g.add(motorBand);
+
+  // Cruciform swept mid-body wings & aft steering fins
+  const addCruciformFins = (zStart: number, zEnd: number, span: number, sweepFrac: number, thick: number) => {
+    const shape = new Shape();
+    const len = zEnd - zStart;
+    shape.moveTo(zStart, r * 0.85);
+    shape.lineTo(zStart + len * sweepFrac, span);
+    shape.lineTo(zEnd, span);
+    shape.lineTo(zEnd, r * 0.85);
+    shape.closePath();
+    const geo = new ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false });
+    geo.translate(0, 0, -thick * 0.5);
+    // Shape X is along Z, Shape Y is radial up -> rotateY(-PI/2) maps +X to +Z, +Y stays +Y
+    geo.rotateY(-Math.PI / 2);
+    for (let k = 0; k < 4; k++) {
+      const finMesh = new Mesh(geo, finMat);
+      finMesh.rotation.z = (k * Math.PI) / 2 + Math.PI / 4;
+      g.add(finMesh);
+    }
+  };
+  addCruciformFins(-lengthM * 0.12, lengthM * 0.16, r + diameterM * 1.55, 0.65, Math.max(0.014, diameterM * 0.05));
+  addCruciformFins(half - lengthM * 0.17, half - lengthM * 0.02, r + diameterM * 1.15, 0.45, Math.max(0.012, diameterM * 0.045));
 
   return g;
 }
@@ -180,10 +254,32 @@ function makeBombStore(spec: StoreSpec): Group {
   const storeObj = glb ?? makeBomb(L, D, !!spec.retarded).group;
   storeObj.name = 'missile'; // hidden when it is dropped, like a missile (the pylon stays)
   outer.add(storeObj);
-  if (!spec.inBay) {
-    const pylon = new Mesh(new BoxGeometry(0.1, D * 0.9, L * 0.55), dark);
-    pylon.position.set(0, D * 0.95, 0);
-    outer.add(pylon);
+  if (!spec.inBay && !spec.suppressPylon) {
+    if (spec.merBeam) {
+      // Align wing pylon to parent station center and forward-cantilevered F-111 MER/TER spine beam relative to slot 0
+      const n = spec.merRackSize ?? 6;
+      const isTandemMer = n >= 4;
+      const cx = n === 2 ? 0.34 : n === 4 ? 0.36 : 0.38;
+      const czPylon = n >= 5 ? 2.15 : n === 4 ? 1.97 : 0.35;
+      const czBeam = n >= 5 ? 1.30 : n === 4 ? 1.22 : 0.0;
+      const beamLen = n >= 5 ? 3.85 : n === 4 ? 3.35 : 1.75;
+      const pylon = new Mesh(new BoxGeometry(0.11, D * 1.15, L * 0.72), dark);
+      pylon.position.set(cx, D * 1.05, czPylon);
+      outer.add(pylon);
+      const merSpine = new Mesh(new BoxGeometry(0.24, 0.22, beamLen), dark);
+      merSpine.position.set(cx, 0.16, czBeam);
+      outer.add(merSpine);
+      const yokeZs = isTandemMer ? [0.0, czBeam * 2] : [0.0];
+      for (const zOff of yokeZs) {
+        const yoke = new Mesh(new BoxGeometry(0.78, 0.08, 0.24), dark);
+        yoke.position.set(cx, 0.08, zOff);
+        outer.add(yoke);
+      }
+    } else {
+      const pylon = new Mesh(new BoxGeometry(0.1, D * 0.9, L * 0.55), dark);
+      pylon.position.set(0, D * 0.95, 0);
+      outer.add(pylon);
+    }
   }
   outer.name = spec.name;
   return outer;

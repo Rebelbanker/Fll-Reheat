@@ -1,0 +1,219 @@
+# Aircraft Model & Flight Physics Reference (`Aircraftmodel.md`)
+
+This guide documents **exactly how aircraft are defined, validated, simulated, loaded with weapons, and rendered** in **Strike Fighters 2 Modern**, so developers and expansion-pack authors can add new flyable or AI aircraft cleanly with zero guesswork.
+
+---
+
+## 1. Units, Coordinate Systems & Sign Conventions
+
+All fields in `content/aircraft/<id>/aircraft.json` use **SI units** (`m`, `kg`, `N`, `s`, `rad`) unless a field name explicitly specifies otherwise (`Deg`, `Kias`, `Ft`, `Minutes`, `K`, `Nm`).
+
+| Frame | +X | +Y | +Z | Origin |
+| --- | --- | --- | --- | --- |
+| **Aircraft Body (`src/sim/`, `aircraft.json`)** | Forward (nose) | Right (starboard wing) | Down (belly) | Clean aircraft CG |
+| **Simulation World (`src/sim/`, `src/campaign/`)** | East | North | Up | Sea level at Keflavík |
+| **Three.js Render / Model (`src/render/`)** | Right (starboard) | Up | Aft (`-Z` = forward) | Clean aircraft CG |
+
+### Control Surface Sign Conventions
+- **Elevator (`+`)**: Trailing edge **down** → **nose-down** pitching moment (`cmDeltaEPerRad` is negative).
+- **Aileron (`+`)**: Right aileron up / left down → **roll right** (`clDeltaAPerRad` is positive).
+- **Rudder (`+`)**: Trailing edge **left** → **nose-left** yawing moment (`cnDeltaRPerRad` is negative).
+
+---
+
+## 2. File Layout & Automatic Validation
+
+Every aircraft lives in its own folder under `content/aircraft/<id>/`:
+
+```
+content/aircraft/<id>/
+├── aircraft.json          # Required — validated against content/schemas/aircraft.schema.json
+├── <id>.glb               # Optional — licensed 3D hull (falls back to procedural PBR mesh)
+└── skins/                 # Optional — alternate squadron diffuse textures
+```
+
+When loaded by `parseAircraft()` in `src/data/aircraftLoader.ts`, every file passes:
+1. **AJV JSON Schema validation** (`aircraft.schema.json`, `signatures.schema.json`, `countermeasures.schema.json`, `damage.schema.json`).
+2. **Physical cross-checks**:
+   - `defaultFuelKg <= fuelCapacityKg`, `reheatThrustSeaLevelN >= dryThrustSeaLevelN`, `militaryDetent < reheatDetent`.
+   - `inletTempFadeEndK > inletTempFadeStartK`, `heatSoak.refTempK > heatSoak.soakStartK`.
+   - Strictly increasing Mach breakpoints in every aerodynamic & propulsion lookup table.
+   - Strictly increasing azimuth/elevation breakpoints in every radar signature table.
+   - Unique station IDs; every loadout references valid stations; every weapon & countermeasure ID exists on disk (also enforced by `tests/architecture.test.ts`).
+   - At most one steering nosewheel unit (`gear.units[].steer`).
+3. **Mandatory Provenance Rule**: Every leaf numeric/string parameter must be covered by an entry in `provenance[]` labelled `"cited"` or `"estimated"` with a note. Unlabelled fields throw a plain-English `AircraftDataError`.
+
+---
+
+## 3. Complete `aircraft.json` Section-by-Section Blueprint
+
+### 3.1 `mass` — Weight, Fuel & Inertia
+```json
+"mass": {
+  "emptyKg": 24834,
+  "crewKg": 200,
+  "fuelCapacityKg": 11500,
+  "defaultFuelKg": 10000,
+  "referenceMassKg": 32000,
+  "inertiaKgM2": { "ixx": 85000, "iyy": 480000, "izz": 540000, "ixz": 12000 }
+}
+```
+- **Live Total Mass** (`src/sim/sim.ts`):
+  $$m(t) = m_{\text{empty}} + m_{\text{crew}} + \max(m_{\text{fuel}}(t), 0) + m_{\text{stores}}$$
+- **Live Inertia Tensor** (recomputed every RK4 step at `120 Hz`):
+  - The clean airframe's inertia scales linearly with fuel state: $k = (m - m_{\text{stores}}) / m_{\text{ref}}$.
+  - Every carried store (and any remaining fitted external pylon) adds exact point-mass moments of inertia about the clean CG: $I_{xx} += m_i(y_i^2 + z_i^2)$, $I_{yy} += m_i(x_i^2 + z_i^2)$, $I_{zz} += m_i(x_i^2 + y_i^2)$, $I_{xz} += m_i x_i z_i$.
+- **Live CG Shift & Asymmetric Store Roll/Pitch Moment**:
+  - Rather than freezing CG, `sim.ts` applies the exact specific-force torque from all off-CG stores: $\vec{M}_{\text{cg}} = \vec{a}_{\text{specific}} \times \sum (m_i \vec{r}_i)$.
+  - Result: carrying a single heavy bomb on the left wing rolls the jet left automatically, and burning fuel or dropping bay bombs visibly shifts pitch trim and agility!
+
+### 3.2 `geometry`
+- `wingAreaM2` ($S$), `spanM` ($b$), `meanChordM` ($\bar{c}$), `lengthM`, `heightM`.
+- `lengthM` is also used by `fitHull()` (`src/render/hull.ts`) to scale any imported `.glb` to exact real-world metres.
+
+### 3.3 `aero` — 6-DOF Aerodynamics (`src/sim/aero.ts`)
+All Mach tables (`Table`) are `[mach, value]` pairs linearly interpolated with clamped ends (`src/sim/tables.ts`):
+- **Lift**: $C_L = (1 - \sigma) \cdot \big(C_{L\alpha}(M)(\alpha - \alpha_0) + \Delta C_{L,\text{flap}}\big) + \sigma \cdot \sin(2\alpha)$, smoothly blending into post-stall flat-plate aerodynamics across `alphaStallDeg ± stallBlendDeg`.
+- **Drag**:
+  $$C_D = C_{D0}(M) + K(M) C_{L,\text{wing}}^2 + K_{\text{flap}} \Delta C_{L,\text{flap}}^2 + \Delta C_{D,\text{flap}} + C_{D,\text{gear}} \cdot \text{gearPos} + 0.068 \cdot \text{speedBrakePos}$$
+  External store drag is added in `sim.ts` (see Section 4).
+- **Flaps (`flaps[]`)**: Array of detents (index `0` = Clean/Up). Supports blown flaps (TSR-2) via small `kInduced` and non-zero `thrustLoss` (engine bleed air diverted to flap blowing).
+- **Moments**: Standard non-dimensionalized pitch ($C_m$), roll ($C_l$), yaw ($C_n$), and side-force ($C_Y$) derivatives using $\hat{p} = \frac{pb}{2V}$, $\hat{q} = \frac{q\bar{c}}{2V}$, $\hat{r} = \frac{rb}{2V}$.
+
+### 3.4 `propulsion` — Turbojet / Turbofan & Supersonic Intake (`src/sim/engine.ts`)
+Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0, 1]$ (reheat lights only when $n \ge 0.95$):
+- **Supersonic Intake Physics**:
+  - Ram total pressure ratio: $\delta_{t2} = \delta_{\text{amb}} (1 + 0.2 M^2)^{3.5} \cdot \text{intakeRecovery}(M)$
+  - Ram total temperature: $T_{t2} = T_{\text{amb}} (1 + 0.2 M^2)$, $\theta_{t2} = T_{t2} / 288.15\text{ K}$
+- **Net Thrust**:
+  $$T_{\text{max}} = T_{\text{SL}} \cdot \delta_{t2} \cdot \min\!\left(\theta_{t2}^{-\text{inletTempExponent}}, \text{inletTempLapseMax}\right) \cdot \text{limiter}(T_{t2}, \text{heatSoak}) \cdot \text{thrustPerPt}(M)$$
+- **Fuel Flow**:
+  $$\dot{m}_f = \max\!\left(T \cdot \big(\text{sfcDry} + (\text{sfcReheat} - \text{sfcDry}) r\big) \cdot \text{sfcMachFactor}(M),\ 0.25\text{ kg/s}\right)$$
+  Multiplied per engine and deducted from `state.fuelKg` every `120 Hz` tick (plus battle-damage tank leaks).
+- **Kinetic Heating (`heatSoak`)**: Accumulates while inlet total temperature is above `soakStartK`, at one budget (`budgetMinutes`) per `refTempK`, shaped by `heatExponent`; drains with `coolTimeConstantS` below it. `limiterDropK` is how far the inlet temperature ceiling falls at the limit. Two styles:
+  - Without `releaseHeat`: power fades in as the budget passes 90 %; the cockpit warns from half the budget (long airframe-life limit).
+  - With `releaseHeat` (TSR-2, ADR-007): full power until the budget is used up, then backed off until heat has fallen to `releaseHeat`. `warnFromHeat: 0` shows the countdown as soon as heating starts.
+- **Engine-Out Asymmetric Yaw**: Twin (`engineCount: 2`) and quad (`engineCount: 4`) aircraft compute real yaw torque from `lateralOffsetM` when one engine is damaged or destroyed.
+
+### 3.5 `gear`, `controls`, `assist`, `limits`
+- **`gear`**: Spring-damper oleo struts (`attachM`, `freeLengthM`, `strokeM`, `springNPerM`, `dampCompressNsPerM`, `dampReboundNsPerM`), steering (`steer: true`), differential brakes (`left`/`right`), `crashPoints[]` for fuselage/wingtip/tail strikes, and optional `drawing` (`GearDrawing`) for animated 3D folding struts & spinning tyres.
+- **`controls`**: Max surface deflections (`Deg`), hydraulic actuator slew rates (`DegPerS`), and `flapRatePerS`.
+- **`assist`**: Flight control augmentation (`nzMax`, `nzMin`, `alphaLimitDeg`, `rollRateMaxDegPerS`, low-speed blend, ground tail-strike `groundPitchLimitDeg`, and overspeed throttle guard `overspeedBandKt`/`overspeedLeadS`).
+- **`limits`**: `machMax`, structural placard speed `vmoKias` (calibrated/indicated airspeed — e.g. `900` kt for TSR-2), quadratic `overstress` breakup (`excessFrac`, `failTimeS`), `maxTouchdownSinkMs`, `maxGearSpeedMs`.
+
+### 3.6 `stations`, `loadouts`, `signatures`, `damage`, `countermeasures`
+- **`stations[]`**: Every weapon hardpoint (`kind`: `'bay' | 'pylon' | 'wingtip' | 'cheek'`, `posM: [fwd, right, down]`, `maxKg`, `pylonMassKg`, `pylonDragAreaM2`, plus optional F-111-style Multiple Ejection Rack caps `merMaxCount` (`1..6`) and `merMaxKg`).
+- **`loadouts[]`**: Named store presets (`id`, `name`, `blurb`, `stores: [{ station, weapon, count? }]` where optional `count` (`1..6`) expands a wing pylon into a 3D TER or tandem 2×3 BRU-3/A MER cluster—e.g. TSR-2's `mer-tankbuster` preset carrying 24× AGM-65D Mavericks).
+- **`signatures`**: Multi-band (`x`, `s`, `vhf`) azimuth/elevation radar RCS tables, IR (`tailpipe`, `plume`, `skinPerMach2`), and visual presented area (`front`, `side`, `top`).
+- **`damage`**: Hitbox zones (`parts[]`) mapping HP loss/fire/destruction to engine thrust loss, control authority loss, fuel leaks, wing lift asymmetry, ragged-panel drag, and avionics failure.
+- **`countermeasures`**: Optional authentic dispenser fit (`dispensers[]` referencing `content/countermeasures/<id>`). **Omit completely** if the historical aircraft carried no dispensers (see `DECISIONS.md` ADR-004).
+
+### 3.7 `visual` — 3D Model Fitting & Effects Anchors (`src/render/hull.ts`, `src/render/aircraftModel.ts`)
+```json
+"visual": {
+  "model": "tsr2.glb",
+  "yawDeg": 180,
+  "noseToCgM": 12.1,
+  "topAboveCgM": 4.2,
+  "exhaustM": [[-13.5, -0.78, 0.25], [-13.5, 0.78, 0.25]],
+  "exhaustRadiusM": 0.68,
+  "cockpitEyeM": [6.5, 0, -1.15],
+  "wingtipM": [[-9.2, -6.1, 0.45], [-9.2, 6.1, 0.45]],
+  "vaporConeM": { "fromM": [-4.5, 0, 0.1], "toM": [-11.5, 0, 0.1], "radiusFromM": 1.2, "radiusToM": 4.2 }
+}
+```
+- **Automatic GLB Fitting (`fitHull`)**: Rotates the `.glb` by `yawDeg`, scales uniformly so its Z-span equals `geometry.lengthM`, centers X symmetrically, places the nose at `z = -noseToCgM`, and places the fin tip at `y = +topAboveCgM`. Auto-enhances PBR materials with riveted skin micro-bump maps (`aircraftSkinMaps()`) and glass reflections.
+- **Procedural PBR Fallback**: If no `.glb` is present (or `?hull=0`), `buildSimpleAircraftMesh(id, spec)` in `src/render/models/aircraftMeshes.ts` draws a calibrated PBR procedural airframe.
+- **Squadron Skins**: `applyHullSkin(hull, skinTextures)` swaps diffuse `.jpg`/`.png` textures onto matching GLB material names (`flipY = false`, `SRGBColorSpace`).
+
+---
+
+## 4. How Live Aerodynamic Weight, Drag & Fuel Work (In Flight & in the Loadout Maker)
+
+Every weapon change—whether in a **Loadout Maker** UI before takeoff or mid-flight when missiles leave the rails—runs through the **exact same single source of truth** (`src/sim/weapons.ts` + `src/campaign/fuelPlan.ts`):
+
+### 4.1 Internal vs. External Aerodynamic Drag (`src/sim/weapons.ts`)
+1. **Internal Weapons (`station.kind === 'bay'`)**:
+   - **Bay doors shut (`bayDoors = 0`)**: **0.000 m² drag** and **0.000 m² RCS**! Carrying 2.7 tonnes of bombs or 2× Sea Eagles inside the TSR-2 bay adds weight and inertia only—zero parasitic drag and zero supersonic wave drag.
+   - **Bay doors open (`bayDoors > 0`)**: Temporarily adds `BAY_DOOR_DRAG_M2 (0.9 m²) * bayDoors` plus exposed bay-store drag during the release window; returns to `0.000 m²` once shut.
+2. **External Weapons (`pylon`, `cheek`, `wingtip`)**:
+   - Low-Mach installed drag area per store:
+     $$f_i = \big(\text{carriageDragAreaM2} + \text{launcherDragAreaM2} + \text{pylonDragAreaM2}\big) \times K_{\text{station}}$$
+     where `STATION_DRAG_INTERFERENCE` is `pylon: 1.35`, `cheek: 1.15`, `wingtip: 1.00`.
+   - **Transonic / Supersonic Wave-Drag Multiplier (`STORE_DRAG_MACH`)**:
+     External ordnance breaks area-rule cross-section smoothness, scaling drag area by `1.00×` (≤ M0.78) → `1.65×` (M0.92) → **`2.75×`** (M1.08 peak) → `2.45×` (M1.35) → `2.15×` (M1.80) → `1.90×` (M2.50).
+   - Applied every tick in `sim.ts`: $D_{\text{stores}} = \bar{q} \cdot f_{\text{total}} \cdot \text{storeDragFactor}(M)$, and reflected in `sim.state.data.cd`.
+3. **Multiple Ejection Racks (F-111 BRU-3/A MER / TER) & Residual Empty-Pylon Drag**:
+   - When a wing pylon declares `merMaxCount` / `merMaxKg` and carries `count > 1` stores, `resolveLoadout()` expands the entry into `count` individually-fireable `CarriedStore` slots in physical 3D TER (inverted-Y) or tandem 2×3 BRU-3/A MER offsets.
+   - Only slot 0 (`rackIndex === 0`) owns the wing pylon plus MER/TER spine beam (`MER_BEAM_MASS_KG = 100 kg`, `MER_BEAM_DRAG_M2 = 0.055 m²`), while secondary slots (`1..5`) apply `0.5×` rail mass and `0.78×` tandem cluster wake shielding (`MER_EXTRA_STORE_DRAG_SCALE`) and skip duplicate pylons in 3D rendering (`merBeam` / `merRackSize` / `suppressPylon`).
+   - Firing/dropping external ordnance removes the weapon's mass and `carriageDragAreaM2`, **but** keeps the fitted pylon (and MER/TER beam) bolted to the wing (`fittedStations` in `storesEffect()`). Internal bay drops leave zero residual drag once the doors close.
+
+### 4.2 How Live Loadout Weight, Drag & Fuel Predictors Work (`src/campaign/fuelPlan.ts`)
+When a pilot adds or removes a store on any station in the Loadout Maker:
+1. **Instant Store Physics**: Call `storesEffect(customStores, 0)` → yields exact `massKg`, `dragAreaM2`, `rcsM2`, and lateral CG imbalance `cgOffset(effect, totalMassKg).y` (warns if asymmetric roll torque is excessive).
+2. **Instant Internal Aux Tank Detection**: `hasEmptyBombBay(spec, stores)` checks whether all `bay` stations are empty. On TSR-2, an empty bomb bay automatically fits the **`+2,200 kg` internal auxiliary fuel tank** (`11,500 → 13,700 kg` total fuel). Placing even one weapon in `bay-1..6` removes the aux tank and updates available fuel live!
+3. **Instant Cruise & Low-Level Fuel Burn (`estimateFuelBurnRates`)**:
+   - Mid-cruise mass: $m_{\text{mid}} = m_{\text{empty}} + m_{\text{crew}} + m_{\text{stores}} + 0.52 \cdot m_{\text{fuel,avail}}$.
+   - Effective cruise drag: $C_{D0,\text{eff}} = C_{D0,\text{cruise}} + 1.15 \cdot (f_{\text{stores}} / S_{\text{wing}})$.
+   - Aerodynamic $L/D \propto \frac{1}{2\sqrt{C_{D0,\text{eff}} \cdot K_{\text{ind}}}}$, thrust required $T = m_{\text{mid}} g / (L/D)_{\text{cruise}}$, fuel flow $\dot{m}_f = T \cdot \text{sfcDry} \cdot 1.04$, yielding exact **`cruiseKgPerNm`**, **`lowLevelKgPerNm`**, **Combat Radius (NM)**, and per-waypoint fuel remaining across the entire planned route!
+4. **Instant Dry-Supercruise & Dash Mach Check**:
+   - Using `computeEngineOutput()` + `dragCoefficient()` + `storeDragFactor(M)` at reference altitude (e.g. `11,000 m`), we can directly solve where `totalThrust(M) >= cleanDrag(M) + storeDrag(M)` in `< 0.2 ms` to display live **Dry Supercruise capability (`YES · M1.22` vs. `NO — EXTERNAL DRAG`)** and **Max Reheat Dash Mach**!
+
+---
+
+## 5. Per-Aircraft AI Fighter Detection, Cockpit Limits & IADS Cueing (`src/sim/combat/fighterAi.ts`)
+
+AI interceptors and escorts do **not** share generic range sliders; every airframe in `fighterAiSpecFor(aircraftId)` (`src/sim/combat/fighterAi.ts`) runs through authentic 1986 sensor physics against `signatures`, 4/3-Earth horizon (`K_RADAR` / `K_OPTICAL`), 3D terrain `lineOfSight()`, atmospheric rain/cloud transmission, and body-frame canopy geometry (`fighterUpFromState()`):
+
+### 5.1 Three Independent Onboard Sensor Gates
+1. **Airborne Radar (`FighterRadarSpec`, `evaluateFighterRadar`)**:
+   - Models azimuth cone (`fovDeg`), vertical elevation bar limit (`elFovDeg`), reference/max clear-sky range (`refRangeM`, `maxRangeM`), look-down ground/sea clutter attenuation (`lookDownClutterDb`), **very-low-altitude `< 350 m AGL` multipath fade (`lowAltMultipathDb`)**, zero-Doppler notch (`notchMs`), Western X-band ECM scaling (`ecmVulnScale`), and Soviet `Lazur` radar-off EMCON (`emconSnapRangeM`).
+2. **Passive IRST (`FighterIrstSpec`, `evaluateFighterIrst`)**:
+   - Emits zero RF energy (silent on RWRs), scales rear vs. front hemisphere (`rearRangeM`, `frontRangeM`, `reheatMult`), enforces downward **nose-radome physical masking (`minElDeg`, e.g. `-15°` on `OLS-29`/`OEPS-27`)**, and attenuates in **look-down ground thermal clutter (`lookDownClutterScale`, default `0.45×` dry / `0.65×` reheat against `< 700 m AGL` jets)** and precipitation.
+3. **Cockpit Mark-1 Eyeball (`FighterCockpitViewSpec`, `evaluateFighterVisual`)**:
+   - Models rear headrest/canopy dead-six cone (`rearBlindHalfAngleDeg`), side-sill look factor (`sideLookFactor`), **cockpit floor / wing belly blind zone (`bellyBlindDeg`, blocking targets below `-16°..-24°` unless the fighter rolls/banks)**, **look-down ground/sea camouflage scaling (`lookDownCamoFactor`, default `0.26` against `< 600 m AGL` dry jets)**, crew-count visual acquisition dwell (`crewVisualDwellScale`: `1.0` single-seat vs. `0.70–0.72` two-crew Pilot+RIO/Nav), **daylight/twilight illumination scaling (`daylightVisualFactor`: `1.0` daylight → `0.18` night dry / `0.58` night reheat)**, **presented visual area scaling (`visualSizeFactor` from `signatures.visual.presentedAreaM2.side`, normalized to a `45 m²` fighter)**, **sunlit high-altitude contrails (`≥ 7,800 m`, `1.28×` bonus)**, and **sun-glare blind cone (`0.45×` within `dot > 0.97`)**.
+4. **Wingman, WSO, RWR, Mountain LOS & Optical SAM Constraints**:
+   - `WingmanDirector` (`src/sim/combat/wingman.ts`) and `WsoDirector` (`src/sim/avionics/wso.ts`) enforce pyramid-accelerated 32 m optical/radar `lineOfSight()`, terrain/hilltop target elevation offsets, weather transmission, daylight/size/rear-window arcs (`TSR-2` `4,500 m` rear vs. `F-4J` `7,500 m`), and sensor-gated ground designation without omniscient 32 km ESP or false RWR spikes on Lazur-EMCON fighters.
+   - `aircraftHasRwr()` (`src/sim/combat/aiCrewCm.ts`) excludes historical RWR-less airframes (`yak-38`, `lightning-f6`, `an-12`, `an-22`, `mi-8`, `ka-27`, `hh-3e`), enforced identically for both AI and player-flown `Lightning F.6`. Passive-IR `SA-13 Gopher` (`sa-13-telar`) produces zero RWR emission, is rejected by both player and AI `BAe ALARM` ARM locks, and homes via `observeHeat` + daylight photocontrast and throttle-aware flare seduction. Both in-flight SARH/TVM SAM seekers and TVM/command uplinks enforce full terrain LOS and midpoint ridge collision checks, while `FighterAi` and non-fighter AI flights scan terrain envelopes `1.5–9 s` ahead so healthy aircraft climb cleanly over mountains.
+5. **Per-Aircraft Player Radar, Standoff EW, Cockpit MFD & SPO-15 Berioza EMCON Reward**:
+   - `AirborneRadar(aircraftId)` (`src/sim/avionics/radar.ts`) binds each player jet to its authentic 1986 radar profile with clamped `rangeIndex` (`tsr2` **Blue Vixen** `52/185 km`, `5.5 dB` clutter; `f-4j` **AN/AWG-10** `38/92.6 km`, `7.5 dB` clutter; `lightning-f6` **AI.23B Airpass** `18/46.3 km`, `15.0 dB` clutter, RWS/STT-only, `<= 40 NM`) and 4/3-Earth SEA/GMTI horizon limits. `Tu-16K` barrage EW attenuates `AirborneRadar`, `AwacsController`, `NatoIads`, and Blue AI fighters along `±18°` jamming strobes within `160 km` and paints live `JAM` strobe bands onto the MFD B-scope.
+   - `evaluateFighterRwrWarning()` (`src/sim/combat/fighterAi.ts`) uses each fighter's true `aircraftId` and models **SPO-15 Berioza** counter-detection: active STT radar locks anywhere in cone (`±62°`, out to `135 km`) trigger a `10 s` `rwrAlertS` (breaking Lazur EMCON to snap their own radar ON and investigate), and un-vectored fighters without GCI also react to search sweeps within `68 km`, whereas flying in EMCON (`radar OFF`) or sub-search stealth preserves surprise.
+
+### 5.2 Per-Aircraft 1986 Fighter Detection Reference
+
+| Aircraft (`id`) | Onboard Radar (Ref / Max) | Look-Down Clutter / Multipath | Notch / ECCM | IRST (`minElDeg`) | Cockpit Belly / Blind-Six / Crew Dwell |
+| --- | --- | --- | --- | --- | --- |
+| `f-15c` | **AN/APG-63** (`76 / 120 km`) | `2.5 dB` / `+2.5 dB` | `18 m/s` · `0.65×` | None | `-24°` / `±22°` / `1.0×` |
+| `tornado-f3` | **AI.24 Foxhunter** (`64 / 110 km`) | `5.0 dB` / `+4.5 dB` | `22 m/s` · `0.78×` | None | `-20°` / `±30°` / `0.70×` |
+| `f-4j` | **AN/AWG-10** (`38 / 60 km`) | `7.5 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
+| `sea-harrier` | **Ferranti Blue Fox** (`22 / 35 km`) | `12.5 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
+| `lightning-f6` | **AI.23B Airpass** (`18 / 28 km`) | `15.0 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |
+| `mig-31` | **RP-31 Zaslon PESA** (`68 / 105 km`) | `5.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | None | `-16°` / `±45°` / `1.0×` |
+| `su-27s` | **N001 Mech** (`44 / 68 km`) | `7.5 dB` / `+5.5 dB` | `25 m/s` · `0.85×` | **OEPS-27** (`-15°`) | `-22°` / `±24°` / `1.0×` |
+| `mig-29` | **N019 Rubin** (`34 / 52 km`) | `8.5 dB` / `+6.5 dB` | `26 m/s` · `0.90×` | **OLS-29** (`-15°`) | `-22°` / `±28°` / `1.0×` |
+| `mig-23mld` | **Sapfir-23MLA** (`24 / 36 km`) | `11.5 dB` / `+9.0 dB` | `30 m/s` · `1.00×` | **TP-23M** (`-14°`) | `-16°` / `±52°` / `1.0×` |
+| `yak-38` | None (ship GCI + eyeball) | — | — | None | `-17°` / `±55°` / `1.0×` |
+
+### 5.3 Coarse AAA Spot Vectors vs. Precision GCI / AWACS
+- **High-Altitude Masking Failure**: A `200 ft AGL` dry-power striker flying directly below an interceptor falls outside airborne radar elevation bars, below IRST `minElDeg`, and inside the fuselage `bellyBlindDeg` cone — passing undetected unless the fighter banks steeply and closes inside ~`4 km` look-down camouflage range.
+- **Temporary AAA Spot Relays**: When ground AAA/SPAAG (`zsu-23-4`, `m163-vads`, warship AAA, or `rapier-launcher`) acquires an intruder even briefly (`AaaSpotReport`), `SovietIads` (`12 s` intra-branch / `24 s` cross-branch, `±1,800–2,200 m` error) and `NatoIads` (`8 s`, `±1,600 m` error) relay a **`coarse: true`** corridor vector (`searchAltM`, `uncertaintyM`). The vectored fighter descends toward the general area and switches its radar ON to search (`coarseSearchActive = true`), **never** receiving a pinpoint missile lock until own radar, IRST, or Mark-1 eyeball actually acquires the aircraft.
+
+---
+
+## 6. Step-by-Step Checklist to Add a New Aircraft
+
+See also the auto-discovered workspace skill `.agents/skills/add-aircraft/SKILL.md`.
+
+1. **Create `content/aircraft/<id>/aircraft.json`** following Section 3 above (verify authentic historical specs and countermeasures; label every field in `provenance[]`).
+2. **Register in `src/data/aircraft.ts`** (add the JSON import and optional `.glb` URL). If also used as a standalone target, add `content/targets/<id>/target.json` and register in `src/data/targets.ts`.
+3. **3D Mesh (`src/render/`)**:
+   - Either bundle a licensed `.glb` alongside `aircraft.json` + set `visual` fitting offsets (`yawDeg`, `noseToCgM`, `topAboveCgM`, `exhaustM`),
+   - And/or add a procedural PBR mesh & `FALLBACK_DIMS` entry in `src/render/models/aircraftMeshes.ts`.
+4. **If Player-Flyable**:
+   - Add an entry to `AIRCRAFT_CHOICES` (plus skins/loadout descriptions) in `src/mission/mission.ts`.
+   - Set `visual.cockpitEyeM` and wire cockpit geometry in `src/render/cockpit/` + WSO/RIO profile in `src/sim/avionics/wso.ts`.
+   - Optionally register the aircraft in a `ScenarioPackageDoctrine` (`src/campaign/packages.ts`) for coordinated campaign packages.
+5. **Verify & Document**:
+   - Update `ARCHITECTURE.md` (and `DECISIONS.md` for notable historical constraints).
+   - Run `npm run ship` (validates JSON schemas, cross-`content/` referential integrity, pure-sim rules, flight tests, build, and `Play-SF2-Modern.html` packing).
+   - Run `npm run visual-qa` and inspect the screenshots via `read_file`.

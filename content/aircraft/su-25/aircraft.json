@@ -734,6 +734,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -761,6 +765,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -868,10 +876,10 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "ASO-2V nacelle/tailcone flare dispensers",
         "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 64,
+        "cartridge": "app-50-flare",
+        "count": 128,
         "posM": [
           -5.05,
           -0.7,
@@ -886,10 +894,10 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "ASO-2V nacelle/tailcone chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 64,
+        "cartridge": "app-50-chaff",
+        "count": 128,
         "posM": [
           -5.05,
           0.7,
@@ -969,11 +977,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Su-25 Frogfoot (1986 post-Afghanistan standard) carried 8x ASO-2V 32-round blocks on engine nacelles/tailcone (256 cartridges total: 128 flares, 128 chaff)."
     }
   ]
 }

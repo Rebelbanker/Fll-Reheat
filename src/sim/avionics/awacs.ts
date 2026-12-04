@@ -50,6 +50,8 @@ export interface AwacsAirContact {
   isFighter?: boolean;
   /** True when a hostile fighter is flying Soviet Lazur radar-off EMCON (invisible to player's RWR!). */
   radarSilent?: boolean;
+  /** Optional nominal X-band RCS (m²) for range scaling (relative to 5 m² fighter baseline). */
+  rcsM2?: number;
 }
 
 export interface AwacsTrackedContact {
@@ -82,6 +84,10 @@ export interface AwacsStepInput {
   hostilitiesOpen: boolean;
   homeAirfield: { id: string; name: string; x: number; y: number; runwayHeadingDeg?: number };
   weatherLabel: string;
+  /** Live NATO ground GCI radomes (defaults to ICELAND_GCI_SITES if omitted). */
+  activeGciSites?: ReadonlyArray<{ id: string; name: string; pos: Vec3; maxRangeM: number }>;
+  /** Active hostile standoff EW jammers (e.g. Tu-16K Badger-H) degrading sector search range. */
+  jammers?: ReadonlyArray<{ id: string; pos: Vec3; powerDb: number }>;
 }
 
 /** 4/3-Earth standard atmospheric radar horizon (metres) between a radar at `h1M` and target at `h2M`. */
@@ -178,7 +184,13 @@ export function formatFriendlyAltitude(altM: number): string {
 export function canRadarDetectAir(
   sensorPos: Vec3,
   target: AwacsAirContact,
-  opts: { isAwacs: boolean; maxRangeM: number; lookDownRangeM?: number; los: LosTerrain | null },
+  opts: {
+    isAwacs: boolean;
+    maxRangeM: number;
+    lookDownRangeM?: number;
+    los: LosTerrain | null;
+    jammers?: ReadonlyArray<{ id: string; pos: Vec3; powerDb: number }>;
+  },
 ): boolean {
   if (!target.alive) return false;
   const dx = target.pos.x - sensorPos.x;
@@ -187,17 +199,37 @@ export function canRadarDetectAir(
   const dist = Math.hypot(dx, dy, dz);
   if (dist < 500) return false;
 
-  // 1. Instrumented range limit (AN/APY-1 look-down vs look-up)
-  const limit = opts.isAwacs && target.pos.z < 4000
+  // 1. Instrumented range limit scaled by target RCS and Tu-16K standoff barrage jamming along bearing
+  let limit = opts.isAwacs && target.pos.z < 4000
     ? (opts.lookDownRangeM ?? AWACS_LOOKDOWN_RANGE_M)
     : opts.maxRangeM;
+  if (target.rcsM2 !== undefined) {
+    limit *= Math.pow(Math.max(0.5, Math.min(40, target.rcsM2)) / 5.0, 0.25);
+  }
+  if (opts.jammers && opts.jammers.length > 0) {
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const uz = dz / dist;
+    const jamCos = Math.cos((18 * Math.PI) / 180);
+    for (const jm of opts.jammers) {
+      const jdx = jm.pos.x - sensorPos.x;
+      const jdy = jm.pos.y - sensorPos.y;
+      const jdz = jm.pos.z - sensorPos.z;
+      const jDist = Math.hypot(jdx, jdy, jdz);
+      if (jDist < 500 || jDist > 160_000) continue;
+      if (opts.los && !lineOfSight(opts.los, sensorPos, jm.pos, { k: K_RADAR }).clear) continue;
+      if ((ux * jdx + uy * jdy + uz * jdz) / jDist >= jamCos) {
+        limit *= Math.pow(10, -jm.powerDb / 40);
+      }
+    }
+  }
   if (dist > limit) return false;
 
   // 2. 4/3-Earth radar horizon
   if (dist > radarHorizonM(sensorPos.z, target.pos.z)) return false;
 
   // 3. 3D terrain line-of-sight masking (Iceland mountains & glaciers, 4/3-Earth radar refraction)
-  if (opts.los && !lineOfSight(opts.los, sensorPos, target.pos, { k: K_RADAR, stepM: 500 }).clear) return false;
+  if (opts.los && !lineOfSight(opts.los, sensorPos, target.pos, { k: K_RADAR }).clear) return false;
 
   // 4. Doppler notch / zero-Doppler blind speed against low-altitude clutter
   if (target.pos.z < NOTCH_CLUTTER_ALT_M && dist > 15_000) {
@@ -375,14 +407,17 @@ export class AwacsController {
         maxRangeM: AWACS_LOOKUP_RANGE_M,
         lookDownRangeM: AWACS_LOOKDOWN_RANGE_M,
         los: inp.los,
+        jammers: inp.jammers,
       })) {
         detectedBy = 'MAGIC 01';
       } else {
-        for (const site of ICELAND_GCI_SITES) {
+        const gciSites = inp.activeGciSites ?? ICELAND_GCI_SITES;
+        for (const site of gciSites) {
           if (canRadarDetectAir(site.pos, c, {
             isAwacs: false,
             maxRangeM: site.maxRangeM,
             los: inp.los,
+            jammers: inp.jammers,
           })) {
             detectedBy = 'LOKI';
             break;
@@ -470,7 +505,7 @@ export class AwacsController {
               `${inp.playerCallsign}, ${this.spokenCtrl(this.activeController)}, merged! ${closest.natoName}, ${alt.spoken}.`,
               'urgent',
             );
-          } else if (distNm <= 18 && asp === 'hot' && !this.judy && inp.timeS - this.lastThreatAt >= 30) {
+          } else if (distNm <= 18 && asp === 'hot' && (closest.isFighter !== false || !closest.identified) && !this.judy && inp.timeS - this.lastThreatAt >= 30) {
             this.lastThreatAt = inp.timeS;
             this.emitSingleBraa(inp, closest, 'THREAT', 'urgent');
           } else if (

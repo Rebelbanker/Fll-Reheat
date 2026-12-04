@@ -63,6 +63,20 @@ export interface GroundTarget {
   burning?: boolean;
   /** True when a mission-killed capital ship has broken off combat and is steaming away from Iceland. */
   withdrawing?: boolean;
+  /** Remaining seconds a mobile ground unit is halted after a nearby air strike (convoy friction). */
+  haltedRemainingS?: number;
+  /** Remaining seconds this vehicle is emitting an 81mm Tucha optical/IR smoke screen. */
+  smokeRemainingS?: number;
+  /** Remaining 81mm Tucha smoke discharger salvos (1 on armored Soviet vehicles, 0 otherwise). */
+  smokeCharges?: number;
+  /** Slow post-salvo / post-near-miss shoot-and-scoot state for mobile SAM TELARs (SA-8, SA-11, SA-6). */
+  scoot?: {
+    delayS: number;
+    destX: number;
+    destY: number;
+    active: boolean;
+    done: boolean;
+  };
 }
 
 const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'ship', 'marker'];
@@ -203,4 +217,70 @@ export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho:
     t.anchored = false;
   }
   return { uid: t.uid, name: t.type.name, r, kpa, fragmentHits: hits, damageAdded: damage, destroyedNow };
+}
+
+/** True if a live Soviet vehicle carries 81mm Tucha optical/IR smoke grenade dischargers. */
+export function canDeployTuchaSmoke(t: GroundTarget): boolean {
+  if (t.destroyed || t.type.faction === 'nato') return false;
+  const k = t.type.kind;
+  const id = t.type.id;
+  return k === 'armour' || k === 'spaag' || id === 'sa-8-telar' || id === 'sa-11-telar' || id === 'sa-13-telar' || id === 't-80bv' || id === 't-72b' || id === 'bmp-2' || id === 'btr-80';
+}
+
+/** True if `target` (or a nearby unit within `radiusM`) is actively screening with Tucha smoke. */
+export function isTargetObscuredBySmoke(
+  target: GroundTarget,
+  ground: ReadonlyArray<GroundTarget>,
+  radiusM = 48,
+): boolean {
+  if (target.destroyed) return false;
+  if ((target.smokeRemainingS ?? 0) > 0) return true;
+  for (const g of ground) {
+    if (g.destroyed || (g.smokeRemainingS ?? 0) <= 0) continue;
+    if (Math.hypot(g.pos.x - target.pos.x, g.pos.y - target.pos.y) <= radiusM) return true;
+  }
+  return false;
+}
+
+/** True for mobile tracked/wheeled Soviet SAM TELARs capable of slow shoot-and-scoot relocation. */
+export function isMobileSamType(typeId: string): boolean {
+  return typeId === 'sa-8-telar' || typeId === 'sa-11-telar' || typeId === 'sa-6-tel';
+}
+
+/**
+ * Schedule a realistic, slow mobile SAM shoot-and-scoot relocation (`delayS` crew stow lag before moving 260–440 m).
+ * Returns true if scheduled.
+ */
+export function scheduleMobileSamScoot(
+  g: GroundTarget,
+  ground: ReadonlyArray<GroundTarget>,
+  groundAt: (x: number, y: number) => number,
+  rng: Rng,
+  minDelayS = 18,
+  maxDelayS = 32,
+): boolean {
+  if (g.destroyed || !isMobileSamType(g.type.id) || g.scoot) return false;
+  const startGround = groundAt(g.pos.x, g.pos.y);
+  const requireDryLand = startGround > 0.2;
+  const pairedRadar = g.type.id === 'sa-6-tel'
+    ? ground.find((r) => !r.destroyed && r.type.id === 'sa-6-radar' && Math.hypot(r.pos.x - g.pos.x, r.pos.y - g.pos.y) < 3500)
+    : undefined;
+  const baseAng = rng.next() * Math.PI * 2;
+  const dist = 260 + rng.next() * 180;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const ang = baseAng + (attempt * Math.PI) / 4;
+    const dx = g.pos.x + Math.sin(ang) * dist;
+    const dy = g.pos.y + Math.cos(ang) * dist;
+    if (requireDryLand && groundAt(dx, dy) <= 0.25) continue;
+    if (pairedRadar && Math.hypot(dx - pairedRadar.pos.x, dy - pairedRadar.pos.y) > 3200) continue;
+    g.scoot = {
+      delayS: minDelayS + rng.next() * Math.max(0, maxDelayS - minDelayS),
+      destX: dx,
+      destY: dy,
+      active: false,
+      done: false,
+    };
+    return true;
+  }
+  return false;
 }

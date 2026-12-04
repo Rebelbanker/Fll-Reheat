@@ -1,11 +1,18 @@
-import { length, scale, sub, type Vec3 } from '../vec';
+import { DEG, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
+import { atmosphere } from '../atmosphere';
 import { K_OPTICAL, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
+import { daylightVisualFactor } from '../sensors/observe';
+import { transmission, type AtmosphereField } from '../sensors/transmission';
+import type { DamageSpec } from './damage';
+import { shellVsJet } from './gun';
 import type { GroundTarget } from './groundTargets';
 import { closestApproach } from './missileFlight';
 
 // Historically accurate 1986 Soviet Northern Fleet naval anti-aircraft artillery (AAA) & CIWS simulation.
 // Every ship class in content/ground/targets.json carries its real 1986 deck gun & CIWS battery
-// (caliber, mount count, muzzle velocity, effective AA range, radar vs optical fire control, burst doctrine).
+// (caliber, mount count, muzzle velocity, effective AA range, radar vs optical fire control, burst doctrine,
+// 3D turret slew rate limits, tracking rate dispersion, radar-vs-optical acquisition delay, Sky Shadow ECM &
+// weather degradation, and IADS cold-surprise / Mach-1 acoustic arrival response times).
 // Pure simulation module — zero Three.js or DOM imports.
 
 export type NavalGunKind = 'dp-flak' | 'autocannon' | 'ciws';
@@ -41,6 +48,14 @@ export interface NavalGunMountSpec {
   antiOrdnance: boolean;
   /** Damage points per direct hit / close proximity burst. */
   damagePoints: number;
+  /** Physical turret/mount angular traverse limit (deg/s). */
+  maxSlewDegS: number;
+  /** Steady fire-control tracking rate above which lead dispersion grows quadratically (deg/s). */
+  trackRateDegS: number;
+  /** Baseline continuous-LOS time required for an alerted director to settle lock (s). */
+  acquireTimeS: number;
+  /** Extra crew/director reaction delay when unalerted by IADS radar or prior gunfire (s). */
+  surpriseDelayS: number;
 }
 
 export interface ShipGunProfile {
@@ -66,6 +81,10 @@ const AK_130: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 20,
   antiOrdnance: false,
   damagePoints: 34,
+  maxSlewDegS: 25,
+  trackRateDegS: 18,
+  acquireTimeS: 2.2,
+  surpriseDelayS: 3.0,
 };
 
 const AK_100: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -84,6 +103,10 @@ const AK_100: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 16,
   antiOrdnance: false,
   damagePoints: 26,
+  maxSlewDegS: 30,
+  trackRateDegS: 22,
+  acquireTimeS: 2.0,
+  surpriseDelayS: 3.0,
 };
 
 const SM_5_1: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -102,6 +125,10 @@ const SM_5_1: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 15,
   antiOrdnance: false,
   damagePoints: 25,
+  maxSlewDegS: 18,
+  trackRateDegS: 14,
+  acquireTimeS: 3.0,
+  surpriseDelayS: 4.5,
 };
 
 const AK_726: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -120,6 +147,10 @@ const AK_726: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 12,
   antiOrdnance: false,
   damagePoints: 18,
+  maxSlewDegS: 35,
+  trackRateDegS: 24,
+  acquireTimeS: 1.9,
+  surpriseDelayS: 3.0,
 };
 
 const AK_725: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -138,6 +169,10 @@ const AK_725: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 8,
   antiOrdnance: false,
   damagePoints: 14,
+  maxSlewDegS: 40,
+  trackRateDegS: 26,
+  acquireTimeS: 1.8,
+  surpriseDelayS: 3.0,
 };
 
 const ZIF_31B: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -156,6 +191,10 @@ const ZIF_31B: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 6,
   antiOrdnance: false,
   damagePoints: 13,
+  maxSlewDegS: 28,
+  trackRateDegS: 16,
+  acquireTimeS: 3.2,
+  surpriseDelayS: 4.5,
 };
 
 const V_11: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -174,6 +213,10 @@ const V_11: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 0,
   antiOrdnance: false,
   damagePoints: 9,
+  maxSlewDegS: 32,
+  trackRateDegS: 18,
+  acquireTimeS: 3.0,
+  surpriseDelayS: 4.5,
 };
 
 const M_2M3M: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -192,6 +235,10 @@ const M_2M3M: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 0,
   antiOrdnance: false,
   damagePoints: 7,
+  maxSlewDegS: 40,
+  trackRateDegS: 20,
+  acquireTimeS: 2.8,
+  surpriseDelayS: 4.5,
 };
 
 const AK_630: Omit<NavalGunMountSpec, 'mounts'> = {
@@ -210,6 +257,10 @@ const AK_630: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 0,
   antiOrdnance: true,
   damagePoints: 8,
+  maxSlewDegS: 70,
+  trackRateDegS: 42,
+  acquireTimeS: 1.1,
+  surpriseDelayS: 2.2,
 };
 
 /** Soviet ZSU-23-4 Shilka quad 23mm AZP-23 radar-guided SPAAG (1RL33 Gun Dish). */
@@ -229,14 +280,46 @@ const AZP_23_SHILKA: Omit<NavalGunMountSpec, 'mounts'> = {
   flakRadiusM: 0,
   antiOrdnance: false,
   damagePoints: 6,
+  maxSlewDegS: 60,
+  trackRateDegS: 34,
+  acquireTimeS: 1.5,
+  surpriseDelayS: 3.5,
 };
 
-/** Land-based Soviet AAA / SPAAG gun profiles stepped alongside warship batteries. */
+/** NATO M163 VADS 20mm M61 Vulcan SPAAG (optical lead + range-only AN/VPS-2 radar). */
+const M163_VADS_20MM: Omit<NavalGunMountSpec, 'mounts'> = {
+  weapon: 'M61 Vulcan 20mm (VADS)',
+  caliberMm: 20,
+  kind: 'autocannon',
+  muzzleVelMs: 1030,
+  maxRangeM: 2_200,
+  minRangeM: 120,
+  maxAltM: 1_600,
+  radarGuided: false,
+  salvoIntervalS: 0.08,
+  burstDurationS: 1.8,
+  cooldownS: 2.2,
+  spreadRad: 0.019,
+  flakRadiusM: 0,
+  antiOrdnance: false,
+  damagePoints: 5,
+  maxSlewDegS: 75,
+  trackRateDegS: 45,
+  acquireTimeS: 1.4,
+  surpriseDelayS: 2.5,
+};
+
+/** Land-based AAA / SPAAG gun profiles (Soviet & NATO) stepped alongside warship batteries. */
 export const GROUND_AAA_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
   'zsu-23-4': {
     shipClass: 'ZSU-23-4 Shilka SPAAG',
     summary: '4x 23mm AZP-23 autocannon (1RL33 Gun Dish radar)',
     batteries: [{ ...AZP_23_SHILKA, mounts: 1 }],
+  },
+  'm163-vads': {
+    shipClass: 'M163 VADS 20mm SPAAG',
+    summary: '1x6 20mm M61 Vulcan rotary cannon (optical / range-only AN/VPS-2)',
+    batteries: [{ ...M163_VADS_20MM, mounts: 1 }],
   },
 };
 
@@ -332,7 +415,18 @@ export const NAVAL_GUN_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
     shipClass: 'Aist-class Assault Hovercraft (Proj. 1232.1)',
     summary: '2x2 30mm AK-230 radar/optical autocannons (MR-104 Drum Tilt)',
     batteries: [
-      { ...AK_630, weapon: 'AK-230', kind: 'autocannon', antiOrdnance: false, salvoIntervalS: 0.14, mounts: 2 },
+      {
+        ...AK_630,
+        weapon: 'AK-230',
+        kind: 'autocannon',
+        antiOrdnance: false,
+        salvoIntervalS: 0.14,
+        maxSlewDegS: 50,
+        trackRateDegS: 30,
+        acquireTimeS: 1.6,
+        surpriseDelayS: 3.0,
+        mounts: 2,
+      },
     ],
   },
   'ship-ondatra': {
@@ -362,6 +456,7 @@ export const NAVAL_GUN_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
 export interface NavalProjectile {
   id: number;
   shipUid: string;
+  faction?: 'soviet' | 'nato';
   weapon: string;
   kind: NavalGunKind;
   caliberMm: number;
@@ -386,25 +481,135 @@ export interface FlakBurstEvent {
   maxAgeS: number;
 }
 
+export interface NavalHitDetail {
+  targetId: string;
+  weapon: string;
+  shipUid: string;
+  caliberMm: number;
+  damagePoints: number;
+  kind: 'direct' | 'flak';
+  pos: Vec3;
+  prevPos: Vec3;
+  vel: Vec3;
+  flakRadiusM: number;
+}
+
+export interface AaaSpotReport {
+  sourceUid: string;
+  sourceName: string;
+  sourceTypeId: string;
+  faction: 'soviet' | 'nato';
+  sourcePos: Vec3;
+  targetId: string;
+  targetPos: Vec3;
+  targetVel: Vec3;
+  isPlayer: boolean;
+  radarGuided: boolean;
+}
+
 export interface NavalFireOutcome {
-  playerHits: Array<{ weapon: string; shipUid: string; caliberMm: number; damagePoints: number; pos: Vec3 }>;
+  playerHits: NavalHitDetail[];
+  aiHits: NavalHitDetail[];
   interceptedOrdnanceIds: string[];
+  /** Brief AAA / SPAAG visual or radar spot reports emitted for delayed, coarse GCI fighter vectoring. */
+  spottedContacts: AaaSpotReport[];
   newShots: number;
   newBursts: number;
+}
+
+/** Instantaneous line-of-sight angular crossing rate (deg/s) of a target relative to an origin. */
+export function computeCrossingRateDegS(origin: Vec3, targetPos: Vec3, targetVel: Vec3): number {
+  const rel = sub(targetPos, origin);
+  const r = length(rel);
+  if (r < 1) return 0;
+  const u = scale(rel, 1 / r);
+  const vRad = dot(targetVel, u);
+  const vPerp = sub(targetVel, scale(u, vRad));
+  return (length(vPerp) / r) / DEG;
+}
+
+/**
+ * Advance acoustic warning range (m) at which an unalerted AAA crew hears an approaching jet ahead
+ * of its arrival. Subsonic jets telegraph engine noise up to 4 km out; near/above Mach 1 the acoustic
+ * wave lags behind the nose so unalerted crews receive zero advance warning ahead of overhead passage.
+ */
+export function acousticWarningRangeM(mach: number): number {
+  if (mach <= 0.72) return 4_000;
+  if (mach >= 0.92) return 0;
+  return 4_000 * (1 - (mach - 0.72) / 0.20);
+}
+
+function slewDirection(cur: Vec3, target: Vec3, maxStepRad: number): Vec3 {
+  const a = normalize(cur);
+  const b = normalize(target);
+  const d = clamp(dot(a, b), -1, 1);
+  const ang = Math.acos(d);
+  if (ang <= maxStepRad || ang < 1e-6) return b;
+  const f = Math.min(1, maxStepRad / ang);
+  if (ang > Math.PI - 1e-4) {
+    const up: Vec3 = Math.abs(a.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+    const ortho = normalize(cross(a, up));
+    return normalize(add(scale(a, Math.cos(maxStepRad)), scale(ortho, Math.sin(maxStepRad))));
+  }
+  const sinAng = Math.sin(ang);
+  const w0 = Math.sin((1 - f) * ang) / sinAng;
+  const w1 = Math.sin(f * ang) / sinAng;
+  return normalize(add(scale(a, w0), scale(b, w1)));
 }
 
 interface BatteryRuntime {
   burstLeftS: number;
   cooldownLeftS: number;
   shotTimerS: number;
+  targetId: string | null;
+  wakeS: number;
+  acquireS: number;
+  lostS: number;
+  aimDir: Vec3 | null;
+  lastSlewLagDeg: number;
+  lastOmegaDegS: number;
+  lastAcquireRequiredS: number;
 }
 
 export interface NavalThreatTarget {
+  id?: string;
   pos: Vec3;
   vel: Vec3;
   /** Normal load factor (G) — hard maneuvering increases AAA ballistic lead error. */
   nz: number;
   alive: boolean;
+  /** Optional body attitude + 3D damage boxes for exact swept ray-box intersections. */
+  q?: Quat;
+  team?: 'blue' | 'red';
+  damageSpec?: DamageSpec;
+  /** Active X-band ECM jamming power (dB) degrading radar-guided AAA lock & dispersion. */
+  ecmDb?: number;
+}
+
+export interface NavalGunStepOptions {
+  air?: AtmosphereField | null;
+  /**
+   * Confirmed Soviet IADS radar tracks (EWR, warship surveillance radars, MiG-31/A-50).
+   * Providing this array enables unalerted cold-surprise physics; omitting it defaults units to alerted action-stations.
+   */
+  cuedTargets?: ReadonlyArray<{ targetId: string; pos: Vec3; branch?: 'vmf' | 'pvo' | 'army' }>;
+  /** Recent combat/explosion/SAM launch positions that immediately alert AAA crews within 18 km. */
+  alertSources?: ReadonlyArray<Vec3>;
+  /** NATO IADS/AWACS cued Soviet targets passed into `NavalGunSystem.step()` for `m163-vads` crew alerting. */
+  natoCuedTargets?: ReadonlyArray<{ targetId: string; pos: Vec3 }>;
+  /** World sun direction vector so optical AAA/SPAAG mounts degrade realistically at twilight/night. */
+  sunDir?: Vec3;
+}
+
+export interface BatteryDiagnosticState {
+  targetId: string | null;
+  acquireS: number;
+  acquireRequiredS: number;
+  aimDir: Vec3 | null;
+  slewLagDeg: number;
+  omegaDegS: number;
+  alerted: boolean;
+  alertLeftS: number;
 }
 
 export interface IncomingOrdnance {
@@ -426,8 +631,16 @@ export class NavalGunSystem {
   readonly projectiles: NavalProjectile[] = [];
   readonly bursts: FlakBurstEvent[] = [];
   private readonly runtime = new Map<string, BatteryRuntime>();
+  private readonly unitAlertS = new Map<string, number>();
+  private readonly spotCooldownS = new Map<string, number>();
+  private readonly activeRadarLockedMap = new Map<string, Set<string>>();
   private nextId = 1;
   private rngState = 0x51a7_9f23;
+
+  /** UIDs of radar-guided AAA/SPAAG units (e.g. ZSU-23-4 Gun Dish) actively tracking `targetId`. */
+  activeRadarLockUids(targetId = 'me'): Set<string> {
+    return new Set(this.activeRadarLockedMap.get(targetId));
+  }
 
   private rand(): number {
     // Fast deterministic xorshift32
@@ -447,10 +660,48 @@ export class NavalGunSystem {
     this.projectiles.length = 0;
     this.bursts.length = 0;
     this.runtime.clear();
+    this.unitAlertS.clear();
+    this.spotCooldownS.clear();
+  }
+
+  /** Whether `shipUid` is currently on combat alert (true when no IADS surprise tracking has been triggered yet is false). */
+  isUnitAlerted(shipUid: string): boolean {
+    return (this.unitAlertS.get(shipUid) ?? 0) > 0;
+  }
+
+  /** Read-only fire-control & turret slew diagnostics for a specific unit battery. */
+  batteryState(shipUid: string, batteryIndex = 0): BatteryDiagnosticState | null {
+    const rt = this.runtime.get(`${shipUid}:${batteryIndex}`);
+    if (!rt) return null;
+    const alertLeftS = this.unitAlertS.get(shipUid) ?? 0;
+    return {
+      targetId: rt.targetId,
+      acquireS: rt.acquireS,
+      acquireRequiredS: rt.lastAcquireRequiredS,
+      aimDir: rt.aimDir ? { ...rt.aimDir } : null,
+      slewLagDeg: rt.lastSlewLagDeg,
+      omegaDegS: rt.lastOmegaDegS,
+      alerted: alertLeftS > 0,
+      alertLeftS,
+    };
+  }
+
+  private setUnitAlert(uid: string, durationS: number): void {
+    const prev = this.unitAlertS.get(uid) ?? 0;
+    if (durationS > prev) this.unitAlertS.set(uid, durationS);
+  }
+
+  private alertUnitAndSiblings(uid: string, pos: Vec3, units: ReadonlyArray<{ ship: GroundTarget }>, durationS: number): void {
+    this.setUnitAlert(uid, durationS);
+    for (const u of units) {
+      if (u.ship.uid === uid) continue;
+      const d = Math.hypot(u.ship.pos.x - pos.x, u.ship.pos.y - pos.y);
+      if (d <= 4_000) this.setUnitAlert(u.ship.uid, durationS);
+    }
   }
 
   /**
-   * Step all Soviet warship AAA & CIWS batteries against the player aircraft and any incoming ordnance.
+   * Step all Soviet warship AAA & CIWS batteries against the player, allied NATO AI aircraft, and incoming ordnance.
    * Holds fire cleanly when `hostilitiesOpen === false` (e.g., Turn 1 peacetime overflight).
    */
   step(
@@ -461,13 +712,38 @@ export class NavalGunSystem {
     hostilitiesOpen: boolean,
     los?: LosTerrain | null,
     groundAt?: (x: number, y: number) => number,
+    aiTargets?: ReadonlyArray<NavalThreatTarget & { id: string }>,
+    opts?: NavalGunStepOptions,
   ): NavalFireOutcome {
     const outcome: NavalFireOutcome = {
       playerHits: [],
+      aiHits: [],
       interceptedOrdnanceIds: [],
+      spottedContacts: [],
       newShots: 0,
       newBursts: 0,
     };
+    this.activeRadarLockedMap.clear();
+
+    for (const [sk, left] of this.spotCooldownS) {
+      const rem = left - dt;
+      if (rem <= 0) this.spotCooldownS.delete(sk);
+      else this.spotCooldownS.set(sk, rem);
+    }
+
+    const liveBlueTargets: Array<{ target: NavalThreatTarget; isPlayer: boolean; targetId: string; prevPos: Vec3 }> = [];
+    const liveRedTargets: Array<{ target: NavalThreatTarget; isPlayer: boolean; targetId: string; prevPos: Vec3 }> = [];
+    if (player.alive) {
+      liveBlueTargets.push({ target: player, isPlayer: true, targetId: player.id ?? 'me', prevPos: sub(player.pos, scale(player.vel, dt)) });
+    }
+    if (aiTargets) {
+      for (const ai of aiTargets) {
+        if (!ai.alive) continue;
+        const entry = { target: ai, isPlayer: false, targetId: ai.id, prevPos: sub(ai.pos, scale(ai.vel, dt)) };
+        if ((ai.team ?? 'blue') === 'red') liveRedTargets.push(entry);
+        else liveBlueTargets.push(entry);
+      }
+    }
 
     // 1. Advance existing flak clouds
     for (let i = this.bursts.length - 1; i >= 0; i--) {
@@ -488,7 +764,11 @@ export class NavalGunSystem {
       p.vel.z -= 9.81 * dt;
 
       const surfaceZ = groundAt ? Math.max(0, groundAt(p.pos.x, p.pos.y)) : (los ? Math.max(0, los.heightAt(p.pos.x, p.pos.y)) : 0);
-      let remove = p.ageS >= p.maxLifeS || p.pos.z <= surfaceZ;
+      const midX = 0.5 * (prevPos.x + p.pos.x);
+      const midY = 0.5 * (prevPos.y + p.pos.y);
+      const midZ = 0.5 * (prevPos.z + p.pos.z);
+      const midSurfaceZ = groundAt ? Math.max(0, groundAt(midX, midY)) : (los ? Math.max(0, los.heightAt(midX, midY)) : 0);
+      let remove = p.ageS >= p.maxLifeS || p.pos.z <= surfaceZ || midZ <= midSurfaceZ;
 
       // CIWS anti-ordnance interception check (swept direct-impact 30mm shell vs free-fall ordnance: 2.0 m physical radius;
       // anti-ship missiles with visualCiwsOnly=true are resolved authoritatively in Engagement.stepMissile).
@@ -506,38 +786,77 @@ export class NavalGunSystem {
         }
       }
 
-      // Check player hit or proximity flak burst using swept closest-approach (accurate physical hitboxes, zero tunneling!)
-      if (!remove && player.alive) {
-        const playerPrev = sub(player.pos, scale(player.vel, dt));
-        const dist = closestApproach(sub(prevPos, playerPrev), sub(stepVel, player.vel), dt).distanceM;
+      // Check opposing aircraft hit or proximity flak burst using 3D swept closest-approach & damage boxes
+      const projTargets = p.faction === 'nato' ? liveRedTargets : liveBlueTargets;
+      if (!remove && projTargets.length > 0) {
         if (p.flakRadiusM > 0) {
-          // Proximity-fuzed DP shell bursts near aircraft OR at end of fuze flight time
-          const fuzeTrigger = dist <= p.flakRadiusM * 1.15 || p.ageS >= p.maxLifeS - dt * 1.5;
+          let minDist = Infinity;
+          const targetDists: number[] = new Array(projTargets.length);
+          for (let ti = 0; ti < projTargets.length; ti++) {
+            const lt = projTargets[ti]!;
+            const d = closestApproach(sub(prevPos, lt.prevPos), sub(stepVel, lt.target.vel), dt).distanceM;
+            targetDists[ti] = d;
+            if (d < minDist) minDist = d;
+          }
+          const fuzeTrigger = minDist <= p.flakRadiusM * 1.15 || p.ageS >= p.maxLifeS - dt * 1.5;
           if (fuzeTrigger && p.ageS > 0.35) {
             this.pushBurst(p.pos, p.caliberMm, p.weapon, p.shipUid, p.caliberMm >= 100 ? 4.2 : 3.0);
             outcome.newBursts++;
-            if (dist <= p.flakRadiusM) {
-              const falloff = Math.max(0.18, 1 - dist / p.flakRadiusM);
-              outcome.playerHits.push({
-                weapon: p.weapon,
-                shipUid: p.shipUid,
-                caliberMm: p.caliberMm,
-                damagePoints: p.damagePoints * falloff,
-                pos: { ...p.pos },
-              });
+            for (let ti = 0; ti < projTargets.length; ti++) {
+              const dist = targetDists[ti]!;
+              if (dist <= p.flakRadiusM) {
+                const lt = projTargets[ti]!;
+                const falloff = Math.max(0.18, 1 - dist / p.flakRadiusM);
+                const detail: NavalHitDetail = {
+                  targetId: lt.targetId,
+                  weapon: p.weapon,
+                  shipUid: p.shipUid,
+                  caliberMm: p.caliberMm,
+                  damagePoints: p.damagePoints * falloff,
+                  kind: 'flak',
+                  pos: { ...p.pos },
+                  prevPos: { ...prevPos },
+                  vel: { ...stepVel },
+                  flakRadiusM: p.flakRadiusM,
+                };
+                if (lt.isPlayer) outcome.playerHits.push(detail);
+                else outcome.aiHits.push(detail);
+              }
             }
             remove = true;
           }
-        } else if (dist <= 5.5) {
-          // Direct-impact 25/30/37mm autocannon / CIWS round against aircraft (~11.3-11.7 m wingspan -> 5.5 m half-span)
-          outcome.playerHits.push({
-            weapon: p.weapon,
-            shipUid: p.shipUid,
-            caliberMm: p.caliberMm,
-            damagePoints: p.damagePoints,
-            pos: { ...p.pos },
-          });
-          remove = true;
+        } else {
+          const shellStub = { pos: p.pos, prevPos, vel: stepVel, ageS: p.ageS, tracer: false, incendiary: false, by: p.shipUid };
+          for (let ti = 0; ti < projTargets.length; ti++) {
+            const lt = projTargets[ti]!;
+            const t = lt.target;
+            let hitPos: Vec3 | null = null;
+            if (t.damageSpec && t.q) {
+              const boxStrike = shellVsJet(shellStub, { pos: lt.prevPos, vel: t.vel, q: t.q }, { pos: t.pos, vel: t.vel, q: t.q }, t.damageSpec);
+              if (boxStrike) hitPos = add(t.pos, qRotate(t.q, boxStrike.entryBody));
+            } else {
+              const dist = closestApproach(sub(prevPos, lt.prevPos), sub(stepVel, t.vel), dt).distanceM;
+              if (dist <= 5.5) hitPos = { ...p.pos };
+            }
+            if (hitPos) {
+              const detail: NavalHitDetail = {
+                targetId: lt.targetId,
+                weapon: p.weapon,
+                shipUid: p.shipUid,
+                caliberMm: p.caliberMm,
+                damagePoints: p.damagePoints,
+                kind: 'direct',
+                pos: hitPos,
+                prevPos: { ...prevPos },
+                vel: { ...stepVel },
+                flakRadiusM: 0,
+              };
+              if (lt.isPlayer) outcome.playerHits.push(detail);
+              else outcome.aiHits.push(detail);
+              remove = true;
+              break;
+            }
+          }
         }
       }
 
@@ -546,13 +865,86 @@ export class NavalGunSystem {
 
     if (!hostilitiesOpen) return outcome;
 
-    // 3. Fire live Soviet warship gun & CIWS batteries + land-based ZSU-23-4 Shilka SPAAGs within historical envelopes
+    // Collect live armed units once per tick (Soviet warships + ZSU-23-4 AND NATO M163 VADS)
+    const armedUnits: Array<{ ship: GroundTarget; isShip: boolean; faction: 'soviet' | 'nato'; profile: ShipGunProfile }> = [];
     for (const ship of ships) {
-      if (ship.destroyed || ship.type.faction === 'nato') continue;
+      if (ship.destroyed) continue;
+      const faction: 'soviet' | 'nato' = ship.type.faction === 'nato' ? 'nato' : 'soviet';
       const isShip = ship.type.kind === 'ship';
       const profile = isShip ? NAVAL_GUN_PROFILES[ship.type.id] : GROUND_AAA_PROFILES[ship.type.id];
       if (!profile || profile.batteries.length === 0) continue;
+      armedUnits.push({ ship, isShip, faction, profile });
+    }
 
+    // 2.5 Update IADS radar cueing, combat shock, and Mach-1 acoustic arrival alert timers
+    const surpriseMode = opts?.cuedTargets !== undefined || opts?.natoCuedTargets !== undefined;
+    const cuedTargets = opts?.cuedTargets ?? [];
+    const natoCuedTargets = opts?.natoCuedTargets ?? [];
+    const cuedVmfIds = new Set<string>();
+    const cuedArmyIds = new Set<string>();
+    const cuedNatoIds = new Set<string>();
+    for (const c of cuedTargets) {
+      if (!c.branch || c.branch === 'vmf') cuedVmfIds.add(c.targetId);
+      if (!c.branch || c.branch === 'army') cuedArmyIds.add(c.targetId);
+    }
+    for (const nc of natoCuedTargets) {
+      cuedNatoIds.add(nc.targetId);
+    }
+    if (surpriseMode) {
+      for (const [uid, left] of this.unitAlertS) {
+        const rem = left - dt;
+        if (rem <= 0) this.unitAlertS.delete(uid);
+        else this.unitAlertS.set(uid, rem);
+      }
+      const alertSources = opts?.alertSources ?? [];
+      for (const u of armedUnits) {
+        const upos = u.ship.pos;
+        if (u.faction === 'soviet') {
+          const unitBranch = u.isShip ? 'vmf' : 'army';
+          for (const c of cuedTargets) {
+            if (c.branch && c.branch !== unitBranch) continue;
+            if (Math.hypot(c.pos.x - upos.x, c.pos.y - upos.y) <= 45_000) {
+              this.setUnitAlert(u.ship.uid, 180);
+              break;
+            }
+          }
+        } else {
+          for (const nc of natoCuedTargets) {
+            if (Math.hypot(nc.pos.x - upos.x, nc.pos.y - upos.y) <= 45_000) {
+              this.setUnitAlert(u.ship.uid, 180);
+              break;
+            }
+          }
+        }
+        for (const src of alertSources) {
+          if (Math.hypot(src.x - upos.x, src.y - upos.y) <= 18_000) {
+            this.setUnitAlert(u.ship.uid, 240);
+            break;
+          }
+        }
+        const unitTargets = u.faction === 'nato' ? liveRedTargets : liveBlueTargets;
+        for (const lt of unitTargets) {
+          const tgt = lt.target;
+          const soundSpeed = atmosphere(tgt.pos.z).soundSpeed;
+          const mach = length(tgt.vel) / Math.max(soundSpeed, 260);
+          const rel = sub(tgt.pos, upos);
+          const dist = length(rel);
+          const closingMs = dist > 1 ? -dot(tgt.vel, rel) / dist : 0;
+          const acousticLosClear = !los || lineOfSight(los, { x: upos.x, y: upos.y, z: upos.z + 6 }, tgt.pos, { k: K_OPTICAL }).clear;
+          const warnM = acousticWarningRangeM(mach) * (acousticLosClear ? 1.0 : 0.25);
+          if (dist <= warnM || (acousticLosClear && dist <= 900 && closingMs <= 60)) {
+            this.alertUnitAndSiblings(u.ship.uid, upos, armedUnits.filter((x) => x.faction === u.faction), 180);
+            break;
+          }
+        }
+      }
+    }
+
+    // 3. Fire live Soviet & NATO AAA / CIWS / SPAAG batteries + emit temporary spot reports
+    const air = opts?.air ?? null;
+    for (const { ship, isShip, faction, profile } of armedUnits) {
+      const unitTargets = faction === 'nato' ? liveRedTargets : liveBlueTargets;
+      const cuedSet = faction === 'nato' ? cuedNatoIds : (isShip ? cuedVmfIds : cuedArmyIds);
       const shipLen = ship.type.sizeM[0] ?? 150;
       const shipBeam = ship.type.sizeM[1] ?? 18;
       const shipDeckH = isShip ? Math.max(8, (ship.type.sizeM[2] ?? 22) * 0.48) : Math.max(2.6, ship.type.sizeM[2] ?? 2.6);
@@ -561,6 +953,7 @@ export class NavalGunSystem {
       const fwdY = Math.cos(ship.headingRad);
       const rightX = fwdY;
       const rightY = -fwdX;
+      const checkOrigin: Vec3 = { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z + shipDeckH };
 
       for (let bi = 0; bi < profile.batteries.length; bi++) {
         const bat = profile.batteries[bi]!;
@@ -569,24 +962,39 @@ export class NavalGunSystem {
         const key = `${ship.uid}:${bi}`;
         let rt = this.runtime.get(key);
         if (!rt) {
-          rt = { burstLeftS: bat.burstDurationS * (0.4 + this.rand() * 0.6), cooldownLeftS: this.rand() * 1.2, shotTimerS: 0 };
+          rt = {
+            burstLeftS: bat.burstDurationS * (0.75 + this.rand() * 0.25),
+            cooldownLeftS: 0,
+            shotTimerS: 0,
+            targetId: null,
+            wakeS: 0,
+            acquireS: 0,
+            lostS: 0,
+            aimDir: null,
+            lastSlewLagDeg: 0,
+            lastOmegaDegS: 0,
+            lastAcquireRequiredS: bat.acquireTimeS,
+          };
           this.runtime.set(key, rt);
         }
 
-        // Pick target: CIWS prioritizes incoming ordnance within 2.2 km heading toward this ship, else player aircraft
+        // Pick target: CIWS prioritizes incoming ordnance within 2.2 km heading toward this ship, else closest LOS aircraft
         let aimPos: Vec3 | null = null;
         let aimVel: Vec3 | null = null;
         let aimNz = 1;
         let targetOrdId: string | undefined;
+        let selectedId: string | null = null;
+        let selectedTargetId: string | null = null;
+        let selectedIsPlayer = false;
+        let selectedEcmDb = 0;
 
-        if (bat.antiOrdnance && ordnance.length > 0) {
+        if (bat.antiOrdnance && ordnance.length > 0 && faction === 'soviet') {
           // Real MR-123 Bass Tilt + AK-630 effective engagement window against sea-skimming ordnance: ~2.2 km down to 180 m
           let bestDist = Math.min(bat.maxRangeM, 2_200);
           for (const o of ordnance) {
             const rel = sub(o.pos, ship.pos);
             const d = length(rel);
             if (d >= bat.minRangeM && d <= bestDist && o.pos.z > 2 && o.pos.z <= bat.maxAltM) {
-              // Closing check (ordnance approaching this ship)
               const closing = -(rel.x * o.vel.x + rel.y * o.vel.y + rel.z * o.vel.z) / Math.max(d, 1);
               if (closing > 40) {
                 bestDist = d;
@@ -594,29 +1002,172 @@ export class NavalGunSystem {
                 aimVel = o.vel;
                 aimNz = 1;
                 targetOrdId = o.id;
+                selectedId = `ord:${o.id}`;
               }
             }
           }
         }
 
-        if (!aimPos && player.alive) {
-          const d = length(sub(player.pos, ship.pos));
-          if (d >= bat.minRangeM && d <= bat.maxRangeM && player.pos.z >= 10 && player.pos.z <= bat.maxAltM) {
-            aimPos = player.pos;
-            aimVel = player.vel;
-            aimNz = player.nz;
+        if (!aimPos && unitTargets.length > 0) {
+          let bestRange = Infinity;
+          for (const lt of unitTargets) {
+            const tgt = lt.target;
+            const d = length(sub(tgt.pos, ship.pos));
+            if (d < bat.minRangeM || d > bat.maxRangeM || tgt.pos.z < 10 || tgt.pos.z > bat.maxAltM) continue;
+            if (d < bestRange && (!los || lineOfSight(los, checkOrigin, tgt.pos, { k: K_OPTICAL }).clear)) {
+              bestRange = d;
+              aimPos = tgt.pos;
+              aimVel = tgt.vel;
+              aimNz = tgt.nz;
+              selectedId = lt.targetId;
+              selectedTargetId = lt.targetId;
+              selectedIsPlayer = lt.isPlayer;
+              selectedEcmDb = tgt.ecmDb ?? 0;
+            }
           }
         }
 
-        if (!aimPos || !aimVel) {
+        // Terrain line-of-sight check for anti-ordnance
+        if (aimPos && targetOrdId && los && !lineOfSight(los, checkOrigin, aimPos, { k: K_OPTICAL }).clear) {
+          aimPos = null;
+        }
+
+        // Optical mounts suffer heavy weather / cloud / rain & night obscuration (radar mounts shoot cleanly through cloud & dark)
+        let visClarity = 1.0;
+        if (aimPos && !bat.radarGuided) {
+          if (opts?.sunDir) {
+            const dayFrac = daylightVisualFactor(opts.sunDir.z, false);
+            if (dayFrac < 0.35 && length(sub(aimPos, checkOrigin)) > 2_200 * Math.max(0.25, dayFrac * 2)) {
+              aimPos = null;
+            } else {
+              visClarity *= Math.max(0.35, dayFrac);
+            }
+          }
+          if (aimPos && air) {
+            const visT = transmission(air, checkOrigin, aimPos, 'visible').t;
+            if (visT < 0.08) {
+              aimPos = null;
+            } else {
+              visClarity *= clamp(Math.sqrt(visT), 0.35, 1.0);
+            }
+          }
+          visClarity = clamp(visClarity, 0.25, 1.0);
+        }
+
+        // Unalerted optical gunners do not spot an undetected target until inside local visual spotting range
+        const unitAlerted = !surpriseMode || (this.unitAlertS.get(ship.uid) ?? 0) > 0 || (selectedTargetId !== null && cuedSet.has(selectedTargetId));
+        if (aimPos && surpriseMode && !unitAlerted && !bat.radarGuided && !targetOrdId) {
+          if (length(sub(aimPos, checkOrigin)) > 2_600 * visClarity) {
+            aimPos = null;
+          }
+        }
+
+        if (!aimPos || !aimVel || !selectedId) {
           rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
+          rt.acquireS = Math.max(0, rt.acquireS - dt * 1.8);
+          rt.wakeS = Math.max(0, rt.wakeS - dt);
+          rt.lostS += dt;
+          if (rt.lostS > 1.2) {
+            rt.targetId = null;
+            rt.acquireS = 0;
+            rt.wakeS = 0;
+          }
           continue;
         }
 
-        // Terrain line-of-sight check: warships in fjords and ZSU-23-4 Shilkas CANNOT shoot through Icelandic mountains!
-        const checkOrigin: Vec3 = { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z + shipDeckH };
-        if (los && !lineOfSight(los, checkOrigin, aimPos, { k: K_OPTICAL, stepM: 350 }).clear) {
-          rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
+        if (rt.targetId !== selectedId) {
+          rt.targetId = selectedId;
+          rt.acquireS = 0;
+          rt.lostS = 0;
+        } else {
+          rt.lostS = 0;
+        }
+
+        // 2-pass supersonic ballistic lead & instantaneous angular crossing rate
+        const dist = length(sub(aimPos, checkOrigin));
+        const omegaDegS = computeCrossingRateDegS(checkOrigin, aimPos, aimVel);
+        const tof0 = dist / bat.muzzleVelMs;
+        const lead1 = add(aimPos, scale(aimVel, tof0));
+        const tof = length(sub(lead1, checkOrigin)) / bat.muzzleVelMs;
+        const leadPos: Vec3 = {
+          x: aimPos.x + aimVel.x * tof,
+          y: aimPos.y + aimVel.y * tof,
+          z: aimPos.z + aimVel.z * tof + 0.5 * 9.81 * tof * tof,
+        };
+        const desiredDir = normalize(sub(leadPos, checkOrigin));
+
+        // Seed resting turret orientation on first track (keeps real traverse inertia across retargets)
+        if (!rt.aimDir) {
+          const initEl = 12 * DEG;
+          const initAz = (!isShip || bat.mounts <= 1)
+            ? ship.headingRad
+            : ship.headingRad + Math.round((Math.atan2(desiredDir.x, desiredDir.y) - ship.headingRad) / (Math.PI / 2)) * (Math.PI / 2);
+          rt.aimDir = {
+            x: Math.sin(initAz) * Math.cos(initEl),
+            y: Math.cos(initAz) * Math.cos(initEl),
+            z: Math.sin(initEl),
+          };
+        }
+
+        // Effective director acquisition parameters (computed ahead of wake gate for accurate diagnostics)
+        const rateAcqMult = 1 + clamp((omegaDegS - 8) / bat.trackRateDegS, 0, 1.2) * (bat.radarGuided ? 0.45 : 0.95);
+        const ecmFrac = bat.radarGuided ? clamp(selectedEcmDb / 14, 0, 1) : 0;
+        const ecmAcqMult = 1 + 0.45 * ecmFrac;
+        const visAcqMult = !bat.radarGuided ? 1 / visClarity : 1.0;
+        const effAcquireS = bat.acquireTimeS * (targetOrdId ? 0.5 : 1.0) * (burningPenalty ? 1.8 : 1.0) * rateAcqMult * ecmAcqMult * visAcqMult;
+
+        // Cold-surprise wake-up gate: unalerted crews do not start slewing/locking until alerted or surpriseDelayS elapses
+        if (surpriseMode && !unitAlerted && !targetOrdId) {
+          rt.wakeS += dt;
+          rt.lastOmegaDegS = omegaDegS;
+          rt.lastSlewLagDeg = Math.acos(clamp(dot(rt.aimDir, desiredDir), -1, 1)) / DEG;
+          rt.lastAcquireRequiredS = effAcquireS + bat.surpriseDelayS;
+          if (rt.wakeS < bat.surpriseDelayS) {
+            if (rt.cooldownLeftS > 0) rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
+            continue;
+          }
+          this.alertUnitAndSiblings(ship.uid, ship.pos, armedUnits.filter((x) => x.faction === faction), 180);
+        }
+
+        // Continuous physical turret traverse (runs even during acquisition & barrel-cooling intervals)
+        const effSlewDegS = bat.maxSlewDegS * (burningPenalty ? 0.55 : 1.0);
+        rt.aimDir = slewDirection(rt.aimDir, desiredDir, effSlewDegS * DEG * dt);
+        const slewLagDeg = Math.acos(clamp(dot(rt.aimDir, desiredDir), -1, 1)) / DEG;
+        rt.lastSlewLagDeg = slewLagDeg;
+        rt.lastOmegaDegS = omegaDegS;
+        rt.lastAcquireRequiredS = effAcquireS;
+        rt.acquireS = Math.min(effAcquireS + 1, rt.acquireS + dt);
+        if (bat.radarGuided && !targetOrdId && selectedTargetId && rt.acquireS > 0.25 && rt.lostS < 0.8) {
+          let uidSet = this.activeRadarLockedMap.get(selectedTargetId);
+          if (!uidSet) {
+            uidSet = new Set<string>();
+            this.activeRadarLockedMap.set(selectedTargetId, uidSet);
+          }
+          uidSet.add(ship.uid);
+        }
+
+        if (!targetOrdId && selectedTargetId && rt.acquireS >= 0.35 * effAcquireS) {
+          const spotKey = `${ship.uid}:${selectedTargetId}`;
+          if ((this.spotCooldownS.get(spotKey) ?? 0) <= 0) {
+            this.spotCooldownS.set(spotKey, 2.0);
+            outcome.spottedContacts.push({
+              sourceUid: ship.uid,
+              sourceName: ship.type.name,
+              sourceTypeId: ship.type.id,
+              faction,
+              sourcePos: { ...ship.pos },
+              targetId: selectedTargetId,
+              targetPos: { ...aimPos },
+              targetVel: { ...aimVel },
+              isPlayer: selectedIsPlayer,
+              radarGuided: bat.radarGuided,
+            });
+          }
+        }
+
+        const maxFireErrDeg = bat.radarGuided ? 14 : 18;
+        if (rt.acquireS < effAcquireS || slewLagDeg > maxFireErrDeg) {
+          if (rt.cooldownLeftS > 0) rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
           continue;
         }
 
@@ -653,22 +1204,18 @@ export class NavalGunSystem {
           z: ship.pos.z + shipDeckH,
         };
 
-        const rel = sub(aimPos, origin);
-        const dist = length(rel);
-        const tof = dist / bat.muzzleVelMs;
-        // Ballistic lead with gravity compensation + realistic maneuvering error (jinking defeats AAA!)
-        const maneuverPenalty = 1 + Math.max(0, Math.abs(aimNz - 1) - 0.6) * 0.65;
-        const spread = bat.spreadRad * maneuverPenalty;
-        const leadPos: Vec3 = {
-          x: aimPos.x + aimVel.x * tof,
-          y: aimPos.y + aimVel.y * tof,
-          z: aimPos.z + aimVel.z * tof + 0.5 * 9.81 * tof * tof,
-        };
-        const dirVec = sub(leadPos, origin);
-        const dirLen = Math.max(1, length(dirVec));
-        const ux = dirVec.x / dirLen + this.randSigned() * spread;
-        const uy = dirVec.y / dirLen + this.randSigned() * spread;
-        const uz = dirVec.z / dirLen + this.randSigned() * spread;
+        // Fire along actual physical barrel direction (preserving slew lag) with crossing/jink/ECM/weather error
+        const rateRatio = omegaDegS / Math.max(bat.trackRateDegS, 1);
+        const crossingSpreadMult = clamp(1 + (bat.radarGuided ? 0.55 : 1.15) * rateRatio * rateRatio, 1, 4.5);
+        const tofFactor = clamp(tof / 1.5, 0.5, 2.2);
+        const maneuverPenalty = 1 + Math.max(0, Math.abs(aimNz - 1) - 0.5) * 0.55 * tofFactor;
+        const ecmSpreadMult = 1 + 0.50 * ecmFrac;
+        const visSpreadMult = !bat.radarGuided ? 1 + (1 - visClarity) * 0.85 : 1.0;
+        const spread = bat.spreadRad * crossingSpreadMult * maneuverPenalty * ecmSpreadMult * visSpreadMult;
+
+        const ux = rt.aimDir.x + this.randSigned() * spread;
+        const uy = rt.aimDir.y + this.randSigned() * spread;
+        const uz = rt.aimDir.z + this.randSigned() * spread;
         const norm = Math.max(1e-4, Math.hypot(ux, uy, uz));
 
         const maxLife = bat.flakRadiusM > 0
@@ -678,6 +1225,7 @@ export class NavalGunSystem {
         this.projectiles.push({
           id: this.nextId++,
           shipUid: ship.uid,
+          faction,
           weapon: bat.weapon,
           kind: bat.kind,
           caliberMm: bat.caliberMm,

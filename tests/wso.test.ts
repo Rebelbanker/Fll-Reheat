@@ -160,7 +160,7 @@ describe('proactive WSO / RIO realistic backseat duties', () => {
     expect(radar.mode).toBe('STT');
     expect(radar.lockedId).toBe('mig-1');
     const msgs1 = rio.drainMessages();
-    expect(msgs1.some((m) => m.startsWith('RIO: Bandit') && m.includes('Angels'))).toBe(true);
+    expect(msgs1.some((m) => m.startsWith('RIO: Bandit') && m.includes(',000 ft'))).toBe(true);
     expect(msgs1.some((m) => m.startsWith('RIO: Locked MiG-29 Fulcrum STT'))).toBe(true);
 
     // Check-six rear-quarter bandit triggers break call and automatic flare

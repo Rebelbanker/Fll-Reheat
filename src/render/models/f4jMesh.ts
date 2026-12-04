@@ -3,6 +3,7 @@ import {
   MeshStandardMaterial, SphereGeometry, Vector2, Vector3, type Material,
 } from 'three';
 import type { ProceduralAirframe } from './aircraftMeshes';
+import { aircraftSkinMaps } from '../pbrTextures';
 
 // 100% original procedural PBR 3D exterior model of the McDonnell Douglas F-4J Phantom II
 // (USMC VMFA-232 "Red Devils" Light Gull Grey over Insignia White scheme).
@@ -17,23 +18,27 @@ import type { ProceduralAirframe } from './aircraftMeshes';
 //   - Single large swept vertical fin + pivoting rudder (NOT twin fins!)
 //   - Iconic -23° anhedral (drooped) all-moving horizontal stabilators that animate with pitch/roll
 
-const pbr = (color: string, roughness: number, metalness: number) =>
-  new MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.85 });
+const SKIN = aircraftSkinMaps();
+const pbr = (color: string, roughness: number, metalness: number, skin = true) =>
+  new MeshStandardMaterial({
+    color, roughness, metalness, envMapIntensity: metalness > 0.5 ? 1.35 : 1.0,
+    ...(skin ? { bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap } : {}),
+  });
 
 const M = {
-  gullGrey: pbr('#aeb5bb', 0.48, 0.14),
-  white: pbr('#e2e6e9', 0.44, 0.10),
-  radomeBlack: pbr('#1c1f23', 0.52, 0.12),
-  antiGlare: pbr('#23272b', 0.86, 0.04),
-  titanium: pbr('#7a7874', 0.34, 0.78),
-  heatMetal: pbr('#4e4a47', 0.30, 0.84),
-  darkThroat: pbr('#121417', 0.90, 0.10),
-  canopyGlass: new MeshStandardMaterial({ color: '#1b2d3c', roughness: 0.08, metalness: 0.25, envMapIntensity: 1.4 }),
-  canopyFrame: pbr('#495057', 0.50, 0.30),
-  redFlash: pbr('#c52b28', 0.44, 0.12),
-  navyBlue: pbr('#1f3864', 0.48, 0.12),
-  yellowTip: pbr('#d8b22e', 0.48, 0.14),
-  gunMetal: pbr('#34393f', 0.40, 0.65),
+  gullGrey: pbr('#aeb5bb', 0.46, 0.18),
+  white: pbr('#e2e6e9', 0.42, 0.14),
+  radomeBlack: pbr('#1c1f23', 0.52, 0.12, false),
+  antiGlare: pbr('#23272b', 0.88, 0.04, false),
+  titanium: pbr('#84817c', 0.28, 0.84),
+  heatMetal: pbr('#544f4b', 0.26, 0.88),
+  darkThroat: pbr('#121417', 0.90, 0.10, false),
+  canopyGlass: new MeshStandardMaterial({ color: '#182b3b', roughness: 0.05, metalness: 0.28, envMapIntensity: 1.65 }),
+  canopyFrame: pbr('#495057', 0.48, 0.34, false),
+  redFlash: pbr('#c52b28', 0.44, 0.14, false),
+  navyBlue: pbr('#1f3864', 0.48, 0.14, false),
+  yellowTip: pbr('#d8b22e', 0.46, 0.16, false),
+  gunMetal: pbr('#34393f', 0.36, 0.72, false),
 };
 
 function quadPanel(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: number): BufferGeometry {

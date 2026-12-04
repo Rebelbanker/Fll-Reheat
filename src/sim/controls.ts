@@ -212,7 +212,8 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   const aileron = clamp(lerp(aDirect, aAssist, lam), -aMax, aMax);
 
   // ---- Yaw ----
-  const pedal = input.yaw * as.directRudderFraction * rMax;
+  // Signs differ: input.yaw + is the RIGHT pedal, rudder + is trailing edge LEFT (nose left), so a right pedal needs a negative rudder.
+  const pedal = -input.yaw * as.directRudderFraction * rMax;
   const rDirect = pedal + as.directYawDamper * fd.r;
   const rSteady = Math.abs(fd.roll) > 5 * DEG ? clamp((G0 * Math.cos(fd.gamma) * Math.sin(fd.roll)) / Math.max(V, 40), -0.5, 0.5) : 0;
   const rAssist = pedal + as.gainYawRate * (fd.r - rSteady) - as.gainSideslip * fd.beta;

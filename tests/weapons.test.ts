@@ -165,4 +165,75 @@ describe('stores in the flight model', () => {
     // Roll is positive right-wing-down; a heavy left wing goes down.
     expect(fly(one)).toBeLessThan(fly(NO_STORES) - 0.002);
   });
+
+  it('internal bay weapons add ZERO drag penalty (and zero Cd delta), while external pylon weapons incur realistic drag and supersonic penalties', () => {
+    const bayOnly = storesEffect(
+      resolveLoadout({
+        id: 'bay-only',
+        name: 'Bay Only',
+        blurb: '',
+        stores: [
+          { station: 'bay-1', weapon: 'mc-1000' },
+          { station: 'bay-2', weapon: 'mc-1000' },
+          { station: 'bay-3', weapon: 'mc-1000' },
+          { station: 'bay-4', weapon: 'mc-1000' },
+          { station: 'bay-5', weapon: 'mc-1000' },
+          { station: 'bay-6', weapon: 'mc-1000' },
+        ],
+      }, spec.stations!, weapons),
+    );
+    // 2.7 tonnes of internal bombs with doors shut: exact 0.000 m² aerodynamic drag penalty!
+    expect(bayOnly.massKg).toBeCloseTo(6 * 454, 6);
+    expect(bayOnly.dragAreaM2).toBe(0);
+    expect(bayOnly.rcsM2).toBe(0);
+
+    // Heavy external underwing bombs (strike-full = 6 bay + 4 pylon + 2 tip) add substantial wing-pylon-store drag!
+    const strikeBay = effectOf('strike-bay');
+    const strikeFull = effectOf('strike-full');
+    expect(strikeFull.dragAreaM2 - strikeBay.dragAreaM2).toBeGreaterThan(0.65);
+
+    // At high speed (Mach 1.15 dry military power), internal bay bombs hold speed vastly better than external pylon bombs!
+    const highSpeedCheck = (stores: StoresEffect) => {
+      const a = atmosphere(9000);
+      const sim = new Simulation(spec, flatRunwayWorld(runway, 0), {
+        pos: { x: 0, y: -60000, z: 9000 },
+        heading: 0,
+        speed: 1.15 * a.soundSpeed,
+        throttle: 0.78, // dry military power (just below reheat)
+        gearDown: false,
+        flapSetting: 0,
+        stores,
+      });
+      const initialCd = sim.state.data.cd;
+      run(sim, 25, () => ({ ...neutralInput(), throttle: 0.78, gearDown: false }));
+      return { finalMach: sim.state.data.mach, initialCd };
+    };
+
+    const cleanRes = highSpeedCheck(effectOf('clean'));
+    const bayRes = highSpeedCheck(bayOnly);
+    const extRes = highSpeedCheck(strikeFull);
+
+    // Bay-only internal bombs have identical initial Cd to clean airframe (zero drag penalty)
+    expect(bayRes.initialCd).toBeCloseTo(cleanRes.initialCd, 4);
+    // External pylon bombs markedly raise supersonic Cd and bleed Mach dramatically!
+    expect(extRes.initialCd).toBeGreaterThan(bayRes.initialCd + 0.025);
+    // About a tenth of a Mach number lost in 25 s. (Was 0.12 before the 2026-12-04 drag change left the clean jet less to spare.)
+    expect(extRes.finalMach).toBeLessThan(bayRes.finalMach - 0.1);
+  });
+
+  it('empty fitted external pylons retain residual drag after weapons are expended, whereas empty closed bomb bays return to zero drag', () => {
+    const fullStores = resolveLoadout(pickLoadout(spec, 'strike-full')!, spec.stations!, weapons);
+    const fittedExternal = fullStores.map((c) => c.station).filter((st) => st.kind !== 'bay' && (st.pylonDragAreaM2 > 0 || st.pylonMassKg > 0));
+    // After dropping all bombs (bay + pylons), keeping only wingtips + empty fitted pylons:
+    const afterDrop = storesEffect(fullStores.filter((c) => c.station.kind === 'wingtip'), 0, fittedExternal);
+    const tipsOnly = effectOf('sidewinders');
+    expect(afterDrop.dragAreaM2).toBeGreaterThan(tipsOnly.dragAreaM2 + 0.12);
+    expect(afterDrop.massKg).toBeGreaterThan(tipsOnly.massKg + 200);
+
+    // Dropping internal bay bombs and closing doors leaves ZERO residual drag vs wingtips-only:
+    const bayStores = resolveLoadout(pickLoadout(spec, 'strike-bay')!, spec.stations!, weapons);
+    const bayFitted = bayStores.map((c) => c.station).filter((st) => st.kind !== 'bay' && (st.pylonDragAreaM2 > 0 || st.pylonMassKg > 0));
+    const afterBayDrop = storesEffect(bayStores.filter((c) => c.station.kind === 'wingtip'), 0, bayFitted);
+    expect(afterBayDrop.dragAreaM2).toBeCloseTo(tipsOnly.dragAreaM2, 9);
+  });
 });

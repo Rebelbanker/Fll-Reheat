@@ -706,6 +706,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -733,6 +737,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -836,46 +844,6 @@
       }
     ]
   },
-  "countermeasures": {
-    "dispensers": [
-      {
-        "id": "cm-fl",
-        "name": "flare dispenser",
-        "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 32,
-        "posM": [
-          -3.67,
-          -0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -0.5,
-          -0.35,
-          0.8
-        ],
-        "ejectMs": 30
-      },
-      {
-        "id": "cm-ch",
-        "name": "chaff dispenser",
-        "kind": "chaff",
-        "cartridge": "rr-170",
-        "count": 32,
-        "posM": [
-          -3.67,
-          0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -1,
-          0.2,
-          0.2
-        ],
-        "ejectMs": 30
-      }
-    ]
-  },
   "visual": {
     "model": "ka-27.procedural",
     "yawDeg": 0,
@@ -927,7 +895,7 @@
         "limits.machMax"
       ],
       "status": "cited",
-      "note": "Kamov Ka-27 Helix published specs: coaxial rotor diameter 15.90 m, fuselage length 11.30 m, empty 6,500 kg, twin TV3-117VMA turboshafts, max ~145 kt."
+      "note": "Kamov Ka-27 Helix published specs: coaxial rotor diameter 15.90 m, fuselage length 11.30 m, empty 6,500 kg, twin TV3-117VMA turboshafts, max ~145 kt. Historical 1986 audit: shipboard ASW Ka-27PL Helix-A did not carry chaff/flare dispenser packs (unlike assault Ka-29TB)."
     },
     {
       "fields": [
@@ -941,8 +909,7 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."

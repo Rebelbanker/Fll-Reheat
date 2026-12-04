@@ -4,7 +4,7 @@ import { attitudeFromEuler, eulerFromQuat } from './attitude';
 import { computeAero } from './aero';
 import { ControlInput, FlightData, commandSurfaces, neutralInput } from './controls';
 import { EngineState, computeEngineOutput, newEngine, stepEngine } from './engine';
-import { heatMinutesLeft, stepHeatSoak, totalTempK } from './thermal';
+import { heatLimitActive, heatMinutesLeft, limiterHeat, stepHeatSoak, totalTempK } from './thermal';
 import { stepOverstress, throttleCeiling } from './structure';
 import { GearUnitState, computeGear, newGearStates } from './gear';
 import {
@@ -49,6 +49,8 @@ export interface SimState {
   heatSoak: number;
   /** Minutes until heatSoak reaches 1 at the present temperature, or null if not heating. */
   heatMinutesLeft: number | null;
+  /** True while the heat limit is holding the engines back (see thermal.ts). */
+  heatLimited: boolean;
   /** Airframe overstress from flying past the indicated-airspeed limit: 0 sound, 1 broken up. Never heals (structure.ts). */
   overstress: number;
   /** Highest throttle lever position the speed limiter allows this step (1 = not limiting; only with assist on). */
@@ -202,6 +204,7 @@ export class Simulation {
       nzInt: 0,
       heatSoak: 0,
       heatMinutesLeft: null,
+      heatLimited: false,
       overstress: 0,
       throttleLimit: 1,
       casRate: 0,
@@ -290,10 +293,18 @@ export class Simulation {
     for (let i = 0; i < nEng; i++) {
       const e = s.engines[i]!;
       const tf = fxd.thrust[i] ?? 1;
-      // A destroyed engine is shut down (it spools down as if starved of fuel); a hurt one gives only part of its thrust.
+      // A destroyed engine is shut down (it spools down as if starved of fuel); a hurt one loses reheat below 55% and scales dry thrust.
       stepEngine(spec, e, lever, hasFuel && tf > 0, dt);
-      computeEngineOutput(spec, e, air0, s.data.mach, s.flapPos, s.heatSoak);
-      e.thrustN *= tf;
+      if (tf <= 0) {
+        e.reheat = 0;
+        e.thrustN = 0;
+        e.fuelFlowKgS = 0;
+      } else {
+        if (tf < 0.55) e.reheat = 0;
+        else if (tf < 1) e.reheat = Math.min(e.reheat, tf);
+        computeEngineOutput(spec, e, air0, s.data.mach, s.flapPos, limiterHeat(spec.propulsion.heatSoak, s.heatSoak, s.heatLimited));
+        e.thrustN *= tf;
+      }
       thrust += e.thrustN;
       fuelFlow += e.fuelFlowKgS;
       // Engines pull from either side of the centreline: unequal thrust yaws the aircraft toward the weaker one (left engines first).
@@ -309,6 +320,7 @@ export class Simulation {
     // Kinetic heating: the air piled up on the nose is hotter than the air around it (thermal.ts).
     const tt = totalTempK(air0.temperature, s.data.mach);
     s.heatSoak = stepHeatSoak(s.heatSoak, spec.propulsion.heatSoak, tt, dt);
+    s.heatLimited = heatLimitActive(spec.propulsion.heatSoak, s.heatSoak, s.heatLimited);
     s.heatMinutesLeft = heatMinutesLeft(s.heatSoak, spec.propulsion.heatSoak, tt);
     // Past the indicated-airspeed limit the airframe uses up its margin (structure.ts); at 1 it breaks up.
     s.overstress = stepOverstress(s.overstress, s.data.cas, spec.limits.vmoKias, spec.limits.overstress, dt);
@@ -441,6 +453,10 @@ export class Simulation {
     }
     if (fx.dragM2 > 0 && aero.tas > 0.5) {
       fBody = add(fBody, scale(vAirBody, -(aero.qbar * fx.dragM2) / aero.tas));
+      if (fx.dragLeftM2 !== fx.dragRightM2) {
+        const dragYawNm = (fx.dragRightM2 - fx.dragLeftM2) * aero.qbar * (LIFT_ARM_FRAC * 0.5 * spec.geometry.spanM);
+        mBody = add(mBody, { x: 0, y: 0, z: dragYawNm });
+      }
     }
     if (this.thrustYawNm !== 0) mBody = add(mBody, { x: 0, y: 0, z: this.thrustYawNm });
     const st = this.stores;
@@ -486,7 +502,7 @@ export class Simulation {
     d.tas = aero.tas;
     d.cas = aero.mach > 0.01 ? calibratedAirspeed(aero.mach, air.pressure) : 0;
     d.cl = aero.cl;
-    d.cd = aero.cd;
+    d.cd = aero.cd + (this.stores.dragAreaM2 > 0 ? (this.stores.dragAreaM2 * storeDragFactor(aero.mach)) / this.spec.geometry.wingAreaM2 : 0);
     d.nz = specific ? -specific.z / G0 : 1;
     d.heading = e.heading;
     d.pitch = e.pitch;

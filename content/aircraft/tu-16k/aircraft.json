@@ -734,6 +734,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -761,6 +765,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -867,28 +875,10 @@
   "countermeasures": {
     "dispensers": [
       {
-        "id": "cm-fl",
-        "name": "flare dispenser",
-        "kind": "flare",
-        "cartridge": "mju-7",
-        "count": 48,
-        "posM": [
-          -11.31,
-          -0.7,
-          0.8
-        ],
-        "ejectDir": [
-          -0.5,
-          -0.35,
-          0.8
-        ],
-        "ejectMs": 30
-      },
-      {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "APP-22 / ASO-16 rear chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 96,
         "posM": [
           -11.31,
@@ -969,11 +959,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Tu-16K Badger carried APP-22 / ASO-16 radar chaff dispensers (chaff-only; no dedicated IR flare dispensers on baseline missile-carrier airframes)."
     }
   ]
 }

@@ -389,6 +389,16 @@
             "limiterDropK": {
               "type": "number",
               "minimum": 0
+            },
+            "warnFromHeat": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "releaseHeat": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1
             }
           }
         },
@@ -809,6 +819,16 @@
           "pylonDragAreaM2": {
             "type": "number",
             "minimum": 0
+          },
+          "merMaxCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6,
+            "description": "Optional F-111-style Multiple Ejection Rack (BRU-3/A MER / TER) max store count on this pylon."
+          },
+          "merMaxKg": {
+            "$ref": "#/$defs/pos",
+            "description": "Optional total pylon structural limit (kg) when carrying a multi-store MER/TER rack."
           }
         }
       }
@@ -853,6 +873,12 @@
                 },
                 "weapon": {
                   "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 6,
+                  "description": "Optional store count on a MER/TER-capable pylon (default 1)."
                 }
               }
             }

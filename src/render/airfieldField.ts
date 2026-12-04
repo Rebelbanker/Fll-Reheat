@@ -3,6 +3,8 @@ import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
 import { buildAirfield } from './airfield';
+import { buildKeflavikBase, type KeflavikBaseRig } from './keflavikBase';
+import { updateApproachStrobes } from './runwayLights';
 import type { WeatherUniforms } from './weatherUniforms';
 import { Windsock } from './windsock';
 
@@ -37,6 +39,8 @@ interface Entry {
   /** True once built with all fine 64 m height tiles resident (or when running without streamed tiles). */
   fineReady: boolean;
   socks: Array<{ sock: Windsock; x: number; y: number }>;
+  /** Optional living Cold War base atmosphere rig (attached to NAS Keflavik BIKF). */
+  baseRig: KeflavikBaseRig | null;
 }
 
 function disposeAirfieldGroup(group: Group): void {
@@ -64,6 +68,7 @@ export class AirfieldField {
       group: null,
       fineReady: false,
       socks: [],
+      baseRig: null,
     }));
   }
 
@@ -93,6 +98,7 @@ export class AirfieldField {
       disposeAirfieldGroup(e.group);
       e.group = null;
       e.socks = [];
+      e.baseRig = null;
     }
     const af = e.airfield;
     const g = buildAirfield(
@@ -115,6 +121,12 @@ export class AirfieldField {
       g.add(sock.group);
       e.socks.push({ sock, x, y });
     }
+    // Living 1986 NAS Keflavik Cold War NATO Air Base (HAS shelters, parked QRA aircraft, rotating ATC radar, crash tenders, pattern traffic)
+    if (af.id === 'BIKF') {
+      const baseRig = buildKeflavikBase(longest, this.world);
+      g.add(baseRig.group);
+      e.baseRig = baseRig;
+    }
     e.group = g;
     e.fineReady = this.hasFineHeights(af);
     this.group.add(g);
@@ -134,6 +146,7 @@ export class AirfieldField {
    * the nearest unbuilt one in range (or upgrades one early-built airfield once its fine 64 m height tile finishes streaming in).
    */
   update(x: number, y: number, dt: number, t: number, wind: (x: number, y: number) => { east: number; north: number }): void {
+    updateApproachStrobes(t);
     let toBuild: Entry | null = null;
     let nearest = Infinity;
     for (const e of this.entries) {
@@ -155,6 +168,9 @@ export class AirfieldField {
           const w = wind(k.x, k.y);
           k.sock.update(w.east, w.north, dt, t);
         }
+      }
+      if (e.group.visible && e.baseRig && d < 28000) {
+        e.baseRig.update(t);
       }
     }
     if (toBuild) this.build(toBuild);

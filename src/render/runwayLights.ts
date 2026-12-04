@@ -92,4 +92,72 @@ export const LIGHT_COLOURS = {
   edge: new Color('#fff3d0'),
   green: new Color('#31ff6a'),
   red: new Color('#ff3a2a'),
+  strobe: new Color('#eef7ff'),
 };
+
+/** Shared live clock uniform for all ALSF-2 sequenced approach strobes ("running rabbit"). */
+const sharedStrobeTime = { value: 0 };
+
+/** Update all ALSF-2 sequenced approach flashers once per frame. */
+export function updateApproachStrobes(nowS: number): void {
+  sharedStrobeTime.value = nowS;
+}
+
+/**
+ * High-intensity ALSF-2 sequenced condenser-discharge approach strobes ("running rabbit"):
+ * each strobe carries an `aPhase` attribute in [0..1] (0 at outer 600 m marker, 1 near threshold)
+ * so a dazzling white flash races down the approach centerline into the runway twice per second (2 Hz).
+ */
+export function approachStrobeMaterial(): PointsMaterial {
+  const m = new PointsMaterial({
+    color: LIGHT_COLOURS.strobe,
+    size: 7.5,
+    sizeAttenuation: true,
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uStrobeTime = sharedStrobeTime;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>\n${LIGHT_GLSL.defines}\nattribute float aPhase;\nuniform float uStrobeTime;\nvarying float vLgGlow;\nvarying float vFlash;`,
+      )
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>${LIGHT_GLSL.vertex}
+        // 2 Hz ICAO/NATO ALSF-2 running-rabbit sequence racing from outer approach (0) -> threshold (1)
+        float stCycle = fract(uStrobeTime * 2.0);
+        float stDist = abs(stCycle - aPhase);
+        stDist = min(stDist, 1.0 - stDist);
+        float stPulse = exp(-pow(stDist * 18.0, 2.0));
+        vFlash = 0.08 + 1.45 * stPulse;
+        gl_PointSize = max(gl_PointSize * (0.55 + 0.95 * stPulse), LG_MIN_PX);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${LIGHT_GLSL.defines}\nvarying float vLgGlow;\nvarying float vFlash;`)
+      .replace(
+        '#include <fog_fragment>',
+        `{
+          float lgR = length(gl_PointCoord - 0.5) * 2.0;
+          float lgT = 1.0;
+          #if defined( USE_FOG ) && defined( FOG_EXP2 )
+            float lgF = fogDensity * vFogDepth / (LG_REACH * 1.25);
+            #ifdef SF2_GROUND_HAZE
+              lgF *= sqrt( sf2HazeFactor() );
+            #endif
+            lgT = exp(-lgF * lgF);
+          #endif
+          float core = exp(-lgR * lgR * 4.5);
+          float lgA = vLgGlow * lgT * vFlash * core;
+          if (lgA < LG_CUTOFF) discard;
+          gl_FragColor.rgb *= (1.0 + vFlash * 1.4);
+          gl_FragColor.a = min(1.0, lgA);
+        }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'sf2-alsf2-strobes';
+  return m;
+}

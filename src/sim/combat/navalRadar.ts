@@ -19,9 +19,13 @@ import type { GroundTarget } from './groundTargets';
 //  - Fleet-wide track fusion, 20 s coasting track memory, and GCI barrier/lead-intercept fighter vectoring.
 // Pure simulation module — zero Three.js or DOM imports.
 
+export type SovietRadarBranch = 'vmf' | 'pvo' | 'army';
+
 export interface NavalRadarSpec {
   shipTypeId: string;
   radarName: string;
+  /** Soviet branch owning this sensor (VMF Navy ships, PVO/VVS air-defense, Army ground formations). */
+  branch?: SovietRadarBranch;
   /** Radar antenna mast height above sea level (metres). */
   mastHeightM: number;
   /** Maximum instrumented air-search range (metres). */
@@ -50,6 +54,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-kiev': {
     shipTypeId: 'ship-kiev',
     radarName: 'MR-600 Top Sail / Top Steer',
+    branch: 'vmf',
     mastHeightM: 40,
     maxRangeM: 165_000,
     refRangeM: 96_000,
@@ -65,6 +70,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-kirov': {
     shipTypeId: 'ship-kirov',
     radarName: 'MR-800 Top Pair / Top Steer',
+    branch: 'vmf',
     mastHeightM: 42,
     maxRangeM: 190_000,
     refRangeM: 112_000,
@@ -80,6 +86,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-slava': {
     shipTypeId: 'ship-slava',
     radarName: 'MR-800 Top Pair / Top Steer',
+    branch: 'vmf',
     mastHeightM: 36,
     maxRangeM: 175_000,
     refRangeM: 102_000,
@@ -95,6 +102,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-kresta2': {
     shipTypeId: 'ship-kresta2',
     radarName: 'MR-600 Top Sail / Head Net-C',
+    branch: 'vmf',
     mastHeightM: 32,
     maxRangeM: 145_000,
     refRangeM: 86_000,
@@ -110,6 +118,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-sovremenny': {
     shipTypeId: 'ship-sovremenny',
     radarName: 'MR-710M Top Steer (Fregat-M)',
+    branch: 'vmf',
     mastHeightM: 30,
     maxRangeM: 130_000,
     refRangeM: 80_000,
@@ -125,6 +134,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-udaloy': {
     shipTypeId: 'ship-udaloy',
     radarName: 'MR-350 Strut Pair / Fregat-M',
+    branch: 'vmf',
     mastHeightM: 28,
     maxRangeM: 120_000,
     refRangeM: 76_000,
@@ -140,6 +150,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-kashin': {
     shipTypeId: 'ship-kashin',
     radarName: 'MR-500 Big Net / Head Net-C',
+    branch: 'vmf',
     mastHeightM: 28,
     maxRangeM: 125_000,
     refRangeM: 78_000,
@@ -155,6 +166,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-krivak': {
     shipTypeId: 'ship-krivak',
     radarName: 'MR-310A Head Net-C',
+    branch: 'vmf',
     mastHeightM: 24,
     maxRangeM: 95_000,
     refRangeM: 60_000,
@@ -170,6 +182,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ship-sverdlov': {
     shipTypeId: 'ship-sverdlov',
     radarName: 'MR-200 Top Trough',
+    branch: 'vmf',
     mastHeightM: 30,
     maxRangeM: 85_000,
     refRangeM: 54_000,
@@ -186,6 +199,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ewr-bar-lock': {
     shipTypeId: 'ewr-bar-lock',
     radarName: 'P-37 Bar Lock EWR',
+    branch: 'pvo',
     mastHeightM: 14,
     maxRangeM: 220_000,
     refRangeM: 130_000,
@@ -201,6 +215,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ewr-spoon-rest': {
     shipTypeId: 'ewr-spoon-rest',
     radarName: 'P-18 Spoon Rest VHF EWR',
+    branch: 'pvo',
     mastHeightM: 12,
     maxRangeM: 180_000,
     refRangeM: 108_000,
@@ -216,6 +231,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'sa-10-radar': {
     shipTypeId: 'sa-10-radar',
     radarName: '30N6 Flap Lid / Big Bird',
+    branch: 'pvo',
     mastHeightM: 16,
     maxRangeM: 145_000,
     refRangeM: 92_000,
@@ -228,6 +244,39 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     notchMs: 22,
     canVectorFighters: true,
   },
+  // Army tactical SAM Target Acquisition Radars (Snow Drift / Straight Flush)
+  'sa-11-radar': {
+    shipTypeId: 'sa-11-radar',
+    radarName: '9S18 Snow Drift TAR',
+    branch: 'army',
+    mastHeightM: 10,
+    maxRangeM: 100_000,
+    refRangeM: 64_000,
+    scanPeriodS: 4.5,
+    clutterElevDeg: 2.3,
+    seaClutterLossDb: 10,
+    groundClutterLossDb: 18,
+    multipathAltM: 80,
+    minAltM: 20,
+    notchMs: 24,
+    canVectorFighters: false,
+  },
+  'sa-6-radar': {
+    shipTypeId: 'sa-6-radar',
+    radarName: '1S91 Straight Flush TAR',
+    branch: 'army',
+    mastHeightM: 9,
+    maxRangeM: 75_000,
+    refRangeM: 48_000,
+    scanPeriodS: 4.0,
+    clutterElevDeg: 2.8,
+    seaClutterLossDb: 12,
+    groundClutterLossDb: 21,
+    multipathAltM: 95,
+    minAltM: 30,
+    notchMs: 28,
+    canVectorFighters: false,
+  },
 };
 
 export type ShipRadarBlockReason =
@@ -238,6 +287,7 @@ export type ShipRadarBlockReason =
   | 'clutter'
   | 'multipath'
   | 'snr'
+  | 'distracted'
   | null;
 
 export type ShipRadarClutterKind = 'none' | 'sea' | 'ground';
@@ -256,6 +306,8 @@ export interface ShipRadarObservation {
   clutterLossDb: number;
   ecmLossDb: number;
   blockedBy: ShipRadarBlockReason;
+  /** Name of the high-cover/bright contact distracting operators when `blockedBy === 'distracted'`. */
+  distractedByName?: string | null;
   los: LosResult | null;
 }
 
@@ -265,6 +317,24 @@ export interface NavalTrackedAircraft {
   isPlayer: boolean;
   obj: SensedObject;
   alive: boolean;
+}
+
+export interface RadarRawDetection {
+  targetId: string;
+  targetName: string;
+  isPlayer: boolean;
+  pos: Vec3;
+  vel: Vec3;
+  sourceUid: string;
+  sourceName: string;
+  radarName: string;
+  sourcePos: Vec3;
+  sourceBranch: SovietRadarBranch;
+  rangeM: number;
+  snr: number;
+  clutterKind: ShipRadarClutterKind;
+  confirmed: boolean;
+  timeS: number;
 }
 
 export interface NavalGciTrack {
@@ -279,6 +349,7 @@ export interface NavalGciTrack {
   detectedByName: string;
   radarName: string;
   detectingShipPos: Vec3;
+  sourceBranch?: SovietRadarBranch;
   rangeFromShipM: number;
   snr: number;
   clutterKind: ShipRadarClutterKind;
@@ -310,6 +381,12 @@ export interface NavalGciVector {
   fresh: boolean;
   /** Distance from the defended carrier/anchor to the tracked intruder (m). */
   intruderDistFromAnchorM: number;
+  /** True when vector originates from a brief AAA/visual spot report rather than locked radar GCI. */
+  coarse?: boolean;
+  /** Positional uncertainty radius (m) of a coarse spot report. */
+  uncertaintyM?: number;
+  /** Recommended corridor search altitude (m MSL) for a coarse intercept vector. */
+  searchAltM?: number;
 }
 
 export interface PlayerNavalRadarStatus {
@@ -327,6 +404,8 @@ export interface PlayerNavalRadarStatus {
   clutterKind: ShipRadarClutterKind;
   clutterLossDb: number;
   bestBlockedBy: ShipRadarBlockReason;
+  /** High-cover target currently distracting Soviet radar operators when `bestBlockedBy === 'distracted'`. */
+  distractedByName?: string | null;
   /** Number of living Soviet warships with active air-search radars. */
   activeRadarShips: number;
   /** Number of living Soviet warships capable of vectoring defending fighters. */
@@ -352,7 +431,7 @@ export function evaluateShipRadar(
   groundAt: (x: number, y: number) => number,
   specOverride?: NavalRadarSpec,
 ): ShipRadarObservation | null {
-  if (ship.destroyed || ship.burning || ship.withdrawing || ship.type.faction === 'nato') return null;
+  if (ship.destroyed || ship.burning || ship.withdrawing || (!specOverride && ship.type.faction === 'nato')) return null;
   const spec = specOverride ?? NAVAL_RADAR_SPECS[ship.type.id];
   if (!spec) return null;
 
@@ -401,13 +480,13 @@ export function evaluateShipRadar(
   // 2. 3D Iceland Terrain Occlusion (mountains, fjords, headlands, and curved-Earth ray walk)
   let los: LosResult | null = null;
   if (env.los) {
-    los = lineOfSight(env.los, mastPos, target.pos, { k: K_RADAR, stepM: 350 });
+    los = lineOfSight(env.los, mastPos, target.pos, { k: K_RADAR });
     if (!los.clear) {
       return baseObs(los.blockedBy ?? 'terrain', { los });
     }
   } else {
     // Fallback terrain check using groundAt when caller supplies groundAt without an env.los object
-    const steps = clamp(Math.ceil(horiz / 1500), 4, 80);
+    const steps = clamp(Math.ceil(horiz / 200), 8, 400);
     const kR = 2 * K_RADAR * EARTH_RADIUS_M;
     for (let i = 1; i < steps; i++) {
       const f = i / steps;
@@ -536,13 +615,38 @@ export function evaluateShipRadar(
   };
 }
 
+const TWO_PI = Math.PI * 2;
+const AZ_DIFF = (a: number, b: number): number => {
+  let d = (a - b) % TWO_PI;
+  if (d > Math.PI) d -= TWO_PI;
+  if (d < -Math.PI) d += TWO_PI;
+  return d;
+};
+const hashAzRad = (uid: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < uid.length; i++) {
+    h ^= uid.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) / 4294967296) * TWO_PI;
+};
+const isAzSwept = (prevAz: number, sweptDelta: number, bearingAz: number, halfBeamRad: number): boolean => {
+  const rel = (((bearingAz - prevAz) % TWO_PI) + TWO_PI) % TWO_PI;
+  return rel <= sweptDelta + halfBeamRad || TWO_PI - rel <= halfBeamRad;
+};
+const blockPriority = (b: ShipRadarBlockReason): number =>
+  b === 'distracted' ? 3 : b === 'horizon' ? 1 : b === 'range' ? 0 : 2;
+
 /**
  * Fleet-wide Soviet Shipborne Air-Search Radar & Naval GCI Fighter Control Network.
- * Aggregates radar returns from all living Northern Fleet warships, maintains track memory,
- * and vectors carrier CAP (and nearby Soviet defending fighters) onto incoming NATO threats.
+ * Aggregates radar returns from all living Soviet warships & ground EWR/TAR sites, models
+ * rotating mechanical beams, 2-sweep clutter correlation, Moskva high-cover operator distraction,
+ * and track memory.
  */
 export class NavalRadarNetwork {
   readonly tracks = new Map<string, NavalGciTrack>();
+  /** Latest confirmed per-radar branch-tagged detections for SovietIads relay ingestion. */
+  readonly lastConfirmedReports: RadarRawDetection[] = [];
   playerStatus: PlayerNavalRadarStatus = {
     detected: false,
     tracked: false,
@@ -555,15 +659,21 @@ export class NavalRadarNetwork {
     clutterKind: 'none',
     clutterLossDb: 0,
     bestBlockedBy: null,
+    distractedByName: null,
     activeRadarShips: 0,
     activeGciShips: 0,
   };
 
   private scanAccumS = 0;
   private initialized = false;
+  private readonly radarSweepState = new Map<string, { azRad: number; lastStepS: number }>();
+  private readonly contactSweeps = new Map<string, { hits: number; firstS: number; lastS: number }>();
 
   reset(): void {
     this.tracks.clear();
+    this.lastConfirmedReports.length = 0;
+    this.radarSweepState.clear();
+    this.contactSweeps.clear();
     this.scanAccumS = 0;
     this.initialized = false;
     this.playerStatus = {
@@ -578,12 +688,13 @@ export class NavalRadarNetwork {
       clutterKind: 'none',
       clutterLossDb: 0,
       bestBlockedBy: null,
+      distractedByName: null,
       activeRadarShips: 0,
       activeGciShips: 0,
     };
   }
 
-  /** Step shipborne surveillance radars and update fleet GCI tracks. */
+  /** Step shipborne/EWR/TAR surveillance radars and update raw + confirmed GCI tracks. */
   step(
     dt: number,
     timeS: number,
@@ -607,41 +718,184 @@ export class NavalRadarNetwork {
 
     this.scanAccumS += dt;
     if (!force && this.initialized && this.scanAccumS < SCAN_STEP_S) return;
+    const sweepDt = this.initialized ? Math.max(dt, this.scanAccumS) : SCAN_STEP_S;
     this.initialized = true;
     this.scanAccumS = 0;
+    this.lastConfirmedReports.length = 0;
 
-    // Collect living Soviet warships with air-search radars
-    const radarShips: Array<{ ship: GroundTarget; spec: NavalRadarSpec }> = [];
+    // Collect living Soviet warships & ground EWR/TAR units with active air-search radars
+    const radarShips: Array<{ ship: GroundTarget; spec: NavalRadarSpec; branch: SovietRadarBranch }> = [];
     let activeGciShips = 0;
     for (const g of ships) {
       if (g.destroyed || g.burning || g.withdrawing || g.type.faction === 'nato') continue;
       const spec = NAVAL_RADAR_SPECS[g.type.id];
       if (!spec) continue;
-      radarShips.push({ ship: g, spec });
+      const branch: SovietRadarBranch = spec.branch ?? (g.type.kind === 'ship' ? 'vmf' : 'pvo');
+      radarShips.push({ ship: g, spec, branch });
       if (spec.canVectorFighters) activeGciShips++;
+    }
+
+    // 1. Evaluate every live aircraft per radar and apply Moskva high-cover distraction + mechanical sweep gating
+    const liveAc = natoAircraft.filter((ac) => ac.alive);
+    const acAgl = new Map<string, number>();
+    for (const ac of liveAc) {
+      const tgtGround = Math.max(0, env.los ? env.los.heightAt(ac.obj.pos.x, ac.obj.pos.y) : groundAt(ac.obj.pos.x, ac.obj.pos.y));
+      acAgl.set(ac.id, Math.max(0, ac.obj.pos.z - tgtGround));
+    }
+
+    interface PerAcRadarEval {
+      ship: GroundTarget;
+      spec: NavalRadarSpec;
+      branch: SovietRadarBranch;
+      obs: ShipRadarObservation;
+      illuminated: boolean;
+      confirmed: boolean;
+    }
+    const evalByAc = new Map<string, PerAcRadarEval[]>();
+    for (const ac of liveAc) evalByAc.set(ac.id, []);
+
+    for (const { ship, spec, branch } of radarShips) {
+      const effPeriod = branch === 'vmf' && spec.scanPeriodS <= 5.5 ? spec.scanPeriodS * 0.5 : spec.scanPeriodS;
+      let sw = this.radarSweepState.get(ship.uid);
+      if (!sw) {
+        sw = { azRad: hashAzRad(ship.uid), lastStepS: timeS };
+        this.radarSweepState.set(ship.uid, sw);
+      }
+      const prevAz = sw.azRad;
+      const sweptDelta = (TWO_PI / Math.max(effPeriod, 1.0)) * sweepDt;
+      sw.azRad = (prevAz + sweptDelta) % TWO_PI;
+      sw.lastStepS = timeS;
+
+      const perRadar: Array<{ ac: NavalTrackedAircraft; obs: ShipRadarObservation; targetAgl: number; bearingRad: number }> = [];
+      for (const ac of liveAc) {
+        const obs = evaluateShipRadar(ship, ac.obj, env, groundAt, spec);
+        if (!obs) continue;
+        const bearingRad = Math.atan2(ac.obj.pos.x - ship.pos.x, ac.obj.pos.y - ship.pos.y);
+        perRadar.push({ ac, obs, targetAgl: acAgl.get(ac.id) ?? 0, bearingRad });
+      }
+
+      // Moskva Search-Radar Distraction: high-prominence clear-sky contacts (e.g. high-cover Lightning F.6)
+      // fixate operators, suppressing low-flying (< 450 m AGL) returns (+9 dB same sector, +14 dB >= 35 deg off).
+      const distractions = perRadar.filter(
+        (e) => e.obs.detected && e.obs.clutterKind === 'none' && (e.targetAgl >= 1_200 || e.obs.snr >= 8.0),
+      );
+      if (distractions.length >= 1) {
+        distractions.sort((a, b) => b.obs.snr - a.obs.snr);
+        const primary = distractions[0]!;
+        for (const e of perRadar) {
+          if (!e.obs.detected) continue;
+          if (distractions.some((d) => d.ac.id === e.ac.id)) continue;
+          if (e.targetAgl >= 450) continue;
+          const distRef = primary.ac.id !== e.ac.id ? primary : distractions[1];
+          if (!distRef) continue;
+          const azDiffDeg = Math.abs(AZ_DIFF(e.bearingRad, distRef.bearingRad)) / DEG;
+          let fixDb = azDiffDeg >= 35 ? 16.0 : 9.0;
+          if (distractions.length >= 2) fixDb += 2.0;
+          e.obs.snr *= 10 ** (-fixDb / 10);
+          if (e.obs.snr < 1.0) {
+            e.obs.detected = false;
+            e.obs.blockedBy = 'distracted';
+            e.obs.distractedByName = distRef.ac.name;
+          }
+        }
+      }
+
+      // Rotating dish beam sweep gating & 2-sweep low-level clutter confirmation
+      for (const e of perRadar) {
+        let illuminated = e.obs.detected;
+        let obsConfirmed = e.obs.detected && force;
+        const csKey = `${ship.uid}:${e.ac.id}`;
+
+        if (!force) {
+          if (e.obs.detected) {
+            const fastHighClear = e.obs.clutterKind === 'none' && e.targetAgl >= 1_200 && e.obs.snr >= 6.0 && spec.canVectorFighters;
+            if (fastHighClear) {
+              const csPrev = this.contactSweeps.get(csKey);
+              const cs = csPrev ?? { hits: 1, firstS: timeS, lastS: timeS };
+              cs.lastS = timeS;
+              this.contactSweeps.set(csKey, cs);
+              illuminated = true;
+              obsConfirmed = timeS - cs.firstS >= NAVAL_GCI_CONFIRM_S || e.obs.snr >= 8.0;
+            } else {
+              const halfBeamRad = (e.obs.clutterKind === 'none' ? 12 : 6) * DEG;
+              const swept = isAzSwept(prevAz, sweptDelta, e.bearingRad, halfBeamRad);
+              let cs = this.contactSweeps.get(csKey);
+              if (swept) {
+                if (!cs || timeS - cs.lastS > effPeriod * 2.4) {
+                  cs = { hits: 1, firstS: timeS, lastS: timeS };
+                } else if (timeS - cs.lastS >= effPeriod * 0.55) {
+                  cs = { hits: cs.hits + 1, firstS: cs.firstS, lastS: timeS };
+                }
+                this.contactSweeps.set(csKey, cs);
+              }
+              illuminated = Boolean(cs && timeS - cs.lastS <= effPeriod * 1.15);
+              const clearHighVmf = e.obs.clutterKind === 'none' && e.targetAgl >= 600 && e.obs.snr >= 1.5 && branch === 'vmf';
+              const clearStrong = e.obs.clutterKind === 'none' && e.obs.snr >= 12.0 && cs && timeS - cs.firstS >= NAVAL_GCI_CONFIRM_S;
+              obsConfirmed = Boolean(
+                illuminated && cs && (cs.hits >= 2 || (clearHighVmf && cs.hits >= 1) || clearStrong),
+              );
+            }
+          } else {
+            // Immediately drop stale sweep correlation if target disappears into mask/distraction/notch
+            this.contactSweeps.delete(csKey);
+            illuminated = false;
+            obsConfirmed = false;
+          }
+        }
+
+        evalByAc.get(e.ac.id)!.push({
+          ship,
+          spec,
+          branch,
+          obs: e.obs,
+          illuminated,
+          confirmed: obsConfirmed,
+        });
+      }
     }
 
     const aliveIds = new Set<string>();
     let playerObsBest: ShipRadarObservation | null = null;
     let playerBestBlocked: ShipRadarObservation | null = null;
 
-    for (const ac of natoAircraft) {
-      if (!ac.alive) continue;
+    for (const ac of liveAc) {
       aliveIds.add(ac.id);
+      const list = evalByAc.get(ac.id) ?? [];
 
-      let bestDet: { obs: ShipRadarObservation; ship: GroundTarget } | null = null;
+      let bestDet: PerAcRadarEval | null = null;
       let bestBlock: ShipRadarObservation | null = null;
 
-      for (const { ship, spec } of radarShips) {
-        const obs = evaluateShipRadar(ship, ac.obj, env, groundAt, spec);
-        if (!obs) continue;
-        if (obs.detected) {
-          if (!bestDet || obs.snr > bestDet.obs.snr) {
-            bestDet = { obs, ship };
+      for (const item of list) {
+        if (item.obs.detected && item.illuminated) {
+          if (!bestDet || item.obs.snr > bestDet.obs.snr) {
+            bestDet = item;
           }
-        } else if (ac.isPlayer) {
-          if (!bestBlock || obs.rangeM < bestBlock.rangeM) {
-            bestBlock = obs;
+          if (item.confirmed) {
+            this.lastConfirmedReports.push({
+              targetId: ac.id,
+              targetName: ac.name,
+              isPlayer: ac.isPlayer,
+              pos: { ...ac.obj.pos },
+              vel: { ...ac.obj.vel },
+              sourceUid: item.ship.uid,
+              sourceName: item.ship.type.name,
+              radarName: item.obs.radarName,
+              sourcePos: { ...item.ship.pos },
+              sourceBranch: item.branch,
+              rangeM: item.obs.rangeM,
+              snr: item.obs.snr,
+              clutterKind: item.obs.clutterKind,
+              confirmed: true,
+              timeS,
+            });
+          }
+        } else if (ac.isPlayer && !item.obs.detected) {
+          if (
+            !bestBlock
+            || blockPriority(item.obs.blockedBy) > blockPriority(bestBlock.blockedBy)
+            || (blockPriority(item.obs.blockedBy) === blockPriority(bestBlock.blockedBy) && item.obs.rangeM < bestBlock.rangeM)
+          ) {
+            bestBlock = item.obs;
           }
         }
       }
@@ -653,10 +907,10 @@ export class NavalRadarNetwork {
 
       const prev = this.tracks.get(ac.id);
       if (bestDet) {
-        const { obs, ship } = bestDet;
+        const { obs, ship, branch, confirmed: detConfirmed } = bestDet;
         const firstDetectedS = prev ? prev.firstDetectedS : timeS;
         const dwellS = timeS - firstDetectedS;
-        const confirmed = prev?.confirmed || force || dwellS >= NAVAL_GCI_CONFIRM_S || obs.snr >= 8.0;
+        const confirmed = Boolean(prev?.confirmed || force || detConfirmed || (obs.snr >= 8.0 && obs.clutterKind === 'none' && dwellS >= NAVAL_GCI_CONFIRM_S));
         this.tracks.set(ac.id, {
           targetId: ac.id,
           targetName: ac.name,
@@ -667,6 +921,7 @@ export class NavalRadarNetwork {
           detectedByName: ship.type.name,
           radarName: obs.radarName,
           detectingShipPos: { ...ship.pos },
+          sourceBranch: branch,
           rangeFromShipM: obs.rangeM,
           snr: obs.snr,
           clutterKind: obs.clutterKind,
@@ -677,10 +932,10 @@ export class NavalRadarNetwork {
           confirmed,
         });
       } else if (prev) {
-        // Target disappeared (dove behind terrain / below horizon / notched / ECM): coast on track memory!
+        // Target disappeared (dove behind terrain / below horizon / notched / distracted / ECM): coast on track memory!
         prev.fresh = false;
         prev.coastingS = Math.max(prev.coastingS, timeS - prev.lastSeenS);
-        // Drop track if memory expired, if it was never confirmed, or if ALL radar ships have been sunk
+        // Drop track if memory expired, if it was never confirmed, or if ALL radar units have been destroyed
         if (prev.coastingS >= NAVAL_GCI_TRACK_MEMORY_S || !prev.confirmed || radarShips.length === 0) {
           this.tracks.delete(ac.id);
         }
@@ -706,6 +961,7 @@ export class NavalRadarNetwork {
       clutterKind: playerObsBest?.clutterKind ?? playerBestBlocked?.clutterKind ?? 'none',
       clutterLossDb: playerObsBest?.clutterLossDb ?? playerBestBlocked?.clutterLossDb ?? 0,
       bestBlockedBy: playerObsBest?.detected ? null : (playerBestBlocked?.blockedBy ?? null),
+      distractedByName: playerObsBest?.detected ? null : (playerBestBlocked?.distractedByName ?? null),
       activeRadarShips: radarShips.length,
       activeGciShips,
     };
@@ -721,6 +977,7 @@ export class NavalRadarNetwork {
     sourceName: string;
     radarName: string;
     sourcePos: Vec3;
+    sourceBranch?: SovietRadarBranch;
     targetId: string;
     targetName: string;
     isPlayer: boolean;
@@ -740,6 +997,7 @@ export class NavalRadarNetwork {
       detectedByName: opts.sourceName,
       radarName: opts.radarName,
       detectingShipPos: { ...opts.sourcePos },
+      sourceBranch: opts.sourceBranch ?? 'pvo',
       rangeFromShipM: rangeM,
       snr: 12,
       clutterKind: 'none',
@@ -749,7 +1007,7 @@ export class NavalRadarNetwork {
       coastingS: 0,
       confirmed: true,
     });
-    // Airborne MiG-31 APD-518 datalink provides an active GCI control channel even without surface EWRs.
+    // Airborne MiG-31 APD-518 datalink provides an active PVO GCI control channel even without surface EWRs.
     if (this.playerStatus.activeGciShips < 1) {
       this.playerStatus = { ...this.playerStatus, activeGciShips: 1 };
     }

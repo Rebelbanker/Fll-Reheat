@@ -42,12 +42,12 @@ function fly(label: string, altM: number, legs: Leg[], deltaT = 0): void {
         const d = sim.state.data;
         const left = sim.state.heatMinutesLeft;
         console.log(`  ${(t / 60).toFixed(1).padStart(5)}  ${target.toFixed(2)}    ${d.mach.toFixed(2)}   ${integ.toFixed(2)}   ${(d.thrustN / 1000).toFixed(0).padStart(6)}   ${sim.state.heatSoak.toFixed(2)}   ${left === null ? '-' : left.toFixed(1)}`);
-        nextLog += 300;
+        nextLog += 60;
       }
     }
   }
 }
 
-fly('A. Mach 2.2 for 55 minutes (the 45-minute limit)', 15240, [{ mach: 2.2, minutes: 55 }]);
-fly('B. Mach 2.35 dash until the limit, then Mach 1.1 to cool', 13000, [{ mach: 2.35, minutes: 30 }, { mach: 1.1, minutes: 20 }]);
-fly('C. Mach 2.0 for 60 minutes (slow to heat)', 15240, [{ mach: 2.0, minutes: 60 }]);
+fly('A. Mach 2.2 for 20 minutes (right at the threshold, so little or no heating)', 15240, [{ mach: 2.2, minutes: 20 }]);
+fly('B. Mach 2.35 dash into the limit, then Mach 1.1 to cool', 13000, [{ mach: 2.35, minutes: 10 }, { mach: 1.1, minutes: 10 }]);
+fly('C. Mach 2.25 for 20 minutes (about 16 minutes allowed)', 15240, [{ mach: 2.25, minutes: 20 }]);

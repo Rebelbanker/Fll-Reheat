@@ -1,5 +1,5 @@
 import {
-  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PCFSoftShadowMap, PerspectiveCamera, Quaternion, Raycaster, Scene, Vector2, Vector3,
+  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PCFSoftShadowMap, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
   type Texture, type WebGLRenderer,
 } from 'three';
 import { bodyToModel } from '../frames';
@@ -47,6 +47,8 @@ export class CockpitView {
   readonly build: CockpitBuild;
   private sun: DirectionalLight;
   private hemi: HemisphereLight;
+  private floodLight: PointLight;
+  private rearWsoLight: PointLight;
   /** Eye point in the aircraft model's axes (x right, y up, -z forward, metres from the centre of gravity). */
   readonly eyeModel: Vector3;
   preset: CockpitPreset = 'front';
@@ -57,6 +59,9 @@ export class CockpitView {
   yaw = 0;
   pitch = PRESETS.front.pitch;
   private sag = 0;
+  private surge = 0;
+  private shakeClock = 0;
+  private impulse = 0;
   private padlockWorldDir: Vector3 | null = null;
   private headOffset = new Vector3();
   private headQ = new Quaternion();
@@ -85,7 +90,18 @@ export class CockpitView {
     this.sun.shadow.radius = 3;
     this.sun.target = new Object3D();
     this.sun.target.position.set(0, -0.45, -0.35);
-    this.scene.add(this.sun, this.sun.target);
+    // Soft NVG-compatible green RAF cockpit instrument floodlight (auto at dusk/night, or forced ON via DAY/NVIS switch)
+    this.floodLight = new PointLight('#48ff8c', 0, 2.4, 1.4);
+    this.floodLight.position.set(0, -0.14, -0.38);
+    // Subtle green CRT bounce light from the automated AI Navigator/WSO station behind the rear bulkhead
+    this.rearWsoLight = new PointLight('#3cff92', 0.28, 1.2, 1.8);
+    this.rearWsoLight.position.set(0, -0.12, 0.50);
+    this.scene.add(this.sun, this.sun.target, this.floodLight, this.rearWsoLight);
+  }
+
+  /** Trigger a brief cockpit shockwave jolt (flak burst, weapon release, gunfire impact, or touchdown). */
+  addImpulse(strength: number): void {
+    this.impulse = Math.min(1.0, Math.max(this.impulse, strength));
   }
 
   setEnvironment(env: Texture | null): void {
@@ -154,12 +170,44 @@ export class CockpitView {
     const a = 1 - Math.exp(-dt * 14);
     this.yaw += (target.yaw - this.yaw) * a;
     this.pitch += (target.pitch - this.pitch) * a;
-    // The head sags a little under g and leans out when looking back over a shoulder.
+    // Head physics: smooth G-sag, gentle reheat/airbrake surge, and very subtle micro-vibration (never jitters HUD/horizon!).
+    this.shakeClock += dt;
+    this.impulse = Math.max(0, this.impulse - dt * 4.5);
     const nz = ctx.s.data.nz;
     this.sag += (MathUtils.clamp((nz - 1) * 0.011, -0.03, 0.06) - this.sag) * (1 - Math.exp(-dt * 6));
+    const reheatAvg = ctx.s.engines.length > 0
+      ? ctx.s.engines.reduce((a, e) => a + e.reheat, 0) / ctx.s.engines.length
+      : 0;
+    const targetSurge = MathUtils.clamp(reheatAvg * 0.014 - ctx.s.speedBrakePos * 0.012, -0.016, 0.018);
+    this.surge += (targetSurge - this.surge) * (1 - Math.exp(-dt * 5));
+
+    const kias = ctx.s.data.cas / 0.514444;
+    const aoaDeg = Math.abs(ctx.s.data.alpha * 180 / Math.PI);
+    const lowAltTurbulence = !ctx.s.data.weightOnWheels && ctx.s.data.altitudeAgl < 200 && kias > 550
+      ? MathUtils.clamp((1 - ctx.s.data.altitudeAgl / 200) * ((kias - 550) / 350), 0, 1) * 0.00055
+      : 0;
+    const aoaBuffet = !ctx.s.data.weightOnWheels && aoaDeg > 15
+      ? MathUtils.clamp((aoaDeg - 15) / 10, 0, 1) * 0.0014
+      : 0;
+    const rwyRumble = ctx.s.data.weightOnWheels && ctx.s.data.groundSpeed > 18
+      ? MathUtils.clamp((ctx.s.data.groundSpeed - 18) / 80, 0, 1) * 0.0008
+      : 0;
+    const impAmp = this.impulse * 0.0032;
+    const joltAmp = lowAltTurbulence + aoaBuffet + rwyRumble + impAmp;
+    const sx = joltAmp > 0 ? Math.sin(this.shakeClock * 31.4) * joltAmp * 0.6 : 0;
+    const sy = joltAmp > 0 ? Math.cos(this.shakeClock * 38.7) * joltAmp : 0;
+    // Keep angular pitch/roll rock-steady in cruise; only a faint damped angular kick on combat impacts/flak or deep stall!
+    const angAmp = (impAmp + aoaBuffet * 0.5) * 0.22;
+    const shakePitchRad = angAmp > 0 ? Math.cos(this.shakeClock * 34.2) * angAmp : 0;
+    const shakeRollRad = angAmp > 0 ? Math.sin(this.shakeClock * 27.9) * angAmp : 0;
+
     const yr = MathUtils.degToRad(this.yaw);
-    this.headOffset.set(Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4), -this.sag, (1 - Math.cos(yr)) * 0.035);
-    this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch), -yr, 0, 'YXZ'));
+    this.headOffset.set(
+      Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4) + sx,
+      -this.sag + sy,
+      (1 - Math.cos(yr)) * 0.035 + this.surge,
+    );
+    this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch) + shakePitchRad, -yr, shakeRollRad, 'YXZ'));
 
     this.camera.position.copy(this.headOffset);
     this.camera.quaternion.copy(this.headQ);
@@ -167,8 +215,7 @@ export class CockpitView {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
 
-    // Lights: the world's sun and sky turned into the aircraft's frame. The sun is cut when it is below the canopy sill
-    // (the fuselage would hide it), and the sky light is dimmer inside the cockpit than outside.
+    // Lights: the world's sun and sky turned into the aircraft's frame, plus automatic dusk/night instrument floodlighting!
     const sunDir = this.tmp.copy(worldSun.position).normalize().applyQuaternion(inv);
     const lit = MathUtils.smoothstep(sunDir.y, -0.32, -0.12);
     this.sun.position.copy(sunDir).multiplyScalar(4).add(this.sun.target.position);
@@ -176,8 +223,13 @@ export class CockpitView {
     this.sun.intensity = worldSun.intensity * 0.82 * lit;
     this.hemi.color.copy(worldHemi.color);
     this.hemi.groundColor.copy(worldHemi.groundColor);
-    this.hemi.intensity = worldHemi.intensity * 0.8;
+    this.hemi.intensity = Math.max(0.16, worldHemi.intensity * 0.8);
     this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
+    // Fade soft green NVIS cockpit panel floodlight ON automatically at dusk/night, or override ON via DAY / NIGHT-NVIS switch
+    const darkness = 1 - MathUtils.smoothstep(worldSun.intensity, 0.25, 1.35);
+    this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : '#8cffad');
+    this.floodLight.intensity = ctx.cockpitNvis ? Math.max(0.95, darkness * 1.05) : darkness * 0.72;
+    this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : 0.22 + darkness * 0.30) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2));
 
     this.build.update(ctx);
   }

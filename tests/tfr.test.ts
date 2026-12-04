@@ -7,7 +7,7 @@ import { loadSpec, loadWorld } from './helpers';
 const spec = loadSpec();
 const KT = 0.514444;
 const FT = 0.3048;
-const TFR_CLEARANCES = [200, 500, 1000];
+const TFR_CLEARANCES = [100, 200, 500, 1000];
 
 const bump = (x: number, y: number, cx: number, cy: number, h: number, w: number) => h * Math.exp(-(((x - cx) / w) ** 2 + ((y - cy) / w) ** 2));
 
@@ -24,7 +24,7 @@ function fly(world: World, opts: { x?: number; y?: number; seconds: number; clea
     pos: { ...sim.state.pos }, heading: sim.state.data.heading, speed: Math.hypot(sim.state.vel.x, sim.state.vel.y, sim.state.vel.z), gearDown: false, flapSetting: 0, throttle: 0.75,
   });
   const tfr = new TerrainFollower();
-  tfr.clearanceIdx = opts.clearanceIdx ?? 1;
+  tfr.clearanceIdx = opts.clearanceIdx ?? 2;
   tfr.ride = opts.ride ?? 'medium';
   tfr.switchOn = true;
   const input: ControlInput = { ...neutralInput(), throttle: 0.75, gearDown: false, flapSetting: 0, assist: true };
@@ -50,7 +50,7 @@ function fly(world: World, opts: { x?: number; y?: number; seconds: number; clea
 
 describe('terrain following', () => {
   it('holds the set clearance over flat ground', () => {
-    const r = fly(flatWorld(0), { seconds: 40, startAglM: 400, clearanceIdx: 1 });
+    const r = fly(flatWorld(0), { seconds: 40, startAglM: 400, clearanceIdx: 2 });
     expect(r.crashed).toBeNull();
     // It comes down from 400 m to 500 ft (152 m) and stays there.
     expect(r.final.agl).toBeGreaterThan(130);
@@ -59,7 +59,7 @@ describe('terrain following', () => {
 
   it('flies over a ridge across the track without coming near it, and comes down the far side', () => {
     const ridge = hills((x, y) => bump(x, y, 0, 6000, 380, 700));
-    const r = fly(ridge, { seconds: 70, clearanceIdx: 1 });
+    const r = fly(ridge, { seconds: 70, clearanceIdx: 2 });
     expect(r.crashed).toBeNull();
     console.log('ridge', r.minAgl.toFixed(0), r.maxAgl.toFixed(0), r.maxNz.toFixed(2), r.minNz.toFixed(2));
     expect(r.minAgl).toBeGreaterThan(90);
@@ -69,7 +69,7 @@ describe('terrain following', () => {
 
   it('rides rolling country with several ridges at 200 ft', () => {
     const rolling = hills((x, y) => 60 + 45 * Math.sin(y / 700) + 35 * Math.sin(y / 330 + x / 900) + bump(x, y, 0, 9000, 220, 500) + bump(x, y, 0, 14000, 300, 800));
-    const r = fly(rolling, { seconds: 90, clearanceIdx: 0, ride: 'hard' });
+    const r = fly(rolling, { seconds: 90, clearanceIdx: 1, ride: 'hard' });
     expect(r.crashed).toBeNull();
     console.log('rolling', r.minAgl.toFixed(0), r.maxAgl.toFixed(0), r.maxNz.toFixed(2), r.minNz.toFixed(2));
     expect(r.minAgl).toBeGreaterThan(35);
@@ -77,7 +77,7 @@ describe('terrain following', () => {
 
   it('follows the real Keflavik lava fields at 200 ft and at 500 ft without touching them', () => {
     const world = loadWorld();
-    for (const idx of [0, 1]) {
+    for (const idx of [1, 2]) {
       const r = fly(world, { x: 1500, y: -15500, seconds: 55, clearanceIdx: idx, startAglM: 120 });
       expect(r.crashed).toBeNull();
       expect(r.minAgl).toBeGreaterThan(TFR_CLEARANCES[idx]! * FT * 0.55);
@@ -134,8 +134,10 @@ describe('terrain following', () => {
     t.cycleClearance();
     expect(t.clearanceFt).toBe(1000);
     t.cycleClearance();
+    expect(t.clearanceFt).toBe(100);
+    expect(t.clearanceM).toBeCloseTo(100 * FT, 6);
+    t.cycleClearance();
     expect(t.clearanceFt).toBe(200);
-    expect(t.clearanceM).toBeCloseTo(200 * FT, 6);
     expect(t.ride).toBe('medium');
     t.cycleRide();
     expect(t.ride).toBe('hard');

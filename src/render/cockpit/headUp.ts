@@ -1,5 +1,5 @@
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
-import { DEG, clamp, overspeedWarning, type Vec3 } from '../../sim';
+import { DEG, clamp, heatWarningText, overspeedWarning, type Vec3 } from '../../sim';
 import { FT, KT, NM, bearingTo, compass3, flightPathMarker, gearWarning, groundTrack, ladderRung, pointOnHud, pullUp, radarAltitudeFt, stallWarning } from '../../cockpit/avionics';
 import { approachPosition, chooseApproach, hitsBoxes, hitsCorners, hitsLabel, hitsLeadIndex, hitsReadout, hitsRunwayOutline, type HitsRunway } from '../../cockpit/hits';
 import { font, glow, glowOff, line, text } from './draw';
@@ -76,6 +76,9 @@ export class HeadUpDisplay {
       }
     }
     ctx.save();
+    if (c.hudFlirOn && !s.crashed) {
+      this.drawHudFlir(c, W, H);
+    }
     ctx.strokeStyle = GREEN;
     ctx.fillStyle = GREEN;
     ctx.lineWidth = 3;
@@ -224,13 +227,19 @@ export class HeadUpDisplay {
 
     // Mode and steering text.
     font(ctx, 25, 'bold');
-    const mode = d.weightOnWheels ? 'GND' : s.gearPos > 0.5 ? 'LDG' : 'NAV';
+    const mm = c.bomber?.masterMode ?? 'nav';
+    const mode = d.weightOnWheels ? 'GND' : s.gearPos > 0.5 ? 'LDG' : mm === 'aa' ? 'A-A' : mm === 'ag' ? 'A-G' : 'NAV';
     text(ctx, mode, 70, H - 90, 'left');
+    if (c.hudFlirOn) text(ctx, 'FLIR', 70, 118, 'left');
     const limited = s.lastInput.assist && s.lastInput.throttle > s.throttleLimit + 0.01;
     text(ctx, `${Math.round((limited ? s.throttleLimit : s.lastInput.throttle) * 100)}%${s.engines.some((e) => e.reheat > 0.05) ? ' RHT' : ''}${limited ? ' LIM' : ''}`, 70, H - 58, 'left');
-    const brg = bearingTo(s.pos, c.tacan);
-    text(ctx, `${c.tacan.ident} ${compass3(brg.bearing)}`, W - 70, H - 90, 'right');
-    text(ctx, `${(brg.rangeM / NM).toFixed(1)}`, W - 70, H - 58, 'right');
+    const wp = c.routeWaypoints && c.routeWaypoints.length > 0
+      ? c.routeWaypoints[Math.min(c.activeWaypointIdx ?? 0, c.routeWaypoints.length - 1)]
+      : null;
+    const navTgt = wp ? { x: wp.x, y: wp.y, ident: wp.code } : { x: c.tacan.x, y: c.tacan.y, ident: c.tacan.ident };
+    const brg = bearingTo(s.pos, navTgt);
+    text(ctx, `${navTgt.ident} ${compass3(brg.bearing)}`, W - 70, H - 90, 'right');
+    text(ctx, `${(brg.rangeM / NM).toFixed(1)} NM`, W - 70, H - 58, 'right');
 
     if (c.bomber) this.bomber(c, bx, by, fx, fy, W, H);
 
@@ -247,10 +256,14 @@ export class HeadUpDisplay {
     if (stallWarning(s, c.spec) && flash) text(ctx, 'STALL', bx, by + 70);
     else if (gearWarning(s) && flash) text(ctx, 'GEAR', bx, by + 70);
     else if (overspeedWarning(s, c.spec) && flash) text(ctx, 'OVERSPEED', bx, by + 70);
+    // Heat has its own line. The countdown stays lit so it can be read; it flashes in the last minute and while the limit is acting.
+    const heat = s.crashed ? null : heatWarningText(c.spec.propulsion.heatSoak, s.heatSoak, s.heatMinutesLeft, s.heatLimited);
+    const heatUrgent = s.heatLimited || (s.heatMinutesLeft !== null && s.heatMinutesLeft < 1);
+    if (heat && (flash || !heatUrgent)) text(ctx, heat, bx, by + 106);
     // What damage has done: flashing words, the most urgent first (build D1).
     if (c.damage && c.damage.length > 0 && !s.crashed) {
       font(ctx, 28, 'bold');
-      c.damage.slice(0, 4).forEach((w, i) => { if (flash || i > 0) text(ctx, w, bx, by + 110 + i * 34); });
+      c.damage.slice(0, 4).forEach((w, i) => { if (flash || i > 0) text(ctx, w, bx, by + (heat ? 142 : 110) + i * 34); });
     }
     if (s.crashed) {
       font(ctx, 40, 'bold');
@@ -278,8 +291,37 @@ export class HeadUpDisplay {
       const cy = clamp(y, 130, H - 130);
       return { x: cx, y: cy, off: cx !== x || cy !== y };
     };
-    const air = !s.data.weightOnWheels && b.trigger === 'ground' && (b.bomb !== null || b.agMissile !== null);
-    if (air) {
+    const airAg = !s.data.weightOnWheels && b.masterMode === 'ag' && b.trigger === 'ground' && (b.bomb !== null || b.agMissile !== null);
+    const airAa = !s.data.weightOnWheels && (b.masterMode === 'aa' || b.trigger === 'air') && b.aaTarget !== null;
+    if (airAa && b.aaTarget) {
+      const aa = b.aaTarget;
+      const tgt = place(pointOnHud(s, aa.pos));
+      if (tgt) {
+        ctx.lineWidth = 3;
+        ctx.strokeRect(tgt.x - 22, tgt.y - 22, 44, 44);
+        if (aa.locked) {
+          ctx.beginPath();
+          ctx.moveTo(tgt.x, tgt.y - 14); ctx.lineTo(tgt.x + 14, tgt.y); ctx.lineTo(tgt.x, tgt.y + 14); ctx.lineTo(tgt.x - 14, tgt.y); ctx.closePath();
+          ctx.stroke();
+        }
+        if (tgt.off) { line(ctx, tgt.x - 22, tgt.y - 22, tgt.x + 22, tgt.y + 22); line(ctx, tgt.x - 22, tgt.y + 22, tgt.x + 22, tgt.y - 22); }
+        font(ctx, 21, 'bold');
+        const vcKt = Math.round(aa.closingMs / KT);
+        text(ctx, `${(aa.rangeM / NM).toFixed(1)}NM`, tgt.x + 30, tgt.y - 14, 'left');
+        text(ctx, `${vcKt >= 0 ? '+' : ''}${vcKt}KT`, tgt.x + 30, tgt.y + 12, 'left');
+      }
+      // Compact A-A seeker circle & SHOOT cue
+      if (aa.locked && aa.inRange && flash) {
+        font(ctx, 32, 'bold');
+        text(ctx, 'SHOOT', bx, by + 104);
+      }
+      if (aa.weaponName) {
+        font(ctx, 25, 'bold');
+        text(ctx, `${aa.weaponName} ${aa.weaponCount}`, W - 70, H - 122, 'right');
+        text(ctx, aa.locked ? (aa.inRange ? 'LOCK · IN RNG' : 'LOCK · OUT RNG') : 'SRCH', W - 70, H - 154, 'right');
+      }
+    }
+    if (airAg) {
       const boxPos = b.agMissile?.targetPos ?? (b.target && !b.target.destroyed ? b.target.pos : null);
       const boxRangeM = b.agMissile?.targetPos ? b.agMissile.rangeM : (b.target?.rangeM ?? 0);
       const tgt = boxPos ? place(pointOnHud(s, boxPos)) : null;
@@ -322,15 +364,22 @@ export class HeadUpDisplay {
     }
     // Words down the sides (left: the switches; right: what is picked).
     font(ctx, 25, 'bold');
-    if (b.trigger === 'ground' && (b.bomb || b.agMissile)) text(ctx, 'A/G', 70, H - 90 - 0, 'left');
     text(ctx, b.armed ? 'ARM' : 'SAFE', 70, H - 122, 'left');
-    if (b.bayCommand === 'open' || b.bayDoor > 0.02) text(ctx, b.bayDoor >= 0.98 ? 'BAY OPEN' : 'BAY', 70, H - 154, 'left');
-    if (b.agMissile) {
+    if (b.bayCommand === 'open' || b.bayDoor > 0.02) {
+      text(ctx, b.bayDoor >= 0.98 ? 'BAY OPEN' : 'BAY MOV', 70, H - 154, 'left');
+    } else if (b.masterMode === 'ag') {
+      text(ctx, 'BAY AUTO', 70, H - 154, 'left');
+    }
+    const wsoLaser = Boolean(c.avionicsData?.wso.status.laserOn);
+    if (wsoLaser) {
+      text(ctx, flash ? 'LASER 1688' : 'LSR ON', 70, H - 186, 'left');
+    }
+    if (b.masterMode === 'ag' && b.agMissile) {
       const shortAgm = b.agMissile.id === 'sea-eagle' ? 'SEA EAGLE' : b.agMissile.id === 'alarm' ? 'ALARM' : b.agMissile.id === 'agm-65d' ? 'MAVERICK' : b.agMissile.name.toUpperCase();
       text(ctx, `${shortAgm} ${b.agMissile.count}`, W - 70, H - 122, 'right');
       text(ctx, b.agMissile.locked ? 'LOCK · SHOOT' : 'SEARCHING', W - 70, H - 154, 'right');
-    } else if (b.bomb) {
-      text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right'); // without the bracketed detail: the full name ran across the pipper held at the glass edge
+    } else if (b.masterMode === 'ag' && b.bomb) {
+      text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right');
       text(ctx, `${b.fuze === 'delay' ? 'DLY' : 'INST'}  ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, W - 70, H - 154, 'right');
     }
     // Terrain following: the switch, the mode, and the fly-up cue.
@@ -528,5 +577,68 @@ export class HeadUpDisplay {
     ctx.lineTo(base[0]! - t[0]! * 9, base[1]! - t[1]! * 9);
     ctx.closePath();
     ctx.fill();
+  }
+
+  /**
+   * 1986 TSR.2 GR.4 Wide-Angle HUD Night-Vision FLIR Terrain Overlay (1:1 conformal green phosphor relief).
+   * Projects live forward terrain ridges and thermal target hotspots directly onto the combiner glass.
+   */
+  private drawHudFlir(c: CockpitContext, W: number, H: number): void {
+    const ctx = this.ctx;
+    const s = c.s;
+    const hdg = s.data.heading;
+    const fx = Math.sin(hdg);
+    const fy = Math.cos(hdg);
+    const rx = Math.cos(hdg);
+    const ry = -Math.sin(hdg);
+
+    ctx.save();
+    // Subtle dark-green phosphor FLIR raster backdrop with faint scanlines
+    ctx.fillStyle = 'rgba(10, 48, 22, 0.24)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(40, 220, 105, 0.05)';
+    for (let y = 0; y < H; y += 8) ctx.fillRect(0, y, W, 2);
+
+    // 1:1 perspective terrain ridge contours across 6 forward range bands
+    const ranges = [1200, 2200, 3800, 6200, 9500, 14000];
+    const cols = 15;
+    for (let rIdx = ranges.length - 1; rIdx >= 0; rIdx--) {
+      const dist = ranges[rIdx]!;
+      const halfSpan = dist * 0.28;
+      const alpha = 0.20 + (1 - rIdx / ranges.length) * 0.34;
+      ctx.strokeStyle = `rgba(92, 255, 142, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = rIdx < 2 ? 2.4 : 1.7;
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < cols; i++) {
+        const u = (i / (cols - 1)) * 2 - 1;
+        const wx = s.pos.x + fx * dist + rx * (u * halfSpan);
+        const wy = s.pos.y + fy * dist + ry * (u * halfSpan);
+        const wz = c.groundAt(wx, wy);
+        const pt = pointOnHud(s, { x: wx, y: wy, z: wz });
+        if (!pt || Math.abs(pt.x) > 1.8 || Math.abs(pt.y) > 1.8) { started = false; continue; }
+        const [px, py] = this.px(pt.x, pt.y);
+        if (!started) { ctx.moveTo(px, py); started = true; }
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Thermal target hotspot bloom inside the FLIR aperture
+    const hotPos = c.bomber?.agMissile?.targetPos ?? (c.bomber?.target && !c.bomber.target.destroyed ? c.bomber.target.pos : null);
+    if (hotPos) {
+      const pt = pointOnHud(s, hotPos);
+      if (pt && Math.abs(pt.x) < 1.0 && Math.abs(pt.y) < 1.0) {
+        const [hx, hy] = this.px(pt.x, pt.y);
+        const grad = ctx.createRadialGradient(hx, hy, 2, hx, hy, 26);
+        grad.addColorStop(0, 'rgba(210, 255, 224, 0.65)');
+        grad.addColorStop(1, 'rgba(60, 255, 120, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 }

@@ -132,7 +132,7 @@ export interface AircraftSpec {
     inletTempFadeFloor: number;
     /** Fuel flow per unit thrust grows with Mach (the ram drag and nozzle losses): a multiplier on the sea-level sfc. */
     sfcMachFactor: Table;
-    /** Kinetic-heating budget (the "45 minutes at Mach 2" limit). See thermal.ts. */
+    /** Kinetic-heating budget and temperature limit. See thermal.ts. */
     heatSoak: {
       soakStartK: number;
       refTempK: number;
@@ -140,6 +140,8 @@ export interface AircraftSpec {
       heatExponent: number;
       coolTimeConstantS: number;
       limiterDropK: number;
+      warnFromHeat?: number;
+      releaseHeat?: number;
     };
     spoolUpS: number;
     spoolDownS: number;
@@ -256,6 +258,12 @@ export interface StoreSpec {
   lengthM?: number;
   diameterM?: number;
   retarded?: boolean;
+  /** True on the primary slot of an F-111-style BRU-3/A Multiple Ejection Rack to draw the elongated MER/TER spine beam. */
+  merBeam?: boolean;
+  /** Number of rack slots (2..6) for `merBeam` geometry alignment (TER vs tandem 2×2 / 2×3 BRU-3/A MER). */
+  merRackSize?: number;
+  /** True on secondary MER/TER slots so the renderer draws the weapon without duplicating the wing pylon mesh. */
+  suppressPylon?: boolean;
 }
 
 export interface ProvenanceEntry {

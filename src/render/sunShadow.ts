@@ -7,7 +7,7 @@ import { DirectionalLight, PCFSoftShadowMap, type Material, type Mesh, type Obje
  */
 export type ShadowQuality = 'off' | 'normal' | 'high';
 
-export const SHADOW_MAP_SIZE: Record<Exclude<ShadowQuality, 'off'>, number> = { normal: 1024, high: 2048 };
+export const SHADOW_MAP_SIZE: Record<Exclude<ShadowQuality, 'off'>, number> = { normal: 2048, high: 4096 };
 
 /** Half the width of the box that follows the aircraft, metres (the TSR-2 is 27 m long, so a corner is about 15 m out). */
 export const SHADOW_HALF_M = 21;
@@ -45,7 +45,8 @@ export class SunShadow {
     }
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFSoftShadowMap;
-    const size = SHADOW_MAP_SIZE[quality];
+    const maxTex = renderer.capabilities?.maxTextureSize ?? 2048;
+    const size = Math.min(SHADOW_MAP_SIZE[quality], maxTex);
     sun.shadow.mapSize.set(size, size);
     const c = sun.shadow.camera;
     c.left = -SHADOW_HALF_M; c.right = SHADOW_HALF_M; c.top = SHADOW_HALF_M; c.bottom = -SHADOW_HALF_M;

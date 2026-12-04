@@ -1,10 +1,19 @@
 import { airfields } from '../data/airfields';
 import {
-  EAST_COAST_X_M, ENVELOPE_200NM_X_M, TERRITORIAL_12NM_M, frontPosition,
+  EAST_COAST_X_M, ENVELOPE_200NM_X_M, TERRITORIAL_12NM_M, computeSovietCapZones, frontPosition,
   type CampaignState, type GeneratedMission,
 } from '../campaign/engine';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
+import {
+  FogOfWarTracker,
+  type ExploredStamp,
+  type FogContactInput,
+  type FogSnapshot,
+  type RadarCone,
+  type SensorCircle,
+} from '../mission/fogOfWar';
 import { bearingDegBetween, type PlannedWaypoint } from '../mission/routePlan';
+import type { RouteThreatReport } from '../mission/routeThreat';
 import type { AirborneRadar, CombatTarget, GroundTarget, RwrSystem, SimState, WeatherMap, WeatherSystem } from '../sim';
 import { ICELAND_BULLSEYE, ICELAND_GCI_SITES, SOVIET_VESSEL_SPECS, generateWeatherMap, sampleWeatherMap } from '../sim';
 
@@ -61,6 +70,10 @@ export interface StrategicMapOptions {
   hoveredWaypointId?: string | null;
   /** Optional world position preview when in Add-Waypoint mode. */
   addPreviewPos?: { x: number; y: number } | null;
+  /** Optional leg-vs-SAM intersection report to highlight exposed route segments in crimson. */
+  legThreats?: RouteThreatReport | null;
+  /** Optional tactical Fog of War veil showing NATO GCI/airfield surveillance coverage vs. dark offshore waters. */
+  fogOfWar?: boolean;
   /** True on the Mission Briefing map to highlight draggable waypoint handles and leg data. */
   interactive?: boolean;
 }
@@ -85,7 +98,7 @@ export function canvasToWorld(px: number, py: number, vp: MapViewport, W: number
 export function clampViewport(vp: MapViewport, aspectWOverH: number): MapViewport {
   const fullW = X_MAX - X_MIN;
   const fullH = Y_MAX - Y_MIN;
-  let w = Math.max(180_000, Math.min(fullW, vp.xMax - vp.xMin));
+  let w = Math.max(60_000, Math.min(fullW, vp.xMax - vp.xMin));
   let h = w / aspectWOverH;
   if (h > fullH) {
     h = fullH;
@@ -96,6 +109,30 @@ export function clampViewport(vp: MapViewport, aspectWOverH: number): MapViewpor
   cx = Math.max(X_MIN + w * 0.5, Math.min(X_MAX - w * 0.5, cx));
   cy = Math.max(Y_MIN + h * 0.5, Math.min(Y_MAX - h * 0.5, cy));
   return { xMin: cx - w * 0.5, xMax: cx + w * 0.5, yMin: cy - h * 0.5, yMax: cy + h * 0.5 };
+}
+
+/** Re-center a viewport on `(x, y)` while keeping its current zoom span. */
+export function centerViewportOn(vp: MapViewport, x: number, y: number, aspectWOverH: number): MapViewport {
+  const hw = (vp.xMax - vp.xMin) * 0.5;
+  const hh = (vp.yMax - vp.yMin) * 0.5;
+  return clampViewport({ xMin: x - hw, xMax: x + hw, yMin: y - hh, yMax: y + hh }, aspectWOverH);
+}
+
+/** Pan a viewport by a canvas-pixel delta `(dxPx, dyPx)` (positive dxPx = pointer dragged right = view shifts left). */
+export function panViewportByPixels(
+  vp: MapViewport,
+  dxPx: number,
+  dyPx: number,
+  W: number,
+  H: number,
+  aspectWOverH: number,
+): MapViewport {
+  const worldDx = -(dxPx / Math.max(1, W)) * (vp.xMax - vp.xMin);
+  const worldDy = (dyPx / Math.max(1, H)) * (vp.yMax - vp.yMin);
+  return clampViewport(
+    { xMin: vp.xMin + worldDx, xMax: vp.xMax + worldDx, yMin: vp.yMin + worldDy, yMax: vp.yMax + worldDy },
+    aspectWOverH,
+  );
 }
 
 /** Zoom a viewport around a world anchor point (`factor < 1` zooms in, `factor > 1` zooms out). */
@@ -546,6 +583,7 @@ function drawPlannedRoute(
     selectedId?: string | null;
     hoveredId?: string | null;
     addPreviewPos?: { x: number; y: number } | null;
+    legThreats?: RouteThreatReport | null;
     interactive?: boolean;
   } = {},
 ): void {
@@ -577,6 +615,32 @@ function drawPlannedRoute(
     ctx.lineTo(b.px, b.py);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Highlight exact SAM-exposed sub-segments along this leg in bold crimson
+    const legReport = opts.legThreats?.legs[i - 1];
+    if (legReport && legReport.segments.length > 0) {
+      for (const seg of legReport.segments) {
+        if (seg.ring.kind === 'cap') continue;
+        const x0 = a.px + (b.px - a.px) * seg.t0;
+        const y0 = a.py + (b.py - a.py) * seg.t0;
+        const x1 = a.px + (b.px - a.px) * seg.t1;
+        const y1 = a.py + (b.py - a.py) * seg.t1;
+        ctx.strokeStyle = 'rgba(255, 58, 52, 0.36)';
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.strokeStyle = '#ff4b45';
+        ctx.lineWidth = 2.8;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
 
     // Midpoint directional arrow + compact bearing/distance badge when leg is long enough on screen
     const segPx = Math.hypot(b.px - a.px, b.py - a.py);
@@ -783,29 +847,19 @@ export function drawCampaignStrategicMap(
     ctx.fillText(tag, ax + 7, ay + 4);
   }
 
-  // Soviet Task Forces & SAM / Carrier Air-Support Threat Envelopes
+  // Soviet Task Forces & Naval SAM Threat Envelopes
   for (const tf of c.taskForces) {
     const alive = tf.ships.filter((s) => !s.destroyed).length;
     if (alive === 0) continue;
     const tx = pxOf(tf.x), ty = pyOf(tf.y);
-    if (layers.threats && c.hostilitiesOpen) {
-      if (tf.role === 'kug') {
-        const rM = tf.anchored ? 70_000 : 62_000;
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 72, 72, 0.08)';
-        ctx.strokeStyle = 'rgba(255, 92, 92, 0.42)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(tx, ty, rM * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.restore();
-      } else if (tf.role === 'carrier' && tf.ships.some((s) => s.typeId === 'ship-kiev' && !s.destroyed)) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 168, 76, 0.07)';
-        ctx.strokeStyle = 'rgba(255, 168, 76, 0.45)';
-        ctx.setLineDash([4, 4]);
-        ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(tx, ty, 55_000 * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.restore();
-      }
+    if (layers.threats && c.hostilitiesOpen && tf.role === 'kug') {
+      const rM = tf.anchored ? 70_000 : 62_000;
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 72, 72, 0.08)';
+      ctx.strokeStyle = 'rgba(255, 92, 92, 0.42)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(tx, ty, rM * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
     }
     ctx.strokeStyle = c.hostilitiesOpen ? '#ff5c5c' : '#ffd24a';
     ctx.fillStyle = c.hostilitiesOpen ? '#ff5c5c' : '#ffd24a';
@@ -827,29 +881,77 @@ export function drawCampaignStrategicMap(
     ctx.fillText(label, Math.max(8, tx - 72), ty - 11);
   }
 
-  // Live Soviet ground formations & land SAM threat rings
+  // Progressive Soviet CAP Rings (starts tight Yak-38M over carrier Kiev/TF -> expands safely west as airheads & fronts advance)
+  if (layers.threats) {
+    for (const cap of computeSovietCapZones(c)) {
+      const cx = pxOf(cap.x), cy = pyOf(cap.y);
+      const rPx = cap.radiusM * pxPerM;
+      const isCarrier = cap.tier === 'carrier';
+      const isBarrier = cap.tier === 'barrier';
+      ctx.save();
+      ctx.fillStyle = isCarrier
+        ? 'rgba(255, 196, 86, 0.07)'
+        : isBarrier
+          ? 'rgba(255, 72, 118, 0.07)'
+          : 'rgba(255, 110, 72, 0.07)';
+      ctx.strokeStyle = isCarrier
+        ? 'rgba(255, 196, 86, 0.58)'
+        : isBarrier
+          ? 'rgba(255, 92, 148, 0.56)'
+          : 'rgba(255, 122, 82, 0.55)';
+      ctx.setLineDash(isCarrier ? [4, 3] : [7, 4]);
+      ctx.lineWidth = isCarrier ? 1.3 : 1.5;
+      ctx.beginPath(); ctx.arc(cx, cy, rPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = 'bold 8.5px ui-monospace, monospace';
+      ctx.fillStyle = isCarrier ? '#ffd178' : isBarrier ? '#ff99bd' : '#ff9f7a';
+      const rNm = Math.round(cap.radiusM / NM_M);
+      ctx.fillText(`${cap.label} (${rNm} NM)`, cx - Math.min(rPx * 0.72, 62), cy + Math.max(14, rPx * 0.62));
+      ctx.restore();
+    }
+  }
+
+  // Live Ground Formations & Land SAM Threat / NATO Western Airfield Defence Rings
   for (const fm of c.formations) {
     const alive = fm.units.filter((u) => !u.destroyed).length;
     if (alive === 0) continue;
     const fx = pxOf(fm.x), fy = pyOf(fm.y);
+    const isNato = fm.faction === 'nato';
     if (layers.threats && fm.kind === 'sam-battery') {
-      const hasSa10 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-10'));
-      const hasSa11 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-11'));
-      const ringM = hasSa10 ? 65_000 : hasSa11 ? 32_000 : 24_000;
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 130, 67, 0.08)';
-      ctx.strokeStyle = 'rgba(255, 148, 67, 0.48)';
-      ctx.setLineDash([4, 3]);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(fx, fy, ringM * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.restore();
+      if (isNato) {
+        const hasHawk = fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-launcher')
+          && fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-radar');
+        const hasRapier = fm.units.some((u) => !u.destroyed && u.typeId === 'rapier-launcher');
+        const ringM = hasHawk ? 40_000 : hasRapier ? 8_500 : 0;
+        if (ringM > 0) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(84, 198, 255, 0.08)';
+          ctx.strokeStyle = 'rgba(94, 212, 255, 0.55)';
+          ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 1.25;
+          ctx.beginPath(); ctx.arc(fx, fy, ringM * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        const hasSa10 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-10'));
+        const hasSa11 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-11'));
+        const ringM = hasSa10 ? 65_000 : hasSa11 ? 32_000 : 24_000;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 130, 67, 0.08)';
+        ctx.strokeStyle = 'rgba(255, 148, 67, 0.48)';
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(fx, fy, ringM * pxPerM, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
     }
-    ctx.fillStyle = fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
+    ctx.fillStyle = isNato ? '#5ed4ff' : fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
     ctx.fillRect(fx - 4, fy - 4, 8, 8);
     if (fm.kind === 'sam-battery' && layers.threats) {
       ctx.font = 'bold 8.5px ui-monospace, monospace';
-      ctx.fillStyle = '#ffb86b';
-      ctx.fillText('SAM', fx + 6, fy + 3);
+      ctx.fillStyle = isNato ? '#88e3ff' : '#ffb86b';
+      const hasHawk = isNato && fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-launcher');
+      ctx.fillText(isNato ? (hasHawk ? 'I-HAWK' : 'RAPIER') : 'SAM', fx + 6, fy + 3);
     }
   }
 
@@ -859,6 +961,7 @@ export function drawCampaignStrategicMap(
       selectedId: options.selectedWaypointId,
       hoveredId: options.hoveredWaypointId,
       addPreviewPos: options.addPreviewPos,
+      legThreats: layers.threats ? options.legThreats : null,
       interactive: options.interactive,
     });
   } else if (mission) {
@@ -887,7 +990,265 @@ export function drawCampaignStrategicMap(
     ctx.restore();
   }
 
+  // Secondary / Opportunity Target overlay (amber diamond + dashed alternate vector from Primary TGT)
+  if (mission?.secondaryTarget && mission.kind !== 'EVACUATION') {
+    const sec = mission.secondaryTarget;
+    const tx = pxOf(mission.targetX), ty = pyOf(mission.targetY);
+    const sx = pxOf(sec.x), sy = pyOf(sec.y);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 184, 77, 0.78)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffb84d';
+    ctx.strokeStyle = '#071828';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 6.5);
+    ctx.lineTo(sx + 6.5, sy);
+    ctx.lineTo(sx, sy + 6.5);
+    ctx.lineTo(sx - 6.5, sy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = 'bold 9.5px ui-monospace, monospace';
+    ctx.fillStyle = '#ffcf7d';
+    const shortSec = sec.name.split(' — ')[0]!.replace(/\s*\([^)]*\)$/, '').slice(0, 26);
+    ctx.fillText(`2ND TGT · ${shortSec}`, sx + 9, sy + 3);
+    ctx.restore();
+  }
+
+  // Optional strategic Fog of War veil showing live NATO GCI/airfield radar coverage vs. unreconnoitered offshore waters
+  if (options.fogOfWar) {
+    const stratCircles: SensorCircle[] = [];
+    const sovietAfs = c.airfields.filter((af) => af.owner === 'soviet');
+    for (const site of ICELAND_GCI_SITES) {
+      const captured = sovietAfs.some((af) => Math.hypot(af.x - site.pos.x, af.y - site.pos.y) < 65_000);
+      if (captured) continue;
+      stratCircles.push({ x: site.pos.x, y: site.pos.y, radiusM: Math.min(145_000, site.maxRangeM), kind: 'gci', label: site.name });
+    }
+    for (const af of c.airfields) {
+      if (af.owner === 'nato') {
+        stratCircles.push({ x: af.x, y: af.y, radiusM: 36_000, kind: 'airfield', label: af.id });
+      }
+    }
+    const stratExplored: ExploredStamp[] = [];
+    if (mission) {
+      stratExplored.push({ x: mission.targetX, y: mission.targetY, radiusM: c.hostilitiesOpen ? 72_000 : 88_000 });
+      stratExplored.push({ x: mission.ipX, y: mission.ipY, radiusM: 48_000 });
+    }
+    drawFogOfWarOverlay(ctx, W, H, vp, stratCircles, null, stratExplored, {
+      veilAlpha: 0.54,
+      drawCones: true,
+    });
+  }
+
   drawChartChrome(ctx, W, H, vp);
+}
+
+// Lazily allocated offscreen canvas + diagonal tactical hatch pattern for 60 fps Fog-of-War compositing.
+let sharedFogCanvas: HTMLCanvasElement | null = null;
+let sharedHatchPattern: CanvasPattern | null = null;
+
+function ensureFogCanvas(W: number, H: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  if (!sharedFogCanvas) sharedFogCanvas = document.createElement('canvas');
+  if (sharedFogCanvas.width !== W || sharedFogCanvas.height !== H) {
+    sharedFogCanvas.width = W;
+    sharedFogCanvas.height = H;
+  }
+  const fctx = sharedFogCanvas.getContext('2d')!;
+  if (!sharedHatchPattern) {
+    const tile = document.createElement('canvas');
+    tile.width = 16;
+    tile.height = 16;
+    const tctx = tile.getContext('2d')!;
+    tctx.strokeStyle = 'rgba(130, 195, 238, 0.06)';
+    tctx.lineWidth = 1;
+    tctx.beginPath();
+    tctx.moveTo(0, 16);
+    tctx.lineTo(16, 0);
+    tctx.stroke();
+    sharedHatchPattern = fctx.createPattern(tile, 'repeat');
+  }
+  return { canvas: sharedFogCanvas, ctx: fctx };
+}
+
+/**
+ * Draw the 3-tier NATO Fog-of-War mask (Unexplored Fog -> Softly Explored Corridor -> Crisp Live Sensor Coverage)
+ * plus optional cyan/emerald surveillance perimeter rims and the player's rotating airborne radar cone.
+ */
+function drawFogOfWarOverlay(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  vp: MapViewport,
+  circles: ReadonlyArray<SensorCircle>,
+  radarCone: RadarCone | null,
+  explored: ReadonlyArray<ExploredStamp>,
+  opts: { veilAlpha?: number; drawCones?: boolean } = {},
+): void {
+  const pxOf = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * W;
+  const pyOf = (y: number) => (1 - (y - vp.yMin) / (vp.yMax - vp.yMin)) * H;
+  const pxPerM = W / (vp.xMax - vp.xMin);
+  const veilAlpha = opts.veilAlpha ?? 0.72;
+
+  const { canvas: fogC, ctx: fctx } = ensureFogCanvas(W, H);
+  fctx.save();
+  fctx.globalCompositeOperation = 'source-over';
+  fctx.globalAlpha = 1;
+  fctx.clearRect(0, 0, W, H);
+  fctx.fillStyle = `rgba(4, 11, 20, ${veilAlpha})`;
+  fctx.fillRect(0, 0, W, H);
+  if (sharedHatchPattern) {
+    fctx.fillStyle = sharedHatchPattern;
+    fctx.fillRect(0, 0, W, H);
+  }
+
+  // Punch out explored corridor (partial reveal — dimmer than live active radar)
+  fctx.globalCompositeOperation = 'destination-out';
+  for (const e of explored) {
+    const cx = pxOf(e.x);
+    const cy = pyOf(e.y);
+    const r = Math.max(8, e.radiusM * pxPerM);
+    if (cx + r < 0 || cx - r > W || cy + r < 0 || cy - r > H) continue;
+    const g = fctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r);
+    g.addColorStop(0, 'rgba(0,0,0,0.56)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    fctx.fillStyle = g;
+    fctx.beginPath();
+    fctx.arc(cx, cy, r, 0, Math.PI * 2);
+    fctx.fill();
+  }
+
+  // Punch out live sensor coverage circles (GCI, AWACS, NATO airfields, friendly flights, player visual)
+  for (const c of circles) {
+    const cx = pxOf(c.x);
+    const cy = pyOf(c.y);
+    const r = Math.max(10, c.radiusM * pxPerM);
+    if (cx + r < 0 || cx - r > W || cy + r < 0 || cy - r > H) continue;
+    const g = fctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r);
+    g.addColorStop(0, 'rgba(0,0,0,0.97)');
+    g.addColorStop(0.88, 'rgba(0,0,0,0.82)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    fctx.fillStyle = g;
+    fctx.beginPath();
+    fctx.arc(cx, cy, r, 0, Math.PI * 2);
+    fctx.fill();
+  }
+
+  // Punch out active player airborne radar sweep cone
+  if (radarCone && radarCone.rangeM > 0) {
+    const cx = pxOf(radarCone.x);
+    const cy = pyOf(radarCone.y);
+    const r = radarCone.rangeM * pxPerM;
+    // Canvas angle: heading 0 = North (-pi/2 in canvas), heading +pi/2 = East (0 in canvas)
+    const midAng = radarCone.headingRad - Math.PI * 0.5;
+    const g = fctx.createRadialGradient(cx, cy, r * 0.78, cx, cy, r);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0.2)');
+    fctx.fillStyle = g;
+    fctx.beginPath();
+    fctx.moveTo(cx, cy);
+    fctx.arc(cx, cy, r, midAng - radarCone.halfAngleRad, midAng + radarCone.halfAngleRad);
+    fctx.closePath();
+    fctx.fill();
+  }
+  fctx.restore();
+
+  // Composite Fog of War mask onto the tactical chart
+  ctx.drawImage(fogC, 0, 0);
+
+  if (opts.drawCones !== false) {
+    drawSensorRims(ctx, W, H, vp, circles, radarCone);
+  }
+}
+
+/** Draw subtle NATO radar coverage perimeter rims & active ownship radar wedge outline. */
+function drawSensorRims(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  vp: MapViewport,
+  circles: ReadonlyArray<SensorCircle>,
+  radarCone: RadarCone | null,
+): void {
+  const pxOf = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * W;
+  const pyOf = (y: number) => (1 - (y - vp.yMin) / (vp.yMax - vp.yMin)) * H;
+  const pxPerM = W / (vp.xMax - vp.xMin);
+
+  ctx.save();
+  for (const c of circles) {
+    if (c.kind === 'airfield' || c.kind === 'player-visual') continue;
+    const cx = pxOf(c.x);
+    const cy = pyOf(c.y);
+    const r = c.radiusM * pxPerM;
+    if (cx + r < 0 || cx - r > W || cy + r < 0 || cy - r > H) continue;
+    ctx.strokeStyle = c.kind === 'awacs'
+      ? 'rgba(124, 214, 255, 0.34)'
+      : c.kind === 'gci'
+        ? 'rgba(94, 212, 255, 0.22)'
+        : 'rgba(125, 255, 142, 0.22)';
+    ctx.lineWidth = c.kind === 'awacs' ? 1.3 : 1;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (c.label && (c.kind === 'gci' || c.kind === 'awacs')) {
+      ctx.fillStyle = c.kind === 'awacs' ? 'rgba(140, 224, 255, 0.82)' : 'rgba(110, 198, 236, 0.65)';
+      ctx.font = 'bold 8.5px ui-monospace, monospace';
+      ctx.fillText(c.kind === 'awacs' ? `AWACS ${c.label}` : `GCI ${c.label}`, cx + 6, cy - 5);
+    }
+  }
+
+  if (radarCone && radarCone.rangeM > 0) {
+    const cx = pxOf(radarCone.x);
+    const cy = pyOf(radarCone.y);
+    const r = radarCone.rangeM * pxPerM;
+    const midAng = radarCone.headingRad - Math.PI * 0.5;
+    ctx.fillStyle = 'rgba(125, 255, 142, 0.055)';
+    ctx.strokeStyle = 'rgba(125, 255, 142, 0.48)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, midAng - radarCone.halfAngleRad, midAng + radarCone.halfAngleRad);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export interface TheaterMapRenderOptions {
+  state: SimState;
+  simTimeS?: number;
+  groundAt: (x: number, y: number) => number;
+  radar: AirborneRadar;
+  rwr: RwrSystem;
+  groundTargets: ReadonlyArray<GroundTarget>;
+  airTargets?: ReadonlyArray<CombatTarget>;
+  designatedGroundUid: string | null;
+  mission?: GeneratedMission | null;
+  routeWaypoints?: ReadonlyArray<PlannedWaypoint>;
+  weather?: WeatherSystem | null;
+  /** Optional active NATO airfield IDs (defaults to all airfields when omitted). */
+  friendlyAirfieldIds?: ReadonlySet<string>;
+  /** When true (Full Realism / Paper Chart mode), locks Fog of War ON so the pilot cannot toggle full intel. */
+  fogOfWar?: boolean;
+  /** Live NATO GCI site IDs (`'H-1'`, `'H-3'`) still operational for Fog-of-War & GCI coverage rings. */
+  activeGciIds?: ReadonlySet<string>;
+  /** Require authoritative radar/RWR/IADS/AWACS detections & LOS visual rather than geometric map X-ray. */
+  authoritativeSensors?: boolean;
+  /** Hostile air IDs held on live `NatoIads` / `AwacsController` tracks. */
+  iadsAirIds?: ReadonlySet<string>;
+  /** Effective daylight/twilight visual radius around the player jet (m). */
+  playerVisualRadiusM?: number;
+  /** Terrain height lookup for line-of-sight masking on player visual detection. */
+  envLos?: { heightAt(x: number, y: number): number } | null;
 }
 
 export class TheaterMap {
@@ -895,33 +1256,436 @@ export class TheaterMap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly infoEl: HTMLDivElement;
+  private readonly cursorEl: HTMLDivElement;
+  private readonly zoomBadgeEl: HTMLSpanElement;
+  private readonly followBtn: HTMLButtonElement;
+  private readonly fogBtn: HTMLButtonElement;
+  private readonly wxBtn: HTMLButtonElement;
+  private readonly samBtn: HTMLButtonElement;
+  private readonly coneBtn: HTMLButtonElement;
+  private readonly fogTracker = new FogOfWarTracker();
+
   visible = false;
+  private viewport: MapViewport = { ...DEFAULT_VIEWPORT };
+  private readonly MAP_W = 1020;
+  private readonly MAP_H = 520;
+  private readonly ASPECT = 1020 / 520;
+
+  private followJet = false;
+  private fogEnabled = true;
+  private fogLocked = false;
+  private showWeather = true;
+  private showSams = true;
+  private showCones = true;
+
+  private panning = false;
+  private panStartPx = { x: 0, y: 0 };
+  private panStartVp: MapViewport = { ...DEFAULT_VIEWPORT };
+  private hoverWorld: { x: number; y: number } | null = null;
+  private lastOpts: TheaterMapRenderOptions | null = null;
+  private lastFogSnap: FogSnapshot | null = null;
 
   constructor(parent: HTMLElement = document.body) {
     this.root = document.createElement('div');
     this.root.style.cssText =
-      'position:fixed;inset:0;z-index:20;display:none;place-items:center;background:rgba(4,10,16,0.78);backdrop-filter:blur(3px);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;';
+      'position:fixed;inset:0;z-index:20;display:none;place-items:center;background:rgba(4,10,16,0.82);backdrop-filter:blur(4px);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;';
     const box = document.createElement('div');
     box.style.cssText =
-      'width:min(94vw,1040px);background:#09131c;border:1px solid rgba(124,196,255,0.35);border-radius:10px;padding:12px 14px;box-shadow:0 20px 50px rgba(0,0,0,0.65);color:#d7e8f5;';
+      'width:min(95vw,1080px);background:#09131c;border:1px solid rgba(124,196,255,0.38);border-radius:10px;padding:11px 14px;box-shadow:0 22px 54px rgba(0,0,0,0.72);color:#d7e8f5;';
+
     const hdr = document.createElement('div');
-    hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px;letter-spacing:0.06em;';
-    hdr.innerHTML = '<strong>ICELAND THEATRE MAP · 200 NM OFFSHORE ENVELOPE</strong><span style="color:#8aa8bd">Shift+M or Esc to close · W Cycle Waypoints · Shift+N skip to IP/RTB</span>';
+    hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px;font-size:12.5px;letter-spacing:0.06em;';
+    const titleSpan = document.createElement('strong');
+    titleSpan.textContent = 'ICELAND TACTICAL THEATER CHART · GIUK GAP (1986)';
+    const hintSpan = document.createElement('span');
+    hintSpan.style.cssText = 'color:#8aa8bd;font-size:11px;';
+    hintSpan.textContent = 'Drag to Pan · Wheel / +− to Zoom · F Follow Jet · Shift+M or Esc Close';
+    hdr.append(titleSpan, hintSpan);
+
+    // Interactive Map Toolbar (Pan/Zoom/Follow + Fog-of-War & Layer Toggles)
+    const toolbar = document.createElement('div');
+    toolbar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;';
+
+    const mkBtn = (text: string, title: string, onClick: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.title = title;
+      b.style.cssText =
+        'cursor:pointer;padding:4px 9px;border-radius:6px;font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfe2ee;background:rgba(255,255,255,0.05);border:1px solid rgba(124,196,255,0.28);transition:background 0.1s,border-color 0.1s;';
+      b.addEventListener('click', onClick);
+      return b;
+    };
+
+    this.followBtn = mkBtn('🎯 Follow Jet', 'Keep chart centered on your aircraft (F)', () => {
+      this.followJet = !this.followJet;
+      if (this.followJet && this.lastOpts) {
+        const p = this.lastOpts.state.pos;
+        if (this.viewport.xMax - this.viewport.xMin > 460_000) {
+          this.viewport = zoomViewport(this.viewport, 0.42, p.x, p.y, this.ASPECT);
+        }
+        this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT);
+      }
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+
+    const fullBtn = mkBtn('Theater 1×', 'Reset to full Iceland & 200 NM offshore chart (R)', () => {
+      this.followJet = false;
+      this.viewport = { ...DEFAULT_VIEWPORT };
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+
+    const fitBtn = mkBtn('Fit Route', 'Frame your planned route & current jet position', () => {
+      this.followJet = false;
+      const pts: Array<{ x: number; y: number }> = [];
+      if (this.lastOpts?.routeWaypoints?.length) {
+        for (const w of this.lastOpts.routeWaypoints) pts.push({ x: w.x, y: w.y });
+      } else if (this.lastOpts?.mission) {
+        pts.push({ x: 0, y: 0 }, { x: this.lastOpts.mission.ipX, y: this.lastOpts.mission.ipY }, { x: this.lastOpts.mission.targetX, y: this.lastOpts.mission.targetY });
+      }
+      if (this.lastOpts) pts.push({ x: this.lastOpts.state.pos.x, y: this.lastOpts.state.pos.y });
+      this.viewport = pts.length >= 2 ? fitViewportToWaypoints(pts, this.ASPECT) : { ...DEFAULT_VIEWPORT };
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+
+    const zoomInBtn = mkBtn('+', 'Zoom in (+)', () => this.zoomBy(0.68));
+    const zoomOutBtn = mkBtn('−', 'Zoom out (-)', () => this.zoomBy(1.45));
+
+    this.fogBtn = mkBtn('☁ Fog of War: ON', 'Toggle realistic NATO radar/GCI/AWACS Fog of War & Last-Known-Position contacts', () => {
+      if (this.fogLocked) return;
+      this.fogEnabled = !this.fogEnabled;
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+    this.wxBtn = mkBtn('Weather', 'Toggle synoptic weather radar overlay', () => {
+      this.showWeather = !this.showWeather;
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+    this.samBtn = mkBtn('SAM Rings', 'Toggle detected SAM threat rings', () => {
+      this.showSams = !this.showSams;
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+    this.coneBtn = mkBtn('Radar Cones', 'Toggle NATO GCI/AWACS/ownship radar coverage rims', () => {
+      this.showCones = !this.showCones;
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+
+    this.zoomBadgeEl = document.createElement('span');
+    this.zoomBadgeEl.style.cssText = 'margin-left:auto;font-size:11px;color:#8ad4ff;font-weight:700;';
+    this.zoomBadgeEl.textContent = 'ZOOM 1.0×';
+
+    const closeBtn = mkBtn('× Close', 'Close Theater Map (Esc / Shift+M)', () => this.hide());
+    toolbar.append(
+      this.followBtn, fullBtn, fitBtn, zoomInBtn, zoomOutBtn,
+      this.fogBtn, this.wxBtn, this.samBtn, this.coneBtn,
+      this.zoomBadgeEl, closeBtn,
+    );
+
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 980;
-    this.canvas.height = 510;
-    this.canvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:6px;background:#071828;border:1px solid rgba(255,255,255,0.12);';
+    this.canvas.width = this.MAP_W;
+    this.canvas.height = this.MAP_H;
+    this.canvas.style.cssText =
+      'width:100%;height:auto;display:block;border-radius:6px;background:#071828;border:1px solid rgba(124,196,255,0.22);cursor:grab;touch-action:none;';
     this.ctx = this.canvas.getContext('2d')!;
+
+    this.cursorEl = document.createElement('div');
+    this.cursorEl.style.cssText =
+      'margin-top:6px;padding:4px 8px;border-radius:5px;background:rgba(124,196,255,0.08);border:1px solid rgba(124,196,255,0.16);font-size:11px;color:#a9d5ee;min-height:17px;';
+    this.cursorEl.textContent = 'Hover chart for LAT/LON, BRAA from your jet, terrain elevation & NATO radar coverage status · Drag to pan · Wheel to zoom';
+
     this.infoEl = document.createElement('div');
-    this.infoEl.style.cssText = 'margin-top:8px;font-size:12px;color:#9fc0d4;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;';
-    box.append(hdr, this.canvas, this.infoEl);
+    this.infoEl.style.cssText = 'margin-top:6px;font-size:11.5px;color:#9fc0d4;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;';
+
+    box.append(hdr, toolbar, this.canvas, this.cursorEl, this.infoEl);
     this.root.append(box);
     parent.append(this.root);
+
+    this.bindInteractions();
+    this.syncToolbar();
+  }
+
+  /** Reset sortie exploration & Last-Known-Position contact memory (call on sortie restart). */
+  resetFog(): void {
+    this.fogTracker.reset();
+    this.lastFogSnap = null;
+  }
+
+  /** Lightweight ~1 Hz background Fog-of-War update while the map overlay is closed so flight corridors & LKP contacts stay tracked. */
+  updateFogOnly(opts: TheaterMapRenderOptions): void {
+    this.lastOpts = opts;
+    this.computeFog(opts);
+  }
+
+  private computeFog(opts: TheaterMapRenderOptions): {
+    fogSnap: FogSnapshot;
+    contacts: FogContactInput[];
+    groundById: Map<string, GroundTarget>;
+    friendlyAfs: Array<{ id: string; x: number; y: number }>;
+  } {
+    const p = opts.state.pos;
+    const allAfs = airfields();
+    const friendlyAfs: Array<{ id: string; x: number; y: number }> = [];
+    for (const a of allAfs) {
+      if (!opts.friendlyAirfieldIds || opts.friendlyAirfieldIds.has(a.id)) {
+        friendlyAfs.push({ id: a.id, x: a.x, y: a.y });
+      }
+    }
+
+    const contacts: FogContactInput[] = [];
+    const groundById = new Map<string, GroundTarget>();
+    for (const g of opts.groundTargets) {
+      if (g.destroyed || g.type.scoring) continue;
+      groundById.set(g.uid, g);
+      const isNato = g.type.faction === 'nato';
+      const vessel = SOVIET_VESSEL_SPECS[g.type.id];
+      const samRangeM = isNato
+        ? (g.type.id === 'ihawk-launcher' ? 40_000 : g.type.id === 'rapier-launcher' ? 8_500 : 0)
+        : vessel
+          ? (vessel.aaArmament.primarySam?.maxRangeM ?? 0)
+          : g.type.id.startsWith('sa-10') ? 68_000
+          : g.type.id.startsWith('sa-11') ? 32_000
+          : g.type.id.startsWith('sa-6') ? 24_000
+          : g.type.id.startsWith('sa-8') ? 12_000 : 0;
+      const kind: FogContactInput['kind'] =
+        g.type.kind === 'ship' ? 'ship' : g.type.kind === 'sam' ? 'sam' : g.type.kind === 'radar' ? 'radar' : 'ground';
+      contacts.push({
+        id: g.uid,
+        kind,
+        name: g.type.name,
+        x: g.pos.x,
+        y: g.pos.y,
+        z: g.pos.z + Math.max(4, g.type.sizeM[2]),
+        team: isNato ? 'blue' : 'red',
+        samRangeM: samRangeM > 0 ? samRangeM : undefined,
+      });
+    }
+
+    const friendlyAir: Array<{ id: string; name: string; x: number; y: number; z?: number; isAwacs?: boolean }> = [];
+    for (const a of opts.airTargets ?? []) {
+      if (a.down) continue;
+      const hdgA = Math.atan2(a.entity.vel.x, a.entity.vel.y);
+      contacts.push({
+        id: a.id,
+        kind: 'air',
+        name: a.data.name,
+        x: a.entity.pos.x,
+        y: a.entity.pos.y,
+        z: a.entity.pos.z,
+        headingRad: hdgA,
+        team: a.team === 'blue' ? 'blue' : 'red',
+      });
+      if (a.team === 'blue') {
+        friendlyAir.push({
+          id: a.id,
+          name: a.data.name,
+          x: a.entity.pos.x,
+          y: a.entity.pos.y,
+          z: a.entity.pos.z,
+          isAwacs: /e-3|awacs|magic/i.test(a.data.name),
+        });
+      }
+    }
+
+    const radarContactIds = new Set<string>(opts.radar.contacts.map((c) => c.id));
+    const rwrThreatIds = new Set<string>(opts.rwr.threats.map((th) => th.id));
+    const radarRangeM = opts.radar.mode !== 'OFF' ? opts.radar.rangeNm * NM_M : 0;
+
+    const fogSnap = this.fogTracker.update({
+      simTimeS: opts.simTimeS ?? opts.state.time,
+      playerX: p.x,
+      playerY: p.y,
+      playerZ: p.z,
+      playerHeadingRad: opts.state.data.heading,
+      playerRadarRangeM: radarRangeM,
+      playerRadarMode: opts.radar.mode,
+      radarContactIds,
+      rwrThreatIds,
+      friendlyAircraft: friendlyAir,
+      friendlyAirfields: friendlyAfs,
+      activeGciIds: opts.activeGciIds,
+      contacts,
+      authoritativeSensors: opts.authoritativeSensors,
+      iadsAirIds: opts.iadsAirIds,
+      playerVisualRadiusM: opts.playerVisualRadiusM,
+      envLos: opts.envLos,
+    });
+    this.lastFogSnap = fogSnap;
+    return { fogSnap, contacts, groundById, friendlyAfs };
+  }
+
+  /** Expose current viewport for unit tests / telemetry inspection. */
+  getViewport(): MapViewport {
+    return { ...this.viewport };
+  }
+
+  private stylePill(btn: HTMLButtonElement, on: boolean, accent = '#7dff8e'): void {
+    btn.style.borderColor = on ? accent : 'rgba(124,196,255,0.26)';
+    btn.style.background = on ? 'rgba(125,255,142,0.16)' : 'rgba(255,255,255,0.04)';
+    btn.style.color = on ? '#eefef2' : '#9fb8c8';
+  }
+
+  private syncToolbar(): void {
+    this.stylePill(this.followBtn, this.followJet, '#7cc4ff');
+    this.followBtn.textContent = this.followJet ? '🎯 Follow Jet: ON' : '🎯 Follow Jet';
+    const fogActive = this.fogLocked || this.fogEnabled;
+    this.stylePill(this.fogBtn, fogActive, '#ffd24a');
+    this.fogBtn.textContent = this.fogLocked ? '☁ Fog of War: LOCKED' : fogActive ? '☁ Fog of War: ON' : '☁ Fog of War: OFF';
+    this.fogBtn.style.opacity = this.fogLocked ? '0.85' : '1';
+    this.stylePill(this.wxBtn, this.showWeather, '#7cc4ff');
+    this.stylePill(this.samBtn, this.showSams, '#ff7b6b');
+    this.stylePill(this.coneBtn, this.showCones, '#7dff8e');
+    const zoomScale = (X_MAX - X_MIN) / Math.max(1, this.viewport.xMax - this.viewport.xMin);
+    this.zoomBadgeEl.textContent = `ZOOM ${zoomScale.toFixed(1)}×`;
+  }
+
+  private zoomBy(factor: number, anchor?: { x: number; y: number }): void {
+    const ax = anchor ? anchor.x : (this.viewport.xMin + this.viewport.xMax) * 0.5;
+    const ay = anchor ? anchor.y : (this.viewport.yMin + this.viewport.yMax) * 0.5;
+    this.viewport = zoomViewport(this.viewport, factor, ax, ay, this.ASPECT);
+    if (this.followJet && this.lastOpts) {
+      this.viewport = centerViewportOn(this.viewport, this.lastOpts.state.pos.x, this.lastOpts.state.pos.y, this.ASPECT);
+    }
+    this.syncToolbar();
+    this.rerenderLast();
+  }
+
+  private rerenderLast(): void {
+    if (this.visible && this.lastOpts) this.render(this.lastOpts);
+  }
+
+  private bindInteractions(): void {
+    const toCanvasPx = (ev: MouseEvent | PointerEvent | WheelEvent): { px: number; py: number } => {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        px: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * this.MAP_W,
+        py: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * this.MAP_H,
+      };
+    };
+
+    this.canvas.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      const { px, py } = toCanvasPx(ev);
+      this.panning = true;
+      this.panStartPx = { x: px, y: py };
+      this.panStartVp = { ...this.viewport };
+      this.canvas.style.cursor = 'grabbing';
+      this.canvas.setPointerCapture(ev.pointerId);
+    });
+
+    this.canvas.addEventListener('pointermove', (ev) => {
+      const { px, py } = toCanvasPx(ev);
+      if (this.panning) {
+        const dxPx = px - this.panStartPx.x;
+        const dyPx = py - this.panStartPx.y;
+        if (Math.hypot(dxPx, dyPx) > 3) this.followJet = false;
+        this.viewport = panViewportByPixels(this.panStartVp, dxPx, dyPx, this.MAP_W, this.MAP_H, this.ASPECT);
+        this.syncToolbar();
+        this.rerenderLast();
+      }
+      this.hoverWorld = canvasToWorld(px, py, this.viewport, this.MAP_W, this.MAP_H);
+      this.updateCursorTelemetry();
+    });
+
+    const endPan = (ev: PointerEvent) => {
+      if (!this.panning) return;
+      this.panning = false;
+      this.canvas.style.cursor = 'grab';
+      try { this.canvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+    };
+    this.canvas.addEventListener('pointerup', endPan);
+    this.canvas.addEventListener('pointercancel', endPan);
+    this.canvas.addEventListener('pointerleave', () => {
+      this.hoverWorld = null;
+    });
+
+    this.canvas.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const { px, py } = toCanvasPx(ev);
+      const anchor = canvasToWorld(px, py, this.viewport, this.MAP_W, this.MAP_H);
+      this.zoomBy(ev.deltaY < 0 ? 0.80 : 1.25, anchor);
+    }, { passive: false });
+
+    this.canvas.addEventListener('dblclick', (ev) => {
+      const { px, py } = toCanvasPx(ev);
+      const anchor = canvasToWorld(px, py, this.viewport, this.MAP_W, this.MAP_H);
+      this.followJet = false;
+      this.viewport = zoomViewport(this.viewport, 0.58, anchor.x, anchor.y, this.ASPECT);
+      this.viewport = centerViewportOn(this.viewport, anchor.x, anchor.y, this.ASPECT);
+      this.syncToolbar();
+      this.rerenderLast();
+    });
+
+    // Keyboard pan & zoom shortcuts while the Tactical Map overlay is open
+    window.addEventListener('keydown', (e) => {
+      if (!this.visible) return;
+      const panStep = (this.viewport.xMax - this.viewport.xMin) * 0.14;
+      if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+        e.preventDefault(); e.stopPropagation();
+        this.zoomBy(0.75);
+      } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        e.preventDefault(); e.stopPropagation();
+        this.zoomBy(1.33);
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        e.preventDefault(); e.stopPropagation();
+        this.followJet = false;
+        const dx = e.code === 'ArrowRight' ? panStep : e.code === 'ArrowLeft' ? -panStep : 0;
+        const dy = e.code === 'ArrowUp' ? panStep : e.code === 'ArrowDown' ? -panStep : 0;
+        this.viewport = clampViewport(
+          { xMin: this.viewport.xMin + dx, xMax: this.viewport.xMax + dx, yMin: this.viewport.yMin + dy, yMax: this.viewport.yMax + dy },
+          this.ASPECT,
+        );
+        this.syncToolbar();
+        this.rerenderLast();
+      } else if (e.code === 'KeyF' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        this.followBtn.click();
+      } else if (e.code === 'KeyR' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        this.followJet = false;
+        this.viewport = { ...DEFAULT_VIEWPORT };
+        this.syncToolbar();
+        this.rerenderLast();
+      }
+    }, true);
+  }
+
+  private updateCursorTelemetry(): void {
+    if (!this.hoverWorld || !this.lastOpts) return;
+    const { x, y } = this.hoverWorld;
+    const p = this.lastOpts.state.pos;
+    const eastNm = Math.round(x / NM_M);
+    const northNm = Math.round(y / NM_M);
+    const latN = (63.98 + y / 111_132).toFixed(2);
+    const lonW = 22.61 - x / 48_800;
+    const lonTxt = lonW >= 0 ? `${lonW.toFixed(2)}°W` : `${Math.abs(lonW).toFixed(2)}°E`;
+    const brgFromJet = bearingDegBetween(p.x, p.y, x, y);
+    const distFromJetNm = Math.round(Math.hypot(x - p.x, y - p.y) / NM_M);
+    const elevFt = Math.round(Math.max(0, this.lastOpts.groundAt(x, y)) / 0.3048);
+    const elevTxt = elevFt > 10 ? `ELEV ${elevFt.toLocaleString('en-US')} ft` : 'OPEN SEA';
+    const fogActive = this.fogLocked || this.fogEnabled;
+    let fogTxt = '';
+    if (fogActive && this.lastFogSnap) {
+      const tier = this.fogTracker.classifyPoint(x, y, this.lastFogSnap.circles, this.lastFogSnap.radarCone);
+      fogTxt = tier === 'live'
+        ? ' · 🟢 LIVE RADAR COVERAGE'
+        : tier === 'explored'
+          ? ' · 🟡 RECON CORRIDOR (STALE)'
+          : ' · ☁ FOG OF WAR (NO COVERAGE)';
+    }
+    this.cursorEl.textContent =
+      `${latN}°N ${lonTxt} (${eastNm >= 0 ? `${eastNm}E` : `${-eastNm}W`}, ${northNm >= 0 ? `${northNm}N` : `${-northNm}S`} NM) · FROM JET: ${String(brgFromJet).padStart(3, '0')}° / ${distFromJetNm} NM · ${elevTxt}${fogTxt}`;
   }
 
   toggle(): boolean {
     this.visible = !this.visible;
     this.root.style.display = this.visible ? 'grid' : 'none';
+    if (this.visible) this.syncToolbar();
     return this.visible;
   }
 
@@ -930,46 +1694,64 @@ export class TheaterMap {
     this.root.style.display = 'none';
   }
 
-  render(opts: {
-    state: SimState;
-    groundAt: (x: number, y: number) => number;
-    radar: AirborneRadar;
-    rwr: RwrSystem;
-    groundTargets: ReadonlyArray<GroundTarget>;
-    airTargets?: ReadonlyArray<CombatTarget>;
-    designatedGroundUid: string | null;
-    mission?: GeneratedMission | null;
-    routeWaypoints?: ReadonlyArray<PlannedWaypoint>;
-    weather?: WeatherSystem | null;
-    /** When true (Full Realism / Paper Chart mode), hides unspotted enemy ground & air units — only radar/RWR contacts & friendlies show. */
-    fogOfWar?: boolean;
-  }): void {
+  render(opts: TheaterMapRenderOptions): void {
+    this.lastOpts = opts;
+    if (Boolean(opts.fogOfWar) !== this.fogLocked) {
+      this.fogLocked = Boolean(opts.fogOfWar);
+      if (this.fogLocked) this.fogEnabled = true;
+      this.syncToolbar();
+    }
     if (!this.visible) return;
+
+    const p = opts.state.pos;
+    if (this.followJet) {
+      this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT);
+    }
+
     const ctx = this.ctx;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
-    const vp = DEFAULT_VIEWPORT;
+    const W = this.MAP_W;
+    const H = this.MAP_H;
+    const vp = this.viewport;
     const pxOf = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * W;
     const pyOf = (y: number) => (1 - (y - vp.yMin) / (vp.yMax - vp.yMin)) * H;
+    const pxPerM = W / (vp.xMax - vp.xMin);
 
     ctx.clearRect(0, 0, W, H);
-    drawBaseTheater(ctx, W, H, vp, DEFAULT_MAP_LAYERS, opts.groundAt);
-    if (opts.weather?.weatherMap) {
+    drawBaseTheater(ctx, W, H, vp, { ...DEFAULT_MAP_LAYERS, weather: this.showWeather }, opts.groundAt);
+    if (this.showWeather && opts.weather?.weatherMap) {
       drawWeatherOverlay(ctx, W, H, vp, opts.weather.weatherMap, opts.weather.mapDrift[0], opts.weather.mapDrift[1]);
     }
 
     // Icelandic airfields
+    const allAfs = airfields();
     ctx.font = '10px ui-monospace, monospace';
-    for (const a of airfields()) {
+    for (const a of allAfs) {
+      const isFriendly = !opts.friendlyAirfieldIds || opts.friendlyAirfieldIds.has(a.id);
       const ax = pxOf(a.x);
       const ay = pyOf(a.y);
       const major = MAJOR_AIRFIELDS.has(a.id);
-      ctx.fillStyle = major ? '#6be0ff' : 'rgba(107,224,255,0.45)';
-      ctx.beginPath(); ctx.arc(ax, ay, major ? 3.5 : 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = isFriendly
+        ? (major ? '#6be0ff' : 'rgba(107,224,255,0.45)')
+        : '#ff645c';
+      ctx.beginPath(); ctx.arc(ax, ay, major ? 3.6 : 2.1, 0, Math.PI * 2); ctx.fill();
       if (major) ctx.fillText(a.id, ax + 5, ay + 3);
     }
 
-    // Custom planned route (or fallback BIKF -> IP -> TARGET)
+    const { fogSnap, contacts, groundById } = this.computeFog(opts);
+
+    const fogActive = this.fogLocked || this.fogEnabled;
+
+    // Render Fog of War veil (or sensor cones alone when Fog of War is toggled OFF)
+    if (fogActive) {
+      drawFogOfWarOverlay(ctx, W, H, vp, fogSnap.circles, fogSnap.radarCone, fogSnap.explored, {
+        veilAlpha: 0.72,
+        drawCones: this.showCones,
+      });
+    } else if (this.showCones) {
+      drawSensorRims(ctx, W, H, vp, fogSnap.circles, fogSnap.radarCone);
+    }
+
+    // Custom planned route (or fallback BIKF -> IP -> TARGET) — always drawn clearly over fog
     if (opts.routeWaypoints && opts.routeWaypoints.length > 0) {
       drawPlannedRoute(ctx, W, H, vp, opts.routeWaypoints, { interactive: false });
     } else if (opts.mission) {
@@ -977,7 +1759,7 @@ export class TheaterMap {
       const ix = pxOf(opts.mission.ipX), iy = pyOf(opts.mission.ipY);
       const tx = pxOf(opts.mission.targetX), ty = pyOf(opts.mission.targetY);
       ctx.save();
-      ctx.strokeStyle = 'rgba(125,255,142,0.7)';
+      ctx.strokeStyle = 'rgba(125,255,142,0.78)';
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(ix, iy); ctx.lineTo(tx, ty); ctx.stroke();
@@ -989,66 +1771,168 @@ export class TheaterMap {
       ctx.restore();
     }
 
-    // Ground targets, naval ships & SAM rings (in Fog of War mode, only show contacts currently seen by radar or RWR).
-    const detectedIds = opts.fogOfWar
-      ? new Set<string>([
-          ...opts.radar.contacts.map((c) => c.id),
-          ...opts.rwr.threats.map((th) => th.id),
-        ])
-      : null;
-    for (const g of opts.groundTargets) {
-      if (g.destroyed || g.type.scoring) continue;
-      if (detectedIds && !detectedIds.has(g.uid)) continue;
-      const gx = pxOf(g.pos.x);
-      const gy = pyOf(g.pos.y);
-      const des = g.uid === opts.designatedGroundUid;
-      if (!opts.fogOfWar && (g.type.kind === 'sam' || g.type.kind === 'radar' || g.type.kind === 'ship')) {
-        const vessel = SOVIET_VESSEL_SPECS[g.type.id];
-        const ringM = vessel
-          ? (vessel.aaArmament.primarySam?.maxRangeM ?? 0)
-          : g.type.id.startsWith('sa-10') ? 68_000
-          : g.type.id.startsWith('sa-11') ? 32_000
-          : g.type.id.startsWith('sa-6') ? 24_000
-          : g.type.id.startsWith('sa-8') ? 12_000 : 0;
-        if (ringM > 0) {
-          ctx.strokeStyle = 'rgba(255,82,82,0.22)';
-          ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.arc(gx, gy, (ringM / (X_MAX - X_MIN)) * W, 0, Math.PI * 2); ctx.stroke();
+    // Secondary Target diamond & dashed alternate vector on in-flight Shift+M tactical map
+    if (opts.mission?.secondaryTarget && opts.mission.kind !== 'EVACUATION') {
+      const sec = opts.mission.secondaryTarget;
+      const tx = pxOf(opts.mission.targetX), ty = pyOf(opts.mission.targetY);
+      const sx = pxOf(sec.x), sy = pyOf(sec.y);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 184, 77, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffb84d';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 5.5);
+      ctx.lineTo(sx + 5.5, sy);
+      ctx.lineTo(sx, sy + 5.5);
+      ctx.lineTo(sx - 5.5, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = 'bold 9px ui-monospace, monospace';
+      ctx.fillStyle = '#ffcf7d';
+      const shortSec = sec.name.split(' — ')[0]!.replace(/\s*\([^)]*\)$/, '').slice(0, 24);
+      ctx.fillText(`2ND: ${shortSec}`, sx + 8, sy + 3);
+      ctx.restore();
+    }
+
+    // Contacts to render: Fog-filtered live + LKP contacts when Fog is ON, or full live picture when Fog is OFF
+    const renderList = fogActive
+      ? fogSnap.visibleContacts
+      : contacts.map((c) => ({
+          ...c,
+          visibility: 'live' as const,
+          source: (c.team === 'blue' ? 'friendly' : 'radar') as 'friendly' | 'radar',
+          ageS: 0,
+          alpha: 1,
+        }));
+
+    for (const c of renderList) {
+      const cx = pxOf(c.x);
+      const cy = pyOf(c.y);
+      if (cx < -120 || cx > W + 120 || cy < -120 || cy > H + 120) continue;
+      const isBlue = c.team === 'blue';
+      const isLkp = c.visibility === 'lkp';
+      const des = c.id === opts.designatedGroundUid;
+
+      ctx.save();
+      ctx.globalAlpha = c.alpha;
+
+      // SAM threat ring
+      if (this.showSams && c.samRangeM && c.samRangeM > 0) {
+        ctx.strokeStyle = isBlue
+          ? 'rgba(94,212,255,0.34)'
+          : isLkp
+            ? 'rgba(255,176,72,0.28)'
+            : 'rgba(255,82,82,0.38)';
+        ctx.lineWidth = isLkp ? 1 : 1.2;
+        if (isLkp) ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, c.samRangeM * pxPerM, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (c.kind === 'air') {
+        if (isLkp) {
+          // Stale Last-Known-Position ghost diamond
+          ctx.strokeStyle = '#ffb84d';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 5); ctx.lineTo(cx + 5, cy); ctx.lineTo(cx, cy + 5); ctx.lineTo(cx - 5, cy);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.fillStyle = '#ffd080';
+          ctx.font = 'bold 9px ui-monospace, monospace';
+          ctx.fillText(`? ${c.name.split(' ')[0]} (${Math.round(c.ageS)}s)`, cx + 7, cy + 3);
+        } else {
+          const col = isBlue ? '#59e0ff' : '#ff5c5c';
+          if (c.headingRad !== undefined) {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(cx + Math.sin(c.headingRad) * 14, cy - Math.cos(c.headingRad) * 14);
+            ctx.stroke();
+          }
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.arc(cx, cy, 3.4, 0, Math.PI * 2); ctx.fill();
+          ctx.font = 'bold 9.5px ui-monospace, monospace';
+          ctx.fillText(c.name.split(' ')[0] ?? c.id, cx + 6, cy + 3);
+        }
+      } else {
+        if (isLkp) {
+          ctx.strokeStyle = '#ff9f43';
+          ctx.lineWidth = 1.3;
+          ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+          ctx.fillStyle = '#ffc57a';
+          ctx.font = '9px ui-monospace, monospace';
+          ctx.fillText(`? LKP ${Math.round(c.ageS)}s`, cx + 7, cy + 3);
+        } else {
+          ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#5ed4ff' : c.kind === 'ship' ? '#ff8844' : '#ff5f57';
+          ctx.fillRect(cx - 3.5, cy - 3.5, 7, 7);
+          if (des) {
+            ctx.strokeStyle = '#ffd24a';
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(cx - 7.5, cy - 7.5, 15, 15);
+          }
+          if (pxPerM > 0.0022 || des || c.kind === 'ship') {
+            ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#8de5ff' : '#ffb199';
+            ctx.font = '9px ui-monospace, monospace';
+            const tag = c.source === 'rwr' ? `[RWR] ${c.name.slice(0, 14)}` : c.name.slice(0, 16);
+            ctx.fillText(tag, cx + 7, cy + 3);
+          }
         }
       }
-      ctx.fillStyle = des ? '#ffd24a' : g.type.kind === 'ship' ? '#ff8844' : '#ff5f57';
-      ctx.fillRect(gx - 3, gy - 3, 6, 6);
-      if (des) {
-        ctx.strokeStyle = '#ffd24a';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(gx - 7, gy - 7, 14, 14);
-      }
+      ctx.restore();
     }
 
-    // Dynamic AI air traffic
-    for (const a of opts.airTargets ?? []) {
-      if (a.down) continue;
-      if (detectedIds && a.team !== 'blue' && !detectedIds.has(a.id)) continue;
-      const ax = pxOf(a.entity.pos.x);
-      const ay = pyOf(a.entity.pos.y);
-      ctx.fillStyle = a.team === 'blue' ? '#59e0ff' : '#ff5c5c';
-      ctx.beginPath(); ctx.arc(ax, ay, 3.2, 0, Math.PI * 2); ctx.fill();
-      ctx.fillText(a.data.name.split(' ')[0] ?? a.data.id, ax + 5, ay + 3);
-    }
-
-    // Player jet + heading vector
-    const p = opts.state.pos;
+    // Live RWR emitter bearing strobes from ownship (shows hostile radars lighting you up even deep inside Fog!)
     const px = pxOf(p.x);
     const py = pyOf(p.y);
     const hdg = opts.state.data.heading;
+    if (opts.rwr.threats.length > 0) {
+      ctx.save();
+      for (const th of opts.rwr.threats) {
+        const brgRad = hdg + (th.relBearingDeg * Math.PI) / 180;
+        const gMatch = groundById.get(th.id);
+        const lenPx = gMatch
+          ? Math.min(260, Math.hypot(pxOf(gMatch.pos.x) - px, pyOf(gMatch.pos.y) - py))
+          : Math.min(220, Math.hypot(pxOf(th.pos.x) - px, pyOf(th.pos.y) - py));
+        ctx.strokeStyle = th.level === 'launch'
+          ? 'rgba(255, 64, 64, 0.88)'
+          : th.level === 'lock'
+            ? 'rgba(255, 138, 64, 0.72)'
+            : 'rgba(255, 196, 78, 0.52)';
+        ctx.lineWidth = th.level === 'launch' ? 1.9 : th.level === 'lock' ? 1.4 : 1.05;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.sin(brgRad) * lenPx, py - Math.cos(brgRad) * lenPx);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Player jet + heading vector
+    ctx.save();
     ctx.strokeStyle = '#7dff8e';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     ctx.moveTo(px, py);
     ctx.lineTo(px + Math.sin(hdg) * 24, py - Math.cos(hdg) * 24);
     ctx.stroke();
     ctx.fillStyle = '#7dff8e';
-    ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py, 4.8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#071828';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
 
     drawChartChrome(ctx, W, H, vp);
 
@@ -1056,8 +1940,13 @@ export class TheaterMap {
     const northNm = (p.y / NM_M).toFixed(0);
     const altFt = Math.round(p.z / 0.3048).toLocaleString('en-US');
     const wxWords = opts.weather ? ` · WX: ${opts.weather.localLabelAt(p.x, p.y)}` : '';
+    const fogSummary = fogActive
+      ? ` · PICTURE: ${fogSnap.liveHostileCount} LIVE / ${fogSnap.lkpHostileCount} LKP / ${fogSnap.hiddenHostileCount} UNSPOTTED`
+      : ` · INTEL: ALL (${contacts.filter((c) => c.team === 'red').length} RED)`;
     this.infoEl.innerHTML =
-      `<span>POS: ${eastNm} NM E, ${northNm} NM N of BIKF · ALT ${altFt} ft · HDG ${String(Math.round(((hdg * 180) / Math.PI + 360) % 360)).padStart(3, '0')}°${wxWords}</span>` +
-      `<span>${opts.mission ? opts.mission.title + ' · ' : ''}RDR ${opts.radar.mode} (${opts.radar.contacts.length}) · RWR ${opts.rwr.threats.length}</span>`;
+      `<span>POS: ${eastNm} NM E, ${northNm} NM N · ALT ${altFt} ft · HDG ${String(Math.round(((hdg * 180) / Math.PI + 360) % 360)).padStart(3, '0')}°${wxWords}</span>` +
+      `<span>${opts.mission ? opts.mission.title + ' · ' : ''}RDR ${opts.radar.mode} (${opts.radar.contacts.length}) · RWR ${opts.rwr.threats.length}${fogSummary}</span>`;
+
+    if (this.hoverWorld) this.updateCursorTelemetry();
   }
 }

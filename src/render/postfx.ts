@@ -13,6 +13,7 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
+  Vector3,
   WebGLRenderTarget,
   ZeroFactor,
   type Blending,
@@ -154,6 +155,8 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uShoulder;
   uniform vec2 uRes;
   uniform float uTime;
+  uniform vec4 uSunGlare; // xy screen UV (0..1), z intensity (0..1), w aspect (w/h)
+  uniform vec3 uSunColor;
   uniform float uHazeCount;
   uniform vec4 uHazeA[${HAZE_MAX}]; // nozzle x, y, far end x, y (pixels)
   uniform vec4 uHazeB[${HAZE_MAX}]; // half-width at the nozzle, at the far end, largest shift (pixels)
@@ -223,11 +226,23 @@ const COMPOSITE_FRAG = /* glsl */ `
       c = max((c + (nN + nS + nE + nW) * w) / (1.0 + 4.0 * w), vec3(0.0));
     }
     c *= uExposure * 1.12;
+    float gate = 1.0 - uCover * clamp(scene.a, 0.0, 1.0);
     #ifdef BLOOM
     // The glow is of the world only. Where the cockpit is solid it must not show through.
-    float gate = 1.0 - uCover * clamp(scene.a, 0.0, 1.0);
     c += texture2D(tBloom, vUv).rgb * uBloom * gate;
     #endif
+    // Subtle optical sun-glare corona + delicate horizontal anamorphic lens streak when facing the sun (occluded cleanly by cockpit frames).
+    if (uSunGlare.z > 0.002) {
+      vec2 sd = vUv - uSunGlare.xy;
+      vec2 sdAsp = vec2(sd.x * uSunGlare.w, sd.y);
+      float sunR = length(sdAsp);
+      float corona = exp(-sunR * 3.4) * 0.22 + exp(-sunR * 11.0) * 0.18;
+      float streak = exp(-abs(sd.y) * 32.0) * exp(-abs(sd.x) * 2.4) * 0.20;
+      // Faint opposing iris ghost rings along the optical lens axis
+      vec2 ghostD = (vUv - (vec2(1.0) - uSunGlare.xy)) * vec2(uSunGlare.w, 1.0);
+      float ghost = exp(-pow((length(ghostD) - 0.11) * 26.0, 2.0)) * 0.045;
+      c += uSunColor * (corona + streak + ghost) * uSunGlare.z * gate;
+    }
     // Blend gentle highlight shoulder into ACES Filmic tone mapping for rich cinematic contrast without crushing night/cockpit gauges.
     float room = 1.0 - uShoulder;
     vec3 over = max(c - uShoulder, 0.0);
@@ -289,7 +304,9 @@ export class PostFx {
       COMPOSITE_FRAG,
       {
         tScene: { value: null }, tBloom: { value: null }, uBloom: { value: options.bloomStrength }, uCover: { value: 0 }, uExposure: { value: 1 }, uShoulder: { value: SHOULDER_START },
-        uRes: { value: new Vector2(2, 2) }, uTime: { value: 0 }, uHazeCount: { value: 0 },
+        uRes: { value: new Vector2(2, 2) }, uTime: { value: 0 },
+        uSunGlare: { value: new Vector4(0.5, 0.5, 0, 1.77) }, uSunColor: { value: new Vector3(1, 0.88, 0.65) },
+        uHazeCount: { value: 0 },
         uHazeA: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) }, uHazeB: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) },
       },
       { ...(options.bloom ? { BLOOM: '1' } : {}), ...(options.haze ? { HAZE: '1' } : {}) },
@@ -356,6 +373,13 @@ export class PostFx {
     }
     u.uHazeCount!.value = n;
     u.uTime!.value = timeS;
+  }
+
+  /** Set screen-space optical sun glare position (UV 0..1), strength (0..1) and RGB tint. */
+  setSunGlare(uvX: number, uvY: number, strength: number, r = 1, g = 0.88, b = 0.65): void {
+    const aspect = this.sceneTarget.width / Math.max(this.sceneTarget.height, 1);
+    (this.composite.uniforms.uSunGlare!.value as Vector4).set(uvX, uvY, Math.max(0, Math.min(1, strength)), aspect);
+    (this.composite.uniforms.uSunColor!.value as Vector3).set(r, g, b);
   }
 
   /** Direct the next drawing into the main image. Call before the world and again before the cockpit. */

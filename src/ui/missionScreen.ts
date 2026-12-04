@@ -12,8 +12,8 @@ import {
 } from '../mission/realism';
 import { airfieldById, airfields } from '../data/airfields';
 import {
-  DEV_CAMPAIGN_STAGES, createCampaignAtStage, formatCampaignClock, friendlyNatoAirfields,
-  frontDistanceToReykjavikKm, generateMissions, loadSavedCampaign, newCampaign, saveCampaign, upcomingMilestones,
+  DEV_CAMPAIGN_STAGES, advanceCampaignStandDown, buildStrategicForecast, createCampaignAtStage, formatCampaignClock,
+  friendlyNatoAirfields, frontDistanceToReykjavikKm, generateMissions, loadSavedCampaign, newCampaign, saveCampaign,
   type AirfieldStatus, type CampaignState, type GeneratedMission, type TurnDebrief,
 } from '../campaign/engine';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
@@ -27,7 +27,10 @@ import {
 import { runwayFrame } from '../sim';
 import { TIME_OF_DAY_PRESETS, clockText } from '../sim/timeOfDay';
 import { MISSION_ART } from './missionArt';
-import { drawCampaignStrategicMap } from './theaterMap';
+import {
+  DEFAULT_VIEWPORT, canvasToWorld, drawCampaignStrategicMap, fitViewportToWaypoints, panViewportByPixels, zoomViewport,
+  type MapViewport,
+} from './theaterMap';
 
 /** What the screen needs to know about the loaded world: which start places have scenery. */
 export interface WorldInfo {
@@ -169,9 +172,101 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.'));
   const modeBar = section('Mode', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Game mode' }, modeCmpBtn, modeQuickBtn));
 
-  // ---- Dynamic Campaign Command Panel ----
-  const cmpMapCanvas = el('canvas', { width: '920', height: '420' }) as HTMLCanvasElement;
-  cmpMapCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:10px;border:1px solid rgba(124,196,255,0.28);background:#071828;margin-bottom:10px;';
+  // ---- Dynamic Campaign Command Panel (Movable, Zoomable Strategic Chart + Fog of War) ----
+  const CMP_MAP_W = 920;
+  const CMP_MAP_H = 420;
+  const CMP_MAP_ASPECT = CMP_MAP_W / CMP_MAP_H;
+  const cmpMapCanvas = el('canvas', { width: String(CMP_MAP_W), height: String(CMP_MAP_H) }) as HTMLCanvasElement;
+  cmpMapCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:10px;border:1px solid rgba(124,196,255,0.28);background:#071828;margin-bottom:10px;cursor:grab;touch-action:none;';
+  let cmpMapVp: MapViewport = { ...DEFAULT_VIEWPORT };
+  let cmpMapFog = true;
+  let cmpMapPanning = false;
+  let cmpPanStartPx = { x: 0, y: 0 };
+  let cmpPanStartVp: MapViewport = { ...DEFAULT_VIEWPORT };
+  let lastCmpDraw: { mission: GeneratedMission | null; fuel: MissionFuelPlan | null } = { mission: null, fuel: null };
+
+  const redrawCmpMap = (): void => {
+    drawCampaignStrategicMap(cmpMapCanvas, campaign, lastCmpDraw.mission, lastCmpDraw.fuel, {
+      groundAt: world?.groundAt,
+      viewport: cmpMapVp,
+      fogOfWar: cmpMapFog,
+    });
+    const zoomX = (DEFAULT_VIEWPORT.xMax - DEFAULT_VIEWPORT.xMin) / Math.max(1, cmpMapVp.xMax - cmpMapVp.xMin);
+    cmpMapZoomLbl.textContent = `ZOOM ${zoomX.toFixed(1)}×`;
+    cmpMapFogBtn.classList.toggle('on', cmpMapFog);
+    cmpMapFogBtn.textContent = cmpMapFog ? '☁ Fog of War: ON' : '☁ Fog of War: OFF';
+  };
+  const mkCmpMapPill = (label: string, onClick: () => void): HTMLButtonElement => {
+    const b = el('button', { type: 'button', class: 'mpill' }, label) as HTMLButtonElement;
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const cmpMapFogBtn = mkCmpMapPill('☁ Fog of War: ON', () => { cmpMapFog = !cmpMapFog; redrawCmpMap(); });
+  const cmpMapFullBtn = mkCmpMapPill('Theater 1×', () => { cmpMapVp = { ...DEFAULT_VIEWPORT }; redrawCmpMap(); });
+  const cmpMapFitBtn = mkCmpMapPill('Fit Mission', () => {
+    const m = lastCmpDraw.mission;
+    cmpMapVp = m
+      ? fitViewportToWaypoints([{ x: 0, y: 0 }, { x: m.ipX, y: m.ipY }, { x: m.targetX, y: m.targetY }], CMP_MAP_ASPECT)
+      : { ...DEFAULT_VIEWPORT };
+    redrawCmpMap();
+  });
+  const cmpMapZoomIn = mkCmpMapPill('+', () => {
+    const cx = (cmpMapVp.xMin + cmpMapVp.xMax) * 0.5;
+    const cy = (cmpMapVp.yMin + cmpMapVp.yMax) * 0.5;
+    cmpMapVp = zoomViewport(cmpMapVp, 0.68, cx, cy, CMP_MAP_ASPECT);
+    redrawCmpMap();
+  });
+  const cmpMapZoomOut = mkCmpMapPill('−', () => {
+    const cx = (cmpMapVp.xMin + cmpMapVp.xMax) * 0.5;
+    const cy = (cmpMapVp.yMin + cmpMapVp.yMax) * 0.5;
+    cmpMapVp = zoomViewport(cmpMapVp, 1.45, cx, cy, CMP_MAP_ASPECT);
+    redrawCmpMap();
+  });
+  const cmpMapZoomLbl = el('span', { class: 'map-tb-lbl', style: 'margin-left:auto;' }, 'ZOOM 1.0×');
+  const cmpMapBar = el('div', { class: 'map-toolbar', style: 'margin-bottom:6px;' },
+    el('div', { class: 'map-tb-group' },
+      el('span', { class: 'map-tb-lbl' }, 'CHART:'),
+      cmpMapFullBtn, cmpMapFitBtn, cmpMapZoomIn, cmpMapZoomOut, cmpMapFogBtn),
+    el('span', { class: 'wp-note', style: 'margin:0;' }, 'Drag to pan · Scroll wheel to zoom'),
+    cmpMapZoomLbl);
+
+  const cmpCanvasPx = (ev: MouseEvent | PointerEvent | WheelEvent) => {
+    const rect = cmpMapCanvas.getBoundingClientRect();
+    return {
+      px: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * CMP_MAP_W,
+      py: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * CMP_MAP_H,
+    };
+  };
+  cmpMapCanvas.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    const { px, py } = cmpCanvasPx(ev);
+    cmpMapPanning = true;
+    cmpPanStartPx = { x: px, y: py };
+    cmpPanStartVp = { ...cmpMapVp };
+    cmpMapCanvas.style.cursor = 'grabbing';
+    cmpMapCanvas.setPointerCapture(ev.pointerId);
+  });
+  cmpMapCanvas.addEventListener('pointermove', (ev) => {
+    if (!cmpMapPanning) return;
+    const { px, py } = cmpCanvasPx(ev);
+    cmpMapVp = panViewportByPixels(cmpPanStartVp, px - cmpPanStartPx.x, py - cmpPanStartPx.y, CMP_MAP_W, CMP_MAP_H, CMP_MAP_ASPECT);
+    redrawCmpMap();
+  });
+  const endCmpPan = (ev: PointerEvent) => {
+    if (!cmpMapPanning) return;
+    cmpMapPanning = false;
+    cmpMapCanvas.style.cursor = 'grab';
+    try { cmpMapCanvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+  };
+  cmpMapCanvas.addEventListener('pointerup', endCmpPan);
+  cmpMapCanvas.addEventListener('pointercancel', endCmpPan);
+  cmpMapCanvas.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const { px, py } = cmpCanvasPx(ev);
+    const anchor = canvasToWorld(px, py, cmpMapVp, CMP_MAP_W, CMP_MAP_H);
+    cmpMapVp = zoomViewport(cmpMapVp, ev.deltaY < 0 ? 0.80 : 1.25, anchor.x, anchor.y, CMP_MAP_ASPECT);
+    redrawCmpMap();
+  }, { passive: false });
   const cmpSf2Strip = el('div', { class: 'sf2-strip' });
   const cmpStatusBar = el('div', { class: 'card on' });
   const cmpAirfieldBar = el('div', { class: 'card' });
@@ -182,7 +277,14 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       el('span', {}, 'SACLANT Order of Battle · Live Soviet Forces, Losses & Locations'),
       cmpOobSummary),
     cmpOobBody);
-  const cmpMilestonesBox = el('div', { class: 'card' });
+  const cmpForecastPanel = el('div', { class: 'forecast-panel' });
+  const cmpRosterBody = el('div', { style: 'padding:8px 12px 10px;' });
+  const cmpRosterSummary = el('span', { class: 'cline dim' }, '');
+  const cmpRosterDrawer = el('details', { class: 'dev-drawer oob-drawer' },
+    el('summary', {},
+      el('span', {}, 'RAF No. 617 Squadron Readiness · Flight Roster & HAS Maintenance'),
+      cmpRosterSummary),
+    cmpRosterBody);
   const cmpIntelBox = el('div', { class: 'card' });
   const cmpFuelBanner = el('div', { class: 'fuel-banner ok' });
   const newCmpBtn = el('button', { type: 'button', class: 'card' },
@@ -458,10 +560,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const cmpMissionWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Available campaign missions' });
   const cmpBriefing = el('div', { class: 'card on' });
 
-  const cmpLoadoutWrap = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Campaign ordnance loadout' });
-  const cmpLoadoutHeading = el('h2', {}, 'Ordnance Loadout');
-  const cmpLoadoutHint = el('p', { class: 'shint' }, 'Pre-selected for this mission; you can swap to any flyable loadout for your chosen aircraft.');
-  const cmpLoadBtns = new Map<string, HTMLButtonElement>();
+  // Campaign ordnance selection lives exclusively inside the Mission Briefing Room's interactive
+  // Per-Station Ordnance Hangar; here we keep cmpLoadoutId synced to the mission's recommended preset
+  // so aircraft fuel-feasibility pills and the briefing hanger start on the optimal loadout.
   const rebuildCampaignLoadouts = (resetToRecommended = false): void => {
     const list = loadoutsForAircraft(choice.aircraft);
     const flyable = list.filter((l) => !l.comingIn);
@@ -470,23 +571,6 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       cmpLoadoutId = activeM
         ? recommendedLoadoutForAircraft(activeM.kind, activeM.recommendedLoadout, list)
         : (flyable[0]?.id ?? '');
-    }
-    const acName = aircraftNameOf(choice.aircraft);
-    cmpLoadoutHeading.textContent = `${acName} Ordnance Loadout`;
-    cmpLoadoutHint.textContent = `Pre-selected for this mission; you can swap to any flyable ${acName} loadout.`;
-    cmpLoadBtns.clear();
-    cmpLoadoutWrap.replaceChildren();
-    for (const l of flyable) {
-      const b = el('button', { type: 'button', class: 'card', role: 'radio' },
-        el('span', { class: 'ctitle' }, l.name),
-        el('span', { class: 'cline' }, l.blurb),
-        el('span', { class: 'cline dim' }, loadoutLine(l)));
-      b.addEventListener('click', () => {
-        cmpLoadoutId = l.id;
-        refresh();
-      });
-      cmpLoadBtns.set(l.id, b);
-      cmpLoadoutWrap.append(b);
     }
   };
   rebuildCampaignLoadouts(false);
@@ -507,9 +591,8 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const campaignPanel = el('div', {},
     section('Theater Situation · Iceland & 200 NM Offshore Envelope',
       'Strike Fighters 2–style dynamic campaign: 200 NM uncertain overflight → 12 NM breach & Egilsstaðir falls (HOT!) → high-tempo TSR-2 sorties defending Reykjavík with no tankers and zero initial NATO ground forces.',
-      cmpSf2Strip, cmpMapCanvas, cmpStatusBar, cmpAirfieldBar, cmpOobDrawer, cmpMilestonesBox, cmpIntelBox),
-    section('Active Tasking (This Turn)', 'Generated from live fleet, airfield and frontline positions. Pick your mission, check aircraft fuel feasibility (no tankers), and press Mission Briefing.', cmpFuelBanner, cmpMissionWrap, el('h3', {}, 'Mission Briefing'), cmpBriefing),
-    el('section', {}, cmpLoadoutHeading, cmpLoadoutHint, cmpLoadoutWrap),
+      cmpSf2Strip, cmpMapBar, cmpMapCanvas, cmpStatusBar, cmpAirfieldBar, cmpForecastPanel, cmpRosterDrawer, cmpOobDrawer, cmpIntelBox),
+    section('Active Tasking (This Turn)', 'Generated from live fleet, airfield and frontline positions. Pick your aircraft & mission, check fuel feasibility (no tankers), then customize presets & per-station ordnance in Mission Briefing.', cmpFuelBanner, cmpMissionWrap, el('h3', {}, 'Mission Summary'), cmpBriefing),
     section('Departure', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Departure' }, cmpLaunchRunwayBtn, cmpLaunchAirBtn, cmpLaunchIpBtn)),
     section('Campaign Saves, Versions & Developer Stage Jump',
       'Save named snapshots into savedmissions/, reset to Day 1, or use the Developer drawer to jump directly to any stage of the invasion.',
@@ -524,10 +607,17 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     }
     cmpMissionWrap.replaceChildren();
     for (const m of cmpMissions) {
+      const priLine = m.primaryTarget
+        ? el('span', { class: 'tgt-pri' }, `PRI: ${m.primaryTarget.name}`)
+        : null;
+      const secLine = m.secondaryTarget
+        ? el('span', { class: 'tgt-sec' }, `2ND: ${m.secondaryTarget.name}`)
+        : null;
       const b = el('button', { type: 'button', class: `card${m.id === pickedMissionId ? ' on' : ''}`, role: 'radio', 'aria-checked': String(m.id === pickedMissionId) },
         el('span', { class: 'cline dim' }, `${m.kind} · Turn ${m.turn} · ${m.weather}, ${m.timeOfDay}`),
         el('span', { class: 'ctitle' }, m.title),
-        el('span', { class: 'cline' }, m.summary));
+        el('span', { class: 'cline' }, m.summary),
+        (priLine || secLine) ? el('div', { class: 'tgt-badges' }, priLine, secLine) : null);
       b.addEventListener('click', (ev) => {
         pickedMissionId = m.id;
         cmpLoadoutId = recommendedLoadoutForAircraft(m.kind, m.recommendedLoadout, loadoutsForAircraft(choice.aircraft));
@@ -884,7 +974,8 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         }
       }
 
-      drawCampaignStrategicMap(cmpMapCanvas, campaign, activeM, activeFuelPlan, { groundAt: world?.groundAt });
+      lastCmpDraw = { mission: activeM, fuel: activeFuelPlan };
+      redrawCmpMap();
 
       // SF2 Campaign Clock, Tempo, NATO Ground Forces, Squadron & Reykjavík Defense Strip
       const clk = formatCampaignClock(campaign.elapsedHours);
@@ -988,12 +1079,103 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         })),
       );
 
-      // Upcoming Clock-Driven Milestones
-      const ms = upcomingMilestones(campaign);
-      cmpMilestonesBox.hidden = ms.length === 0;
-      cmpMilestonesBox.replaceChildren(
-        el('span', { class: 'ctitle' }, 'Campaign Clock & Upcoming Milestones'),
-        ...ms.map((line) => el('span', { class: 'cline' }, `⏱ ${line}`)),
+      // Strategic Situation Forecast & Squadron Readiness
+      const forecast = buildStrategicForecast(campaign);
+      const standDownBtn = campaign.hostilitiesOpen && campaign.status === 'active'
+        ? (() => {
+            const sb = el('button', {
+              type: 'button',
+              class: 'save-btn sm',
+              title: 'Stand down 1 surge cycle (+3h) to let HAS repairs & transatlantic resupply advance while Soviet fronts continue moving',
+            }, '⏳ Stand Down +3h') as HTMLButtonElement;
+            sb.addEventListener('click', () => {
+              campaign = advanceCampaignStandDown(campaign);
+              saveCampaign(campaign);
+              cmpMissions = generateMissions(campaign);
+              if (!cmpMissions.some((m) => m.id === pickedMissionId)) pickedMissionId = cmpMissions[0]?.id ?? '';
+              rebuildCampaignLoadouts(true);
+              setSaveStatus(`Squadron stood down +3h (${formatCampaignClock(campaign.elapsedHours).full}).`);
+              refresh();
+            });
+            return sb;
+          })()
+        : null;
+
+      const frontCards = forecast.fronts.map((ff) => {
+        const etaTxt = !ff.active
+          ? 'Not yet landed'
+          : ff.spearheadUnits === 0
+            ? 'Spearhead shattered (halted)'
+            : ff.estimatedHoursToReykjavik !== null
+              ? `~${ff.estimatedPushPctPerTurn}%/turn · ETA Reykjavík ~${ff.estimatedHoursToReykjavik}h (${ff.estimatedTurnsToReykjavik}t)`
+              : 'Held by NATO Marines';
+        return el('div', { class: `forecast-front ${ff.threatLevel}` },
+          el('div', { class: 'oob-row' },
+            el('strong', {}, ff.name),
+            el('span', { class: `oob-badge ${ff.threatLevel === 'critical' ? 'hot' : ff.threatLevel === 'halted' || ff.threatLevel === 'inactive' ? 'dead' : 'live'}` }, `${ff.progressPct}% · ${ff.distanceToReykjavikKm} km`)),
+          el('div', { class: 'oob-loc' }, `${ff.sectorName} · ${ff.spearheadUnits} spearhead units · ${etaTxt}`),
+          ff.modifiers.length > 0 ? el('div', { class: 'oob-note' }, ff.modifiers.join(' · ')) : null);
+      });
+
+      const clockNodes = forecast.upcomingClocks.slice(0, 6).map((ck) =>
+        el('div', { class: `forecast-clock ${ck.severity}` },
+          el('span', {}, ck.label),
+          el('strong', { style: 'white-space:nowrap;' }, `T+${ck.hoursRemaining}h`)),
+      );
+
+      const prioNodes = forecast.recommendedPriorities.map((pr) =>
+        el('div', { class: 'forecast-prio' },
+          el('strong', {}, `#${pr.rank} ${pr.label}`),
+          ` — ${pr.rationale}`),
+      );
+
+      cmpForecastPanel.replaceChildren(
+        el('div', { class: 'forecast-head' },
+          el('div', { class: 'forecast-title-wrap' },
+            el('span', { class: 'ctitle', style: 'margin:0;' }, 'Strategic Situation Forecast'),
+            el('span', { class: `forecast-posture ${forecast.theaterPosture}` }, forecast.theaterPosture)),
+          standDownBtn),
+        el('div', { class: `forecast-race ${forecast.reliefRace.verdict}` }, forecast.headline),
+        el('div', { class: 'forecast-grid' }, ...frontCards),
+        ...(forecast.upcomingClocks.length > 0
+          ? [el('div', { class: 'forecast-clocks' },
+              el('div', { class: 'oob-head' }, 'UPCOMING THEATER CLOCKS (CHRONOLOGICAL)'),
+              ...clockNodes)]
+          : []),
+        ...(forecast.recommendedPriorities.length > 0
+          ? [el('div', { class: 'forecast-prios' },
+              el('div', { class: 'oob-head' }, 'SACLANT RECOMMENDED PRIORITIES'),
+              ...prioNodes)]
+          : []),
+      );
+
+      // Squadron Roster, HAS Maintenance Queue & Low-Ordnance Depot Alerts
+      const sq = forecast.squadron;
+      cmpRosterSummary.textContent = `${sq.airframesReady}/${sq.airframesMax} Ready · ${sq.airframesInMaintenance} Maint · Next Resupply ~${sq.nextResupplyHours}h ▾`;
+      cmpRosterBody.replaceChildren(
+        sq.maintenanceQueue.length > 0
+          ? el('div', { class: 'forecast-clock warn', style: 'margin-bottom:6px;' },
+              el('span', {}, `HAS Battle-Damage Queue: ${sq.maintenanceQueue.map((m) => `${m.callsign} (${m.reason}, ready in ~${m.hoursRemaining}h)`).join(' · ')}`),
+              el('strong', {}, `${sq.airframesInMaintenance} IN REPAIR`))
+          : el('div', { class: 'cline dim', style: 'margin-bottom:4px;' }, 'All flyable airframes cleared for combat surge; no jets in HAS battle-damage repair.'),
+        ...(sq.lowOrdnanceAlerts.length > 0
+          ? [el('div', { class: 'forecast-clock critical', style: 'margin-bottom:6px;' },
+              el('span', {}, `Low Depot Munitions: ${sq.lowOrdnanceAlerts.join(' · ')}`),
+              el('strong', {}, `RESUPPLY ~${sq.nextResupplyHours}h`))]
+          : []),
+        el('table', { class: 'roster-table' },
+          el('thead', {}, el('tr', {},
+            el('th', {}, 'Callsign'), el('th', {}, 'Pilot'), el('th', {}, 'Status'), el('th', {}, 'Sorties'), el('th', {}, 'Kills (A/N/G)'), el('th', {}, 'Awards'))),
+          el('tbody', {}, ...sq.roster.map((p) => {
+            const kTot = p.airKills + p.navalKills + p.groundKills;
+            return el('tr', {},
+              el('td', { style: p.isPlayer ? 'color:#7dff8e;font-weight:700;' : 'font-weight:600;' }, p.callsign),
+              el('td', {}, `${p.rank} ${p.name}`),
+              el('td', { style: p.status === 'mia' ? 'color:#ff6b63;font-weight:700;' : 'color:#9ad0ec;' }, p.status.toUpperCase()),
+              el('td', {}, String(p.sorties)),
+              el('td', {}, `${kTot} (${p.airKills}/${p.navalKills}/${p.groundKills})`),
+              el('td', { style: 'color:#ffd24a;' }, p.medals.length > 0 ? p.medals.join(', ') : '—'));
+          }))),
       );
 
       const recent = campaign.history.slice(0, 4);
@@ -1017,8 +1199,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
 
       if (activeM) {
         const isF4 = choice.aircraft === 'f-4j';
+        const isLightning = choice.aircraft === 'lightning-f6';
         const crewLabel = isF4 ? 'RIO' : 'WSO';
-        const radarLabel = isF4 ? 'AWG-10' : 'Blue Vixen';
+        const radarLabel = isF4 ? 'AWG-10' : isLightning ? 'AI.23B Airpass' : 'Blue Vixen';
         const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Sky Shadow ECM';
         cmpBriefing.replaceChildren(
           el('span', { class: 'ctitle' }, `${activeM.kind}: ${activeM.title}`),
@@ -1027,10 +1210,6 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
             ? 'Final Mission: Take off from BIKF runway, climb out, and turn West (225°-315°) out to sea — sortie auto-completes once feet-wet westbound!'
             : `Keys: Shift+N Unrefueled Cruise Skip · Shift+M Theater Map · W Cycle Waypoints/Diverts · Tab AI ${crewLabel} Menu · Z ${ecmLabel} · PageUp ${radarLabel} Mode · \\ Weapons · E Designate`),
         );
-      }
-      for (const [id, b] of cmpLoadBtns) {
-        b.classList.toggle('on', id === cmpLoadoutId);
-        b.setAttribute('aria-checked', String(id === cmpLoadoutId));
       }
       const isEvac = activeM?.kind === 'EVACUATION';
       cmpLaunchRunwayBtn.classList.toggle('on', isEvac || cmpStartMode === 'auto');
@@ -1141,7 +1320,7 @@ export function confirmEndMission(isCampaign = false): Promise<boolean> {
   dialog.replaceChildren(el('div', { class: 'box' },
     el('h2', {}, isCampaign ? 'End sortie and advance campaign turn?' : 'End this flight?'),
     el('p', {}, isCampaign
-      ? 'All ships, SAMs and vehicles you destroyed (and recon progress) will be recorded, the Soviet fleet & frontlines will advance 6 hours, and you will see the debrief.'
+      ? 'All ships, SAMs and vehicles you destroyed (and recon progress) will be recorded, the Soviet fleet & frontlines will advance, and you will see the debrief.'
       : 'You will go back to the home screen. Press Y to end the flight, or N or Esc to keep flying.'),
     el('div', { class: 'buttons' }, no, yes)));
   dialog.hidden = false;

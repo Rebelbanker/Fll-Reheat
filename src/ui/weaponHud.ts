@@ -1,5 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
-import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type Vec3 } from '../sim';
+import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type PackageTotSnapshot, type Vec3 } from '../sim';
 import { toThree } from '../render/frames';
 import type { HudRealism } from '../mission/realism';
 
@@ -13,6 +13,8 @@ export interface WaypointMarker {
 export interface WeaponHudOptions {
   hudMode?: HudRealism;
   waypoints?: readonly WaypointMarker[];
+  /** Live Falcon 4.0–style Coordinated Package & Time-On-Target (TOT) telemetry banner. */
+  packageTot?: PackageTotSnapshot | null;
 }
 
 export interface ClickableTarget {
@@ -475,6 +477,44 @@ export class WeaponHud {
       c.fillStyle = l.col;
       c.fillText(l.text, W / 2, H - 58 - (lines.length - 1 - i) * 16);
     });
+
+    // Falcon 4.0–style Coordinated Strike Package & Time-On-Target (TOT) Guidance Strip (top-center)
+    const pkg = opts?.packageTot;
+    if (pkg && !hidden) {
+      const absTot = Math.round(Math.abs(pkg.timeToTotS));
+      const totSign = pkg.timeToTotS >= 0 ? '-' : '+';
+      const totStr = `${totSign}${String(Math.floor(absTot / 60)).padStart(2, '0')}:${String(absTot % 60).padStart(2, '0')}`;
+      const dSec = Math.round(pkg.deltaS);
+      const deltaTag = pkg.windowState === 'WINDOW OPEN'
+        ? 'SEAD WINDOW OPEN'
+        : pkg.windowState === 'TOT PASSED'
+          ? 'TOT PASSED'
+          : `${dSec >= 0 ? '+' : ''}${dSec}s ${pkg.windowState}`;
+      const seadTag = pkg.seadSuppressLeftS > 0
+        ? ` · ${pkg.seadCallsign ?? 'SEAD'}: SAMs SUPPRESSED ${Math.ceil(pkg.seadSuppressLeftS)}s`
+        : pkg.seadCallsign
+          ? ` · ${pkg.seadCallsign}: ${pkg.seadPhase}`
+          : '';
+      const barText = `PKG ${pkg.packageNumber} · TOT ${totStr} · REQ ${pkg.requiredSpeedKt} KT [${deltaTag}]${seadTag}`;
+      const barCol = pkg.windowState === 'WINDOW OPEN' || pkg.windowState === 'ON TIME'
+        ? GREEN
+        : pkg.windowState === 'EARLY' || (pkg.windowState === 'LATE' && dSec < 60)
+          ? AMBER
+          : RED;
+
+      c.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const tw = c.measureText(barText).width;
+      const bx = W / 2 - tw / 2 - 10;
+      const by = 12;
+      c.fillStyle = 'rgba(6, 14, 22, 0.72)';
+      c.fillRect(bx, by, tw + 20, 22);
+      c.strokeStyle = barCol + '88';
+      c.lineWidth = 1;
+      c.strokeRect(bx, by, tw + 20, 22);
+      c.fillStyle = barCol;
+      c.fillText(barText, W / 2, by + 15);
+    }
+
     c.textAlign = 'left';
   }
 }

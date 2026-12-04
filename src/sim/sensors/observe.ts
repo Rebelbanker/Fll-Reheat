@@ -1,12 +1,30 @@
 import { chaffRcs, flareHeat, type Decoy } from '../countermeasures';
 import { heatFrom, rcsAt, rcsFlicker, type EngineHeat, type RadarBand, type Signatures } from '../signatures';
-import { DEG, Quat, Vec3, add, dot, length, normalize, qRotate, qRotateInv, scale, sub } from '../vec';
+import { DEG, Quat, Vec3, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale, sub } from '../vec';
 import { K_OPTICAL, K_RADAR, lineOfSight, type LosResult, type LosTerrain } from './lineOfSight';
 import type { SeekerObservation, SeekerSpec } from './seeker';
 import { transmission, type AtmosphereField, type Band, type TransmissionResult } from './transmission';
 
 // What a sensor can see of one object this update: line of sight (terrain and the Earth's curve), weather on the line, and how strong the
 // object looks to that kind of sensor from that side. The result feeds the seeker state machine (seeker.ts).
+
+/**
+ * Ambient daylight scaling for visual/optical target acquisition (`sunZ = sunDir.z`).
+ * Clear daytime (`sunZ >= 0.12`) = 1.0; twilight/night (`sunZ <= -0.08`) drops to 0.18 dry / 0.62 in reheat.
+ */
+export function daylightVisualFactor(sunZ: number, targetInReheat = false): number {
+  if (sunZ >= 0.12) return 1.0;
+  const darkFloor = targetInReheat ? 0.62 : 0.18;
+  if (sunZ <= -0.08) return darkFloor;
+  const t = (sunZ + 0.08) / 0.20;
+  return darkFloor + (1.0 - darkFloor) * t;
+}
+
+/** Scales visual acquisition range by target presented cross-sectional area (45 m² baseline fighter = 1.0x). */
+export function visualSizeFactor(presentedAreaM2?: number): number {
+  if (presentedAreaM2 === undefined || !Number.isFinite(presentedAreaM2)) return 1.0;
+  return clamp(Math.sqrt(Math.max(5, presentedAreaM2) / 45), 0.72, 1.85);
+}
 
 /** Something a sensor can look at. */
 export interface SensedObject {
@@ -82,7 +100,16 @@ export function observeHeat(spec: SeekerSpec, from: Vec3, target: SensedObject, 
   const d = sub(aim, from);
   const R = length(d);
   const dir = scale(d, 1 / Math.max(R, 1e-6));
-  const obs: SeekerObservation = { id: target.id, decoy: false, dir, rangeM: R, snr: 0, blocked: null };
+  const obs: SeekerObservation = {
+    id: target.id,
+    decoy: false,
+    dir,
+    rangeM: R,
+    snr: 0,
+    blocked: null,
+    irTargetReheat: Math.max(0, Math.min(1, target.engine.reheat)),
+    irTargetPower: Math.max(0, Math.min(1, target.engine.power)),
+  };
   const los = env.los ? lineOfSight(env.los, from, aim, { k: K_OPTICAL }) : null;
   if (los && !los.clear) {
     obs.blocked = los.blockedBy ?? 'terrain';

@@ -70,8 +70,12 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
     sam.missiles.push({
       id: 'sam-tunnel',
       shooterUid: site.uid,
+      targetId: 'me',
       spec: {
         id: 'sa-10', name: 'SA-10', symbol: '10', requiresRadarType: 'sa-10-radar',
+        guidanceMode: 'tvm', eccmLevel: 0.85, channels: 4, salvoSize: 2, salvoSpacingS: 2.5,
+        maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51,
+        reliability: { ignitionFailProb: 0, guidanceFailProb: 0, fuzeFailProb: 0 },
         minRangeM: 3000, maxRangeM: 68_000, lockTimeS: 4, reloadS: 14, ammo: 4,
         radar: {
           kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2, settleS: 0.4,
@@ -109,8 +113,12 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
     sam2.missiles.push({
       id: 'sam-chaff',
       shooterUid: site.uid,
+      targetId: 'me',
       spec: {
         id: 'sa-10', name: 'SA-10', symbol: '10', requiresRadarType: 'sa-10-radar',
+        guidanceMode: 'tvm', eccmLevel: 0.85, channels: 4, salvoSize: 2, salvoSpacingS: 2.5,
+        maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51,
+        reliability: { ignitionFailProb: 0, guidanceFailProb: 0, fuzeFailProb: 0 },
         minRangeM: 3000, maxRangeM: 68_000, lockTimeS: 4, reloadS: 14, ammo: 4,
         radar: {
           kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2, settleS: 0.4,

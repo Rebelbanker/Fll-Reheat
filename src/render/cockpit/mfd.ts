@@ -46,6 +46,16 @@ export interface CockpitContext {
   countermeasures?: { chaff: number; flare: number };
   /** Effective mission fuel capacity (kg), including TSR-2's +2,200 kg empty-bay aux tank when fitted. */
   fuelCapacityKg?: number;
+  /** Optional planned campaign route waypoints (world metres) for Center CRT 4-Color Map + HUD nav cue. */
+  routeWaypoints?: ReadonlyArray<{ code: string; label?: string; kind?: string; x: number; y: number }>;
+  /** Index of the active steerpoint in `routeWaypoints`. */
+  activeWaypointIdx?: number;
+  /** True when the HUD 1:1 green phosphor Night Vision (FLIR) terrain overlay is active. */
+  hudFlirOn?: boolean;
+  /** True when cockpit lighting is toggled to NIGHT-NVIS green backlighting. */
+  cockpitNvis?: boolean;
+  /** Brief CRT static-flicker intensity (0..1) triggered on battle-damage hits. */
+  hitFlicker?: number;
 }
 
 export type MfdPage = 'ADI' | 'TFR' | 'HSI' | 'ENG' | 'MAP' | 'RDR' | 'TGP' | 'FUEL';
@@ -54,7 +64,7 @@ export const MFD_PAGES: MfdPage[] = ['ADI', 'TFR', 'HSI', 'ENG', 'MAP'];
 /** Which button is which: 0-4 along the top (left to right), 5-9 down the right, 10-14 along the bottom (left to right), 15-19 down the left. */
 export const OSB_COUNT = 20;
 
-const TFR_CLEARANCES_FT = [200, 500, 1000];
+const TFR_CLEARANCES_FT = [100, 200, 500, 1000];
 const MAP_RANGES_NM = [10, 20, 40, 80, 160];
 const BINGO_STEPS_KG = [1500, 2000, 2500, 3000];
 
@@ -134,15 +144,18 @@ export class Mfd {
   readonly ctx: CanvasRenderingContext2D;
   readonly texture: CanvasTexture;
   page: MfdPage;
-  private tfrIndex = 1;
+  /** When true (TSR.2 GR.4 Left CRT), auto-switches between A-A Radar and TFR Profile with Master Mode. */
+  autoSensor: boolean;
+  private tfrIndex = 2;
   private mapIndex = 1;
   private bingoIndex = 1;
   private fuelInLb = false;
   private flirWhiteHot = true;
   private gray: HTMLCanvasElement | null = null;
 
-  constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512) {
+  constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512, autoSensor = false) {
     this.page = page;
+    this.autoSensor = autoSensor;
     this.canvas = document.createElement('canvas');
     this.canvas.width = size;
     this.canvas.height = size;
@@ -161,23 +174,29 @@ export class Mfd {
     if (i === 5) return 'RDR';
     if (i === 6) return 'FLIR';
     if (i === 7) return 'FUEL';
+    if (i === 15 && this.name === 'Left display') return this.autoSensor ? 'AUTO' : 'MAN';
     if (this.page === 'TFR') return i === 0 ? 'CLR' : i === 1 ? 'TFR' : i === 2 ? 'RIDE' : '';
     if (i === 0 && this.page === 'MAP') return 'RNG';
     if (this.page === 'RDR') return i === 0 ? 'MOD' : i === 1 ? 'RNG' : i === 2 ? 'LCK' : '';
-    if (this.page === 'TGP') return i === 0 ? (this.flirWhiteHot ? 'WHOT' : 'BHOT') : i === 1 ? 'THR' : i === 2 ? 'ECM' : '';
+    if (this.page === 'TGP') return i === 0 ? (this.flirWhiteHot ? 'WHOT' : 'BHOT') : i === 1 ? 'CUE' : i === 2 ? 'ECM' : '';
     if (this.page === 'FUEL') return i === 0 ? 'BNGO' : i === 1 ? (this.fuelInLb ? 'LB' : 'KG') : '';
     return '';
   }
 
   /** A press on button i. Returns a short message for the screen, or null. */
   press(i: number): string | null {
+    if (i === 15 && this.name === 'Left display') {
+      this.autoSensor = !this.autoSensor;
+      return `Left CRT: ${this.autoSensor ? 'AUTO (tracks Master Mode)' : 'MANUAL'}`;
+    }
     if (i >= 10 && i <= 14) {
+      this.autoSensor = false;
       this.page = MFD_PAGES[i - 10]!;
       return `${this.name}: ${this.page}`;
     }
-    if (i === 5) { this.page = 'RDR'; return `${this.name}: RDR`; }
-    if (i === 6) { this.page = 'TGP'; return `${this.name}: TGP`; }
-    if (i === 7) { this.page = 'FUEL'; return `${this.name}: FUEL & RANGE`; }
+    if (i === 5) { this.autoSensor = false; this.page = 'RDR'; return `${this.name}: RDR`; }
+    if (i === 6) { this.autoSensor = false; this.page = 'TGP'; return `${this.name}: TGP`; }
+    if (i === 7) { this.autoSensor = false; this.page = 'FUEL'; return `${this.name}: FUEL & RANGE`; }
     // The terrain-following settings belong to the autopilot itself (W1), so these buttons pass the action up: the same as the K keys and the console.
     if (this.page === 'TFR' && i === 0) return 'do:tfrClearance';
     if (this.page === 'TFR' && i === 1) return 'do:tfrToggle';
@@ -193,7 +212,7 @@ export class Mfd {
       this.flirWhiteHot = !this.flirWhiteHot;
       return `FLIR Repeater: ${this.flirWhiteHot ? 'WHITE HOT' : 'BLACK HOT'}`;
     }
-    if (this.page === 'TGP' && i === 1) return 'do:wsoAcquireThreat';
+    if (this.page === 'TGP' && i === 1) return 'do:cueWso';
     if (this.page === 'TGP' && i === 2) return 'do:ecmJammer';
     if (this.page === 'FUEL' && i === 0) {
       this.bingoIndex = (this.bingoIndex + 1) % BINGO_STEPS_KG.length;
@@ -213,11 +232,25 @@ export class Mfd {
   draw(c: CockpitContext): void {
     const ctx = this.ctx;
     const S = this.size;
+    // Dynamic Left CRT auto-switching: A-A -> Air-to-Air Radar, NAV / A-G -> TFR Terrain Profile
+    if (this.autoSensor && c.bomber) {
+      this.page = c.bomber.masterMode === 'aa' ? 'RDR' : 'TFR';
+    }
     ctx.save();
-    ctx.fillStyle = this.colour ? '#03060a' : CRT_BG;
+    ctx.fillStyle = this.colour ? '#020406' : CRT_BG;
     ctx.fillRect(0, 0, S, S);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const av = c.avionics ?? 1;
+    if (av < 0.14) {
+      font(ctx, 26, 'bold');
+      ctx.fillStyle = this.colour ? '#ff4842' : CRT_GREEN;
+      text(ctx, 'NO SIGNAL', S / 2, S / 2);
+      ctx.restore();
+      crtFinish(ctx, S, S);
+      this.texture.needsUpdate = true;
+      return;
+    }
     if (this.page === 'MAP') this.drawMap(c);
     else if (this.page === 'ADI') this.drawAdi(c);
     else if (this.page === 'TFR') this.drawTfr(c);
@@ -227,6 +260,20 @@ export class Mfd {
     else if (this.page === 'FUEL') this.drawFuel(c);
     else this.drawEng(c);
     this.drawLabels();
+    // Visceral CRT static/phosphor tear on battle damage or recent hit
+    const staticAmt = Math.max(av < 0.85 ? (0.85 - av) * 1.1 : 0, c.hitFlicker ?? 0);
+    if (staticAmt > 0.04) {
+      const seed = Math.floor(c.now / 45);
+      const bands = Math.min(18, Math.ceil(staticAmt * 14));
+      for (let k = 0; k < bands; k++) {
+        const y = ((seed * 73 + k * 97) % (S - 12));
+        const h = 2 + ((seed + k * 13) % 6);
+        ctx.fillStyle = this.colour
+          ? (k % 3 === 0 ? `rgba(255,72,66,${(0.32 * staticAmt).toFixed(2)})` : `rgba(82,255,134,${(0.28 * staticAmt).toFixed(2)})`)
+          : `rgba(110,255,155,${(0.35 * staticAmt).toFixed(2)})`;
+        ctx.fillRect(0, y, S, h);
+      }
+    }
     ctx.restore();
     crtFinish(ctx, S, S);
     this.texture.needsUpdate = true;
@@ -842,6 +889,11 @@ export class Mfd {
     text(ctx, `AT HOME: ${marginPrefix}${fmtFuel(Math.abs(remAtHomeKg))} ${unitLbl} (${marginVerdict})`, 64, 422, 'left');
   }
 
+  /**
+   * 1986 6×6" 4-Color Vector Shadow-Mask Center CRT — Unified Moving Tactical Map + Marconi RWR Threat Ring.
+   * Strictly adheres to the crisp 4-color palette on black: Green (ownship/nav), Amber (selected target/caution),
+   * Red (enemy/RWR emitters/threats), and Cyan (waypoints/route/data).
+   */
   private drawMap(c: CockpitContext): void {
     const ctx = this.ctx;
     const S = this.size;
@@ -850,9 +902,16 @@ export class Mfd {
     this.map.update(c.groundAt, s.pos.x, s.pos.y, rangeNm);
     const m = this.map.shown;
     const track = groundTrack(s);
+    // Centred slightly below midpoint so the Marconi RWR ring has full 360° visibility around ownship
     const ox = S / 2;
-    const oy = S * 0.66;
-    const pxPerM = (S * 0.56) / (rangeNm * NM);
+    const oy = S * 0.56;
+    const pxPerM = (S * 0.42) / (rangeNm * NM);
+
+    const COL_GRN = this.colour ? '#52ff86' : CRT_GREEN;
+    const COL_AMB = this.colour ? '#ffc845' : CRT_GREEN;
+    const COL_RED = this.colour ? '#ff4842' : CRT_GREEN;
+    const COL_CYN = this.colour ? '#4ce8ff' : CRT_GREEN;
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(4, 30, S - 8, S - 64);
@@ -861,18 +920,16 @@ export class Mfd {
       ctx.save();
       ctx.translate(ox, oy);
       ctx.rotate(-track);
-      // Map picture is north-up, centred on (m.cx, m.cy); we sit at s.pos.
       const dx = (m.cx - s.pos.x) * pxPerM;
       const dy = -(m.cy - s.pos.y) * pxPerM;
       const size = 2 * m.half * pxPerM;
       ctx.imageSmoothingEnabled = true;
-      if (this.colour) {
-        ctx.drawImage(this.map.image, dx - size / 2, dy - size / 2, size, size);
-      } else {
-        ctx.drawImage(this.greenMap(), dx - size / 2, dy - size / 2, size, size);
-      }
+      // Keep the topographic relief subdued in monochrome dark-green so the 4-color vectors pop cleanly
+      ctx.globalAlpha = this.colour ? 0.34 : 0.48;
+      ctx.drawImage(this.greenMap(), dx - size / 2, dy - size / 2, size, size);
       ctx.restore();
     }
+
     const plot = (x: number, y: number) => {
       const ddx = x - s.pos.x;
       const ddy = y - s.pos.y;
@@ -880,10 +937,12 @@ export class Mfd {
       const r = Math.hypot(ddx, ddy) * pxPerM;
       return { x: ox + Math.sin(ang) * r, y: oy - Math.cos(ang) * r };
     };
-    ctx.strokeStyle = this.colour ? '#f2f2f2' : CRT_GREEN;
+
+    // Friendly airfields (Green)
+    ctx.strokeStyle = COL_GRN;
     if (c.otherRunways) {
-      ctx.lineWidth = 3;
-      const reach = 60 * 1852; // only the runways within the map's range
+      ctx.lineWidth = 2.5;
+      const reach = 70 * 1852;
       for (const o of c.otherRunways) {
         if (Math.abs(o.x0 - s.pos.x) > reach || Math.abs(o.y0 - s.pos.y) > reach) continue;
         const p = plot(o.x0, o.y0);
@@ -893,52 +952,146 @@ export class Mfd {
     }
     const a = plot(c.runway.x0, c.runway.y0);
     const b = plot(c.runway.x1, c.runway.y1);
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5;
     line(ctx, a.x, a.y, b.x, b.y);
     const t = plot(c.tacan.x, c.tacan.y);
-    ctx.fillStyle = this.colour ? '#ffffff' : CRT_GREEN;
-    font(ctx, 17, 'bold');
-    boxedText(ctx, c.tacan.ident, t.x + 30, t.y - 14, 'center', 3, 'rgba(0,0,0,0.6)');
-    ctx.restore();
-    // Range rings and ownship.
-    ctx.strokeStyle = this.colour ? 'rgba(255,255,255,0.7)' : CRT_DIM;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([5, 7]);
-    for (const k of [0.5, 1]) {
+    ctx.fillStyle = COL_CYN;
+    font(ctx, 15, 'bold');
+    boxedText(ctx, c.tacan.ident, t.x + 26, t.y - 12, 'center', 3, '#020406', COL_CYN);
+
+    // Planned Campaign Route Line & Steerpoints (Cyan)
+    if (c.routeWaypoints && c.routeWaypoints.length >= 2) {
+      ctx.strokeStyle = COL_CYN;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(ox, oy, S * 0.56 * k, Math.PI * 1.08, Math.PI * 1.92);
+      c.routeWaypoints.forEach((wp, idx) => {
+        const pt = plot(wp.x, wp.y);
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+      c.routeWaypoints.forEach((wp, idx) => {
+        const pt = plot(wp.x, wp.y);
+        const isActive = idx === (c.activeWaypointIdx ?? -1);
+        const isTgt = wp.kind === 'target';
+        ctx.strokeStyle = isTgt ? COL_RED : isActive ? COL_AMB : COL_CYN;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = isActive || isTgt ? 2.8 : 2;
+        if (isTgt) {
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y - 9); ctx.lineTo(pt.x + 9, pt.y); ctx.lineTo(pt.x, pt.y + 9); ctx.lineTo(pt.x - 9, pt.y);
+          ctx.closePath();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isActive ? 6 : 4.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        font(ctx, 13, 'bold');
+        text(ctx, wp.code, pt.x + 12, pt.y - 6, 'left');
+      });
+    }
+
+    // Selected Target Diamond (Amber)
+    const desigPos = c.bomber?.agMissile?.targetPos ?? (c.bomber?.target && !c.bomber.target.destroyed ? c.bomber.target.pos : null);
+    if (desigPos) {
+      const dp = plot(desigPos.x, desigPos.y);
+      ctx.strokeStyle = COL_AMB;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(dp.x, dp.y - 11); ctx.lineTo(dp.x + 11, dp.y); ctx.lineTo(dp.x, dp.y + 11); ctx.lineTo(dp.x - 11, dp.y);
+      ctx.closePath();
       ctx.stroke();
     }
-    ctx.setLineDash([]);
-    ctx.fillStyle = this.colour ? '#ffffff' : CRT_GREEN;
-    font(ctx, 15, 'bold');
-    text(ctx, String(rangeNm / 2), ox + S * 0.28 * Math.cos(-0.6) + 4, oy + S * 0.28 * Math.sin(-0.6) - 6);
-    ctx.strokeStyle = this.colour ? '#ffd24a' : CRT_GREEN;
-    ctx.fillStyle = this.colour ? '#ffd24a' : CRT_GREEN;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(ox, oy - 18); ctx.lineTo(ox, oy + 16);
-    ctx.moveTo(ox - 16, oy - 2); ctx.lineTo(ox + 16, oy - 2);
-    ctx.moveTo(ox - 7, oy + 13); ctx.lineTo(ox + 7, oy + 13);
-    ctx.stroke();
-    font(ctx, 24, 'bold');
-    ctx.fillStyle = this.colour ? '#ffffff' : CRT_GREEN;
-    boxedText(ctx, compass3(track), S / 2, 58, 'center', 5, '#000', this.colour ? '#ffffff' : CRT_GREEN);
-    font(ctx, 16, 'bold');
-    text(ctx, `${rangeNm} NM`, 76, 58, 'left');
-    // North arrow.
-    ctx.save();
-    ctx.translate(S - 52, 78);
-    ctx.rotate(-track);
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = this.colour ? '#ffffff' : CRT_GREEN;
-    line(ctx, 0, 12, 0, -12);
-    ctx.beginPath();
-    ctx.moveTo(0, -16); ctx.lineTo(-6, -6); ctx.lineTo(6, -6); ctx.closePath();
-    ctx.fill();
-    font(ctx, 13, 'bold');
-    text(ctx, 'N', 0, -26);
     ctx.restore();
+
+    // Concentric Range / Marconi RWR Threat Ring (Cyan outer nav ticks + Red inner RWR ring)
+    const rOuter = S * 0.36;
+    const rInner = S * 0.19;
+    ctx.strokeStyle = this.colour ? 'rgba(76,232,255,0.48)' : CRT_DIM;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 7]);
+    ctx.beginPath();
+    ctx.arc(ox, oy, rOuter, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = this.colour ? 'rgba(255,72,66,0.42)' : CRT_DIM;
+    ctx.beginPath();
+    ctx.arc(ox, oy, rInner, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 12 o'clock / 3 / 6 / 9 RWR azimuth ticks
+    ctx.strokeStyle = this.colour ? 'rgba(76,232,255,0.65)' : CRT_DIM;
+    ctx.lineWidth = 2;
+    for (let deg = 0; deg < 360; deg += 30) {
+      const ar = deg * DEG;
+      const tick = deg % 90 === 0 ? 11 : 6;
+      line(ctx, ox + Math.sin(ar) * (rOuter - tick), oy - Math.cos(ar) * (rOuter - tick), ox + Math.sin(ar) * rOuter, oy - Math.cos(ar) * rOuter);
+    }
+
+    // Integrated Marconi RWR Threat Symbols (Red emitters, flashing rings on lock/launch)
+    const rwr = c.avionicsData?.rwr;
+    const flash = Math.floor(c.now / 220) % 2 === 0;
+    if (rwr) {
+      font(ctx, 16, 'bold');
+      for (const th of rwr.threats.slice(0, 10)) {
+        const aRad = th.relBearingDeg * DEG;
+        const frac = th.level === 'launch' ? 0.42 : th.level === 'lock' ? 0.64 : 0.88;
+        const tx = ox + Math.sin(aRad) * rOuter * frac;
+        const ty = oy - Math.cos(aRad) * rOuter * frac;
+        ctx.fillStyle = COL_RED;
+        ctx.strokeStyle = COL_RED;
+        // Bearing line to lethal threats
+        if (th.level === 'lock' || th.level === 'launch') {
+          ctx.lineWidth = th.level === 'launch' ? 2.2 : 1.3;
+          ctx.setLineDash(th.level === 'launch' ? [] : [4, 5]);
+          line(ctx, ox + Math.sin(aRad) * 20, oy - Math.cos(aRad) * 20, tx, ty);
+          ctx.setLineDash([]);
+        }
+        if (th.level === 'launch' && flash) {
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 16, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (th.level === 'lock') {
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 14, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#020406';
+        ctx.fillRect(tx - 11, ty - 9, 22, 18);
+        ctx.fillStyle = COL_RED;
+        text(ctx, th.symbol, tx, ty + 1);
+      }
+      if (rwr.ecmOn) {
+        font(ctx, 15, 'bold');
+        ctx.fillStyle = COL_AMB;
+        boxedText(ctx, 'ECM JAM', S - 92, S - 54, 'center', 4, '#020406', COL_AMB);
+      }
+      if (rwr.threats.some((th) => th.level === 'launch') && flash) {
+        font(ctx, 18, 'bold');
+        ctx.fillStyle = COL_RED;
+        boxedText(ctx, 'MSL LAUNCH', ox, 92, 'center', 4, '#020406', COL_RED);
+      }
+    }
+
+    // Ownship TSR-2 delta symbol (Green)
+    ctx.strokeStyle = COL_GRN;
+    ctx.fillStyle = COL_GRN;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy - 16); ctx.lineTo(ox + 12, oy + 10); ctx.lineTo(ox, oy + 5); ctx.lineTo(ox - 12, oy + 10); ctx.closePath();
+    ctx.stroke();
+
+    // Header telemetry (Green heading + Cyan range + RWR tag)
+    font(ctx, 22, 'bold');
+    ctx.fillStyle = COL_GRN;
+    boxedText(ctx, compass3(track), S / 2, 54, 'center', 4, '#020406', COL_GRN);
+    font(ctx, 16, 'bold');
+    ctx.fillStyle = COL_CYN;
+    text(ctx, `MAP ${rangeNm}NM`, 64, 54, 'left');
+    ctx.fillStyle = rwr && rwr.threats.some((th) => th.level !== 'search') ? COL_RED : COL_GRN;
+    text(ctx, rwr ? `RWR ${rwr.threats.length}` : 'RWR OK', S - 64, 54, 'right');
   }
 
   /** Blue Vixen multi-mode radar B-scope + Sky Guardian 200 RWR threat inset (Phase B). */
@@ -960,13 +1113,32 @@ export class Mfd {
     }
     ctx.fillStyle = this.ink();
     font(ctx, 18, 'bold');
-    text(ctx, `BLUE VIXEN · ${radar ? radar.mode : 'OFF'}`, x0, 52, 'left');
+    const radarTitle = (radar?.profile.name ?? 'BLUE VIXEN').toUpperCase();
+    text(ctx, `${radarTitle} · ${radar ? radar.mode : 'OFF'}`, x0, 52, 'left');
     text(ctx, `${radar ? radar.rangeNm : 40} NM`, x0 + w, 52, 'right');
 
     if (!radar || radar.mode === 'OFF') {
       font(ctx, 24, 'bold');
       text(ctx, 'RADAR STBY / OFF', x0 + w / 2, y0 + h / 2);
     } else {
+      // Standoff barrage EW jamming strobes (e.g. Tu-16K Badger-H)
+      for (const st of radar.jammingStrobes ?? []) {
+        const halfScope = radar.profile.spec.gimbalDeg || 60;
+        const x1 = x0 + clamp((st.azDeg - st.halfWidthDeg + halfScope) / (2 * halfScope), 0.01, 0.99) * w;
+        const x2 = x0 + clamp((st.azDeg + st.halfWidthDeg + halfScope) / (2 * halfScope), 0.01, 0.99) * w;
+        const xc = x0 + clamp((st.azDeg + halfScope) / (2 * halfScope), 0.03, 0.97) * w;
+        ctx.save();
+        ctx.fillStyle = this.colour ? 'rgba(255,190,48,0.10)' : 'rgba(130,255,130,0.08)';
+        ctx.fillRect(x1, y0, Math.max(4, x2 - x1), h);
+        ctx.strokeStyle = this.colour ? 'rgba(255,190,48,0.65)' : this.ink(0.55);
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        line(ctx, xc, y0, xc, y0 + h);
+        ctx.restore();
+        font(ctx, 12, 'bold');
+        ctx.fillStyle = this.colour ? '#ffd24a' : this.ink();
+        text(ctx, 'JAM', xc, y0 + 18, 'center');
+      }
       // Scan bar
       const sx = x0 + ((radar.scanPhase + 1) * 0.5) * w;
       ctx.strokeStyle = this.ink(0.45);
@@ -1029,15 +1201,16 @@ export class Mfd {
   }
 
   /**
-   * Live WSO-operated TIALD / FLIR Thermal Repeater (front cockpit monitor).
-   * All slewing, target tracking, and laser designation are performed automatically by the AI WSO in the rear seat;
-   * the pilot views the live thermal picture and can flip WHOT / BHOT repeater polarity.
+   * 1986 TSR.2 GR.4 Right CRT (5×5" Mono Green) — Split AI-WSO Targeting & Live Weapons/MER Strip:
+   *  - Top ~64%: Live TIALD FLIR thermal aperture tracked by the AI back-seater (crosshair, gimbal, LASING 1688).
+   *  - Bottom ~36%: Live Stores & F-111 MER Rack Strip showing remaining bombs/missiles and selected weapon quantity.
    */
   private drawTgp(c: CockpitContext): void {
     const ctx = this.ctx;
     const S = this.size;
     const st = c.avionicsData?.wso.status;
-    const x0 = 62, y0 = 68, w = S - 134, h = S - 144;
+    const b = c.bomber;
+    const x0 = 58, y0 = 62, w = S - 122, h = 250;
     const cx = x0 + w / 2, cy = y0 + h / 2;
     const whot = this.flirWhiteHot;
 
@@ -1062,7 +1235,7 @@ export class Mfd {
 
     // Subtle stabilized pitch/roll horizon reference inside the FLIR aperture
     const roll = c.s.data.roll;
-    const elPx = clamp(-(st?.elDeg ?? 0) * 2.2, -h * 0.35, h * 0.35);
+    const elPx = clamp(-(st?.elDeg ?? 0) * 1.8, -h * 0.35, h * 0.35);
     ctx.save();
     ctx.translate(cx, cy + elPx);
     ctx.rotate(-roll);
@@ -1077,11 +1250,11 @@ export class Mfd {
 
     const hotFill = whot ? 'rgba(228,255,236,0.92)' : 'rgba(8,22,12,0.90)';
     const warmFill = whot ? 'rgba(135,235,168,0.58)' : 'rgba(22,58,34,0.62)';
-    const reticleCol = whot ? this.ink(0.85) : 'rgba(6,24,12,0.88)';
+    const reticleCol = whot ? this.ink(0.88) : 'rgba(6,24,12,0.88)';
 
     // Target thermal silhouette driven by the WSO's active backseat track
     if (st && st.targetName && st.mode === 'TRACK') {
-      const sz = clamp(280000 / Math.max(st.slantRangeM, 1400), 16, 66);
+      const sz = clamp(240000 / Math.max(st.slantRangeM, 1400), 15, 56);
       const tLow = st.targetName.toLowerCase();
       const isShip = /kiev|kirov|slava|ustinov|sverdlov|murmansk|kresta|sovremenny|udaloy|kashin|krivak|alligator|ropucha|chilikin|balzam|ro-ro|cruiser|frigate|destroyer|lst|oiler|ship/.test(tLow);
       const isRunway = /runway|airfield|bieg|bihn|biar/.test(tLow);
@@ -1090,29 +1263,16 @@ export class Mfd {
       ctx.save();
       ctx.translate(cx, cy);
       if (isShip) {
-        // Warm turbulent stern wake + hull silhouette + white-hot gas-turbine/boiler funnels
         ctx.fillStyle = warmFill;
         ctx.beginPath();
-        ctx.moveTo(sz * 0.65, 0);
-        ctx.lineTo(sz * 2.1, -sz * 0.28);
-        ctx.lineTo(sz * 2.1, sz * 0.28);
-        ctx.closePath();
+        ctx.moveTo(sz * 0.65, 0); ctx.lineTo(sz * 2.0, -sz * 0.26); ctx.lineTo(sz * 2.0, sz * 0.26); ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = warmFill;
         ctx.beginPath();
-        ctx.moveTo(-sz * 0.85, 0);
-        ctx.lineTo(-sz * 0.55, -sz * 0.16);
-        ctx.lineTo(sz * 0.72, -sz * 0.16);
-        ctx.lineTo(sz * 0.78, sz * 0.16);
-        ctx.lineTo(-sz * 0.55, sz * 0.16);
-        ctx.closePath();
+        ctx.moveTo(-sz * 0.85, 0); ctx.lineTo(-sz * 0.55, -sz * 0.16); ctx.lineTo(sz * 0.72, -sz * 0.16); ctx.lineTo(sz * 0.78, sz * 0.16); ctx.lineTo(-sz * 0.55, sz * 0.16); ctx.closePath();
         ctx.fill();
-        // Hot superstructure & exhaust stacks
         ctx.fillStyle = hotFill;
         ctx.fillRect(-sz * 0.25, -sz * 0.12, sz * 0.55, sz * 0.24);
-        ctx.beginPath();
-        ctx.arc(sz * 0.12, 0, Math.max(3, sz * 0.11), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(sz * 0.12, 0, Math.max(3, sz * 0.11), 0, Math.PI * 2); ctx.fill();
       } else if (isRunway) {
         ctx.rotate(0.25);
         ctx.fillStyle = warmFill;
@@ -1124,12 +1284,9 @@ export class Mfd {
         ctx.fillStyle = warmFill;
         ctx.fillRect(-sz * 0.45, -sz * 0.26, sz * 0.9, sz * 0.52);
         ctx.fillStyle = hotFill;
-        ctx.beginPath();
-        ctx.arc(0, -sz * 0.08, Math.max(3, sz * 0.20), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(0, -sz * 0.08, Math.max(3, sz * 0.20), 0, Math.PI * 2); ctx.fill();
         ctx.fillRect(sz * 0.18, -sz * 0.14, sz * 0.22, sz * 0.28);
       } else {
-        // Generic thermal vehicle / aircraft hot signature
         ctx.fillStyle = warmFill;
         ctx.fillRect(-sz * 0.52, -sz * 0.22, sz * 1.04, sz * 0.44);
         ctx.fillStyle = hotFill;
@@ -1137,67 +1294,137 @@ export class Mfd {
       }
       ctx.restore();
 
-      // WSO auto-track gate box (flashes red/amber when WSO laser designator is firing)
       const laserBlink = st.laserOn && Math.floor(c.now / 260) % 2 === 0;
       ctx.strokeStyle = st.laserOn && this.colour ? (laserBlink ? '#ff4d42' : '#ffd24a') : reticleCol;
-      ctx.lineWidth = st.laserOn ? 2.8 : 2;
+      ctx.lineWidth = st.laserOn ? 2.6 : 2;
       const gx = sz * 0.85, gy = sz * 0.58;
       ctx.strokeRect(cx - gx, cy - gy, gx * 2, gy * 2);
       if (st.laserOn) {
         ctx.fillStyle = this.colour ? '#ff4d42' : hotFill;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, cy, 3.5, 0, Math.PI * 2); ctx.fill();
       }
     }
 
     // Stabilized FLIR crosshairs
     ctx.strokeStyle = reticleCol;
     ctx.lineWidth = 2;
-    line(ctx, cx - 78, cy, cx - 20, cy);
-    line(ctx, cx + 20, cy, cx + 78, cy);
-    line(ctx, cx, cy - 78, cx, cy - 20);
-    line(ctx, cx, cy + 20, cx, cy + 78);
+    line(ctx, cx - 64, cy, cx - 16, cy);
+    line(ctx, cx + 16, cy, cx + 64, cy);
+    line(ctx, cx, cy - 64, cx, cy - 16);
+    line(ctx, cx, cy + 16, cx, cy + 64);
 
-    // Gimbal azimuth/elevation pointing indicator box (top-right inside aperture)
-    const bx = x0 + w - 42, by = y0 + 56, br = 24;
+    // Gimbal azimuth/elevation indicator (top-right inside aperture)
+    const bx = x0 + w - 34, by = y0 + 44, br = 20;
     ctx.strokeStyle = reticleCol;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.strokeRect(bx - br, by - br, br * 2, br * 2);
     line(ctx, bx - br, by, bx + br, by);
     line(ctx, bx, by - br, bx, by + br);
     const dotX = bx + clamp((st?.azDeg ?? 0) / 120, -0.9, 0.9) * br;
     const dotY = by - clamp((st?.elDeg ?? 0) / 90, -0.9, 0.9) * br;
     ctx.fillStyle = hotFill;
-    ctx.beginPath();
-    ctx.arc(dotX, dotY, 3.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(dotX, dotY, 3, 0, Math.PI * 2); ctx.fill();
 
-    ctx.restore();
-
-    ctx.strokeStyle = this.ink(0.55);
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x0, y0, w, h);
-
-    ctx.fillStyle = this.ink();
-    font(ctx, 17, 'bold');
-    text(ctx, `${st ? st.callsign : 'WSO'} FLIR · ${st ? st.podName : 'TIALD'}`, x0, 52, 'left');
-    text(ctx, `${whot ? 'WHOT' : 'BHOT'} · ${st ? st.mode : 'STBY'}`, x0 + w, 52, 'right');
-
+    // Target track & LASING overlay inside top FLIR zone
     if (st) {
       font(ctx, 15, 'bold');
       ctx.fillStyle = whot ? this.ink() : '#061c0c';
       if (st.targetName) {
-        text(ctx, `${st.callsign} TRACK: ${st.targetName.slice(0, 22)}`, x0 + 10, y0 + 22, 'left');
-        text(ctx, `RNG ${(st.slantRangeM / NM).toFixed(1)} NM · AZ ${Math.round(st.azDeg)}° EL ${Math.round(st.elDeg)}°`, x0 + 10, y0 + 42, 'left');
+        text(ctx, `TRK: ${st.targetName.slice(0, 20)}`, x0 + 8, y0 + 20, 'left');
+        text(ctx, `RNG ${(st.slantRangeM / NM).toFixed(1)} NM`, x0 + 8, y0 + 40, 'left');
       } else {
-        text(ctx, `${st.callsign} SCANNING · PRESS E OR TAB`, cx, cy + 98);
+        text(ctx, 'WSO SCAN · PRESS E / CUE', cx, cy + 78);
       }
-      ctx.fillStyle = st.laserOn && this.colour ? '#ffd24a' : (whot ? this.ink() : '#061c0c');
-      text(ctx, st.laserOn ? `LASER ON · CODE 1688 · ${st.laserReason}` : st.laserReason, x0 + 10, y0 + h - 14, 'left');
-      if (st.weaponLock.cueText) {
-        ctx.fillStyle = st.weaponLock.locked && this.colour ? '#7dff8e' : this.ink();
-        text(ctx, st.weaponLock.cueText.slice(0, 34), x0 + w / 2, y0 + h + 22);
+      if (st.laserOn) {
+        const blink = Math.floor(c.now / 260) % 2 === 0;
+        if (blink) boxedText(ctx, 'LASING 1688', x0 + 68, y0 + h - 18, 'center', 3, whot ? '#031208' : '#72c98e', reticleCol);
+      } else if (st.weaponLock.cueText) {
+        text(ctx, st.weaponLock.cueText.slice(0, 30), x0 + 8, y0 + h - 14, 'left');
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = this.ink(0.6);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x0, y0, w, h);
+
+    ctx.fillStyle = this.ink();
+    font(ctx, 16, 'bold');
+    text(ctx, `WSO FLIR · ${st ? st.podName : 'TIALD'}`, x0, 48, 'left');
+    text(ctx, `${whot ? 'WHOT' : 'BHOT'} · ${st ? st.mode : 'STBY'}`, x0 + w, 48, 'right');
+
+    // ---- Bottom ~36%: Live Stores & F-111 MER Rack Strip ----
+    const sy0 = y0 + h + 10;
+    const sh = S - sy0 - 44;
+    ctx.fillStyle = '#030d07';
+    ctx.fillRect(x0, sy0, w, sh);
+    ctx.strokeStyle = this.ink(0.55);
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(x0, sy0, w, sh);
+
+    const armWord = b?.armed ? 'ARM' : 'SAFE';
+    const bayWord = b && (b.bayDoor > 0.05 || b.bayCommand === 'open') ? 'BAY OPEN' : 'BAY AUTO';
+    const modeWord = (b?.masterMode ?? 'nav').toUpperCase();
+    font(ctx, 14, 'bold');
+    ctx.fillStyle = this.ink();
+    text(ctx, `STORES · ${modeWord} · ${armWord}`, x0 + 8, sy0 + 17, 'left');
+    text(ctx, bayWord, x0 + w - 8, sy0 + 17, 'right');
+    ctx.strokeStyle = this.ink(0.32);
+    line(ctx, x0 + 6, sy0 + 28, x0 + w - 6, sy0 + 28);
+
+    const items = b?.storesSummary ?? [];
+    if (items.length === 0) {
+      font(ctx, 16, 'bold');
+      ctx.fillStyle = this.ink(0.65);
+      text(ctx, 'CLEAN / WINCHESTER', x0 + w / 2, sy0 + sh * 0.62);
+    } else {
+      // Draw up to 4 bold weapon/pod chips across the top row of the Stores Strip
+      const shown = items.slice(0, 4);
+      const colW = (w - 16) / shown.length;
+      shown.forEach((it, idx) => {
+        const bx1 = x0 + 8 + idx * colW;
+        const bw = colW - 6;
+        const by1 = sy0 + 34;
+        const bh = 38;
+        if (it.selected) {
+          ctx.fillStyle = this.ink();
+          ctx.fillRect(bx1, by1, bw, bh);
+          ctx.fillStyle = '#031107';
+        } else {
+          ctx.strokeStyle = this.ink(0.45);
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(bx1, by1, bw, bh);
+          ctx.fillStyle = this.ink();
+        }
+        font(ctx, 13, 'bold');
+        text(ctx, it.shortTag, bx1 + bw / 2, by1 + 13);
+        font(ctx, 15, 'bold');
+        text(ctx, it.kind === 'pod' ? 'POD' : `×${it.count}`, bx1 + bw / 2, by1 + 29);
+      });
+
+      // Bottom sub-row: live per-pylon F-111 MER rack breakdown (e.g. L-OUT 6/6 | L-IN 6/6 | R-IN 6/6 | R-OUT 6/6)
+      const mers = b?.merPylons ?? [];
+      if (mers.length > 0) {
+        const mw = (w - 16) / mers.length;
+        mers.forEach((mp, idx) => {
+          const mx = x0 + 8 + idx * mw + mw / 2;
+          font(ctx, 12, 'bold');
+          ctx.fillStyle = this.ink(0.75);
+          text(ctx, mp.label, mx, sy0 + 86);
+          font(ctx, 15, 'bold');
+          ctx.fillStyle = this.ink();
+          text(ctx, `${mp.count}/${mp.maxCount}`, mx, sy0 + 104);
+        });
+      } else {
+        font(ctx, 14, 'bold');
+        ctx.fillStyle = this.ink(0.8);
+        const bayCount = items.reduce((acc, it) => acc + it.inBay, 0);
+        const subLine = b?.bomb
+          ? `RIPPLE ${b.rippleWords}  FUZE ${b.fuze.toUpperCase()}  BAY ${bayCount}`
+          : bayCount > 0
+            ? `INTERNAL BAY STORES: ${bayCount}`
+            : `INTERNAL BAY: AUX FUEL (+2.2T)`;
+        text(ctx, subLine, x0 + w / 2, sy0 + 96);
       }
     }
   }

@@ -1,4 +1,5 @@
 import type { AircraftSpec } from '../aircraft';
+import type { CountermeasureFit, CrewSpec } from '../countermeasures';
 import type { TargetData } from './engagement';
 import { turnRadius, type Racetrack } from './targetFlight';
 
@@ -27,8 +28,38 @@ export interface AiFlightSpawn {
 
 const KT = 0.514444;
 
-/** Build TargetData directly from any AircraftSpec so every AI aircraft uses its real signatures, speed & damage boxes. */
-export function targetDataFromAircraft(spec: AircraftSpec, cruiseKt: number, callsign?: string): TargetData {
+/** Synthesize a realistic defensive crew countermeasure program when an AI aircraft carries real dispensers. */
+function withDefaultAiCrew(fit: CountermeasureFit | undefined, spec: AircraftSpec): CountermeasureFit | undefined {
+  if (!fit || fit.dispensers.length === 0) return undefined;
+  if (fit.crew) return fit;
+  const hasFlare = fit.dispensers.some((d) => d.kind === 'flare' && d.count > 0);
+  const hasChaff = fit.dispensers.some((d) => d.kind === 'chaff' && d.count > 0);
+  if (!hasFlare && !hasChaff) return undefined;
+  const heavy = spec.mass.emptyKg >= 22_000;
+  const crew: CrewSpec = {
+    seeRangeM: heavy ? 7500 : 6500,
+    seeRatePerS: heavy ? 1.35 : 1.5,
+    aspect: heavy ? { rear: 0.95, side: 0.35, front: 0.1 } : { rear: 0.85, side: 0.55, front: 0.35 },
+    minVisibility: 0.25,
+    trailS: 9,
+    reactionS: heavy ? 1.5 : 1.15,
+    program: {
+      salvos: heavy ? 5 : 4,
+      intervalS: 0.55,
+      flaresPerSalvo: hasFlare ? 2 : 0,
+      chaffPerSalvo: hasChaff ? (hasFlare ? 1 : 2) : 0,
+    },
+  };
+  return { ...fit, crew };
+}
+
+/** Build TargetData directly from any AircraftSpec so every AI aircraft uses its real signatures, speed, damage boxes & countermeasures. */
+export function targetDataFromAircraft(
+  spec: AircraftSpec,
+  cruiseKt: number,
+  callsign?: string,
+  countermeasures?: CountermeasureFit,
+): TargetData {
   return {
     id: spec.id,
     name: callsign ? `${callsign} (${spec.name})` : spec.name,
@@ -49,6 +80,7 @@ export function targetDataFromAircraft(spec: AircraftSpec, cruiseKt: number, cal
     cruiseMs: cruiseKt * KT,
     damage: spec.damage,
     enginesM: spec.visual?.exhaustM,
+    countermeasures: withDefaultAiCrew(countermeasures, spec),
   };
 }
 
@@ -77,7 +109,21 @@ export function buildCampaignAirTraffic(opts: {
   biarSovietFighterOps?: boolean;
   /** Optional persistent Soviet Air OOB counts by aircraft id (when supplied, 0 = permanently depleted and never spawns!). */
   sovietAir?: Readonly<Record<string, number>>;
+  /** Optional progressive Soviet CAP rings computed from campaign state so 3D CAP orbits match the live tactical CAP rings. */
+  sovietCapZones?: ReadonlyArray<{ tier: 'carrier' | 'ferry' | 'forward' | 'barrier'; x: number; y: number; radiusM: number }>;
+  /** Optional coordinated ATO strike package support flights (e.g. RAF TSR-2 ALARM SEAD + RAF Lightning F.6 high-cover escort). */
+  packageFlights?: ReadonlyArray<{
+    role: 'sead' | 'escort';
+    aircraftId: string;
+    callsign: string;
+    cruiseKt: number;
+    altM: number;
+    count: number;
+    weaponIdOverride?: string;
+  }>;
   aircraftLookup: (id: string) => AircraftSpec | undefined;
+  /** Optional resolver turning an aircraft's CountermeasureFitSpec into a live CountermeasureFit (undefined if aircraft has no dispensers). */
+  countermeasureLookup?: (spec: AircraftSpec) => CountermeasureFit | undefined;
 }): AiFlightSpawn[] {
   const flights: AiFlightSpawn[] = [];
   const sovietRemaining = new Map<string, number>();
@@ -100,10 +146,11 @@ export function buildCampaignAirTraffic(opts: {
     const spec = opts.aircraftLookup(acId);
     if (!spec) return;
     const tas = cruiseKt * KT * 1.12;
+    const cm = opts.countermeasureLookup ? opts.countermeasureLookup(spec) : undefined;
     flights.push({
       team,
       role,
-      data: targetDataFromAircraft(spec, cruiseKt, callsign),
+      data: targetDataFromAircraft(spec, cruiseKt, callsign, cm),
       track: {
         px, py, headingRad: (headingDeg * Math.PI) / 180, legM, turnRadiusM: Math.max(2200, turnRadius(tas)), z: altM, right: true,
       },
@@ -122,10 +169,75 @@ export function buildCampaignAirTraffic(opts: {
   add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000);
   add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200);
 
-  // 2b. Later-turn RAF Lightning F.6 Strike Escort (Turn 3+ / Phase 2+ once Soviet fighters contest Iceland):
-  //     High-cover hit-and-run escort pair flying war-mod AIM-9L + twin 30mm ADENs to bounce Soviet interceptors
-  //     out of their blind-six so the low-level TSR-2 can press its strike and dash out!
-  const deployEscort = opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
+  // 2b. Coordinated Strike Package Support Flights (pluggable by scenario doctrine:
+  //     in Operation Northern Watch 1986, RAF TSR-2 ALARM SEAD + RAF Lightning F.6 High-Cover Escort!).
+  const hasPkgEscort = Boolean(opts.packageFlights?.some((pf) => pf.role === 'escort'));
+  if (opts.packageFlights && opts.packageFlights.length > 0) {
+    const px0 = opts.playerPos?.x ?? 25_000;
+    const py0 = opts.playerPos?.y ?? 10_000;
+    const toObjX = opts.objectivePos.x - px0;
+    const toObjY = opts.objectivePos.y - py0;
+    const hdgDeg = ((Math.atan2(toObjX, toObjY) * 180) / Math.PI + 360) % 360;
+    const norm = Math.max(1, Math.hypot(toObjX, toObjY));
+    const ux = toObjX / norm;
+    const uy = toObjY / norm;
+    const rx = uy;
+    const ry = -ux;
+
+    for (const pf of opts.packageFlights) {
+      const baseCall = pf.callsign.split(' ')[0] ?? 'PACKAGE';
+      const n = Math.max(1, Math.min(2, pf.count));
+      if (pf.role === 'sead') {
+        // SEAD element flies low-level 16 km ahead of the player's corridor straight toward the SAM belt!
+        const leadDist = Math.min(norm * 0.45, 18_000);
+        const sx = px0 + ux * leadDist;
+        const sy = py0 + uy * leadDist;
+        for (let i = 0; i < n; i++) {
+          const lat = i === 0 ? -1200 : 1200;
+          add(
+            pf.aircraftId,
+            'blue',
+            i === 0 ? 'Package SEAD Lead (ALARM)' : 'Package SEAD Wing',
+            `${baseCall} ${i + 1}`,
+            pf.cruiseKt,
+            sx + rx * lat - ux * i * 900,
+            sy + ry * lat - uy * i * 900,
+            hdgDeg,
+            Math.max(38_000, Math.min(75_000, norm * 0.7)),
+            Math.max(220, pf.altM + i * 60),
+            16_000 - i * 900,
+          );
+        }
+      } else if (pf.role === 'escort') {
+        // High-cover Fighter Escort sweeps 10 km ahead/flanking the strike corridor at ~6,700 m
+        const ex = px0 + ux * Math.min(norm * 0.35, 11_000);
+        const ey = py0 + uy * Math.min(norm * 0.35, 11_000);
+        for (let i = 0; i < n; i++) {
+          const lat = i === 0 ? 2400 : -2400;
+          add(
+            pf.aircraftId,
+            'blue',
+            i === 0 ? 'Package Escort Lead' : 'Package Escort Wing',
+            `${baseCall} ${i + 1}`,
+            pf.cruiseKt,
+            ex + rx * lat - ux * i * 1100,
+            ey + ry * lat - uy * i * 1100,
+            hdgDeg,
+            46_000,
+            Math.max(4500, pf.altM + i * 280),
+            22_500 - i * 800,
+            {
+              escortPlayer: true,
+              weaponIdOverride: pf.weaponIdOverride ?? 'aim-9l',
+            },
+          );
+        }
+      }
+    }
+  }
+
+  // Fallback legacy Turn 3+ RAF Lightning F.6 Strike Escort when caller does not supply an explicit package list
+  const deployEscort = !hasPkgEscort && opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
   if (deployEscort) {
     const px0 = opts.playerPos?.x ?? 25_000;
     const py0 = opts.playerPos?.y ?? 10_000;
@@ -158,16 +270,23 @@ export function buildCampaignAirTraffic(opts: {
   add('tu-95', 'red', 'AV-MF Maritime Recon', 'BEAR-D 01', 210, 115_000, 42_000, 255, 110_000, 5100, 22_000);
 
   // 5. Shipborne aviation off Kiev (279th OKShAP 2-ship Yak-38M Forger element + Ka-27PL) — ONLY if Kiev is afloat!
+  //    Stays VERY close over Kiev and the naval task force (tight 12 km racetrack inside the 15-18 NM fleet umbrella).
+  const carrierCap = opts.sovietCapZones?.find((z) => z.tier === 'carrier');
   if (opts.fleetPos && opts.kievAlive) {
-    add('yak-38', 'red', '279th OKShAP Fleet CAP Lead', 'FORGER 1', 330, opts.fleetPos.x - 10_000, opts.fleetPos.y + 6000, 180, 24_000, 3500, 6000);
-    add('yak-38', 'red', '279th OKShAP Fleet CAP Wing', 'FORGER 2', 330, opts.fleetPos.x - 11_500, opts.fleetPos.y + 4500, 180, 24_000, 3650, 5000);
-    add('ka-27', 'red', 'Kiev OTH Radar / ASW', 'HELIX 04', 110, opts.fleetPos.x - 16_000, opts.fleetPos.y - 5000, 270, 22_000, 650, 3000);
+    const cx = carrierCap ? carrierCap.x : opts.fleetPos.x - 2_500;
+    const cy = carrierCap ? carrierCap.y : opts.fleetPos.y + 1_500;
+    add('yak-38', 'red', '279th OKShAP Fleet CAP Lead', 'FORGER 1', 325, cx - 2_200, cy + 2_200, 180, 12_000, 2900, 3000);
+    add('yak-38', 'red', '279th OKShAP Fleet CAP Wing', 'FORGER 2', 325, cx - 3_200, cy + 1_200, 180, 12_000, 3050, 2400);
+    add('ka-27', 'red', 'Kiev OTH Radar / ASW', 'HELIX 04', 110, opts.fleetPos.x - 8_000, opts.fleetPos.y - 3_500, 270, 16_000, 650, 2000);
   }
 
-  // 6. Long-range Kola AV-MF strikes & EW once hostilities open (Tu-22M3 Backfire-C & Tu-16K/P Badger)
+  // 6. Long-range Kola AV-MF strikes, EW & AEW (Tu-22M3 Backfire-C, Tu-16K/P Badger, Phase 2+ A-50 Mainstay)
   if (opts.hostilitiesOpen && opts.fleetPos) {
     add('tu-22m3', 'red', '57th MRAD Maritime Strike', 'BACKFIRE 1', 380, opts.fleetPos.x - 50_000, opts.fleetPos.y - 25_000, 265, 110_000, 7400, 15_000);
     add('tu-16k', 'red', '987th MRAP Standoff EW', 'BADGER-H 1', 280, opts.fleetPos.x - 32_000, opts.fleetPos.y + 28_000, 250, 80_000, 6800, 10_000);
+    if (opts.phase >= 2 || opts.biarSovietFighterOps) {
+      add('a-50', 'red', '144th ODRLO AEW', 'MAINSTAY 1', 300, opts.fleetPos.x + 65_000, opts.fleetPos.y + 55_000, 225, 95_000, 9400, 12_000);
+    }
   }
 
   // 7. VTA Heavy Airlift (Il-76MD / An-22 / An-12) supplying operational Soviet-held airheads only
@@ -180,21 +299,31 @@ export function buildCampaignAirTraffic(opts: {
     add('il-76md', 'red', 'VTA VDV Heavy Airlift', 'CANDID 21', 250, 440_000, 115_000, 260, 85_000, 2600, 12_000);
   }
 
-  // 8. AIRFIELD-GATED & LOGISTICS-STAGED Soviet Tactical Air:
+  // 8. AIRFIELD-GATED & PROGRESSIVE CAP-ZONE Soviet Tactical Air:
   //    Kola is 1,100 NM away! 'seized' has NO fighters yet; 'supplying' unlocks Su-25/Mi-24V/MiG-23MLD;
-  //    'fighter-ops' unlocks full Su-27S & MiG-29 CAP (+ MiG-31 Foxhound if Akureyri BIAR is held!).
+  //    'fighter-ops' unlocks full Su-27S & MiG-29 CAP (+ MiG-31 Foxhound if Akureyri BIAR is held!)
+  //    advancing safely westward with the live Soviet CAP ring while staying clear of Western NATO I-HAWK belts.
   const stage = opts.sovietAirheadStage ?? 'fighter-ops';
+  const ferryCap = opts.sovietCapZones?.find((z) => z.tier === 'ferry');
+  const forwardCap = opts.sovietCapZones?.find((z) => z.tier === 'forward');
+  const barrierCap = opts.sovietCapZones?.find((z) => z.tier === 'barrier');
   if (opts.hostilitiesOpen && opts.sovietAirheadPos && (stage === 'supplying' || stage === 'fighter-ops')) {
     const ah = opts.sovietAirheadPos;
     add('su-25', 'red', 'Forward Ground Attack', 'FROGFOOT 1', 300, opts.objectivePos.x - 8000, opts.objectivePos.y, 265, 38_000, 1200, 5000);
     add('mi-24v', 'red', 'Airhead Assault Gunship', 'HIND 1', 120, opts.objectivePos.x - 6000, opts.objectivePos.y - 4000, 270, 22_000, 450, 2000);
     if (stage === 'supplying') {
-      add('mig-23mld', 'red', 'Forward Ferry CAP', 'FLOGGER 1', 390, ah.x - 18_000, ah.y + 10_000, 250, 62_000, 5000, 8000);
+      const fx = ferryCap ? ferryCap.x : ah.x - 18_000;
+      const fy = ferryCap ? ferryCap.y : ah.y + 10_000;
+      add('mig-23mld', 'red', 'Forward Ferry CAP', 'FLOGGER 1', 390, fx, fy, 250, 54_000, 5000, 8000);
     } else {
-      add('mig-29', 'red', 'Forward Airhead CAP', 'FULCRUM 1', 390, ah.x - 15_000, ah.y + 12_000, 250, 60_000, 4600, 8000);
-      add('su-27s', 'red', 'Airhead Escort CAP', 'FLANKER 1', 400, ah.x - 35_000, ah.y - 18_000, 240, 75_000, 6200, 14_000);
+      const fx = forwardCap ? forwardCap.x : ah.x - 15_000;
+      const fy = forwardCap ? forwardCap.y : ah.y + 12_000;
+      add('mig-29', 'red', 'Forward Airhead CAP', 'FULCRUM 1', 390, fx + 6_000, fy + 8_000, 250, 56_000, 4600, 8000);
+      add('su-27s', 'red', 'Airhead Escort CAP', 'FLANKER 1', 400, fx - 12_000, fy - 12_000, 240, 72_000, 6200, 14_000);
       if (opts.biarSovietFighterOps) {
-        add('mig-31', 'red', 'BIAR High-Alt Interceptor', 'FOXHOUND 1', 440, 185_000, 175_000, 240, 95_000, 8800, 12_000);
+        const bx = barrierCap ? barrierCap.x : 185_000;
+        const by = barrierCap ? barrierCap.y : 175_000;
+        add('mig-31', 'red', 'BIAR High-Alt Interceptor', 'FOXHOUND 1', 440, bx, by, 240, 92_000, 8800, 12_000);
       }
     }
   }

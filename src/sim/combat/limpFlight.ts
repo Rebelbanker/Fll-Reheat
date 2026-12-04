@@ -61,9 +61,10 @@ export function startLimp(pos: Vec3, vel: Vec3, q: Quat): LimpState {
   };
 }
 
-/** Does this damage make the aircraft leave its racetrack? A wing badly hurt or lopsided, no tail or fin to speak of. */
+/** Does this damage make the aircraft leave its racetrack? A wing badly hurt or lopsided, no tail or fin to speak of, or total engine loss. */
 export function needsLimp(fx: AirframeFx): boolean {
-  return (fx.liftLeft + fx.liftRight) / 2 < 0.9 || Math.abs(liftImbalance(fx)) > 0.04 || fx.pitch < 0.3 || fx.yaw < 0.2 || fx.roll < 0.3;
+  const allEnginesOut = fx.thrust.length > 0 && fx.thrust.every((t) => t <= 0);
+  return allEnginesOut || (fx.liftLeft + fx.liftRight) / 2 < 0.9 || Math.abs(liftImbalance(fx)) > 0.04 || fx.pitch < 0.3 || fx.yaw < 0.2 || fx.roll < 0.3;
 }
 
 export function stepLimp(s: LimpState, fx: AirframeFx, dt: number, p: LimpParams = LIMP_DEFAULTS): { pos: Vec3; vel: Vec3; q: Quat; mach: number } {
@@ -79,11 +80,13 @@ export function stepLimp(s: LimpState, fx: AirframeFx, dt: number, p: LimpParams
   s.bank += dBank;
   const cg = Math.cos(s.gamma);
   const wander = (1 - fx.yaw) * YAW_WANDER_RATE * Math.sin(0.4 * s.timeS + 1.3);
-  s.gamma += ((G0 / v) * (lift * Math.cos(s.bank) - cg) - (1 - fx.pitch) * PITCH_LOSS_RATE) * dt;
+  // Total thrust loss causes the aircraft to pitch into a steady nose-down glide even with intact tailplanes
+  const thrust = fx.thrust.length > 0 ? fx.thrust.reduce((a, b) => a + b, 0) / fx.thrust.length : 1;
+  const pitchDrop = (1 - fx.pitch) * PITCH_LOSS_RATE + (thrust <= 0 ? 0.012 : 0);
+  s.gamma += ((G0 / v) * (lift * Math.cos(s.bank) - cg) - pitchDrop) * dt;
   s.gamma = Math.max(-1.45, Math.min(0.5, s.gamma));
   s.heading += ((G0 / v) * (lift * Math.sin(s.bank)) / Math.max(cg, 0.2) + wander) * dt;
   // Speed: thrust against drag (equal at cruise), less the drag of ragged panels, and gravity along the path.
-  const thrust = fx.thrust.length > 0 ? fx.thrust.reduce((a, b) => a + b, 0) / fx.thrust.length : 1;
   const dragG = (1 / p.liftToDrag) * vr2 + (0.5 * air.density * v * v * fx.dragM2) / (p.massKg * G0);
   s.v = Math.max(30, v + G0 * ((thrust / p.liftToDrag) - dragG - Math.sin(s.gamma)) * dt);
   s.timeS += dt;

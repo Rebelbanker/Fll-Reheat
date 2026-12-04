@@ -1,12 +1,13 @@
-// The engine at height and speed: intake pressure recovery, inlet temperature limit, and the 45-minute kinetic-heating budget.
+// The engine at height and speed: intake pressure recovery, inlet temperature limit, and the temperature limit above Mach 2.2.
 // Anchors: Concorde's Olympus 593 intake (7.3 to 1 total pressure ratio at Mach 2, about 10,000 lbf per engine at 51,000 ft),
-// the TSR-2's 45 minutes at Mach 2.2, and Alex's direction that dry supercruise is possible at about Mach 1.2 to 1.3 and not at Mach 2
+// Alex's decisions of 2026-12-04 (warn above Mach 2.2, 5 minutes at Mach 2.35, then power backs off until things cool; the real
+// aircraft's design figure was 45 minutes at Mach 2.2), and his direction that dry supercruise is possible at about Mach 1.2 to 1.3
 // (see the provenance notes in content/aircraft/tsr2/aircraft.json).
 import { describe, expect, it } from 'vitest';
-import { atmosphere, computeEngineOutput, intakeState, newEngine, stepEngine, type EngineState } from '../src/sim';
+import { atmosphere, computeEngineOutput, flatRunwayWorld, intakeState, neutralInput, newEngine, startAirborne, stepEngine, type EngineState } from '../src/sim';
 import { lookup } from '../src/sim/tables';
-import { heatFillRate, heatMinutesLeft, stepHeatSoak, totalTempK } from '../src/sim/thermal';
-import { loadSpec } from './helpers';
+import { heatFillRate, heatLimitActive, heatMinutesLeft, heatWarningText, limiterHeat, stepHeatSoak, totalTempK } from '../src/sim/thermal';
+import { loadSpec, runway } from './helpers';
 
 const spec = loadSpec();
 const LBF = 4.44822;
@@ -113,49 +114,95 @@ describe('fuel flow', () => {
   });
 });
 
-describe('kinetic heating budget', () => {
+describe('temperature limit (TSR-2)', () => {
   const hs = spec.propulsion.heatSoak;
   const tt = (m: number) => totalTempK(216.65, m);
+  const minutes = (m: number) => 1 / heatFillRate(hs, tt(m)) / 60;
 
-  it('uses up the budget in 45 minutes at Mach 2.2 on a standard day', () => {
-    let h = 0;
-    let t = 0;
-    while (h < 1 && t < 4 * 3600) { h = stepHeatSoak(h, hs, tt(2.2), 1); t++; }
-    expect(t / 60).toBeGreaterThan(44);
-    expect(t / 60).toBeLessThan(46);
+  it('does not count at or below Mach 2.2, and starts as soon as the jet passes it (standard day, stratosphere)', () => {
+    expect(heatFillRate(hs, tt(2.2))).toBe(0);
+    expect(heatFillRate(hs, tt(2.21))).toBeGreaterThan(0);
+    expect(heatWarningText(hs, 0.0001, heatMinutesLeft(0.0001, hs, tt(2.21)), false)).toMatch(/^HEAT /);
+    expect(heatWarningText(hs, 0, heatMinutesLeft(0, hs, tt(2.2)), false)).toBeNull();
   });
 
-  it('lasts much longer at Mach 2.0 and runs out sooner on the Mach 2.35 dash', () => {
-    const minutes = (m: number) => 1 / heatFillRate(hs, tt(m)) / 60;
-    expect(minutes(2.0)).toBeGreaterThan(100);
-    expect(minutes(2.35)).toBeLessThan(28);
-    expect(minutes(2.35)).toBeGreaterThan(22);
+  it('allows about 5 minutes at Mach 2.35, longer between 2.2 and 2.35', () => {
+    expect(minutes(2.35)).toBeGreaterThan(4.8);
+    expect(minutes(2.35)).toBeLessThan(5.2);
+    expect(minutes(2.3)).toBeGreaterThan(7);
+    expect(minutes(2.25)).toBeGreaterThan(14);
   });
 
-  it('does not heat at Mach 1.5, and cools there', () => {
-    expect(heatFillRate(hs, tt(1.5))).toBe(0);
+  it('cools below Mach 2.2', () => {
     expect(heatMinutesLeft(0.4, hs, tt(1.5))).toBeNull();
     let h = 1;
-    for (let i = 0; i < 1200; i++) h = stepHeatSoak(h, hs, tt(1.5), 1);
-    expect(h).toBeLessThan(0.4);
-    expect(h).toBeGreaterThan(0.3);
+    for (let i = 0; i < 300; i++) h = stepHeatSoak(h, hs, tt(1.5), 1);
+    expect(h).toBeCloseTo(Math.exp(-1), 2);
   });
 
-  it('reports the minutes left, and zero at the limit', () => {
-    expect(heatMinutesLeft(0, hs, tt(2.2))).toBeCloseTo(45, 0);
-    expect(heatMinutesLeft(0.5, hs, tt(2.2))).toBeCloseTo(22.5, 0);
-    expect(heatMinutesLeft(1.1, hs, tt(2.2))).toBe(0);
+  it('trips only when the time is used up, and stays tripped until half has cooled away', () => {
+    expect(heatLimitActive(hs, 0.99, false)).toBe(false);
+    expect(heatLimitActive(hs, 1, false)).toBe(true);
+    expect(heatLimitActive(hs, 0.7, true)).toBe(true);
+    expect(heatLimitActive(hs, 0.5, true)).toBe(false);
+    expect(limiterHeat(hs, 0.99, false)).toBe(0);
+    expect(limiterHeat(hs, 0.7, true)).toBe(1);
   });
 
-  it('takes thrust away above about Mach 1.8 once the budget is used up, and not before', () => {
-    expect(thrustN(15240, 2.0, true, 0, 0.5)).toBeCloseTo(thrustN(15240, 2.0, true, 0, 0), -1);
-    expect(thrustN(15240, 2.0, true, 0, 1.0)).toBeLessThan(thrustN(15240, 2.0, true, 0, 0) * 0.4);
-    // below the new window the engine is unaffected
-    expect(thrustN(15240, 1.5, true, 0, 1.0)).toBeCloseTo(thrustN(15240, 1.5, true, 0, 0), -1);
+  it('words the warning: countdown in minutes and seconds, then HEAT LIMIT', () => {
+    expect(heatWarningText(hs, 0.01, 4.95, false)).toBe('HEAT 4:57');
+    expect(heatWarningText(hs, 0.9, 0.5, false)).toBe('HEAT 0:30');
+    expect(heatWarningText(hs, 0.1, 15.2, false)).toBe('HEAT 16 MIN');
+    expect(heatWarningText(hs, 0, 400, false)).toBe('HEAT 60+ MIN');
+    expect(heatWarningText(hs, 1, 0, true)).toBe('HEAT LIMIT');
+    expect(heatWarningText(hs, 0.7, null, true)).toBe('HEAT LIMIT');
+    expect(heatWarningText(hs, 0.7, null, false)).toBeNull();
+  });
+
+  it('backs the engines off at Mach 2.2 when tripped, and leaves lower speeds alone', () => {
+    expect(thrustN(13000, 2.2, true, 0, 1)).toBeLessThan(thrustN(13000, 2.2, true) * 0.3);
+    expect(thrustN(13000, 2.0, true, 0, 1)).toBeCloseTo(thrustN(13000, 2.0, true), -1);
+    // flat out at sea level (900 knots indicated) is nowhere near
+    expect(thrustN(60, 1.36, true, 0, 1)).toBeCloseTo(thrustN(60, 1.36, true), -1);
+  });
+
+  it('leaves the other aircraft on the old rules: warning from half, power fading in gradually', () => {
+    const other = { soakStartK: 330, refTempK: 426, budgetMinutes: 45, heatExponent: 2, coolTimeConstantS: 1200, limiterDropK: 100 };
+    expect(heatWarningText(other, 0.4, 20, false)).toBeNull();
+    expect(heatWarningText(other, 0.6, 20, false)).toBe('HEAT 20 MIN');
+    expect(heatLimitActive(other, 0.95, true)).toBe(false);
+    expect(limiterHeat(other, 0.95, false)).toBe(0.95);
+  });
+
+  it('in flight: 5 minutes of countdown at Mach 2.35, then power backs off to just under Mach 2.2 until it has cooled', () => {
+    const alt = 13000;
+    const sim = startAirborne(spec, flatRunwayWorld(runway, 0), { x: 0, y: -400000, altitudeMslM: alt, headingRad: 0, speedMs: 2.3 * atmosphere(alt).soundSpeed, throttle: 1 });
+    let warnedAt = -1;
+    let trippedAt = -1;
+    let releasedAt = -1;
+    let machWhileLimited = 9;
+    for (let step = 0; step < 14 * 60 * 100 && releasedAt < 0; step++) {
+      const s = sim.state;
+      s.fuelKg = 8000;
+      sim.step({ ...neutralInput(), gearDown: false, flapSetting: 0, throttle: 1, pitch: Math.max(-0.5, Math.min(0.5, (alt - s.pos.z) * 0.004 - s.vel.z * 0.03)) });
+      const t = step / 100;
+      if (warnedAt < 0 && heatWarningText(hs, s.heatSoak, s.heatMinutesLeft, s.heatLimited)) warnedAt = t;
+      if (trippedAt < 0 && s.heatLimited) trippedAt = t;
+      if (trippedAt >= 0 && s.heatLimited) machWhileLimited = s.data.mach;
+      if (trippedAt >= 0 && !s.heatLimited) releasedAt = t;
+      expect(s.crashed).toBeFalsy();
+    }
+    expect(warnedAt).toBeGreaterThanOrEqual(0);
+    expect((trippedAt - warnedAt) / 60).toBeGreaterThan(4.6);
+    expect((trippedAt - warnedAt) / 60).toBeLessThan(6);
+    expect(machWhileLimited).toBeGreaterThan(2.05);
+    expect(machWhileLimited).toBeLessThan(2.2);
+    expect((releasedAt - trippedAt) / 60).toBeGreaterThan(3);
+    expect((releasedAt - trippedAt) / 60).toBeLessThan(5);
   });
 });
 
-describe('drag and high-fineness supersonic performance (Concorde-adjacent ~13:1 slenderness)', () => {
+describe('drag and dry supercruise (about Mach 1.2 to 1.3; Alex, 2026-11-19 and 2026-12-04)', () => {
   const MASS = 32000;
   const S = spec.geometry.wingAreaM2;
   /** Drag in newtons in level flight at this height and Mach. */
@@ -174,40 +221,56 @@ describe('drag and high-fineness supersonic performance (Concorde-adjacent ~13:1
   }
   const ratio = (altM: number, mach: number, reheat: boolean, massKg = MASS) => thrustN(altM, mach, reheat) / levelDragN(altM, mach, massKg);
 
-  it('delivers high-fineness transonic and Mach 2 supersonic L/D (~5.5-6.2 at 50,000 ft, just behind Concorde)', () => {
-    expect(levelLD(11000, 1.05)).toBeGreaterThan(6.2);
+  it('keeps its subsonic and transonic efficiency, and pays realistic wave drag above Mach 1', () => {
+    expect(levelLD(11000, 0.92)).toBeGreaterThan(8);
+    expect(levelLD(11000, 1.05)).toBeGreaterThan(6);
     const ldM2 = levelLD(15240, 2.0);
-    expect(ldM2).toBeGreaterThan(5.2);
-    expect(ldM2).toBeLessThan(6.8);
+    expect(ldM2).toBeGreaterThan(3.5);
+    expect(ldM2).toBeLessThan(5);
   });
 
-  it('supercruises cleanly on dry Olympus power across the transonic & supersonic corridor (Mach 1.2 to 2.0 at altitude)', () => {
-    for (const h of [9000, 11000, 13000]) expect(ratio(h, 1.2, false)).toBeGreaterThanOrEqual(1);
-    expect(ratio(15240, 2.0, false)).toBeGreaterThanOrEqual(1);
+  it('supercruises on dry power at Mach 1.2 to 1.3 from 6,000 to 11,000 m', () => {
+    for (const h of [6000, 9000, 11000]) expect(ratio(h, 1.2, false)).toBeGreaterThanOrEqual(1);
+    expect(ratio(9000, 1.25, false)).toBeGreaterThanOrEqual(1);
+    expect(ratio(11000, 1.25, false, 28000)).toBeGreaterThan(1);
   });
 
-  it('still requires altitude and speed management at 15,240 m transonically (cannot hold Mach 1.2 dry at 50,000 ft)', () => {
+  it('cannot go much past that without reheat, at any height, even nearly out of fuel', () => {
+    for (const h of [60, 3000, 6000, 9000, 11000, 13000]) expect(ratio(h, 1.4, false, 28000)).toBeLessThan(1);
+    // No second pocket further up the speed range: no dry Mach 2 cruise.
+    for (let h = 3000; h <= 17000; h += 500) {
+      for (let m = 1.5; m <= 2.351; m += 0.05) expect(ratio(h, m, false, 26000), `M${m.toFixed(2)} at ${h} m`).toBeLessThan(0.97);
+    }
+  });
+
+  it('feels its weight: less margin heavy, and no dry supercruise at 13,000 m with full tanks', () => {
+    expect(ratio(11000, 1.2, false, 36000)).toBeLessThan(ratio(11000, 1.2, false, 28000));
+    expect(ratio(13000, 1.2, false, 36000)).toBeLessThan(1);
     expect(ratio(15240, 1.2, false)).toBeLessThan(0.8);
-    expect(ratio(15240, 2.0, false, 36000)).toBeLessThan(ratio(15240, 2.0, false, 28000));
   });
 
   it('holds Mach 2.2 on reheat at 11,000 to 15,240 m with room to spare', () => {
     for (const h of [11000, 13000, 15240]) expect(ratio(h, 2.2, true)).toBeGreaterThan(1.5);
   });
 
-  it('has plenty of reheat thrust at sea level at Mach 1.5: the structure (800 knots indicated, Mach 1.21 there), not drag, stops the jet', () => {
+  it('still reaches the Mach 2.3 mark on reheat in the standard stratosphere', () => {
+    for (const h of [11000, 13000, 15240]) expect(ratio(h, 2.3, true)).toBeGreaterThan(1);
+  });
+
+  it('has reheat thrust to spare at sea level at Mach 1.35 (900 knots indicated is the limit there, not drag)', () => {
+    expect(ratio(30, 1.35, true)).toBeGreaterThan(1.2);
     expect(ratio(30, 1.5, true)).toBeGreaterThan(1.1);
   });
 
-  it('accelerates briskly on reheat at 15,240 m through Mach 1.3 to 1.6', () => {
-    for (const m of [1.4, 1.5, 1.6]) expect(ratio(15240, m, true)).toBeGreaterThan(1.2);
-    expect(ratio(15240, 1.3, true)).toBeGreaterThan(1.1);
+  it('gets through Mach 1.3 to 1.6 on reheat at 15,240 m', () => {
+    for (const m of [1.3, 1.4, 1.5, 1.6]) expect(ratio(15240, m, true)).toBeGreaterThan(1.1);
   });
 
-  it('has a gentle high-fineness wave-drag peak around Mach 1.35 and falls smoothly to Mach 2.4', () => {
+  it('has one wave-drag peak near Mach 1.5 and no hump after it', () => {
     const cd = (m: number) => lookup(spec.aero.cd0, m);
-    expect(cd(1.35)).toBeLessThan(0.025);
-    expect(cd(2.0)).toBeLessThan(0.021);
-    for (const m of [1.5, 1.7, 2.0, 2.2, 2.4]) expect(cd(m)).toBeLessThan(cd(m - 0.15));
+    expect(cd(1.35)).toBeGreaterThan(cd(1.2));
+    expect(cd(1.5)).toBeGreaterThanOrEqual(cd(1.35));
+    expect(cd(1.5)).toBeLessThan(0.04);
+    for (const m of [1.7, 1.85, 2.0, 2.2, 2.4]) expect(cd(m)).toBeLessThan(cd(m - 0.15));
   });
 });

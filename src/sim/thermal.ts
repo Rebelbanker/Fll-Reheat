@@ -3,11 +3,15 @@
 // The air that piles up on the nose and in the intakes is hotter than the air around it: total temperature
 // Tt = T x (1 + 0.2 M^2). In the stratosphere T is 216.65 K at every height, so Tt depends only on Mach (and on how hot the day is),
 // never on altitude. Above a threshold the structure, the fuel (the heat sink for the avionics and hydraulics) and the engines
-// soak up heat. The Olympus 22R and the airframe were designed to stand 45 minutes at Mach 2.2.
+// soak up heat. The numbers are per aircraft (aircraft.json, propulsion.heatSoak).
 //
 // Model: one number, `heat`, that fills while Tt is above `soakStartK` and drains when it is below. It fills at 1/budget
-// per second at the reference temperature (Mach 2.2 on a standard day) and faster as it gets hotter. At 1.0 the engine limiter
-// lowers the compressor-inlet temperature it will accept, so the jet slows down until it has cooled.
+// per second at the reference temperature and faster as it gets hotter. At 1.0 the engine limiter lowers the
+// compressor-inlet temperature it will accept, so the jet slows down until it has cooled.
+//
+// Two styles of limit. Without `releaseHeat` the engines back off gradually as heat passes 0.9 (the long airframe-life budget).
+// With it (the TSR-2: a temperature warning and a 5 minute limit above Mach 2.2) the engines keep full power until the
+// budget is used up, then stay backed off until the heat has fallen to `releaseHeat`.
 
 export interface HeatSoakSpec {
   /** Total temperature (K) above which heat builds up. */
@@ -22,6 +26,32 @@ export interface HeatSoakSpec {
   coolTimeConstantS: number;
   /** How far (K) the engine limiter lowers its inlet-temperature window when the budget is used up. */
   limiterDropK: number;
+  /** Heat level from which the cockpit shows the countdown while heating. Default 0.5; 0 warns as soon as heating starts. */
+  warnFromHeat?: number;
+  /** If set, the limit latches at 1.0 and lets go when the heat has fallen to this level. */
+  releaseHeat?: number;
+}
+
+/** True while the heat limit is acting. `was` is the previous answer (only matters for a latching limit). */
+export function heatLimitActive(spec: HeatSoakSpec, heat: number, was: boolean): boolean {
+  if (heat >= 1) return true;
+  return spec.releaseHeat !== undefined && was && heat > spec.releaseHeat;
+}
+
+/** The heat level to hand to the engine limiter (engine.ts backs off between 0.9 and 1). */
+export function limiterHeat(spec: HeatSoakSpec, heat: number, limited: boolean): number {
+  if (spec.releaseHeat === undefined) return heat;
+  return limited ? 1 : 0;
+}
+
+/** The cockpit's words about heat, or null when there is nothing to say. */
+export function heatWarningText(spec: HeatSoakSpec, heat: number, minutesLeft: number | null, limited: boolean): string | null {
+  if (limited) return 'HEAT LIMIT';
+  if (minutesLeft === null || heat < (spec.warnFromHeat ?? 0.5)) return null;
+  if (minutesLeft > 60) return 'HEAT 60+ MIN';
+  if (minutesLeft >= 10) return `HEAT ${Math.ceil(minutesLeft)} MIN`;
+  const seconds = Math.ceil(minutesLeft * 60);
+  return `HEAT ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 /** Total (stagnation) temperature of the air at this Mach, K. */

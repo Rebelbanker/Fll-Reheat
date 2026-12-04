@@ -19,7 +19,7 @@ import { DEG, G0, clamp } from './vec';
 // None of the numbers come from a TSR-2 manual: the real set was a tangle of 1960s analogue electronics and the aircraft never entered service.
 // They are plausible stand-ins for a 1980s update (claude/BUILD-W1-tfr-and-bombing.md says which are guesses). Pure TypeScript, deterministic.
 
-export const TFR_CLEARANCES_FT = [200, 500, 1000] as const;
+export const TFR_CLEARANCES_FT = [100, 200, 500, 1000] as const;
 export type TfrRide = 'soft' | 'medium' | 'hard';
 export const TFR_RIDES: readonly TfrRide[] = ['soft', 'medium', 'hard'];
 
@@ -63,7 +63,7 @@ const SCAN_WIDTH_M = 100;
 export class TerrainFollower {
   /** The pilot's TFR switch. When on but not allowed to work yet (gear down, too slow) it waits in standby. */
   switchOn = false;
-  clearanceIdx = 1;
+  clearanceIdx = 2;
   ride: TfrRide = 'medium';
   /** What it is doing now, and when it is waiting, why. */
   mode: TfrMode = 'off';

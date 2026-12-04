@@ -1,5 +1,5 @@
-import { DEG, dot, length, normalize, qRotate, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
-import { K_RADAR, lineOfSight } from '../sensors/lineOfSight';
+import { DEG, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
+import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import type { SeekerSpec } from '../sensors/seeker';
 import type { GroundTarget } from '../combat/groundTargets';
@@ -38,6 +38,92 @@ export const BLUE_VIXEN_SPEC: SeekerSpec = {
   },
 };
 
+export interface PlayerRadarProfile {
+  aircraftId: string;
+  name: string;
+  spec: SeekerSpec;
+  supportedModes: readonly RadarMode[];
+  /** Highest allowed index in `RADAR_RANGES_NM` (2 = 40 NM, 3 = 80 NM, 4 = 160 NM). */
+  maxRangeIndex: number;
+}
+
+const AN_AWG_10_SPEC: SeekerSpec = {
+  kind: 'radar',
+  band: 'radar-x',
+  fovDeg: 110,
+  beamDeg: 3.8,
+  gimbalDeg: 55,
+  trackRateDegS: 48,
+  memoryS: 2.5,
+  settleS: 0.35,
+  acquireSnr: 0.75,
+  loseSnr: 0.35,
+  noiseDeg: 0.35,
+  refRangeM: 38_000,
+  radar: {
+    notchMs: 26,
+    clutterElevDeg: 2.5,
+    maxRangeM: 92_600,
+    dopplerGateMs: 22,
+    clutterLossDb: 7.5,
+    multipathAltM: 220,
+    multipathNoiseDeg: 2.0,
+  },
+};
+
+const AI_23B_SPEC: SeekerSpec = {
+  kind: 'radar',
+  band: 'radar-x',
+  fovDeg: 76,
+  beamDeg: 4.5,
+  gimbalDeg: 38,
+  trackRateDegS: 36,
+  memoryS: 1.5,
+  settleS: 0.45,
+  acquireSnr: 0.9,
+  loseSnr: 0.45,
+  noiseDeg: 0.55,
+  refRangeM: 18_000,
+  radar: {
+    notchMs: 35,
+    clutterElevDeg: 3.5,
+    maxRangeM: 46_300,
+    dopplerGateMs: 30,
+    clutterLossDb: 15.0,
+    multipathAltM: 320,
+    multipathNoiseDeg: 3.5,
+  },
+};
+
+export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>> = {
+  tsr2: {
+    aircraftId: 'tsr2',
+    name: 'Blue Vixen',
+    spec: BLUE_VIXEN_SPEC,
+    supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
+    maxRangeIndex: 4,
+  },
+  'f-4j': {
+    aircraftId: 'f-4j',
+    name: 'AN/AWG-10',
+    spec: AN_AWG_10_SPEC,
+    supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
+    maxRangeIndex: 3,
+  },
+  'lightning-f6': {
+    aircraftId: 'lightning-f6',
+    name: 'AI.23B Airpass',
+    spec: AI_23B_SPEC,
+    supportedModes: ['RWS', 'STT', 'OFF'],
+    maxRangeIndex: 2,
+  },
+};
+
+/** Return authentic 1986 player airborne radar profile (defaults to TSR-2 Blue Vixen). */
+export function playerRadarProfileFor(aircraftId?: string | null): PlayerRadarProfile {
+  return (aircraftId ? PLAYER_RADAR_PROFILES[aircraftId] : undefined) ?? PLAYER_RADAR_PROFILES.tsr2!;
+}
+
 export interface RadarContact {
   id: string;
   name: string;
@@ -63,16 +149,45 @@ export interface RadarHost {
   q: Quat;
 }
 
+export interface RadarJammingStrobe {
+  azDeg: number;
+  halfWidthDeg: number;
+  name: string;
+}
+
 export class AirborneRadar {
+  readonly profile: PlayerRadarProfile;
   mode: RadarMode = 'TWS';
-  rangeIndex = 2; // 40 NM default
+  private _rangeIndex = 2; // 40 NM default
   contacts: RadarContact[] = [];
+  /** Active standoff EW jamming strobes cutting across the forward scan cone (e.g. Tu-16K Badger-H). */
+  jammingStrobes: RadarJammingStrobe[] = [];
   selectedId: string | null = null;
   lockedId: string | null = null;
   /** Scan bar phase (-1..+1 across azimuth), animated for the MFD sweep line. */
   scanPhase = 0;
   private scanDir = 1;
   private accumS = 0;
+
+  constructor(aircraftId?: string | null) {
+    this.profile = playerRadarProfileFor(aircraftId);
+    this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
+    this._rangeIndex = Math.min(2, this.profile.maxRangeIndex);
+  }
+
+  get rangeIndex(): number {
+    return this._rangeIndex;
+  }
+
+  set rangeIndex(v: number) {
+    const idx = Math.floor(Number.isFinite(v) ? v : 2);
+    this._rangeIndex = Math.max(0, Math.min(idx, this.profile.maxRangeIndex));
+  }
+
+  setRangeIndex(v: number): number {
+    this.rangeIndex = v;
+    return this.rangeNm;
+  }
 
   get rangeNm(): number {
     return RADAR_RANGES_NM[this.rangeIndex]!;
@@ -87,25 +202,36 @@ export class AirborneRadar {
   }
 
   setMode(m: RadarMode): RadarMode {
-    this.mode = m;
-    if (m === 'OFF') {
+    let targetMode = m;
+    if (!this.profile.supportedModes.includes(targetMode)) {
+      if (targetMode === 'TWS' && this.profile.supportedModes.includes('RWS')) {
+        targetMode = 'RWS';
+      } else {
+        return this.mode;
+      }
+    }
+    this.mode = targetMode;
+    if (targetMode === 'OFF') {
       this.contacts = [];
+      this.jammingStrobes = [];
       this.lockedId = null;
-    } else if (m !== 'STT') {
+    } else if (targetMode !== 'STT') {
       this.lockedId = null;
     }
     return this.mode;
   }
 
   cycleMode(dir: 1 | -1 = 1): RadarMode {
-    const active: RadarMode[] = ['RWS', 'TWS', 'SEA', 'GMTI', 'OFF'];
-    const cur = this.mode === 'STT' ? 'TWS' : this.mode;
+    const active = (['RWS', 'TWS', 'SEA', 'GMTI', 'OFF'] as const).filter((m) => this.profile.supportedModes.includes(m));
+    const fallback = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
+    const cur = this.mode === 'STT' ? fallback : this.mode;
     const i = Math.max(0, active.indexOf(cur));
     return this.setMode(active[(i + dir + active.length) % active.length]!);
   }
 
   cycleRange(dir: 1 | -1 = 1): number {
-    this.rangeIndex = (this.rangeIndex + dir + RADAR_RANGES_NM.length) % RADAR_RANGES_NM.length;
+    const count = Math.min(RADAR_RANGES_NM.length, this.profile.maxRangeIndex + 1);
+    this.rangeIndex = (this.rangeIndex + dir + count) % count;
     return this.rangeNm;
   }
 
@@ -122,7 +248,9 @@ export class AirborneRadar {
 
   /** Lock the selected contact (entering STT for air targets, or designating surface targets). */
   lockSelected(): RadarContact | null {
-    if (this.mode === 'OFF') this.mode = 'TWS';
+    if (this.mode === 'OFF') {
+      this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
+    }
     const hit = this.contacts.find((c) => c.id === this.selectedId) ?? this.contacts[0] ?? null;
     if (!hit) return null;
     this.selectedId = hit.id;
@@ -133,7 +261,9 @@ export class AirborneRadar {
 
   unlock(): void {
     this.lockedId = null;
-    if (this.mode === 'STT') this.mode = 'TWS';
+    if (this.mode === 'STT') {
+      this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
+    }
   }
 
   /** True when radar is actively illuminating `targetId` in STT (required for Sky Flash SARH homing). */
@@ -152,13 +282,15 @@ export class AirborneRadar {
     groundTargets: ReadonlyArray<GroundTarget>,
     env: SensorEnvironment,
     force = false,
+    jammers: ReadonlyArray<{ id: string; pos: Vec3; powerDb: number }> = [],
   ): void {
     if (this.mode === 'OFF') {
       this.contacts = [];
+      this.jammingStrobes = [];
       this.lockedId = null;
       return;
     }
-    // Sweep bar oscillation (~1.6 s across 120° cone).
+    // Sweep bar oscillation (~1.6 s across scan cone).
     this.scanPhase += this.scanDir * dt * 1.25;
     if (this.scanPhase > 1) { this.scanPhase = 1; this.scanDir = -1; }
     else if (this.scanPhase < -1) { this.scanPhase = -1; this.scanDir = 1; }
@@ -167,9 +299,39 @@ export class AirborneRadar {
     if (!force && this.accumS < 0.25) return;
     this.accumS = 0;
 
-    const maxR = Math.min(this.rangeM, BLUE_VIXEN_SPEC.radar!.maxRangeM);
-    const halfCone = BLUE_VIXEN_SPEC.gimbalDeg;
+    const spec = this.profile.spec;
+    const maxR = Math.min(this.rangeM, spec.radar!.maxRangeM);
+    const halfCone = spec.gimbalDeg;
     const found: RadarContact[] = [];
+    const jamCos = Math.cos(18 * DEG);
+    const strobes: RadarJammingStrobe[] = [];
+    for (const jm of jammers) {
+      const jv = sub(jm.pos, host.pos);
+      const jDist = length(jv);
+      if (jDist < 200 || jDist > 160_000) continue;
+      if (env.los && !lineOfSight(env.los, host.pos, jm.pos, { k: K_RADAR }).clear) continue;
+      const jBody = qRotateInv(host.q, scale(jv, 1 / jDist));
+      if (jBody.x <= 0) continue;
+      const azDeg = Math.atan2(jBody.y, jBody.x) / DEG;
+      if (Math.abs(azDeg) <= halfCone + 18) {
+        strobes.push({ azDeg, halfWidthDeg: 18, name: jm.id });
+      }
+    }
+    this.jammingStrobes = strobes;
+    const jamAtten = (tgtPos: Vec3): number => {
+      if (jammers.length === 0) return 1;
+      const tgtDir = normalize(sub(tgtPos, host.pos));
+      let factor = 1;
+      for (const jm of jammers) {
+        const jv = sub(jm.pos, host.pos);
+        if (length(jv) > 160_000) continue;
+        if (env.los && !lineOfSight(env.los, host.pos, jm.pos, { k: K_RADAR }).clear) continue;
+        if (dot(tgtDir, normalize(jv)) >= jamCos) {
+          factor *= 10 ** (-jm.powerDb / 10);
+        }
+      }
+      return factor;
+    };
 
     if (this.mode === 'RWS' || this.mode === 'TWS' || this.mode === 'STT') {
       for (const t of airTargets) {
@@ -182,9 +344,10 @@ export class AirborneRadar {
         const elDeg = Math.atan2(-body.z, Math.hypot(body.x, body.y)) / DEG;
         if (Math.abs(azDeg) > halfCone || Math.abs(elDeg) > halfCone) continue;
 
-        const det = observeRadar(BLUE_VIXEN_SPEC, host.pos, host.vel, t.obj, env, false);
-        const minSnr = this.lockedId === t.id ? BLUE_VIXEN_SPEC.loseSnr : BLUE_VIXEN_SPEC.acquireSnr;
-        if (det.obs.blocked !== null || det.obs.snr < minSnr) continue;
+        const det = observeRadar(spec, host.pos, host.vel, t.obj, env, false);
+        const minSnr = this.lockedId === t.id ? spec.loseSnr : spec.acquireSnr;
+        const effSnr = det.obs.snr * jamAtten(t.obj.pos);
+        if (det.obs.blocked !== null || effSnr < minSnr) continue;
 
         const dir = normalize(d);
         const closingMs = -dot(sub(t.obj.vel, host.vel), dir);
@@ -199,14 +362,14 @@ export class AirborneRadar {
           elDeg,
           closingMs,
           altitudeM: t.obj.pos.z,
-          snr: det.obs.snr,
+          snr: effSnr,
           locked: this.mode === 'STT' && this.lockedId === t.id,
           selected: this.selectedId === t.id,
         });
       }
       if (this.mode === 'STT' && (!this.lockedId || !found.some((c) => c.id === this.lockedId))) {
         this.lockedId = null;
-        this.mode = 'TWS';
+        this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
       }
     } else {
       // Air-to-surface modes: SEA (maritime / hostile warships) and GMTI (hostile ground vehicles, SAMs, radars, structures).
@@ -219,6 +382,8 @@ export class AirborneRadar {
         const d = sub(targetPos, host.pos);
         const R = length(d);
         if (R < 200 || R > maxR) continue;
+        const horiz = Math.hypot(d.x, d.y);
+        if (horiz > horizonDistanceM(Math.max(20, host.pos.z), Math.max(4, targetPos.z), K_RADAR)) continue;
         const body = qRotateInv(host.q, normalize(d));
         if (body.x <= 0) continue;
         const azDeg = Math.atan2(body.y, body.x) / DEG;
@@ -228,7 +393,7 @@ export class AirborneRadar {
         if (env.los && !lineOfSight(env.los, host.pos, targetPos, { k: K_RADAR }).clear) continue;
         const area = isShip ? Math.max(120, g.type.sizeM[0] * g.type.sizeM[2] * 0.5) : Math.max(8, g.type.sizeM[0] * g.type.sizeM[1] * 0.25);
         const refR = isShip ? 90_000 : this.mode === 'SEA' ? 55_000 : 28_000;
-        const snr = area / Math.max((R / refR) ** 4, 1e-6);
+        const snr = (area / Math.max((R / refR) ** 4, 1e-6)) * jamAtten(targetPos);
         if (snr < 0.4) continue;
 
         const dir = normalize(d);

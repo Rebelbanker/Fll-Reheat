@@ -139,8 +139,8 @@ describe('Interactive Mission Briefing Waypoint Planner & Tactical Map', () => {
       customWaypoints: custom,
     });
 
-    // Contains WP 1 (North Flank), IP, TGT (live ship pos!), EGR, and RTB
-    expect(inFlightRoute.map((w) => w.code)).toEqual(['WP 1', 'IP', 'TGT', 'EGR', 'RTB']);
+    // Contains WP 1 (North Flank), IP, TGT (live ship pos!), EGR, RTB, and 2ND (secondary target)
+    expect(inFlightRoute.map((w) => w.code)).toEqual(['WP 1', 'IP', 'TGT', 'EGR', 'RTB', '2ND']);
     const wp1 = inFlightRoute.find((w) => w.code === 'WP 1')!;
     const customWp1 = custom.find((w) => w.kind === 'steer')!;
     expect(wp1.pos.x).toBe(customWp1.x);

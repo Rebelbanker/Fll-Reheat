@@ -750,6 +750,10 @@
             "side": -1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -777,6 +781,10 @@
             "side": 1,
             "share": 2,
             "dragM2": 0.5
+          },
+          {
+            "kind": "roll",
+            "share": 0.8
           }
         ]
       },
@@ -928,9 +936,9 @@
     "dispensers": [
       {
         "id": "cm-fl",
-        "name": "flare dispenser",
+        "name": "APP-50 gear-fairing flare dispensers",
         "kind": "flare",
-        "cartridge": "mju-7",
+        "cartridge": "app-50-flare",
         "count": 64,
         "posM": [
           -15.02,
@@ -946,9 +954,9 @@
       },
       {
         "id": "cm-ch",
-        "name": "chaff dispenser",
+        "name": "APP-50 gear-fairing chaff dispensers",
         "kind": "chaff",
-        "cartridge": "rr-170",
+        "cartridge": "app-50-chaff",
         "count": 64,
         "posM": [
           -15.02,
@@ -1039,11 +1047,17 @@
         "limits.*",
         "signatures.*",
         "damage.*",
-        "visual.*",
-        "countermeasures.*"
+        "visual.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "countermeasures.*"
+      ],
+      "status": "estimated",
+      "note": "Tu-95MS Bear-H carried APP-50 dispensers in the main undercarriage fairings (128x 50mm cartridges: 64 flares, 64 chaff), matching content/targets/tu-95/target.json."
     }
   ]
 }

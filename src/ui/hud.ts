@@ -1,4 +1,4 @@
-import { DEG, overspeedWarning, type AircraftSpec, type SimState } from '../sim';
+import { DEG, heatWarningText, overspeedWarning, type AircraftSpec, type SimState } from '../sim';
 import { formatKey } from '../input/keymap';
 import { sf2Keymap } from '../input/sf2Keymap';
 
@@ -179,8 +179,8 @@ export class Hud {
     }
     if (s.lastInput.assist && s.lastInput.throttle > s.throttleLimit + 0.01) warns.push('SPEED LIMITER');
     if (overspeedWarning(s, this.spec)) warns.push(s.overstress > 0.02 ? `OVERSPEED  AIRFRAME ${Math.round(s.overstress * 100)}% USED` : 'OVERSPEED');
-    if (s.heatSoak >= 1) warns.push('HEAT LIMIT');
-    else if (s.heatSoak > 0.5 && s.heatMinutesLeft !== null) warns.push(`HEAT ${Math.ceil(s.heatMinutesLeft)} MIN`);
+    const heat = heatWarningText(this.spec.propulsion.heatSoak, s.heatSoak, s.heatMinutesLeft, s.heatLimited);
+    if (heat) warns.push(heat);
     if (ex.damage) warns.unshift(...ex.damage);
     set('warn', warns.join('   '));
 
