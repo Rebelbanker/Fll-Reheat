@@ -7,6 +7,10 @@ import { clamp, length, normalize, scale, sub, type Vec3 } from '../vec';
 //  - fragments: a belt of steel pieces flies out square to the warhead's axis; the number that hit a part grows with how big the part looks
 //    from the burst and falls with distance squared; each does damage by its kinetic energy (slowed by the air on the way);
 //  - blast: the pressure wave, strong only close in (it scales with distance over the cube root of the explosive mass).
+// Each fragment is a ray: it hits the first part in its way, leaves some of its energy there and carries the rest on to what is behind
+// (so nothing is counted twice and outer parts shield inner ones). Rod warheads also cut what their expanding ring reaches.
+// A wrecked fuselage or cockpit breaks the aircraft up only if the blow was far more than enough; otherwise it is "crippled": it flies on
+// for a minute or a few, time to eject, and is then lost. These rules are the same for every aircraft, the player's included.
 // Damage is in "points"; a part is destroyed when its points run out, and what that does is in its data (onDestroyed).
 // Pure and deterministic: the random part (how many fragments actually hit) comes from the seeded generator.
 
@@ -61,6 +65,10 @@ export interface WarheadSpec {
   explosiveKgTnt: number;
   fragments: { count: number; massG: number; speedMs: number };
   sprayHalfAngleDeg?: number;
+  /** 'expanding-rod' warheads also cut structure inside their ring; anything else is fragments and blast. */
+  type?: string;
+  /** Goes off inside the airframe after striking it. */
+  internal?: boolean;
 }
 
 export interface PartState {
@@ -105,6 +113,10 @@ export interface DamageState {
   fireControlInop?: boolean;
   /** Remaining cockpit halon fire-extinguisher bottle charges (default 2). */
   extinguisherCharges?: number;
+  /** Mortally damaged but still in one piece: seconds left before it is lost, and why. Time to eject. */
+  crippled?: { leftS: number; cause: string } | null;
+  /** How long a fire has burnt with no one fighting it (AI crews fire their bottles after a few seconds). */
+  fireUnfoughtS?: number;
 }
 
 /** What one burst did to one part. */
@@ -120,6 +132,8 @@ export interface PartHit {
 export interface BurstResult {
   hits: PartHit[];
   killedNow: boolean;
+  /** This burst left it mortally damaged but still in one piece. */
+  crippledNow?: boolean;
   cause: string | null;
 }
 
@@ -130,6 +144,26 @@ export const BLAST_START_KPA = 35;
 export const BLAST_DESTROY_KPA = 350;
 /** A blast damages a patch about this big; a part larger than that only loses that share of its points to one blast (estimated). */
 export const BLAST_PATCH_M2 = 20;
+/** Most damage points the blast of one kilogram of TNT can do to one part (a small charge in contact wrecks a patch, not an airframe). Estimated. */
+export const BLAST_POINTS_PER_KG = 40;
+/** A hit-to-kill missile's warhead that goes off inside the airframe (Rapier): points per kg of TNT on the part struck, half within reach. Estimated. */
+export const INTERNAL_POINTS_PER_KG = 800;
+export const INTERNAL_REACH_M = 1.5;
+/** A wrecked 'kill' part breaks the aircraft up at once only if the blow went this far beyond what it could take, as a share of its points. Estimated. */
+export const BREAKUP_OVERKILL = 0.75;
+/** A wing is gone for flying purposes once this share of its lift is destroyed. Estimated. */
+export const WING_GONE_SHARE = 0.7;
+/** A crippled aircraft is lost after between this many and that many seconds. Estimated. */
+export const CRIPPLED_MIN_S = 45;
+export const CRIPPLED_MAX_S = 240;
+/** Rod warhead: ring radius is this times the cube root of the warhead mass (kg), and it does this many points per kg to structure it cuts. Estimated. */
+export const ROD_RADIUS_PER_CBRT_KG = 2.0;
+export const ROD_POINTS_PER_KG = 14;
+/** Share of a fragment's remaining energy left in a part it passes through, and damage points per kJ left there. Estimated. */
+const FRAG_ABSORB: Record<PartKind, number> = { structure: 0.2, control: 0.2, sensor: 0.4, crew: 0.35, fuel: 0.45, engine: 0.7, hydraulic: 0.3, avionics: 0.4 };
+const FRAG_EFFECT: Record<PartKind, number> = { structure: 0.6, control: 0.8, sensor: 1, crew: 0.5, fuel: 0.5, engine: 0.6, hydraulic: 1, avionics: 0.8 };
+/** A warhead touching the skin sends only about this share of its fragments into the aircraft. */
+const CONTACT_FRACTION = 0.45;
 /** Steel fragment drag coefficient, and kilojoules needed per millimetre of steel armour to get through (estimated). */
 const FRAG_CD = 1.0;
 const ARMOUR_KJ_PER_MM = 0.8;
@@ -178,6 +212,8 @@ export function newDamageState(spec: DamageSpec): DamageState {
     gunInop: false,
     fireControlInop: false,
     extinguisherCharges: 2,
+    crippled: null,
+    fireUnfoughtS: 0,
   };
 }
 
@@ -263,8 +299,44 @@ export function expectedFragments(w: WarheadSpec, part: DamagePart, burst: Vec3,
   return Math.min(w.fragments.count, (w.fragments.count * solid * inBelt) / beltSr);
 }
 
+/** Mortally damaged: still flying, lost in a while. A second mortal blow while already crippled finishes it. */
+function cripple(st: DamageState, cause: string, rng: Rng): void {
+  if (st.destroyed) return;
+  if (st.crippled) {
+    st.destroyed = true;
+    st.cause = cause;
+    return;
+  }
+  st.crippled = { leftS: CRIPPLED_MIN_S + rng.next() * (CRIPPLED_MAX_S - CRIPPLED_MIN_S), cause };
+}
+
+/** A tail with no pitch control left, or a wing mostly gone, cannot be flown: it is lost at once. */
+function lossOfControl(spec: DamageSpec, st: DamageState): string | null {
+  let pitchParts = 0;
+  let pitchGone = 0;
+  const lift = new Map<number, { all: number; gone: number }>();
+  for (const p of spec.parts) {
+    const gone = !!st.parts[p.id]?.destroyed;
+    for (const e of p.effects ?? []) {
+      if (e.kind === 'pitch') {
+        pitchParts++;
+        if (gone) pitchGone++;
+      } else if (e.kind === 'lift' && e.side !== undefined) {
+        const l = lift.get(e.side) ?? { all: 0, gone: 0 };
+        l.all += e.share ?? 1;
+        if (gone) l.gone += e.share ?? 1;
+        lift.set(e.side, l);
+      }
+    }
+  }
+  if (pitchParts > 0 && pitchGone === pitchParts) return 'tail control surfaces shot away';
+  for (const l of lift.values()) if (l.all > 0 && l.gone / l.all >= WING_GONE_SHARE) return 'wing torn off';
+  return null;
+}
+
 function destroyPart(spec: DamageSpec, st: DamageState, p: DamagePart, rng: Rng): { fire: boolean } {
   const ps = st.parts[p.id]!;
+  const overkill = Math.max(0, -ps.hp) / Math.max(ps.maxHp, 1e-9);
   ps.destroyed = true;
   ps.hp = 0;
   let fire = false;
@@ -273,8 +345,13 @@ function destroyPart(spec: DamageSpec, st: DamageState, p: DamagePart, rng: Rng)
     fire = true;
   }
   if (p.onDestroyed === 'kill' && !st.destroyed) {
-    st.destroyed = true;
-    st.cause = `${p.name} destroyed`;
+    // A dead crew, or a blow far beyond what the part could take, ends it now. Otherwise the aircraft is crippled.
+    if (p.kind === 'crew' || overkill >= BREAKUP_OVERKILL) {
+      st.destroyed = true;
+      st.cause = `${p.name} destroyed`;
+    } else {
+      cripple(st, `${p.name} wrecked`, rng);
+    }
   }
   if (p.onDestroyed === 'engine-out' && p.engine !== undefined && !st.enginesOut.includes(p.engine)) {
     st.enginesOut.push(p.engine);
@@ -284,7 +361,120 @@ function destroyPart(spec: DamageSpec, st: DamageState, p: DamagePart, rng: Rng)
       st.cause = 'too many engines lost to stay up';
     }
   }
+  const lost = lossOfControl(spec, st);
+  if (lost && !st.destroyed) {
+    st.destroyed = true;
+    st.cause = lost;
+  }
   return { fire };
+}
+
+/** Distance along a ray from `o` in unit direction `d` to where it enters a box (0 if it starts inside), or -1 if it misses. */
+function rayBox(b: [Vec3Tuple, Vec3Tuple], o: Vec3, d: Vec3): number {
+  let t0 = 0;
+  let t1 = Infinity;
+  const axes: Array<[number, number, number, number]> = [[o.x, d.x, b[0][0], b[1][0]], [o.y, d.y, b[0][1], b[1][1]], [o.z, d.z, b[0][2], b[1][2]]];
+  for (const [p, v, a, c] of axes) {
+    const lo = Math.min(a, c);
+    const hi = Math.max(a, c);
+    if (Math.abs(v) < 1e-9) {
+      if (p < lo || p > hi) return -1;
+      continue;
+    }
+    let n = (lo - p) / v;
+    let f = (hi - p) / v;
+    if (n > f) [n, f] = [f, n];
+    if (n > t0) t0 = n;
+    if (f < t1) t1 = f;
+    if (t0 > t1) return -1;
+  }
+  return t0;
+}
+
+interface FragTally {
+  count: number;
+  points: number;
+}
+
+/**
+ * Throw the warhead's fragments as rays spread over its belt (an even spiral with a random start, so the same seed gives the same burst)
+ * and add up what each part takes.
+ */
+function castFragments(spec: DamageSpec, st: DamageState, w: WarheadSpec, burst: Vec3, axis: Vec3, rho: number, rng: Rng, relSpeedMs: number): Map<string, FragTally> {
+  const out = new Map<string, FragTally>();
+  const count = Math.round(w.fragments.count);
+  const fragKg = w.fragments.massG / 1000;
+  if (count <= 0 || fragKg <= 0 || w.fragments.speedMs <= 0) return out;
+  const an = Math.hypot(axis.x, axis.y, axis.z) || 1;
+  const a = { x: axis.x / an, y: axis.y / an, z: axis.z / an };
+  const ref = Math.abs(a.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+  let e1 = { x: a.y * ref.z - a.z * ref.y, y: a.z * ref.x - a.x * ref.z, z: a.x * ref.y - a.y * ref.x };
+  const l1 = Math.hypot(e1.x, e1.y, e1.z) || 1;
+  e1 = { x: e1.x / l1, y: e1.y / l1, z: e1.z / l1 };
+  const e2 = { x: a.y * e1.z - a.z * e1.y, y: a.z * e1.x - a.x * e1.z, z: a.x * e1.y - a.y * e1.x };
+  const h = ((w.sprayHalfAngleDeg ?? 20) * Math.PI) / 180;
+  const lean = Math.atan2(Math.max(0, relSpeedMs), w.fragments.speedMs);
+  const sLo = Math.sin(clamp(lean - h, -Math.PI / 2, Math.PI / 2));
+  const sHi = Math.sin(clamp(lean + h, -Math.PI / 2, Math.PI / 2));
+  const phase = rng.next() * Math.PI * 2;
+  const offset = rng.next();
+  const contact = spec.parts.some((p) => !st.parts[p.id]?.destroyed && boxDistance(p.box, burst) <= 0.05);
+  const used = contact ? Math.round(count * CONTACT_FRACTION) : count;
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const hitList: Array<{ p: DamagePart; t: number }> = [];
+  for (let i = 0; i < used; i++) {
+    const s = sLo + (sHi - sLo) * (((i + offset) * 0.7548776662466927) % 1);
+    const c = Math.sqrt(Math.max(0, 1 - s * s));
+    const phi = phase + i * golden;
+    const cp = Math.cos(phi) * c;
+    const sp = Math.sin(phi) * c;
+    let d = { x: s * a.x + cp * e1.x + sp * e2.x, y: s * a.y + cp * e1.y + sp * e2.y, z: s * a.z + cp * e1.z + sp * e2.z };
+    hitList.length = 0;
+    for (const p of spec.parts) {
+      if (st.parts[p.id]?.destroyed) continue;
+      const t = rayBox(p.box, burst, d);
+      if (t >= 0) hitList.push({ p, t });
+    }
+    // In contact, the fragments that go into the aircraft are the ones that were aimed into it: turn a miss round.
+    if (contact && hitList.length === 0) {
+      d = { x: -d.x, y: -d.y, z: -d.z };
+      for (const p of spec.parts) {
+        if (st.parts[p.id]?.destroyed) continue;
+        const t = rayBox(p.box, burst, d);
+        if (t >= 0) hitList.push({ p, t });
+      }
+    }
+    if (hitList.length === 0) continue;
+    hitList.sort((m, n) => m.t - n.t);
+    const v0 = fragmentSpeed(w, Math.max(hitList[0]!.t, 0.3), rho);
+    const v = Math.hypot(v0, relSpeedMs * (v0 / w.fragments.speedMs));
+    let kj = (0.5 * fragKg * v * v) / 1000;
+    for (const { p } of hitList) {
+      kj -= (p.armourMm ?? 0) * ARMOUR_KJ_PER_MM;
+      if (kj <= 0.05) break;
+      const left = kj * FRAG_ABSORB[p.kind];
+      const tally = out.get(p.id) ?? { count: 0, points: 0 };
+      tally.count++;
+      tally.points += left * FRAG_EFFECT[p.kind] * FRAG_POINTS_PER_KJ;
+      out.set(p.id, tally);
+      kj -= left;
+    }
+  }
+  return out;
+}
+
+/** True if the ring of a rod warhead (square to its axis through the burst) passes through the box within `radius`. */
+function rodCuts(b: [Vec3Tuple, Vec3Tuple], burst: Vec3, axis: Vec3, radius: number): boolean {
+  if (boxDistance(b, burst) > radius) return false;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    const c = { x: b[i & 1 ? 1 : 0][0] - burst.x, y: b[i & 2 ? 1 : 0][1] - burst.y, z: b[i & 4 ? 1 : 0][2] - burst.z };
+    const along = c.x * axis.x + c.y * axis.y + c.z * axis.z;
+    lo = Math.min(lo, along);
+    hi = Math.max(hi, along);
+  }
+  return lo <= 0.3 && hi >= -0.3;
 }
 
 /**
@@ -296,47 +486,89 @@ export function applyBurst(
   spec: DamageSpec, st: DamageState, w: WarheadSpec, burst: Vec3, axis: Vec3, rho: number, rng: Rng, contactPartId: string | null = null, relSpeedMs = 0,
 ): BurstResult {
   const wasDestroyed = st.destroyed;
+  const wasCrippled = !!st.crippled;
   const hits: PartHit[] = [];
-  const fragKg = w.fragments.massG / 1000;
+  // A warhead that struck a part is touching it, whatever rounding the fuze left.
+  const struck = contactPartId ? spec.parts.find((p) => p.id === contactPartId) : undefined;
+  const at = struck ? closestPointOnBox(struck.box, burst) : burst;
+  const frags = castFragments(spec, st, w, at, axis, rho, rng, relSpeedMs);
+  const al = Math.hypot(axis.x, axis.y, axis.z) || 1;
+  const unitAxis = { x: axis.x / al, y: axis.y / al, z: axis.z / al };
+  const rodRadius = w.type === 'expanding-rod' || w.type === 'continuous-rod' ? ROD_RADIUS_PER_CBRT_KG * Math.cbrt(w.totalMassKg) : 0;
   for (const p of spec.parts) {
     const ps = st.parts[p.id]!;
     if (ps.destroyed) continue;
-    const r = contactPartId === p.id ? 0.3 : Math.max(boxDistance(p.box, burst), 0.3);
-    // Fragments.
-    const n = poisson(rng, expectedFragments(w, p, burst, axis, relSpeedMs));
-    const v0 = fragmentSpeed(w, r, rho);
-    const v = Math.hypot(v0, relSpeedMs * (v0 / w.fragments.speedMs));
-    const kj = Math.max(0, (0.5 * fragKg * v * v) / 1000 - (p.armourMm ?? 0) * ARMOUR_KJ_PER_MM);
-    const fragPoints = n * kj * FRAG_POINTS_PER_KJ;
+    const r = contactPartId === p.id ? 0.3 : Math.max(boxDistance(p.box, at), 0.3);
+    const tally = frags.get(p.id);
     // Blast.
     const sf = p.hp !== undefined ? 1 : p.structuralFactor ?? 1;
     const kpa = blastKpa(r, w.explosiveKgTnt);
     const severity = clamp((kpa - BLAST_START_KPA * sf) / ((BLAST_DESTROY_KPA - BLAST_START_KPA) * sf), 0, 1);
     const c = boxCentre(p.box);
-    const toPart = { x: c.x - burst.x, y: c.y - burst.y, z: c.z - burst.z };
+    const toPart = { x: c.x - at.x, y: c.y - at.y, z: c.z - at.z };
     const tl = Math.hypot(toPart.x, toPart.y, toPart.z) || 1;
     const area = boxPresentedArea(p.box, { x: toPart.x / tl, y: toPart.y / tl, z: toPart.z / tl });
-    const blastPoints = ps.maxHp * severity * Math.min(1, BLAST_PATCH_M2 / Math.max(area, 1e-6));
-    const points = fragPoints + blastPoints;
-    if (points <= 0.01) continue;
+    const blastPoints = Math.min(ps.maxHp * severity * Math.min(1, BLAST_PATCH_M2 / Math.max(area, 1e-6)), BLAST_POINTS_PER_KG * w.explosiveKgTnt);
+    let rodPoints = 0;
+    if (rodRadius > 0 && rodCuts(p.box, at, unitAxis, rodRadius)) {
+      rodPoints = ROD_POINTS_PER_KG * w.totalMassKg * (p.kind === 'structure' || p.kind === 'control' ? 1 : 0.4);
+    }
+    let insidePoints = 0;
+    if (w.internal && struck) {
+      const full = INTERNAL_POINTS_PER_KG * w.explosiveKgTnt;
+      insidePoints = p.id === struck.id ? full : boxDistance(p.box, at) <= INTERNAL_REACH_M ? full / 2 : 0;
+    }
+    const points = (tally?.points ?? 0) + blastPoints + rodPoints + insidePoints;
+    if (points <= 0.5) continue;
     ps.hp -= points;
     let destroyedNow = false;
     let fireNow = false;
     if (ps.hp <= 0) {
       destroyedNow = true;
       fireNow = destroyPart(spec, st, p, rng).fire;
+    } else if (p.burnChanceOnHit && !ps.burning && rng.chance(p.burnChanceOnHit * clamp((2 * points) / ps.maxHp, 0, 1))) {
+      ps.burning = true;
+      fireNow = true;
     }
-    hits.push({ partId: p.id, name: p.name, fragments: n, points, destroyedNow, fireNow });
+    hits.push({ partId: p.id, name: p.name, fragments: tally?.count ?? 0, points, destroyedNow, fireNow });
   }
   hits.sort((a, b) => b.points - a.points);
-  return { hits, killedNow: st.destroyed && !wasDestroyed, cause: st.destroyed && !wasDestroyed ? st.cause : null };
+  const killedNow = st.destroyed && !wasDestroyed;
+  const crippledNow = !st.destroyed && !!st.crippled && !wasCrippled;
+  return { hits, killedNow, crippledNow, cause: killedNow ? st.cause : crippledNow ? st.crippled!.cause : null };
 }
 
+/** AI crews fire an extinguisher bottle after this long, and each bottle puts the fire out this often. Estimated. */
+export const AI_EXTINGUISH_DELAY_S = 6;
+export const AI_EXTINGUISH_CHANCE = 0.7;
+
 /** Fires burn on: each second there is a chance one reaches a tank and the object is lost. Returns true if it was destroyed this step. */
-export function stepFires(spec: DamageSpec, st: DamageState, dt: number, rng: Rng): boolean {
+export function stepFires(spec: DamageSpec, st: DamageState, dt: number, rng: Rng, autoExtinguish = false): boolean {
   if (st.destroyed) return false;
+  if (st.crippled) {
+    st.crippled.leftS -= dt;
+    if (st.crippled.leftS <= 0) {
+      st.destroyed = true;
+      st.cause = st.crippled.cause;
+      return true;
+    }
+  }
   const burning = spec.parts.filter((p) => st.parts[p.id]?.burning);
-  if (burning.length === 0) return false;
+  if (burning.length === 0) {
+    st.fireUnfoughtS = 0;
+    return false;
+  }
+  if (autoExtinguish && (st.extinguisherCharges ?? 2) > 0) {
+    st.fireUnfoughtS = (st.fireUnfoughtS ?? 0) + dt;
+    if (st.fireUnfoughtS >= AI_EXTINGUISH_DELAY_S) {
+      st.fireUnfoughtS = 0;
+      st.extinguisherCharges = (st.extinguisherCharges ?? 2) - 1;
+      if (rng.chance(AI_EXTINGUISH_CHANCE)) {
+        for (const p of burning) st.parts[p.id]!.burning = false;
+        return false;
+      }
+    }
+  }
   const perS = spec.fireExplodeChancePerS ?? 0;
   for (const p of burning) {
     const k = p.kind === 'fuel' ? 1 : 0.5;

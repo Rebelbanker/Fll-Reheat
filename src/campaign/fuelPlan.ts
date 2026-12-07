@@ -218,7 +218,7 @@ export function evaluateMissionFuel(
     // For Greenland evacuation: ~420 NM one-way ferry to Kulusuk / East Greenland (user flies takeoff + turn west to sea)
     oneWayNm = isEvac ? 420 : Math.max(directHomeTgtNm, toIpNm + ipToTgtNm);
     totalDistNm = isEvac ? oneWayNm : oneWayNm * 2;
-    lowIngressNm = isEvac ? 0 : mission.kind === 'RECON' ? Math.min(20, ipToTgtNm) : Math.min(35, ipToTgtNm);
+    lowIngressNm = isEvac || mission.kind === 'FIGHTER-SWEEP' ? 0 : mission.kind === 'RECON' ? Math.min(20, ipToTgtNm) : Math.min(35, ipToTgtNm);
     hiOutboundNm = Math.max(0, oneWayNm - lowIngressNm);
     hiReturnNm = isEvac ? 0 : oneWayNm;
     lowReturnNm = 0;

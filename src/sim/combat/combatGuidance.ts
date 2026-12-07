@@ -4,7 +4,7 @@ import type { Rng } from '../battle/rng';
 import { nearestPart, type DamageSpec, type DamageState } from './damage';
 import { pnCommand } from './missileFlight';
 import { isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
-import type { CombatTarget, MissileInFlight } from './engagementTypes';
+import { PLAYER, type CombatTarget, type MissileInFlight } from './engagementTypes';
 
 // Pure missile guidance, A/G target homing/re-acquisition, and proximity/contact/delay fuze geometry.
 
@@ -95,6 +95,18 @@ export function updateAgMissileTarget(
   return null;
 }
 
+/** Was this missile fired by an AI aircraft (either side), as opposed to the player? */
+export function firedByAi(m: MissileInFlight): boolean {
+  return m.team === 'red' || Boolean(m.shooterId && m.shooterId !== PLAYER);
+}
+
+/** Is an AI aircraft still holding its radar on the target for its semi-active missile? */
+export function aiIlluminating(shooter: CombatTarget, targetId: string): boolean {
+  if (shooter.externalPilot) return shooter.illuminatingId === targetId;
+  const fa = shooter.fighterAi;
+  return Boolean(fa?.radarLocked && fa.targetId === targetId && fa.mode !== 'defensive' && fa.mode !== 'extend');
+}
+
 /** Compute lateral acceleration command for an in-flight A/A, SARH, ARM, IR-AGM, or sea-skimming anti-ship missile. */
 export function computeGuidanceCommand(opts: {
   m: MissileInFlight;
@@ -110,6 +122,7 @@ export function computeGuidanceCommand(opts: {
   const s = m.seeker.state;
   const g = m.guide;
   const vel = m.st.vel;
+  if (m.defect === 'guidance' || m.defect === 'motor' || m.outTurned) return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
   if (m.st.t < RAIL_CLEAR_S) return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
 
   // Air-to-surface missile guidance (AGM-65D Maverick, BAe ALARM, BAe Sea Eagle sea-skimmer).
@@ -169,12 +182,9 @@ export function computeGuidanceCommand(opts: {
 
   // SARH missiles lose guidance if the launching radar breaks STT illumination!
   if (m.weapon.class === 'aam-sarh') {
-    if (m.team === 'red') {
+    if (firedByAi(m)) {
       const shooter = m.shooterId ? targets.find((t) => t.id === m.shooterId) : undefined;
-      const illuminating = Boolean(
-        shooter && isAlive(shooter) && shooter.fighterAi?.radarLocked && shooter.fighterAi.mode !== 'defensive' && shooter.fighterAi.mode !== 'extend',
-      );
-      if (!illuminating) {
+      if (!shooter || !isAlive(shooter) || !aiIlluminating(shooter, m.seeker.targetId)) {
         return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
       }
     } else if (!isPlayerRadarIlluminating(m.seeker.targetId)) {
@@ -204,7 +214,7 @@ export function computeGuidanceCommand(opts: {
     g.u = u;
     let closingMs = Math.max(m.st.speedMs, 300);
     if (targetVel && s.mode === 'tracking') {
-      const relClosing = -dot(sub(vel, targetVel), truth);
+      const relClosing = dot(sub(vel, targetVel), truth);
       if (m.weapon.class === 'aam-sarh') {
         closingMs = clamp(relClosing, 180, 1800);
       } else {
@@ -281,7 +291,8 @@ export function checkMissileFuzeAgainstAirframe(
   time: number,
   armed: boolean,
 ): { pos: Vec3; direct: boolean; partId: string | null; distanceM: number } | null {
-  const prox = m.weapon.fuze?.proximityM ?? 5;
+  // A dead proximity fuze still goes off on a direct hit.
+  const prox = m.defect === 'fuze' ? 0 : m.weapon.fuze?.proximityM ?? 5;
   const span = specBoundingRadiusM(spec);
   if (length(sub(m.st.pos, targetPos)) > span + prox + m.st.speedMs * dt + length(targetVel) * dt) return null;
 
@@ -396,18 +407,4 @@ export function checkMissileFuzeAgainstAirframe(
     return { pos: forwardCantHit.pos, direct: false, partId: forwardCantHit.partId, distanceM: forwardCantHit.distanceM };
   }
   return null;
-}
-
-/** Check direct contact or proximity/delayed fuze trigger along the missile's swept trajectory relative to an air target. */
-export function checkMissileFuze(
-  m: MissileInFlight,
-  t: CombatTarget,
-  dt: number,
-  time: number,
-): { pos: Vec3; direct: boolean; partId: string | null; distanceM: number } | null {
-  const e = t.entity;
-  const targetPrevPos = sub(e.pos, scale(e.vel, dt));
-  return checkMissileFuzeAgainstAirframe(
-    m, t.id, e.pos, targetPrevPos, e.vel, e.q, t.data.damage ?? null, t.damage, dt, time, true,
-  );
 }

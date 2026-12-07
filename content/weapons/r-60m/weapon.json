@@ -34,7 +34,7 @@
       "sees": { "tailpipe": 1.0, "plume": 0.9, "skin": 0.45 },
       "sunSnr": 45,
       "sunConeDeg": 10,
-      "decoyRejection": 0.85
+      "decoyRejection": 0.85, "flareProofChance": 0.15
     }
   },
   "motor": {
@@ -55,7 +55,7 @@
     "law": "pn",
     "navGain": 3.8,
     "maxFlightS": 20,
-    "minSpeedMs": 165
+    "minSpeedMs": 165, "reliability": 0.8, "maxTargetG": 8
   },
   "warhead": {
     "type": "blast-frag",
@@ -79,6 +79,7 @@
       "fields": ["physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "seeker.*", "motor.*", "aero.*", "guidance.*", "fuze.*"],
       "status": "estimated",
       "note": "Fitted to our missile flight & IR seeker physics: short 3.2 s rocket burn and 20 s max flight time give lethal ~1-4.5 km close-in shots, while its smaller 3.5 kg warhead and modest 0.85 flare decoy rejection mean cutting reheat and popping flares reliably defeats it."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }

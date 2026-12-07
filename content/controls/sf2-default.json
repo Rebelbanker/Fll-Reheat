@@ -167,6 +167,11 @@
     { "id": "bay_doors", "group": "ours", "name": "Bomb bay doors (open or close)", "type": "press", "keys": ["KeyD"], "action": "bayDoors", "note": "Added with build W1. Open takes about a second and a half and adds drag. The doors open and close by themselves for a bay drop, but you can open them early. Same as the BAY DOORS switch on the right console." },
     { "id": "master_arm", "group": "ours", "name": "Master arm (armed or safe)", "type": "press", "keys": ["KeyM"], "action": "masterArm", "note": "Added with build W1. Safe stops every release and missile launch. Same as the guarded MASTER ARM switch on the right console." },
     { "id": "fuze_toggle", "group": "ours", "name": "Bomb fuze (instant or delay)", "type": "press", "keys": ["Shift+KeyD"], "action": "fuzeToggle", "note": "Remapped from Alt+D so browsers never focus the address bar. Instant goes off on touching the ground; Delay buries the bomb for 0.15 s for bunkers and runways." },
-    { "id": "sensor_check", "group": "ours", "name": "Sensor check: show lines of sight, radar and seeker states (and a target drone)", "type": "press", "keys": ["Shift+KeyS"], "action": "sensorCheck", "note": "Remapped from Alt+S to avoid browser menu conflicts. Press again to hide." }
+    { "id": "sensor_check", "group": "ours", "name": "Sensor check: show lines of sight, radar and seeker states (and a target drone)", "type": "press", "keys": ["Shift+KeyS"], "action": "sensorCheck", "note": "Remapped from Alt+S to avoid browser menu conflicts. Press again to hide." },
+    { "id": "master_mode_cycle", "group": "ours", "name": "Cycle Master Mode (NAV / A-A / A-G)", "type": "press", "keys": ["Shift+KeyZ"], "action": "masterModeCycle" },
+    { "id": "cue_wso", "group": "ours", "name": "Cue AI WSO / target nearest HUD boresight", "type": "press", "keys": ["Shift+KeyC"], "action": "cueWso" },
+    { "id": "hud_flir", "group": "ours", "name": "HUD Night Vision FLIR terrain overlay (toggle)", "type": "press", "keys": ["Shift+KeyF"], "action": "hudFlirToggle" },
+    { "id": "cockpit_nvis", "group": "ours", "name": "Cockpit lighting DAY / NIGHT-NVIS green (toggle)", "type": "press", "keys": ["Shift+KeyG"], "action": "cockpitNvisToggle" },
+    { "id": "fire_extinguish", "group": "ours", "name": "Discharge cockpit Halon fire extinguisher bottle", "type": "press", "keys": ["Shift+KeyH"], "action": "extinguishFire" }
   ]
 }

@@ -147,11 +147,14 @@ describe('Throttle-Aware IRCCM & Pack C (Ground Friction, Tucha Smoke & Slow SAM
       'red',
     );
 
+    // Very quick pilots: this test is about what they do with the throttle, not how long they take to notice.
+    eng.enemySkill = 3;
+
     // Inject closing AIM-9L missiles ahead of MiG-29 (flares aboard) and Yak-38M (zero flares aboard)
     const addIrThreat = (targetId: string, tx: number, ty: number, tz: number) => {
       const mId = `blue-ir-${targetId}`;
       const fs = flightSpecOf(aim9l);
-      const pos = { x: tx, y: ty + 3500, z: tz };
+      const pos = { x: tx, y: ty + 5000, z: tz };
       const st = newMissileFlight(fs, pos, { x: 0, y: -650, z: 0 });
       eng.b.add({ ...blankObject(mId, null, pos), vel: { ...st.vel }, q: attitudeFromEuler(Math.PI, 0, 0), name: 'AIM-9L', team: 'blue', kind: 'missile' });
       const seeker = eng.b.addSensor({ id: `${mId}-s`, kind: 'heat', spec: aim9l.seeker!, hostId: mId, targetId, everyTicks: 2, caged: false, recage: false });
@@ -164,12 +167,17 @@ describe('Throttle-Aware IRCCM & Pack C (Ground Friction, Tucha Smoke & Slow SAM
     addIrThreat(mig.id, mig.entity.pos.x, mig.entity.pos.y, mig.entity.pos.z);
     addIrThreat(yak.id, yak.entity.pos.x, yak.entity.pos.y, yak.entity.pos.z);
 
-    eng.step(SIM_DT);
+    // A pilot has to see the missile and react: not in the first frame, but within a couple of seconds.
+    for (let i = 0; i < 150; i++) eng.step(SIM_DT);
+    expect(mig.fighterAi?.mode).toBe('defensive');
+    expect(yak.fighterAi?.mode).toBe('defensive');
+    // The engines are real ones now: they take a couple of seconds to spool down or up.
+    for (let i = 0; i < 240; i++) eng.step(SIM_DT);
     expect(mig.fighterAi?.mode).toBe('defensive');
     expect(mig.entity.engine.reheat).toBe(0);
     expect(mig.entity.engine.power).toBeLessThan(0.5);
     expect(yak.fighterAi?.mode).toBe('defensive');
-    expect(yak.entity.engine.power).toBeCloseTo(1.0, 2);
+    expect(yak.entity.engine.power).toBeGreaterThan(0.85);
 
     // WsoDirector calls "cut reheat" when player has afterburner lit against an incoming IR missile
     const wso = new WsoDirector('tsr2');

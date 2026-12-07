@@ -108,13 +108,21 @@ export interface LoadoutCard {
   comingIn?: string;
 }
 
+const AIR_TO_AIR_PREFS = ['bvr-skyflash', 'fleet-cap', 'sidewinders', 'clean'];
+const STRIKE_PREFS = ['strike-lgb', 'strike-full', 'usmc-cas', 'low-level'];
+const CAS_PREFS = ['cas-maverick', 'cluster-strike', 'usmc-cas', 'low-level'];
+
+// Keys cover both the campaign's mission kinds (AIRFIELD-STRIKE, GROUND-ATTACK) and the plain role names (AIRFIELD STRIKE, CAS).
 const ROLE_LOADOUT_PREFS: Record<string, readonly string[]> = {
-  RECON: ['bvr-skyflash', 'fleet-cap', 'sidewinders', 'clean'],
-  CAP: ['bvr-skyflash', 'fleet-cap', 'sidewinders', 'clean'],
+  RECON: AIR_TO_AIR_PREFS,
+  CAP: AIR_TO_AIR_PREFS,
+  'FIGHTER-SWEEP': AIR_TO_AIR_PREFS,
   SEAD: ['sead-alarm', 'sead-wild-weasel', 'cas-maverick', 'usmc-cas'],
   'ANTI-SHIP': ['maritime-strike', 'low-level', 'usmc-cas', 'strike-full'],
-  'AIRFIELD STRIKE': ['strike-lgb', 'strike-full', 'usmc-cas', 'low-level'],
-  CAS: ['cas-maverick', 'cluster-strike', 'usmc-cas', 'low-level'],
+  'AIRFIELD STRIKE': STRIKE_PREFS,
+  'AIRFIELD-STRIKE': STRIKE_PREFS,
+  CAS: CAS_PREFS,
+  'GROUND-ATTACK': CAS_PREFS,
 };
 
 /**

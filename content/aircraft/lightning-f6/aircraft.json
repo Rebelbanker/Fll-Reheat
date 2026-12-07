@@ -340,7 +340,7 @@
     "spoolUpS": 2.6,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
-    "sfcDry": 0.0000235,
+    "sfcDry": 0.000034,
     "sfcReheat": 0.000058,
     "militaryDetent": 0.8,
     "reheatDetent": 0.85,
@@ -1142,6 +1142,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "propulsion.sfcDry"
+      ],
+      "status": "estimated",
+      "note": "Tuned for AI flight (2026-12-04): dry fuel flow raised so range on internal fuel is about 1,370 km, as published, instead of about 2,000 km. Source: https://globalmilitary.net/aircrafts/lightning"
     }
   ]
 }

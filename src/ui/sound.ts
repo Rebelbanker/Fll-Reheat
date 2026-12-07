@@ -61,6 +61,7 @@ export class Sound {
   private nextOverspeedAt = 0;
   private nextMasterCautionAt = 0;
   private prevReheatOn = false;
+  private prevReheatStage: 0 | 1 | 2 = 0;
 
   constructor(private readonly enabled: boolean) {
     if (!enabled) return;
@@ -247,6 +248,7 @@ export class Sound {
       this.buffetGain.gain.setTargetAtTime(0, t, 0.12);
       this.gSuitGain.gain.setTargetAtTime(0, t, 0.12);
       this.prevReheatOn = false;
+      this.prevReheatStage = 0;
       return;
     }
 
@@ -257,12 +259,17 @@ export class Sound {
     const distAtten = inp.inCockpit ? 1.0 : Math.min(1.0, 58 / Math.max(36, inp.cameraDistM));
     const extBoost = inp.inCockpit ? 0.42 : 1.0;
 
-    // Trigger visceral afterburner ignition thump on light-off transition!
+    // Trigger visceral afterburner ignition thump + 2-stage Olympus 22R throttle detent click!
     const reheatOn = reheat > 0.12;
     if (reheatOn && !this.prevReheatOn) {
       this.reheatLightOff(distAtten);
     }
     this.prevReheatOn = reheatOn;
+    const rhStage: 0 | 1 | 2 = reheat > 0.60 ? 2 : reheat > 0.05 ? 1 : 0;
+    if (rhStage !== this.prevReheatStage) {
+      if (inp.inCockpit) this.switchClick(rhStage === 2);
+      this.prevReheatStage = rhStage;
+    }
 
     // 1. Twin turbine compressor whine
     const baseHz = (255 + rpm * 540 + reheat * 95) * doppler;
@@ -298,6 +305,55 @@ export class Sound {
     // 6. Anti-G suit inflation hiss above +4.2 G in cockpit view
     const gFrac = inp.inCockpit ? Math.max(0, Math.min(1, (inp.nz - 4.0) / 3.0)) : 0;
     this.gSuitGain.gain.setTargetAtTime(gFrac * 0.075, t, 0.09);
+  }
+
+  /** Tactile 1986 mechanical cockpit toggle click or guarded heavy switch clack. */
+  switchClick(heavy = false): void {
+    if (!this.ctx || !this.master || !this.noise) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = heavy ? 1100 : 1900;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(heavy ? 0.22 : 0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + (heavy ? 0.036 : 0.022));
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.042);
+    if (heavy) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(95, t + 0.03);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.14, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.034);
+      osc.connect(og).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.04);
+    }
+  }
+
+  /** Pressurized Halon fire-extinguisher bottle discharge burst. */
+  halonHiss(): void {
+    if (!this.ctx || !this.master || !this.noise) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(2600, t);
+    f.frequency.exponentialRampToValueAtTime(1400, t + 0.65);
+    f.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.28, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.68);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + 0.7);
   }
 
   /** Deep muffled combustion thump when Olympus 320 / J79 afterburners light off. */

@@ -50,6 +50,11 @@ export interface ControlInput {
   speedBrake?: boolean;
   /** Stability assist on or off. */
   assist: boolean;
+  /**
+   * AI pilots only: the load factor (g) wanted, in place of what the pitch stick would ask for. The g limits and the angle-of-attack
+   * limiter still apply. Needs assist on. Leave undefined for a human pilot.
+   */
+  nzCommand?: number;
 }
 
 export const neutralInput = (): ControlInput => ({
@@ -135,7 +140,7 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
     const lowUp = Math.min(as.nzMax - nRef, Math.max(0.9, (nAvailUp - nRef) * 1.15));
     const nUp = lerp(lowUp, as.nzMax - nRef, smoothstep(70, 175, V));
     const nDown = Math.max(1.2, (nRef - as.nzMin) * lerp(0.32, 1, smoothstep(70, 185, V)));
-    const nCmdPilot = input.pitch >= 0 ? nRef + input.pitch * nUp : nRef + input.pitch * nDown;
+    const nCmdPilot = input.nzCommand ?? (input.pitch >= 0 ? nRef + input.pitch * nUp : nRef + input.pitch * nDown);
     const nCmd = clamp(nCmdPilot + nzInt, as.nzMin, as.nzMax);
     const liftNeeded = nCmd * weight - fd.thrustN * Math.sin(fd.alpha);
     const clCmd = liftNeeded / qS;

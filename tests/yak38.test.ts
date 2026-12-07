@@ -103,7 +103,7 @@ describe('Yakovlev Yak-38M Forger — historical flight model, armaments & carri
 
   it('carrier-tethered Yak-38M stays on CAP far from Kiev, intercepts inside 28 NM, and RTBs on bingo or leash', () => {
     const kievPos = { x: 200_000, y: 0, z: 0 };
-    const ai = createFighterAi({ x: 195_000, y: 4000, z: 3500 }, 0, 185, kievPos, true, YAK38_FIGHTER_SPEC);
+    const ai = createFighterAi({ x: 195_000, y: 4000, z: 3500 }, 0, 185, kievPos, true, YAK38_FIGHTER_SPEC, aircraftById('yak-38'));
 
     // Player 50 NM (92 km) west of Kiev -> Forger stays on CAP (no onboard radar, outside Kiev's 28 NM umbrella)
     stepFighterAi(ai, {
@@ -115,7 +115,13 @@ describe('Yakovlev Yak-38M Forger — historical flight model, armaments & carri
     expect(ai.mode).toBe('cap');
 
     // Player enters within 20 NM (37 km) of Kiev -> Kiev GCI vectors Forger to intercept!
+    const kievVector = {
+      targetId: 'player', targetName: 'TSR-2', isPlayer: true,
+      targetPos: { x: 163_000, y: 0, z: 4000 }, targetVel: { x: 250, y: 0, z: 0 }, interceptPos: { x: 170_000, y: 0, z: 4000 },
+      detectedByName: 'Kiev', radarName: 'Top Sail', fresh: true, intruderDistFromAnchorM: 37_000,
+    };
     stepFighterAi(ai, {
+      gciVector: kievVector,
       dt: 0.1, hostilitiesOpen: true,
       playerPos: { x: 163_000, y: 0, z: 4000 }, playerVel: { x: 250, y: 0, z: 0 },
       playerInReheat: false, playerAlive: true, carrierPos: kievPos,
@@ -171,7 +177,7 @@ describe('Yakovlev Yak-38M Forger — historical flight model, armaments & carri
     // Spawn Yak-38M dead astern 2.5 km behind player heading north (ideal R-60M shot if hostile!)
     eng.addTarget(
       {
-        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', signatures: yak.signatures!, power: { power: 0.9, reheat: 0 },
+        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', airframe: yak, signatures: yak.signatures!, power: { power: 0.9, reheat: 0 },
         cruiseMs: 210, speedKias: 340, damage: yak.damage, enginesM: yak.visual?.exhaustM,
       },
       { px: 0, py: 500, headingRad: 0, legM: 20_000, turnRadiusM: 3000, z: 3500, right: true },

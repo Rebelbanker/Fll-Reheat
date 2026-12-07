@@ -10,17 +10,29 @@ const tiny = (commands: unknown[]) => ({ groups: { g: 'G' }, commands });
 const cmd = (over: Record<string, unknown> = {}) => ({ id: 'a', group: 'g', name: 'A', type: 'press', keys: ['KeyA'], ...over });
 
 describe('the Strike Fighters 2 key map', () => {
-  it('has the 128 SF2 commands from the manuals plus our own 15 additions', () => {
+  it('has the 128 SF2 commands from the manuals plus our own 20 additions', () => {
     const own = sf2Keymap.commands.filter((c) => c.group === 'ours');
     expect(sf2Keymap.commands.length - own.length).toBe(128);
-    expect(own.map((c) => c.id)).toEqual(['throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'help', 'invert_pitch', 'tfr_toggle', 'tfr_clearance', 'tfr_ride', 'hits_toggle', 'bay_doors', 'master_arm', 'fuze_toggle', 'sensor_check']);
-    expect(sf2Keymap.commands.length).toBe(143);
+    expect(own.map((c) => c.id)).toEqual([
+      'throttle_idle', 'throttle_military', 'throttle_reheat', 'parking_brake', 'stability_assist', 'help', 'invert_pitch',
+      'tfr_toggle', 'tfr_clearance', 'tfr_ride', 'hits_toggle', 'bay_doors', 'master_arm', 'fuze_toggle', 'sensor_check',
+      'master_mode_cycle', 'cue_wso', 'hud_flir', 'cockpit_nvis', 'fire_extinguish',
+    ]);
+    expect(sf2Keymap.commands.length).toBe(148);
   });
 
   it('knows which commands the sim has and which are reserved', () => {
     expect(sf2Keymap.implemented.length).toBe(HOLD_ACTIONS.length + PRESS_ACTIONS.length);
-    expect(sf2Keymap.implemented.length).toBe(104);
+    expect(sf2Keymap.implemented.length).toBe(109);
     expect(sf2Keymap.reserved.length).toBe(39);
+  });
+
+  it('binds TSR.2 GR.4 cockpit switches to browser-safe shortcuts', () => {
+    expect(sf2Keymap.lookup({ code: 'KeyZ', ctrl: false, alt: false, shift: true })?.action).toBe('masterModeCycle');
+    expect(sf2Keymap.lookup({ code: 'KeyC', ctrl: false, alt: false, shift: true })?.action).toBe('cueWso');
+    expect(sf2Keymap.lookup({ code: 'KeyF', ctrl: false, alt: false, shift: true })?.action).toBe('hudFlirToggle');
+    expect(sf2Keymap.lookup({ code: 'KeyG', ctrl: false, alt: false, shift: true })?.action).toBe('cockpitNvisToggle');
+    expect(sf2Keymap.lookup({ code: 'KeyH', ctrl: false, alt: false, shift: true })?.action).toBe('extinguishFire');
   });
 
   it('keeps all implemented commands free of browser-conflicting Ctrl+ and Alt+ shortcuts', () => {

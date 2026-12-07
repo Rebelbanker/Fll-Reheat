@@ -94,14 +94,15 @@ export class LiveText {
     this.set([{ t: '' }]);
   }
 
-  set(lines: LiveLine[], align: CanvasTextAlign = 'center'): void {
-    const key = lines.map((l) => `${l.c ?? ''}${l.t}`).join('|') + align;
+  set(lines: LiveLine[], align: CanvasTextAlign = 'center', bgOverride?: string): void {
+    const fillBg = bgOverride ?? this.bg;
+    const key = fillBg + '|' + lines.map((l) => `${l.c ?? ''}${l.t}`).join('|') + align;
     if (key === this.key) return;
     this.key = key;
     const c = this.ctx;
     const W = c.canvas.width;
     const H = c.canvas.height;
-    c.fillStyle = this.bg;
+    c.fillStyle = fillBg;
     c.fillRect(0, 0, W, H);
     c.strokeStyle = 'rgba(255,255,255,0.28)';
     c.lineWidth = 2;
@@ -124,11 +125,12 @@ export class LiveText {
 }
 
 /** An invisible click target over a patch of panel. `token` is what `click` returns: a message, or `do:<action>` for the main loop to carry out. */
-export function clickPad(panel: Panel, u: number, v: number, w: number, h: number, token: string | (() => string | null)): Mesh {
+export function clickPad(panel: Panel, u: number, v: number, w: number, h: number, token: string | (() => string | null), label?: string): Mesh {
   const pick = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ visible: false }));
   const g = onPanel(panel, u, v, 0.012);
   pick.position.copy(g.position);
   pick.quaternion.copy(g.quaternion);
   pick.userData.click = () => (typeof token === 'string' ? token : token());
+  if (label) pick.userData.label = label;
   return pick;
 }

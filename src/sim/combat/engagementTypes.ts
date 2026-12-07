@@ -1,3 +1,4 @@
+import type { AircraftSpec } from '../aircraft';
 import type { Signatures } from '../signatures';
 import { attitudeFromEuler } from '../attitude';
 import type { SimState } from '../sim';
@@ -18,6 +19,10 @@ import type { FighterAiState } from './fighterAi';
 // Shared pure-sim types, constants, and stateless helpers for Engagement and its combat subsystems.
 
 export const PLAYER = 'me';
+/** The player's wingman in the list of aircraft (he is flown by `WingmanDirector`, not by the engagement). */
+export const WINGMAN = 'wingman';
+/** Kill credit for anything shot down by guns or missiles on the ground or on ships. */
+export const DEFENCES = 'defences';
 
 export interface TargetData {
   id: string;
@@ -32,6 +37,8 @@ export interface TargetData {
   gun?: GunSpec;
   /** Its flares and chaff, with the crew that uses them. */
   countermeasures?: CountermeasureFit;
+  /** Its flight model data. With it, a fighter flies on the same flight model as the player. */
+  airframe?: AircraftSpec;
 }
 
 /** What an aircraft has left to throw out, and (for a target) what its crew has seen and is about to throw out. */
@@ -70,9 +77,31 @@ export interface CombatTarget {
   samEvade?: { active: boolean; untilS: number; emitterPos: Vec3; emitterUid: string; breakSign: 1 | -1; nextChaffS: number } | null;
   /** Optional flight-lead target ID for welded-wing Soviet pairs (lead loss causes brief disorientation). */
   elementLeadId?: string;
+  /** Flown by an outside pilot (the wingman): the engagement looks after its damage and its fall, but does not move it. */
+  externalPilot?: boolean;
+  /** A fighter in the enemy's eyes, whoever is flying it. */
+  fighterRole?: boolean;
+  /** For an outside pilot: the aircraft its radar is holding lit for a missile in flight. */
+  illuminatingId?: string | null;
+  /** For an outside pilot: the aircraft it is going after. */
+  attackingId?: string | null;
+  /** Who last damaged it: PLAYER, an aircraft id, or DEFENCES. */
+  hurtBy?: string | null;
+  /** Who it was last up against, when, and how strongly (a missile on its way outranks a chase). */
+  engagedBy?: { id: string; atS: number; rank: number } | null;
+  /** Once it is lost: who gets the credit (null = nobody). Undefined while it still flies. */
+  creditedTo?: string | null;
   fall: FallState | null;
   /** The wreck has hit the ground or the sea. */
   down: boolean;
+}
+
+/** What happened to something an outside pilot (the wingman) fired or dropped, for its radio calls. */
+export interface PilotReport {
+  ownerId: string;
+  kind: 'airKill' | 'groundKill' | 'groundHit' | 'intercepted';
+  name: string;
+  weapon?: string;
 }
 
 export interface MissileInFlight {
@@ -98,6 +127,13 @@ export interface MissileInFlight {
   /** Target ID and closest distance recorded when a missile enters proximity radius at step end, catching recession on the next step. */
   proxTargetId?: string | null;
   proxBestDistM?: number;
+  /** Something that failed on this shot: the motor never lit, the guidance went wild, or the proximity fuze is dead. */
+  defect?: 'motor' | 'guidance' | 'fuze';
+  /** The target's load factor as it last was, and whether this missile has had its one chance to be out-turned. */
+  tgtPrevVel?: Vec3 | null;
+  tgtG?: number;
+  breakJudged?: boolean;
+  outTurned?: boolean;
   /** When its proximity fuze saw a target and the warhead will go off (after the fuze delay), seconds; null until then. */
   fuzeAtS: number | null;
   /** What first pulled its seeker off the target ('flare', 'chaff', 'sun'), or null. */
@@ -113,13 +149,18 @@ export interface MissileInFlight {
 export type CombatEvent =
   | { kind: 'launch'; time: number; missileId: string; weapon: string; stationId: string; locked: boolean }
   | { kind: 'enemyMissileLaunch'; time: number; missileId: string; shooterId: string; shooterName: string; targetId?: string; weapon: string; pos: Vec3 }
+  /** The player's crew has just become aware of a missile coming at them (how soon depends on the difficulty). */
+  | { kind: 'crewWarned'; time: number; missileId: string; source: 'aam' | 'sam'; guidance: 'ir' | 'radar'; weapon: string; shooterName: string | null; pos: Vec3 }
   | { kind: 'escortCallout'; time: number; shooterId: string; shooterName: string; text: string }
   | { kind: 'burst'; time: number; missileId: string; pos: Vec3; targetId: string | null; targetName: string | null; missM: number; direct: boolean; hits: PartHit[]; killed: boolean; cause: string | null; byPlayer?: boolean }
   | { kind: 'miss'; time: number; missileId: string; pos: Vec3; reason: string; closestM: number; fooledBy: string | null; byPlayer?: boolean }
   | { kind: 'dispense'; time: number; ownerId: string; decoy: DecoyKind; left: number }
   | { kind: 'crewSaw'; time: number; targetId: string; targetName: string; missileId: string }
-  | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean }
+  /** `byId` is who gets the credit: PLAYER, an aircraft id, DEFENCES, or null for nobody. `byPlayer` is `byId === PLAYER`. */
+  | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean; byId?: string | null }
   | { kind: 'crash'; time: number; targetId: string; targetName: string; pos: Vec3 }
+  /** Mortally damaged but still flying: it will be lost within a few minutes. */
+  | { kind: 'crippled'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean }
   | { kind: 'gunBurst'; time: number; shooterId: string; shooterName: string; targetId?: string; isTailGun?: boolean; durS: number; pos: Vec3 }
   | { kind: 'hit'; time: number; targetId: string; targetName: string; partId: string; partName: string; points: number; destroyedNow: boolean; fireNow: boolean; pos: Vec3; byId: string }
   | SamEvent
@@ -148,6 +189,8 @@ export interface CombatSetup {
   /** Whether hostilities are open (false in Turn 1 peacetime overflight -> Soviet fighters hold fire). */
   hostilitiesOpen?: boolean;
   seed?: number;
+  /** Every air-to-air missile works and none is blind to flares (for tests of guidance and decoy geometry). */
+  perfectShots?: boolean;
 }
 
 /** Has anything been hurt, burnt or put out of action? (Cheap: lets undamaged targets skip the flight-effects work.) */

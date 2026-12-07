@@ -39,11 +39,12 @@ const isBombClass = (c: WeaponClass): boolean => c === 'bomb' || c === 'bomb-ret
 
 export type StrikeEvent =
   | { kind: 'bombRelease'; time: number; weapon: string; stationId: string; left: number }
-  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null }
+  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null; byId?: string }
   | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string }
   | { kind: 'selfHit'; time: number; kpa: number; fragmentHits: number; destroyed: boolean; distM: number }
   | { kind: 'bay'; time: number; state: 'opening' | 'open' | 'closing' | 'closed' }
-  | { kind: 'groundKill'; time: number; uid: string; name: string; pos: Vec3; burns: boolean };
+  /** `byId` is set when someone other than the player dropped or fired what destroyed it. */
+  | { kind: 'groundKill'; time: number; uid: string; name: string; pos: Vec3; burns: boolean; byId?: string };
 
 /** What the strike system needs from the engagement that owns it. */
 export interface StrikeHooks {
@@ -55,7 +56,7 @@ export interface StrikeHooks {
   rng: Rng;
   isStationOperable?: (stationId: string) => boolean;
   isBayJammed?: () => boolean;
-  onWarheadBurst?: (pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean) => void;
+  onWarheadBurst?: (pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, byId?: string) => void;
 }
 
 /** The part of the jet's state the strike system reads. */
@@ -306,6 +307,20 @@ export class Strike {
     }
   }
 
+  /**
+   * A bomb let go by an AI aircraft (the wingman): the same bomb, flight, fuze and burst as the player's. `aimUid` is what it
+   * was meant for; a laser-guided bomb steers for that target (its designator is the dropping aircraft's own).
+   */
+  dropFrom(weapon: WeaponSpec, pos: Vec3, vel: Vec3, ownerId: string, aimUid: string, fuze: FuzeSetting = 'instant'): void {
+    const id = `bomb-${this.nextBomb++}`;
+    this.bombs.push({ id, weapon, st: { pos: { ...pos }, vel: { ...vel }, age: 0 }, fuze, stationId: 'ai', safe: false, armed: false, buriedLeftS: null, ownerId, aimUid });
+  }
+
+  /** Where a bomb let go from there, with that velocity, would land (an AI bomber's release sight). */
+  forecastFrom(weapon: WeaponSpec, pos: Vec3, vel: Vec3): ImpactForecast | null {
+    return forecastImpact(weapon, pos, vel, this.h.groundAt, this.h.windAt, this.time);
+  }
+
   // ---- The pipper ----
 
   /** Where the picked bomb would land if released now (null if nothing is picked, or it would not land). Cached for 50 ms of simulated time. */
@@ -496,8 +511,9 @@ export class Strike {
       const pz = b.st.pos.z;
       stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time));
       // Paveway II laser-guided bomb: bang-bang proportional steering onto the AI WSO's active laser spot.
-      if (b.weapon.class === 'lgb' && !b.safe && b.st.age >= 1.0 && this.laserSpot) {
-        const toSpot = sub(this.laserSpot, b.st.pos);
+      const spot = b.ownerId ? this.aimSpot(b.aimUid) : this.laserSpot;
+      if (b.weapon.class === 'lgb' && !b.safe && b.st.age >= 1.0 && spot) {
+        const toSpot = sub(spot, b.st.pos);
         const dist = length(toSpot);
         const spd = length(b.st.vel);
         if (dist > 5 && spd > 40) {
@@ -565,6 +581,12 @@ export class Strike {
     }
   }
 
+  /** Where an AI aircraft's designator is pointing: the middle of the target it dropped on, while that still stands. */
+  private aimSpot(uid: string | undefined): Vec3 | null {
+    const g = uid ? this.ground.find((x) => x.uid === uid && !x.destroyed) : undefined;
+    return g ? { x: g.pos.x, y: g.pos.y, z: g.pos.z + g.type.sizeM[2] * 0.5 } : null;
+  }
+
   /** For the check tools: destroy one range target as a bomb would, so that its fireball and wreck can be looked at. */
   destroyGround(uid: string): boolean {
     const t = this.ground.find((g) => g.uid === uid && !g.destroyed);
@@ -579,23 +601,24 @@ export class Strike {
   private burst(b: BombInFlight, pos: Vec3, buried: boolean, p: StrikePlayer): void {
     const w = b.weapon.warhead;
     if (!w) return;
-    this.burstWarhead(pos, b.weapon.name, w, buried, p);
+    this.burstWarhead(pos, b.weapon.name, w, buried, p, b.ownerId);
   }
 
   /** Detonate any air-to-surface warhead (bomb, LGB, cluster, Maverick, ALARM, Sea Eagle) at `pos`. */
-  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer): void {
+  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer, byId?: string): void {
     const rho = atmosphere(pos.z).density;
     const hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }> = [];
     for (const t of this.ground) {
       const r = burstOnGround(t, pos, w, rho, this.h.rng, buried);
       if (!r) continue;
       if (r.damageAdded > 0.01) hits.push({ uid: t.uid, name: r.name, destroyedNow: r.destroyedNow, damage: t.damage });
-      if (r.destroyedNow) this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
+      if (r.destroyedNow) this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, byId });
     }
     // Where it fell, if there is a bombing circle near.
     let score: { distM: number; bearingDeg: number; targetName: string } | null = null;
     for (const t of this.ground) {
-      if (!t.type.scoring) continue;
+      // Only the player's own bombs are scored on the range.
+      if (!t.type.scoring || byId) continue;
       const dx = pos.x - t.pos.x;
       const dy = pos.y - t.pos.y;
       const d = Math.hypot(dx, dy);
@@ -606,13 +629,13 @@ export class Strike {
       this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
       if (this.craters.length > 60) this.craters.shift();
     }
-    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score });
+    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score, byId });
     if (!water) this.reactGroundUnitsToBlast(pos);
 
     // The jet itself: the blast and the fragments of its own bomb.
-    this.h.onWarheadBurst?.(pos, weaponName, w, buried);
+    this.h.onWarheadBurst?.(pos, weaponName, w, buried, byId);
     const r = Math.hypot(p.pos.x - pos.x, p.pos.y - pos.y, p.pos.z - pos.z);
-    if (r < SELF_REACH_M) {
+    if (r < SELF_REACH_M && !byId) {
       const kpa = blastKpa(Math.max(r, 0.5), w.explosiveKgTnt * 1.8 * (buried ? 0.7 : 1));
       const density = (w.fragments.count * (buried ? 0.15 : 1)) / (2 * Math.PI * r * r);
       const frag = poisson(this.h.rng, density * JET_PRESENTED_M2);

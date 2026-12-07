@@ -13,7 +13,7 @@ import type { CampaignState, GeneratedMission, TargetAssignment } from './types'
 //   Any new campaign/theater pack simply registers its own `ScenarioPackageDoctrine` via `registerPackageDoctrine()`
 //   (e.g. Tornado GR.1 + F-4G Wild Weasel + F-15C, or Sea Harrier + Vulcan, etc.) with zero core engine changes.
 
-export type PackageRole = 'strike' | 'sead' | 'escort' | 'recon';
+export type PackageRole = 'strike' | 'sead' | 'escort' | 'recon' | 'sweep';
 
 export interface PackageRoleSlot {
   /** Aircraft spec ID from content/aircraft/<id>/aircraft.json. */
@@ -198,7 +198,7 @@ export interface BuildStrikePackageOptions {
 }
 
 type PackageCampaignContext = Pick<CampaignState, 'turn' | 'hostilitiesOpen'>
-  & Partial<Pick<CampaignState, 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct'>>;
+  & Partial<Pick<CampaignState, 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct' | 'natoAir'>>;
 
 type PackageMissionContext = Pick<
   GeneratedMission,
@@ -426,10 +426,14 @@ export function buildStrikePackage(
     ? 'sead'
     : mission.kind === 'RECON'
       ? 'recon'
-      : 'strike';
+      : mission.kind === 'FIGHTER-SWEEP'
+        ? 'sweep'
+        : 'strike';
   const basePlayerSlot = playerRole === 'recon'
     ? (doctrine.roles.recon ?? doctrine.roles.strike)
-    : doctrine.roles[playerRole];
+    : playerRole === 'sweep'
+      ? doctrine.roles.strike
+      : doctrine.roles[playerRole];
 
   const strikeTotS = computeStrikeTotSeconds(outboundNm, basePlayerSlot.cruiseKt, startAtIp);
   const packageNumber = 100 + campaign.turn * 10 + (mission.kind === 'ANTI-SHIP' ? 1 : mission.kind === 'AIRFIELD-STRIKE' ? 2 : mission.kind === 'SEAD' ? 3 : 4);
@@ -438,7 +442,7 @@ export function buildStrikePackage(
 
   // 1. Dedicated AI SEAD Element (RAF TSR-2 carrying BAe ALARM) on hot Strike/OCA/Interdiction sorties!
   //    Arrives 75 seconds ahead of Strike TOT (or 50 s ahead on IP starts) to fire ALARM & suppress Soviet SAM radars.
-  if (campaign.hostilitiesOpen && mission.kind !== 'RECON' && mission.kind !== 'EVACUATION' && mission.kind !== 'SEAD') {
+  if (campaign.hostilitiesOpen && mission.kind !== 'RECON' && mission.kind !== 'EVACUATION' && mission.kind !== 'SEAD' && mission.kind !== 'FIGHTER-SWEEP') {
     const sead = doctrine.roles.sead;
     const offset = startAtIp ? Math.max(-55, sead.totOffsetS) : sead.totOffsetS;
     const seadTargets = selectSeadTargets(campaign, mission);
@@ -463,7 +467,9 @@ export function buildStrikePackage(
   }
 
   // 2. High-Cover Fighter Escort / Sweep Element (RAF BAC Lightning F.6) on all hot combat & recon sorties!
-  if (mission.kind !== 'EVACUATION') {
+  // No Lightnings left, no escort.
+  const escortLeft = campaign.natoAir && doctrine.roles.escort.aircraftId === 'lightning-f6' ? campaign.natoAir['lightning-f6'].available : Infinity;
+  if (mission.kind !== 'EVACUATION' && escortLeft > 0) {
     const esc = doctrine.roles.escort;
     const offset = startAtIp ? Math.max(-35, esc.totOffsetS) : esc.totOffsetS;
     const escortTargets = selectEscortTargets(campaign, mission);
@@ -475,13 +481,15 @@ export function buildStrikePackage(
       aircraftLabel: esc.aircraftLabel,
       loadoutId: esc.loadoutId,
       loadoutLabel: esc.loadoutLabel,
-      aircraftCount: esc.aircraftCount,
+      aircraftCount: escortLeft === 1 ? 1 : esc.aircraftCount,
       cruiseKt: esc.cruiseKt,
       cruiseAltFt: esc.cruiseAltFt,
       totOffsetS: offset,
       totS: Math.max(15, strikeTotS + offset),
       isPlayer: false,
-      taskSummary: campaign.hostilitiesOpen
+      taskSummary: mission.kind === 'FIGHTER-SWEEP'
+        ? 'Joins your sweep from high cover and engages the Soviet patrol'
+        : campaign.hostilitiesOpen
         ? `High-cover sprint-and-slash CAP at ${esc.cruiseAltFt.toLocaleString('en-US')} ft sweeping Soviet interceptors ahead of package`
         : 'Peacetime Weapons Hold high-cover shadow escort monitoring Soviet Bear/Forger approaches',
       primaryTarget: escortTargets.primary,
@@ -500,7 +508,9 @@ export function buildStrikePackage(
       ? 'Primary Iron Hand SAM suppression objective'
       : playerRole === 'recon'
         ? 'Primary long-range reconnaissance overflight'
-        : `Primary strike objective (${mission.kind})`,
+        : playerRole === 'sweep'
+          ? 'Clear the Soviet patrol over East Iceland'
+          : `Primary strike objective (${mission.kind})`,
   };
   const playerSecondary: TargetAssignment | null = mission.secondaryTarget !== undefined
     ? mission.secondaryTarget
@@ -526,7 +536,9 @@ export function buildStrikePackage(
       ? 'Primary Iron Hand SAM suppression flight — neutralize emitting radars'
       : playerRole === 'recon'
         ? 'Primary long-range maritime reconnaissance overflight'
-        : `Primary strike flight — hit ${mission.targetName} inside SEAD suppression window`,
+        : playerRole === 'sweep'
+          ? 'Fighter sweep flight — find and shoot down the Soviet patrol'
+          : `Primary strike flight — hit ${mission.targetName} inside SEAD suppression window`,
     primaryTarget: playerPrimary,
     secondaryTarget: playerSecondary,
   });

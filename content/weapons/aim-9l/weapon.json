@@ -22,7 +22,7 @@
       "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 1.0 },
       "sunSnr": 40,
       "sunConeDeg": 6,
-      "decoyRejection": 1.5
+      "decoyRejection": 1.5, "flareProofChance": 0.3
     }
   },
   "motor": { "propellantKg": 27, "boostThrustN": 10500, "boostTimeS": 5.0, "sustainThrustN": 0, "sustainTimeS": 0 },
@@ -33,7 +33,7 @@
     "cnAlphaPerRad": 25,
     "cnMax": 12
   },
-  "guidance": { "law": "pn", "navGain": 4, "maxFlightS": 60, "minSpeedMs": 150 },
+  "guidance": { "law": "pn", "navGain": 4, "maxFlightS": 60, "minSpeedMs": 150, "reliability": 0.82, "maxTargetG": 8 },
   "warhead": {
     "type": "blast-frag",
     "totalMassKg": 9.4,
@@ -68,6 +68,7 @@
       "fields": ["physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Carriage drag (with fin and rail interference), radar cross section on the wingtip and rail weight estimated. Drawn by src/render/sidewinder.ts (Build 12)."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }

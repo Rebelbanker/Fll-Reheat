@@ -236,7 +236,7 @@ describe('1986 Soviet IADS, Moskva High-Cover Distraction & Ukraine Operational 
       let t = 0;
       let firstLaunchS: number | null = null;
       let sawIff = false;
-      for (let i = 0; i < 320; i++) {
+      for (let i = 0; i < 1_000; i++) { // past the SA-8's 26 s published reaction time
         t += 0.05;
         const ev = sam.step(0.05, t, tsr2Target.obj, [sa8], [], FLAT_ENV, () => 0, new Rng(1 + i), [], null, {
           isSiteCued: () => opts.cued,

@@ -1,6 +1,6 @@
 import {
   buildStrategicForecast, buildStrikePackage, computeSovietCapZones, formatTotOffset, friendlyNatoAirfields,
-  recomputePackageTot, type CampaignState, type GeneratedMission, type StrikePackagePlan, type TurnDebrief,
+  QUICK_COMBAT_FRONT_X_M, isQuickCombatMissionId, recomputePackageTot, type CampaignState, type GeneratedMission, type StrikePackagePlan, type TurnDebrief,
 } from '../campaign/engine';
 import { evaluateWaypointFuelProfile, type MissionFuelPlan } from '../campaign/fuelPlan';
 import { buildBriefingDossier } from '../campaign/narrative';
@@ -123,6 +123,8 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const callsign = choice.aircraft === 'f-4j' ? 'DEVIL 1' : 'VULCAN 1';
   const acLabel = skinName ? `${acName} · ${skinName}` : acName;
   const d = buildBriefingDossier(c, m, acName);
+  // The combat quick start borrows this room but has no campaign behind it: no turns, no forecast, no depot.
+  const quick = isQuickCombatMissionId(m.id);
 
   const homeAf = airfieldById(m.homeAirfield) ?? { id: 'BIKF', name: 'Keflavik', x: -886, y: 1 };
   const friendlyAfs = friendlyNatoAirfields(c);
@@ -155,7 +157,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   let addPreviewPos: { x: number; y: number } | null = null;
 
   const layers: MapLayerOptions = { ...DEFAULT_MAP_LAYERS };
-  let briefFogOfWar = true;
+  let briefFogOfWar = !quick;
   const MAP_W = 1080;
   const MAP_H = 500;
   const ASPECT = MAP_W / MAP_H;
@@ -189,7 +191,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const head = el('header', { class: 'brief-head' },
     topBar,
     el('h1', {}, `${m.kind}: ${m.title}`),
-    el('p', { class: 'brief-sub' }, `${d.dateLabel} · ${d.zuluClock} (T+${c.elapsedHours}h) · Turn ${c.turn} · Weather: ${c.weather.toUpperCase()} · Realism: ${realismDesc} · Callsign: ${callsign} (${acLabel})`));
+    el('p', { class: 'brief-sub' }, `${d.dateLabel} · ${d.zuluClock}${quick ? '' : ` (T+${c.elapsedHours}h) · Turn ${c.turn}`} · Weather: ${c.weather.toUpperCase()} · Realism: ${realismDesc} · Callsign: ${callsign} (${acLabel})`));
 
   // ---- Live Fuel Banner (recalculates dynamically as waypoints move!) ----
   const fuelBanner = el('div', { class: 'fuel-banner ok' });
@@ -532,6 +534,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       addPreviewPos,
       legThreats: currentLegThreats,
       fogOfWar: briefFogOfWar,
+      ...(quick ? { holdLineXM: QUICK_COMBAT_FRONT_X_M } : {}),
       interactive: true,
     });
   };
@@ -741,7 +744,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     d.luckBanner ? el('div', { class: 'brief-callout luck' }, d.luckBanner) : null);
 
   const briefForecast = buildStrategicForecast(c);
-  const milestoneCard = el('div', { class: 'brief-box' },
+  const milestoneCard = quick ? null : el('div', { class: 'brief-box' },
     el('div', { class: 'brief-top' },
       el('div', { class: 'brief-kicker', style: 'margin-bottom:0;' }, 'STRATEGIC SITUATION FORECAST & SQUADRON READINESS'),
       el('span', { class: `forecast-posture ${briefForecast.theaterPosture}` }, briefForecast.theaterPosture)),
@@ -852,7 +855,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const rightCol = el('div', { class: 'brief-col' }, packageCard, milestoneCard, threatCard, supportCard);
 
   // ---- Footer Buttons ----
-  const backBtn = el('button', { type: 'button', class: 'card brief-btn' }, '← Back to Command Map');
+  const backBtn = el('button', { type: 'button', class: 'card brief-btn' }, quick ? '← Back to Start Screen' : '← Back to Command Map');
   const resetBtn = c.status !== 'active'
     ? el('button', { type: 'button', class: 'card brief-btn' }, 'Start New Campaign (Day 1)')
     : null;
@@ -886,7 +889,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
           weapons: opts.weapons!,
           initialLoadoutId: activeLoadoutId,
           initialStores: activeStores,
-          depot: c.ordnanceDepot,
+          depot: quick ? undefined : c.ordnanceDepot,
           onChange: (nextLoadout, _sum, presetId) => {
             activeLoadoutId = presetId;
             activeLoadoutLabel = nextLoadout.name;

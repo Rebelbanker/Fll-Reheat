@@ -1,5 +1,6 @@
 import { DEG, clamp, dot, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
+import { spotTimeS } from '../ai/senses';
 import { daylightVisualFactor, visualSizeFactor, type SensorEnvironment } from '../sensors/observe';
 import { transmission } from '../sensors/transmission';
 import type { DecoyKind } from '../countermeasures';
@@ -276,6 +277,8 @@ export class WsoDirector {
   private wasCapAlerted = false;
   private wasNavalDistracted = false;
   private simTimeS = 0;
+  private spikeLaunchS = 0;
+  private readonly sightings = new Map<string, { sinceS: number; lastS: number }>();
 
   constructor(aircraftId?: string | null) {
     this.profile = wsoProfileFor(aircraftId);
@@ -361,6 +364,17 @@ export class WsoDirector {
   /** Call out a confirmed ground/ship kill (deduplicated with automatic target handoff). */
   notifyGroundKill(uid: string, targetName: string): void {
     this.say(`Shack! ${targetName} destroyed!`, `kill:gnd:${uid}`, 4.0);
+  }
+
+  /** Acknowledge pilot HUD-boresight target cue and immediately slew pod tracking state. */
+  notifyTargetCued(targetName: string, rangeM: number, hasPod: boolean): void {
+    this.status.targetName = targetName;
+    this.status.slantRangeM = rangeM;
+    if (hasPod || this.status.hasPod) this.status.mode = 'TRACK';
+    const msg = hasPod || this.status.hasPod
+      ? `Tally ${targetName}, ${milesText(rangeM)} — slewing ${this.profile.tialdLabel}, cleared hot.`
+      : `Target cued — ${targetName}, ${milesText(rangeM)}.`;
+    this.say(msg, 'cue', 1.5, 'normal');
   }
 
   /** Find a targeting pod (TIALD or Pave Spike) among carried stores. */
@@ -532,6 +546,10 @@ export class WsoDirector {
       setBayDoor?: (cmd: 'open' | 'closed') => void;
       designateGround?: (uid: string) => void;
       dispense?: (kind: DecoyKind) => boolean;
+      /** How long the back-seater takes to react, s (the difficulty sets it; 0 is instant). */
+      crewReactionS?: number;
+      /** Share of the full time to pick up an aircraft by eye (0: at once). */
+      crewSpotFactor?: number;
     },
   ): WsoPodStatus {
     this.simTimeS += dt;
@@ -618,11 +636,13 @@ export class WsoDirector {
     if (this.warnedSamIds.size > 0 && activeSams.length === 0) this.warnedSamIds.clear();
 
     const spike = opts.rwr.primaryThreat ? opts.rwr.primaryThreat() : opts.rwr.primaryEmitter();
+    this.spikeLaunchS = spike?.level === 'launch' ? this.spikeLaunchS + dt : 0;
+    const launchHeard = spike?.level === 'launch' && this.spikeLaunchS >= (opts.crewReactionS ?? 0);
     if (spike && (spike.level === 'launch' || spike.level === 'lock')) {
       if (this.autoDefend && airborne && opts.rwr.ensureEcmOn(opts.stores)) {
         this.say(`${p.ecmName} ECM on — jamming ${spike.name}`, 'auto-ecm', 12.0);
       }
-      if (spike.level === 'launch' && activeSams.length === 0) {
+      if (launchHeard && activeSams.length === 0) {
         const breakDir = spike.relBearingDeg >= 0 ? 'break left' : 'break right';
         const prefix = spike.isEmitter ? 'SAM launch!' : 'Missile launch!';
         this.say(
@@ -646,7 +666,7 @@ export class WsoDirector {
 
     if (this.autoDefend && airborne && opts.dispense && this.chaffCooldownS <= 0) {
       const radarThreatRange = closestRadar?.kind === 'aam-sarh' ? 12_500 : 7_500;
-      if ((closestRadar && closestRadarDist < radarThreatRange) || (spike?.level === 'launch' && spike.rangeM < 12_500)) {
+      if ((closestRadar && closestRadarDist < radarThreatRange) || (spike && launchHeard && spike.rangeM < 12_500)) {
         if (opts.dispense('chaff')) {
           this.chaffCooldownS = 1.4;
         }
@@ -736,6 +756,13 @@ export class WsoDirector {
         const lookDownCamo = rel.elDeg < -4 && bAgl < 650 ? (bExt.inReheat ? 0.55 : 0.35) : 1.0;
         const effMax = baseCap * Math.sqrt(visT) * dayF * sizeF * lookDownCamo;
         if (rel.rangeM > effMax) continue;
+
+        // Eyes take a moment: longer the nearer to the limit of what can be seen.
+        const needS = spotTimeS(rel.rangeM, effMax) * (opts.crewSpotFactor ?? 0);
+        let seen = this.sightings.get(b.id);
+        if (!seen || this.simTimeS - seen.lastS > 1.5) this.sightings.set(b.id, (seen = { sinceS: this.simTimeS, lastS: this.simTimeS }));
+        seen.lastS = this.simTimeS;
+        if (this.simTimeS - seen.sinceS < needS - 1e-9) continue;
 
         if (isRear) {
           this.say(

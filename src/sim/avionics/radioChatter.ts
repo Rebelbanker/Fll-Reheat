@@ -70,13 +70,6 @@ const AMBIENT_LINES: ReadonlyArray<{ callsign: string; matchPrefix?: string; tex
     spoken: 'Keflavik Tower, Ascot zero seven inbound from Brize Norton with aircrew replacements, request straight in.',
     hotOnly: true,
   },
-  {
-    callsign: 'DEVIL 1',
-    matchPrefix: 'DEVIL',
-    text: 'MAGIC 01, DEVIL 1 flight USMC Phantoms holding central corridor angels 19, fuel state 9 point 5.',
-    spoken: 'Magic zero one, Devil one flight holding central corridor angels nineteen, fuel state nine point five.',
-    hotOnly: true,
-  },
 ];
 
 export class RadioChatterDirector {
@@ -219,10 +212,12 @@ export class RadioChatterDirector {
           if (!present) continue;
         }
         this.ambientCursor = (this.ambientCursor + tries + 1) % AMBIENT_LINES.length;
+        // With no AWACS up, the same calls go to the ground controller.
+        const awacs = inp.friendlyCallsigns.some((cs) => cs.toUpperCase().startsWith('MAGIC'));
         this.queue.push({
           callsign: cand.callsign,
-          text: cand.text,
-          spoken: cand.spoken,
+          text: awacs ? cand.text : cand.text.replace('MAGIC 01', 'LOKI'),
+          spoken: awacs ? cand.spoken : cand.spoken.replace('Magic zero one', 'Loki'),
           priority: 'normal',
           category: 'chatter',
         });

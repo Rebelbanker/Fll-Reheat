@@ -7,10 +7,10 @@ import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 // Living 1986 NAS Keflavik Cold War NATO Air Base Scenery & Ambient Pattern Traffic.
 // Populates Keflavik (BIKF) with:
 //   - 6 Cold War NATO Hardened Aircraft Shelters (HAS) with open steel blast doors & dispersal aprons
-//   - Authentic 1986 parked QRA & ramp aircraft (57th FIS F-15C, RAF F-4J(UK), RAF Lightning F.6, USN P-3C Orion, E-3A Sentry, HH-3E)
+//   - Parked QRA & ramp aircraft: RAF Lightning F.6 and HH-3E; 57th FIS F-15Cs once NATO relief has arrived
 //   - Animated ATC Surveillance Radar Tower (rotating ASR-8 dish + IFF bar + blinking red aviation obstruction beacons)
 //   - High-visibility NATO Oshkosh P-19 Fire Crash Tenders with flashing red/amber lightbars + JP-4 fuel bowsers
-//   - 2 ambient NATO pattern traffic aircraft (F-15C QRA & P-3C Orion) flying wide visual racetrack circuits clear of active runways.
+//   - After relief, an F-15C flying a wide visual circuit clear of the active runways.
 
 export interface KeflavikBaseRig {
   group: Group;
@@ -192,7 +192,15 @@ function buildTrafficAircraft(id: string): { root: Group; strobeMat: MeshBasicMa
  * Construct the 1986 NAS Keflavik Cold War base scenery & animated ATC/traffic rig anchored to the primary runway.
  * Placed cleanly offset from the active runways (across = -240..-440 m and +260..+380 m) to stay 100% clear of flight ops.
  */
-export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): KeflavikBaseRig {
+/** What of NATO's air force is at Keflavík for this sortie. */
+export interface KeflavikForce {
+  /** The F-15Cs arrive with NATO relief. */
+  reliefArrived: boolean;
+  /** Lightnings still on strength. */
+  lightnings: number;
+}
+
+export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force: KeflavikForce = { reliefArrived: false, lightnings: 10 }): KeflavikBaseRig {
   const group = new Group();
   const rw = runwayFrame(primaryRunway);
   const lx = -rw.uy;
@@ -226,7 +234,9 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): Kefl
   };
 
   // 1. QRA Hardened Aircraft Shelter (HAS) dispersal complex along the south-west alert apron
-  const qraJetIds = ['f-15c', 'f-15c', 'f-4j', 'f-4j', 'lightning-f6', 'f-15c'];
+  const lightningsParked = Math.min(3, force.lightnings);
+  const qraJetIds: Array<string | null> = Array.from({ length: 5 }, (_, i) =>
+    i < lightningsParked ? 'lightning-f6' : force.reliefArrived && i >= 3 ? 'f-15c' : null);
   for (let i = 0; i < 6; i++) {
     const along = 360 + i * 74;
     const across = 275;
@@ -235,8 +245,9 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): Kefl
     placeAt(has, along, across, Math.PI, -0.15);
 
     // Park 4 alert QRA jets ready on the dispersal aprons right outside open HAS doors!
-    if (i < 5) {
-      const jet = buildStaticAircraft(qraJetIds[i]!, 2.1);
+    const jetId = qraJetIds[i];
+    if (jetId) {
+      const jet = buildStaticAircraft(jetId, 2.1);
       if (jet) {
         placeAt(jet, along + (i % 2 === 0 ? 2 : -2), across - 29, -Math.PI * 0.5 + (i % 2 === 0 ? 0.12 : -0.12), 0.1);
       }
@@ -245,9 +256,6 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): Kefl
 
   // 2. Main NATO Patrol & AWACS Ramp (north-east side, clear of taxiways)
   const rampSpecs: Array<{ id: string; along: number; across: number; yaw: number; lift: number }> = [
-    { id: 'p-3c', along: 1320, across: -240, yaw: Math.PI * 0.42, lift: 2.8 },
-    { id: 'p-3c', along: 1385, across: -248, yaw: Math.PI * 0.45, lift: 2.8 },
-    { id: 'e-3a', along: 1520, across: -270, yaw: Math.PI * 0.52, lift: 3.4 },
     { id: 'hh-3e', along: 1180, across: -215, yaw: Math.PI * 0.25, lift: 2.0 },
   ];
   for (const r of rampSpecs) {
@@ -319,7 +327,7 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): Kefl
   const midY = rw.y0 + rw.uy * (rw.length * 0.5);
   const baseGroundY = world.groundHeight(midX, midY);
 
-  const f15Traffic = buildTrafficAircraft('f-15c');
+  const f15Traffic = force.reliefArrived ? buildTrafficAircraft('f-15c') : null;
   if (f15Traffic) {
     group.add(f15Traffic.root);
     traffic.push({
@@ -337,27 +345,6 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World): Kefl
       speedMs: 148,
       phaseOffset: 0.15,
       strobeMat: f15Traffic.strobeMat,
-    });
-  }
-
-  const p3Traffic = buildTrafficAircraft('p-3c');
-  if (p3Traffic) {
-    group.add(p3Traffic.root);
-    traffic.push({
-      root: p3Traffic.root,
-      centerX: midX - lx * 2100,
-      centerY: midY - ly * 2100,
-      groundY: baseGroundY,
-      ux: rw.ux,
-      uy: rw.uy,
-      lx: -lx,
-      ly: -ly,
-      legLenM: 4600,
-      turnRadiusM: 1700,
-      altAglM: 720,
-      speedMs: 112,
-      phaseOffset: 0.62,
-      strobeMat: p3Traffic.strobeMat,
     });
   }
 

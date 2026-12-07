@@ -215,11 +215,11 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
   const airAvailable = allWings.reduce((s, w) => s + w.available, 0);
   const airLost = allWings.reduce((s, w) => s + w.lost, 0);
 
-  const alliedStrikesActive = c.hostilitiesOpen && c.natoAirSuperiorityPct >= 55;
+  const alliedStrikesActive = c.hostilitiesOpen && c.natoReliefArrived && c.natoAirSuperiorityPct >= 55;
   const reliefDeltaHours = c.natoReliefEtaHour - 48;
   const summaryParts = [
     `NATO Air Superiority: ${c.natoAirSuperiorityPct}%`,
-    alliedStrikesActive ? 'Allied F-4J/RAF counter-strikes ACTIVE' : 'Allied strikes suppressed (<55% Air Sup.)',
+    alliedStrikesActive ? 'Allied counter-strikes ACTIVE' : !c.natoReliefArrived ? 'No allied strikes until NATO relief' : 'Allied strikes suppressed (<55% Air Sup.)',
     c.natoReliefArrived
       ? 'NATO Marine Relief ON ISLAND'
       : `Marine Relief ETA T+${c.natoReliefEtaHour}h (${reliefDeltaHours < 0 ? `${Math.abs(reliefDeltaHours)}h ahead` : reliefDeltaHours > 0 ? `+${reliefDeltaHours}h delayed` : 'baseline'})`,

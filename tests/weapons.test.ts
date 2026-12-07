@@ -17,7 +17,7 @@ const effectOf = (id: string): StoresEffect => loadoutEffect(spec, id, weapons).
 describe('weapon data files', () => {
   it('load and check, one folder per weapon, every number labelled cited or estimated', () => {
     expect([...weapons.keys()].sort()).toEqual([
-      'agm-65d', 'aim-9-rear-test', 'aim-9l', 'alarm', 'bl755', 'mc-1000', 'mc-1000-ret',
+      'agm-65d', 'aim-7m', 'aim-9-rear-test', 'aim-9l', 'alarm', 'bl755', 'mc-1000', 'mc-1000-ret',
       'pave-spike', 'paveway-ii-1000', 'r-24r', 'r-27r', 'r-33', 'r-60m', 'r-73', 'red-top',
       'sea-eagle', 'sky-shadow', 'skyflash', 'tiald',
     ]);

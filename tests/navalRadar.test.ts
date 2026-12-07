@@ -184,7 +184,7 @@ describe('Soviet Shipborne Air-Search Radar & Carrier CAP GCI Vectoring', () => 
     // Spawn Yak-38M Forger on carrier CAP orbit around Kiev
     const forgerHigh = engHigh.addTarget(
       {
-        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', signatures: yak.signatures!,
+        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', airframe: yak, signatures: yak.signatures!,
         power: { power: 0.9, reheat: 0 }, cruiseMs: 210, speedKias: 330, damage: yak.damage,
       },
       { px: kievX - 10_000, py: 5_000, headingRad: 0, legM: 20_000, turnRadiusM: 3000, z: 3500, right: true },
@@ -214,7 +214,8 @@ describe('Soviet Shipborne Air-Search Radar & Carrier CAP GCI Vectoring', () => 
       engHigh.syncPlayer(simHigh.state, 2.0);
       engHigh.step(SIM_DT);
     }
-    expect(forgerHigh.fighterAi!.pos.x).toBeLessThan(startX - 1_500);
+    // (A real turn: rolling in and coming round 90 degrees takes about ten of those seconds.)
+    expect(forgerHigh.fighterAi!.pos.x).toBeLessThan(startX - 1_200);
 
     // Scenario B: Same approach range (45 NM / 83 km — inside Sea Eagle launch range!) at 200 ft (61 m) TFR!
     const lowOpts = { x: kievX - 83_000, y: 0, altitudeMslM: 61, headingRad: Math.PI / 2, speedMs: 300, fuelKg: 7000 };
@@ -239,7 +240,7 @@ describe('Soviet Shipborne Air-Search Radar & Carrier CAP GCI Vectoring', () => 
     engLow.strike.addGround([makeShip('ship-kiev', 'kiev-2', kievX, 0)]);
     const forgerLow = engLow.addTarget(
       {
-        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', signatures: yak.signatures!,
+        id: 'yak-38', name: 'FORGER 1 (Yak-38M)', airframe: yak, signatures: yak.signatures!,
         power: { power: 0.9, reheat: 0 }, cruiseMs: 210, speedKias: 330, damage: yak.damage,
       },
       { px: kievX - 10_000, py: 5_000, headingRad: 0, legM: 20_000, turnRadiusM: 3000, z: 3500, right: true },

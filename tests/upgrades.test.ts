@@ -3,6 +3,7 @@ import {
   CruiseAutopilot, DEG, Engagement, SIM_DT, WingmanDirector, attitudeFromEuler, flatWorld, neutralInput, startAirborne, trimThrottle,
   type BattleEnvironment, type CombatEvent,
 } from '../src/sim';
+import { flyWith, wingmanKit } from './wingmanKit';
 import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
@@ -147,7 +148,7 @@ describe('airbrake, sea impact plumes, moving fleet, autopilot, F-4J gunpod & AI
     eng.strike.addGround([{ uid: 'sam-1', type: samType, pos: { x: 0, y: 8000, z: 0 }, headingRad: 0, damage: 0, destroyed: false }]);
     eng.strike.designatedUid = 'sam-1';
 
-    const wm = new WingmanDirector('f-4j');
+    const wm = new WingmanDirector(wingmanKit('f-4j'));
     wm.state.weapons.push({ weaponId: 'agm-65d', name: 'AGM-65D Maverick', weaponClass: 'agm-tv', count: 2 });
     wm.state.agmLeft = 2;
     expect(wm.state.callsign).toBe('DEVIL 2');
@@ -162,10 +163,9 @@ describe('airbrake, sea impact plumes, moving fleet, autopilot, F-4J gunpod & AI
     const atkMsg = wm.issueOrder('attack-target', eng, true);
     expect(atkMsg).toContain(samType.name);
     expect(wm.state.targetId).toBe('sam-1');
-    for (let i = 0; i < 3000; i++) {
-      wm.step(SIM_DT, sim.state, eng, () => 0, true);
-    }
+    const calls: string[] = [];
+    flyWith(wm, eng, sim.state, 30, () => 0, true, (cs) => { for (const c of cs) calls.push(c.text); });
     expect(eng.strike.ground[0]!.destroyed).toBe(true);
-    expect(wm.drainCallouts().some((c) => /destroyed|Weapons away/i.test(c.text))).toBe(true);
+    expect(calls.some((t) => /destroyed|Weapons away/i.test(t))).toBe(true);
   });
 });

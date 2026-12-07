@@ -154,8 +154,8 @@ describe('Damage Model (Wings/Controls, Engines/Thrust, Weapons Inop, 3D AAA/Exp
     fxCtrlLoss.pitch = 0.35;
     fxCtrlLoss.dragM2 = 1.4;
 
-    const cleanAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC);
-    const hurtAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC);
+    const cleanAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
+    const hurtAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
 
     for (let i = 0; i < 80; i++) {
       const targetAtEast = { x: 4000, y: 2000, z: 5000 };

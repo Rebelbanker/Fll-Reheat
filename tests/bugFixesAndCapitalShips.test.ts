@@ -11,6 +11,7 @@ import {
 import {
   isKievAlive, newCampaign, resolveCampaignTurn, spawnCampaignWorldTargets,
 } from '../src/campaign/engine';
+import { wingmanKit } from './wingmanKit';
 
 const FLAT_ENV: BattleEnvironment = {
   los: null,
@@ -42,7 +43,7 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
     const soviet = makeGround('sa-11-telar', 'red-sam-1', 0, 12_000, 0);
     eng.strike.addGround([friendly, neutral, soviet]);
 
-    const wm = new WingmanDirector('tsr2');
+    const wm = new WingmanDirector(wingmanKit('tsr2'));
     wm.spawnInFormation(sim.state);
     // Even with a friendly unit closer (and even if accidentally designated!), wingman refuses friendlies and picks Soviet SAM!
     eng.strike.designatedUid = friendly.uid;
@@ -76,7 +77,7 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
         guidanceMode: 'tvm', eccmLevel: 0.85, channels: 4, salvoSize: 2, salvoSpacingS: 2.5,
         maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51,
         reliability: { ignitionFailProb: 0, guidanceFailProb: 0, fuzeFailProb: 0 },
-        minRangeM: 3000, maxRangeM: 68_000, lockTimeS: 4, reloadS: 14, ammo: 4,
+        minRangeM: 3000, maxRangeM: 68_000, reactionTimeS: 4, lockTimeS: 4, reloadS: 14, ammo: 4,
         radar: {
           kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2, settleS: 0.4,
           acquireSnr: 1, loseSnr: 0.45, noiseDeg: 0.2, refRangeM: 65_000, radar: { notchMs: 20, clutterElevDeg: 2, maxRangeM: 80_000 },
@@ -119,7 +120,7 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
         guidanceMode: 'tvm', eccmLevel: 0.85, channels: 4, salvoSize: 2, salvoSpacingS: 2.5,
         maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51,
         reliability: { ignitionFailProb: 0, guidanceFailProb: 0, fuzeFailProb: 0 },
-        minRangeM: 3000, maxRangeM: 68_000, lockTimeS: 4, reloadS: 14, ammo: 4,
+        minRangeM: 3000, maxRangeM: 68_000, reactionTimeS: 4, lockTimeS: 4, reloadS: 14, ammo: 4,
         radar: {
           kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2, settleS: 0.4,
           acquireSnr: 1, loseSnr: 0.45, noiseDeg: 0.2, refRangeM: 65_000, radar: { notchMs: 20, clutterElevDeg: 2, maxRangeM: 80_000 },
@@ -168,7 +169,7 @@ describe('Comprehensive Combat Bug Fixes & Capital Ship Burning Withdrawal', () 
     const shilka = makeGround('zsu-23-4', 'shilka-1', 0, 0, 0);
     const clearPlayer = { pos: { x: 0, y: 1_600, z: 350 }, vel: { x: 220, y: 0, z: 0 }, nz: 1, alive: true };
     let shilkaShots = 0;
-    for (let i = 0; i < 250; i++) {
+    for (let i = 0; i < 1_300; i++) { // 26 s: past the Shilka's 20 s reaction time
       shilkaShots += guns.step(0.02, [shilka], clearPlayer, [], true, null, () => 0).newShots;
     }
     expect(shilkaShots).toBeGreaterThan(10);

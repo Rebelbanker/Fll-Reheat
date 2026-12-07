@@ -103,9 +103,12 @@ describe('src/app/ controllers — unit-testable orchestration layer', () => {
     };
 
     routeCombatEvent({ kind: 'enemyMissileLaunch', time: 10, missileId: 'm1', shooterId: 's1', shooterName: 'FULCRUM 1', weapon: 'R-27R', pos: { x: 5000, y: 0, z: 2000 } }, ctx);
+    // The launch itself is silent: the warning comes when the crew would know of it.
+    expect(sound.launch).not.toHaveBeenCalled();
+    expect(hud.flash).not.toHaveBeenCalled();
+    routeCombatEvent({ kind: 'crewWarned', time: 11, missileId: 'm1', source: 'aam', guidance: 'radar', shooterName: 'FULCRUM 1', weapon: 'R-27R', pos: { x: 5000, y: 0, z: 2000 } }, ctx);
     expect(sound.launch).toHaveBeenCalledTimes(1);
-    expect(crewComms.emit).toHaveBeenCalledTimes(1);
-    expect(crewComms.emit.mock.calls[0]![0].text).toContain('FOX ONE');
+    expect(hud.flash.mock.calls[0]![0]).toContain('FOX ONE');
     expect(hud.flash.mock.calls[0]![0]).toContain('NOTCH, CHAFF');
 
     routeCombatEvent({ kind: 'kill', time: 20, targetId: 'yak-1', targetName: 'FORGER 1', cause: 'AIM-9L' }, ctx);

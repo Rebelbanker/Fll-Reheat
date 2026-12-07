@@ -293,7 +293,8 @@ export class Mfd {
       const selected = (i >= 10 && i <= 14 && MFD_PAGES[i - 10] === this.page)
         || (i === 5 && this.page === 'RDR')
         || (i === 6 && this.page === 'TGP')
-        || (i === 7 && this.page === 'FUEL');
+        || (i === 7 && this.page === 'FUEL')
+        || (i === 15 && this.name === 'Left display' && this.autoSensor);
       if (selected) {
         boxedText(ctx, t, x, y, 'center', 4, this.colour ? '#03060a' : CRT_BG, this.ink());
       } else {

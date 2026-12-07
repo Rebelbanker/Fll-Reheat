@@ -49,6 +49,7 @@ import {
   type SensedObject,
   type Vec3,
 } from '../src/sim';
+import { wingmanKit } from './wingmanKit';
 
 const WEAPONS = weaponLibrary();
 const weaponById = (id: string) => WEAPONS.get(id)!;
@@ -213,7 +214,7 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
 
   it('2. gates WingmanDirector threat detection to sensors (no 32 km behind-the-back ESP on Lazur EMCON fighters)', () => {
     const { sim, eng, effect } = setupPlayerEng('tsr2', 'maritime-strike', 10_000, 0, 2_200, Math.PI / 2, 240);
-    const wm = new WingmanDirector('tsr2');
+    const wm = new WingmanDirector(wingmanKit('tsr2'));
     wm.setLoadout(effect.stores);
     wm.setRoute([
       { code: 'DEP', label: 'BIKF', kind: 'home', x: 0, y: 0, altitudeFt: 0 },
@@ -239,7 +240,8 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
     // Moving the silent MiG into the wingman's forward scan (18 km ahead) triggers detection as closing bandit (NOT "Spiked")
     mig.entity.pos = { x: 28_000, y: 0, z: 2_500 };
     mig.entity.vel = { x: -240, y: 0, z: 0 };
-    wm.step(0.25, sim.state, eng, () => 0, true);
+    // A second or so to pick it up on radar.
+    for (let i = 0; i < 6; i++) wm.step(0.25, sim.state, eng, () => 0, true);
     const fwdCalls = wm.drainCallouts().map((c) => c.text);
     expect(wm.state.evading).toBe(true);
     expect(fwdCalls.some((c) => c.includes('Bandit closing') && !c.includes('Spiked'))).toBe(true);
@@ -539,7 +541,6 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
         strike: clearRun.eng.strike,
         b: clearRun.eng.b,
         events: clearRun.eng.events,
-        lethalityScale: 1,
         groundAt: () => 0,
         hitTargetPart: (_idx, _partId, _pts, _inc, byPlayer = true) => hitByPlayerFlags.push(byPlayer),
         hitPlayerParts: () => {},
@@ -560,7 +561,6 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
         strike: ecmRun.eng.strike,
         b: ecmRun.eng.b,
         events: ecmRun.eng.events,
-        lethalityScale: 1,
         groundAt: () => 0,
         hitTargetPart: () => {},
         hitPlayerParts: () => {},
@@ -572,7 +572,7 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
     }
 
     // 5b. Radar-blind BVR fighter with 0 IR left aborts to RTB (whereas healthy radar stays in flight)
-    const healthyMig = createFighterAi({ x: 0, y: 0, z: 4_000 }, 0, 260, { x: -50_000, y: 0, z: 4_000 }, false, MIG29_FIGHTER_SPEC);
+    const healthyMig = createFighterAi({ x: 0, y: 0, z: 4_000 }, 0, 260, { x: -50_000, y: 0, z: 4_000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     healthyMig.missilesLeft = 0;
     healthyMig.bvrMissilesLeft = 2;
     const baseStepInp = {
@@ -594,7 +594,7 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
     });
     expect(healthyMig.mode).not.toBe('rtb');
 
-    const mig = createFighterAi({ x: 0, y: 0, z: 4_000 }, 0, 260, { x: -50_000, y: 0, z: 4_000 }, false, MIG29_FIGHTER_SPEC);
+    const mig = createFighterAi({ x: 0, y: 0, z: 4_000 }, 0, 260, { x: -50_000, y: 0, z: 4_000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     mig.missilesLeft = 0;
     mig.bvrMissilesLeft = 2;
     stepFighterAi(mig, {
@@ -604,7 +604,7 @@ describe('Realistic Spotting, Wingman/WSO Gating & Living Combat AI (Pack 1 & Pa
     expect(mig.mode).toBe('rtb');
 
     // 5c. Pair mutual defense: threateningAlly prioritizes shooter attacking wingman/ally
-    const f15Ai = createFighterAi({ x: 0, y: 0, z: 5_000 }, 0, 270, { x: 0, y: 0, z: 5_000 }, false, F15C_FIGHTER_SPEC);
+    const f15Ai = createFighterAi({ x: 0, y: 0, z: 5_000 }, 0, 270, { x: 0, y: 0, z: 5_000 }, false, F15C_FIGHTER_SPEC, aircraftById('f-15c'));
     const threatRes = selectFighterTarget(
       f15Ai,
       [

@@ -33,6 +33,7 @@ export class GamepadControls {
   private events: KeyEvent[] = [];
   private lastThrottleAxis: number | null = null;
   private throttleTouched = false;
+  private rbChordUsed = false;
   connectedName: string | null = null;
 
   /** Poll the first connected gamepad, queue button events, and return axis values. */
@@ -91,13 +92,24 @@ export class GamepadControls {
     }
 
     const rising = (i: number): boolean => pressed(i) && !this.prevButtons[i];
+    const falling = (i: number): boolean => !pressed(i) && Boolean(this.prevButtons[i]);
 
-    // Edge-triggered button mappings (standard controller & HOTAS friendly)
-    if (rising(0)) this.events.push('fireWeapon');
-    if (rising(2)) this.events.push('targetAirNext');
-    if (rising(3)) this.events.push('targetGroundNext');
+    // Edge-triggered button mappings + RB (5) chord layer for Master Mode / Cue WSO / HUD FLIR / Halon Fire
+    if (pressed(5)) {
+      if (rising(2)) { this.events.push('masterModeCycle'); this.rbChordUsed = true; }
+      if (rising(3)) { this.events.push('cueWso'); this.rbChordUsed = true; }
+      if (rising(1)) { this.events.push('hudFlirToggle'); this.rbChordUsed = true; }
+      if (rising(0)) { this.events.push('extinguishFire'); this.rbChordUsed = true; }
+    } else {
+      if (rising(0)) this.events.push('fireWeapon');
+      if (rising(2)) this.events.push('targetAirNext');
+      if (rising(3)) this.events.push('targetGroundNext');
+    }
+    if (falling(5)) {
+      if (!this.rbChordUsed) this.events.push('speedBrake');
+      this.rbChordUsed = false;
+    }
     if (rising(4)) { this.events.push('dropFlare'); this.events.push('dropChaff'); }
-    if (rising(5)) this.events.push('speedBrake');
     if (rising(8)) this.events.push('viewCockpit');
     if (rising(9)) this.events.push('pause');
     if (rising(10)) this.events.push('gearToggle');
@@ -107,7 +119,7 @@ export class GamepadControls {
     if (rising(14)) this.events.push('flapsRetract');
     if (rising(15)) this.events.push('flapsExtend');
 
-    const gunHeld = pressed(1);
+    const gunHeld = !pressed(5) && pressed(1);
     this.prevButtons = pad.buttons.map((b) => Boolean(b?.pressed));
 
     return {

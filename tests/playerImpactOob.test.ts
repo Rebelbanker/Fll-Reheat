@@ -186,7 +186,9 @@ describe('Persistent Soviet Force Accounting & Strategic Player Impact', () => {
     expect(after.natoReliefEtaHour).toBeLessThanOrEqual(36);
 
     const oob = buildOrderOfBattle(after);
-    expect(oob.natoImpact.alliedStrikesActive).toBe(true);
+    // Air superiority alone is not enough: allied strike jets only come with NATO relief.
+    expect(oob.natoImpact.alliedStrikesActive).toBe(after.natoReliefArrived);
+    expect(buildOrderOfBattle({ ...after, natoReliefArrived: true }).natoImpact.alliedStrikesActive).toBe(true);
     expect(oob.natoImpact.reliefDeltaHours).toBeLessThan(0);
     expect(oob.totals.shipsAlive).toBeLessThan(oob.totals.shipsTotal);
   });

@@ -6,7 +6,8 @@ import { turnRadius, type Racetrack } from './targetFlight';
 // Dynamic AI air traffic generator for Operation Northern Watch (pure sim, deterministic).
 // Strictly enforces 1986 Kola-to-Iceland (~1,100 NM) combat radius reality:
 //  - NATO Living Airspace: West-arriving C-141B/C-130H/VC10 cargo, RAF BAC Lightning F.6 QRA pair
-//    intercepting Tu-95RTs Bears, USAF 57th FIS F-15C CAP, E-3A AWACS, P-3C Orion maritime patrol.
+//    intercepting Tu-95RTs Bears, a friendly fighter patrol (Lightnings, then USAF F-15Cs once NATO relief has
+//    arrived), E-3A AWACS and a P-3C well out to the west. No F-15C or F-4J flies before relief (ADR-011).
 //  - Soviet Phase 1 Offshore (before an East Iceland airfield is captured & operational):
 //      ONLY shipborne Yak-38M Forger (279th OKShAP off Kiev) + Ka-27 helos + Kola long-range
 //      Tu-95RTs Bear-D, Tu-16K/P Badger EW/strike, and Tu-22M3 Backfire-C. NO Su-27 / MiG-29!
@@ -81,6 +82,7 @@ export function targetDataFromAircraft(
     damage: spec.damage,
     enginesM: spec.visual?.exhaustM,
     countermeasures: withDefaultAiCrew(countermeasures, spec),
+    airframe: spec,
   };
 }
 
@@ -109,6 +111,13 @@ export function buildCampaignAirTraffic(opts: {
   biarSovietFighterOps?: boolean;
   /** Optional persistent Soviet Air OOB counts by aircraft id (when supplied, 0 = permanently depleted and never spawns!). */
   sovietAir?: Readonly<Record<string, number>>;
+  /**
+   * NATO aircraft still on strength by aircraft id (Lightnings, the AWACS, transports). A type left out is not counted;
+   * one at 0 never spawns. Without the whole map nothing is counted.
+   */
+  natoAir?: Readonly<Record<string, number>>;
+  /** True once NATO's emergency airlift has arrived. Only then do USAF F-15Cs fly over Iceland. */
+  natoReliefArrived?: boolean;
   /** Optional progressive Soviet CAP rings computed from campaign state so 3D CAP orbits match the live tactical CAP rings. */
   sovietCapZones?: ReadonlyArray<{ tier: 'carrier' | 'ferry' | 'forward' | 'barrier'; x: number; y: number; radiusM: number }>;
   /** Optional coordinated ATO strike package support flights (e.g. RAF TSR-2 ALARM SEAD + RAF Lightning F.6 high-cover escort). */
@@ -137,12 +146,23 @@ export function buildCampaignAirTraffic(opts: {
     sovietRemaining.set(acId, left - 1);
     return true;
   };
+  const natoRemaining = new Map<string, number>();
+  for (const [k, v] of Object.entries(opts.natoAir ?? {})) natoRemaining.set(k, Math.max(0, Math.floor(v)));
+  const hasNato = (acId: string): boolean => {
+    const left = natoRemaining.get(acId);
+    if (left === undefined) return true;
+    if (left <= 0) return false;
+    natoRemaining.set(acId, left - 1);
+    return true;
+  };
   const add = (
     acId: string, team: 'blue' | 'red', role: string, callsign: string,
     cruiseKt: number, px: number, py: number, headingDeg: number, legM: number, altM: number, s0: number,
     extra?: { escortPlayer?: boolean; weaponIdOverride?: string },
   ) => {
     if (team === 'red' && !hasSoviet(acId)) return;
+    // Lightnings are shared out below, so that the escort gets them before anyone else.
+    if (team === 'blue' && acId !== 'lightning-f6' && !hasNato(acId)) return;
     const spec = opts.aircraftLookup(acId);
     if (!spec) return;
     const tas = cruiseKt * KT * 1.12;
@@ -158,20 +178,45 @@ export function buildCampaignAirTraffic(opts: {
       ...(extra ?? {}),
     });
   };
+  // Soviet fighters go about in pairs: the second sits off the leader's quarter, and the engagement links them as a section.
+  const addPair = (
+    acId: string, role: string, family: string, cruiseKt: number, px: number, py: number, headingDeg: number,
+    legM: number, altM: number, s0: number,
+  ) => {
+    add(acId, 'red', role, `${family} 1`, cruiseKt, px, py, headingDeg, legM, altM, s0);
+    add(acId, 'red', `${role} Wing`, `${family} 2`, cruiseKt, px - 900, py - 700, headingDeg, legM, altM + 120, s0 - 600);
+  };
 
-  // ---- NATO Living Airspace (Always Active!) ----
+  // Who gets the Lightnings there are: the strike escort first, then the Bear alert pair, then the standing patrol.
+  const hasPkgEscort = Boolean(opts.packageFlights?.some((pf) => pf.role === 'escort'));
+  const deployEscort = !hasPkgEscort && opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
+  const relief = opts.natoReliefArrived ?? false;
+  let lightnings = natoRemaining.get('lightning-f6') ?? Infinity;
+  const share = (wanted: number): number => {
+    const n = Math.min(wanted, lightnings);
+    lightnings -= n;
+    return n;
+  };
+  const escortWanted = (opts.packageFlights ?? [])
+    .filter((pf) => pf.role === 'escort' && pf.aircraftId === 'lightning-f6')
+    .reduce((n, pf) => n + Math.max(1, Math.min(2, pf.count)), deployEscort ? 2 : 0);
+  let escortLeft = share(escortWanted);
+  const qraCount = share(2);
+  const patrolCount = relief ? 0 : share(2);
+
+  // ---- NATO Living Airspace ----
   // 1. West-arriving transatlantic cargo flights approaching Keflavik from the West
   add('c-141b', 'blue', 'Atlantic Heavy Airlift', 'REACH 41', 260, -65_000, -4000, 88, 65_000, 1800, 5000);
   add('c-130h', 'blue', 'Tactical Resupply', 'HERKY 12', 220, -28_000, 6000, 95, 55_000, 1200, 8000);
   add('vc10-c1', 'blue', 'RAF Strategic Transport', 'ASCOT 07', 270, -95_000, -14_000, 80, 90_000, 3200, 12_000);
 
   // 2. RAF BAC Lightning F.6 QRA intercepting probing Soviet Tu-95RTs Bears
-  add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000);
-  add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200);
+  // Every campaign Lightning carries the all-aspect AIM-9L (a what-if: the period Red Top could rarely shoot a fighter head-on).
+  if (qraCount >= 1) add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000, { weaponIdOverride: 'aim-9l' });
+  if (qraCount >= 2) add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200, { weaponIdOverride: 'aim-9l' });
 
   // 2b. Coordinated Strike Package Support Flights (pluggable by scenario doctrine:
   //     in Operation Northern Watch 1986, RAF TSR-2 ALARM SEAD + RAF Lightning F.6 High-Cover Escort!).
-  const hasPkgEscort = Boolean(opts.packageFlights?.some((pf) => pf.role === 'escort'));
   if (opts.packageFlights && opts.packageFlights.length > 0) {
     const px0 = opts.playerPos?.x ?? 25_000;
     const py0 = opts.playerPos?.y ?? 10_000;
@@ -213,6 +258,7 @@ export function buildCampaignAirTraffic(opts: {
         const ex = px0 + ux * Math.min(norm * 0.35, 11_000);
         const ey = py0 + uy * Math.min(norm * 0.35, 11_000);
         for (let i = 0; i < n; i++) {
+          if (pf.aircraftId === 'lightning-f6' && escortLeft-- <= 0) break;
           const lat = i === 0 ? 2400 : -2400;
           add(
             pf.aircraftId,
@@ -237,7 +283,6 @@ export function buildCampaignAirTraffic(opts: {
   }
 
   // Fallback legacy Turn 3+ RAF Lightning F.6 Strike Escort when caller does not supply an explicit package list
-  const deployEscort = !hasPkgEscort && opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
   if (deployEscort) {
     const px0 = opts.playerPos?.x ?? 25_000;
     const py0 = opts.playerPos?.y ?? 10_000;
@@ -248,22 +293,33 @@ export function buildCampaignAirTraffic(opts: {
     // Position high-cover escort 10 km ahead/flanking the TSR-2's corridor at 6,800 m
     const ex = px0 + (toObjX / norm) * 10_000;
     const ey = py0 + (toObjY / norm) * 10_000;
-    add('lightning-f6', 'blue', 'TSR-2 Strike Escort Lead', 'LIGHTNING 3', 440, ex, ey + 2500, hdgDeg, 45_000, 6800, 22_500, {
-      escortPlayer: true,
-      weaponIdOverride: 'aim-9l',
-    });
-    add('lightning-f6', 'blue', 'TSR-2 Strike Escort Wing', 'LIGHTNING 4', 440, ex - 1200, ey - 2500, hdgDeg, 45_000, 7100, 22_500, {
-      escortPlayer: true,
-      weaponIdOverride: 'aim-9l',
-    });
+    if (escortLeft >= 1) {
+      add('lightning-f6', 'blue', 'TSR-2 Strike Escort Lead', 'LIGHTNING 3', 440, ex, ey + 2500, hdgDeg, 45_000, 6800, 22_500, {
+        escortPlayer: true,
+        weaponIdOverride: 'aim-9l',
+      });
+    }
+    if (escortLeft >= 2) {
+      add('lightning-f6', 'blue', 'TSR-2 Strike Escort Wing', 'LIGHTNING 4', 440, ex - 1200, ey - 2500, hdgDeg, 45_000, 7100, 22_500, {
+        escortPlayer: true,
+        weaponIdOverride: 'aim-9l',
+      });
+    }
   }
 
-  // 3. USAF 57th FIS F-15C Keflavik CAP + USMC VMFA-232 F-4J Phantom II Escort CAP + E-3A AWACS + P-3C Maritime Patrol
-  add('f-15c', 'blue', '57th FIS CAP', 'EAGLE 1', 390, 95_000, 80_000, 45, 90_000, 7600, 20_000);
-  add('f-4j', 'blue', 'VMFA-232 Phantom CAP', 'DEVIL 1', 385, 165_000, 62_000, 82, 85_000, 5800, 12_000);
-  add('f-4j', 'blue', 'VMFA-232 Wingman', 'DEVIL 2', 385, 164_400, 61_500, 82, 85_000, 5860, 11_400);
+  // 3. The friendly fighter patrol: RAF Lightnings until NATO relief arrives, then USAF 57th FIS F-15Cs.
+  if (relief) {
+    add('f-15c', 'blue', '57th FIS CAP', 'EAGLE 1', 390, 95_000, 80_000, 45, 90_000, 7600, 20_000);
+    add('f-15c', 'blue', '57th FIS CAP Wing', 'EAGLE 2', 390, 94_100, 79_300, 45, 90_000, 7720, 19_400);
+  } else {
+    // Short-legged, so they stay nearer home than the Eagles will.
+    if (patrolCount >= 1) add('lightning-f6', 'blue', 'Standing CAP', 'LIGHTNING 5', 420, 45_000, 55_000, 45, 50_000, 6800, 12_000, { weaponIdOverride: 'aim-9l' });
+    if (patrolCount >= 2) add('lightning-f6', 'blue', 'Standing CAP Wing', 'LIGHTNING 6', 420, 44_100, 54_300, 45, 50_000, 6920, 11_400, { weaponIdOverride: 'aim-9l' });
+  }
+
+  // The E-3A, and a P-3C from Greenland that stays well to the west and out of the war.
   add('e-3a', 'blue', 'NATO AWACS', 'MAGIC 01', 290, 60_000, 110_000, 15, 70_000, 9200, 0);
-  add('p-3c', 'blue', 'Maritime Patrol', 'TRIDENT 4', 240, 260_000, 55_000, 90, 120_000, 2800, 25_000);
+  add('p-3c', 'blue', 'Maritime Patrol', 'TRIDENT 4', 240, -230_000, 60_000, 270, 120_000, 2800, 25_000);
 
   // ---- Soviet Dynamic Air Operations (Strictly 1986 Range- & Airfield-Gated!) ----
   // 4. Long-range Kola AV-MF maritime recon (Tu-95RTs Bear-D — even during Turn 1 Cold War shadowing!)
@@ -314,16 +370,16 @@ export function buildCampaignAirTraffic(opts: {
     if (stage === 'supplying') {
       const fx = ferryCap ? ferryCap.x : ah.x - 18_000;
       const fy = ferryCap ? ferryCap.y : ah.y + 10_000;
-      add('mig-23mld', 'red', 'Forward Ferry CAP', 'FLOGGER 1', 390, fx, fy, 250, 54_000, 5000, 8000);
+      addPair('mig-23mld', 'Forward Ferry CAP', 'FLOGGER', 390, fx, fy, 250, 54_000, 5000, 8000);
     } else {
       const fx = forwardCap ? forwardCap.x : ah.x - 15_000;
       const fy = forwardCap ? forwardCap.y : ah.y + 12_000;
-      add('mig-29', 'red', 'Forward Airhead CAP', 'FULCRUM 1', 390, fx + 6_000, fy + 8_000, 250, 56_000, 4600, 8000);
-      add('su-27s', 'red', 'Airhead Escort CAP', 'FLANKER 1', 400, fx - 12_000, fy - 12_000, 240, 72_000, 6200, 14_000);
+      addPair('mig-29', 'Forward Airhead CAP', 'FULCRUM', 390, fx + 6_000, fy + 8_000, 250, 56_000, 4600, 8000);
+      addPair('su-27s', 'Airhead Escort CAP', 'FLANKER', 400, fx - 12_000, fy - 12_000, 240, 72_000, 6200, 14_000);
       if (opts.biarSovietFighterOps) {
         const bx = barrierCap ? barrierCap.x : 185_000;
         const by = barrierCap ? barrierCap.y : 175_000;
-        add('mig-31', 'red', 'BIAR High-Alt Interceptor', 'FOXHOUND 1', 440, bx, by, 240, 92_000, 8800, 12_000);
+        addPair('mig-31', 'BIAR High-Alt Interceptor', 'FOXHOUND', 440, bx, by, 240, 92_000, 8800, 12_000);
       }
     }
   }

@@ -263,7 +263,7 @@ function shot(o: { seed: number; withCm: boolean; headOn?: boolean; fireAtM: num
   const player = stubPlayer({ x: 0, y: o.headOn ? -16000 : -8000, z }, 0, 250);
   const eng = new Engagement({
     env: { los: null, air: o.air ?? null, sunDir: { x: 0, y: 0, z: 1 } }, player: player.state, playerSignatures: spec.signatures ?? null, playerStoresRcsM2: 0,
-    stores: tipStores, groundAt: () => 0, seed: o.seed, playerCountermeasures: o.playerFit,
+    stores: tipStores, groundAt: () => 0, seed: o.seed, playerCountermeasures: o.playerFit, perfectShots: true,
   });
   const track: Racetrack = { px: 0, py: 0, headingRad: o.headOn ? Math.PI : 0, legM: 200000, turnRadiusM: 8000, z, right: true };
   const t = eng.addTarget({

@@ -2,7 +2,7 @@ import type { SimState } from '../sim';
 import { DEG, add, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import type { Battlespace } from '../battle/battlespace';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
-import { nearestPart, type DamageSpec, type DamageState, type SurfaceMarkKind } from './damage';
+import { type DamageSpec, type DamageState, type SurfaceMarkKind } from './damage';
 import { muzzleWorld, shellDamage, shellVsJet, stepGun, stepShell, SHELL_LIFE_S, type JetPose, type Shell } from './gun';
 import { closestApproach } from './missileFlight';
 import type { Strike } from './strike';
@@ -37,9 +37,8 @@ export interface StepCombatGunsContext {
   strike: Strike;
   b: Battlespace;
   events: CombatEvent[];
-  lethalityScale: number;
   groundAt: (x: number, y: number) => number;
-  hitTargetPart: (index: number, partId: string, points: number, incendiary?: boolean, byPlayer?: boolean) => void;
+  hitTargetPart: (index: number, partId: string, points: number, incendiary?: boolean, byPlayer?: boolean, byId?: string) => void;
   hitPlayerParts: (
     parts: Array<{ partId: string; points: number }>,
     byId: string,
@@ -49,7 +48,7 @@ export interface StepCombatGunsContext {
 
 /** Step player cannon, AI bomber/fighter gunners, shell ballistics, and swept air-to-air / air-to-ground hit checks. */
 export function stepCombatGuns(ctx: StepCombatGunsContext): void {
-  const { dt, time, player, playerSpec, playerDamage, playerGun, targets, shells, strike, b, events, lethalityScale, groundAt } = ctx;
+  const { dt, time, player, playerSpec, playerDamage, playerGun, targets, shells, strike, b, events, groundAt } = ctx;
   const now: JetPose = { pos: player.pos, vel: player.vel, q: player.q };
   const prev = ctx.playerPrev ?? now;
   const playerLive = !!playerSpec && !!playerDamage && !playerDamage.destroyed;
@@ -164,8 +163,9 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
             ctx.hitTargetPart(targets.indexOf(t), struckPartId, playerGun.damage, true);
           } else {
             t.down = true;
+            t.creditedTo = PLAYER;
             b.remove(t.id);
-            events.push({ kind: 'kill', time, targetId: t.id, targetName: t.data.name, cause: playerGun.name, byPlayer: true });
+            events.push({ kind: 'kill', time, targetId: t.id, targetName: t.data.name, cause: playerGun.name, byPlayer: true, byId: PLAYER });
           }
           break;
         }
@@ -199,38 +199,27 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
     const shooter = targets.find((t) => t.id === s.by);
     const shooterTeam = shooter?.team ?? 'red';
     let hitTarget = false;
+    // What an enemy or friendly cannon round does is the same whoever it hits: the gun's own shell data if it has it, else its points on the part struck.
     if (shooterTeam === 'red') {
       const dmg = playerSpec;
       const hit = dmg && playerLive ? shellVsJet(s, prev, now, dmg) : null;
-      if (hit) {
+      if (hit && dmg) {
         const gun = shooter?.data.gun;
-        if (gun && dmg) {
-          const hits = shellDamage(gun, dmg, hit.entryBody, hit.dirBody, hit.relSpeed);
-          ctx.hitPlayerParts(
-            lethalityScale === 1 ? hits : hits.map((h) => ({ ...h, points: h.points * lethalityScale })),
-            s.by,
-            { incendiary: s.incendiary, localPos: hit.entryBody, localDir: hit.dirBody, caliberMm: 23, markKind: 'autocannon' },
-          );
-        } else if (shooter?.fighterAi && dmg) {
-          const near = nearestPart(dmg, playerDamage, hit.entryBody);
-          const partId = near.part?.id ?? dmg.parts[0]?.id;
-          const pts = (shooter.fighterAi.spec.gunDamagePoints ?? 24) * 0.65 * lethalityScale;
-          const cal = (shooter.fighterAi.spec.gunDamagePoints ?? 24) >= 50 ? 30 : 23;
-          if (partId) {
-            ctx.hitPlayerParts([{ partId, points: pts }], s.by, {
-              incendiary: true,
-              localPos: hit.entryBody,
-              localDir: hit.dirBody,
-              caliberMm: cal,
-              markKind: cal >= 25 ? 'autocannon' : 'bullet',
-            });
-          }
-        }
+        const aiPts = shooter?.fighterAi?.spec.gunDamagePoints ?? 24;
+        const cal = gun ? 23 : aiPts >= 50 ? 30 : 23;
+        const hits = gun ? shellDamage(gun, dmg, hit.entryBody, hit.dirBody, hit.relSpeed) : [{ partId: hit.part.id, points: aiPts }];
+        ctx.hitPlayerParts(hits, s.by, {
+          incendiary: gun ? s.incendiary : true,
+          localPos: hit.entryBody,
+          localDir: hit.dirBody,
+          caliberMm: cal,
+          markKind: cal >= 25 || gun ? 'autocannon' : 'bullet',
+        });
         hitTarget = true;
       }
     }
     if (!hitTarget) {
-      const aiDmgPts = shooter?.fighterAi?.spec.gunDamagePoints ?? 34;
+      const aiDmgPts = shooter?.fighterAi?.spec.gunDamagePoints ?? 24;
       for (const t of targets) {
         if (t.down || t.team === shooterTeam || t.id === s.by) continue;
         const e = t.entity;
@@ -248,21 +237,19 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
           hitTarget = true;
           const shooterGun = shooter?.data.gun;
           if (t.damage && t.data.damage && struckPartId) {
-            let pts = aiDmgPts;
+            let hits: Array<{ partId: string; points: number }> = [{ partId: struckPartId, points: aiDmgPts }];
             if (shooterGun) {
-              const e = t.entity;
               const tgtPrev = sub(e.pos, scale(e.vel, dt));
               const detail = shellVsJet(s, { pos: tgtPrev, vel: e.vel, q: e.q }, { pos: e.pos, vel: e.vel, q: e.q }, t.data.damage);
-              if (detail) {
-                const hits = shellDamage(shooterGun, t.data.damage, detail.entryBody, detail.dirBody, detail.relSpeed);
-                pts = hits.reduce((sum, h) => sum + h.points, 0) || aiDmgPts;
-              }
+              if (detail) hits = shellDamage(shooterGun, t.data.damage, detail.entryBody, detail.dirBody, detail.relSpeed);
             }
-            ctx.hitTargetPart(targets.indexOf(t), struckPartId, pts * lethalityScale, true, false);
+            const idx = targets.indexOf(t);
+            for (const h of hits) ctx.hitTargetPart(idx, h.partId, h.points, true, false, s.by);
           } else {
             t.down = true;
+            t.creditedTo = s.by;
             b.remove(t.id);
-            events.push({ kind: 'kill', time, targetId: t.id, targetName: t.data.name, cause: `${shooter?.data.name ?? 'AI'} cannon` });
+            events.push({ kind: 'kill', time, targetId: t.id, targetName: t.data.name, cause: `${shooter?.data.name ?? 'AI'} cannon`, byPlayer: false, byId: s.by });
           }
           break;
         }

@@ -30,7 +30,7 @@
       "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 0.85 },
       "sunSnr": 42,
       "sunConeDeg": 7,
-      "decoyRejection": 1.25
+      "decoyRejection": 1.25, "flareProofChance": 0.35
     }
   },
   "motor": { "propellantKg": 26, "boostThrustN": 12500, "boostTimeS": 3.8, "sustainThrustN": 0, "sustainTimeS": 0 },
@@ -41,7 +41,7 @@
     "cnAlphaPerRad": 28,
     "cnMax": 14
   },
-  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 30, "minSpeedMs": 165 },
+  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 30, "minSpeedMs": 165, "reliability": 0.8, "maxTargetG": 11 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 7.4,
@@ -60,6 +60,7 @@
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Lethal inside 6-8 km with 45 deg off-boresight gimbal and 32 G TVC turns, but short 3.8 s boost bleeds energy quickly in a tail chase against a Mach 1.1+ TSR-2 running away; 1.25 decoy rejection means cutting reheat + flares gives a realistic escape chance."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }

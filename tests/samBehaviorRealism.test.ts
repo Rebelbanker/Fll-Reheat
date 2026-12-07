@@ -73,7 +73,7 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
     let time = 0;
     let launchSawColdLaunch = false;
     let ignitedLater = false;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 700; i++) { // past the SA-10's 22 s published reaction time
       time += 0.05;
       sam.step(0.05, time, player, [tel, radar], [], FLAT_ENV, () => 0, new Rng(1 + i));
       const m = sam.missiles[0];
@@ -102,7 +102,7 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
     let hit = false;
     let sawLoftClimb = false;
     let time = 0;
-    for (let i = 0; i < 1_500; i++) {
+    for (let i = 0; i < 3_000; i++) { // past the SA-11's 22 s published reaction time
       const dt = 0.02;
       time += dt;
       target.pos.y += target.vel.y * dt;
@@ -204,7 +204,7 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
 
     let launchedAtAlly = false;
     let time = 0;
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 700; i++) { // past the SA-11's 22 s published reaction time
       time += 0.05;
       const evs = sam.step(
         0.05,
@@ -237,8 +237,8 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
 
     // 2. Blue Lightning F.6 fighter AI breaks perpendicular (beams) and dives low when missileThreatIsSam is true
     const lSpec = fighterAiSpecFor('lightning-f6')!;
-    const fState = createFighterAi({ x: 0, y: 18_000, z: 4_500 }, 0, 290, { x: 0, y: 0, z: 2200 }, false, lSpec);
-    const out = stepFighterAi(fState, {
+    const fState = createFighterAi({ x: 0, y: 18_000, z: 4_500 }, 0, 290, { x: 0, y: 0, z: 2200 }, false, lSpec, aircraftById('lightning-f6'));
+    const evade: Parameters<typeof stepFighterAi>[1] = {
       dt: 0.2,
       hostilitiesOpen: true,
       playerPos: { x: 50_000, y: 50_000, z: 3_000 },
@@ -257,7 +257,10 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
       los: null,
       groundAt: () => 0,
       skill: 1.0,
-    });
+    };
+    // A real aeroplane takes a moment to roll and get the nose down.
+    let out = stepFighterAi(fState, evade);
+    for (let i = 0; i < 10; i++) out = stepFighterAi(fState, evade);
     expect(fState.mode).toBe('defensive');
     expect(out).toBeDefined();
     expect(fState.vel.z).toBeLessThan(0); // diving toward radar clutter floor
@@ -299,7 +302,7 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
       'blue',
     );
     const startAlt = banshee.entity.pos.z;
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 400; i++) { // past the SA-11's published reaction time
       eng.step(0.1);
     }
     // Check that SA-11 fired at banshee and banshee responded with samEvade (ECM, dive, beam, chaff)
@@ -506,8 +509,9 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
         shooterUid: hawk.uid,
         targetId: yak.id,
         spec: NATO_SAM_CATALOG['ihawk-launcher']!,
-        st: { pos: { x: yak.entity.pos.x, y: yak.entity.pos.y - 12_000, z: 2_500 }, vel: { x: 0, y: 700, z: 100 }, speedMs: 707, mach: 2.1, gLoad: 1, massKg: 420, t: 2.0, motorOn: false },
-        prevPos: { x: yak.entity.pos.x, y: yak.entity.pos.y - 12_000, z: 2_500 },
+        // No warning receiver on the Yak: his missile has to be close, and not hidden under his own airframe in the turn.
+        st: { pos: { x: yak.entity.pos.x - 3_000, y: yak.entity.pos.y - 3_500, z: 5_000 }, vel: { x: 0, y: 700, z: 100 }, speedMs: 707, mach: 2.1, gLoad: 1, massKg: 420, t: 2.0, motorOn: false },
+        prevPos: { x: yak.entity.pos.x - 3_000, y: yak.entity.pos.y - 3_500, z: 5_000 },
         guideU: { x: 0, y: 1, z: 0 },
         guideOmega: { x: 0, y: 0, z: 0 },
         done: false,
@@ -515,6 +519,8 @@ describe('SAM Guidance, VLS Cold-Launch, Salvo/Defect Rates & Smart NATO AI', ()
       },
     );
 
+    // Very quick pilots: this test is about the evasion and the dispensers, not how long they take to notice.
+    eng.enemySkill = 3;
     const migZBefore = mig.entity.pos.z;
     for (let i = 0; i < 60; i++) {
       sim.step({ ...neutralInput(), throttle: thr, gearDown: false, flapSetting: 0, assist: true });

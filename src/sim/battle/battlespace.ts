@@ -64,6 +64,8 @@ export interface SensorUnit {
   fixedBoresight?: Vec3;
   targetId: string;
   state: SeekerState;
+  /** This shot is not taken in by flares or chaff. */
+  ignoresDecoys?: boolean;
   /** Update every this many sim steps (5 = 20 times a second at 100 Hz). */
   everyTicks: number;
   caged: boolean;
@@ -203,7 +205,7 @@ export class Battlespace {
       if (u.sunInView) out.push(observeSun(u.spec, pos, env));
     }
     const decoys = this.allDecoys();
-    if (decoys.length === 0) return out;
+    if (decoys.length === 0 || u.ignoresDecoys) return out;
     const cull = Math.max(DECOY_LOOK_BEAMS * ((u.spec.beamDeg ?? u.spec.fovDeg) / 2) * DEG, 3 * DEG);
     const near = decoys.filter((d) => !d.done && d.kind === (u.kind === 'heat' ? 'flare' : 'chaff') && angleBetween(u.state.pointing, sub(d.pos, pos)) <= cull);
     if (near.length === 0) return out;

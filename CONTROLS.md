@@ -1,8 +1,8 @@
 # SF2 Modern: Controls and keyboard map
 
-Last updated: 2026-11-21. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
+Last updated: 2026-12-06. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 
-This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 17 of our own, 145 in all. **77** have a feature in the sim and **68** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
+This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 20 of our own, 148 in all. **109** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
 
 ## Where the list comes from
 
@@ -62,12 +62,12 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `-` | Decrease throttle | hold | Sim has it |  |
 | `F` | Extend flaps one notch | press | Sim has it |  |
 | `V` | Retract flaps one notch | press | Sim has it |  |
-| `S` | Speed brake (toggle) | press | Reserved |  |
+| `S` | Speed brake / airbrakes (toggle) | press | Sim has it |  |
 | `B` | Wheel brakes (toggle) | press | Sim has it |  |
 | `G` | Landing gear up or down | press | Sim has it |  |
-| `Ctrl+L` | Navigation lights: off, flashing, steady | press | Reserved | Browser uses Ctrl+L for the address bar on Windows; the game must call preventDefault. |
+| `N` | Navigation & landing lights: off, flashing, steady (also clickable in cockpit) | press | Sim has it | Remapped from SF2 Ctrl+L so browsers never focus the address bar; also toggleable via the cockpit NAV LTS switch. |
 | `Ctrl+I` | Engine on or off | press | Reserved |  |
-| `Shift+Esc` | Eject (ends mission) | press | Reserved |  |
+| `Shift+Esc` (also `Shift+X`) | Emergency ejection (parachute descent & end sortie) | press | Sim has it | Shift+Escape (or Shift+X) fires the Martin-Baker ejection seat and ends the sortie on touchdown. |
 
 ### Program, time, waypoints
 
@@ -75,31 +75,31 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | --- | --- | --- | --- | --- |
 | `Esc` | End mission and show debrief | press | Sim has it | Asks first, then goes back to the quick-start screen. There is no debrief yet. |
 | `Alt+Q` | Quit game immediately | press | Reserved |  |
-| `Alt+P` | Pause | press | Sim has it |  |
-| `Alt+T` | Cycle time compression (x2, x4, x8, x1) | press | Sim has it |  |
-| `Alt+R` | Reset time compression to x1 | press | Sim has it |  |
-| `Alt+N` | Skip ahead to the next encounter | press | Reserved |  |
-| `Tab` | Open radio menu | press | Reserved | Browser moves focus on Tab, so the game must call preventDefault. |
+| `Shift+P` | Pause | press | Sim has it | Remapped from SF2 Alt+P to avoid browser/OS Alt-key conflicts. |
+| `O` | Cycle time compression (x2, x4, x8, x1) | press | Sim has it | Remapped from SF2 Alt+T to avoid browser Tools-menu / Option-key conflicts. |
+| `Shift+O` | Reset time compression to x1 | press | Sim has it | Remapped from SF2 Alt+R to avoid browser conflicts. |
+| `Shift+N` | Skip ahead to IP / RTB on autopilot (with fuel burn) | press | Sim has it | Remapped from SF2 Alt+N so browsers never open a new tab or dead-key accent. |
+| `Tab` | Open WSO / radio tasking menu | press | Sim has it | Browser moves focus on Tab, so the game must call preventDefault. |
 | `` ` `` | Chat with team (multiplayer) | press | Reserved |  |
 | `` Shift+` `` | Chat with an enemy player (multiplayer) | press | Reserved |  |
 | `` Ctrl+` `` | Chat with a friendly player (multiplayer) | press | Reserved |  |
 | `` Alt+` `` | Chat with the visual target (multiplayer) | press | Reserved |  |
-| `A` | Autopilot to next waypoint (toggle) | press | Reserved |  |
-| `Shift+A` | Wing leveler (toggle) | press | Reserved |  |
-| `W` | Next waypoint | press | Reserved |  |
-| `Shift+W` | Previous waypoint | press | Reserved |  |
-| `Alt+M` | In-flight map | press | Reserved |  |
+| `A` | Cruise autopilot — heading & altitude hold (toggle) | press | Sim has it |  |
+| `Shift+A` | Wing leveler (toggle) | press | Sim has it |  |
+| `W` | Next route waypoint | press | Sim has it |  |
+| `Shift+W` | Previous route waypoint | press | Sim has it |  |
+| `Shift+M` | In-flight theater map | press | Sim has it | Remapped from SF2 Alt+M to avoid browser/OS Alt-key conflicts. |
 | `PrtScrn` | Save screenshot | press | Reserved | No PrintScreen key on a MacBook; use the Mac screenshot shortcut for now. |
 
 ### Views
 
 | Key | Action | Type | Status | Notes |
 | --- | --- | --- | --- | --- |
-| `F1` | Cockpit view, front | press | Sim has it | The TSR-2 front cockpit (Build 10). Drag the mouse to look around, wheel to zoom, double-click to reset. Browsers may open help on F1; the game calls preventDefault. On a Mac the F-keys also need fn. |
-| `F2` | Cockpit view, wide | press | Sim has it |  |
-| `F3` | Cockpit view, narrow (gunsight) | press | Sim has it | Browsers use F3 for find in page; the game calls preventDefault. |
+| `1` (also `F1`) | Cockpit view, front | press | Sim has it | 1 (or F1) opens the front cockpit. Drag the mouse to look around, wheel to zoom, double-click to reset. 1 avoids browser F1 Help and Mac fn+F1. |
+| `2` (also `F2`) | Cockpit view, wide | press | Sim has it |  |
+| `3` (also `F3`) | Cockpit view, narrow (gunsight) | press | Sim has it | 3 avoids browser F3 Find-in-page. |
 | `Shift+F1` | Cockpit view, front tilted 45 degrees up | press | Sim has it |  |
-| `F4` | Padlock the current target (toggle) | press | Reserved |  |
+| `Shift+V` (also `F4`) | Padlock designated target in cockpit (toggle) | press | Sim has it | Shift+V (or F4) tracks the designated air or ground target smoothly in the cockpit view. |
 | `Numpad 8` | Look forward (hold) | hold | Sim has it |  |
 | `Numpad 7` | Look front-left (hold) | hold | Sim has it |  |
 | `Numpad 4` | Look left (hold) | hold | Sim has it |  |
@@ -107,29 +107,29 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Numpad 9` | Look front-right (hold) | hold | Sim has it |  |
 | `Numpad 6` | Look right (hold) | hold | Sim has it |  |
 | `Numpad 3` | Look rear-right (hold) | hold | Sim has it |  |
-| `Numpad 0` | Look down at the dashboard (hold) | hold | Sim has it | Numpad keys: on a Mac laptop without a number pad, use the mouse or Alt (Option) + arrows instead. |
+| `Numpad 0` | Look down at the dashboard (hold) | hold | Sim has it | Numpad keys: on a laptop without a number pad, use the mouse or Shift + arrows instead. |
 | `Numpad 5` | Add 45 degrees of upward tilt to a look direction (hold) | hold | Sim has it |  |
-| `Alt+Up` | Pan view up (hold) | hold | Sim has it |  |
-| `Alt+Down` | Pan view down (hold) | hold | Sim has it |  |
-| `Alt+Left` | Pan view left (hold) | hold | Sim has it |  |
-| `Alt+Right` | Pan view right (hold) | hold | Sim has it |  |
-| `Numpad .` | Show or hide cockpit art (HUD only) | press | Sim has it | Hides the cockpit so only the HUD is left, as in SF2. |
+| `Shift+Up` | Pan view up (hold) | hold | Sim has it | Remapped from SF2 Alt+Arrows so Alt+Left/Right never triggers browser Back/Forward. |
+| `Shift+Down` | Pan view down (hold) | hold | Sim has it |  |
+| `Shift+Left` | Pan view left (hold) | hold | Sim has it |  |
+| `Shift+Right` | Pan view right (hold) | hold | Sim has it |  |
+| `7` (also `Numpad .`) | Show or hide cockpit art (HUD only) | press | Sim has it | Hides the cockpit so only the HUD is left, as in SF2. |
 | `Numpad +` (also `Shift+=`) | Zoom in (hold) | hold | Sim has it | In the cockpit it narrows the field of view; outside it moves the camera closer. |
 | `Numpad -` (also `Shift+-`) | Zoom out (hold) | hold | Sim has it |  |
-| `F5` | External chase view | press | Sim has it | Browsers reload the page on F5, so the game calls preventDefault. On a Mac the F-keys also need fn unless the keyboard setting is changed. |
-| `Shift+F5` | External rear view | press | Reserved |  |
-| `F6` | Next external aircraft view | press | Sim has it | With one aircraft this selects our orbit camera. Real SF2 cycles through the aircraft in the mission. Browsers move focus to the address bar on F6. |
-| `Shift+F6` | Previous external aircraft view | press | Reserved |  |
-| `F7` | Next ground-object view | press | Reserved |  |
-| `Shift+F7` | Previous ground-object view | press | Reserved |  |
-| `F8` | Enlarged view of the visual target | press | Reserved |  |
-| `Shift+F8` | Line-of-sight view, target centred | press | Reserved |  |
+| `4` (also `F5`) | External chase view | press | Sim has it | 4 avoids browser F5 page reload and Mac fn+F5. |
+| `Shift+F5` | External rear (nose-on) view | press | Sim has it |  |
+| `5` (also `F6`) | External orbit / next aircraft view | press | Sim has it | 5 (or F6) enters orbit view; pressing again cycles wingman and enemy aircraft. |
+| `Shift+F6` | Previous external aircraft view | press | Sim has it |  |
+| `F7` | Next naval ship / ground-object view | press | Sim has it |  |
+| `Shift+F7` | Previous naval ship / ground-object view | press | Sim has it |  |
+| `F8` | Enlarged telephoto view of designated target | press | Sim has it |  |
+| `Shift+F8` | Line-of-sight action view (own jet + target) | press | Sim has it |  |
 | `Ctrl+F8` | Line-of-sight view, own aircraft centred | press | Reserved |  |
-| `F9` | Weapon camera | press | Sim has it | Added with build W3: rides behind your last missile until it goes off, then comes back. |
-| `Shift+F9` | Line-of-sight view, weapon centred | press | Sim has it | Added with build W3: from behind your last missile, looking at its target. |
+| `6` (also `F9`) | Weapon camera (missiles & bombs) | press | Sim has it | 6 (or F9) rides behind your last missile or bomb until impact, then holds briefly. |
+| `Shift+F9` | Line-of-sight view, weapon centred | press | Sim has it | Added with build W3: from behind your last missile or bomb, looking at its target. |
 | `Ctrl+F9` | Line-of-sight view, own aircraft centred (weapon) | press | Reserved |  |
-| `F10` | External fly-by view | press | Reserved |  |
-| `F11` (also `L`) | View from the nearest tower | press | Sim has it | Browsers use F11 for fullscreen and may not pass it to the page, so L is the working key. On a Mac, F-keys also need fn unless the keyboard setting is changed. |
+| `F10` | External fly-by view | press | Sim has it |  |
+| `L` (also `F11`) | View from the nearest tower | press | Sim has it | L (or F11) switches to tower view; L avoids browser F11 fullscreen. |
 
 ### Weapons and countermeasures
 
@@ -139,10 +139,10 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+Backspace` | Previous air-to-air weapon | press | Sim has it | Added with build W3. |
 | `\` | Next air-to-ground weapon | press | Sim has it | Added with build W1. Picks the next bomb type on board (and the ground bombing mode); the last press picks none. The HUD shows the bomb and how many are left. |
 | `Shift+\` | Previous air-to-ground weapon | press | Sim has it | Added with build W1. |
-| `Space` | Fire gun or cannon (hold) | hold | Reserved |  |
+| `Space` | Fire 20mm cannon / gunpod (hold, F-4J) | hold | Sim has it |  |
 | `Enter` | Fire or release selected missile, bomb or rocket | press | Sim has it | Added with build W3 and W1: fires the selected missile, or releases the selected bomb (several, if ripple is set). Bombs need MASTER ARM on (M) and, for the bay, the doors open themselves for the drop. |
-| `Ctrl+D` | Jettison external fuel tanks | press | Sim has it | Added with build W1. The TSR-2 carries no drop tanks in any of its loadouts yet, so this only says so. |
-| `Ctrl+J` | Jettison all external stores except air-to-air missiles | press | Sim has it | Added with build W1: lets go every bomb at once, safe (they do not go off). The missiles stay. |
+| `Shift+B` | Jettison external fuel tanks | press | Sim has it | Remapped from SF2 Ctrl+D so browsers never open the Bookmark dialog. |
+| `Shift+J` | Jettison all external stores except air-to-air missiles | press | Sim has it | Remapped from SF2 Ctrl+J so browsers never open Downloads. Drops every bomb safe; missiles stay. |
 | `'` | Next gunsight mode (CAGE, A/A, A/G) | press | Reserved |  |
 | `Shift+'` | Previous gunsight mode | press | Reserved |  |
 | `]` | Next ripple setting (bombs per release) | press | Sim has it | Added with build W1: 1, 2, 3, 4 or 6 bombs, or all, per press of Enter. |
@@ -151,7 +151,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+[` | Previous ripple interval | press | Sim has it | Added with build W1. |
 | `;` | Next gun group | press | Reserved |  |
 | `Shift+;` | Previous gun group | press | Reserved |  |
-| `Z` | ECM jammer (toggle) | press | Reserved |  |
+| `Z` | Sky Shadow ECM jammer (toggle) | press | Sim has it |  |
 | `X` | Drop flare | press | Sim has it | Added with build CM1: one MJU-7 flare from the next of the TSR-2's two flare dispensers (30 in all). It pulls a heat-seeker off you if it is brighter than your engines: at dry power yes, from dead astern in full reheat usually not. |
 | `C` | Drop chaff | press | Sim has it | Added with build CM1: one RR-170 chaff cartridge (60 in all). A Doppler radar sorts chaff out unless you fly across its beam; a few cartridges then pull it off you. |
 
@@ -159,16 +159,16 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 
 | Key | Action | Type | Status | Notes |
 | --- | --- | --- | --- | --- |
-| `Ctrl+PgUp` (also `Alt+PgUp`) | Radar off (PageUp turns it back on) | press | Reserved | Chrome and Edge use Ctrl+PageUp to switch tabs and may not pass it to the page, so Alt+PageUp is the working key. |
-| `PgUp` | Next radar mode | press | Reserved |  |
-| `Shift+PgUp` | Previous radar mode | press | Reserved |  |
-| `PgDn` | Next radar range | press | Reserved |  |
-| `Shift+PgDn` | Previous radar range | press | Reserved |  |
-| `Home` | Select next radar target | press | Reserved |  |
-| `Shift+Home` | Select previous radar target | press | Reserved |  |
-| `Ins` (also `End`) | Lock the selected radar target | press | Reserved | MacBooks have no Insert key, so End (fn+Right) is the working key there. |
+| `Shift+End` | Radar off (PageUp turns it back on) | press | Sim has it | Remapped from SF2 Ctrl+PageUp so browsers never switch tabs. |
+| `PgUp` | Next radar mode (RWS/TWS/SEA/GMTI) | press | Sim has it |  |
+| `Shift+PgUp` | Previous radar mode | press | Sim has it |  |
+| `PgDn` | Next radar range (10-160 NM) | press | Sim has it |  |
+| `Shift+PgDn` | Previous radar range | press | Sim has it |  |
+| `Home` | Select next radar target | press | Sim has it |  |
+| `Shift+Home` | Select previous radar target | press | Sim has it |  |
+| `Ins` (also `End`) | Lock the selected radar target (STT) | press | Sim has it | MacBooks have no Insert key, so End (fn+Right) is the working key there. |
 | `Shift+Ins` | Slew radar to the visual target and try to lock | press | Reserved |  |
-| `Del` | Deselect radar target | press | Reserved |  |
+| `Del` | Deselect / unlock radar target | press | Sim has it |  |
 
 ### Visual targeting
 
@@ -176,13 +176,13 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | --- | --- | --- | --- | --- |
 | `T` | Next enemy or unknown aircraft | press | Sim has it | Added with build W3. The missile seeker looks at the picked target when it is within its 40 degrees. |
 | `Shift+T` | Previous enemy or unknown aircraft | press | Sim has it | Added with build W3. |
-| `Ctrl+T` (also `Alt+Shift+T`) | Closest enemy or unknown aircraft | press | Sim has it | Added with build W3: the target nearest the nose. Browsers keep Ctrl+T for a new tab, so Alt+Shift+T is the working key. |
+| `Q` | Closest enemy or unknown aircraft | press | Sim has it | Remapped from SF2 Ctrl+T so browsers never open a new tab. |
 | `Y` | Next friendly or neutral aircraft | press | Reserved |  |
 | `Shift+Y` | Previous friendly or neutral aircraft | press | Reserved |  |
 | `Ctrl+Y` | Closest friendly or neutral aircraft | press | Reserved |  |
 | `E` | Next enemy ground object | press | Sim has it | Added with build W1: steps through the range's ground targets nearest first. The HUD boxes it and shows its range. |
 | `Shift+E` | Previous enemy ground object | press | Sim has it | Added with build W1. |
-| `Ctrl+E` | Closest enemy ground object | press | Sim has it | Added with build W1: the nearest target still standing. Browsers keep Ctrl+E on some systems; if it does nothing use E. |
+| `Shift+Q` | Closest enemy ground object | press | Sim has it | Remapped from SF2 Ctrl+E so browsers never focus address-bar search. |
 | `Numpad *` (also `Alt+E`) | Object nearest the centre of view | press | Reserved |  |
 | `R` | Last object named in a radio call | press | Reserved |  |
 | `Shift+R` | Caller of the last radio call | press | Reserved |  |
@@ -225,18 +225,21 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `8` | Throttle to full reheat (afterburner) | press | Sim has it |  |
 | `P` | Parking brake (toggle) | press | Sim has it |  |
 | `U` | Stability assist (toggle) | press | Sim has it | With assist on the throttle is also eased back automatically to stay under the 800 knot indicated speed limit (HUD: SPEED LIMITER); with it off nothing holds it back. |
-| `N` | Restart the flight from the start you chose | press | Sim has it | Replaces the first build's restart key, Enter, which SF2 uses to fire weapons. Uses the start picked on the quick-start screen. |
-| `H` | Show or hide the key list | press | Sim has it |  |
+| `H` | Show or hide the key list (pauses sim) | press | Sim has it |  |
 | `I` | Swap the pitch arrows (Up = nose up) | press | Sim has it | Added because the manual does not say which arrow pitches up. Press again to swap back to Up = nose down. |
-| `Alt+W` | Change the weather (clear, fair, showers, overcast, rain, storm) | press | Sim has it | Added with the weather build. The sky, wind and rain blend over about eight seconds. |
 | `K` | Terrain following radar (switch on or off) | press | Sim has it | Added with build W1. Switch it on and the TSR-2 flies itself up and down over the ground at the set clearance. It waits (STBY) until the gear and flaps are up and you are above 250 knots, drops out if you move the pitch stick, and flies up if the radar sees something it cannot clear. The cockpit has the same switch on the left console. SF2 has no such mode. |
 | `Shift+K` | Terrain following clearance (200, 500, 1000 ft) | press | Sim has it | Added with build W1. Same as the CLEARANCE FT knob on the left console. |
-| `Ctrl+K` (also `Alt+K`) | Terrain following ride (soft, medium, hard) | press | Sim has it | Added with build W1. A hard ride flies closer to the ground over crests and pulls more g. Same as the RIDE knob. Alt+K works where the browser keeps Ctrl+K. |
+| `Shift+L` | Terrain following ride (soft, medium, hard) | press | Sim has it | Remapped from Ctrl+K / Alt+K so browsers never focus address-bar search. Same as the RIDE knob on the left console. |
 | `J` | Highway in the sky (approach tunnel on the head-up display, on or off) | press | Sim has it | Added with build D3. Inside the cockpit, when you are lined up within about 45 km of a runway end and heading towards it, the head-up display draws a tunnel of boxes down a 3 degree glide slope to the touchdown zone, so an approach can be flown in cloud, rain or at night: fly the flight path marker through the next box. SF2 has no such display. |
 | `D` | Bomb bay doors (open or close) | press | Sim has it | Added with build W1. Open takes about a second and a half and adds drag. The doors open and close by themselves for a bay drop, but you can open them early. Same as the BAY DOORS switch on the right console. |
 | `M` | Master arm (armed or safe) | press | Sim has it | Added with build W1. Safe stops every release and missile launch. Same as the guarded MASTER ARM switch on the right console. |
-| `Alt+D` | Bomb fuze (instant or delay) | press | Sim has it | Added with build W1. Instant goes off on touching the ground, which is best against soft targets. Delay buries the bomb for 0.15 seconds first, which is better against bunkers and runways, worse against trucks. |
-| `Alt+S` | Sensor check: show lines of sight, radar and seeker states (and a target drone) | press | Sim has it | Added with build W0 (weapons foundation). A test radar at Keflavik watches you and a test Sidewinder seeker on your jet watches a target drone; green is a clear line, amber memory, red lost. Build CM1 added a ground heat-seeker beside the radar, also watching you: purple means a sensor has been pulled onto a flare or chaff (X, C). Press again to hide. |
+| `Shift+D` | Bomb fuze (instant or delay) | press | Sim has it | Remapped from Alt+D so browsers never focus the address bar. Instant goes off on touching the ground; Delay buries the bomb for 0.15 s for bunkers and runways. |
+| `Shift+S` | Sensor check: show lines of sight, radar and seeker states (and a target drone) | press | Sim has it | Remapped from Alt+S to avoid browser menu conflicts. Press again to hide. |
+| `Shift+Z` | Cycle Master Mode (NAV / A-A / A-G) | press | Sim has it |  |
+| `Shift+C` | Cue AI WSO / target nearest HUD boresight | press | Sim has it |  |
+| `Shift+F` | HUD Night Vision FLIR terrain overlay (toggle) | press | Sim has it |  |
+| `Shift+G` | Cockpit lighting DAY / NIGHT-NVIS green (toggle) | press | Sim has it |  |
+| `Shift+H` | Discharge cockpit Halon fire extinguisher bottle | press | Sim has it |  |
 
 ## Wired in (Build 3)
 

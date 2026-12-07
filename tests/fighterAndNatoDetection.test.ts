@@ -238,7 +238,7 @@ describe('Per-aircraft fighter detection, AAA coarse vectors & symmetric NATO IA
 
     // MiG-29 turns toward corridor and switches N019 radar ON (overriding Lazur EMCON) to search,
     // without launching weapons or falsely claiming a radar/IRST/visual lock while TSR-2 is elsewhere!
-    const mig = createFighterAi(migPos, 0, 270, anchorPos, false, MIG29_FIGHTER_SPEC);
+    const mig = createFighterAi(migPos, 0, 270, anchorPos, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     const farTsrPos: Vec3 = { x: 0, y: 20_000, z: 60 }; // dashed far past old spot
     const stepOut = stepFighterAi(mig, {
       dt: 0.25,
@@ -386,7 +386,7 @@ describe('Per-aircraft fighter detection, AAA coarse vectors & symmetric NATO IA
     expect(blueF6.fighterAi!.targetId).toBeNull();
 
     // Quick sanity check on selectFighterTarget directly with zero GCI vs AN/APG-63 F-15C
-    const f15 = createFighterAi({ x: 0, y: 0, z: 6_000 }, Math.PI / 2, 320, { x: 0, y: 0, z: 0 }, false, F15C_FIGHTER_SPEC);
+    const f15 = createFighterAi({ x: 0, y: 0, z: 6_000 }, Math.PI / 2, 320, { x: 0, y: 0, z: 0 }, false, F15C_FIGHTER_SPEC, aircraftById('f-15c'));
     const f15Pick = selectFighterTarget(f15, [{
       id: 'su24',
       name: 'Su-24M',

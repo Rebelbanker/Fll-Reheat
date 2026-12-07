@@ -159,7 +159,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
       campaignNodes.push(
         el('div', { class: 'debrief-section' },
           el('div', { class: 'debrief-sec-h' }, `${nextState.squadron.name.toUpperCase()} — FLIGHT ROSTER & KILL MARKINGS`),
-          ...nextState.squadron.roster.slice(0, 6).map((p) => {
+          ...nextState.squadron.roster.map((p) => {
             const kTot = p.airKills + p.navalKills + p.groundKills;
             const medals = p.medals.length > 0 ? ` · 🎖 ${p.medals.join(', ')}` : '';
             const stCol = p.status === 'mia' ? '#ff6b63' : p.isPlayer ? '#7dff8e' : '#cfe5f4';
@@ -246,6 +246,11 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<'co
     el('h2', { style: 'margin:0 0 2px;' }, el('span', { style: `color:${tone};` }, headline)),
     el('div', { class: 'debrief-subtitle' }, `${stats.aircraftName} · ${stats.loadoutName} · ${stats.missionTitle} · Flight ${formatMissionTime(stats.durationS).slice(2)}`),
     kpiRow,
+    stats.hitsTaken.length
+      ? el('div', { class: 'debrief-section' },
+          el('div', { class: 'debrief-sec-h' }, 'WHAT HIT YOU, AND FROM WHERE'),
+          ...stats.hitsTaken.map((line) => el('div', { class: 'debrief-list-item' }, line)))
+      : null,
     replay?.element ?? null,
     ...campaignNodes,
     el('div', { class: 'debrief-tl-head' }, `CHRONOLOGICAL FLIGHT TIMELINE (${stats.timeline.length} events${replay ? ' · click any row to jump replay' : ''})`),

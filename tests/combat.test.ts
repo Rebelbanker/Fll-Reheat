@@ -215,7 +215,7 @@ const tipStores = (weapon: string) => resolveLoadout({ id: 't', name: 't', blurb
 function run(o: { player: Stub; track: Racetrack; weapon?: string; los?: LosTerrain | null; sunDir?: Vec3; maxS?: number; fireWhen?: (e: Engagement) => boolean; seed?: number }) {
   const eng = new Engagement({
     env: { los: o.los ?? null, air: null, sunDir: o.sunDir ?? { x: 0, y: 0, z: 1 } }, player: o.player.state, playerSignatures: spec.signatures ?? null, playerStoresRcsM2: 0,
-    stores: tipStores(o.weapon ?? 'aim-9l'), groundAt: () => 0, seed: o.seed ?? 3,
+    stores: tipStores(o.weapon ?? 'aim-9l'), groundAt: () => 0, seed: o.seed ?? 3, perfectShots: true,
   });
   const t = eng.addTarget(bearData, o.track, o.track.legM / 2);
   eng.selectNext();

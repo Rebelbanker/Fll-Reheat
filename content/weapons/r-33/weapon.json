@@ -45,7 +45,7 @@
     "cnAlphaPerRad": 16,
     "cnMax": 7
   },
-  "guidance": { "law": "pn", "navGain": 3.4, "maxFlightS": 95, "minSpeedMs": 240 },
+  "guidance": { "law": "pn", "navGain": 3.4, "maxFlightS": 95, "minSpeedMs": 240, "reliability": 0.85, "maxTargetG": 4 },
   "warhead": {
     "type": "blast-frag",
     "totalMassKg": 47,
@@ -64,6 +64,7 @@
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Realistic 1980s combat envelope (~45-65 km high-alt vs brochure 120 km): Mach 4+ sprint with a strict 8 G maneuvering ceiling — deadly against high, straight-flying bombers or unwary cruisers, but defeated by a 5 G break turn, beaming notch, Sky Shadow ECM, or dropping to 200 ft TFR."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }

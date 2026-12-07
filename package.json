@@ -15,6 +15,7 @@
     "ship": "npm run check && npm run play",
     "visual-qa": "node tools/visual-qa.mjs",
     "report": "tsx tools/sim-report.ts",
+    "lab": "vite-node tools/dogfight-lab.ts",
     "shot": "node tools/shot.mjs",
     "pack-preview": "node tools/pack-preview.mjs",
     "controls-doc": "python3 tools/controls/make_controls_md.py content/controls/sf2-default.json CONTROLS.md",

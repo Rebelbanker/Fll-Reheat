@@ -54,6 +54,8 @@ export interface NavalGunMountSpec {
   trackRateDegS: number;
   /** Baseline continuous-LOS time required for an alerted director to settle lock (s). */
   acquireTimeS: number;
+  /** Detection to first fire on a new aircraft, the same at every difficulty. The director tracks from well outside gun range. */
+  reactionTimeS: number;
   /** Extra crew/director reaction delay when unalerted by IADS radar or prior gunfire (s). */
   surpriseDelayS: number;
 }
@@ -83,6 +85,7 @@ const AK_130: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 34,
   maxSlewDegS: 25,
   trackRateDegS: 18,
+  reactionTimeS: 12,
   acquireTimeS: 2.2,
   surpriseDelayS: 3.0,
 };
@@ -105,6 +108,7 @@ const AK_100: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 26,
   maxSlewDegS: 30,
   trackRateDegS: 22,
+  reactionTimeS: 12,
   acquireTimeS: 2.0,
   surpriseDelayS: 3.0,
 };
@@ -127,6 +131,7 @@ const SM_5_1: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 25,
   maxSlewDegS: 18,
   trackRateDegS: 14,
+  reactionTimeS: 14,
   acquireTimeS: 3.0,
   surpriseDelayS: 4.5,
 };
@@ -149,6 +154,7 @@ const AK_726: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 18,
   maxSlewDegS: 35,
   trackRateDegS: 24,
+  reactionTimeS: 12,
   acquireTimeS: 1.9,
   surpriseDelayS: 3.0,
 };
@@ -171,6 +177,7 @@ const AK_725: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 14,
   maxSlewDegS: 40,
   trackRateDegS: 26,
+  reactionTimeS: 12,
   acquireTimeS: 1.8,
   surpriseDelayS: 3.0,
 };
@@ -193,6 +200,7 @@ const ZIF_31B: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 13,
   maxSlewDegS: 28,
   trackRateDegS: 16,
+  reactionTimeS: 12,
   acquireTimeS: 3.2,
   surpriseDelayS: 4.5,
 };
@@ -215,6 +223,7 @@ const V_11: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 9,
   maxSlewDegS: 32,
   trackRateDegS: 18,
+  reactionTimeS: 8,
   acquireTimeS: 3.0,
   surpriseDelayS: 4.5,
 };
@@ -237,6 +246,7 @@ const M_2M3M: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 7,
   maxSlewDegS: 40,
   trackRateDegS: 20,
+  reactionTimeS: 8,
   acquireTimeS: 2.8,
   surpriseDelayS: 4.5,
 };
@@ -259,6 +269,7 @@ const AK_630: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 8,
   maxSlewDegS: 70,
   trackRateDegS: 42,
+  reactionTimeS: 8,
   acquireTimeS: 1.1,
   surpriseDelayS: 2.2,
 };
@@ -282,6 +293,7 @@ const AZP_23_SHILKA: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 6,
   maxSlewDegS: 60,
   trackRateDegS: 34,
+  reactionTimeS: 20,
   acquireTimeS: 1.5,
   surpriseDelayS: 3.5,
 };
@@ -305,6 +317,7 @@ const M163_VADS_20MM: Omit<NavalGunMountSpec, 'mounts'> = {
   damagePoints: 5,
   maxSlewDegS: 75,
   trackRateDegS: 45,
+  reactionTimeS: 8,
   acquireTimeS: 1.4,
   surpriseDelayS: 2.5,
 };
@@ -424,6 +437,7 @@ export const NAVAL_GUN_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
         maxSlewDegS: 50,
         trackRateDegS: 30,
         acquireTimeS: 1.6,
+        reactionTimeS: 10,
         surpriseDelayS: 3.0,
         mounts: 2,
       },
@@ -569,7 +583,17 @@ interface BatteryRuntime {
   lastSlewLagDeg: number;
   lastOmegaDegS: number;
   lastAcquireRequiredS: number;
+  /** How long the director has held each aircraft, seconds, and how long since it last saw it. */
+  track: Map<string, { s: number; lostS: number }>;
+  trackCheckS: number;
 }
+
+/** A radar director works targets out to this many times its gun range (at least 8 km); an optical one to 6 km. Estimated. */
+export const GUN_TRACK_RANGE_FACTOR = 3;
+export const OPTICAL_TRACK_RANGE_M = 6_000;
+/** The director keeps its solution through a break in sight this long. */
+const TRACK_MEMORY_S = 3;
+const TRACK_STEP_S = 0.5;
 
 export interface NavalThreatTarget {
   id?: string;
@@ -974,8 +998,51 @@ export class NavalGunSystem {
             lastSlewLagDeg: 0,
             lastOmegaDegS: 0,
             lastAcquireRequiredS: bat.acquireTimeS,
+            track: new Map(),
+            trackCheckS: TRACK_STEP_S,
           };
           this.runtime.set(key, rt);
+        }
+
+        // Track everything the director can see, in or out of gun range: the published reaction time runs from here.
+        rt.trackCheckS += dt;
+        if (rt.trackCheckS >= TRACK_STEP_S) {
+          const stepS = Math.min(rt.trackCheckS, TRACK_STEP_S + dt);
+          rt.trackCheckS = 0;
+          const trackRangeM = bat.radarGuided ? Math.max(8_000, bat.maxRangeM * GUN_TRACK_RANGE_FACTOR) : OPTICAL_TRACK_RANGE_M;
+          for (const lt of unitTargets) {
+            const tp = lt.target.pos;
+            const dOrigin = length(sub(tp, checkOrigin));
+            let seen = tp.z >= 10 && length(sub(tp, ship.pos)) <= trackRangeM
+              && (!los || lineOfSight(los, checkOrigin, tp, { k: K_OPTICAL }).clear);
+            if (seen && !bat.radarGuided) {
+              let clarity = 1.0;
+              if (opts?.sunDir) {
+                const dayFrac = daylightVisualFactor(opts.sunDir.z, false);
+                if (dayFrac < 0.35 && dOrigin > 2_200 * Math.max(0.25, dayFrac * 2)) seen = false;
+                else clarity *= Math.max(0.35, dayFrac);
+              }
+              if (seen && air) {
+                const visT = transmission(air, checkOrigin, tp, 'visible').t;
+                if (visT < 0.08) seen = false;
+                else clarity *= clamp(Math.sqrt(visT), 0.35, 1.0);
+              }
+              if (seen && surpriseMode) {
+                const alerted = (this.unitAlertS.get(ship.uid) ?? 0) > 0 || cuedSet.has(lt.targetId);
+                if (!alerted && dOrigin > 2_600 * clamp(clarity, 0.25, 1.0)) seen = false;
+              }
+            }
+            const rec = rt.track.get(lt.targetId);
+            if (seen) {
+              if (rec) {
+                rec.s += stepS;
+                rec.lostS = 0;
+              } else rt.track.set(lt.targetId, { s: 0, lostS: 0 });
+            } else if (rec) {
+              rec.lostS += stepS;
+              if (rec.lostS > TRACK_MEMORY_S) rt.track.delete(lt.targetId);
+            }
+          }
         }
 
         // Pick target: CIWS prioritizes incoming ordnance within 2.2 km heading toward this ship, else closest LOS aircraft
@@ -1166,7 +1233,9 @@ export class NavalGunSystem {
         }
 
         const maxFireErrDeg = bat.radarGuided ? 14 : 18;
-        if (rt.acquireS < effAcquireS || slewLagDeg > maxFireErrDeg) {
+        const reacting = !targetOrdId && selectedTargetId !== null
+          && (rt.track.get(selectedTargetId)?.s ?? 0) < bat.reactionTimeS * ecmAcqMult * visAcqMult;
+        if (reacting || rt.acquireS < effAcquireS || slewLagDeg > maxFireErrDeg) {
           if (rt.cooldownLeftS > 0) rt.cooldownLeftS = Math.max(0, rt.cooldownLeftS - dt);
           continue;
         }

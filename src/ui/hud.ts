@@ -109,6 +109,11 @@ export class Hud {
     return !this.el.help!.hidden;
   }
 
+  /** Whether the keyboard help overlay is currently visible. */
+  isHelpOpen(): boolean {
+    return Boolean(this.el.help && !this.el.help.hidden);
+  }
+
   /** Show a short message in the middle of the screen for a couple of seconds. `now` is the frame time in ms. */
   flash(text: string, now: number, ms = 2200): void {
     this.el.toast!.textContent = text;

@@ -292,7 +292,7 @@ export class HeadUpDisplay {
       return { x: cx, y: cy, off: cx !== x || cy !== y };
     };
     const airAg = !s.data.weightOnWheels && b.masterMode === 'ag' && b.trigger === 'ground' && (b.bomb !== null || b.agMissile !== null);
-    const airAa = !s.data.weightOnWheels && (b.masterMode === 'aa' || b.trigger === 'air') && b.aaTarget !== null;
+    const airAa = !s.data.weightOnWheels && b.masterMode === 'aa' && b.aaTarget !== null;
     if (airAa && b.aaTarget) {
       const aa = b.aaTarget;
       const tgt = place(pointOnHud(s, aa.pos));

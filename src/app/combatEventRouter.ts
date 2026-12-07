@@ -1,4 +1,4 @@
-import { PLAYER, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState } from '../sim';
+import { PLAYER, WINGMAN, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState } from '../sim';
 import type { SortieLog } from '../mission/debrief';
 import type { TacviewFlash } from '../mission/tacviewTape';
 
@@ -13,6 +13,7 @@ export interface CombatEventRouterContext {
   simState: SimState;
   eng: Engagement;
   wsoCallsign: string;
+  wingmanCallsign?: string;
   groundOrSea: (eastM: number, northM: number) => number;
   sound: {
     clunk(): void;
@@ -63,6 +64,8 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     case 'bombBurst': {
       sound.boom(distTo(e.pos));
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'explosion', label: e.hits.length > 0 ? 'HIT' : undefined });
+      // Somebody else's bomb or missile (the wingman's): he reports it himself, and it is not the player's hit.
+      if (e.byId) return;
       const parts: string[] = [];
       if (e.score) {
         parts.push(e.score.distM < 4 ? `Direct on the ${e.score.targetName}` : `${Math.round(e.score.distM)} m ${compass8(e.score.bearingDeg)} of the ${e.score.targetName}`);
@@ -80,7 +83,8 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     case 'groundKill': {
       const gt = eng.strike.ground.find((g) => g.uid === e.uid);
       const domain = gt?.type.kind === 'ship' ? 'naval' : 'ground';
-      sortieLog.recordPlayerKill(simState.time, domain, e.name, 'Ordnance hit');
+      if (!e.byId) sortieLog.recordPlayerKill(simState.time, domain, e.name, 'Ordnance hit');
+      else if (e.byId === WINGMAN) sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.name, false);
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'kill', label: `KILL ${e.name.slice(0, 14)}` });
       hud.flash(`${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
       return;
@@ -104,25 +108,26 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       return;
 
     case 'enemyMissileLaunch': {
-      // Never alert the player or speak WSO warnings for distant AI-vs-AI shots aimed at someone else!
+      // For the debrief only. Nothing is said in the air until the crew would know of it ('crewWarned').
       if (e.targetId && e.targetId !== PLAYER) return;
+      const rngNm = Math.max(1, Math.round(distTo(e.pos) / 1852));
+      sortieLog.recordSamThreat(simState.time, `${e.shooterName} (${rngNm} NM) fired ${e.weapon}`);
+      return;
+    }
+
+    case 'crewWarned': {
       const distM = distTo(e.pos);
-      const isSarh = /R-24R|R-27R|R-33|Apex|Alamo|Amos/i.test(e.weapon);
-      // 1986 TSR-2 / F-4J has RWR for SARH illumination, but NO MAWS for distant IR launches beyond visual plume range (~12 km)
-      if (!isSarh && distM > 12_000) return;
-      if (distM < 8_000) sound.launch();
+      const rngNm = Math.max(1, Math.round(distM / 1852));
+      sound.launch();
+      if (e.source === 'sam') {
+        const counter = e.guidance === 'ir' ? 'break and flares (X)!' : 'drop low, chaff (C) & ECM (Z)!';
+        hud.flash(`SAM! ${e.weapon}, ${rngNm} NM — ${counter}`, now, 6500);
+        return;
+      }
+      const isSarh = e.guidance === 'radar';
       const fox = isSarh ? 'FOX ONE' : 'FOX TWO';
       const counter = isSarh ? 'NOTCH, CHAFF (C) & ECM!' : 'CUT REHEAT, BREAK & POP FLARES (X)!';
-      const rngNm = Math.max(1, Math.round(distM / 1852));
-      sortieLog.recordSamThreat(simState.time, `${fox}! ${e.shooterName} (${rngNm} NM) fired ${e.weapon}`);
-      hud.flash(`MISSILE LAUNCH! ${e.shooterName} (${rngNm} NM) fired ${e.weapon} — ${counter}`, now, 6500);
-      eng.wso.markMissileWarned(e.missileId);
-      crewComms.emit({
-        callsign: ctx.wsoCallsign,
-        text: `MISSILE LAUNCH! ${e.shooterName} ${fox} (${e.weapon}, ${rngNm} NM) — ${counter}`,
-        spoken: isSarh ? `Missile launch! Hostile fox one, ${rngNm} miles! Notch and chaff!` : `Missile launch! Hostile fox two, ${rngNm} miles! Break and pop flares!`,
-        priority: 'urgent',
-      }, now);
+      hud.flash(`MISSILE! ${fox}${e.shooterName ? ` from ${e.shooterName}` : ''} (${e.weapon}, ${rngNm} NM) — ${counter}`, now, 6500);
       return;
     }
 
@@ -169,12 +174,18 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         sound.boom(0);
       } else {
         const killedTgt = eng.targets.find((t) => t.id === e.targetId);
-        if (killedTgt?.team === 'blue') {
+        if (e.targetId === WINGMAN) {
+          const who = ctx.wingmanCallsign ?? 'Your wingman';
+          sortieLog.add(simState.time, 'WINGMAN', `${who} lost (${e.cause})`);
+          hud.flash(`${who} IS DOWN: ${e.cause}`, now, 7000);
+        } else if (killedTgt?.team === 'blue') {
           hud.flash(`NATO ESCORT LOST: ${e.targetName} shot down (${e.cause})`, now, 6500);
         } else if (e.byPlayer !== false) {
           ctx.onPlayerAirKill();
           sortieLog.recordPlayerKill(simState.time, 'air', e.targetName, e.cause);
           hud.flash(`${e.targetName} destroyed: ${e.cause}`, now, 6000);
+        } else if (e.byId === WINGMAN) {
+          sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.targetName, true);
         }
       }
       return;
@@ -185,8 +196,6 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (aimedAtPlayer) {
         const brg = Math.round(((e.relBearingDeg % 360) + 360) % 360);
         sortieLog.recordSamThreat(simState.time, `SAM launch: ${e.systemName} (brg ${String(brg).padStart(3, '0')}°)`);
-        hud.flash(`SAM LAUNCH! ${e.systemName} bearing ${String(brg).padStart(3, '0')}° — drop low, chaff (C) & ECM (Z)!`, now, 6500);
-        sound.launch();
       } else if (distTo(e.pos) < 45_000) {
         const victimName = eng.targets.find((t) => t.id === e.targetId)?.data.name ?? 'Allied flight';
         hud.flash(`${victimName} defending ${e.systemName} SAM launch!`, now, 4000);
@@ -247,6 +256,15 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         hud.flash(`Hit: ${e.partName}${e.destroyedNow ? ' destroyed' : ''}${e.fireNow ? ', FIRE' : ''}`, now, 4000);
         sound.thump(e.points / 60);
         ctx.addCockpitImpulse(Math.min(1.0, 0.35 + e.points / 70));
+      }
+      return;
+
+    case 'crippled':
+      if (e.targetId === PLAYER) {
+        sortieLog.recordDamage(simState.time, `Mortally damaged: ${e.cause}`);
+        hud.flash(`MORTALLY DAMAGED: ${e.cause}. She will not last. Shift+X to eject.`, now, 10000);
+      } else if (e.byPlayer) {
+        hud.flash(`${e.targetName.split(' (')[0]} is badly hit and going home`, now, 5000);
       }
       return;
 

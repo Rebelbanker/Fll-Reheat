@@ -120,11 +120,14 @@ export class InstrumentAtlas {
     region('gear', (w, h) => this.gear(c, w, h));
     region('flap', (w, h) => this.flap(c, w, h));
     region('mcaution', (w, h) => this.lamp(w, h, ['MASTER', 'CAUTION'], '#ffb020', this.masterCaution && Math.floor(c.now / 400) % 2 === 0));
-    const warn = this.lights.some((l) => l.on && l.level === 'warning');
+    const anyFire = Boolean(c.bomber?.anyFire);
+    const fireFlash = anyFire && Math.floor(c.now / 260) % 2 === 0;
+    const rwrLaunch = Boolean(c.avionicsData?.rwr.threats.some((th) => th.level === 'launch'));
+    const warn = this.lights.some((l) => l.on && l.level === 'warning') || anyFire || rwrLaunch;
     region('mwarn', (w, h) => this.lamp(w, h, ['MASTER', 'WARNING'], '#ff3a2a', warn && Math.floor(c.now / 300) % 2 === 0));
     region('aoaidx', (w, h) => this.aoaIndexer(c, w, h));
-    region('firel', (w, h) => this.lamp(w, h, ['L FIRE'], '#ff3a2a', false));
-    region('firer', (w, h) => this.lamp(w, h, ['R FIRE'], '#ff3a2a', false));
+    region('firel', (w, h) => this.lamp(w, h, [c.spec.id === 'tsr2' ? 'ENG FIRE' : 'L FIRE'], '#ff3a2a', fireFlash));
+    region('firer', (w, h) => this.lamp(w, h, ['R FIRE'], '#ff3a2a', fireFlash));
     this.texture.needsUpdate = true;
   }
 
@@ -510,12 +513,19 @@ export class InstrumentAtlas {
     const bayOpen = Boolean(b && (b.bayDoor > 0.05 || b.bayCommand === 'open'));
     const damaged = Boolean(c.damage && c.damage.length > 0);
     const blcOn = c.s.flapPos >= 0.4 && c.s.engines.some((e) => e.thrustN > 2000);
+    const isTsr2 = c.spec.id === 'tsr2';
+    const ecmOn = Boolean(c.avionicsData?.rwr.ecmOn);
+    const radarStt = c.avionicsData?.radar.mode === 'STT';
     const tiles: Array<{ label: string; on: boolean; tone: 'red' | 'amber' | 'green'; blink?: boolean }> = [
       { label: 'ENG FIRE', on: Boolean(b?.anyFire), tone: 'red', blink: true },
       { label: 'LOW FUEL', on: lowFuel, tone: c.s.fuelKg < 900 ? 'red' : 'amber', blink: c.s.fuelKg < 900 },
-      { label: tfrFlyUp ? 'FLY UP' : 'TFR OFF', on: tfrFlyUp || tfrOffLow, tone: tfrFlyUp ? 'red' : 'amber', blink: tfrFlyUp },
+      isTsr2
+        ? { label: tfrFlyUp ? 'FLY UP' : 'TFR OFF', on: tfrFlyUp || tfrOffLow, tone: tfrFlyUp ? 'red' : 'amber', blink: tfrFlyUp }
+        : { label: 'ECM JAM', on: ecmOn, tone: 'amber' },
       { label: rwrLaunch ? 'MSL LNCH' : 'RWR LOCK', on: rwrLock, tone: 'red', blink: rwrLaunch },
-      { label: 'BAY OPEN', on: bayOpen, tone: 'amber' },
+      isTsr2
+        ? { label: 'BAY OPEN', on: bayOpen, tone: 'amber' }
+        : { label: 'RADAR STT', on: radarStt, tone: 'green' },
       { label: 'DAMAGE', on: damaged, tone: 'red', blink: damaged },
       { label: 'BLC ON', on: blcOn, tone: 'green' },
       { label: b?.armed ? 'MSTR ARM' : 'SAFE', on: Boolean(b?.armed), tone: 'amber' },

@@ -6,6 +6,7 @@
 //   - missions.ts     : Dynamic tasking board generation & 3D campaign world target spawning
 //   - turnResolver.ts : Turn-by-turn strategic resolution, attrition, ground advance & victory/defeat
 //   - presets.ts      : Developer stage jump presets & localStorage persistence
+//   - quickCombat.ts  : The never-saved "Quick Start with Combat" battlefield and its tasking
 
 export * from './types';
 export * from './state';
@@ -15,3 +16,4 @@ export * from './packages';
 export * from './forecast';
 export * from './turnResolver';
 export * from './presets';
+export * from './quickCombat';

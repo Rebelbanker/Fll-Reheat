@@ -214,6 +214,12 @@
             "decoyRejection"
           ],
           "properties": {
+            "flareProofChance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Chance that a particular shot ignores flares altogether. Left out: none."
+            },
             "sees": {
               "type": "object",
               "additionalProperties": false,
@@ -365,6 +371,16 @@
         "maxFlightS"
       ],
       "properties": {
+        "reliability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Share of launches on which motor, guidance and fuze all work. Left out: always."
+        },
+        "maxTargetG": {
+          "$ref": "#/$defs/pos",
+          "description": "Hardest turn by the target this missile can be counted on to follow in the last moments, in g. Left out: no limit."
+        },
         "law": {
           "enum": [
             "pn",

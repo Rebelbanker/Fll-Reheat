@@ -19,7 +19,7 @@ export const DIFFICULTY_PRESETS: readonly DifficultyPreset[] = [
   {
     id: 'cadet',
     label: 'Cadet',
-    blurb: 'Slower Soviet SAM locks, wider gunner dispersion, forgiving air-defence windows and reduced incoming damage.',
+    blurb: 'Less skilled enemy pilots and gunners, single SAM shots with slower reloads, and more help from your crew and wingman. Damage and SAM reaction times are the same at every level.',
     enemyPilotSkill: 0.65,
     samReactionScale: 1.5,
     lethalityScale: 0.65,
@@ -46,7 +46,7 @@ export const DIFFICULTY_PRESETS: readonly DifficultyPreset[] = [
   {
     id: 'ace',
     label: 'Realistic / Ace',
-    blurb: 'Peak Soviet Northern Fleet & PVO lethality, fast SAM track transitions, full radar ECCM and realistic frag lethality.',
+    blurb: 'Peak Soviet Northern Fleet & PVO skill, quick SAM reloads, full radar ECCM, and your warnings come no faster than the enemy\'s.',
     enemyPilotSkill: 1.45,
     samReactionScale: 0.65,
     lethalityScale: 1.35,

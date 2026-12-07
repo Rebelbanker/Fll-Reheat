@@ -2,7 +2,7 @@ import type { KeyEvent, KeyboardControls } from '../input/keyboard';
 import type { RealismSettings } from '../mission/realism';
 import type { CameraRig } from '../render/cameras';
 import type { CockpitPreset, CockpitView } from '../render/cockpit/cockpitView';
-import type { CruiseAutopilot, Engagement, Simulation } from '../sim';
+import { WINGMAN, type CruiseAutopilot, type Engagement, type Simulation } from '../sim';
 
 // Extracted from src/main.ts: unified keyboard + HOTAS/gamepad event dispatcher.
 // Keeps src/main.ts focused on composition while making every flight/camera/weapon command easy to read & unit-test.
@@ -50,6 +50,8 @@ export interface InputDispatcherContext {
   toggleSensorCheck: (now: number) => void;
   getHitsOn: () => boolean;
   setHitsOn: (v: boolean) => void;
+  toggleHudFlir: (now: number) => void;
+  toggleCockpitNvis: (now: number) => void;
   dispatchBomber: (ev: KeyEvent, now: number) => boolean;
   getDemoActive: () => boolean;
   getLastWaypointHeadingRad: () => number | undefined;
@@ -226,7 +228,8 @@ export function dispatchKeyEvent(ev: KeyEvent, now: number, ctx: InputDispatcher
   if (ev === 'targetAirNext' || ev === 'targetAirPrev' || ev === 'targetAirClosest') {
     if (realism.targeting === 'radar-only') {
       const airIds = eng.radar.contacts.filter((c) => c.kind === 'air').map((c) => c.id);
-      const pool = eng.targets.filter((t) => !t.down && airIds.includes(t.id));
+      // Your own wingman is on your wing, not a target to be stepped through.
+      const pool = eng.targets.filter((t) => !t.down && t.id !== WINGMAN && airIds.includes(t.id));
       if (pool.length === 0) {
         flash(`Radar-Only Targeting: no air contacts on ${eng.radar.profile.name} radar (PageUp for A/A mode)`, now, 4000);
       } else {
@@ -258,6 +261,14 @@ export function dispatchKeyEvent(ev: KeyEvent, now: number, ctx: InputDispatcher
       ctx.setHitsOn(next);
       flash(next ? 'Highway in the sky: ON (head-up display, lined up on a runway)' : 'Highway in the sky: OFF', now);
     }
+    return;
+  }
+  if (ev === 'hudFlirToggle') {
+    ctx.toggleHudFlir(now);
+    return;
+  }
+  if (ev === 'cockpitNvisToggle') {
+    ctx.toggleCockpitNvis(now);
     return;
   }
   if (ctx.dispatchBomber(ev, now)) return;

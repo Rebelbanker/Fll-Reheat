@@ -126,7 +126,8 @@ describe('AA missile fuzing, Sky Flash warhead, and terminal PN guidance', () =>
       15_000,
       'red',
     );
-    target.fighterAi!.pos = { x: 28, y: 0, z: 5000 };
+    // The missile leaves the left inboard pylon, 2.2 m left of and 1.2 m below the player: put the target squarely in its path.
+    target.fighterAi!.pos = { x: 28, y: 2.2, z: 4999 };
     target.fighterAi!.headingRad = Math.PI / 2;
 
     eng.selectNext();
@@ -246,7 +247,7 @@ describe('Realistic multi-target enemy fighter acquisition, dynamic WEZ, F-pole 
     const ridge: LosTerrain = {
       heightAt: (x, _y) => (Math.abs(x - 10_000) < 2_500 ? 3_500 : 10),
     };
-    const mig = createFighterAi({ x: 25_000, y: 0, z: 4_500 }, -Math.PI / 2, 320, { x: 25_000, y: 0, z: 4_500 }, false, MIG29_FIGHTER_SPEC);
+    const mig = createFighterAi({ x: 25_000, y: 0, z: 4_500 }, -Math.PI / 2, 320, { x: 25_000, y: 0, z: 4_500 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
 
     // Player hidden behind 3,500 m mountain ridge at x=0, z=400; friendly Lightning visible at x=5000, z=5000!
     const sel = selectFighterTarget(
@@ -304,7 +305,7 @@ describe('Realistic multi-target enemy fighter acquisition, dynamic WEZ, F-pole 
     expect(chaseWez.inEnvelope && chaseWez.pkScore >= 0.45).toBe(false);
 
     // 2. High-altitude head-on basket: MiG-29 fires R-27R then cranks off-axis (F-pole) while illuminating!
-    const mig = createFighterAi({ x: 20_000, y: 0, z: 6_500 }, -Math.PI / 2, 360, { x: 20_000, y: 0, z: 6_500 }, false, MIG29_FIGHTER_SPEC);
+    const mig = createFighterAi({ x: 20_000, y: 0, z: 6_500 }, -Math.PI / 2, 360, { x: 20_000, y: 0, z: 6_500 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     let launched = false;
     let crankHeadingRad = -Math.PI / 2;
     for (let i = 0; i < 65; i++) {
@@ -385,7 +386,7 @@ describe('Realistic multi-target enemy fighter acquisition, dynamic WEZ, F-pole 
     expect(targetsChosen.has(escort.id)).toBe(true);
 
     // Fixed relative-velocity nose cannon lead test: shooter behind & closing on steady target at 480 m fires shells accurately
-    const shooter = createFighterAi({ x: 0, y: 0, z: 3_000 }, Math.PI / 2, 290, { x: 0, y: 0, z: 3_000 }, false, MIG29_FIGHTER_SPEC);
+    const shooter = createFighterAi({ x: 0, y: 0, z: 3_000 }, Math.PI / 2, 290, { x: 0, y: 0, z: 3_000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     shooter.mode = 'dogfight';
     shooter.missilesLeft = 0;
     shooter.bvrMissilesLeft = 0;

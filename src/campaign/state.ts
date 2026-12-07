@@ -5,11 +5,34 @@ import {
   EAST_COAST_X_M, ENVELOPE_200NM_X_M, LANDING_SHIP_IDS, NORTH_ROUTE, SOUTH_ROUTE, TERRITORIAL_12NM_M,
   type AirfieldStatus, type AirheadStage, type CampaignClockInfo, type CampaignState, type GroundFormation,
   type GroundFront, type NavalTaskForce, type OrdnanceDepot, type PersistentUnit, type PilotRecord,
-  type SovietAirInventory, type SovietAirTypeId, type SovietAirWingEntry,
+  type SovietAirInventory, type SovietAirTypeId, type SovietAirWingEntry, type NatoAirInventory,
 } from './types';
 
 // Campaign OOB initialization, accounting, clock/weather helpers, airhead staging, and amphibious offloads.
 
+
+/** What NATO has: ten Lightnings, one E-3A on station from Greenland, and the airlift that supplies the island. */
+export function createInitialNatoAirInventory(): NatoAirInventory {
+  const entry = (name: string, n: number) => ({ name, initial: n, available: n, lost: 0 });
+  return {
+    'lightning-f6': entry('RAF Lightning F.6', 10),
+    'e-3a': entry('E-3A Sentry', 1),
+    'c-141b': entry('C-141B StarLifter', 4),
+    'c-130h': entry('C-130H Hercules', 4),
+    'vc10-c1': entry('VC10 C.1', 3),
+  };
+}
+
+/** Flat map of NATO aircraft still on strength, by type id (passed to aiTraffic.ts). */
+export function natoAirLiveCounts(c: CampaignState): Record<string, number> {
+  const inv = c.natoAir ?? createInitialNatoAirInventory();
+  return Object.fromEntries(Object.entries(inv).map(([id, e]) => [id, e.available]));
+}
+
+/** A wingman flies only if there is a second jet for him and a crew to put in it. */
+export function squadronCanFlyWingman(c: CampaignState): boolean {
+  return c.squadron.airframesAvailable >= 2 && (c.squadron.roster?.some((p) => !p.isPlayer && p.status === 'active') ?? true);
+}
 
 export function createInitialOrdnanceDepot(): OrdnanceDepot {
   return {
@@ -170,6 +193,9 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
   }
   if (!c.sovietAir['a-50']) {
     c.sovietAir['a-50'] = createInitialSovietAirInventory()['a-50'];
+  }
+  if (!c.natoAir) {
+    c.natoAir = createInitialNatoAirInventory();
   }
   if (!c.ordnanceDepot) {
     c.ordnanceDepot = createInitialOrdnanceDepot();
@@ -349,6 +375,7 @@ export function newCampaign(difficulty: DifficultyId = 'normal', seed = 1986): C
     natoReliefEtaHour: 48,
     natoAirSuperiorityPct: 42,
     sovietAir: createInitialSovietAirInventory(),
+    natoAir: createInitialNatoAirInventory(),
     ordnanceDepot: createInitialOrdnanceDepot(),
     squadron: {
       name: 'RAF No. 617 Sqn Detachment (NAS Keflavík)',

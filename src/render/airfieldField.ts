@@ -3,7 +3,7 @@ import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
 import { buildAirfield } from './airfield';
-import { buildKeflavikBase, type KeflavikBaseRig } from './keflavikBase';
+import { buildKeflavikBase, type KeflavikBaseRig, type KeflavikForce } from './keflavikBase';
 import { updateApproachStrobes } from './runwayLights';
 import type { WeatherUniforms } from './weatherUniforms';
 import { Windsock } from './windsock';
@@ -29,6 +29,8 @@ export interface AirfieldFieldOptions {
   loadedWorld?: LoadedWorld | null;
   /** Called with each airfield's group as it is built (to let it catch the sun's shadows). */
   onBuilt?: (group: Group, airfield: Airfield) => void;
+  /** Which NATO jets are at Keflavík this sortie (campaign); the opening force when absent. */
+  keflavikForce?: KeflavikForce;
 }
 
 interface Entry {
@@ -123,7 +125,7 @@ export class AirfieldField {
     }
     // Living 1986 NAS Keflavik Cold War NATO Air Base (HAS shelters, parked QRA aircraft, rotating ATC radar, crash tenders, pattern traffic)
     if (af.id === 'BIKF') {
-      const baseRig = buildKeflavikBase(longest, this.world);
+      const baseRig = buildKeflavikBase(longest, this.world, this.opts.keflavikForce);
       g.add(baseRig.group);
       e.baseRig = baseRig;
     }

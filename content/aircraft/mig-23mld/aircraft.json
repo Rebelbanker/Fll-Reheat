@@ -279,15 +279,15 @@
       ],
       [
         0.4,
-        0.95
+        1
       ],
       [
         0.8,
-        0.85
+        0.95
       ],
       [
         1,
-        0.82
+        0.9
       ],
       [
         1.5,
@@ -1049,6 +1049,13 @@
       ],
       "status": "estimated",
       "note": "MiG-23MLD Flogger-K carried twin dorsal BVP-50-60 50mm dispensers (60 cartridges total; plus KDS-23 provision), modeled with Soviet APP-50 flare/chaff rounds."
+    },
+    {
+      "fields": [
+        "propulsion.thrustPerPtReheat"
+      ],
+      "status": "estimated",
+      "note": "Tuned for AI flight (2026-12-04): reheat ram recovery raised near Mach 0.8 so sea-level climb is about 230 m/s (published 240 m/s) and sustained turn about 14 deg/s (ML manual figure 14.1). Sources: https://aerospaceweb.org/aircraft/fighter/mig23 and https://viejocondor.blogspot.com/2009/10/mig-23-mld-flogger-k.html"
     }
   ]
 }

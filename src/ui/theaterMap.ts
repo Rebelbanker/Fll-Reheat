@@ -74,6 +74,8 @@ export interface StrategicMapOptions {
   legThreats?: RouteThreatReport | null;
   /** Optional tactical Fog of War veil showing NATO GCI/airfield surveillance coverage vs. dark offshore waters. */
   fogOfWar?: boolean;
+  /** A fixed NATO / Soviet dividing line (world east, m), drawn in place of the campaign's invasion routes (combat quick start). */
+  holdLineXM?: number;
   /** True on the Mission Briefing map to highlight draggable waypoint handles and leg data. */
   interactive?: boolean;
 }
@@ -801,9 +803,30 @@ export function drawCampaignStrategicMap(
     ctx.restore();
   }
 
+  // Combat quick start: the West is NATO's and the East is Soviet; nobody is marching on Reykjavík in one sortie.
+  if (options.holdLineXM !== undefined) {
+    const lx = pxOf(options.holdLineXM);
+    const top = pyOf(268_000), bottom = pyOf(-55_000);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,210,74,0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath(); ctx.moveTo(lx, top); ctx.lineTo(lx, bottom); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = 'bold 10.5px ui-monospace, monospace';
+    const ly = Math.max(16, Math.min(H - 12, top - 6));
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#5ed4ff';
+    ctx.fillText('NATO ◄', lx - 6, ly);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ff6b63';
+    ctx.fillText('► SOVIET', lx + 6, ly);
+    ctx.restore();
+  }
+
   // Active ground frontlines converging on Reykjavík (BIRK)
   for (const f of c.fronts) {
-    if (!f.active) continue;
+    if (!f.active || options.holdLineXM !== undefined) continue;
     ctx.save();
     ctx.strokeStyle = 'rgba(255,95,87,0.78)';
     ctx.lineWidth = 3;

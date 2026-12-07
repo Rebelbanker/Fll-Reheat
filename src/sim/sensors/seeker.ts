@@ -44,7 +44,7 @@ export interface SeekerSpec {
   /** Range (metres) at which the reference target gives a signal of 1 in clear air (infrared: heat 1; radar: 1 m2). */
   refRangeM: number;
   /** Heat-seekers: which parts of the target's heat it can see, how strongly the sun shows, how bright a decoy must be to pull it away. */
-  ir?: { sees: { tailpipe: number; plume: number; skin: number }; sunSnr: number; sunConeDeg: number; decoyRejection: number };
+  ir?: { sees: { tailpipe: number; plume: number; skin: number }; sunSnr: number; sunConeDeg: number; decoyRejection: number; flareProofChance?: number };
   /**
    * Radars: the speed (towards the radar) below which a target over the ground hides in the ground echo, and the range limit. A Doppler radar
    * also tells things apart whose speeds towards it differ by more than dopplerGateMs; a pulse radar, things farther apart in range than

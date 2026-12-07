@@ -26,7 +26,7 @@
     "cdMach": [[0, 0.5], [0.8, 0.5], [1.0, 0.85], [1.2, 0.9], [2.0, 0.7], [4.0, 0.55]],
     "maxG": 25
   },
-  "guidance": { "law": "pn", "navGain": 3.5, "maxFlightS": 75 },
+  "guidance": { "law": "pn", "navGain": 3.5, "maxFlightS": 75, "reliability": 0.85, "maxTargetG": 7 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 39.5,
@@ -51,6 +51,7 @@
       "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Explosive share, annular fragmentation spray, fuze, carriage drag, radar cross section and launcher estimated."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }

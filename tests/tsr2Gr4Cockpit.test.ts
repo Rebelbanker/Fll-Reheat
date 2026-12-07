@@ -130,5 +130,10 @@ describe('1986 BAC TSR.2 GR.4 Cockpit Avionics, Master Modes, MER Stores & Fire 
     expect(res.ok).toBe(true);
     expect(res.targetName).toBe('T-80B Column');
     expect(eng.strike.designatedUid).toBe('nose-tank');
+    expect(eng.wso.status.targetUid).toBe('nose-tank');
+    expect(eng.wso.status.targetName).toBe('T-80B Column');
+    const callouts = eng.wso.drainCallouts();
+    expect(callouts.length).toBe(1);
+    expect(callouts[0]!.text).toContain('T-80B Column');
   });
 });

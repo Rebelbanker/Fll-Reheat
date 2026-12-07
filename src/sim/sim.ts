@@ -237,16 +237,27 @@ export class Simulation {
     return this.spec.mass.emptyKg + this.spec.mass.crewKg + Math.max(this.state.fuelKg, 0) + this.stores.massKg;
   }
 
-  /** Advance the simulation by one fixed step using the pilot's current inputs. */
-  step(input: ControlInput): void {
+  /**
+   * Give the aircraft a velocity of its own and recompute the derived values. Used to set up an aircraft already in flight, whose nose
+   * sits above its flight path by the angle of attack (the constructor can only start it moving along the nose).
+   */
+  setVelocity(v: Vec3): void {
+    this.state.vel = { ...v };
+    this.refreshData(this.state, 0);
+  }
+
+  /**
+   * Advance the simulation by one fixed step using the pilot's current inputs. The player's jet always steps at SIM_DT; AI jets use the
+   * same model with a longer step (src/sim/ai/airframe.ts).
+   */
+  step(input: ControlInput, dt: number = SIM_DT): void {
     const s = this.state;
     const spec = this.spec;
     if (s.crashed) {
-      s.time += SIM_DT;
+      s.time += dt;
       s.tick++;
       return;
     }
-    const dt = SIM_DT;
     s.lastInput = input;
     const mass = this.massKg;
 

@@ -45,7 +45,7 @@
     "cnAlphaPerRad": 20,
     "cnMax": 10
   },
-  "guidance": { "law": "pn", "navGain": 3.3, "maxFlightS": 48, "minSpeedMs": 210 },
+  "guidance": { "law": "pn", "navGain": 3.3, "maxFlightS": 48, "minSpeedMs": 210, "reliability": 0.8, "maxTargetG": 5 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 35,
@@ -64,6 +64,7 @@
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Tuned to real-world 1980s combat performance rather than brochure 50 km figure: ~14-22 km practical head-on shot, heavy look-down clutter loss (9 dB), wide 32 m/s Doppler notch, 18 G airframe limit, and strong susceptibility to Sky Shadow ECM, chaff, and low-level multipath."
-    }
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures). The R-23/R-24 family is reported unable to follow a target above 5 g."}
   ]
 }

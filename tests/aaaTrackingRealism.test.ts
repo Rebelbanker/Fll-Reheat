@@ -25,6 +25,16 @@ function makeGround(id: string, uid: string, x = 0, y = 0, headingRad = 0): Grou
   };
 }
 
+/**
+ * Guns now need their published reaction time of tracking before the first round. Hold an aircraft in view outside gun range for long
+ * enough, so the tests below still measure what they are about (lock, slew, jamming, weather), not the reaction time.
+ */
+function warm(guns: NavalGunSystem, unit: GroundTarget, pos: Vec3, opts?: Parameters<NavalGunSystem['step']>[8], ecmDb = 0) {
+  for (let i = 0; i < 350; i++) {
+    guns.step(0.1, [unit], { id: 'me', pos: { ...pos }, vel: { x: 0, y: -200, z: 0 }, nz: 1, alive: true, ecmDb }, [], true, null, () => 0, [], opts);
+  }
+}
+
 describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise realism', () => {
   it('computes LOS angular crossing rate and Mach-1 acoustic advance warning ranges accurately', () => {
     const origin: Vec3 = { x: 0, y: 0, z: 3 };
@@ -48,6 +58,7 @@ describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise reali
 
     // 1. ZSU-23-4 (1.5 s Gun Dish lock): silent during initial 1.4 s, fires cleanly after lock
     const guns = new NavalGunSystem();
+    warm(guns, shilka, { x: 0, y: 5_000, z: 300 });
     let earlyShots = 0;
     for (let i = 0; i < 65; i++) {
       const y = 2100 - i * dt * 200;
@@ -75,6 +86,8 @@ describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise reali
     const sverdlov = makeGround('ship-sverdlov', 'sverdlov-1', 0, 0, 0);
     const kirov = makeGround('ship-kirov', 'kirov-1', 50_000, 0, 0); // far separate unit for AK-630
     const clearGuns = new NavalGunSystem();
+    warm(clearGuns, sverdlov, { x: 0, y: 5_000, z: 300 });
+    warm(clearGuns, kirov, { x: 50_000, y: 5_000, z: 300 });
     for (let i = 0; i < 100; i++) { // 2.0 s elapsed
       clearGuns.step(dt, [sverdlov], { pos: { x: 0, y: 2600, z: 150 }, vel: { x: 0, y: -220, z: 0 }, nz: 1, alive: true }, [], true);
       clearGuns.step(dt, [kirov], { pos: { x: 50_000, y: 2600, z: 150 }, vel: { x: 0, y: -220, z: 0 }, nz: 1, alive: true }, [], true);
@@ -92,6 +105,7 @@ describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise reali
       hazeDensity: () => 0.002,
     };
     const fogGuns = new NavalGunSystem();
+    warm(fogGuns, sverdlov, { x: 0, y: 11_000, z: 600 }, { air: thickFog });
     for (let i = 0; i < 200; i++) {
       fogGuns.step(dt, [sverdlov], { pos: { x: 0, y: 2000, z: 120 }, vel: { x: 0, y: -150, z: 0 }, nz: 1, alive: true }, [], true, null, () => 0, [], { air: thickFog });
     }
@@ -142,6 +156,7 @@ describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise reali
 
     const runWithEcm = (ecmDb: number) => {
       const guns = new NavalGunSystem();
+      warm(guns, shilka, { x: 0, y: 5_000, z: 300 }, undefined, ecmDb);
       let firstShotTimeS: number | null = null;
       let reqS = 0;
       for (let i = 0; i < 160; i++) {
@@ -189,6 +204,7 @@ describe('Mach 1 low-level AAA / SPAAG / CIWS fire-control & cold-surprise reali
 
     // B. Same pass when EWR / fleet search radar ALREADY holds a track (cuedTargets populated): opens fire inside 2 s
     const cuedGuns = new NavalGunSystem();
+    warm(cuedGuns, shilka, { x: -5_000, y: 250, z: 300 }, { cuedTargets: [{ targetId: 'me', pos: { x: -5_000, y: 250, z: 300 } }], alertSources: [] });
     let cuedShots = 0;
     for (let i = 0; i < 160; i++) { // 3.2 s
       const x = -1350 + i * dt * 340;

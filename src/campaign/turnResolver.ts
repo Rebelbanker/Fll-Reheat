@@ -4,14 +4,52 @@ import {
   activeSovietAirhead, activeSovietFighterAirhead, computeFrontAdvanceRate, computeNatoAirSuperiorityPct,
   createInitialPilotRoster, deductSovietAircraft, ensureCampaignAccounting, formatCampaignClock,
   frontDistanceToReykjavikKm, frontPosition, isKievAlive, liveCount, offloadAmphibiousWave, rollIcelandWeather,
-  spawnCapturedAirfieldFacilities, spawnVdvAirhead, stageAirheadAircraft,
+  spawnCapturedAirfieldFacilities, spawnVdvAirhead, squadronCanFlyWingman, stageAirheadAircraft,
 } from './state';
 import {
   EAST_COAST_X_M, LANDING_SHIP_IDS, TERRITORIAL_12NM_M,
-  type CampaignState, type OrdnanceDepot, type PersistentUnit, type SortieReport, type SovietAirTypeId, type TurnDebrief,
+  NATO_TRANSPORT_IDS,
+  type CampaignState, type NatoAirEntry, type OrdnanceDepot, type PersistentUnit, type SortieReport, type SovietAirTypeId, type TurnDebrief,
 } from './types';
 
 // Campaign turn adjudication: persistent kills, amphibious landings, airhead staging, ground advance & victory/defeat.
+
+/** The fraction of the airlift still flying, by number of transports. */
+export function airliftShare(c: CampaignState): number {
+  const inv = c.natoAir;
+  if (!inv) return 1;
+  const left = NATO_TRANSPORT_IDS.reduce((n, id) => n + inv[id].available, 0);
+  const initial = NATO_TRANSPORT_IDS.reduce((n, id) => n + inv[id].initial, 0);
+  return initial > 0 ? left / initial : 0;
+}
+
+/** Aircrews the squadron keeps besides the player's own. */
+const CREWS_WANTED = 5;
+const CREW_REPLACEMENT_HOURS = 24;
+const REPLACEMENT_NAMES = ['P. Whitworth', 'J. Okafor', 'S. Brennan', 'T. Ashcroft', 'L. Fraser', 'N. Hollis', 'E. Marwood', 'K. Doyle', 'W. Sethi', 'B. Lockyer'];
+
+/** While the squadron is short of crews, a new one arrives from the UK every day that Keflavík is open. */
+function replaceCrews(c: CampaignState, events: string[]): void {
+  const roster = c.squadron.roster;
+  if (!roster) return;
+  const active = roster.filter((p) => !p.isPlayer && p.status === 'active').length;
+  if (active >= CREWS_WANTED) {
+    c.squadron.nextCrewHour = null;
+    return;
+  }
+  if (c.squadron.nextCrewHour === undefined || c.squadron.nextCrewHour === null) {
+    c.squadron.nextCrewHour = c.elapsedHours + CREW_REPLACEMENT_HOURS;
+    return;
+  }
+  const open = c.airfields.some((a) => a.id === 'BIKF' && a.owner === 'nato' && a.operational);
+  if (!open || c.elapsedHours < c.squadron.nextCrewHour) return;
+  const n = roster.length + 1;
+  // The roster starts with six, so the first replacement is number seven.
+  const name = REPLACEMENT_NAMES[Math.max(0, n - 7) % REPLACEMENT_NAMES.length]!;
+  roster.push({ id: `p-${n}`, callsign: `VULCAN ${n}`, rank: 'Fg Off', name, status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] });
+  events.push(`REPLACEMENT CREW: Fg Off ${name} and navigator have joined the detachment from the UK.`);
+  c.squadron.nextCrewHour = active + 1 < CREWS_WANTED ? c.elapsedHours + CREW_REPLACEMENT_HOURS : null;
+}
 
 /**
  * Resolve one completed campaign sortie and advance the continuous campaign clock & state-driven milestones.
@@ -347,10 +385,27 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
     }
   }
 
-  // Record any friendly NATO escort losses (e.g. RAF Lightning F.6 bounced by MiG-29/MiG-31)
+  // Friendly aircraft shot down or crashed are gone for the rest of the campaign.
   const blueLost = report.destroyedBlueAirIds ?? [];
-  if (blueLost.length > 0) {
-    events.push(`NATO ESCORT LOSS: ${blueLost.length}× RAF escort aircraft lost over Iceland during the engagement.`);
+  const nato = c.natoAir!;
+  const lostByType = new Map<string, number>();
+  for (const id of blueLost) lostByType.set(id, (lostByType.get(id) ?? 0) + 1);
+  for (const [id, n] of lostByType) {
+    const entry = (nato as Partial<Record<string, NatoAirEntry>>)[id];
+    if (entry) {
+      const gone = Math.min(n, entry.available);
+      entry.available -= gone;
+      entry.lost += gone;
+      events.push(`NATO LOSS: ${n}× ${entry.name} lost over Iceland (${entry.available} of ${entry.initial} left).`);
+      if (id === 'lightning-f6' && entry.available === 0) strategicImpacts.push('No Lightnings left → no fighter escort and no Bear intercept.');
+      if (id === 'e-3a' && entry.available === 0) strategicImpacts.push('The AWACS is lost → ground radar only from now on.');
+    } else if (id === 'tsr2') {
+      c.squadron.airframesLost += n;
+      c.squadron.airframesAvailable = Math.max(1, c.squadron.airframesAvailable - n);
+      events.push(`SQUADRON LOSS: ${n}× package TSR-2 lost (${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes left).`);
+    } else {
+      events.push(`NATO LOSS: ${n}× ${id.toUpperCase()} lost over Iceland.`);
+    }
   }
 
   if (shipsKilled > 0) events.push(`Anti-ship strike sank ${shipsKilled} Soviet vessel${shipsKilled > 1 ? 's' : ''}.`);
@@ -363,6 +418,14 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
   }
 
   // Update persistent RAF Squadron Pilot Roster (sorties, kill tallies & decorations!)
+  // The wingman's aeroplane comes out of the squadron too (his crew is dealt with below).
+  if (!standDown && report.wingmanLost) {
+    c.squadron.airframesLost++;
+    c.squadron.airframesAvailable = Math.max(1, c.squadron.airframesAvailable - 1);
+    events.push(`WINGMAN LOST: squadron down to ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes.`);
+    strategicImpacts.push('Wingman shot down → one airframe and one crew fewer.');
+  }
+
   const roster = c.squadron.roster ?? (c.squadron.roster = createInitialPilotRoster());
   const lead = roster.find((p) => p.isPlayer) ?? roster[0];
   const wing = roster.find((p) => !p.isPlayer && p.status === 'active');
@@ -385,24 +448,28 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
       strategicImpacts.push(`DECORATION: ${lead.rank} ${lead.name} awarded the Distinguished Service Order (DSO)!`);
     }
   }
-  if (!standDown && wing) {
+  if (!standDown && wing && report.wingmanFlew !== false) {
     wing.sorties += 1;
-    const wingKills = Math.max(0, Math.round(report.wingmanKills ?? 0));
+    const wingAir = Math.max(0, Math.round(report.wingmanAirKills ?? 0));
+    const wingSurface = report.wingmanGroundKills !== undefined
+      ? Math.max(0, Math.round(report.wingmanGroundKills))
+      : Math.max(0, Math.round(report.wingmanKills ?? 0) - wingAir);
+    const wingKills = wingAir + wingSurface;
     if (wingKills > 0) {
-      if (report.kind === 'ANTI-SHIP') wing.navalKills += wingKills;
-      else wing.groundKills += wingKills;
+      wing.airKills += wingAir;
+      if (report.kind === 'ANTI-SHIP') wing.navalKills += wingSurface;
+      else wing.groundKills += wingSurface;
       const wTotal = wing.airKills + wing.navalKills + wing.groundKills;
       if (wTotal >= 3 && !wing.medals.includes('DFC')) {
         wing.medals.push('DFC');
         strategicImpacts.push(`DECORATION: ${wing.rank} ${wing.name} (${wing.callsign}) awarded the Distinguished Flying Cross (DFC)!`);
       }
     }
-    const wingLost = report.wingmanLost !== undefined
-      ? report.wingmanLost
-      : (airframeLost && c.squadron.airframesLost > 0 && rng.chance(0.25));
-    if (wingLost) {
+    // Only a wingman who actually flew and was brought down is missing; there is no dice roll.
+    if (report.wingmanLost) {
       wing.status = 'mia';
-      events.push(`SQUADRON CASUALTY: ${wing.rank} ${wing.name} (${wing.callsign}) listed MIA after heavy Soviet air-defence fire.`);
+      events.push(`SQUADRON CASUALTY: ${wing.rank} ${wing.name} (${wing.callsign}) listed missing.`);
+      if (!squadronCanFlyWingman(c)) events.push('No second aircraft or crew is available: you fly without a wingman until replacements arrive.');
     }
   }
 
@@ -416,6 +483,7 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
   c.day = nextClock.day;
   c.timeOfDay = nextClock.timeOfDay;
   c.weather = rollIcelandWeather(rng);
+  replaceCrews(c, events);
 
   // 3. TURN 1 → TURN 2 FLASHPOINT: FLEET IGNORES 12 NM LINE & SOVIETS SEIZE EGILSSTAÐIR → SCENARIO TURNS HOT!
   let luckEvent: string | null = null;
@@ -554,6 +622,7 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
       if (bikfOpen) {
         if (c.ordnanceDepot) {
           const d = c.ordnanceDepot;
+          const before = { ...d };
           d.seaEagle = Math.min(32, d.seaEagle + 6);
           d.alarm = Math.min(32, d.alarm + 8);
           d.paveway = Math.min(32, d.paveway + 8);
@@ -563,7 +632,16 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
           d.skyflash = Math.min(32, d.skyflash + 8);
           d.aim9l = Math.min(48, d.aim9l + 12);
           d.redTop = Math.min(24, d.redTop + 6);
-          events.push(`TRANSATLANTIC AIRLIFT (C-141B / VC10): Keflavík Ordnance Depot restocked (${d.seaEagle} Sea Eagle, ${d.alarm} ALARM, ${d.paveway} Paveway II, ${d.aim9l} AIM-9L).`);
+          // With transports lost, less gets through.
+          const share = airliftShare(c);
+          if (share < 1) {
+            for (const k of Object.keys(d) as Array<keyof OrdnanceDepot>) d[k] = Math.round(before[k] + (d[k] - before[k]) * share);
+          }
+          events.push(
+            share > 0
+              ? `TRANSATLANTIC AIRLIFT (C-141B / VC10)${share < 1 ? `, at ${Math.round(share * 100)}% strength` : ''}: Keflavík Ordnance Depot restocked (${d.seaEagle} Sea Eagle, ${d.alarm} ALARM, ${d.paveway} Paveway II, ${d.aim9l} AIM-9L).`
+              : 'NO TRANSATLANTIC AIRLIFT: every transport has been lost. Nothing reached Keflavík.',
+          );
         }
         if (c.squadron.airframesAvailable < maintCap) {
           c.squadron.airframesAvailable++;
@@ -576,6 +654,7 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
     c.natoAirSuperiorityPct = computeNatoAirSuperiorityPct(c);
     if (!c.natoReliefArrived && c.elapsedHours >= c.natoReliefEtaHour && c.status === 'active') {
       c.natoReliefArrived = true;
+      events.push('USAF 57th FIS F-15C Eagles have flown in to Keflavík and take over the air patrol.');
       const reliefStrength = c.natoAirSuperiorityPct >= 65 ? 38 : c.natoAirSuperiorityPct >= 48 ? 28 : 20;
       for (const f of c.fronts) f.natoStrength = reliefStrength;
       events.push(`T+${c.elapsedHours}h MILESTONE — EMERGENCY NATO AIRLIFT: UK Royal Marine & USMC anti-tank companies landed at Keflavík via C-141B/VC10 (NATO Ground Strength: ${reliefStrength}% — boosted by ${c.natoAirSuperiorityPct}% NATO air superiority)!`);
@@ -588,14 +667,15 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
 
     // (e) Allied NATO Counter-Strikes (unlocked by player smashing Soviet SAM/air threats!) & Wartime Friction
     const liraAlive = c.taskForces.some((tf) => tf.ships.some((s) => s.typeId === 'ship-balzam' && !s.destroyed));
-    if (c.natoAirSuperiorityPct >= 55 && c.status === 'active') {
-      // Because the player broke the Soviet air/SAM umbrella, allied VMFA-232 F-4Js & RAF strike jets can safely hit exposed targets!
+    // Allied strike jets only come once the relief has.
+    if (c.natoReliefArrived && c.natoAirSuperiorityPct >= 55 && c.status === 'active') {
+      // Because the player broke the Soviet air/SAM umbrella, allied strike jets can safely hit exposed targets.
       const exposedCol = c.formations.find((fm) => fm.faction === 'soviet' && fm.kind === 'armour-column' && liveCount(fm.units) > 0);
       if (exposedCol && rng.chance(0.45 * diff.alliedSkill)) {
         const victim = exposedCol.units.find((u) => !u.destroyed);
         if (victim) {
           victim.destroyed = true;
-          events.push(`ALLIED NATO SUPPORT (${c.natoAirSuperiorityPct}% Air Sup.): With Soviet SAM/carrier cover degraded, USMC F-4J Phantoms & RAF Buccaneers struck ${exposedCol.name}, destroying 1× ${victim.typeId.toUpperCase()}!`);
+          events.push(`ALLIED NATO SUPPORT (${c.natoAirSuperiorityPct}% Air Sup.): With Soviet SAM/carrier cover degraded, RAF Buccaneers struck ${exposedCol.name}, destroying 1× ${victim.typeId.toUpperCase()}!`);
         }
       }
     }
@@ -669,9 +749,11 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
 
   // 5. Parallel AI Airspace Report (strictly accounted against persistent Soviet Air OOB!)
   const bearAvail = c.sovietAir['tu-95'].available;
-  const bearKills = c.hostilitiesOpen && bearAvail > 0 && rng.chance(0.45 * diff.alliedSkill) ? deductSovietAircraft(c, 'tu-95', 1) : 0;
+  const haveInterceptors = c.natoReliefArrived || c.natoAir!['lightning-f6'].available > 0;
+  const bearKills = c.hostilitiesOpen && bearAvail > 0 && haveInterceptors && rng.chance(0.45 * diff.alliedSkill) ? deductSovietAircraft(c, 'tu-95', 1) : 0;
   if (bearKills > 0) {
-    events.push(`RAF BAC Lightning F.6 QRA & USAF 57th FIS F-15Cs intercepted and downed 1× Soviet Tu-95RTs Bear-D (${c.sovietAir['tu-95'].available} remaining in Kola AV-MF detachment).`);
+    const who = !c.natoReliefArrived ? 'RAF BAC Lightning F.6 QRA' : c.natoAir!['lightning-f6'].available > 0 ? 'RAF BAC Lightning F.6 QRA & USAF 57th FIS F-15Cs' : 'USAF 57th FIS F-15Cs';
+    events.push(`${who} intercepted and downed 1× Soviet Tu-95RTs Bear-D (${c.sovietAir['tu-95'].available} remaining in Kola AV-MF detachment).`);
   }
   if (fighterAirhead) {
     events.push(`WARNING: Soviet ${fighterAirhead.id} airhead (${fighterAirhead.airheadStage.toUpperCase()}) is launching forward-staged tactical aircraft over Iceland!`);
@@ -688,7 +770,7 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
 
   c.natoAirSuperiorityPct = computeNatoAirSuperiorityPct(c);
   if (c.natoAirSuperiorityPct - prevAirSup >= 6) {
-    strategicImpacts.push(`NATO Air Superiority rose ${prevAirSup}% → ${c.natoAirSuperiorityPct}%${c.natoAirSuperiorityPct >= 55 ? ' (Allied NATO counter-strikes now active!)' : ''}.`);
+    strategicImpacts.push(`NATO Air Superiority rose ${prevAirSup}% → ${c.natoAirSuperiorityPct}%${c.natoAirSuperiorityPct >= 55 && c.natoReliefArrived ? ' (Allied NATO counter-strikes now active!)' : ''}.`);
   }
 
   // 6. Phase & Victory / Reykjavík Captured Check

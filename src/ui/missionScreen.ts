@@ -1,5 +1,5 @@
-// The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic Cold War Iceland campaign)
-// or Quick Start (free flight over Iceland), pick your aircraft, and press Fly.
+// The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic Cold War Iceland campaign),
+// Quick Start (free flight over Iceland) or Quick Start with Combat (one unsaved wartime sortie), pick your aircraft, and press Fly.
 import {
   AIRCRAFT_CHOICES, AIRCRAFT_SKINS, FUEL_HINTS, GRAPHICS_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES, defaultChoice, describeChoice, loadoutLine, parseTargetChoice,
   realismForChoice, recommendedLoadoutForAircraft, sanitizeChoice, startSpeedKt, weatherCards,
@@ -13,7 +13,7 @@ import {
 import { airfieldById, airfields } from '../data/airfields';
 import {
   DEV_CAMPAIGN_STAGES, advanceCampaignStandDown, buildStrategicForecast, createCampaignAtStage, formatCampaignClock,
-  friendlyNatoAirfields, frontDistanceToReykjavikKm, generateMissions, loadSavedCampaign, newCampaign, saveCampaign,
+  friendlyNatoAirfields, frontDistanceToReykjavikKm, generateMissions, isQuickCombatMissionId, loadSavedCampaign, newCampaign, saveCampaign,
   type AirfieldStatus, type CampaignState, type GeneratedMission, type TurnDebrief,
 } from '../campaign/engine';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
@@ -26,6 +26,7 @@ import {
 } from '../campaign/saves';
 import { runwayFrame } from '../sim';
 import { TIME_OF_DAY_PRESETS, clockText } from '../sim/timeOfDay';
+import { createCombatPanel } from './combatQuickPanel';
 import { MISSION_ART } from './missionArt';
 import {
   DEFAULT_VIEWPORT, canvasToWorld, drawCampaignStrategicMap, fitViewportToWaypoints, panViewportByPixels, zoomViewport,
@@ -100,7 +101,12 @@ interface Card<T extends string | number> {
   art?: string;
 }
 
-export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionChoice> {
+export interface MissionScreenResult extends MissionChoice {
+  /** Combat quick start only: the player asked for the briefing room instead of flying straight away. */
+  openBriefing?: boolean;
+}
+
+export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionScreenResult> {
   const root = document.getElementById('mission') as HTMLElement;
   const choice = sanitizeChoice(opts.initial);
   if (!AIRCRAFT_CHOICES.some((a) => a.id === choice.aircraft)) choice.aircraft = AIRCRAFT_CHOICES[0]!.id;
@@ -113,9 +119,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     saveCampaign(fresh);
     return fresh;
   })();
-  let mode: 'campaign' | 'quick' = choice.campaign || loadSavedCampaign() !== null ? 'campaign' : 'campaign';
+  const wasCombat = isQuickCombatMissionId(choice.campaign);
+  let mode: 'campaign' | 'quick' | 'combat' = choice.campaign || loadSavedCampaign() !== null ? 'campaign' : 'campaign';
   // If user explicitly opened Quick Start previously with no saved campaign, honour quick mode unless ?cmp= was set
   if (!choice.campaign && loadSavedCampaign() === null && opts.initial.target !== 'none') mode = 'quick';
+  if (wasCombat) mode = 'combat';
 
   const loadoutsForAircraft = (acId: string): LoadoutCard[] => (opts.loadoutsFor ? opts.loadoutsFor(acId) : opts.loadouts);
   const aircraftNameOf = (acId: string): string => AIRCRAFT_CHOICES.find((a) => a.id === acId)?.name ?? acId;
@@ -126,7 +134,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     : (cmpMissions[0]?.id ?? '');
   const initMission = cmpMissions.find((m) => m.id === pickedMissionId) ?? cmpMissions[0];
   const initAcLoadouts = loadoutsForAircraft(choice.aircraft);
-  let cmpLoadoutId = (choice.campaign && initAcLoadouts.some((l) => l.id === choice.loadout && !l.comingIn))
+  let cmpLoadoutId = (choice.campaign && !wasCombat && initAcLoadouts.some((l) => l.id === choice.loadout && !l.comingIn))
     ? choice.loadout
     : initMission
       ? recommendedLoadoutForAircraft(initMission.kind, initMission.recommendedLoadout, initAcLoadouts)
@@ -170,7 +178,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   const modeQuickBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Quick Start / Free Flight'),
     el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.'));
-  const modeBar = section('Mode', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Game mode' }, modeCmpBtn, modeQuickBtn));
+  const modeCombatBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
+    el('span', { class: 'ctitle' }, 'Quick Start · Combat'),
+    el('span', { class: 'cline' }, 'One wartime sortie: Soviet fleet and East Iceland, NATO West. Pick a mission and loadout; nothing is saved.'));
+  const modeBar = section('Mode', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Game mode' }, modeCmpBtn, modeQuickBtn, modeCombatBtn));
 
   // ---- Dynamic Campaign Command Panel (Movable, Zoomable Strategic Chart + Fog of War) ----
   const CMP_MAP_W = 920;
@@ -731,6 +742,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       rebuildSkins();
       rebuildLoadouts();
       rebuildCampaignLoadouts(true);
+      combat.resetLoadout();
       refresh();
       if (ev.detail > 0) fly.focus({ preventScroll: true });
     });
@@ -745,7 +757,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       b.setAttribute('aria-checked', String(on));
     }
   });
-  const aircraft = section('Aircraft', 'Choose your aircraft for Operation Northern Watch Campaign sorties or Quick Start free flight.', acWrap);
+  const aircraft = section('Aircraft', 'Choose your aircraft for Campaign sorties, free flight or a combat quick start.', acWrap);
   rebuildSkins();
 
   const weather = section('Weather', 'The wind, the sea and the sky all follow the weather you pick for this flight.',
@@ -846,8 +858,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     b.addEventListener('click', () => {
       Object.assign(realism, p.settings);
       choice.realism = { ...realism };
-      campaign.difficulty = realism.enemySkill;
-      saveCampaign(campaign);
+      if (mode === 'campaign') {
+        campaign.difficulty = realism.enemySkill;
+        saveCampaign(campaign);
+      }
       refresh();
     });
     presetBtns.set(p.id, b);
@@ -863,7 +877,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       b.addEventListener('click', () => {
         realism[key] = o.value;
         choice.realism = { ...realism };
-        if (key === 'enemySkill') {
+        if (key === 'enemySkill' && mode === 'campaign') {
           campaign.difficulty = realism.enemySkill;
           saveCampaign(campaign);
         }
@@ -908,21 +922,53 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
     realismGrid,
   );
 
+  // ---- Quick Start · Combat panel (its own weather and time pickers stay in step with the free-flight ones) ----
+  const combat = createCombatPanel({
+    choice,
+    loadoutsFor: loadoutsForAircraft,
+    difficulty: () => realism.enemySkill,
+    groundAt: () => world?.groundAt,
+    fuelEvaluator: opts.fuelEvaluator,
+    weatherSection: section('Weather', null,
+      group('Weather', 'weather', weatherCards().map((w) => ({ value: w.id, title: w.label, lines: [w.summary, w.blurb], art: `w-${w.id}` })), 'weather')),
+    timeSection: section('Time of day', null,
+      group('Time of day', 'timeOfDay', TIME_OF_DAY_PRESETS.map((t) => ({ value: t.id, title: t.label, lines: [`about ${clockText(t.hour)}`, t.blurb] })), 'row')),
+    changed: (fromMouse) => {
+      refresh();
+      if (fromMouse) fly.focus({ preventScroll: true });
+    },
+  });
+
   const graphics = section('Graphics', null, group('Graphics', 'graphics', [
     { value: 'fast', title: 'Fast', lines: [GRAPHICS_HINTS.fast] },
     { value: 'balanced', title: 'Balanced', lines: [GRAPHICS_HINTS.balanced] },
     { value: 'best', title: 'Best', lines: [GRAPHICS_HINTS.best] },
   ], 'row'));
 
+  // A campaign sortie flies in the campaign's weather and light. Keep the player's own picks aside for the two quick starts.
+  const ownSky = { weather: choice.weather, timeOfDay: choice.timeOfDay };
+  const leaveCampaignSky = (): void => {
+    if (mode === 'campaign') Object.assign(choice, ownSky);
+  };
+  modeCombatBtn.addEventListener('click', () => {
+    leaveCampaignSky();
+    mode = 'combat';
+    rebuildSkins();
+    refresh();
+  });
   modeCmpBtn.addEventListener('click', () => {
+    if (mode !== 'campaign') Object.assign(ownSky, { weather: choice.weather, timeOfDay: choice.timeOfDay });
     mode = 'campaign';
     rebuildCampaignLoadouts(false);
     refresh();
   });
   modeQuickBtn.addEventListener('click', () => {
+    leaveCampaignSky();
     mode = 'quick';
     delete choice.campaign;
     delete choice.difficulty;
+    if (choice.start === 'ip') choice.start = 'auto';
+    buildStartCards();
     rebuildSkins();
     rebuildLoadouts();
     refresh();
@@ -931,23 +977,47 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   // ---- Footer ----
   const summary = el('div', { class: 'summary' });
   const fly = el('button', { type: 'button', class: 'fly', disabled: '' }, 'Loading Iceland…');
-  const footer = el('footer', {}, summary, fly);
+  const briefBtn = el('button', { type: 'button', class: 'card brief-btn', disabled: '', hidden: '' }, 'Briefing & custom loadout');
+  const footer = el('footer', {}, summary, el('div', { class: 'brief-actions' }, briefBtn, fly));
 
   const head = el('header', {},
     el('div', { class: 'brand' }, 'STRIKE FIGHTERS 2 MODERN · ICELAND 1986'),
     el('h1', {}, 'Operation Northern Watch'),
-    el('p', {}, 'Fly the BAC TSR-2 GR.2, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight.'));
+    el('p', {}, 'Fly the BAC TSR-2 GR.2, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'));
 
-  root.replaceChildren(el('div', { class: 'sheet' }, head, modeBar, aircraft, skinSection, campaignPanel, quickPanel, realismSection, graphics), footer);
+  root.replaceChildren(el('div', { class: 'sheet' }, head, modeBar, aircraft, skinSection, campaignPanel, quickPanel, combat.element, realismSection, graphics), footer);
   root.hidden = false;
+
+  /** Live fuel feasibility badge right on each aircraft card, for the sortie picked in Campaign or Combat mode. */
+  const showFuelPills = (mission: GeneratedMission | null, loadoutId: string, friendly: readonly AirfieldStatus[]): void => {
+    for (const ac of AIRCRAFT_CHOICES) {
+      const pill = acFuelPills.get(ac.id);
+      if (!pill) continue;
+      if (mission && opts.fuelEvaluator) {
+        const acLoad = ac.id === choice.aircraft
+          ? loadoutId
+          : recommendedLoadoutForAircraft(mission.kind, mission.recommendedLoadout, loadoutsForAircraft(ac.id));
+        const fp = opts.fuelEvaluator(ac.id, acLoad, mission, friendly);
+        pill.hidden = false;
+        pill.className = `fuel-pill ${fp.verdict}`;
+        pill.textContent = fp.badgeText;
+      } else {
+        pill.hidden = true;
+      }
+    }
+  };
 
   const refresh = (): void => {
     modeCmpBtn.classList.toggle('on', mode === 'campaign');
     modeCmpBtn.setAttribute('aria-checked', String(mode === 'campaign'));
     modeQuickBtn.classList.toggle('on', mode === 'quick');
     modeQuickBtn.setAttribute('aria-checked', String(mode === 'quick'));
+    modeCombatBtn.classList.toggle('on', mode === 'combat');
+    modeCombatBtn.setAttribute('aria-checked', String(mode === 'combat'));
     campaignPanel.hidden = mode !== 'campaign';
     quickPanel.hidden = mode !== 'quick';
+    combat.element.hidden = mode !== 'combat';
+    briefBtn.hidden = mode !== 'combat';
 
     if (mode === 'campaign') {
       rebuildCampaignMissions();
@@ -957,22 +1027,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         ? opts.fuelEvaluator(choice.aircraft, cmpLoadoutId, activeM, natoFields)
         : null;
 
-      // Live per-aircraft fuel feasibility badge right on each aircraft card!
-      for (const ac of AIRCRAFT_CHOICES) {
-        const pill = acFuelPills.get(ac.id);
-        if (!pill) continue;
-        if (activeM && opts.fuelEvaluator) {
-          const acLoad = ac.id === choice.aircraft
-            ? cmpLoadoutId
-            : recommendedLoadoutForAircraft(activeM.kind, activeM.recommendedLoadout, loadoutsForAircraft(ac.id));
-          const fp = opts.fuelEvaluator(ac.id, acLoad, activeM, natoFields);
-          pill.hidden = false;
-          pill.className = `fuel-pill ${fp.verdict}`;
-          pill.textContent = fp.badgeText;
-        } else {
-          pill.hidden = true;
-        }
-      }
+      showFuelPills(activeM, cmpLoadoutId, natoFields);
 
       lastCmpDraw = { mission: activeM, fuel: activeFuelPlan };
       redrawCmpMap();
@@ -1221,6 +1276,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       cmpLaunchIpBtn.classList.toggle('on', !isEvac && cmpStartMode === 'ip');
       cmpLaunchIpBtn.setAttribute('aria-checked', String(!isEvac && cmpStartMode === 'ip'));
       if (world) fly.textContent = isEvac ? 'Evacuation Briefing →' : campaign.status === 'active' ? 'Mission Briefing →' : 'View Victory Briefing →';
+    } else if (mode === 'combat') {
+      const picked = combat.refresh();
+      showFuelPills(picked.mission, picked.loadoutId, picked.friendly);
+      if (world) fly.textContent = 'Fly';
     } else {
       for (const pill of acFuelPills.values()) pill.hidden = true;
       if (world) fly.textContent = 'Fly';
@@ -1261,6 +1320,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       summary.textContent = activeM
         ? `Day ${campaign.day} T${campaign.turn} · ${acName} · ${activeM.kind}: ${activeM.title} · ${describeRealism(realism)}`
         : `Operation Northern Watch · ${acName}`;
+    } else if (mode === 'combat') {
+      const m = combat.apply();
+      const loadName = curLoadouts.find((l) => l.id === choice.loadout)?.name ?? choice.loadout;
+      summary.textContent = `Combat quick start · ${aircraftNameOf(choice.aircraft)} · ${m ? `${m.kind}: ${m.targetName}` : ''} · ${loadName} · ${describeRealism(realism)}`;
     } else {
       summary.textContent = `${describeChoice(choice, curLoadouts.find((l) => l.id === choice.loadout)?.name, tc ? opts.targetName?.(tc.id) : undefined)} · ${describeRealism(realism)}`;
     }
@@ -1269,9 +1332,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
   buildStartCards();
   refresh();
 
-  return new Promise<MissionChoice>((resolve) => {
+  return new Promise<MissionScreenResult>((resolve) => {
     let ready = false;
-    const go = (): void => {
+    const go = (openBriefing = false): void => {
       if (!ready) return;
       if (mode === 'campaign') {
         applyCampaignToChoice();
@@ -1279,6 +1342,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         choice.difficulty = realism.enemySkill;
         choice.realism = { ...realism };
         saveCampaign(campaign);
+      } else if (mode === 'combat') {
+        combat.apply();
+        choice.realism = { ...realism };
       } else {
         delete choice.campaign;
         choice.difficulty = realism.enemySkill;
@@ -1292,7 +1358,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
         root.hidden = true;
         root.classList.remove('leaving');
         root.replaceChildren();
-        resolve(final);
+        resolve(openBriefing ? { ...final, openBriefing: true } : final);
       }, 180);
     };
     const onKey = (e: KeyboardEvent): void => {
@@ -1300,11 +1366,13 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionCh
       if (e.code === 'Enter' && !(t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT' || t.tagName === 'SELECT'))) go();
     };
     window.addEventListener('keydown', onKey);
-    fly.addEventListener('click', go);
+    fly.addEventListener('click', () => go());
+    briefBtn.addEventListener('click', () => go(true));
     opts.worldReady.then((w) => {
       world = w;
       ready = true;
       fly.disabled = false;
+      briefBtn.disabled = false;
       fly.textContent = mode === 'campaign' ? 'Mission Briefing →' : 'Fly';
       refresh();
       fly.focus({ preventScroll: true });

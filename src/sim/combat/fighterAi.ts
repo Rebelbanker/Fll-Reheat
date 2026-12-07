@@ -1,13 +1,19 @@
+import { createAiAirframe, flyAiAirframe, type AiAirframe } from '../ai/airframe';
+import { newContact, rememberedPosition, spotTimeS, stepContact, type Contact } from '../ai/senses';
+import { stallSpeedMs } from '../ai/hands';
+import type { AircraftSpec } from '../aircraft';
 import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler, bodyAxes } from '../attitude';
 import { K_OPTICAL, K_RADAR, horizonDistanceM, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import { daylightVisualFactor, visualSizeFactor } from '../sensors/observe';
-import { DEG, G0, add, clamp, cross, dot, length, normalize, scale, sub, type Quat, type Vec3 } from '../vec';
+import { DEG, G0, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
 import type { AirframeFx } from './airframeFx';
 import type { NavalGciVector } from './navalRadar';
 import { avoidSamThreatRings, type SamThreatZone } from './samSite';
 import { aircraftHasRwr } from './aiCrewCm';
 import type { AiWeaponAvailability } from './weaponDamage';
+import { fighterStyle } from '../ai/doctrine';
+import { awayFrom, dragNotBreak, hopelessChase, pursuit, reasonToLeave, targetWorth, threatens, type Leave, maskingPoint } from '../ai/decisions';
 
 // Historically grounded 1986 Cold War Interceptor & Carrier-Defense Fighter AI (pure sim, deterministic):
 //  - Yak-38M Forger-A (TAKR Kiev): subsonic M0.90, no radar, shipborne GCI only, 37 NM leash, 2x R-60M + 23mm.
@@ -90,16 +96,6 @@ export interface FighterCockpitViewSpec {
 export interface FighterAiSpec {
   /** Airframe type id (e.g. 'mig-29', 'lightning-f6') for authentic per-aircraft RWR/sensor identity. */
   aircraftId?: string;
-  /** Empty + stores baseline mass excluding fuel (kg). */
-  dryMassKg: number;
-  wingAreaM2: number;
-  clMax: number;
-  cd0Subsonic: number;
-  inducedK: number;
-  /** Maximum sea-level static thrust (N). */
-  maxThrustSlN: number;
-  /** Specific fuel consumption at combat thrust (kg / N / s). */
-  sfc: number;
   /** Hard structural/operational G limit. */
   maxG: number;
   /** Maximum Mach number. */
@@ -108,8 +104,6 @@ export interface FighterAiSpec {
   startFuelKg: number;
   /** Reserve bingo fuel (kg) — forces RTB. */
   bingoFuelKg: number;
-  /** Max distance from anchor GCI will vector (legacy fallback when gciVector is omitted). */
-  carrierDefenseRadiusM: number;
   /** Max distance from anchor at which GCI (shipborne or land EWR) alerts this fighter (m). */
   gciAlertRadiusM?: number;
   /** Max chase distance from anchor before breaking off to save fuel (m). */
@@ -120,16 +114,16 @@ export interface FighterAiSpec {
   doctrine?: FighterDoctrine;
   /** Preferred CAP / barrier patrol altitude (m). */
   patrolAltM?: number;
+  /** Patrol (long-endurance cruise) speed as a Mach number. */
+  patrolMach?: number;
+  /** Mach number held while closing on a distant target: [low down, at height]. Full power only when close. */
+  interceptMach?: [number, number];
   /** Onboard airborne intercept radar (null for radar-less Yak-38M). */
   radar?: FighterRadarSpec | null;
   /** Passive Infrared Search & Track (TP-23M, OLS-29, OEPS-27) — zero RWR emission! */
   irst?: FighterIrstSpec | null;
   /** Cockpit visibility & blind-six ergonomics (Constant Peg evaluations!). */
   cockpit?: FighterCockpitViewSpec;
-  /** Constant Peg MiG-23 low-alt/transonic thrust punch multiplier below 3,500 m (default 1.0). */
-  lowAltAccelBoost?: number;
-  /** Constant Peg MiG-23 "Looping Hog" induced-drag energy bleed multiplier above 4.2 G (default 1.0). */
-  highGDragPenalty?: number;
   /** Soviet mixed-pair salvo doctrine: ripple complementary IR missile ~2.5 s after SARH launch when inside IR range. */
   mixedSalvoDoctrine?: boolean;
   /** True if Soviet GCI vectors this fighter via stern-conversion (Zavodny Manevr) onto target's rear quarter. */
@@ -155,23 +149,17 @@ export interface FighterAiSpec {
 
 export const YAK38_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'yak-38',
-  dryMassKg: 7750,
-  wingAreaM2: 18.5,
-  clMax: 0.86,
-  cd0Subsonic: 0.029,
-  inducedK: 0.35,
-  maxThrustSlN: 66_700,
-  sfc: 0.0000285,
   maxG: 5.0,
   maxMach: 0.90,
   startFuelKg: 1950,
   bingoFuelKg: 550,
-  carrierDefenseRadiusM: 52_000, // 28 NM legacy fallback around Kiev
   gciAlertRadiusM: 140_000,      // 75 NM shipborne radar alert radius
   maxLeashM: 68_500,             // 37 NM hard tether from Kiev
   visualRangeM: 14_800,          // 8 NM visual pickup (no AI radar!)
   doctrine: 'carrier-cap',
   patrolAltM: 3500,
+  patrolMach: 0.65,
+  interceptMach: [0.8, 0.85],
   radar: null,
   irst: null,
   cockpit: { rearBlindHalfAngleDeg: 55, sideLookFactor: 0.70, visualReactionDelayS: 2.4, bellyBlindDeg: -17 },
@@ -190,23 +178,17 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   // Blistering low-alt transonic acceleration, awful high-G energy bleed ("Looping Hog"), huge ±52° blind six,
   // Sapfir-23MLA (narrow ±22° elevation, weak look-down/ECM, Lazur EMCON snap-on), TP-23M passive IRST,
   // 2x R-24R SARH + 2x R-60M mixed-salvo slash-and-extend!
-  dryMassKg: 10_600,
-  wingAreaM2: 37.3,
-  clMax: 1.02,
-  cd0Subsonic: 0.021,
-  inducedK: 0.24,
-  maxThrustSlN: 127_500,
-  sfc: 0.000034,
   maxG: 6.2,
   maxMach: 1.65,
   startFuelKg: 3500,
   bingoFuelKg: 850,
-  carrierDefenseRadiusM: 85_000,
   gciAlertRadiusM: 165_000,
   maxLeashM: 115_000,
   visualRangeM: 14_500,
   doctrine: 'slash-intercept',
   patrolAltM: 5200,
+  patrolMach: 0.75,
+  interceptMach: [0.95, 1.4],
   radar: {
     name: 'Sapfir-23MLA (High Lark)',
     rwrSymbol: '23',
@@ -229,8 +211,6 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
     minElDeg: -14,
   },
   cockpit: { rearBlindHalfAngleDeg: 52, sideLookFactor: 0.72, visualReactionDelayS: 2.2, bellyBlindDeg: -16 },
-  lowAltAccelBoost: 1.16,
-  highGDragPenalty: 1.55,
   mixedSalvoDoctrine: true,
   preferSternConversion: true,
   missiles: 2,
@@ -249,23 +229,17 @@ export const MIG29_FIGHTER_SPEC: FighterAiSpec = {
   // Real-world 1986 MiG-29 (9.12) Fulcrum-A: short-legged point defense (~110 km leash), Lazur GCI radar-off ambush,
   // OLS-29 passive IRST + laser rangefinder (zero RWR warning!), N019 Rubin snaps on inside 26 km,
   // 2x R-27R SARH + 2x R-73 all-aspect IR mixed-pair salvo + 30mm GSh-30-1.
-  dryMassKg: 11_600,
-  wingAreaM2: 38.0,
-  clMax: 1.25,
-  cd0Subsonic: 0.019,
-  inducedK: 0.18,
-  maxThrustSlN: 162_800,
-  sfc: 0.000033,
   maxG: 7.8,
   maxMach: 1.75,
   startFuelKg: 3300,
   bingoFuelKg: 850,
-  carrierDefenseRadiusM: 92_000,
   gciAlertRadiusM: 175_000,
   maxLeashM: 110_000,
   visualRangeM: 16_000,
   doctrine: 'point-defense',
   patrolAltM: 5000,
+  patrolMach: 0.72,
+  interceptMach: [0.95, 1.4],
   radar: {
     name: 'N019 Rubin (Slot Back)',
     rwrSymbol: '29',
@@ -290,7 +264,7 @@ export const MIG29_FIGHTER_SPEC: FighterAiSpec = {
   cockpit: { rearBlindHalfAngleDeg: 28, sideLookFactor: 0.90, visualReactionDelayS: 1.3, bellyBlindDeg: -22 },
   mixedSalvoDoctrine: true,
   preferSternConversion: true,
-  missiles: 2,
+  missiles: 4,
   missileWeaponId: 'r-73',
   bvrMissiles: 2,
   bvrWeaponId: 'r-27r',
@@ -305,23 +279,17 @@ export const SU27_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'su-27s',
   // Real-world 1986 Su-27S Flanker-B: long-range sweep interceptor (huge 6,800 kg combat fuel, 175 km leash),
   // N001 Mech radar + OEPS-27 passive IRST, 2x R-27R SARH + 2x R-73 IR mixed salvo + 30mm GSh-30-1.
-  dryMassKg: 17_200,
-  wingAreaM2: 62.0,
-  clMax: 1.30,
-  cd0Subsonic: 0.018,
-  inducedK: 0.16,
-  maxThrustSlN: 245_200,
-  sfc: 0.000030,
   maxG: 7.8,
   maxMach: 1.85,
   startFuelKg: 6800,
   bingoFuelKg: 1300,
-  carrierDefenseRadiusM: 115_000,
   gciAlertRadiusM: 200_000,
   maxLeashM: 175_000,
   visualRangeM: 17_000,
   doctrine: 'sweep-intercept',
   patrolAltM: 6500,
+  patrolMach: 0.75,
+  interceptMach: [0.95, 1.4],
   radar: {
     name: 'N001 Mech (Slot Back II)',
     rwrSymbol: '27',
@@ -346,9 +314,9 @@ export const SU27_FIGHTER_SPEC: FighterAiSpec = {
   cockpit: { rearBlindHalfAngleDeg: 24, sideLookFactor: 0.95, visualReactionDelayS: 1.1, bellyBlindDeg: -22 },
   mixedSalvoDoctrine: true,
   preferSternConversion: true,
-  missiles: 2,
+  missiles: 4,
   missileWeaponId: 'r-73',
-  bvrMissiles: 2,
+  bvrMissiles: 4,
   bvrWeaponId: 'r-27r',
   bvrMinRangeM: 6_000,
   bvrMaxRangeM: 30_000,
@@ -362,23 +330,17 @@ export const MIG31_FIGHTER_SPEC: FighterAiSpec = {
   // Real-world 1986 MiG-31 Foxhound (only if Akureyri BIAR falls): Mach 2.35 high-altitude barrier interceptor,
   // RP-31 Zaslon PESA radar (stays active & relays APD-518 mini-GCI to radar-silent MiG-29/MiG-23 below!),
   // 4x R-33 SARH (8 G bomber-killer), heavy blind-six cockpit, NEVER turns into a close-in dogfight!
-  dryMassKg: 23_800,
-  wingAreaM2: 61.6,
-  clMax: 0.90,
-  cd0Subsonic: 0.016,
-  inducedK: 0.28,
-  maxThrustSlN: 304_000,
-  sfc: 0.000032,
   maxG: 4.8,
   maxMach: 2.35,
   startFuelKg: 12_500,
   bingoFuelKg: 2_600,
-  carrierDefenseRadiusM: 160_000,
   gciAlertRadiusM: 240_000,
   maxLeashM: 220_000,
   visualRangeM: 16_000,
   doctrine: 'bvr-barrier',
   patrolAltM: 9500,
+  patrolMach: 0.85,
+  interceptMach: [1.0, 2.0],
   radar: {
     name: 'RP-31 Zaslon PESA',
     rwrSymbol: '31',
@@ -410,23 +372,17 @@ export const LIGHTNING_F6_FIGHTER_SPEC: FighterAiSpec = {
   // Authentic BAC Lightning F.6 (twin Avon 302R reheated: 145.5 kN SL, 44.08 m2 60-deg notched delta, 6.5 G limit, Mach 2.05)
   // Built for high-speed QRA intercept & boom-and-zoom escort: dives from high cover onto Soviet blind-six,
   // fires Red Top / AIM-9L + twin 30mm ADENs, extends supersonically, and RTBs promptly at bingo fuel!
-  dryMassKg: 14_550,
-  wingAreaM2: 44.08,
-  clMax: 0.96,
-  cd0Subsonic: 0.015,
-  inducedK: 0.25,
-  maxThrustSlN: 145_540,
-  sfc: 0.000044,
   maxG: 6.5,
   maxMach: 2.05,
   startFuelKg: 4200,
   bingoFuelKg: 1150,
-  carrierDefenseRadiusM: 95_000,
   gciAlertRadiusM: 185_000,
   maxLeashM: 140_000,
   visualRangeM: 18_500,
   doctrine: 'escort-bnz',
   patrolAltM: 7500,
+  patrolMach: 0.85,
+  interceptMach: [0.95, 1.4],
   radar: {
     name: 'AI.23B Airpass',
     rwrSymbol: 'AI',
@@ -453,23 +409,17 @@ export const F15C_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'f-15c',
   // 1986 USAF 57th FIS F-15C Eagle (Keflavik): AN/APG-63 true digital look-down/shoot-down pulse-Doppler radar,
   // 360-deg bubble canopy (-24 deg belly limit, ±22 deg blind six), 4x Skyflash/AIM-7F class + 4x AIM-9L + 20mm M61.
-  dryMassKg: 13_200,
-  wingAreaM2: 56.5,
-  clMax: 1.32,
-  cd0Subsonic: 0.018,
-  inducedK: 0.16,
-  maxThrustSlN: 212_000,
-  sfc: 0.000031,
   maxG: 8.5,
   maxMach: 2.25,
   startFuelKg: 5800,
   bingoFuelKg: 1300,
-  carrierDefenseRadiusM: 120_000,
   gciAlertRadiusM: 220_000,
   maxLeashM: 190_000,
   visualRangeM: 18_000,
   doctrine: 'sweep-intercept',
   patrolAltM: 7600,
+  patrolMach: 0.75,
+  interceptMach: [0.95, 1.4],
   radar: {
     name: 'AN/APG-63',
     rwrSymbol: '15',
@@ -487,7 +437,7 @@ export const F15C_FIGHTER_SPEC: FighterAiSpec = {
   missiles: 4,
   missileWeaponId: 'aim-9l',
   bvrMissiles: 4,
-  bvrWeaponId: 'skyflash',
+  bvrWeaponId: 'aim-7m',
   bvrMinRangeM: 7_000,
   bvrMaxRangeM: 42_000,
   gunRounds: 940,
@@ -499,23 +449,17 @@ export const TORNADO_F3_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'tornado-f3',
   // 1986 RAF Tornado F.3 ADV: AI.24 Foxhunter Stage 1 PD radar + two-crew Pilot/Navigator lookout (0.70 dwell scale),
   // 4x Skyflash SARH + 4x AIM-9L + 27mm BK-27.
-  dryMassKg: 14_700,
-  wingAreaM2: 26.6,
-  clMax: 1.12,
-  cd0Subsonic: 0.016,
-  inducedK: 0.19,
-  maxThrustSlN: 148_000,
-  sfc: 0.000030,
   maxG: 7.0,
   maxMach: 2.0,
   startFuelKg: 5400,
   bingoFuelKg: 1200,
-  carrierDefenseRadiusM: 120_000,
   gciAlertRadiusM: 220_000,
   maxLeashM: 185_000,
   visualRangeM: 17_500,
   doctrine: 'bvr-barrier',
   patrolAltM: 8200,
+  patrolMach: 0.72,
+  interceptMach: [0.95, 1.3],
   radar: {
     name: 'AI.24 Foxhunter',
     rwrSymbol: 'F3',
@@ -545,23 +489,17 @@ export const F4J_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'f-4j',
   // 1986 USMC VMFA-232 F-4J Phantom II: AN/AWG-10 analog PD radar + Pilot/RIO two-crew scan (0.72 dwell scale),
   // 4x Skyflash/AIM-7 class + 4x AIM-9L + 20mm podded gun.
-  dryMassKg: 14_000,
-  wingAreaM2: 49.24,
-  clMax: 1.08,
-  cd0Subsonic: 0.020,
-  inducedK: 0.21,
-  maxThrustSlN: 159_000,
-  sfc: 0.000035,
   maxG: 6.8,
   maxMach: 1.95,
   startFuelKg: 5500,
   bingoFuelKg: 1250,
-  carrierDefenseRadiusM: 100_000,
   gciAlertRadiusM: 190_000,
   maxLeashM: 155_000,
   visualRangeM: 16_500,
   doctrine: 'slash-intercept',
   patrolAltM: 6000,
+  patrolMach: 0.75,
+  interceptMach: [0.92, 1.3],
   radar: {
     name: 'AN/AWG-10',
     rwrSymbol: 'F4',
@@ -591,23 +529,17 @@ export const SEA_HARRIER_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'sea-harrier',
   // 1986 RN Sea Harrier FRS.1: Ferranti Blue Fox non-PD monopulse radar (heavy land/sea clutter loss),
   // raised bubble canopy (-23 deg belly view), 2x AIM-9L + twin 30mm ADEN.
-  dryMassKg: 6_500,
-  wingAreaM2: 18.68,
-  clMax: 1.18,
-  cd0Subsonic: 0.023,
-  inducedK: 0.16,
-  maxThrustSlN: 95_600,
-  sfc: 0.000029,
   maxG: 6.5,
   maxMach: 0.96,
   startFuelKg: 2200,
   bingoFuelKg: 600,
-  carrierDefenseRadiusM: 68_000,
   gciAlertRadiusM: 150_000,
   maxLeashM: 95_000,
   visualRangeM: 17_000,
   doctrine: 'carrier-cap',
   patrolAltM: 4200,
+  patrolMach: 0.7,
+  interceptMach: [0.85, 0.9],
   radar: {
     name: 'Ferranti Blue Fox',
     rwrSymbol: 'SH',
@@ -869,6 +801,8 @@ export function evaluateFighterVisual(
     targetVisualAreaM2?: number;
     sunDir?: Vec3;
     visibilityFrac?: number;
+    /** Thickness of the target's condensation trail (0..1). Left out: guessed from its height. */
+    contrail?: number;
     los: LosTerrain | null;
     groundAt?: (x: number, y: number) => number;
   },
@@ -915,7 +849,8 @@ export function evaluateFighterVisual(
   const sunZ = opts.sunDir?.z ?? 0.5;
   const dayScale = daylightVisualFactor(sunZ, Boolean(opts.targetInReheat));
   const sizeScale = visualSizeFactor(opts.targetVisualAreaM2);
-  const contrailScale = (targetPos.z >= 7_800 && sunZ > 0.0) ? 1.28 : 1.0;
+  const contrail = opts.contrail ?? (targetPos.z >= 7_800 ? 1 : 0);
+  const contrailScale = sunZ > 0.0 ? 1 + 0.28 * clamp(contrail, 0, 1) : 1.0;
   let sunGlare = false;
   let glareScale = 1.0;
   if (opts.sunDir && sunZ > 0.05) {
@@ -926,7 +861,7 @@ export function evaluateFighterVisual(
     }
   }
 
-  const visClarity = clamp(opts.visibilityFrac ?? 1.0, 0.25, 1.0);
+  const visClarity = clamp(opts.visibilityFrac ?? 1.0, 0.02, 1.0);
   const aspectVisScale = cockpit && offNoseDeg > 55 ? cockpit.sideLookFactor : 1.0;
   const maxRangeM = spec.visualRangeM * aspectVisScale * camoScale * visClarity * dayScale * sizeScale * contrailScale * glareScale;
   if (R > maxRangeM) {
@@ -999,6 +934,10 @@ export function isInCockpitBlindSix(
 
 export interface FighterAiState {
   spec: FighterAiSpec;
+  /** The aeroplane: the player's flight model reading this type's aircraft.json (src/sim/ai/airframe.ts). */
+  airframe: AiAirframe;
+  /** Why the aeroplane hit the ground, the sea or broke up; null while it flies. */
+  crashed: string | null;
   mode: FighterAiMode;
   pos: Vec3;
   vel: Vec3;
@@ -1012,6 +951,8 @@ export interface FighterAiState {
   missilesLeft: number;
   /** Medium/long-range SARH BVR missiles left (R-24R / R-27R / R-33). */
   bvrMissilesLeft: number;
+  /** Which missile load the flight model was last given (set by the engagement). */
+  storesKey?: number;
   missileCooldownS: number;
   gunRoundsLeft: number;
   gunBurstLeftS: number;
@@ -1025,6 +966,8 @@ export interface FighterAiState {
   carrierTethered: boolean;
   /** True when this friendly NATO fighter (e.g. RAF Lightning F.6) is escorting the player's TSR-2 package. */
   escortPlayer?: boolean;
+  /** Phase of an escort's weave about its station, radians. */
+  weaveRad?: number;
   /** ID of the currently engaged enemy aircraft ('me' or another CombatTarget.id). */
   targetId?: string | null;
   /** Orbit angle (rad) while flying CAP / barrier patrol / high-cover escort. */
@@ -1071,9 +1014,25 @@ export interface FighterAiState {
   salvoExpireS?: number;
   /** Smoothed estimate of target velocity (m/s) for realistic deflection gunnery. */
   estTargetVel?: Vec3 | null;
+  /** Why he has decided to go home; once set it stays. */
+  leaving?: Leave;
+  /** Attack passes made (a break-away after having fired counts one). */
+  passesDone?: number;
+  firedSincePass?: boolean;
+  outnumberedS?: number;
+  /** Where the controller last sent him, and how long ago he lost the controller (s). */
+  lastOrder?: { pos: Vec3; ageS: number } | null;
+  /** How long the controller has had the shot set up, towards his order to fire. */
+  fireOrderS?: number;
+  /** Where he is hiding from a radar, and how long since he picked it. */
+  mask?: { pos: Vec3 | null; ageS: number } | null;
 }
 
 export interface FighterTargetCandidate {
+  /** How clear the air is along the line to it (0..1); cloud blocks eyes and optical sight. */
+  visibilityFrac?: number;
+  /** How clear the air is in the infrared band along the line to it (0..1); used by passive IRST. */
+  irVisibilityFrac?: number;
   id: string;
   name: string;
   pos: Vec3;
@@ -1082,6 +1041,8 @@ export interface FighterTargetCandidate {
   rcsM2: number;
   ecmDb: number;
   isFighter: boolean;
+  /** False only when an opposing fighter is known/seen to be unarmed; defaults to armed. */
+  armed?: boolean;
   isPlayer: boolean;
   isHighValue: boolean;
   /** Presented visual side/silhouette area (m²), scaling visual acquisition range. */
@@ -1094,6 +1055,8 @@ export interface FighterTargetCandidate {
   targetRadarLockingMe?: boolean;
   /** World-space forward boresight vector of this candidate's radar cone. */
   targetFwd?: Vec3;
+  /** How thick a condensation trail it is drawing (0..1). Left out: guessed from its height. */
+  contrail?: number;
 }
 
 export interface FighterTargetSelection {
@@ -1103,6 +1066,10 @@ export interface FighterTargetSelection {
   radarDetected: boolean;
   irstDetected: boolean;
   visualDetected: boolean;
+  /** Out of every sensor's sight, but remembered: the candidate's position is where it should be by now. */
+  remembered: boolean;
+  /** Enemy fighters he knows of within 20 km. */
+  knownFighters: number;
 }
 
 export interface MissileWezResult {
@@ -1132,6 +1099,16 @@ export function selectFighterTarget(
     sunDir?: Vec3;
     los: LosTerrain | null;
     groundAt: (x: number, y: number) => number;
+    /**
+     * What the pilot has picked up so far. With it, eyes, radar and infrared search take time, and a contact that slips out of view is
+     * remembered and carried on along its course. Without it every sensor answers at once.
+     */
+    senses?: { contacts: Map<string, Contact>; dt: number; skill: number };
+    /** What his element partner is going after, and whether the two attack together (Soviet drill). */
+    mateTargetId?: string | null;
+    pairAttacks?: boolean;
+    /** The other side's live surface-to-air missile cover. */
+    enemySamZones?: ReadonlyArray<SamThreatZone>;
   },
 ): FighterTargetSelection | null {
   if (candidates.length === 0) return null;
@@ -1143,41 +1120,57 @@ export function selectFighterTarget(
     z: Math.sin(st.pitchRad),
   };
   const fighterUp = fighterUpFromState(st);
-  const visClarity = clamp(opts.visibilityFrac ?? 1.0, 0.25, 1.0);
+  const visClarity = clamp(opts.visibilityFrac ?? 1.0, 0.02, 1.0);
   const emconSnap = spec.radar?.emconSnapRangeM ?? 0;
-  const hasExplicitGci = opts.gciVector !== undefined;
   const gciVec = opts.gciVector ?? null;
 
   let best: FighterTargetSelection | null = null;
   let bestScore = Infinity;
+  let knownFighters = 0;
+  let knownArmedFighters = 0;
+  const style = fighterStyle(spec.aircraftId);
+  // What he could make flat out, low down: enough to tell a chase he can never win.
+  const topMs = clamp((spec.interceptMach?.[0] ?? 0.92) * 408, 250, 450);
 
-  for (const c of candidates) {
-    const to = sub(c.pos, st.pos);
-    const dist = length(to);
+  // Pass 1: evaluate real sensors & contact memory for every candidate so `knownFighters` and `pairAttacks`
+  // use this exact tick's sensed air picture (zero ESP, zero 1-tick lag).
+  const sensed: Array<{
+    c: FighterTargetCandidate;
+    dist: number;
+    offNoseDeg: number;
+    gciMatch: boolean;
+    visualDetected: boolean;
+    irstDetected: boolean;
+    radarDetected: boolean;
+    remembered: boolean;
+  }> = [];
+
+  for (let c of candidates) {
+    let to = sub(c.pos, st.pos);
+    let dist = length(to);
     const dir = dist > 1 ? scale(to, 1 / dist) : curFwd;
     const offNoseDeg = Math.acos(clamp(dot(curFwd, dir), -1, 1)) / DEG;
-    const distFromHome = Math.hypot(c.pos.x - st.homePos.x, c.pos.y - st.homePos.y);
 
-    const gciMatch = hasExplicitGci
-      ? Boolean(gciVec && gciVec.targetId === c.id)
-      : (st.carrierTethered ? distFromHome <= spec.carrierDefenseRadiusM : dist <= spec.carrierDefenseRadiusM);
+    const gciMatch = Boolean(gciVec && gciVec.targetId === c.id);
 
-    const visualDetected = evaluateFighterVisual(spec, st.pos, curFwd, c.pos, {
+    const visualCheck = evaluateFighterVisual(spec, st.pos, curFwd, c.pos, {
       fighterUp,
       targetInReheat: c.inReheat,
       targetVisualAreaM2: c.visualAreaM2,
       sunDir: opts.sunDir,
-      visibilityFrac: visClarity,
+      visibilityFrac: c.visibilityFrac ?? visClarity,
+      contrail: c.contrail,
       los: opts.los,
       groundAt: opts.groundAt,
-    }).detected;
+    });
+    let visualDetected = visualCheck.detected;
 
-    const irstDetected = Boolean(
+    let irstDetected = Boolean(
       spec.irst && opts.hostilitiesOpen
       && evaluateFighterIrst(spec.irst, st.pos, curFwd, c.pos, c.vel, {
         fighterUp,
         targetInReheat: c.inReheat,
-        visibilityFrac: visClarity,
+        visibilityFrac: c.irVisibilityFrac ?? c.visibilityFrac ?? visClarity,
         los: opts.los,
         groundAt: opts.groundAt,
       }).detected,
@@ -1185,9 +1178,9 @@ export function selectFighterTarget(
 
     const canEmitForCand = Boolean(
       spec.radar && opts.hostilitiesOpen
-      && (st.radarEmitting || gciVec?.coarse || !emconSnap || !hasExplicitGci || !gciVec || dist <= emconSnap),
+      && (st.radarEmitting || gciVec?.coarse || !emconSnap || !gciVec || dist <= emconSnap),
     );
-    const radarDetected = Boolean(
+    let radarDetected = Boolean(
       spec.radar && canEmitForCand
       && evaluateFighterRadar(spec.radar, st.pos, st.vel, curFwd, c.pos, c.vel, {
         targetRcsM2: c.rcsM2,
@@ -1211,8 +1204,49 @@ export function selectFighterTarget(
       : { detected: false, locking: false };
     const rwrDetected = rwrWarn.locking || (rwrWarn.detected && !gciVec && dist <= 68_000);
 
-    if (!gciMatch && !visualDetected && !irstDetected && !radarDetected && !rwrDetected) continue;
+    let remembered = false;
+    if (opts.senses) {
+      let contact = opts.senses.contacts.get(c.id);
+      if (!contact) opts.senses.contacts.set(c.id, (contact = newContact(c.pos, c.vel)));
+      const cued = gciMatch || rwrDetected;
+      const known = stepContact(contact, {
+        pos: c.pos,
+        vel: c.vel,
+        visual: visualCheck.detected,
+        visualNeedS: spotTimeS(visualCheck.rangeM, visualCheck.maxRangeM, {
+          cued: cued || contact.radar.held || contact.irst.held,
+          skill: opts.senses.skill,
+          slow: visualCheck.lookDownCamo ? 1.5 * (spec.cockpit?.crewVisualDwellScale ?? 1) : 1,
+        }),
+        radar: radarDetected,
+        irst: irstDetected,
+        cued,
+        skill: opts.senses.skill,
+      }, opts.senses.dt);
+      visualDetected = known.visual;
+      radarDetected = known.radar;
+      irstDetected = known.irst;
+      remembered = known.memory;
+      if (remembered && !gciMatch && !rwrDetected) {
+        // Nothing has it now: he goes on towards where it should be.
+        const pos = rememberedPosition(contact);
+        c = { ...c, pos, vel: contact.lastVel };
+        to = sub(pos, st.pos);
+        dist = length(to);
+      }
+    }
 
+    if (!gciMatch && !visualDetected && !irstDetected && !radarDetected && !rwrDetected && !remembered) continue;
+    if (c.isFighter && !c.isHighValue && dist < 20_000) {
+      knownFighters++;
+      if (c.armed !== false) knownArmedFighters++;
+    }
+    sensed.push({ c, dist, offNoseDeg, gciMatch, visualDetected, irstDetected, radarDetected, remembered });
+  }
+
+  // Pass 2: score only the contacts actually sensed; Soviet pair-attack yields when an armed enemy fighter is sensed within 20 km.
+  const effectivePairAttacks = Boolean(opts.pairAttacks) && knownArmedFighters === 0;
+  for (const { c, dist, offNoseDeg, gciMatch, visualDetected, irstDetected, radarDetected, remembered } of sensed) {
     const detectedBy: FighterTargetSelection['detectedBy'] = radarDetected
       ? 'radar'
       : irstDetected
@@ -1225,7 +1259,9 @@ export function selectFighterTarget(
 
     const sensorScale = (radarDetected || irstDetected || visualDetected)
       ? 0.62
-      : gciMatch
+      : remembered && !gciMatch
+        ? 1.2
+        : gciMatch
         ? (gciVec?.coarse ? 1.40 : (gciVec && !gciVec.fresh ? 1.28 : 0.95))
         : (c.targetRadarLockingMe ? 0.90 : 1.18);
     const geomScale = 1 + (offNoseDeg / 180) * 0.45;
@@ -1236,16 +1272,30 @@ export function selectFighterTarget(
         : !c.isFighter
           ? 1.15
           : 0.95;
-    const deconflictScale = (opts.alliedTargetIds?.has(c.id) && candidates.length > 1) ? 1.55 : 1.0;
+    const mateTarget = opts.mateTargetId === c.id;
+    const deconflictScale = (opts.alliedTargetIds?.has(c.id) && candidates.length > 1 && !(mateTarget && effectivePairAttacks)) ? 1.55 : 1.0;
+    const worth = targetWorth({
+      style,
+      isFighter: c.isFighter,
+      isHighValue: c.isHighValue,
+      rangeM: dist,
+      threatensMe: c.isFighter && threatens(st.pos, c.pos, c.vel),
+      mateTarget,
+      pairAttacks: effectivePairAttacks,
+      hopelessChase: hopelessChase(st.pos, c.pos, c.vel, topMs),
+      underEnemySams: Boolean(opts.enemySamZones?.some((z) => Math.hypot(c.pos.x - z.pos.x, c.pos.y - z.pos.y) < z.maxRangeM * 0.8)),
+      leashUse: Math.hypot(c.pos.x - st.homePos.x, c.pos.y - st.homePos.y) / Math.max(1, spec.maxLeashM),
+    }) * (style.controlled && gciMatch ? 0.8 : 1);
     const allyDefenseScale = c.threateningAlly ? 0.55 : 1.0;
     const stickinessScale = st.targetId === c.id ? 0.78 : 1.0;
-    const score = dist * sensorScale * geomScale * roleScale * deconflictScale * allyDefenseScale * stickinessScale;
+    const score = dist * sensorScale * geomScale * roleScale * deconflictScale * allyDefenseScale * stickinessScale * worth;
 
     if (score < bestScore) {
       bestScore = score;
-      best = { candidate: c, detectedBy, gciMatch, radarDetected, irstDetected, visualDetected };
+      best = { candidate: c, detectedBy, gciMatch, radarDetected, irstDetected, visualDetected, remembered, knownFighters: 0 };
     }
   }
+  if (best) best.knownFighters = knownFighters;
   return best;
 }
 
@@ -1321,6 +1371,8 @@ export function evaluateMissileWez(opts: {
 }
 
 export interface FighterAiStepInput {
+  /** What his senses have actually picked up of the target (see `senses` in selectFighterTarget). Left out: every sensor answers at once. */
+  acquired?: { visual: boolean; radar: boolean; irst: boolean; memory: boolean };
   dt: number;
   hostilitiesOpen: boolean;
   /** Engaged target position (player aircraft, or opponent AI aircraft in team-vs-team combat). */
@@ -1337,11 +1389,13 @@ export interface FighterAiStepInput {
   carrierPos: Vec3 | null;
   /** Live escorted friendly position (e.g. player's TSR-2) for RAF Lightning F.6 escort flights. */
   escortAnchorPos?: Vec3 | null;
+  /** That aircraft's velocity, so the escort can hold station on it. */
+  escortAnchorVel?: Vec3 | null;
   /**
    * Live Soviet shipborne / land EWR / MiG-31 airborne GCI vector (from NavalRadarNetwork).
    * - `NavalGciVector`: Soviet GCI has a confirmed (or coasting) track and is vectoring this fighter.
-   * - `null`: GCI network is active, and NO ship/EWR/MiG-31 currently sees an intruder in range.
-   * - `undefined`: Legacy standalone call without NavalRadarNetwork (falls back to carrierDefenseRadiusM).
+   * - `null` or omitted: no controller is directing this fighter (no network, or no track in range).
+   *   It then knows only what its own eyes, radar, infrared search and warning receiver find.
    */
   gciVector?: NavalGciVector | null;
   /** True if this fighter currently has a live SARH missile in flight requiring STT illumination. */
@@ -1352,14 +1406,18 @@ export interface FighterAiStepInput {
   missileThreatPos?: Vec3 | null;
   /** True if the closing missile is passive IR (Red Top / AIM-9L / R-60M / R-73) with no RWR launch warning. */
   missileThreatIsIr?: boolean;
+  /** True when caller (`Engagement.pilotKnowsOfMissile`) has already applied cockpit reaction delay. */
+  missileAlreadyReacted?: boolean;
   /** True if the closing missile is a radar-guided SAM — beams emitter & dives under radar floor. */
   missileThreatIsSam?: boolean;
   /** Optional SAM fire-control radar origin so fighter beams 90 deg to the emitter radar. */
   samEmitterPos?: Vec3 | null;
   /** Active unsuppressed hostile SAM threat rings to avoid when not in active defensive evasion. */
   samThreatZones?: ReadonlyArray<SamThreatZone>;
-  /** Optical/IR atmospheric clarity (0..1) for IRST and visual pickup degradation in Icelandic cloud/rain. */
+  /** Optical atmospheric clarity (0..1) for visual pickup degradation in Icelandic cloud/rain. */
   visibilityFrac?: number;
+  /** Infrared atmospheric clarity (0..1) for IRST pickup degradation in cloud/rain. */
+  irVisibilityFrac?: number;
   /** Target presented visual cross-section (m²) & world sun direction for night/glare/contrail checks. */
   playerVisualAreaM2?: number;
   sunDir?: Vec3;
@@ -1375,6 +1433,8 @@ export interface FighterAiStepInput {
   alliedMissileClosing?: boolean;
   /** Optional airframe damage effects (reduced lift, control authority, thrust, engine fire, extra drag, fuel leak). */
   airframeFx?: AirframeFx | null;
+  /** Mortally damaged: break off and head home. */
+  crippled?: boolean;
   /** Optional damaged weapon/radar availability flags. */
   weaponAvail?: AiWeaponAvailability;
   /** True if this fighter currently carries live IR flares (enables throttle-chop IR defense). */
@@ -1385,6 +1445,14 @@ export interface FighterAiStepInput {
   groundAt: (x: number, y: number) => number;
   /** Skill scale from campaign difficulty (0.65 rookie .. 1.15 ace). */
   skill: number;
+  /** Enemy and friendly fighters (himself included) he knows of close by. Left out: he does not weigh the odds. */
+  odds?: { enemies: number; friends: number } | null;
+  /** In a pair attacking one target: the one further off swings wide while the nearer goes in. */
+  pairSupport?: boolean;
+  /** Thickness of the target's condensation trail (0..1). */
+  playerContrail?: number;
+  /** Where a sweeping fighter's controller last reported the enemy, when there is nothing to intercept yet. */
+  sweepToward?: Vec3 | null;
 }
 
 export interface FighterAiStepOutput {
@@ -1397,18 +1465,34 @@ export interface FighterAiStepOutput {
   modeChanged: FighterAiMode | null;
 }
 
+/** An escort's station: this far behind the aircraft it covers, weaving this far either side, once in this many seconds. */
+const ESCORT_TRAIL_M = 1_500;
+const ESCORT_WEAVE_M = 2_500;
+const ESCORT_WEAVE_PERIOD_S = 70;
+/** Throttle while breaking against a heat-seeking missile with flares to drop (0 idle, 1 military). */
+const FLARE_DEFENCE_POWER = 0.3;
+/** Inside this distance of its target an intercepting aircraft goes to full power. */
+const FULL_POWER_RANGE_M = 25_000;
+/** A controlled pilot who loses his controller flies the last order this long, then searches round it this long (s). Estimated. */
+const LAST_ORDER_S = 75;
+const SEARCH_S = 75;
+/** Inside this distance he does not break off for being outnumbered (estimated). */
+const ROOM_TO_LEAVE_M = 8_000;
+
 export function createFighterAi(
   pos: Vec3,
   headingRad: number,
   speedMs: number,
   homePos: Vec3,
   carrierTethered: boolean,
-  spec: FighterAiSpec = YAK38_FIGHTER_SPEC,
+  spec: FighterAiSpec,
+  aircraft: AircraftSpec,
 ): FighterAiState {
   const sp = clamp(speedMs, 145, Math.max(320, spec.maxMach * 300));
   const vel: Vec3 = { x: Math.sin(headingRad) * sp, y: Math.cos(headingRad) * sp, z: 0 };
-  return {
+  const pilot: Omit<FighterAiState, 'airframe'> = {
     spec,
+    crashed: null,
     mode: 'cap',
     pos: { ...pos },
     vel,
@@ -1450,14 +1534,24 @@ export function createFighterAi(
     salvoExpireS: 0,
     estTargetVel: null,
   };
+  const state = pilot as FighterAiState;
+  state.airframe = createAiAirframe(aircraft, state);
+  return state;
 }
 
-function wrapPi(a: number): number {
-  let r = a;
-  while (r > Math.PI) r -= Math.PI * 2;
-  while (r < -Math.PI) r += Math.PI * 2;
-  return r;
+/** The best pilots follow down to about 200 ft, average ones to about 500 ft, weak ones to about 1,000 ft (skill as the difficulty sets it). */
+export function lowFlyingFloorM(skill: number): number {
+  return skill >= 1.2 ? 61 : skill >= 0.9 ? 152 : 305;
 }
+
+/** Seconds the controller takes, with the shot set up, to pass the order to fire (estimated). */
+export const FIRE_ORDER_S = 3;
+/** Range inside which he orders a heat missile shot on an intercept (estimated). */
+const IR_ORDER_RANGE_M = 8_000;
+/** How far a sweeping fighter moves his patrol forward (estimated). */
+export const SWEEP_AHEAD_M = 40_000;
+/** Above this height there is no ground to hide behind (estimated). */
+const MASK_BELOW_AGL_M = 2_500;
 
 /** Step one physics + tactical AI tick for a carrier-defense or Soviet/NATO interceptor. */
 export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): FighterAiStepOutput {
@@ -1494,7 +1588,6 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   const toPlayer = sub(inp.playerPos, st.pos);
   const distToPlayer = length(toPlayer);
   const distFromHome = Math.hypot(st.pos.x - st.homePos.x, st.pos.y - st.homePos.y);
-  const playerDistFromHome = Math.hypot(inp.playerPos.x - st.homePos.x, inp.playerPos.y - st.homePos.y);
 
   const cosP0 = Math.cos(st.pitchRad);
   const curFwd: Vec3 = {
@@ -1508,10 +1601,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   const thrustFrac = fx && fx.thrust.length > 0 ? clamp(fx.thrust.reduce((a, b) => a + b, 0) / fx.thrust.length, 0, 1) : 1;
   const engineBurning = Boolean(fx?.engineFire.some(Boolean));
   const liftFrac = fx ? clamp((fx.liftLeft + fx.liftRight) * 0.5, 0, 1) : 1;
-  const liftImbal = fx ? (fx.liftLeft - fx.liftRight) * 0.5 : 0;
   const pitchAuth = fx ? clamp(fx.pitch * Math.max(0.25, fx.controlRate), 0.05, 1) : 1;
-  const rollAuth = fx ? clamp(fx.roll * Math.max(0.25, fx.controlRate), 0.05, 1) : 1;
-  const yawAuth = fx ? clamp(fx.yaw * Math.max(0.25, fx.controlRate), 0.05, 1) : 1;
   const severelyHurt = thrustFrac <= 0.1 || liftFrac < 0.55 || pitchAuth < 0.35;
 
   const irOp = inp.weaponAvail?.irOperable ?? true;
@@ -1519,7 +1609,9 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   const gunOp = inp.weaponAvail?.gunOperable ?? true;
   const radarOp = inp.weaponAvail?.radarOperable ?? true;
 
-  const bingo = st.fuelKg <= spec.bingoFuelKg || severelyHurt;
+  const style = fighterStyle(spec.aircraftId);
+  // An escort stays with its charge to the ordinary reserve; others of a cautious type leave sooner.
+  const bingo = st.fuelKg <= spec.bingoFuelKg * (st.escortPlayer ? 1 : style.fuelMargin) || severelyHurt;
   const abortDamaged = (!radarOp && st.bvrMissilesLeft > 0 && st.missilesLeft === 0)
     || engineBurning
     || ((fx?.fuelLeakKgS ?? 0) > 1.5);
@@ -1531,18 +1623,13 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       ? distFromHome > Math.min(spec.maxLeashM, 75_000)
       : distFromHome > Math.max(spec.maxLeashM, 110_000);
 
-  const hasExplicitGci = inp.gciVector !== undefined;
   const gciVec = inp.gciVector ?? null;
-  const gciDetected = hasTarget && (hasExplicitGci
-    ? gciVec !== null
-    : (st.carrierTethered
-        ? (inp.carrierPos !== null && playerDistFromHome <= spec.carrierDefenseRadiusM)
-        : distToPlayer <= spec.carrierDefenseRadiusM));
+  const gciDetected = hasTarget && gciVec !== null;
 
   // Constant Peg cockpit visibility, fuselage belly blind zone & look-down ground camouflage
   const cockpit = spec.cockpit;
   const fighterUp = fighterUpFromState(st);
-  const visClarity = clamp(inp.visibilityFrac ?? 1.0, 0.25, 1.0);
+  const visClarity = clamp(inp.visibilityFrac ?? 1.0, 0.02, 1.0);
   const visCheck = hasTarget
     ? evaluateFighterVisual(spec, st.pos, curFwd, inp.playerPos, {
         fighterUp,
@@ -1550,12 +1637,15 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         targetVisualAreaM2: inp.playerVisualAreaM2,
         sunDir: inp.sunDir,
         visibilityFrac: visClarity,
+        contrail: inp.playerContrail,
         los: inp.los,
         groundAt: inp.groundAt,
       })
     : null;
   let visualDetected = false;
-  if (visCheck?.detected) {
+  if (inp.acquired) {
+    visualDetected = Boolean(visCheck?.detected) && inp.acquired.visual;
+  } else if (visCheck?.detected) {
     if (!visCheck.lookDownCamo) {
       visualDetected = true;
       st.visualDwellS = Math.min(3, (st.visualDwellS ?? 0) + dt);
@@ -1569,16 +1659,17 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   }
 
   // Passive IRST check (TP-23M / OLS-29 / OEPS-27) — ZERO RWR signature, nose-radome mask & look-down thermal clutter
+  const irClarity = clamp(inp.irVisibilityFrac ?? inp.visibilityFrac ?? 1.0, 0.02, 1.0);
   const irstCheck = (spec.irst && hasTarget && inp.hostilitiesOpen && !bingo && !pastLeash)
     ? evaluateFighterIrst(spec.irst, st.pos, curFwd, inp.playerPos, inp.playerVel, {
         fighterUp,
         targetInReheat: inp.playerInReheat,
-        visibilityFrac: visClarity,
+        visibilityFrac: irClarity,
         los: inp.los,
         groundAt: inp.groundAt,
       })
     : null;
-  const irstDetected = Boolean(irstCheck?.detected);
+  const irstDetected = Boolean(irstCheck?.detected) && (inp.acquired?.irst ?? true);
 
   // SPO-15 Berioza / RWR counter-detection when the target is actively radiating toward this fighter
   const rwrWarn = (hasTarget && inp.hostilitiesOpen && inp.playerRadarEmitting)
@@ -1605,7 +1696,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   const emconSnap = spec.radar?.emconSnapRangeM ?? 0;
   if (!spec.radar || !radarOp || !inp.hostilitiesOpen || bingo || pastLeash || !hasTarget) {
     st.radarEmitting = false;
-  } else if (emconSnap > 0 && hasExplicitGci && gciDetected && !coarseGci && !rwrAlertActive && !inp.sarhMissileInFlight && distToPlayer > emconSnap) {
+  } else if (emconSnap > 0 && gciDetected && !coarseGci && !rwrAlertActive && !inp.sarhMissileInFlight && distToPlayer > emconSnap) {
     st.radarEmitting = false;
   } else {
     st.radarEmitting = true;
@@ -1621,7 +1712,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         groundAt: inp.groundAt,
       })
     : null;
-  const radarDetected = Boolean(radarCheck?.detected);
+  const radarDetected = Boolean(radarCheck?.detected) && (inp.acquired?.radar ?? true);
   st.coarseSearchActive = coarseGci && !radarDetected && !irstDetected && !visualDetected;
 
   st.gciAlerted = inp.hostilitiesOpen && gciDetected && !bingo && !outOfWeapons && !pastLeash;
@@ -1629,30 +1720,59 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   st.gciRadarName = st.gciAlerted ? (gciVec?.radarName ?? 'Air-Search Radar') : null;
   st.gciCoasting = st.gciAlerted && Boolean(gciVec && !gciVec.fresh);
 
+  if (style.controlled) {
+    if (gciVec && inp.hostilitiesOpen) st.lastOrder = { pos: { ...gciVec.interceptPos }, ageS: 0 };
+    else if (st.lastOrder) st.lastOrder.ageS += dt;
+    if (st.lastOrder && (st.lastOrder.ageS > LAST_ORDER_S + SEARCH_S || st.leaving || bingo)) st.lastOrder = null;
+  }
+
   const targetAlive = gciVec ? (gciVec.isPlayer ? inp.playerAlive : true) : hasTarget;
   const canEngage = inp.hostilitiesOpen && targetAlive && !bingo && !outOfWeapons && !pastLeash
-    && (gciDetected || radarDetected || irstDetected || visualDetected || rwrAlertActive);
+    && (gciDetected || radarDetected || irstDetected || visualDetected || rwrAlertActive || Boolean(inp.acquired?.memory && hasTarget));
 
   // BVR-barrier (MiG-31), slash-intercept (MiG-23MLD), and escort-bnz (Lightning F.6) extend supersonically instead of turning slow!
-  const avoidsTurnfight = doctrine === 'bvr-barrier' || doctrine === 'slash-intercept' || doctrine === 'escort-bnz';
+  const avoidsTurnfight = style.closeFight !== 'turn';
   if (avoidsTurnfight && canEngage && !inp.sarhMissileInFlight) {
-    const tooClose = doctrine === 'bvr-barrier' ? distToPlayer < 9_500 : doctrine === 'escort-bnz' ? distToPlayer < 1_600 : distToPlayer < 2_400;
-    const passingAbeam = distToPlayer < 5_000 && dot(curFwd, normalize(toPlayer)) < 0.05;
+    const tooClose = distToPlayer < style.breakAwayM;
+    const passingAbeam = distToPlayer < Math.max(5_000, style.breakAwayM) && dot(curFwd, normalize(toPlayer)) < 0.05;
     if (tooClose || passingAbeam) {
-      st.extendTimerS = doctrine === 'bvr-barrier' ? 18 : doctrine === 'escort-bnz' ? 12 : 11;
+      if (st.extendTimerS <= 0 && st.firedSincePass) {
+        st.passesDone = (st.passesDone ?? 0) + 1;
+        st.firedSincePass = false;
+      }
+      st.extendTimerS = style.breakAwayS;
+    }
+  }
+
+  // Whether to stay. An escort does not leave the aircraft it covers for any of these.
+  if (!st.leaving && !st.escortPlayer && inp.hostilitiesOpen && hasTarget && st.extendTimerS <= 0 && !inp.sarhMissileInFlight) {
+    const why = reasonToLeave({
+      style,
+      passesDone: st.passesDone ?? 0,
+      enemies: inp.odds?.enemies ?? 0,
+      friends: inp.odds?.friends ?? 1,
+      hasMissiles: (irOp && st.missilesLeft > 0) || (bvrOp && st.bvrMissilesLeft > 0) || (spec.missiles + (spec.bvrMissiles ?? 0)) === 0,
+    });
+    // Turning his back on an enemy already close would only give him the shot: odds count while there is room to get away.
+    if (why === 'outnumbered' && distToPlayer > ROOM_TO_LEAVE_M) {
+      st.outnumberedS = (st.outnumberedS ?? 0) + dt;
+      if (st.outnumberedS >= 4) st.leaving = why;
+    } else {
+      st.outnumberedS = 0;
+      if (why !== 'outnumbered') st.leaving = why;
     }
   }
 
   const closeMerge = !avoidsTurnfight && (
     visualDetected
     || (irstDetected && distToPlayer <= 10_000)
-    || (gciDetected && !coarseGci && (!gciVec || (gciVec.isPlayer && gciVec.fresh)) && distToPlayer <= 16_000 && (!inp.los || lineOfSight(inp.los, st.pos, inp.playerPos, { k: K_OPTICAL }).clear))
+    || (radarDetected && distToPlayer <= 8_000)
   );
 
-  // Cockpit blind-six reaction lag against silent IR bounces (e.g. Lightning F.6 Red Top from high six!)
+  // Cockpit blind-six reaction lag against silent IR bounces (only when caller hasn't already applied reaction latency)
   let defensiveBreak = false;
   if (inp.missileThreatClosing && inp.hostilitiesOpen) {
-    const mInBlindSix = Boolean(
+    const mInBlindSix = !inp.missileAlreadyReacted && Boolean(
       inp.missileThreatIsIr && inp.missileThreatPos && cockpit
       && isInCockpitBlindSix(st.pos, curFwd, inp.missileThreatPos, cockpit.rearBlindHalfAngleDeg),
     );
@@ -1670,7 +1790,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
 
   if (defensiveBreak) {
     st.mode = 'defensive';
-  } else if (bingo || abortDamaged || pastLeash || (outOfWeapons && (st.carrierTethered || doctrine === 'bvr-barrier' || doctrine === 'escort-bnz'))) {
+  } else if (inp.crippled || bingo || abortDamaged || pastLeash || (st.leaving && st.extendTimerS <= 0) || (outOfWeapons && (st.carrierTethered || doctrine === 'bvr-barrier' || doctrine === 'escort-bnz'))) {
     st.mode = 'rtb';
   } else if (st.extendTimerS > 0 && canEngage && !inp.sarhMissileInFlight) {
     st.mode = 'extend';
@@ -1680,6 +1800,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     st.mode = 'cap';
   }
   if (st.mode !== prevMode) out.modeChanged = st.mode;
+  if (st.mode !== 'defensive') st.mask = null;
 
   st.radarLocked = radarDetected && (st.mode === 'intercept' || st.mode === 'dogfight');
   st.irstLocked = irstDetected && (st.mode === 'intercept' || st.mode === 'dogfight');
@@ -1692,10 +1813,16 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     st.shotAcquireS = Math.max(0, (st.shotAcquireS ?? 0) - dt * 1.5);
   }
 
+  // How low he is prepared to follow, above the ground under him: it is the pilot's nerve, not a limit of the aeroplane.
+  const floorAgl = lowFlyingFloorM(inp.skill);
+  const floorZ = Math.max(0, inp.groundAt(st.pos.x, st.pos.y)) + floorAgl;
+
   // ---- 2. Desired Steering Target & Throttle ----
   let targetPos: Vec3;
   let throttle = 0.78;
   let desiredMaxG = 3.5;
+  // The true airspeed to hold (null: use full or flare-defence power).
+  let holdSpeedMs: number | null = null;
 
   if (st.disorientedS > 0 && st.mode !== 'defensive') {
     // Welded-wing disorientation right after flight lead is shot down: brief hesitation before regaining SA
@@ -1730,6 +1857,18 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         y: st.pos.y + Math.cos(breakHdg) * 4000,
         z: Math.max(400, st.pos.z - 500),
       };
+      // A heat seeker still a long way off: run from it.
+      if (dragNotBreak(st.pos, inp.missileThreatPos, Boolean(inp.missileThreatIsIr))) {
+        targetPos = { ...awayFrom(st.pos, inp.missileThreatPos!, 6000), z: Math.max(400, st.pos.z - 500) };
+      }
+    }
+    // Against a radar, put a hill in the way if there is one close by (looked for once a second).
+    const radarThreat = inp.missileThreatIsSam || !inp.missileThreatIsIr;
+    const emitter = (inp.missileThreatIsSam ? inp.samEmitterPos : null) ?? inp.missileThreatPos ?? null;
+    if (radarThreat && emitter && st.pos.z - Math.max(0, inp.groundAt(st.pos.x, st.pos.y)) < MASK_BELOW_AGL_M) {
+      if (!st.mask || st.mask.ageS > 1) st.mask = { pos: maskingPoint(st.pos, emitter, inp.groundAt, st.breakSign), ageS: 0 };
+      st.mask.ageS += dt;
+      if (st.mask.pos) targetPos = st.mask.pos;
     }
     // Chop out of reheat during an IR missile defensive flare break so flares aren't overpowered by glowing afterburners
     throttle = (inp.missileThreatIsIr && !inp.missileThreatIsSam && inp.hasFlares) ? 0.35 : 1.0;
@@ -1749,15 +1888,63 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     targetPos = { x: rtb.x, y: rtb.y, z: 2200 };
     throttle = 0.74;
     desiredMaxG = 2.4;
+  } else if (st.mode === 'cap' && st.escortPlayer && inp.escortAnchorPos && inp.escortAnchorVel
+    && Math.hypot(inp.escortAnchorVel.x, inp.escortAnchorVel.y) > 110) {
+    // Escort station on a moving aircraft: just behind and well above it, weaving from side to side to stay near its speed.
+    const av = inp.escortAnchorVel;
+    const aSpd = Math.hypot(av.x, av.y);
+    const ux = av.x / aSpd;
+    const uy = av.y / aSpd;
+    st.weaveRad = (st.weaveRad ?? 0) + dt * ((2 * Math.PI) / ESCORT_WEAVE_PERIOD_S);
+    const side = Math.sin(st.weaveRad) * ESCORT_WEAVE_M;
+    const stationX = inp.escortAnchorPos.x - ux * ESCORT_TRAIL_M;
+    const stationY = inp.escortAnchorPos.y - uy * ESCORT_TRAIL_M;
+    const alongM = (stationX - st.pos.x) * ux + (stationY - st.pos.y) * uy;
+    const offM = Math.hypot(stationX - st.pos.x, stationY - st.pos.y);
+    // Far off station: head for where it is going to be. Near it: fly its heading, easing onto the weave line.
+    const leadM = offM > 8_000 ? clamp(offM * 0.5, 2_000, 20_000) : 5_000;
+    targetPos = {
+      x: stationX + ux * leadM + uy * side,
+      y: stationY + uy * leadM - ux * side,
+      z: clamp(inp.escortAnchorPos.z + 2200, 3000, 9500),
+    };
+    holdSpeedMs = clamp(aSpd + alongM * 0.02, 0.6 * atmosphere(Math.max(0, st.pos.z)).soundSpeed, aSpd + 90);
+    throttle = 0.9;
+    desiredMaxG = 3.0;
+  } else if (st.mode === 'cap' && style.controlled && !gciVec && st.lastOrder && st.lastOrder.ageS > 0) {
+    // The controller has gone quiet: fly his last order, then search round it, then go back to the patrol.
+    const o = st.lastOrder;
+    if (o.ageS < LAST_ORDER_S) {
+      targetPos = { ...o.pos, z: Math.max(o.pos.z, floorZ) };
+    } else {
+      st.capAngleRad += (st.speedMs / 6000) * dt;
+      targetPos = { x: o.pos.x + Math.cos(st.capAngleRad) * 6000, y: o.pos.y + Math.sin(st.capAngleRad) * 6000, z: Math.max(o.pos.z, floorZ) };
+    }
+    holdSpeedMs = 0.85 * atmosphere(Math.max(0, st.pos.z)).soundSpeed;
+    throttle = 0.9;
+    desiredMaxG = 3.0;
   } else if (st.mode === 'cap') {
+    // A sweeping fighter moves his patrol out toward the last report, ahead of the rest.
+    let cx = st.homePos.x;
+    let cy = st.homePos.y;
+    if (style.sweeps && inp.sweepToward) {
+      const ex = inp.sweepToward.x - cx;
+      const ey = inp.sweepToward.y - cy;
+      const e = Math.hypot(ex, ey);
+      if (e > 1) {
+        const fwdM = Math.min(SWEEP_AHEAD_M, e * 0.5);
+        cx += (ex / e) * fwdM;
+        cy += (ey / e) * fwdM;
+      }
+    }
     const capR = st.escortPlayer ? 11_000 : st.carrierTethered ? 12_000 : (doctrine === 'bvr-barrier' ? 35_000 : 20_000);
     st.capAngleRad += (st.speedMs / capR) * dt;
     const capZ = st.escortPlayer
       ? clamp(st.homePos.z + 2200, 4500, 9500)
       : (spec.patrolAltM ?? (st.carrierTethered ? 3500 : 5000));
     targetPos = {
-      x: st.homePos.x + Math.cos(st.capAngleRad) * capR,
-      y: st.homePos.y + Math.sin(st.capAngleRad) * capR,
+      x: cx + Math.cos(st.capAngleRad) * capR,
+      y: cy + Math.sin(st.capAngleRad) * capR,
       z: capZ,
     };
     throttle = 0.72;
@@ -1772,7 +1959,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       targetPos = {
         x: st.pos.x + Math.sin(crankHdg) * aimDist,
         y: st.pos.y + Math.cos(crankHdg) * aimDist,
-        z: clamp(doctrine === 'bvr-barrier' ? Math.max(7500, inp.playerPos.z + 1500) : inp.playerPos.z + 600, 500, 12_000),
+        z: clamp(doctrine === 'bvr-barrier' ? Math.max(7500, inp.playerPos.z + 1500) : inp.playerPos.z + 600, Math.max(500, floorZ), 12_000),
       };
       throttle = 0.92;
       desiredMaxG = 3.0;
@@ -1794,7 +1981,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       targetPos = {
         x: inp.playerPos.x + inp.playerVel.x * leadT * 0.55 - tvx * behind,
         y: inp.playerPos.y + inp.playerVel.y * leadT * 0.55 - tvy * behind,
-        z: clamp(inp.playerPos.z + (distToPlayer > 10_000 ? 1200 : 350), 400, 12_500),
+        z: clamp(inp.playerPos.z + (distToPlayer > 10_000 ? 1200 : 350), floorZ, 12_500),
       };
       throttle = 1.0;
       desiredMaxG = 4.6;
@@ -1803,127 +1990,95 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       targetPos = {
         x: inp.playerPos.x + inp.playerVel.x * leadT * 0.65,
         y: inp.playerPos.y + inp.playerVel.y * leadT * 0.65,
-        z: clamp(doctrine === 'bvr-barrier' ? Math.max(8000, inp.playerPos.z + 1800) : inp.playerPos.z + 350, 400, 12_500),
+        z: clamp(doctrine === 'bvr-barrier' ? Math.max(8000, inp.playerPos.z + 1800) : inp.playerPos.z + (distToPlayer > 3_000 ? 350 : 60), floorZ, 12_500),
       };
       throttle = 1.0;
       desiredMaxG = doctrine === 'bvr-barrier' ? 3.2 : 4.5;
     }
   } else {
-    const leadT = clamp(distToPlayer / spec.gunMuzzleMs, 0.15, 2.5);
-    targetPos = {
-      x: inp.playerPos.x + inp.playerVel.x * leadT,
-      y: inp.playerPos.y + inp.playerVel.y * leadT,
-      z: clamp(inp.playerPos.z + inp.playerVel.z * leadT, 250, 10_500),
-    };
+    const cornerMs = stallSpeedMs(st.airframe.spec, st.airframe.sim.state.data.massKg, st.pos.z) * Math.sqrt(spec.maxG);
+    const chase = pursuit({ pos: st.pos, vel: st.vel, targetPos: inp.playerPos, targetVel: inp.playerVel, gunMuzzleMs: spec.gunMuzzleMs, cornerMs });
+    targetPos = { x: chase.aim.x, y: chase.aim.y, z: clamp(chase.aim.z, floorZ, 10_500) };
     throttle = 1.0;
-    desiredMaxG = spec.maxG * clamp(inp.skill, 0.75, 1.05);
+    // Below corner speed a hard pull only bleeds more of it away.
+    desiredMaxG = spec.maxG * clamp(inp.skill, 0.75, 1.05) * (chase.easeG ? 0.75 : 1);
+  }
+
+  // Two on one: the one further off swings wide so the target cannot turn on both.
+  if (inp.pairSupport && st.mode === 'intercept' && !st.illuminating && distToPlayer > 4_000 && distToPlayer < 30_000) {
+    const ux = toPlayer.x / distToPlayer;
+    const uy = toPlayer.y / distToPlayer;
+    const off = Math.min(3_000, distToPlayer * 0.3) * st.breakSign;
+    targetPos = { x: targetPos.x + uy * off, y: targetPos.y - ux * off, z: targetPos.z };
   }
 
   if (st.mode !== 'defensive' && inp.samThreatZones && inp.samThreatZones.length > 0) {
     targetPos = avoidSamThreatRings(st.pos, targetPos, inp.samThreatZones, inp.groundAt, { bufferM: 3_500, headingRad: st.headingRad });
   }
 
-  // ---- 3. Energy-Maneuverability Flight Physics (Subsonic Yak-38M vs Supersonic Interceptors + Constant Peg Flogger) ----
-  const atm = atmosphere(Math.max(0, st.pos.z));
-  const massKg = spec.dryMassKg + Math.max(0, st.fuelKg);
-  const weightN = massKg * G0;
-  const q = 0.5 * atm.density * st.speedMs * st.speedMs;
-  const mach = st.speedMs / Math.max(atm.soundSpeed, 250);
-
-  const gAeroMax = (q * spec.wingAreaM2 * Math.max(0.15, liftFrac) * spec.clMax) / weightN;
-  const effMaxG = Math.max(1.1, spec.maxG * Math.min(1, liftFrac * 0.55 + pitchAuth * 0.45));
-  const gAvail = clamp(Math.min(desiredMaxG, effMaxG, gAeroMax), thrustFrac <= 0 ? 0.6 : 1.05, effMaxG);
-
-  const dx = targetPos.x - st.pos.x;
-  const dy = targetPos.y - st.pos.y;
-  const horiz = Math.max(1, Math.hypot(dx, dy));
-  const wantHdg = Math.atan2(dx, dy);
-  const localGnd = Math.max(0, inp.groundAt(st.pos.x, st.pos.y));
-  const hVel = Math.hypot(st.vel.x, st.vel.y);
-  const vxLook = hVel > 5 ? st.vel.x : Math.sin(st.headingRad) * Math.max(st.speedMs, 180);
-  const vyLook = hVel > 5 ? st.vel.y : Math.cos(st.headingRad) * Math.max(st.speedMs, 180);
-  let peakAheadGnd = localGnd;
-  for (const lookS of [1.5, 3.5, 6.0, 9.0]) {
-    const gAhead = Math.max(0, inp.groundAt(st.pos.x + vxLook * lookS, st.pos.y + vyLook * lookS));
-    if (gAhead > peakAheadGnd) peakAheadGnd = gAhead;
+  // ---- 3. Flight: the aeroplane's own flight model, with the pilot's hands on it ----
+  const soundMs = atmosphere(Math.max(0, st.pos.z)).soundSpeed;
+  const patrolMs = (spec.patrolMach ?? 0.72) * soundMs;
+  const [mLow, mHigh] = spec.interceptMach ?? [0.92, 1.3];
+  const closingMs = (mLow + (mHigh - mLow) * clamp((st.pos.z - 2000) / 7000, 0, 1)) * soundMs;
+  if (holdSpeedMs === null) {
+    if (st.disorientedS > 0 || st.mode === 'cap' || st.mode === 'rtb') {
+      holdSpeedMs = patrolMs;
+    } else if (st.mode === 'intercept') {
+      // Far from what it is going to, it cruises fast; the throttles go fully forward only when close.
+      const goal = gciVec && !visualDetected && !radarDetected && !irstDetected ? gciVec.interceptPos : inp.playerPos;
+      const goalM = Math.hypot(goal.x - st.pos.x, goal.y - st.pos.y);
+      if (st.illuminating || goalM > FULL_POWER_RANGE_M) holdSpeedMs = closingMs;
+    }
   }
-  const floorZ = Math.max(localGnd, peakAheadGnd) + 220;
-  let wantPitch = clamp(Math.atan2(targetPos.z - st.pos.z, horiz), -0.45, 0.42);
+  // Leaving with an enemy still close: flat out, not at cruise.
+  const fleeing = st.mode === 'rtb' && Boolean(st.leaving) && hasTarget && distToPlayer < FULL_POWER_RANGE_M;
+  if (st.mode === 'defensive' || fleeing) holdSpeedMs = null;
+  const hard = st.mode === 'intercept' || st.mode === 'dogfight' || st.mode === 'extend' || st.mode === 'defensive';
+  let aim = targetPos;
   if (thrustFrac <= 0) {
-    wantPitch = clamp(wantPitch, -0.04, -0.025); // zero thrust forces shallow best-glide descent while drag bleeds speed
-  } else if (st.pos.z < floorZ + 220) {
-    const climbNeed = clamp(Math.atan2(floorZ + 120 - st.pos.z, Math.max(st.speedMs * 2.5, 350)), 0.18, 0.44) * pitchAuth;
-    wantPitch = Math.max(wantPitch, climbNeed);
+    // No engines: glide on the present heading. Fast, it holds its height and lets the speed bleed off; slow, it puts the nose down.
+    const glideMs = 1.6 * stallSpeedMs(st.airframe.spec, st.airframe.sim.state.data.massKg, st.pos.z);
+    const dropM = st.speedMs > glideMs ? 0 : 600;
+    aim = { x: st.pos.x + Math.sin(st.headingRad) * 5_000, y: st.pos.y + Math.cos(st.headingRad) * 5_000, z: st.pos.z - dropM };
   }
-
-  const hdgErr = wrapPi(wantHdg - st.headingRad);
-  const maxLatG = Math.sqrt(Math.max(0.15, gAvail * gAvail - 1));
-  const turnControlScale = clamp(0.25 + 0.75 * Math.min(rollAuth, yawAuth), 0.2, 1.0);
-  const maxTurnRateRadS = ((G0 * maxLatG) / Math.max(st.speedMs, 110)) * turnControlScale;
-  const cmdTurnRate = clamp(hdgErr * 1.45, -maxTurnRateRadS, maxTurnRateRadS);
-  st.headingRad = wrapPi(st.headingRad + cmdTurnRate * dt);
-
-  const pitchErr = wantPitch - st.pitchRad;
-  const maxPitchRate = clamp(0.45 * (gAvail / 4), 0.15, 0.55) * clamp(0.2 + 0.8 * pitchAuth, 0.15, 1.0);
-  st.pitchRad = clamp(st.pitchRad + clamp(pitchErr * 1.8, -maxPitchRate, maxPitchRate) * dt, -0.65, 0.48);
-
-  const latAccel = cmdTurnRate * st.speedMs;
-  const asymmetricBankBias = clamp((liftImbal * 2.2) / Math.max(rollAuth, 0.3), -0.9, 0.9);
-  const targetBank = clamp(Math.atan2(latAccel, G0) + asymmetricBankBias, -1.36, 1.36);
-  st.bankRad += (targetBank - st.bankRad) * Math.min(1, dt * 4.5 * clamp(rollAuth, 0.15, 1.0));
-
-  const gPulled = Math.min(gAvail, Math.hypot(1, latAccel / G0) + Math.abs(pitchErr) * 0.8);
-  st.lastG = gPulled;
-
-  const sigma = atm.density / 1.225;
-  const isSupersonic = spec.maxMach > 1.05;
-  const noAfterburner = thrustFrac < 0.7 || engineBurning;
-  const effThrottle = noAfterburner ? Math.min(throttle, 0.75) : throttle;
-  const machThrustLapse = isSupersonic
-    ? (noAfterburner ? (1 - mach * 0.12) : (mach > 0.9 ? 1.0 + Math.min(0.75, (mach - 0.9) * 0.55) : 1 - mach * 0.1))
-    : (mach > 0.75 ? Math.max(0.55, 1 - (mach - 0.75) * 1.1) : 1 - mach * 0.22);
-  const lowAltBoost = (!noAfterburner && spec.lowAltAccelBoost && st.pos.z < 3500 && mach > 0.65) ? spec.lowAltAccelBoost : 1.0;
-  const thrustN = (st.fuelKg > 0 && thrustFrac > 0)
-    ? effThrottle * spec.maxThrustSlN * thrustFrac * Math.pow(sigma, isSupersonic ? 0.68 : 0.82) * machThrustLapse * lowAltBoost
-    : 0;
-
-  const transonicCd = isSupersonic
-    ? (mach > 0.88 && mach < 1.35 ? 0.012 * Math.exp(-(((mach - 1.08) / 0.18) ** 2)) : mach >= 1.35 ? 0.006 : 0)
-    : (mach > 0.78 ? Math.pow((mach - 0.78) / 0.14, 2) * 0.055 : 0);
-  const cl = clamp((weightN * gPulled) / Math.max(q * spec.wingAreaM2 * Math.max(0.25, liftFrac), 1), 0, spec.clMax * 1.05);
-  const highGMult = (spec.highGDragPenalty && gPulled > 4.2) ? spec.highGDragPenalty : 1.0;
-  const cd = spec.cd0Subsonic + transonicCd + spec.inducedK * highGMult * cl * cl;
-  const dragN = q * (spec.wingAreaM2 * cd + (fx?.dragM2 ?? 0));
-
-  const accelMs2 = (thrustN - dragN) / massKg - G0 * Math.sin(st.pitchRad);
-  const maxSpeedAtAlt = spec.maxMach * atm.soundSpeed;
-  const minSpeedFloor = (thrustFrac <= 0 || severelyHurt) ? 68 : 118;
-  st.speedMs = clamp(st.speedMs + accelMs2 * dt, minSpeedFloor, maxSpeedAtAlt);
-
-  st.fuelKg = Math.max(0, st.fuelKg - (thrustN * spec.sfc + (fx?.fuelLeakKgS ?? 0)) * dt);
-
-  const cosP = Math.cos(st.pitchRad);
-  const fwd: Vec3 = {
-    x: Math.sin(st.headingRad) * cosP,
-    y: Math.cos(st.headingRad) * cosP,
-    z: Math.sin(st.pitchRad),
-  };
-  st.vel = { x: fwd.x * st.speedMs, y: fwd.y * st.speedMs, z: fwd.z * st.speedMs };
-  st.pos.x += st.vel.x * dt;
-  st.pos.y += st.vel.y * dt;
-  const nextGnd = Math.max(0, inp.groundAt(st.pos.x, st.pos.y));
-  const minAltZ = (thrustFrac <= 0 || severelyHurt) ? -5 : nextGnd + 65;
-  st.pos.z = Math.max(minAltZ, st.pos.z + st.vel.z * dt);
-  st.q = attitudeFromEuler(st.headingRad, st.pitchRad, st.bankRad);
+  flyAiAirframe(
+    st.airframe,
+    st,
+    {
+      aim,
+      maxG: Math.min(desiredMaxG, spec.maxG),
+      speedMs: thrustFrac <= 0 ? null : holdSpeedMs,
+      // Throttled back to hide from a heat seeker: well out of reheat. Anything else asked for flat out means full reheat.
+      power: throttle < 0.5 ? FLARE_DEFENCE_POWER : 2,
+      hard,
+      floorM: st.mode === 'defensive' ? 60 : Math.max(60, floorAgl - 15),
+      mayInvert: (st.mode === 'intercept' || st.mode === 'dogfight') && !st.illuminating && inp.skill >= 0.9,
+    },
+    fx,
+    inp.groundAt,
+    dt,
+  );
+  st.crashed = st.airframe.crashed;
+  // Where the nose points: what the missiles, the gun and the radar look along.
+  const fwd = qRotate(st.q, { x: 1, y: 0, z: 0 });
 
   // ---- 4. Weapons Employment (High-Pk Dynamic WEZ + Seeker/LOS Gating + Mixed-Pair Salvo + Relative-Vel Cannon) ----
   if ((st.mode === 'intercept' || st.mode === 'dogfight') && inp.hostilitiesOpen && hasTarget && st.disorientedS <= 0 && !severelyHurt) {
     const skillScale = clamp(inp.skill, 0.75, 1.2);
     const losClear = !inp.los || lineOfSight(inp.los, st.pos, inp.playerPos, { k: K_OPTICAL }).clear;
 
+    // A controlled pilot under a working controller waits to be told to fire. Without one, or close in a turning fight, he decides.
+    const underControl = style.controlled && gciVec !== null && !coarseGci && st.mode === 'intercept';
+    const shotRangeM = Math.max((spec.bvrMaxRangeM ?? 0) * style.bvrRangeFrac, IR_ORDER_RANGE_M);
+    if (underControl && liveSensorTrack && distToPlayer <= shotRangeM) st.fireOrderS = Math.min(30, (st.fireOrderS ?? 0) + dt);
+    else st.fireOrderS = 0;
+    const clearedToFire = !underControl || (st.fireOrderS ?? 0) >= FIRE_ORDER_S / skillScale;
+
     // 4a. Medium/Long-Range SARH BVR Shot (R-24R / R-27R / R-33): requires steady radar lock, high-Pk WEZ, low G, and clear lane!
     if (
       bvrOp
+      && clearedToFire
       && st.bvrMissilesLeft > 0
       && spec.bvrWeaponId
       && st.radarLocked
@@ -1949,9 +2104,10 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         sarhWez.inEnvelope
         && sarhWez.pkScore >= 0.45
         && distToPlayer >= (spec.bvrMinRangeM ?? sarhWez.rMinM)
-        && distToPlayer <= Math.min(spec.bvrMaxRangeM ?? sarhWez.rMaxM, sarhWez.rMaxM)
+        && distToPlayer <= Math.min(spec.bvrMaxRangeM ?? sarhWez.rMaxM, sarhWez.rMaxM) * style.bvrRangeFrac
       ) {
         st.bvrMissilesLeft--;
+        st.firedSincePass = true;
         st.missileCooldownS = 12.0 / skillScale;
         st.illuminating = true;
         out.launchMissile = true;
@@ -1969,6 +2125,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     const salvoReady = Boolean(irOp && st.salvoWeaponId && st.salvoFollowupS <= 0 && st.missilesLeft > 0);
     if (
       !out.launchMissile
+      && (clearedToFire || salvoReady)
       && irOp
       && st.missilesLeft > 0
       && (st.missileCooldownS <= 0 || salvoReady)
@@ -1997,6 +2154,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         && (salvoReady || irWez.pkScore >= 0.38)
       ) {
         st.missilesLeft--;
+        st.firedSincePass = true;
         st.salvoWeaponId = null;
         st.salvoFollowupS = 0;
         st.salvoExpireS = 0;
@@ -2037,6 +2195,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
         st.gunBurstLeftS = 0.55;
         st.gunCooldownS = 1.6;
         out.gunBurstStarted = true;
+        st.firedSincePass = true;
       }
       if (st.gunBurstLeftS > 0 && aimOffDeg <= 8.0) {
         st.gunBurstLeftS -= dt;

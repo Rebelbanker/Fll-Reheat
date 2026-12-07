@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
-import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3, type WingmanState } from '../sim';
+import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3 } from '../sim';
 import { EjectionView } from './ejectionView';
 import { ExplosionManager, createRocketMotorPlume, type RocketMotorMesh } from './explosionFx';
 import { velocityAttitude } from '../sim/combat/engagement';
@@ -103,11 +103,6 @@ export class CombatView {
   readonly group = new Group();
   private readonly templates = new Map<string, Object3D>();
   private readonly drawn = new Map<string, TargetDraw>();
-  private wingmanMesh: Group | null = null;
-  private wingmanAcId = '';
-  private wingmanReheatPlumes: RocketMotorMesh[] = [];
-  private wingmanExhaustBody: Array<readonly [number, number, number]> = [];
-  private lastWingmanEmit = -1e9;
   private readonly missiles = new Map<string, { root: Group; motor: RocketMotorMesh; nozzleZ: number }>();
   private readonly explosions = new ExplosionManager();
   private readonly smoke = new VolumetricPuffPool(6500, false, 11);
@@ -198,9 +193,27 @@ export class CombatView {
     this.explosions.clearCrashDebris();
   }
 
+  /** Remove a cached target mesh tree and dispose its per-instance plume shader materials. */
+  private disposeTargetDraw(d: TargetDraw): void {
+    for (const plume of d.reheatPlumes) {
+      plume.material.dispose();
+      plume.coreMaterial.dispose();
+    }
+    this.group.remove(d.root);
+  }
+
+  /** Remove all cached 3D aircraft meshes so a restarted sortie rebuilds fresh target nodes cleanly. */
+  resetTargets(): void {
+    for (const d of this.drawn.values()) {
+      this.disposeTargetDraw(d);
+    }
+    this.drawn.clear();
+  }
+
   /** Draw this strike system's range (called again whenever the flight restarts). */
   setStrike(strike: Strike): void {
     this.strikeView.setStrike(strike);
+    this.resetTargets();
   }
 
   /** Update Soviet warship AAA/CIWS tracers and proximity-fuzed flak bursts. */
@@ -211,66 +224,6 @@ export class CombatView {
   /** Update the 3D Martin-Baker ejection seat & parachute canopy. */
   updateEjection(state: EjectionState, nowS: number): void {
     this.ejectionView.update(state, nowS);
-  }
-
-  /** Position or hide the friendly AI wingman (VULCAN 2 / DEVIL 2 / LIGHTNING 2) with authentic airframe & reheat plumes. */
-  updateWingman(w: WingmanState | null, ahead: number, nowS = 0): void {
-    if (!w || !w.active || !w.alive) {
-      if (this.wingmanMesh) this.wingmanMesh.visible = false;
-      return;
-    }
-    if (!this.wingmanMesh || this.wingmanAcId !== w.aircraftId) {
-      if (this.wingmanMesh) this.group.remove(this.wingmanMesh);
-      const root = new Group();
-      const tpl = this.templates.get(w.aircraftId);
-      if (tpl) {
-        root.add(tpl.clone());
-      } else {
-        const built = buildSimpleAircraftMesh(w.aircraftId) ?? buildSimpleAircraftMesh('tornado-gr1');
-        if (!built) return;
-        root.add(built.group);
-      }
-      const exhaustBody: Array<readonly [number, number, number]> =
-        w.aircraftId === 'tsr2'
-          ? [[-12.4, -0.78, 0.08], [-12.4, 0.78, 0.08]]
-          : w.aircraftId === 'lightning-f6'
-            ? [[-8.2, 0, -0.36], [-8.2, 0, 0.42]]
-            : [[-8.6, -0.68, 0.14], [-8.6, 0.68, 0.14]];
-      const plumes: RocketMotorMesh[] = [];
-      for (const noz of exhaustBody) {
-        const plume = createRocketMotorPlume(0.46, 5.2, -noz[0], false);
-        plume.group.position.set(noz[1], -noz[2], -noz[0]);
-        plume.group.visible = false;
-        root.add(plume.group);
-        plumes.push(plume);
-      }
-      this.wingmanMesh = root;
-      this.wingmanAcId = w.aircraftId;
-      this.wingmanReheatPlumes = plumes;
-      this.wingmanExhaustBody = exhaustBody;
-      this.group.add(root);
-    }
-    const mesh = this.wingmanMesh;
-    mesh.visible = true;
-    toThree({ x: w.pos.x + w.vel.x * ahead, y: w.pos.y + w.vel.y * ahead, z: w.pos.z + w.vel.z * ahead }, mesh.position);
-    modelOrientation(w.q, mesh.quaternion);
-
-    const reheat = Math.max(0, Math.min(1, w.reheat ?? 0));
-    const reheatOn = reheat > 0.15;
-    for (const plume of this.wingmanReheatPlumes) {
-      plume.update(nowS, reheatOn);
-      if (reheatOn) {
-        plume.group.scale.z *= 0.65 + 0.55 * reheat;
-      }
-    }
-    if (reheatOn && nowS > 0 && nowS - this.lastWingmanEmit > 0.05) {
-      this.lastWingmanEmit = nowS;
-      for (const noz of this.wingmanExhaustBody) {
-        const off = qRotate(w.q, { x: noz[0] - 1.5, y: noz[1], z: noz[2] });
-        toThree({ x: w.pos.x + off.x + w.vel.x * ahead, y: w.pos.y + off.y + w.vel.y * ahead, z: w.pos.z + off.z + w.vel.z * ahead }, this.tmp);
-        this.glow.add(this.tmp, nowS, 0.22, 6.2 * reheat, 0.75);
-      }
-    }
   }
 
   /** Load a target's 3D model (already at real size and in model axes) once; every target of that kind uses a copy. */
@@ -360,13 +313,17 @@ export class CombatView {
     const emit = nowS - this.lastEmit > 0.05;
     if (emit) this.lastEmit = nowS;
     // Targets.
+    const liveTargets = new Set<string>();
     for (const t of eng.targets) {
+      liveTargets.add(t.id);
       const d = this.targetRoot(t);
       if (t.down) {
         if (d.crashedAt === null) d.crashedAt = nowS;
         d.root.visible = false;
         continue;
       }
+      d.crashedAt = null;
+      d.root.visible = true;
       const e = t.entity;
       toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
       modelOrientation(e.q, d.root.quaternion);
@@ -427,6 +384,12 @@ export class CombatView {
     this.tracers.set(tr, pxScale);
     // Missiles (player, RAF escort & Soviet A/A + A/G missiles + SAMs): PBR airframe, volumetric Mach-diamond rocket motor plume,
     // blazing HDR nozzle star core, and continuous turbulent curling 1980s solid-propellant smoke ribbons!
+    for (const [id, d] of this.drawn) {
+      if (liveTargets.has(id)) continue;
+      this.disposeTargetDraw(d);
+      this.drawn.delete(id);
+    }
+    // Missiles in flight: rocket plume plus a trail behind it (tacked onto the smoke for a few seconds).
     const live = new Set<string>();
     const cores: Array<{ p: Vector3; size: number }> = [];
     const drawMissileList: Array<{
@@ -461,7 +424,7 @@ export class CombatView {
       const wid = m.weaponId ?? '';
       const isSam = !wid;
       const isHeavyBooster = isSam || wid === 'r-33' || wid === 'r-27r' || wid === 'r-24r';
-      const isMedBooster = wid === 'red-top' || wid === 'skyflash' || wid === 'sea-eagle' || wid === 'alarm' || wid === 'agm-65d';
+      const isMedBooster = wid === 'red-top' || wid === 'skyflash' || wid === 'aim-7m' || wid === 'sea-eagle' || wid === 'alarm' || wid === 'agm-65d';
       const isSovietIr = wid === 'r-73' || wid === 'r-60m';
       let d = this.missiles.get(m.id);
       if (!d) {

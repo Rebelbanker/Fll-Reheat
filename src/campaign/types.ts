@@ -7,7 +7,7 @@ export const EAST_COAST_X_M = 435_200;
 export const TERRITORIAL_12NM_M = 12 * 1852; // 22,224 m Icelandic territorial waters limit
 export const ENVELOPE_200NM_X_M = EAST_COAST_X_M + 200 * 1852; // 805,600 m
 
-export type MissionKind = 'RECON' | 'ANTI-SHIP' | 'AIRFIELD-STRIKE' | 'SEAD' | 'GROUND-ATTACK' | 'EVACUATION';
+export type MissionKind = 'RECON' | 'ANTI-SHIP' | 'AIRFIELD-STRIKE' | 'SEAD' | 'GROUND-ATTACK' | 'EVACUATION' | 'FIGHTER-SWEEP';
 export type FactionOwner = 'nato' | 'contested' | 'soviet';
 export type AirheadStage = 'none' | 'seized' | 'supplying' | 'fighter-ops' | 'cratered';
 
@@ -170,7 +170,22 @@ export interface SquadronState {
   sortieTempo: 'routine' | 'surge';
   roster?: PilotRecord[];
   maintenanceQueue?: MaintenanceAirframe[];
+  /** Campaign hour at which the next replacement crew arrives, while the squadron is short of crews. */
+  nextCrewHour?: number | null;
 }
+
+/** NATO aircraft in or supplying Iceland that the campaign counts. What is lost is not replaced. */
+export type NatoAirId = 'lightning-f6' | 'e-3a' | 'c-141b' | 'c-130h' | 'vc10-c1';
+export const NATO_TRANSPORT_IDS: readonly NatoAirId[] = ['c-141b', 'c-130h', 'vc10-c1'];
+
+export interface NatoAirEntry {
+  name: string;
+  initial: number;
+  available: number;
+  lost: number;
+}
+
+export type NatoAirInventory = Record<NatoAirId, NatoAirEntry>;
 
 export interface GeneratedMission {
   id: string;
@@ -216,7 +231,7 @@ export interface SortieReport {
   airKills: number;
   /** Exact Soviet aircraft type IDs shot down during the sortie (player, wingman, OR RAF Lightning escorts!) for permanent OOB accounting. */
   destroyedAirIds?: string[];
-  /** Friendly NATO escort aircraft lost during the sortie (e.g. ['lightning-f6']). */
+  /** Friendly aircraft types lost during the sortie, one entry each (e.g. ['lightning-f6']). The wingman is not among them. */
   destroyedBlueAirIds?: string[];
   /** Munitions expended during the sortie by weapon ID (e.g. { 'sea-eagle': 4, 'aim-9l': 1 }) for Keflavík Ordnance Depot tracking. */
   expendedWeapons?: Record<string, number>;
@@ -224,6 +239,12 @@ export interface SortieReport {
   playerDamagePct?: number;
   /** Number of kills scored by the player's AI wingman during the sortie. */
   wingmanKills?: number;
+  /** False when no wingman flew, so no crew logs the sortie. */
+  wingmanFlew?: boolean;
+  /** How many of the wingman's kills were aircraft. */
+  wingmanAirKills?: number;
+  /** How many of the wingman's kills were ground or naval targets (exact event count). */
+  wingmanGroundKills?: number;
   /** True if the 3D AI wingman aircraft was shot down or lost during the sortie. */
   wingmanLost?: boolean;
   /** Campaign focusId of the mission's secondary target for BDA credit. */
@@ -271,7 +292,8 @@ export interface CampaignState {
   hostilitiesOpen: boolean;
   /** True once the Soviet Northern Fleet ignores the 12 NM territorial waters limit and enters Icelandic waters. */
   territorialWatersBreached: boolean;
-  timeOfDay: 'dawn' | 'morning' | 'afternoon' | 'dusk';
+  /** The campaign clock only ever yields dawn, morning, afternoon or dusk; midday can be chosen in the combat quick start. */
+  timeOfDay: 'dawn' | 'morning' | 'midday' | 'afternoon' | 'dusk';
   weather: string;
   status: 'active' | 'victory' | 'defeat';
   statusReason?: string;
@@ -287,6 +309,8 @@ export interface CampaignState {
   natoAirSuperiorityPct: number;
   /** Persistent Soviet Air Force & Naval Aviation Order of Battle (tracks exact committed, live & lost airframes). */
   sovietAir: SovietAirInventory;
+  /** NATO aircraft counts: the Lightnings, the AWACS and the transports. */
+  natoAir?: NatoAirInventory;
   /** Keflavík NAS Ordnance Supply Depot (deducted per sortie, restocked every 12h by transatlantic MAC/RAF airlift). */
   ordnanceDepot?: OrdnanceDepot;
   squadron: SquadronState;

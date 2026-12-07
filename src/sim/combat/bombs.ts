@@ -33,6 +33,10 @@ export interface BombInFlight {
   armed: boolean;
   /** Set when a delay-fuzed bomb has hit and is buried, waiting to go off (seconds left). */
   buriedLeftS: number | null;
+  /** The AI aircraft that dropped it (unset for the player's own bombs). */
+  ownerId?: string;
+  /** What an AI aircraft dropped it at. */
+  aimUid?: string;
 }
 
 /** True once a retarded bomb's tail is open. */

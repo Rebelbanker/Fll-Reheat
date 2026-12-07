@@ -3,7 +3,8 @@ import { airfieldById } from '../data/airfields';
 import type { TargetSpec } from '../data/targetLoader';
 import { evaluateMissionFuel, type CustomStoreList } from '../campaign/fuelPlan';
 import {
-  friendlyNatoAirfields, generateMissions, loadSavedCampaign, newCampaign, saveCampaign,
+  createQuickCombatTheatre, friendlyNatoAirfields, generateMissions, generateQuickCombatMissions, isQuickCombatMissionId,
+  loadSavedCampaign, newCampaign, saveCampaign,
   type GeneratedMission,
 } from '../campaign/engine';
 import { applyChoice, applyGraphicsParam, choiceFromParams, showsMissionScreen, type LoadoutCard, type TargetCard } from '../mission/mission';
@@ -91,8 +92,19 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
       break;
     }
 
-    const cmp = loadSavedCampaign() ?? newCampaign(picked.difficulty ?? 'normal');
-    const gen = generateMissions(cmp);
+    // The combat quick start builds its own battlefield in memory and goes straight to the flight unless the briefing was asked for.
+    const quick = isQuickCombatMissionId(picked.campaign);
+    const { openBriefing, ...choice } = picked;
+    if (quick && !openBriefing) {
+      plannedWaypoints = [];
+      customLoadout = null;
+      params = applyChoice(address, choice);
+      break;
+    }
+    const cmp = quick
+      ? createQuickCombatTheatre({ difficulty: picked.difficulty, weather: picked.weather, timeOfDay: picked.timeOfDay })
+      : loadSavedCampaign() ?? newCampaign(picked.difficulty ?? 'normal');
+    const gen = quick ? generateQuickCombatMissions(cmp) : generateMissions(cmp);
     const gm = gen.find((m) => m.id === picked.campaign) ?? gen[0];
     if (!gm) {
       plannedWaypoints = [];
@@ -130,7 +142,7 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
       params = applyChoice(address, picked);
       break;
     }
-    if (res.action === 'new-campaign') {
+    if (res.action === 'new-campaign' && !quick) {
       const fresh = newCampaign(cmp.difficulty, Math.floor(Date.now() % 100000));
       saveCampaign(fresh);
     }

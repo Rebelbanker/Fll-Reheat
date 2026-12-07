@@ -177,17 +177,22 @@ describe('1986 Soviet Interceptor Weapons, Radars, Flight Models & Doctrine', ()
   });
 
   it('gives supersonic interceptors realistic Mach acceleration while keeping Yak-38M strictly subsonic and MiG-29 short-legged', () => {
-    const mig31 = createFighterAi({ x: 0, y: 0, z: 9500 }, 0, 290, { x: 0, y: 0, z: 9500 }, false, MIG31_FIGHTER_SPEC);
-    const yak38 = createFighterAi({ x: 0, y: 0, z: 3500 }, 0, 220, { x: 0, y: 0, z: 3500 }, true, YAK38_FIGHTER_SPEC);
-    const mig29 = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC);
+    const mig31 = createFighterAi({ x: 0, y: 0, z: 9500 }, 0, 290, { x: 0, y: 0, z: 9500 }, false, MIG31_FIGHTER_SPEC, aircraftById('mig-31'));
+    const yak38 = createFighterAi({ x: 0, y: 0, z: 3500 }, 0, 220, { x: 0, y: 0, z: 3500 }, true, YAK38_FIGHTER_SPEC, aircraftById('yak-38'));
+    const mig29 = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
 
     let maxMig31Mach = 0;
     let maxMig31G = 0;
     let maxYakMach = 0;
 
     for (let i = 0; i < 600; i++) {
-      // High-altitude intruder far to the north so interceptors sprint at full reheat
+      // High-altitude intruder far to the north so interceptors sprint at full reheat, on a controller's vector
       stepFighterAi(mig31, {
+        gciVector: {
+          targetId: 'intruder', targetName: 'intruder', isPlayer: true,
+          targetPos: { x: 0, y: 95_000, z: 9500 }, targetVel: { x: 0, y: 300, z: 0 }, interceptPos: { x: 0, y: 95_000, z: 9500 },
+          detectedByName: 'test controller', radarName: 'test radar', fresh: true, intruderDistFromAnchorM: 95_000,
+        },
         dt: 0.1,
         hostilitiesOpen: true,
         playerPos: { x: 0, y: 95_000, z: 9500 },
@@ -385,7 +390,7 @@ describe('1986 Soviet Interceptor Weapons, Radars, Flight Models & Doctrine', ()
   });
 
   it('flies MiG-31 Foxhound as a high-altitude BVR barrier (fires R-33 long-range and extends supersonically instead of dogfighting)', () => {
-    const mig31 = createFighterAi({ x: 35_000, y: 0, z: 9500 }, -Math.PI / 2, 480, { x: 40_000, y: 0, z: 9500 }, false, MIG31_FIGHTER_SPEC);
+    const mig31 = createFighterAi({ x: 35_000, y: 0, z: 9500 }, -Math.PI / 2, 480, { x: 40_000, y: 0, z: 9500 }, false, MIG31_FIGHTER_SPEC, aircraftById('mig-31'));
 
     // 1. At 35 km head-on at 9,500 m, Zaslon locks and fires an R-33 (AA-9 Amos) after initial 3 s settle cooldown
     let firedWeapon: string | null = null;
@@ -436,7 +441,7 @@ describe('1986 Soviet Interceptor Weapons, Radars, Flight Models & Doctrine', ()
   });
 
   it('lets a low-level Mach 1.1+ TSR-2 on 200 ft TFR with Sky Shadow ECM evade MiG-23MLD look-down SARH shots', () => {
-    const mig23 = createFighterAi({ x: 18_000, y: 0, z: 5000 }, -Math.PI / 2, 340, { x: 25_000, y: 0, z: 5000 }, false, MIG23_FIGHTER_SPEC);
+    const mig23 = createFighterAi({ x: 18_000, y: 0, z: 5000 }, -Math.PI / 2, 340, { x: 25_000, y: 0, z: 5000 }, false, MIG23_FIGHTER_SPEC, aircraftById('mig-23mld'));
     let anyBvrFired = false;
 
     // TSR-2 dashing east at 380 m/s (~Mach 1.12), 60 m AGL over 50 m land with 9 dB Sky Shadow ECM

@@ -314,11 +314,11 @@ describe('Pack A — End-to-End Sensor, Radar, AWACS, Fog-of-War & Berioza EMCON
       skill: 1.0,
     };
 
-    const migEmcon = createFighterAi(migPos, Math.PI, 260, { x: 0, y: 80_000, z: 5_000 }, false, MIG29_FIGHTER_SPEC);
+    const migEmcon = createFighterAi(migPos, Math.PI, 260, { x: 0, y: 80_000, z: 5_000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     stepFighterAi(migEmcon, { ...baseInp, playerRadarEmitting: false, playerRadarLockingMe: false });
     expect(migEmcon.radarEmitting).toBe(false);
 
-    const migAlerted = createFighterAi(migPos, Math.PI, 260, { x: 0, y: 80_000, z: 5_000 }, false, MIG29_FIGHTER_SPEC);
+    const migAlerted = createFighterAi(migPos, Math.PI, 260, { x: 0, y: 80_000, z: 5_000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     stepFighterAi(migAlerted, { ...baseInp, playerRadarEmitting: true, playerRadarLockingMe: true });
     expect(migAlerted.radarEmitting).toBe(true);
     expect((migAlerted.rwrAlertS ?? 0) > 0).toBe(true);

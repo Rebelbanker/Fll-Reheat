@@ -15,7 +15,7 @@ export type FlightModelRealism = 'assisted' | 'realistic';
 export type RealismPresetId = 'arcade' | 'normal' | 'veteran' | 'realistic';
 
 export interface RealismSettings {
-  /** Enemy AI skill, SAM reaction speed, and warhead lethality ('cadet' | 'normal' | 'veteran' | 'ace'). */
+  /** Enemy AI skill, SAM reload pace, and how much warning your wingman and crew give ('cadet' | 'normal' | 'veteran' | 'ace'). */
   enemySkill: DifficultyId;
   /** External & weapon cameras allowed, or locked strictly to F1 cockpit view. */
   views: ViewRealism;

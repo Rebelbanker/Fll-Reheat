@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import type { Airfield } from '../data/airfieldLoader';
 import type { CameraSubject } from '../render/cameras';
 import { toThree } from '../render/frames';
-import type { Engagement, Vec3, WingmanDirector } from '../sim';
+import { WINGMAN, type Engagement, type Vec3, type WingmanDirector } from '../sim';
 
 // External camera subject discovery & airfield tower lookup extracted from src/main.ts.
 
@@ -16,11 +16,12 @@ export interface ExternalSubjectInfo {
 /** All live external aircraft subjects (wingman + enemy/friendly flights) for F6 / Shift+F6 cycling. */
 export function listExternalAircraft(eng: Engagement, wingman: WingmanDirector | null): ExternalSubjectInfo[] {
   const out: ExternalSubjectInfo[] = [];
-  if (wingman && wingman.state.active && wingman.state.alive) {
+  const listed = Boolean(wingman && wingman.state.active && wingman.state.alive);
+  if (wingman && listed) {
     out.push({ id: 'wingman', label: `${wingman.state.callsign} (WINGMAN)`, pos: wingman.state.pos, radiusM: 14 });
   }
   for (const t of eng.targets) {
-    if (t.down) continue;
+    if (t.down || (listed && t.id === WINGMAN)) continue;
     out.push({ id: t.id, label: `${t.data.name}${t.team === 'blue' ? ' (NATO)' : ' (HOSTILE)'}`, pos: t.entity.pos, radiusM: 16 });
   }
   return out;

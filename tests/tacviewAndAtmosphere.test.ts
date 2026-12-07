@@ -104,7 +104,8 @@ describe('Living NAS Keflavik Airbase & ALSF-2 Strobes', () => {
       elevationM: 52,
     } as unknown as World;
 
-    const rig = buildKeflavikBase(rwSpec, flatWorld);
+    // After NATO relief, so there is an F-15C in the circuit (none before; no P-3C circles Keflavik now).
+    const rig = buildKeflavikBase(rwSpec, flatWorld, { reliefArrived: true, lightnings: 10 });
     expect(rig.group.children.length).toBeGreaterThan(15);
 
     // Update at two distinct timestamps — animated traffic and radar dishes move without throwing
@@ -112,7 +113,7 @@ describe('Living NAS Keflavik Airbase & ALSF-2 Strobes', () => {
     const childPosBefore = rig.group.children.map((c) => c.position.clone());
     rig.update(5.0);
     const movedCount = rig.group.children.filter((c, i) => c.position.distanceTo(childPosBefore[i]!) > 5).length;
-    expect(movedCount).toBeGreaterThanOrEqual(2); // At least F-15C and P-3C ambient pattern traffic
+    expect(movedCount).toBeGreaterThanOrEqual(1); // The F-15C in the circuit
   });
 });
 

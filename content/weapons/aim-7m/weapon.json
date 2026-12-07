@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "aim-7m",
+  "name": "AIM-7M Sparrow",
+  "class": "aam-sarh",
+  "inServiceYear": 1982,
+  "physical": { "massKg": 230, "lengthM": 3.66, "diameterM": 0.203, "spanM": 1.02, "carriageDragAreaM2": 0.07, "rcsM2": 0.1, "drawing": "none" },
+  "carriage": { "stations": ["pylon"], "launcherMassKg": 25, "launcherDragAreaM2": 0.01 },
+  "seeker": {
+    "kind": "sarh",
+    "band": "radar-x",
+    "fovDeg": 6,
+    "gimbalDeg": 50,
+    "trackRateDegS": 25,
+    "memoryS": 2.0,
+    "settleS": 0.3,
+    "acquireSnr": 1.0,
+    "loseSnr": 0.5,
+    "noiseDeg": 0.3,
+    "refRangeM": 30000,
+    "radar": { "notchMs": 25, "clutterElevDeg": 0, "maxRangeM": 60000, "dopplerGateMs": 15 }
+  },
+  "motor": { "propellantKg": 65, "boostThrustN": 30000, "boostTimeS": 3.5, "sustainThrustN": 4000, "sustainTimeS": 12 },
+  "aero": {
+    "refAreaM2": 0.0324,
+    "cdMach": [[0, 0.5], [0.8, 0.5], [1.0, 0.85], [1.2, 0.9], [2.0, 0.7], [4.0, 0.55]],
+    "maxG": 25
+  },
+  "guidance": { "law": "pn", "navGain": 3.5, "maxFlightS": 75, "reliability": 0.82, "maxTargetG": 7 },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 40,
+    "explosiveKgTnt": 12,
+    "fragments": { "count": 1150, "massG": 12, "speedMs": 1700 },
+    "sprayHalfAngleDeg": 22
+  },
+  "fuze": { "type": "proximity-rf", "armingS": 1.5, "proximityM": 12 },
+  "provenance": [
+    {
+      "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "inServiceYear"],
+      "status": "cited",
+      "note": "About 230 kg, 3.7 m long, 203 mm, 1.0 m span, 40 kg high-explosive blast-fragmentation warhead, inverse monopulse semi-active radar homing, in service 1982 (Wikipedia and US Air Force fact sheet).",
+      "url": "https://en.wikipedia.org/wiki/AIM-7_Sparrow"
+    },
+    {
+      "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*"],
+      "status": "estimated",
+      "note": "Seeker, motor, drag and guidance numbers taken from the Sky Flash file, which is a British relative of the same missile family. Used by the AI F-15C only."
+    },
+    {
+      "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.*", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
+      "status": "estimated",
+      "note": "Explosive share, fragmentation, fuze, carriage drag, radar cross section and launcher estimated."
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+  ]
+}

@@ -270,4 +270,18 @@ export class CockpitView {
     const fn = hit.object.userData.click as ((p: Vector3) => string | null) | undefined;
     return fn ? fn(local) : null;
   }
+
+  /** Tooltip label for a hovered cockpit control at normalised screen coordinates (-1..1), or null. */
+  hoverLabel(ndcX: number, ndcY: number): string | null {
+    this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
+    const hits = this.raycaster.intersectObjects(this.build.pickables, false);
+    const hit = hits[0];
+    if (!hit) return null;
+    const hoverFn = hit.object.userData.hover as ((p: Vector3) => string | null) | undefined;
+    if (hoverFn) {
+      const local = hit.object.worldToLocal(hit.point.clone());
+      return hoverFn(local);
+    }
+    return (hit.object.userData.label as string | undefined) ?? null;
+  }
 }

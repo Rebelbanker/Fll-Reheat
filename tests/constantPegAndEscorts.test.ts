@@ -60,7 +60,7 @@ describe('Constant Peg 1980s Soviet Tactics & Team-vs-Team RAF Lightning F.6 Esc
 
     // Silent IR missile (Red Top / AIM-9L) closing from inside MiG-23's blind six without GCI:
     // Flogger does NOT break instantaneously — suffers realistic ~2.2 s cockpit reaction delay!
-    const flogger = createFighterAi(fPos, 0, 290, { x: 0, y: 0, z: 4000 }, false, MIG23_FIGHTER_SPEC);
+    const flogger = createFighterAi(fPos, 0, 290, { x: 0, y: 0, z: 4000 }, false, MIG23_FIGHTER_SPEC, aircraftById('mig-23mld'));
     stepFighterAi(flogger, {
       dt: 0.5,
       hostilitiesOpen: true,
@@ -199,7 +199,7 @@ describe('Constant Peg 1980s Soviet Tactics & Team-vs-Team RAF Lightning F.6 Esc
     expect(cloudCheck.detected).toBe(false);
 
     // Mixed-pair SARH + IR salvo ("Double-Tap"): MiG-29 at 7.5 km fires R-27R, then ripples R-73 ~2.4 s later!
-    const mig29 = createFighterAi({ x: 7_500, y: 0, z: 5000 }, -Math.PI / 2, 320, { x: 15_000, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC);
+    const mig29 = createFighterAi({ x: 7_500, y: 0, z: 5000 }, -Math.PI / 2, 320, { x: 15_000, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     const fired: Array<{ t: number; weapon: string }> = [];
     for (let i = 0; i < 80; i++) {
       const out = stepFighterAi(mig29, {
@@ -271,7 +271,8 @@ describe('Constant Peg 1980s Soviet Tactics & Team-vs-Team RAF Lightning F.6 Esc
     );
     expect(flWing.elementLeadId).toBe(flLead.id); // auto-linked welded-wing Soviet pair!
 
-    for (let i = 0; i < 15; i++) {
+    // The radar needs a couple of seconds to find and lock before it can pass anything on.
+    for (let i = 0; i < 35; i++) {
       eng.syncPlayer(sim.state, 1.5);
       eng.step(0.1);
     }

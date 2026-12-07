@@ -1,9 +1,12 @@
 import { SOVIET_VESSEL_SPECS } from '../sim';
+import { clockText, timeOfDayPreset } from '../sim/timeOfDay';
 import {
   LANDING_SHIP_IDS, activeSovietAirhead, activeSovietFighterAirhead, formatCampaignClock,
   friendlyNatoAirfields, frontDistanceToReykjavikKm, frontPosition, isKievAlive, upcomingMilestones,
+  createInitialNatoAirInventory, NATO_TRANSPORT_IDS,
   type CampaignState, type GeneratedMission,
 } from './engine';
+import { isQuickCombatMissionId } from './quickCombat';
 
 // Dynamic Cold War narrative & SF2 tactical briefing builder for Operation Northern Watch (May 1986).
 // Pure TypeScript (zero DOM/Three.js).
@@ -49,9 +52,31 @@ function bearingAndNm(x0: number, y0: number, x1: number, y1: number): { brg: nu
   return { brg, nm };
 }
 
+/** What NATO still has in the air, with the counts that losses take from. */
+function natoAirSupportLines(c: CampaignState): string[] {
+  const inv = c.natoAir ?? createInitialNatoAirInventory();
+  const lightnings = inv['lightning-f6'];
+  const transports = NATO_TRANSPORT_IDS.reduce((n, id) => n + inv[id].available, 0);
+  const transportsInitial = NATO_TRANSPORT_IDS.reduce((n, id) => n + inv[id].initial, 0);
+  return [
+    lightnings.available > 0
+      ? `RAF Lightning F.6 (${lightnings.available} of ${lightnings.initial} left) — escort, ${c.natoReliefArrived ? 'Keflavík alert' : 'standing patrol'} & Bear intercepts; losses are not replaced`
+      : 'No Lightnings left — no fighter escort and no RAF air defence',
+    ...(c.natoReliefArrived ? ['USAF 57th FIS F-15C Eagles — air patrol, arrived with NATO relief'] : []),
+    inv['e-3a'].available > 0 ? 'E-3A Sentry MAGIC 01 — on station from Greenland' : 'E-3A lost — Rockville ground radar (LOKI) only',
+    transports > 0
+      ? `MAC C-141B, C-130H & RAF VC10 (${transports} of ${transportsInitial} left) — ordnance & UK airframe replacement airlift (NO air-to-air tankers)`
+      : 'No transports left — nothing more is coming in by air',
+  ];
+}
+
 /** Build the complete SF2-style narrative & tactical briefing dossier for the current turn and selected campaign sortie. */
 export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, aircraftName = 'BAC TSR-2 GR.2'): BriefingDossier {
-  const clk = formatCampaignClock(c.elapsedHours);
+  const quick = isQuickCombatMissionId(m.id);
+  // The combat quick start flies at the time of day the player chose, not at the borrowed campaign clock.
+  const quickHour = quick ? timeOfDayPreset(c.timeOfDay)?.hour : undefined;
+  const campaignClk = formatCampaignClock(c.elapsedHours);
+  const clk = quickHour === undefined ? campaignClk : { ...campaignClk, zuluTime: `${clockText(quickHour)}Z` };
   const maxFront = Math.max(...c.fronts.map((f) => f.progressPct));
   const vtaAirhead = activeSovietAirhead(c);
   const fighterAirhead = activeSovietFighterAirhead(c);
@@ -72,7 +97,16 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
   let situationHeadline = 'Heavy air-sea-ground fighting across Iceland as Soviet forces push toward Reykjavík.';
   const narrativeParagraphs: string[] = [];
 
-  if (c.status === 'victory') {
+
+  if (quick) {
+    roeBadge = 'COMBAT QUICK START — WEAPONS FREE';
+    chapterTitle = 'Single Sortie · Nothing Is Saved';
+    situationHeadline = 'The Soviet fleet is off the south-east coast and Soviet forces hold East Iceland. NATO holds the West.';
+    narrativeParagraphs.push(
+      `${shipsAlive} Soviet warships and landing craft are off the south-east coast, with carrier Kiev flying Yak-38M Forgers. Soviet troops hold Egilsstaðir and Höfn with SAM cover, and MiG-29 and Su-27S fighters fly from Egilsstaðir.`,
+      'NATO holds Keflavík, Reykjavík, Ísafjörður and Akureyri, with I-HAWK and Rapier batteries around them. Fly the sortie you picked; the next one starts from this same picture.',
+    );
+  } else if (c.status === 'victory') {
     roeBadge = 'OPERATION COMPLETE — VICTORY';
     roeTone = 'green';
     chapterTitle = 'Epilogue · Reykjavík Saved & The GIUK Line Held';
@@ -180,6 +214,41 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
           distNm: 420,
           altFt: '30,000 ft Cruise',
           notes: 'One-way evacuation across the Denmark Strait (no tankers).',
+        },
+      ]
+    : m.kind === 'FIGHTER-SWEEP'
+    ? [
+        {
+          leg: 'WP 0',
+          label: 'Keflavík (BIKF) — Departure',
+          bearingDeg: leg1.brg,
+          distNm: 0,
+          altFt: 'Runway / Air',
+          notes: `TACAN KEF 51X · ${clk.zuluTime} · WX: ${c.weather.toUpperCase()}`,
+        },
+        {
+          leg: 'WP 1 (IP)',
+          label: 'Initial Point — Press Shift+N for Unrefueled Cruise Skip',
+          bearingDeg: leg1.brg,
+          distNm: leg1.nm,
+          altFt: `${m.transitAltFt.toLocaleString('en-US')} ft`,
+          notes: 'Stay high. Radar in an air-to-air mode before you reach the patrol area.',
+        },
+        {
+          leg: 'WP 2 (CAP)',
+          label: m.targetName,
+          bearingDeg: leg2.brg,
+          distNm: leg2.nm,
+          altFt: '15,000–30,000 ft',
+          notes: `Patrol centre ${totalLeg.nm} NM from BIKF, brg ${String(totalLeg.brg).padStart(3, '0')}°. The steerpoint follows the nearest bandit.`,
+        },
+        {
+          leg: 'WP 3 (RTB)',
+          label: divertList ? `RTB BIKF · NATO Diverts: ${divertList}` : 'RTB Keflavík (BIKF)',
+          bearingDeg: (totalLeg.brg + 180) % 360,
+          distNm: totalLeg.nm,
+          altFt: '25,000 ft → Final',
+          notes: 'Land at any NATO-held airfield to end the sortie.',
         },
       ]
     : [
@@ -315,6 +384,12 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
       'Press E to designate the Main Runway & Jet Fuel Depot; use F8 (delay fuze) for runway concrete and Paveway II / MC 1000 lb.',
       'Cratering the runway + POL knocks the strip offline for ~15h (9h runway-only), halting VTA airlift and grounding MiGs until Soviet engineers patch it!',
     );
+  } else if (m.kind === 'FIGHTER-SWEEP') {
+    tacticalGuidance.push(
+      'Load air-to-air missiles. Press T to pick a bandit, Backspace to choose the weapon, Enter to fire.',
+      'The Egilsstaðir SAM belt and the fleet are both dangerous: do not follow a fighter down into them, and watch the RWR.',
+      'RTB Keflavík or any NATO-held airfield once the patrol is down or your missiles are gone.',
+    );
   } else if (m.kind === 'SEAD') {
     tacticalGuidance.push(
       'Engage Sky Shadow ECM (Z) and stay low behind ridges on 200 ft TFR until inside BAe ALARM range.',
@@ -339,14 +414,15 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     ? ` (+${maintCount} in HAS battle-damage repair)`
     : '';
   const friendlySupport = [
-    `${c.squadron.name} — ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes ready${maintNote} (${c.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE'})`,
+    quick
+      ? `${c.squadron.name} — one sortie, any weapons you like (no depot limit, no losses carried forward)`
+      : `${c.squadron.name} — ${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes ready${maintNote} (${c.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE'})`,
     `Friendly NATO Airfields (Safe Divert): ${natoFields.map((a) => a.id).join(', ') || 'NONE'}`,
-    'RAF BAC Lightning F.6 QRA & USAF 57th FIS F-15C CAP — Keflavík air defense & Bear intercepts',
-    'MAC C-141B, C-130H & RAF VC10 — Transatlantic ordnance & UK airframe replacement airlift (NO air-to-air tankers)',
+    ...natoAirSupportLines(c),
   ];
 
   const activeFronts = c.fronts.filter((f) => f.active);
-  if (c.status === 'active' && activeFronts.length > 0) {
+  if (!quick && c.status === 'active' && activeFronts.length > 0) {
     const frontLines = activeFronts.map((f) => {
       const p = frontPosition(f);
       const km = frontDistanceToReykjavikKm(f);
@@ -356,7 +432,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
   }
 
   return {
-    classification: 'NATO SECRET // OPERATION NORTHERN WATCH · MAY 1986',
+    classification: quick ? 'NATO SECRET // ICELAND · MAY 1986 · SINGLE SORTIE' : 'NATO SECRET // OPERATION NORTHERN WATCH · MAY 1986',
     dateLabel: clk.dateLabel,
     zuluClock: clk.zuluTime,
     roeBadge,
@@ -366,7 +442,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     narrativeParagraphs,
     lastTurnBanner,
     luckBanner,
-    milestones: upcomingMilestones(c),
+    milestones: quick ? [] : upcomingMilestones(c),
     waypoints,
     threatIntel,
     tacticalGuidance,

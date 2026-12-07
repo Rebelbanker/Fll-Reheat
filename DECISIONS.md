@@ -47,3 +47,53 @@ This log documents *why* key architectural, historical, and gameplay decisions e
 - **How**: Data only. `aero.cd0` raised above Mach 0.95 (subsonic values unchanged); `aero.inducedK`, lift and thrust ratings unchanged. `propulsion.inletTempFadeStartK/EndK` restored to 446/466 K (their value before 2026-11-27) so the reheat top speed stays at Mach 2.35; `heatSoak.limiterDropK` 36 to 37.
 - **Guard rails**: `tests/engine-altitude.test.ts` ("drag and dry supercruise").
 - **Supersedes**: the "drag unchanged" note in ADR-007.
+
+## ADR-009: Combat Quick Start Reuses the Campaign State and Is Never Saved
+- **Decision (Alex, 2026-12-04)**: A third start-screen mode, "Quick Start · Combat": the Soviet fleet, Soviet forces and fighter patrols in the east, NATO and its SAMs in the west. The player picks mission and loadout; nothing is saved.
+- **How**: `createQuickCombatTheatre()` (`src/campaign/quickCombat.ts`) builds a `CampaignState` in memory, so fleet, SAM, patrol, AI traffic, map and briefing code work on it unchanged. Its mission ids start `qc-`; that prefix is what stops the sortie being resolved or saved (campaign ids start `t<turn>-`).
+- **Why**: One set of battlefield systems to maintain.
+- **Defaults chosen by Claude (Alex may change)**: same picture every time (stage-3 beachhead, seed 1986); dividing line 235 km east of Keflavík (Akureyri stays NATO); NATO formations east of the line and red air flights starting west of it removed; unlimited weapons; a Fighter Sweep mission added.
+- **Guard rails**: `tests/quickCombat.test.ts`.
+
+## ADR-010: AI Fighters Use the Player's Flight Model
+- **Decision (Alex, 2026-12-04, AI overhaul stage 1)**: Every AI fighter flies the same flight model as the player, from its type's `aircraft.json`. Skill may change what a pilot sees and does, never what the aircraft can do.
+- **Why**: The old simple model let AI jets reach speeds far beyond their types (about 1,100 to 1,500 knots at low level). Alex wants realistic AI flight models, not quick fixes.
+- **How**: `src/sim/ai/airframe.ts` and `hands.ts`; AI stepped at 50 Hz, the player stays at 100 Hz. Type differences are data only. Published figures are guarded by `tests/aiPerformance.test.ts`.
+- **Accepted trade-offs**: More processor time per AI aircraft. AI jets share any flaw in the player's flight model. A type's data now matters wherever it flies: tuning it for the AI also changes it for anyone who can select that aircraft.
+
+## ADR-011: Iceland 1986 What-If Story and NATO's Opening Force
+- **Decision (Alex, 2026-12-04)**: A what-if in which the British TSR-2s and Lightnings happen to be in Iceland when the Soviets invade. Before relief arrives NATO has those, the E-3 AWACS (based in Greenland, never lands in Iceland), P-3s from Greenland as background scenery, and cargo flights from the west. The F-15C arrives with NATO relief. NATO has 10 Lightnings. Escort and alert Lightnings carry the all-aspect AIM-9L (a what-if).
+- **Built**: the AIM-9L on every campaign Lightning (stage 1). In stage 2: the NATO aircraft counts with permanent losses, no F-15C before relief anywhere (patrols, ramp, radio and text), no F-4J patrols, allied strikes only after relief.
+- **Not yet built (stage 2a)**: flying from bases (take-off and landing), random patrol states, and placing the AWACS station from the campaign state.
+- **Readings chosen by Claude (Alex may change)**: before relief the standing friendly patrol is flown by Lightnings out of the 10; lost Lightnings are not replaced; the P-3 is scenery, not counted and takes no part in the war; transport numbers are 4 C-141B, 4 C-130H and 3 VC10; the E-3A and P-3C parked at Keflavík were removed.
+- **Relation to ADR-002**: refines its premise.
+
+## ADR-012: One Air Picture, a Real Wingman, and Kill Credit by Who Fired
+- **Decision (Alex, 2026-12-04, AI overhaul stage 2)**: Everyone is a target. The wingman is a real aircraft who can be killed and is replaced. A lost wingman is gone for the mission, the squadron loses an airframe, the crew is listed missing, another crew flies the next sortie and replacements arrive over time. Kills belong to whoever fired. An enemy that crashes while engaged counts for whoever was engaging him; one that runs dry unengaged counts for nobody.
+- **How**: The wingman is flown by `WingmanDirector` on the player's flight model and lives in the same `Engagement` list as every other aircraft (`addPiloted`). The engagement records who last hurt or engaged each aircraft and credits the loss from that.
+- **Why**: The old wingman was a position that followed rules: nothing could shoot him and his weapons were not the game's weapons.
+- **Choices made by Claude (Alex may change)**: 15 s engagement memory; credit goes to the last damager; he heads home when damaged or at 18% fuel, with a 6% floor until AI landing exists; a replacement crew every 24 campaign hours; no wingman with fewer than two airframes or no spare crew; the old random chance of a wingman going missing was removed.
+- **Jettison (Alex, 2026-12-05)**: If a wingman is jumped by fighters he dumps stores and runs.
+- **Jettison readings chosen by Claude (Alex may change)**: "jumped" means a fighter's missile coming at him, or a fighter he knows about closing inside 15 km or inside 5 km at all, once hostilities are open; only the TSR-2 does it (F-4J and Lightning wingmen stay and defend as before); he drops attack stores and Sky Flash from outside the bay and keeps the bay load, Sidewinders and pods; with nothing left to attack with he rejoins the leader.
+- **His stores count (2026-12-05, Alex asked for the gaps to be fixed)**: external stores add radar return, his Sky Shadow jams, and what he uses or loses comes out of the weapon depot. Claude's reading: the pod switches on at the first radar lock or radar missile, on the same cues as the player's automatic defence, and then stays on.
+- **Accepted trade-offs**: Until jumped, a TSR-2 wingman with external stores is much slower than a clean jet. Dumped stores are gone. His missiles take real flight times.
+- **Guard rails**: `tests/stage2.test.ts`, `tests/stage2Engaged.test.ts`, `tests/wingmanBehaviour.test.ts`, `tests/wingmanFormation.test.ts`, `tests/wingmanJettison.test.ts`, `tests/wingmanStoresEffects.test.ts`.
+
+
+## ADR-013: One Set of Damage Rules, Published Reaction Times, and Help That Depends on Difficulty
+- **Decision (Alex, 2026-12-05)**: "Same damage rules for everyone." SAM and AAA use their published reaction times. How much warning the wingman gives depends on difficulty. Hits and misses should be realistic, and the real-world effectiveness of mid-1980s Soviet missiles and SAMs was to be checked.
+- **How**: Warheads are ray-cast fragments and rod cuts against the damage boxes of whoever is hit (`damage.ts`), with a crippled state before loss. Each SAM and gun has `reactionTimeS` (a tracking radar must hold the target first; difficulty does not change it). Each air-to-air missile has `reliability`, `maxTargetG` and `flareProofChance`. Pilots and crews have to spot things and take time to react (`ai/senses.ts`). Difficulty picks `CrewAlertness` for the player's WSO and wingman: Cadet `generous`, Normal `good`, Veteran `fair`, Ace `strict`; enemy pilots keep their own skill setting.
+- **Choices made by Claude (Alex may change)**: published times are used at every difficulty; the extra cold-surprise time for sites that have not been alerted stays; Cadet still gets single SAM shots and slower reloads; launch warnings on screen and in the headset come only when the crew would know of the missile.
+- **Estimated, not published**: fragment effects, how long a crippled aircraft lasts, warhead build-ups, S-300 drag and thrust, the Rapier internal burst, most gun reaction times, SA-N-1 and SA-N-3 times, spotting and reaction times, the four crew alertness levels, and every missile reliability, turn limit and flare-proof figure.
+- **Targets measured with** `tools/miss-lab.ts`, `tools/damage-lab.ts`, `tools/sam-lab.ts`: about 70 to 85% of air-to-air shots burst on a target that does nothing; about 10 to 30% on one that breaks and uses decoys.
+- **Guard rails**: `tests/senses.test.ts`, `tests/missiles.test.ts`, `tests/hitReport.test.ts`. Tests that check missile or decoy geometry set `perfectShots`.
+
+## ADR-014: Each Fighter Type Has Its Own Way of Fighting
+- **Decision (Alex, 2026-12-04/05, AI overhaul stage 3)**: Pilots choose targets sensibly, know when to leave, fight according to their type, and Soviet pilots follow 1986 ground-control doctrine. Alex asked for stage 3 to be finished on 2026-12-05.
+- **How**: A table in `ai/doctrine.ts` (data) and pure choices in `ai/decisions.ts`. The fighter brain still flies the player's flight model (ADR-010); style changes what a pilot chooses to do, never what the aircraft can do.
+- **Choices made by Claude (Alex may change)**: MiG-23 and non-escort Lightnings make one attack and go home; Yak-38 makes two and goes home; Lightnings accept 3 to 1 odds; a fighter only leaves for being outnumbered after 4 seconds and when more than 8 km from the player; escorts never leave for odds or passes; Soviet pairs attack the same target only when no armed enemy fighter is within 20 km; controlled types that lose their controller fly to the last order for 75 s, search for 75 s, then patrol; a controller sends no one on an intercept that cannot be made or cannot be fuelled; MiG-29 holds radar missiles to 70% of maximum range; AWACS, P-3 and A-50 turn away only from a fighter that can reach them and that they have line of sight to; choosing a missile selects only targets on radar or in sight.
+- **Estimated, not published**: every style figure (break-away distances and times, passes, fuel margins, preferences, odds limits, afterburner burn rates) and the room, memory and range thresholds above.
+- **Added later the same day (Alex: "Finish what stage 3 left out")**: AI pilots of skill 0.9 and above may roll inverted and pull through (a split-S to a target behind and below, or a steep dive), with height checks; wingmen do not. A fighter defending against radar below 2,500 m heads for ground that hides it. A Soviet pilot under a working controller fires only 3 s (divided by skill) after the shot is set up; without one he decides. The Su-27 moves its patrol up to 40 km toward the last report. An F-15C calls a fighter it can sense that is coming for the player within 55 km. All these figures are estimates chosen by Claude.
+- **Not built**: scrambles from the ground (needs stage 2a), joker and bingo calls (stage 4).
+- **Guard rails**: `tests/stage3.test.ts`, `tests/stage3b.test.ts`; lab fights in `tools/lab/` including the `esc-*` escape cases.
+

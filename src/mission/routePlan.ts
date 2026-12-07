@@ -82,7 +82,7 @@ export function buildDefaultMissionRoute(
   }
 
   const cruiseAlt = mission.transitAltFt >= 25000 ? 25000 : mission.transitAltFt >= 15000 ? 15000 : 15000;
-  const attackAlt = mission.kind === 'RECON' ? 500 : mission.kind === 'ANTI-SHIP' ? 200 : 500;
+  const attackAlt = mission.kind === 'FIGHTER-SWEEP' ? 25000 : mission.kind === 'RECON' ? 500 : mission.kind === 'ANTI-SHIP' ? 200 : 500;
 
   const dx = mission.targetX - home.x;
   const dy = mission.targetY - home.y;

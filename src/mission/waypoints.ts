@@ -41,6 +41,24 @@ const FLAGSHIP_PRIORITY: ReadonlyArray<string> = [
   'deso-tortsev',
 ];
 
+/** Fighter sweep: Soviet fighters this far from the patrol area still count as the patrol to be cleared. */
+export const SWEEP_AREA_RADIUS_M = 110_000;
+/** A fighter that has followed the player out of the area is still part of the fight. */
+const SWEEP_PURSUIT_RADIUS_M = 60_000;
+
+/**
+ * The live Soviet fighters of a sweep's patrol, nearest to the player first, with the radar-designated one always leading.
+ * Transports and bombers are not part of the patrol: only aircraft that fight (have fighter AI) count.
+ */
+export function sweepBandits(m: GeneratedMission, q: Pick<WaypointQuery, 'airTargets' | 'playerPos' | 'designatedAirId'>): CombatTarget[] {
+  const range = (t: CombatTarget): number => Math.hypot(t.entity.pos.x - q.playerPos.x, t.entity.pos.y - q.playerPos.y);
+  const out = q.airTargets.filter(
+    (t) => t.team === 'red' && !t.down && !t.fall && Boolean(t.fighterAi)
+      && (Math.hypot(t.entity.pos.x - m.targetX, t.entity.pos.y - m.targetY) <= SWEEP_AREA_RADIUS_M || range(t) <= SWEEP_PURSUIT_RADIUS_M),
+  );
+  return out.sort((a, b) => Number(b.id === q.designatedAirId) - Number(a.id === q.designatedAirId) || range(a) - range(b));
+}
+
 const GOLD = '#ffd24a';
 const GREEN = '#7dff8a';
 const RED_ORANGE = '#ff8a5b';
@@ -134,6 +152,18 @@ export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
         label: 'EVAC WEST → GREENLAND (DENMARK STRAIT)',
         pos: { x: m.targetX, y: m.targetY, z: 1800 },
         color: GREEN,
+        objectiveComplete: false,
+      };
+    }
+    if (m.kind === 'FIGHTER-SWEEP') {
+      const bandit = sweepBandits(m, q)[0];
+      // Complete once the patrol area holds no live fighter and at least one Soviet fighter has gone down.
+      if (!bandit && q.airTargets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (t.down || Boolean(t.fall)))) return homeWp(true);
+      return {
+        kind: 'target',
+        label: bandit ? `SWEEP · ${bandit.data.name}` : `SWEEP · ${m.targetName}`,
+        pos: bandit ? { ...bandit.entity.pos } : { x: m.targetX, y: m.targetY, z: 7600 },
+        color: RED_ORANGE,
         objectiveComplete: false,
       };
     }
@@ -260,14 +290,21 @@ export function buildWaypointRoute(
       const total = raw.length;
       return raw.map((wp, idx) => ({ ...wp, index: idx + 1, total }));
     }
-    const primary = findPrimaryObjectiveTarget(m, q.groundTargets);
-    const tgtPos: Vec3 = primary
-      ? { x: primary.pos.x, y: primary.pos.y, z: primary.pos.z + 40 }
-      : { x: m.targetX, y: m.targetY, z: Math.max(0, q.groundAt(m.targetX, m.targetY)) + 120 };
+    // A fighter sweep is aimed at aircraft: its target steerpoint follows the nearest live patrol fighter and ignores what is on the ground.
+    const isSweep = m.kind === 'FIGHTER-SWEEP';
+    const bandit = isSweep ? sweepBandits(m, q)[0] : undefined;
+    const primary = isSweep ? null : findPrimaryObjectiveTarget(m, q.groundTargets);
+    const tgtPos: Vec3 = bandit
+      ? { ...bandit.entity.pos }
+      : primary
+        ? { x: primary.pos.x, y: primary.pos.y, z: primary.pos.z + 40 }
+        : { x: m.targetX, y: m.targetY, z: isSweep ? 7600 : Math.max(0, q.groundAt(m.targetX, m.targetY)) + 120 };
     const isFlagship = primary ? (FLAGSHIP_PRIORITY.includes(primary.uid) || (primary.type.kind === 'ship' && m.kind === 'RECON')) : m.kind === 'RECON';
-    const tgtLabel = primary
-      ? (isFlagship ? `SOVIET FLAGSHIP (${shortName(primary.type.name)})` : `${m.kind} · ${shortName(primary.type.name)}`)
-      : `${m.kind} · ${m.targetName}`;
+    const tgtLabel = bandit
+      ? `SWEEP · ${bandit.data.name}`
+      : primary
+        ? (isFlagship ? `SOVIET FLAGSHIP (${shortName(primary.type.name)})` : `${m.kind} · ${shortName(primary.type.name)}`)
+        : `${m.kind} · ${m.targetName}`;
 
     if (q.customWaypoints && q.customWaypoints.length >= 2) {
       // Honor the pilot's customized briefing route (skipping initial departure point so WP 1 is the first en-route steerpoint).
@@ -308,18 +345,21 @@ export function buildWaypointRoute(
       }
     } else {
       // Default automatic route: IP -> Primary Objective -> RTB
-      const dx = q.homeAirfield.x - tgtPos.x;
-      const dy = q.homeAirfield.y - tgtPos.y;
+      // The sweep's IP stays put (anchored on the patrol area) while the bandits move.
+      const anchorX = isSweep ? m.targetX : tgtPos.x;
+      const anchorY = isSweep ? m.targetY : tgtPos.y;
+      const dx = q.homeAirfield.x - anchorX;
+      const dy = q.homeAirfield.y - anchorY;
       const dist = Math.hypot(dx, dy);
       if (dist > 32_000) {
         const ipDist = 27_780; // 15 NM
-        const ipX = tgtPos.x + (dx / dist) * ipDist;
-        const ipY = tgtPos.y + (dy / dist) * ipDist;
+        const ipX = anchorX + (dx / dist) * ipDist;
+        const ipY = anchorY + (dy / dist) * ipDist;
         raw.push({
           kind: 'target',
           code: 'IP',
           label: `IP · 15 NM TO ${m.targetName.toUpperCase()}`,
-          pos: { x: ipX, y: ipY, z: Math.max(0, q.groundAt(ipX, ipY)) + 1200 },
+          pos: { x: ipX, y: ipY, z: isSweep ? 7600 : Math.max(0, q.groundAt(ipX, ipY)) + 1200 },
           color: CYAN,
           objectiveComplete: false,
         });

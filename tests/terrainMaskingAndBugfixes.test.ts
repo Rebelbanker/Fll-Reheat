@@ -328,7 +328,7 @@ describe('Terrain Masking, Mountain LOS & Pack Bugfix Regression Suite', () => {
     expect(aircraftHasRwr('lightning-f6')).toBe(false);
 
     // B) selectFighterTarget ignores un-locked 85 km TWS sweep when GCI is off (matches stepFighterAi)
-    const migSt = createFighterAi({ x: 0, y: 0, z: 5000 }, -Math.PI / 2, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC);
+    const migSt = createFighterAi({ x: 0, y: 0, z: 5000 }, -Math.PI / 2, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     const pick85 = selectFighterTarget(migSt, [{
       id: 'me',
       name: 'TSR-2',
@@ -434,7 +434,7 @@ describe('Terrain Masking, Mountain LOS & Pack Bugfix Regression Suite', () => {
     };
 
     // A) AI MiG-29 flying East directly toward a 1,200 m mountain wall climbs OVER it cleanly
-    const mig = createFighterAi({ x: -1_200, y: 0, z: 400 }, Math.PI / 2, 270, { x: -1_200, y: 0, z: 400 }, false, MIG29_FIGHTER_SPEC);
+    const mig = createFighterAi({ x: -1_200, y: 0, z: 400 }, Math.PI / 2, 270, { x: -1_200, y: 0, z: 400 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
     let minAgl = Infinity;
     for (let i = 0; i < 240; i++) {
       stepFighterAi(mig, {

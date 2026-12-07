@@ -218,29 +218,32 @@ function buildKeflavikAtmosphere(
       addClearedAircraft(aircraft, geom.runways, primary, 760 + i * 115, 195, 180, 'tsr2', 'nato');
     }
 
-    // QRA Alert Pair (RAF Lightning F.6 + USAF 57th FIS F-15C) close to SW apron beside RWY 10
-    addClearedAircraft(aircraft, geom.runways, primary, 560, -165, 25, 'lightning-f6', 'nato');
-    addClearedAircraft(aircraft, geom.runways, primary, 635, -165, 25, 'lightning-f6', 'nato');
-    addClearedAircraft(aircraft, geom.runways, primary, 760, -170, 15, 'f-15c', 'nato');
-    addClearedAircraft(aircraft, geom.runways, primary, 835, -170, 15, 'f-15c', 'nato');
+    // QRA alert pair of RAF Lightnings (while any are left) close to the SW apron beside RWY 10. The F-15Cs
+    // join them only once NATO relief has arrived. The E-3A and P-3C work from Greenland and are never parked here.
+    const lightnings = Math.min(2, c?.natoAir?.['lightning-f6'].available ?? 2);
+    for (let i = 0; i < lightnings; i++) {
+      addClearedAircraft(aircraft, geom.runways, primary, 560 + i * 75, -165, 25, 'lightning-f6', 'nato');
+    }
+    if (c?.natoReliefArrived) {
+      addClearedAircraft(aircraft, geom.runways, primary, 760, -170, 15, 'f-15c', 'nato');
+      addClearedAircraft(aircraft, geom.runways, primary, 835, -170, 15, 'f-15c', 'nato');
+    }
 
-    // Heavy Maritime / AWACS / Military Airlift Ramp
-    addClearedAircraft(aircraft, geom.runways, primary, 1460, -195, 345, 'p-3c', 'nato');
-    addClearedAircraft(aircraft, geom.runways, primary, 1620, -210, 345, 'e-3a', 'nato');
+    // Military airlift ramp
+    const haveType = (id: 'c-141b' | 'c-130h' | 'vc10-c1'): boolean => (c?.natoAir?.[id].available ?? 1) > 0;
     if (isHot || isVictory) {
       // Wartime airbridge: C-141B Starlifter, C-130H Hercules & RAF VC10 cargo flights unloading ordnance & troops
-      addClearedAircraft(aircraft, geom.runways, primary, 1800, -205, 330, 'c-141b', 'nato');
-      addClearedAircraft(aircraft, geom.runways, primary, 1950, -195, 330, 'c-130h', 'nato');
-      addClearedAircraft(aircraft, geom.runways, primary, 1320, -215, 350, 'vc10-c1', 'nato');
-    } else {
+      if (haveType('c-141b')) addClearedAircraft(aircraft, geom.runways, primary, 1800, -205, 330, 'c-141b', 'nato');
+      if (haveType('c-130h')) addClearedAircraft(aircraft, geom.runways, primary, 1950, -195, 330, 'c-130h', 'nato');
+      if (haveType('vc10-c1')) addClearedAircraft(aircraft, geom.runways, primary, 1320, -215, 350, 'vc10-c1', 'nato');
+    } else if (haveType('c-130h')) {
       // Peacetime: single routine MATS/RAF C-130H transport
       addClearedAircraft(aircraft, geom.runways, primary, 1800, -200, 335, 'c-130h', 'nato');
     }
 
     if (isCrisis) {
-      // Crisis alert: CSAR Jolly Green Giant + extra F-4J USMC detachment on ramp
+      // Crisis alert: CSAR Jolly Green Giant on the ramp
       addClearedAircraft(aircraft, geom.runways, primary, 1140, -175, 20, 'hh-3e', 'nato');
-      addClearedAircraft(aircraft, geom.runways, primary, 920, -170, 20, 'f-4j', 'nato');
     }
 
     // Ground support vehicles & ordnance carts along the aprons

@@ -53,7 +53,10 @@ describe('Stage-Appropriate Airbase & Living Ground War Atmosphere', () => {
     const bikf = plan.airbases.find((a) => a.airfieldId === 'BIKF')!;
     expect(bikf.beaconMode).toBe('peacetime');
     expect(bikf.aircraft.some((a) => a.aircraftId === 'tsr2')).toBe(true);
-    expect(bikf.aircraft.some((a) => a.aircraftId === 'f-15c')).toBe(true);
+    // The F-15Cs only arrive with NATO relief; the E-3A and P-3C work from Greenland and are not parked here.
+    expect(bikf.aircraft.some((a) => ['f-15c', 'f-4j', 'e-3a', 'p-3c'].includes(a.aircraftId))).toBe(false);
+    const relieved = buildCampaignAtmospherePlan({ ...c, natoReliefArrived: true }, allAirfields).airbases.find((a) => a.airfieldId === 'BIKF')!;
+    expect(relieved.aircraft.some((a) => a.aircraftId === 'f-15c')).toBe(true);
     expect(bikf.aircraft.some((a) => a.aircraftId === 'lightning-f6')).toBe(true);
     expect(bikf.props.some((p) => p.kind === 'alert-strobe')).toBe(false);
 

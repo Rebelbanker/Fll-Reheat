@@ -311,7 +311,7 @@ describe('Live Firing Naval/Ground SAMs, Turn 1 Hold-Fire & Staged Airfield-Gate
     samPeace.enabled = true;
     samPeace.holdFire = true;
     let peaceLaunches = 0;
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 3_500; i++) { // 35 s: past the Kresta's 28 s reaction time
       for (const e of samPeace.step(0.01, i * 0.01, playerHigh, [kresta], [], env, () => 0, new Rng(1))) {
         if (e.kind === 'samLaunch') peaceLaunches++;
       }
@@ -321,7 +321,7 @@ describe('Live Firing Naval/Ground SAMs, Turn 1 Hold-Fire & Staged Airfield-Gate
     const samWar = new SamDefenseDirector();
     samWar.enabled = true;
     let highLaunches = 0;
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 3_500; i++) { // 35 s: past the Kresta's 28 s reaction time
       for (const e of samWar.step(0.01, i * 0.01, playerHigh, [kresta], [], env, () => 0, new Rng(2))) {
         if (e.kind === 'samLaunch') highLaunches++;
       }
@@ -332,7 +332,7 @@ describe('Live Firing Naval/Ground SAMs, Turn 1 Hold-Fire & Staged Airfield-Gate
     samLow.enabled = true;
     const playerSkim = { ...playerHigh, pos: { x: -14_000, y: 0, z: 60 } };
     let skimLaunches = 0;
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 3_500; i++) { // 35 s: past the Kresta's 28 s reaction time
       for (const e of samLow.step(0.01, i * 0.01, playerSkim, [kresta], [], env, () => 0, new Rng(3))) {
         if (e.kind === 'samLaunch') skimLaunches++;
       }
@@ -342,7 +342,7 @@ describe('Live Firing Naval/Ground SAMs, Turn 1 Hold-Fire & Staged Airfield-Gate
     const samNoSam = new SamDefenseDirector();
     samNoSam.enabled = true;
     let noSamLaunches = 0;
-    for (let i = 0; i < 800; i++) {
+    for (let i = 0; i < 3_500; i++) { // 35 s: past the Kresta's 28 s reaction time
       for (const e of samNoSam.step(0.01, i * 0.01, playerHigh, [murmansk, udaloy], [], env, () => 0, new Rng(4))) {
         if (e.kind === 'samLaunch') noSamLaunches++;
       }

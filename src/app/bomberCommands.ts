@@ -3,6 +3,7 @@ import { calculateLegFuelBurnKg, type CustomStoreList } from '../campaign/fuelPl
 import type { KeyEvent } from '../input/keyboard';
 import type { FriendlyAirfieldRef } from '../mission/landing';
 import type { RealismSettings } from '../mission/realism';
+import { sweepBandits } from '../mission/waypoints';
 import {
   length, neutralInput, rippleWords, startAirborne, sub, trimThrottle,
   type AircraftSpec, type CruiseAutopilot, type Engagement, type Simulation, type TerrainFollower,
@@ -41,6 +42,7 @@ export interface BomberCommandContext {
   toggleRadioMenu: () => void;
   toggleTheaterMap: () => void;
   runWsoOrder: (order: WsoOrder, now: number) => void;
+  onExtinguishFire?: (discharged: boolean) => void;
   flash: (text: string, now: number, durationMs?: number) => void;
 }
 
@@ -95,11 +97,10 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
       return true;
     case 'triggerToggle':
       if (eng.trigger === 'ground') {
-        eng.trigger = 'air';
-        flash('A/A: Enter fires the missile (Backspace picks it)', now);
+        eng.setMasterMode('aa');
+        flash('MASTER MODE: A-A (Enter fires A/A missile, Backspace cycles)', now);
       } else {
-        eng.trigger = 'ground';
-        if (!st.selectedId && !eng.selectedAgMissile) eng.selectAgNext(1);
+        eng.setMasterMode('ag');
         flash(formatBomberSelectionWords(eng), now, 4000);
       }
       return true;
@@ -201,6 +202,7 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
       return true;
     case 'extinguishFire': {
       const res = eng.extinguishPlayerFire();
+      ctx.onExtinguishFire?.(res.ok);
       flash(res.message, now, 4200);
       return true;
     }
@@ -222,14 +224,17 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
       if (sim.state.crashed) return true;
       const distToTgt = Math.hypot(sim.state.pos.x - activeMission.targetX, sim.state.pos.y - activeMission.targetY);
       const anyKills = eng.strike.ground.some((g) => g.destroyed);
-      if (!ctx.getReconConfirmed() && !anyKills && distToTgt > 65_000) {
+      const sweepDone = activeMission.kind === 'FIGHTER-SWEEP'
+        && sweepBandits(activeMission, { airTargets: eng.targets, playerPos: sim.state.pos, designatedAirId: eng.designatedId }).length === 0
+        && eng.targets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (t.down || Boolean(t.fall)));
+      if (!ctx.getReconConfirmed() && !anyKills && !sweepDone && distToTgt > 65_000) {
         // Honest unrefueled outbound transit skip to IP (NO tankers!)
         const legM = Math.hypot(activeMission.ipX - sim.state.pos.x, activeMission.ipY - sim.state.pos.y);
         const legBurnKg = calculateLegFuelBurnKg(ctx.spec, ctx.loadoutId, ctx.weapons, legM, false, ctx.customStores);
         const nextFuelKg = Math.max(180, sim.state.fuelKg - legBurnKg);
         const burnedKg = Math.max(0, Math.round(sim.state.fuelKg - nextFuelKg));
         const gIp = Math.max(0, ctx.groundAt(activeMission.ipX, activeMission.ipY));
-        const altM = Math.max(gIp + 900, activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 3200 : 1400);
+        const altM = Math.max(gIp + 900, activeMission.kind === 'FIGHTER-SWEEP' ? 7600 : activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 3200 : 1400);
         const hdg = Math.atan2(activeMission.targetX - activeMission.ipX, activeMission.targetY - activeMission.ipY);
         const opts = { x: activeMission.ipX, y: activeMission.ipY, altitudeMslM: altM, headingRad: hdg, speedMs: 225, fuelKg: nextFuelKg, stores: sim.stores };
         const thr = trimThrottle(ctx.spec, ctx.world, opts);
@@ -249,7 +254,7 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
         eng.syncPlayer(nextSim.state, nextSim.stores.rcsM2);
         ctx.captureAndSnapPose();
         ctx.preloadWorldAt(activeMission.ipX, activeMission.ipY);
-        const rdrHint = !eng.radar.profile.supportedModes.includes('SEA')
+        const rdrHint = activeMission.kind === 'FIGHTER-SWEEP' || !eng.radar.profile.supportedModes.includes('SEA')
           ? eng.radar.mode
           : (activeMission.kind === 'RECON' || activeMission.kind === 'ANTI-SHIP' ? 'SEA' : 'GMTI');
         const rdrName = ctx.spec.id === 'f-4j' ? 'AWG-10' : ctx.spec.id === 'lightning-f6' ? 'AI.23B Airpass' : 'Blue Vixen';

@@ -64,7 +64,9 @@ describe('Keflavik Ordnance Depot, Persistent Kills, Bay Aux Fuel & Live MAGIC 0
     expect(sovietAirLiveCounts(c)['mig-29']).toBe(mig29Before - 2);
     expect(c.sovietAir['mig-29'].lost).toBeGreaterThanOrEqual(2);
     expect(c.sovietAir['mig-23mld'].lost).toBeGreaterThanOrEqual(1);
-    expect(c.lastDebrief?.theaterEvents.some((e) => e.includes('NATO ESCORT LOSS'))).toBe(true);
+    // The message now names the type and says how many are left, and the loss is permanent.
+    expect(c.lastDebrief?.theaterEvents.some((e) => e.includes('NATO LOSS') && e.includes('Lightning'))).toBe(true);
+    expect(c.natoAir?.['lightning-f6']).toMatchObject({ available: 9, lost: 1 });
     expect(c.lastDebrief?.theaterEvents.some((e) => e.includes('MIG-29'))).toBe(true);
   });
 

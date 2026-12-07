@@ -46,7 +46,7 @@ describe('realistic 1986 Soviet naval gunfire, ejection, manual waypoints & sort
     const warSys = new NavalGunSystem();
     let warShots = 0;
     let warBursts = 0;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 1_100; i++) { // 22 s: past the guns' reaction times
       const out = warSys.step(0.02, [ship], player, [], true);
       warShots += out.newShots;
       warBursts += out.newBursts;

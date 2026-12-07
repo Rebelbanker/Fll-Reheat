@@ -252,8 +252,8 @@
     "spoolUpS": 2.6,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
-    "sfcDry": 0.0000285,
-    "sfcReheat": 0.0000285,
+    "sfcDry": 0.000036,
+    "sfcReheat": 0.000036,
     "militaryDetent": 0.85,
     "reheatDetent": 0.95,
     "machLimiter": 0.92
@@ -991,6 +991,14 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "propulsion.sfcDry",
+        "propulsion.sfcReheat"
+      ],
+      "status": "estimated",
+      "note": "Tuned for AI flight (2026-12-04): fuel flow raised toward the short published range (500 to 680 km). The engine has no reheat, so both figures are the same. Sources: https://aerospaceweb.org/aircraft/fighter/yak38 and https://www.redstar.gr/en/russian-aerial-means/aircraft/yakovlev/yak-38-attack-aircraft-with-v-stol.html"
     }
   ]
 }

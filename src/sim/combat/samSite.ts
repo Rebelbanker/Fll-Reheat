@@ -3,7 +3,7 @@ import { K_OPTICAL, K_RADAR, lineOfSight } from '../sensors/lineOfSight';
 import { daylightVisualFactor, observeFlare, observeHeat, observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import { transmission } from '../sensors/transmission';
 import { effectiveIrDecoyRejection, type SeekerSpec } from '../sensors/seeker';
-import type { DamageSpec } from './damage';
+import type { DamageSpec, WarheadSpec } from './damage';
 import { segmentIntersectsBox } from './combatGuidance';
 import { closestApproach, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
 import { isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
@@ -20,6 +20,10 @@ import type { Decoy } from '../countermeasures';
 
 export type SamGuidanceMode = 'tvm' | 'sarh' | 'command' | 'command-eo' | 'ir';
 export type SamDefectKind = 'none' | 'ignition' | 'guidance' | 'fuze-dud' | 'fuze-early';
+
+/** A vertical-launch missile starts tipping over this long after its motor lights, at this rate. Estimated. */
+const VLS_TIP_START_S = 0.3;
+const VLS_TIP_RATE_DEG_S = 55;
 
 export interface SamLoftSpec {
   /** Minimum slant range (m) to trigger midcourse energy lofting. */
@@ -64,7 +68,12 @@ export interface SamSystemSpec {
   minRangeM: number;
   maxRangeM: number;
   /** Lock settle time before launch at Normal difficulty (seconds). */
+  /** Time to settle a fresh launch solution on a target already engaged (follow-up shots). */
   lockTimeS: number;
+  /** Detection to first launch, from published figures. The same at every difficulty. */
+  reactionTimeS: number;
+  /** Detection to first launch when a command post or radar network has already given it the target. */
+  reactionCuedTimeS?: number;
   reloadS: number;
   ammo: number;
   /** Half-angle engagement sector of this system's fire-control radar / phased array face (deg). */
@@ -79,32 +88,62 @@ export interface SamSystemSpec {
   flight: MissileFlightSpec;
   proximityM: number;
   warheadDamage: number;
+  /** What actually goes off (see `samWarhead`). */
+  warhead?: WarheadSpec;
+  /** No proximity fuze: when it goes off it has hit the airframe (Rapier). */
+  contactFuzed?: boolean;
+}
+
+/**
+ * A blast-fragmentation warhead from its published total mass. The share that is explosive (about 45 % as TNT), the share that becomes
+ * fragments (about 45 %) and the fragment size are estimates. Warhead masses: published figures for each missile (approximate).
+ */
+export function samWarhead(totalMassKg: number, type: 'blast-frag' | 'expanding-rod' = 'blast-frag'): WarheadSpec {
+  const massG = totalMassKg > 100 ? 10 : totalMassKg >= 40 ? 8 : totalMassKg >= 10 ? 5 : 3;
+  return {
+    type,
+    totalMassKg,
+    explosiveKgTnt: totalMassKg * 0.45,
+    fragments: { count: Math.round((totalMassKg * 0.45 * 1000) / massG), massG, speedMs: 1900 },
+    sprayHalfAngleDeg: 30,
+  };
 }
 
 const REL_MODERN: SamReliabilitySpec = { ignitionFailProb: 0.02, guidanceFailProb: 0.03, fuzeFailProb: 0.03 };
 const REL_MID: SamReliabilitySpec = { ignitionFailProb: 0.035, guidanceFailProb: 0.05, fuzeFailProb: 0.04 };
 const REL_EARLY: SamReliabilitySpec = { ignitionFailProb: 0.05, guidanceFailProb: 0.08, fuzeFailProb: 0.06 };
 
+/** 5V55R round, ashore and afloat. Solid motor at about 220 s specific impulse; drag set so it keeps useful speed to about 55 km head-on. Estimated. */
+const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 205_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.3], [1, 0.5], [4, 0.3]] as Array<[number, number]>, cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 90, minSpeedMs: 260 };
+
+/*
+ * Reaction times (detection to launch). Published: SA-6 22-28 s (24 used), SA-8 about 26 s, SA-11 22 s, SA-13 6.5 s, SA-N-7 16-19 s (18),
+ * S-300 5-7 s with a command post and 22 s alone (the later PMU1 version), Rapier about 6 s, I-Hawk about 30 s before its 1980s upgrades (20).
+ * No figure found, so estimated: SA-N-1 30 s, SA-N-3 28 s, SA-N-4 as the SA-8.
+ */
+/** A SAM's radar starts working a closing target this many times farther out than it can shoot. Estimated. */
+export const SAM_TRACK_RANGE_FACTOR = 2;
+
 export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   'sa-10-tel': {
     id: 'sa-10', name: 'SA-10 Grumble (5V55R)', symbol: '10', guidanceMode: 'tvm', eccmLevel: 0.85,
     verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
-    requiresRadarType: 'sa-10-radar', minRangeM: 3000, maxRangeM: 68_000, lockTimeS: 4.5, reloadS: 14, ammo: 4,
+    requiresRadarType: 'sa-10-radar', minRangeM: 3000, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 14, ammo: 4,
     sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 65_000,
       radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 80_000, dopplerGateMs: 18, clutterLossDb: 7, multipathAltM: 60, multipathNoiseDeg: 1.6, minAltM: 25 },
     },
-    flight: { launchMassKg: 1480, propellantKg: 860, boostThrustN: 165_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.4], [1, 0.8], [4, 0.55]], cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 65, minSpeedMs: 260 },
-    proximityM: 24, warheadDamage: 95,
+    flight: S300_FLIGHT,
+    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'sa-11-telar': {
     id: 'sa-11', name: 'SA-11 Gadfly (9M38)', symbol: '11', guidanceMode: 'sarh', eccmLevel: 0.68,
     loft: { minRangeM: 10_000, apexAngleDeg: 24, diveRangeM: 7_500 },
     channels: 1, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 14_000, lengthM: 5.55, diameterM: 0.40, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 2500, maxRangeM: 32_000, lockTimeS: 5.0, reloadS: 16, ammo: 4,
+    requiresRadarType: null, minRangeM: 2500, maxRangeM: 32_000, reactionTimeS: 22, lockTimeS: 5.0, reloadS: 16, ammo: 4,
     sectorHalfDeg: 28, dishSlewDegS: 32, coldSurpriseS: 5.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 35, memoryS: 2.0, settleS: 0.5,
@@ -112,13 +151,13 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 25, clutterElevDeg: 2.5, maxRangeM: 42_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 75, multipathNoiseDeg: 1.9, minAltM: 30 },
     },
     flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 72_000, boostTimeS: 5.5, sustainThrustN: 18_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.42], [1, 0.85], [3, 0.6]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
-    proximityM: 18, warheadDamage: 80,
+    proximityM: 18, warheadDamage: 80, warhead: samWarhead(70),
   },
   'sa-6-tel': {
     id: 'sa-6', name: 'SA-6 Gainful (3M9)', symbol: '6', guidanceMode: 'sarh', eccmLevel: 0.48,
     loft: { minRangeM: 9_000, apexAngleDeg: 20, diveRangeM: 6_500 },
     channels: 1, salvoSize: 2, salvoSpacingS: 2.8, maxAltM: 12_000, lengthM: 5.8, diameterM: 0.335, reliability: REL_EARLY,
-    requiresRadarType: 'sa-6-radar', minRangeM: 3500, maxRangeM: 24_000, lockTimeS: 6.0, reloadS: 18, ammo: 4,
+    requiresRadarType: 'sa-6-radar', minRangeM: 3500, maxRangeM: 24_000, reactionTimeS: 24, lockTimeS: 6.0, reloadS: 18, ammo: 4,
     sectorHalfDeg: 24, dishSlewDegS: 24, coldSurpriseS: 7.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 1.8, settleS: 0.6,
@@ -126,12 +165,12 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 30, clutterElevDeg: 3.0, maxRangeM: 34_000, dopplerGateMs: 20, clutterLossDb: 11, multipathAltM: 95, multipathNoiseDeg: 2.2, minAltM: 45 },
     },
     flight: { launchMassKg: 599, propellantKg: 249, boostThrustN: 58_000, boostTimeS: 4.5, sustainThrustN: 16_000, sustainTimeS: 14, refAreaM2: 0.088, cdMach: [[0, 0.45], [1, 0.85], [2.8, 0.62]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 40, minSpeedMs: 210 },
-    proximityM: 16, warheadDamage: 72,
+    proximityM: 16, warheadDamage: 72, warhead: samWarhead(59),
   },
   'sa-8-telar': {
     id: 'sa-8', name: 'SA-8 Gecko (9M33)', symbol: '8', guidanceMode: 'command-eo', eccmLevel: 0.58,
     channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_500, lengthM: 3.16, diameterM: 0.21, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, lockTimeS: 4.5, reloadS: 12, ammo: 6,
+    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, reactionTimeS: 26, lockTimeS: 4.5, reloadS: 12, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 6.0, recedingRangeFloor: 0.38,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 1.5, settleS: 0.5,
@@ -139,12 +178,12 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25 },
     },
     flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 18, navGain: 3.5, maxFlightS: 24, minSpeedMs: 170 },
-    proximityM: 12, warheadDamage: 55,
+    proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
   },
   'sa-13-telar': {
     id: 'sa-13', name: 'SA-13 Gopher (9M37M)', symbol: '13', guidanceMode: 'ir', eccmLevel: 0.62,
     channels: 1, salvoSize: 2, salvoSpacingS: 1.8, maxAltM: 3_500, lengthM: 2.23, diameterM: 0.12, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 500, maxRangeM: 5_000, lockTimeS: 3.0, reloadS: 10, ammo: 4,
+    requiresRadarType: null, minRangeM: 500, maxRangeM: 5_000, reactionTimeS: 6.5, lockTimeS: 3.0, reloadS: 10, ammo: 4,
     sectorHalfDeg: 35, dishSlewDegS: 45, coldSurpriseS: 3.5, recedingRangeFloor: 0.45,
     radar: {
       kind: 'ir', band: 'ir', fovDeg: 4.5, gimbalDeg: 75, trackRateDegS: 35, memoryS: 1.5, settleS: 0.3,
@@ -152,41 +191,41 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       ir: { sees: { tailpipe: 1.0, plume: 0.65, skin: 0.35 }, sunSnr: 24, sunConeDeg: 6, decoyRejection: 1.65 },
     },
     flight: { launchMassKg: 40, propellantKg: 16, boostThrustN: 12_500, boostTimeS: 1.8, sustainThrustN: 2_600, sustainTimeS: 4.5, refAreaM2: 0.0113, cdMach: [[0, 0.45], [1, 0.88], [2.2, 0.65]], cnAlphaPerRad: 20, cnMax: 13, maxG: 16, navGain: 3.6, maxFlightS: 15, minSpeedMs: 160 },
-    proximityM: 5.5, warheadDamage: 32,
+    proximityM: 5.5, warheadDamage: 32, warhead: samWarhead(3, 'expanding-rod'),
   },
   'ship-kirov': {
     id: 'sa-n-6', name: 'Kirov S-300F Fort (SA-N-6)', symbol: 'KR', guidanceMode: 'tvm', eccmLevel: 0.85,
     verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
-    requiresRadarType: null, minRangeM: 3500, maxRangeM: 72_000, lockTimeS: 4.5, reloadS: 10, ammo: 12,
+    requiresRadarType: null, minRangeM: 3500, maxRangeM: 72_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 10, ammo: 12,
     sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 74_000,
       radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 88_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25 },
     },
-    flight: { launchMassKg: 1480, propellantKg: 860, boostThrustN: 165_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.4], [1, 0.8], [4, 0.55]], cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 65, minSpeedMs: 260 },
-    proximityM: 24, warheadDamage: 95,
+    flight: S300_FLIGHT,
+    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'ship-slava': {
     id: 'sa-n-6', name: 'Slava S-300F Fort (SA-N-6)', symbol: 'SL', guidanceMode: 'tvm', eccmLevel: 0.85,
     verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
-    requiresRadarType: null, minRangeM: 3500, maxRangeM: 68_000, lockTimeS: 4.8, reloadS: 11, ammo: 10,
+    requiresRadarType: null, minRangeM: 3500, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.8, reloadS: 11, ammo: 10,
     sectorHalfDeg: 60, dishSlewDegS: 28, coldSurpriseS: 4.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 70_000,
       radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 84_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25 },
     },
-    flight: { launchMassKg: 1480, propellantKg: 860, boostThrustN: 165_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.4], [1, 0.8], [4, 0.55]], cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 65, minSpeedMs: 260 },
-    proximityM: 24, warheadDamage: 95,
+    flight: S300_FLIGHT,
+    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'ship-sovremenny': {
     id: 'sa-n-7', name: 'Sovremenny M-22 Uragan (SA-N-7)', symbol: 'SV', guidanceMode: 'sarh', eccmLevel: 0.68,
     loft: { minRangeM: 10_000, apexAngleDeg: 24, diveRangeM: 7_500 },
     channels: 2, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 14_000, lengthM: 5.55, diameterM: 0.40, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 2500, maxRangeM: 28_000, lockTimeS: 4.5, reloadS: 12, ammo: 8,
+    requiresRadarType: null, minRangeM: 2500, maxRangeM: 28_000, reactionTimeS: 18, lockTimeS: 4.5, reloadS: 12, ammo: 8,
     sectorHalfDeg: 30, dishSlewDegS: 32, coldSurpriseS: 4.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.0, settleS: 0.5,
@@ -194,14 +233,14 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 25, clutterElevDeg: 2.2, maxRangeM: 38_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 65, multipathNoiseDeg: 1.8, minAltM: 18 },
     },
     flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 72_000, boostTimeS: 5.5, sustainThrustN: 18_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.42], [1, 0.85], [3, 0.6]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
-    proximityM: 18, warheadDamage: 78,
+    proximityM: 18, warheadDamage: 78, warhead: samWarhead(70),
   },
   'ship-kiev': {
     // Authentic 1986 M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor — TSR-2 TFR sea-skimming under-flies it!
     id: 'sa-n-3', name: 'Kiev M-11 Shtorm (SA-N-3)', symbol: 'KV', guidanceMode: 'command', eccmLevel: 0.46,
     loft: { minRangeM: 10_000, apexAngleDeg: 22, diveRangeM: 7_000 },
     channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 14_000, lengthM: 6.1, diameterM: 0.45, reliability: REL_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, lockTimeS: 5.5, reloadS: 16, ammo: 8,
+    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, reactionTimeS: 28, lockTimeS: 5.5, reloadS: 16, ammo: 8,
     sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
@@ -209,14 +248,14 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 44_000, clutterLossDb: 11, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100 },
     },
     flight: { launchMassKg: 550, propellantKg: 240, boostThrustN: 60_000, boostTimeS: 4.5, sustainThrustN: 15_000, sustainTimeS: 12, refAreaM2: 0.10, cdMach: [[0, 0.44], [1, 0.85], [2.8, 0.6]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 42, minSpeedMs: 210 },
-    proximityM: 18, warheadDamage: 75,
+    proximityM: 18, warheadDamage: 75, warhead: samWarhead(150),
   },
   'ship-kresta2': {
     // Authentic 1986 Kresta II M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor, 2 channels
     id: 'sa-n-3', name: 'Kresta II M-11 Shtorm (SA-N-3)', symbol: 'K2', guidanceMode: 'command', eccmLevel: 0.46,
     loft: { minRangeM: 10_000, apexAngleDeg: 22, diveRangeM: 7_000 },
     channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 14_000, lengthM: 6.1, diameterM: 0.45, reliability: REL_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, lockTimeS: 5.8, reloadS: 17, ammo: 6,
+    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, reactionTimeS: 28, lockTimeS: 5.8, reloadS: 17, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
@@ -224,14 +263,14 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 42_000, clutterLossDb: 11, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100 },
     },
     flight: { launchMassKg: 550, propellantKg: 240, boostThrustN: 60_000, boostTimeS: 4.5, sustainThrustN: 15_000, sustainTimeS: 12, refAreaM2: 0.10, cdMach: [[0, 0.44], [1, 0.85], [2.8, 0.6]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 42, minSpeedMs: 210 },
-    proximityM: 18, warheadDamage: 75,
+    proximityM: 18, warheadDamage: 75, warhead: samWarhead(150),
   },
   'ship-kashin': {
     // Forward radar picket Kashin: M-1 Volna (SA-N-1 Goa), 100 m floor, single-channel Peel Group
     id: 'sa-n-1', name: 'Kashin M-1 Volna (SA-N-1)', symbol: 'KN', guidanceMode: 'command', eccmLevel: 0.38,
     loft: { minRangeM: 9_000, apexAngleDeg: 18, diveRangeM: 6_000 },
     channels: 1, salvoSize: 2, salvoSpacingS: 2.7, maxAltM: 12_000, lengthM: 5.9, diameterM: 0.42, reliability: REL_EARLY,
-    requiresRadarType: null, minRangeM: 2800, maxRangeM: 22_000, lockTimeS: 6.2, reloadS: 19, ammo: 4,
+    requiresRadarType: null, minRangeM: 2800, maxRangeM: 22_000, reactionTimeS: 30, lockTimeS: 6.2, reloadS: 19, ammo: 4,
     sectorHalfDeg: 22, dishSlewDegS: 20, coldSurpriseS: 6.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 26, memoryS: 1.6, settleS: 0.6,
@@ -239,13 +278,13 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 30, clutterElevDeg: 3.2, maxRangeM: 30_000, clutterLossDb: 12, multipathAltM: 120, multipathNoiseDeg: 2.5, minAltM: 100 },
     },
     flight: { launchMassKg: 953, propellantKg: 420, boostThrustN: 95_000, boostTimeS: 4.0, sustainThrustN: 18_000, sustainTimeS: 12, refAreaM2: 0.14, cdMach: [[0, 0.48], [1, 0.9], [2.6, 0.65]], cnAlphaPerRad: 16, cnMax: 9, maxG: 14, navGain: 3.2, maxFlightS: 36, minSpeedMs: 200 },
-    proximityM: 16, warheadDamage: 72,
+    proximityM: 16, warheadDamage: 72, warhead: samWarhead(60),
   },
   'ship-krivak': {
     // Close-in Krivak I/II escort: M-4 Osa-M (SA-N-4 Gecko), 12 km range, 25 m floor, single-channel Pop Group
     id: 'sa-n-4', name: 'Krivak M-4 Osa-M (SA-N-4)', symbol: 'FK', guidanceMode: 'command-eo', eccmLevel: 0.58,
     channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_000, lengthM: 3.16, diameterM: 0.21, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, lockTimeS: 4.8, reloadS: 14, ammo: 6,
+    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, reactionTimeS: 26, lockTimeS: 4.8, reloadS: 14, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 5.0, recedingRangeFloor: 0.38,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 1.5, settleS: 0.5,
@@ -253,7 +292,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25 },
     },
     flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 18, navGain: 3.5, maxFlightS: 24, minSpeedMs: 170 },
-    proximityM: 12, warheadDamage: 55,
+    proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
   },
 };
 
@@ -271,7 +310,7 @@ export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
     id: 'mim-23b', name: 'MIM-23B Improved HAWK', symbol: 'HK', guidanceMode: 'sarh', eccmLevel: 0.72,
     loft: { minRangeM: 11_000, apexAngleDeg: 24, diveRangeM: 8_000 },
     channels: 2, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 18_000, lengthM: 5.08, diameterM: 0.37, reliability: REL_MODERN,
-    requiresRadarType: 'ihawk-radar', minRangeM: 2500, maxRangeM: 40_000, lockTimeS: 4.0, reloadS: 14, ammo: 6,
+    requiresRadarType: 'ihawk-radar', minRangeM: 2500, maxRangeM: 40_000, reactionTimeS: 20, lockTimeS: 4.0, reloadS: 14, ammo: 6,
     sectorHalfDeg: 45, dishSlewDegS: 35, coldSurpriseS: 2.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.2, settleS: 0.45,
@@ -279,12 +318,12 @@ export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 22, clutterElevDeg: 2.0, maxRangeM: 46_000, dopplerGateMs: 14, clutterLossDb: 7, multipathAltM: 55, multipathNoiseDeg: 1.5, minAltM: 35 },
     },
     flight: { launchMassKg: 627, propellantKg: 345, boostThrustN: 74_000, boostTimeS: 5.5, sustainThrustN: 18_500, sustainTimeS: 16.0, refAreaM2: 0.108, cdMach: [[0, 0.40], [1, 0.78], [2.7, 0.55]], cnAlphaPerRad: 22, cnMax: 14, maxG: 20, navGain: 3.8, maxFlightS: 48, minSpeedMs: 220 },
-    proximityM: 28, warheadDamage: 110,
+    proximityM: 28, warheadDamage: 110, warhead: samWarhead(74),
   },
   'rapier-launcher': {
     id: 'rapier-fsb2', name: 'BAe Rapier FS.B2', symbol: 'RP', guidanceMode: 'command-eo', eccmLevel: 0.65,
     channels: 1, salvoSize: 2, salvoSpacingS: 2.0, maxAltM: 4_500, lengthM: 2.24, diameterM: 0.13, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 600, maxRangeM: 8_500, lockTimeS: 3.5, reloadS: 10, ammo: 8,
+    requiresRadarType: null, minRangeM: 600, maxRangeM: 8_500, reactionTimeS: 6, lockTimeS: 3.5, reloadS: 10, ammo: 8,
     sectorHalfDeg: 35, dishSlewDegS: 45, coldSurpriseS: 2.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 45, memoryS: 1.5, settleS: 0.35,
@@ -292,7 +331,7 @@ export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
       radar: { notchMs: 18, clutterElevDeg: 1.5, maxRangeM: 12_000, clutterLossDb: 6, multipathAltM: 25, multipathNoiseDeg: 1.2, minAltM: 15 },
     },
     flight: { launchMassKg: 45, propellantKg: 21, boostThrustN: 14_000, boostTimeS: 2.2, sustainThrustN: 3400, sustainTimeS: 6.5, refAreaM2: 0.015, cdMach: [[0, 0.44], [1, 0.85], [2.4, 0.62]], cnAlphaPerRad: 22, cnMax: 14, maxG: 22, navGain: 3.8, maxFlightS: 18, minSpeedMs: 180 },
-    proximityM: 12, warheadDamage: 85,
+    proximityM: 6, warheadDamage: 85, warhead: { totalMassKg: 1.4, explosiveKgTnt: 0.5, fragments: { count: 260, massG: 4, speedMs: 1300 }, sprayHalfAngleDeg: 45, internal: true }, contactFuzed: true,
   },
 };
 
@@ -308,6 +347,9 @@ export interface HostileSamMissile {
   guideOmega: Vec3;
   guideNoise?: Vec3;
   coldLaunchS?: number;
+  /** A vertical launch has finished tipping over towards its target. */
+  turnedOver?: boolean;
+  turnoverEndS?: number;
   defectKind?: SamDefectKind;
   defectAtS?: number | null;
   defectTriggered?: boolean;
@@ -324,6 +366,10 @@ export interface FriendlySamMissile extends HostileSamMissile {
 }
 
 export interface SamSiteState {
+  /** The target the battery has already fired at and is still holding: a follow-up shot needs only the lock time. */
+  engagedTargetId?: string | null;
+  /** Grace countdown (s) keeping `engagedTargetId` alive across brief post-launch clutter drops. */
+  engagedHoldS?: number;
   uid: string;
   spec: SamSystemSpec;
   ammoLeft: number;
@@ -399,12 +445,12 @@ const isSamScooting = (g: GroundTarget): boolean =>
 
 export type SamEvent =
   | { kind: 'samLaunch'; time: number; missileId: string; shooterUid: string; targetId?: string; systemName: string; symbol: string; pos: Vec3; relBearingDeg: number }
-  | { kind: 'samHit'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; vel?: Vec3; damage: number }
+  | { kind: 'samHit'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead?: WarheadSpec; contactFuzed?: boolean }
   | { kind: 'samMiss'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; reason: string; defect?: SamDefectKind };
 
 export type FriendlySamEvent =
   | { kind: 'natoSamLaunch'; time: number; missileId: string; shooterUid: string; systemName: string; targetId: string; pos: Vec3 }
-  | { kind: 'natoSamHit'; time: number; missileId: string; systemName: string; targetId: string; pos: Vec3; vel?: Vec3; damage: number };
+  | { kind: 'natoSamHit'; time: number; missileId: string; systemName: string; targetId: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead?: WarheadSpec; contactFuzed?: boolean };
 
 export interface SamWezResult {
   inWez: boolean;
@@ -503,6 +549,12 @@ function observeSamAcquisition(
   return { blocked: det.obs.blocked, snr: det.obs.snr };
 }
 
+/** How long the battery must hold this target before it can launch. */
+export function samNeedS(spec: SamSystemSpec, st: SamSiteState, targetId: string, cued: boolean): number {
+  if (st.engagedTargetId === targetId) return spec.lockTimeS;
+  return cued && spec.reactionCuedTimeS !== undefined ? spec.reactionCuedTimeS : spec.reactionTimeS;
+}
+
 export class SamDefenseDirector {
   readonly sites = new Map<string, SamSiteState>();
   readonly missiles: HostileSamMissile[] = [];
@@ -511,7 +563,7 @@ export class SamDefenseDirector {
   readonly friendlyMissiles: FriendlySamMissile[] = [];
   /** Scales lock time & reload (1.5 Cadet, 1.0 Normal, 0.8 Veteran, 0.65 Ace). */
   reactionScale = 1.0;
-  /** Scales warhead lethality (0.65 Cadet .. 1.35 Ace). */
+  /** Only scales the chance a Soviet ship's close-in defences stop an incoming anti-ship missile. Damage is the same at every difficulty. */
   lethalityScale = 1.0;
   /** Enables realistic 1986 SAM booster/guidance/fuze defects (set false only in deterministic kinematics unit tests). */
   enableDefects = true;
@@ -1007,6 +1059,7 @@ export class SamDefenseDirector {
         const dishSlewDegS = spec.dishSlewDegS ?? 25;
         const coldSurpriseS = spec.coldSurpriseS ?? 5.0;
         const activeOnSite = new Set(this.missiles.filter((m) => !m.done && m.shooterUid === g.uid).map((m) => m.targetId));
+        if ((st.engagedHoldS ?? 0) > 0) st.engagedHoldS = Math.max(0, (st.engagedHoldS ?? 0) - stepS);
         const committedTargetId = activeOnSite.values().next().value ?? (st.locking ? st.lockedTargetId : null) ?? null;
         const committedCand = committedTargetId ? candidateById.get(committedTargetId) : undefined;
         const hasCommittedSector = Boolean(committedCand && (activeOnSite.size > 0 || st.locking));
@@ -1022,7 +1075,7 @@ export class SamDefenseDirector {
 
         for (const cand of candidates) {
           const d = length(sub(cand.obj.pos, origin));
-          if (d < spec.minRangeM || d > spec.maxRangeM || cand.obj.pos.z > spec.maxAltM) continue;
+          if (d < spec.minRangeM || d > spec.maxRangeM * SAM_TRACK_RANGE_FACTOR || cand.obj.pos.z > spec.maxAltM) continue;
           const candAz = Math.atan2(cand.obj.pos.x - origin.x, cand.obj.pos.y - origin.y);
           if (hasCommittedSector && cand.id !== committedTargetId) {
             const offSectorDeg = Math.abs(wrapAzRad(candAz - st.dishAzRad)) / DEG;
@@ -1034,7 +1087,8 @@ export class SamDefenseDirector {
           const det = observeSamAcquisition(spec, origin, cand.obj, env);
           if (det.blocked !== null || det.snr < spec.radar.acquireSnr) continue;
           const wez = evaluateSamWez(spec, origin, cand.obj.pos, cand.obj.vel);
-          if (!wez.inWez) continue;
+          // Outside its reach it can still be tracking a target that is coming in, so the reaction time is already running when it arrives.
+          if (!wez.inWez && wez.closingMs <= 0) continue;
 
           // Respect channel limit if engaging a distinct new target
           if (!activeOnSite.has(cand.id) && activeOnSite.size >= spec.channels) continue;
@@ -1048,7 +1102,7 @@ export class SamDefenseDirector {
           const candAgl = Math.max(0, cand.obj.pos.z - candGnd);
           const highCoverMagnet = candAgl > 1_200 ? 0.55 : (candAgl < 450 ? 1.45 : 1.0);
           const sticky = cand.id === st.lockedTargetId ? 0.72 : 1.0;
-          const score = d * sticky * (wez.inRne ? 0.85 : 1.0) * highCoverMagnet;
+          const score = d * sticky * (wez.inRne ? 0.85 : 1.0) * highCoverMagnet * (wez.inWez ? 1 : 10);
           if (score < bestScore) {
             bestScore = score;
             chosen = { cand, wez, dist: d, inFlightCount: inFlightOnThisTarget, azRad: candAz };
@@ -1059,12 +1113,16 @@ export class SamDefenseDirector {
           if (st.lockedTargetId && st.lockedTargetId !== chosen.cand.id) {
             st.lockS = 0;
           }
+          if (st.engagedTargetId && st.engagedTargetId !== chosen.cand.id && !activeOnSite.has(st.engagedTargetId)) {
+            st.engagedTargetId = null;
+            st.engagedHoldS = 0;
+          }
           if (!hasCommittedSector) {
             st.dishAzRad = iadsCtx
               ? slewAzimuthRad(st.dishAzRad, chosen.azRad, dishSlewDegS * DEG * stepS)
               : chosen.azRad;
           }
-          st.locking = true;
+          st.locking = chosen.wez.inWez || activeOnSite.has(chosen.cand.id);
           st.lockedTargetId = chosen.cand.id;
 
           const dishErrDeg = Math.abs(wrapAzRad(chosen.azRad - st.dishAzRad)) / DEG;
@@ -1099,10 +1157,12 @@ export class SamDefenseDirector {
             }
           }
 
-          const needS = (spec.lockTimeS + coldAddS + ordSatAddS + iffAddS) * this.reactionScale;
+          const cued = Boolean(iadsCtx?.isSiteCued(g.uid, sovietBranchForGroundType(g.type.id), g.pos));
+          const needS = samNeedS(spec, st, chosen.cand.id, cued) + coldAddS + ordSatAddS + iffAddS;
           const effSalvo = this.reactionScale > 1.25 ? 1 : spec.salvoSize; // Cadet = single-shot, Normal+ = salvo doctrine
           if (
             dishAligned
+            && chosen.wez.inWez
             && st.lockS >= needS
             && st.cooldownS <= 0
             && (st.salvoQueued ?? 0) === 0
@@ -1110,6 +1170,8 @@ export class SamDefenseDirector {
             && this.missiles.length < MAX_HOSTILE_AIRBORNE
           ) {
             st.lockS = 0;
+            st.engagedTargetId = chosen.cand.id;
+            st.engagedHoldS = 2.5;
             st.cooldownS = spec.reloadS * this.reactionScale;
             st.alertUntilS = time + 180;
             this.spawnHostileSam(time, g, spec, st, origin, chosen.cand.obj, player, rng, events);
@@ -1123,7 +1185,12 @@ export class SamDefenseDirector {
           st.locking = false;
           st.iffHesitating = false;
           st.lockS = Math.max(0, st.lockS - stepS * 1.5);
-          if (st.lockS === 0) st.lockedTargetId = null;
+          if (st.lockS === 0) {
+            st.lockedTargetId = null;
+            if (!st.engagedTargetId || (!activeOnSite.has(st.engagedTargetId) && (st.engagedHoldS ?? 0) <= 0)) {
+              st.engagedTargetId = null;
+            }
+          }
         }
       }
     }
@@ -1166,7 +1233,10 @@ export class SamDefenseDirector {
           systemName: m.spec.name,
           pos: res.cpaPos,
           vel: { ...m.st.vel },
-          damage: Math.round(m.spec.warheadDamage * this.lethalityScale),
+          damage: m.spec.warheadDamage,
+          rel: res.rel,
+          warhead: m.spec.warhead,
+          contactFuzed: m.spec.contactFuzed,
         });
         this.missiles.splice(i, 1);
       } else if (res.outcome === 'miss') {
@@ -1292,6 +1362,7 @@ export class SamDefenseDirector {
         const dishSlewDegS = spec.dishSlewDegS ?? 35;
         const coldSurpriseS = spec.coldSurpriseS ?? 2.5;
         const activeOnSite = new Set(this.friendlyMissiles.filter((m) => !m.done && m.shooterUid === g.uid).map((m) => m.targetId));
+        if ((st.engagedHoldS ?? 0) > 0) st.engagedHoldS = Math.max(0, (st.engagedHoldS ?? 0) - stepS);
         const committedTargetId = activeOnSite.values().next().value ?? (st.locking ? st.lockedTargetId : null) ?? null;
         const committedRt = committedTargetId ? byId.get(committedTargetId) : undefined;
         const hasCommittedSector = Boolean(committedRt && (activeOnSite.size > 0 || st.locking));
@@ -1305,7 +1376,7 @@ export class SamDefenseDirector {
         let bestScore = Infinity;
         for (const rt of redTargets) {
           const d = length(sub(rt.obj.pos, origin));
-          if (d < spec.minRangeM || d > spec.maxRangeM || rt.obj.pos.z > spec.maxAltM) continue;
+          if (d < spec.minRangeM || d > spec.maxRangeM * SAM_TRACK_RANGE_FACTOR || rt.obj.pos.z > spec.maxAltM) continue;
           const candAz = Math.atan2(rt.obj.pos.x - origin.x, rt.obj.pos.y - origin.y);
           if (hasCommittedSector && rt.id !== committedTargetId) {
             const offSectorDeg = Math.abs(wrapAzRad(candAz - st.dishAzRad)) / DEG;
@@ -1317,7 +1388,7 @@ export class SamDefenseDirector {
           const det = observeRadar(spec.radar, origin, { x: 0, y: 0, z: 0 }, rt.obj, env, true);
           if (det.obs.blocked !== null || det.obs.snr < spec.radar.acquireSnr) continue;
           const wez = evaluateSamWez(spec, origin, rt.obj.pos, rt.obj.vel);
-          if (!wez.inWez) continue;
+          if (!wez.inWez && wez.closingMs <= 0) continue;
 
           if (!activeOnSite.has(rt.id) && activeOnSite.size >= spec.channels) continue;
           const inFlightOnThisTarget = this.friendlyMissiles.filter((m) => !m.done && m.targetId === rt.id).length;
@@ -1330,7 +1401,7 @@ export class SamDefenseDirector {
           const candAgl = Math.max(0, rt.obj.pos.z - candGnd);
           const highCoverMagnet = candAgl > 1_200 ? 0.70 : (candAgl < 450 ? 1.25 : 1.0);
           const sticky = rt.id === st.lockedTargetId ? 0.72 : 1.0;
-          const score = d * sticky * (wez.inRne ? 0.85 : 1.0) * highCoverMagnet;
+          const score = d * sticky * (wez.inRne ? 0.85 : 1.0) * highCoverMagnet * (wez.inWez ? 1 : 10);
           if (score < bestScore) {
             bestScore = score;
             bestTgt = { id: rt.id, obj: rt.obj, dist: d, wez, azRad: candAz };
@@ -1340,12 +1411,16 @@ export class SamDefenseDirector {
           if (st.lockedTargetId && st.lockedTargetId !== bestTgt.id) {
             st.lockS = 0;
           }
+          if (st.engagedTargetId && st.engagedTargetId !== bestTgt.id && !activeOnSite.has(st.engagedTargetId)) {
+            st.engagedTargetId = null;
+            st.engagedHoldS = 0;
+          }
           if (!hasCommittedSector) {
             st.dishAzRad = natoIadsCtx
               ? slewAzimuthRad(st.dishAzRad, bestTgt.azRad, dishSlewDegS * DEG * stepS)
               : bestTgt.azRad;
           }
-          st.locking = true;
+          st.locking = bestTgt.wez.inWez || activeOnSite.has(bestTgt.id);
           st.lockedTargetId = bestTgt.id;
 
           const dishErrDeg = Math.abs(wrapAzRad(bestTgt.azRad - st.dishAzRad)) / DEG;
@@ -1393,10 +1468,12 @@ export class SamDefenseDirector {
             }
           }
 
-          const needS = spec.lockTimeS + coldAddS + ordSatAddS + iffAddS;
-          if (dishAligned && st.lockS >= needS && st.cooldownS <= 0 && this.friendlyMissiles.length < MAX_FRIENDLY_AIRBORNE) {
+          const needS = samNeedS(spec, st, bestTgt.id, Boolean(natoIadsCtx?.isSiteCued(g.uid, g.pos))) + coldAddS + ordSatAddS + iffAddS;
+          if (dishAligned && bestTgt.wez.inWez && st.lockS >= needS && st.cooldownS <= 0 && this.friendlyMissiles.length < MAX_FRIENDLY_AIRBORNE) {
             st.ammoLeft--;
             st.lockS = 0;
+            st.engagedTargetId = bestTgt.id;
+            st.engagedHoldS = 2.5;
             st.cooldownS = spec.reloadS;
             st.alertUntilS = time + 180;
             const toTgt = normalize(sub(bestTgt.obj.pos, origin));
@@ -1435,7 +1512,12 @@ export class SamDefenseDirector {
           st.locking = false;
           st.iffHesitating = false;
           st.lockS = Math.max(0, st.lockS - stepS * 1.5);
-          if (st.lockS === 0) st.lockedTargetId = null;
+          if (st.lockS === 0) {
+            st.lockedTargetId = null;
+            if (!st.engagedTargetId || (!activeOnSite.has(st.engagedTargetId) && (st.engagedHoldS ?? 0) <= 0)) {
+              st.engagedTargetId = null;
+            }
+          }
         }
       }
     }
@@ -1477,6 +1559,9 @@ export class SamDefenseDirector {
           pos: res.cpaPos,
           vel: { ...m.st.vel },
           damage: m.spec.warheadDamage,
+          rel: res.rel,
+          warhead: m.spec.warhead,
+          contactFuzed: m.spec.contactFuzed,
         });
         this.friendlyMissiles.splice(i, 1);
       } else if (res.outcome === 'miss') {
@@ -1501,7 +1586,7 @@ export class SamDefenseDirector {
     groundAt: (x: number, y: number) => number;
     rng: Rng;
     friendlyProxMarginM?: number;
-  }): { outcome: 'flying' } | { outcome: 'hit'; cpaPos: Vec3 } | { outcome: 'miss'; cpaPos: Vec3; reason: string; defect?: SamDefectKind } {
+  }): { outcome: 'flying' } | { outcome: 'hit'; cpaPos: Vec3; rel: Vec3 } | { outcome: 'miss'; cpaPos: Vec3; reason: string; defect?: SamDefectKind } {
     const { m, dt, time, shooter, shooterAlive, targetObj, targetDamageSpec, decoys, env, groundAt, rng, friendlyProxMarginM = 0 } = opts;
     m.prevPos = { ...m.st.pos };
 
@@ -1708,6 +1793,31 @@ export class SamDefenseDirector {
 
     stepMissileFlight(m.spec.flight, m.st, cmd, { x: 0, y: 0, z: 0 }, dt);
 
+    // A vertical launch is tipped over by its gas-jet vanes towards the target (plus the loft angle) straight after the motor lights; the
+    // fins alone cannot do it, and without this the missile climbs straight up and never comes back. Turn rate estimated.
+    if (m.spec.verticalLaunch && !m.turnedOver && !(m.defectKind === 'guidance' && m.defectTriggered)) {
+      const to = sub(aimPos, m.st.pos);
+      const horiz = Math.hypot(to.x, to.y);
+      if (m.st.t >= VLS_TIP_START_S && horiz > 1) {
+        const elev = Math.atan2(to.z, horiz);
+        const loftRad = m.spec.loft && horiz > m.spec.loft.diveRangeM ? m.spec.loft.apexAngleDeg * DEG : 0;
+        const pitch = clamp(Math.max(elev + 5 * DEG, loftRad), -10 * DEG, 80 * DEG);
+        const want = { x: (to.x / horiz) * Math.cos(pitch), y: (to.y / horiz) * Math.cos(pitch), z: Math.sin(pitch) };
+        const speed = Math.max(1, length(m.st.vel));
+        const dir = scale(m.st.vel, 1 / speed);
+        const angle = Math.acos(clamp(dot(dir, want), -1, 1));
+        const step = VLS_TIP_RATE_DEG_S * DEG * dt;
+        const turned = angle <= step ? want : normalize(add(scale(dir, 1 - step / angle), scale(want, step / angle)));
+        m.st.vel = scale(turned, speed);
+        if (angle <= step) {
+          m.turnedOver = true;
+          m.turnoverEndS = m.st.t;
+          m.guideUTruth = undefined;
+          m.guideOmega = { x: 0, y: 0, z: 0 };
+        }
+      }
+    }
+
     // Phase D: Premature fuze detonation defect
     const dPlayer = length(sub(m.st.pos, targetObj.pos));
     if (m.defectKind === 'fuze-early' && !m.defectTriggered && m.st.t >= (m.defectAtS ?? 4.0) && dPlayer > m.spec.proximityM + 120) {
@@ -1723,7 +1833,11 @@ export class SamDefenseDirector {
     const directBox = targetDamageSpec
       ? checkAirframeBoxHit(m.prevPos, m.st.pos, targetObj.pos, tgtPrev, targetObj.q, targetDamageSpec)
       : false;
-    const proxTriggered = m.st.t > 0.8 && (directBox || dSwept <= 5 || (dSwept <= m.spec.proximityM + friendlyProxMarginM && receding));
+    const proxTriggered = m.st.t > 0.8 && (
+      m.spec.contactFuzed
+        ? (directBox || dSwept <= 1.5)
+        : (directBox || dSwept <= 5 || (dSwept <= m.spec.proximityM + friendlyProxMarginM && receding))
+    );
 
     if (proxTriggered) {
       const cpaPos = add(m.prevPos, scale(m.st.vel, ca.t));
@@ -1731,7 +1845,9 @@ export class SamDefenseDirector {
         m.defectTriggered = true;
         return { outcome: 'miss', cpaPos, reason: 'warhead fuze dud (failed to detonate)', defect: 'fuze-dud' };
       }
-      return { outcome: 'hit', cpaPos };
+      // Where it went off as seen from the target at that instant (the world position alone would be a fraction of a step stale).
+      const rel = add(sub(m.prevPos, tgtPrev), scale(sub(m.st.vel, targetObj.vel), ca.t));
+      return { outcome: 'hit', cpaPos, rel };
     }
 
     const gnd = Math.max(groundAt(m.st.pos.x, m.st.pos.y), 0);
@@ -1753,7 +1869,9 @@ export class SamDefenseDirector {
       return { outcome: 'miss', cpaPos: { ...m.st.pos }, reason };
     }
 
-    if (m.st.t > 3 && dPlayer > 350 && receding) {
+    // (A vertical launch opens the range while it climbs and tips over; give it a few seconds after that to come round.)
+    const turningOver = !!m.spec.verticalLaunch && (!m.turnedOver || m.st.t < (m.turnoverEndS ?? 0) + 4);
+    if (!turningOver && m.st.t > 3 && dPlayer > 350 && receding) {
       return { outcome: 'miss', cpaPos: { ...m.st.pos }, reason: 'evaded' };
     }
 

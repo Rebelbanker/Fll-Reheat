@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3,
 } from 'three';
 import type { NavLightMode } from './cockpit/mfd';
@@ -299,7 +299,7 @@ function addPlaceholderAirframe(body: Group, tails: Group[]): Group {
 export interface AircraftModel {
   root: Group;
   /** Apply the aircraft's current state to the moving parts. */
-  update(s: SimState): void;
+  update(s: SimState, sunElev?: number): void;
   /** Show or hide each drawn store's missile (a fired missile leaves its rail behind). */
   showStores(present: (s: StoreSpec) => boolean): void;
   /** Open or close the bomb bay doors: 0 shut .. 1 fully open (build W1). */
@@ -529,18 +529,40 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   const coneGeo = new ConeGeometry(2.6, coneLen, 14, 1, true);
   coneGeo.rotateX(Math.PI / 2); // apex (+y) -> +z, wide base (-y) -> -z (forward)
   coneGeo.translate(0, 0, -coneLen / 2); // lock exact apex right onto the landing bulb at (0,0,0)!
-  const landingCone = new Mesh(
-    coneGeo,
-    new MeshBasicMaterial({
-      color: '#fff4d4',
-      transparent: true,
-      opacity: 0.075,
-      blending: AdditiveBlending,
-      depthWrite: false,
-      side: DoubleSide,
-      toneMapped: false,
-    }),
-  );
+  const landingConeMat = new ShaderMaterial({
+    uniforms: { uOpacity: { value: 0.04 } },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vViewNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+      uniform float uOpacity;
+      void main() {
+        float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.85) * smoothstep(0.0, 0.14, vUv.y);
+        float edge = pow(abs(dot(normalize(vViewNormal), normalize(vViewPos))), 1.7);
+        float alpha = axial * edge * uOpacity;
+        if (alpha < 0.001) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.96, 0.84), alpha);
+      }
+    `,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    side: DoubleSide,
+    toneMapped: false,
+  });
+  const landingCone = new Mesh(coneGeo, landingConeMat);
   landingCone.rotation.x = -0.055; // gently angled ~3° downward onto the runway ahead
   landingLightGroup.add(landingCone);
   const landingPoint = new PointLight('#fff1cf', 0, 55, 1.4);
@@ -586,7 +608,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       // Shut, the bay hides its bombs; they show as soon as the doors have started to open.
       for (const d of drawnStores) if (d.spec.inBay) d.group.visible = open > 0.08;
     },
-    update(s: SimState) {
+    update(s: SimState, sunElev = 0.3) {
       const e = s.elevator;
       const a = s.aileron;
       // Elevator positive = trailing edge down = positive rotation about the model's right-hand axis.
@@ -669,6 +691,8 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       const ldgOn = navOn && s.gearPos > 0.65;
       landingLightGroup.visible = ldgOn;
       landingPoint.intensity = ldgOn ? 5.5 : 0;
+      const dayDim = Math.max(0, Math.min(1, (sunElev - 0.02) / 0.28));
+      landingConeMat.uniforms.uOpacity!.value = 0.11 - 0.088 * dayDim;
     },
   };
 }

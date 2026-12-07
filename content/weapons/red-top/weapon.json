@@ -31,10 +31,10 @@
     "noiseDeg": 0.3,
     "refRangeM": 13500,
     "ir": {
-      "sees": { "tailpipe": 1.0, "plume": 0.95, "skin": 0.85 },
+      "sees": { "tailpipe": 1.0, "plume": 0.5, "skin": 0.6 },
       "sunSnr": 45,
       "sunConeDeg": 9,
-      "decoyRejection": 0.95
+      "decoyRejection": 0.95, "flareProofChance": 0.0
     }
   },
   "motor": {
@@ -55,7 +55,7 @@
     "law": "pn",
     "navGain": 3.6,
     "maxFlightS": 45,
-    "minSpeedMs": 175
+    "minSpeedMs": 175, "reliability": 0.78, "maxTargetG": 5
   },
   "warhead": {
     "type": "blast-frag",
@@ -79,6 +79,12 @@
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.*", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
       "note": "Fitted to sim missile physics: heavy 31 kg bomber-killer warhead and Mach 3+ sprint with 16 G airframe limit and 1960s 0.95 flare rejection — devastating against Soviet bombers and non-maneuvering targets, less nimble in high-G fighter dogfights than AIM-9L."
-    }
+    },
+    {
+      "fields": ["seeker.ir.sees.plume", "seeker.ir.sees.skin"],
+      "status": "estimated",
+      "note": "Lowered 2026-12-04: the head-on lock was longer than the AIM-9L's. Now about 6 km against a subsonic fighter coming head-on (AIM-9L about 7 km) and about 20 km from behind; head-on shots remain best against fast targets with hot skins."
+    },
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]
 }
