@@ -21,7 +21,15 @@ export interface NavalOobGroup {
   aliveCount: number;
   totalCount: number;
   landingCraftAlive: number;
-  ships: Array<{ uid: string; name: string; typeId: string; destroyed: boolean }>;
+  embarkedUnitsTotal: number;
+  ships: Array<{
+    uid: string;
+    name: string;
+    typeId: string;
+    destroyed: boolean;
+    embarkedCount: number;
+    embarkedSummary: string;
+  }>;
   strategicNote: string;
 }
 
@@ -54,6 +62,7 @@ export interface OrderOfBattleSnapshot {
     shipsTotal: number;
     landingCraftAlive: number;
     landingCraftTotal: number;
+    embarkedUnitsAfloat: number;
     groundAlive: number;
     groundTotal: number;
     airAvailable: number;
@@ -114,6 +123,7 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       strategicNote = notes.join(' · ');
     }
 
+    const embarkedUnitsTotal = alive.reduce((acc, s) => acc + (s.embarkedUnits?.length ?? 0), 0);
     return {
       id: tf.id,
       name: tf.name,
@@ -122,13 +132,22 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       aliveCount: alive.length,
       totalCount: tf.ships.length,
       landingCraftAlive,
-      ships: tf.ships.map((s) => ({
-        uid: s.uid,
-        name: s.hullName ?? s.typeId,
-        typeId: s.typeId,
-        destroyed: s.destroyed,
-      })),
-      strategicNote,
+      embarkedUnitsTotal,
+      ships: tf.ships.map((s) => {
+        const cargo = s.destroyed ? [] : (s.embarkedUnits ?? []);
+        const counts = new Map<string, number>();
+        for (const u of cargo) counts.set(u.typeId.toUpperCase(), (counts.get(u.typeId.toUpperCase()) ?? 0) + 1);
+        const embarkedSummary = [...counts.entries()].map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(', ');
+        return {
+          uid: s.uid,
+          name: s.hullName ?? s.typeId,
+          typeId: s.typeId,
+          destroyed: s.destroyed,
+          embarkedCount: cargo.length,
+          embarkedSummary,
+        };
+      }),
+      strategicNote: embarkedUnitsTotal > 0 ? `${strategicNote} · ${embarkedUnitsTotal} units still embarked` : strategicNote,
     };
   });
 
@@ -210,6 +229,7 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
   const shipsTotal = naval.reduce((s, g) => s + g.totalCount, 0);
   const landingCraftAlive = naval.reduce((s, g) => s + g.landingCraftAlive, 0);
   const landingCraftTotal = c.taskForces.reduce((s, tf) => s + tf.ships.filter((x) => LANDING_SHIP_IDS.has(x.typeId)).length, 0);
+  const embarkedUnitsAfloat = naval.reduce((s, g) => s + g.embarkedUnitsTotal, 0);
   const groundAlive = ground.reduce((s, g) => s + g.aliveCount, 0);
   const groundTotal = ground.reduce((s, g) => s + g.totalCount, 0);
   const airAvailable = allWings.reduce((s, w) => s + w.available, 0);
@@ -234,6 +254,7 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       shipsTotal,
       landingCraftAlive,
       landingCraftTotal,
+      embarkedUnitsAfloat,
       groundAlive,
       groundTotal,
       airAvailable,

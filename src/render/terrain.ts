@@ -1,11 +1,18 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry,
-  RepeatWrapping, SRGBColorSpace, Vector4,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh, PlaneGeometry,
+  RepeatWrapping, SRGBColorSpace,
 } from 'three';
-import { clamp, smoothstep, type World } from '../sim';
-import { groundNormalTexture } from './groundDetail';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import {
+  cameraPosition, clamp, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture,
+  transformNormalToView, uv, vec2, vec3, vertexColor,
+} from 'three/tsl';
+import { clamp as mathClamp, smoothstep as mathSmoothstep, type World } from '../sim';
+import { groundNoiseTexture, groundNormalTexture } from './groundDetail';
 import { fbm } from './noise';
 import type { WeatherUniforms } from './weatherUniforms';
+import type { TslVal } from './tsl/noiseNodes';
+import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
 export interface TerrainMeta {
   size: number;
@@ -39,13 +46,13 @@ function landColour(out: Color, h: number, slope: number, x: number, y: number):
   const mid = fbm(x / 260, y / 260, 3, 7);
   const fine = fbm(x / 40, y / 40, 2, 11);
   // Lava fields (dark) versus moss and grass (greener, lighter): large patches, ragged edges.
-  const mossAmount = clamp((big - 0.38) * 3.2 + (mid - 0.5) * 1.4, 0, 1);
+  const mossAmount = mathClamp((big - 0.38) * 3.2 + (mid - 0.5) * 1.4, 0, 1);
   out.copy(C.lava).lerp(C.lavaLight, fine);
   out.lerp(C.moss, mossAmount * 0.85);
-  out.lerp(C.mossDry, clamp((mid - 0.55) * 2.5, 0, 1) * mossAmount * 0.5);
-  out.lerp(C.shore, 1 - smoothstep(0, 5, h));
-  out.lerp(C.rock, smoothstep(0.12, 0.35, slope));
-  out.lerp(C.snow, smoothstep(280, 340, h + (mid - 0.5) * 60) * 0.5);
+  out.lerp(C.mossDry, mathClamp((mid - 0.55) * 2.5, 0, 1) * mossAmount * 0.5);
+  out.lerp(C.shore, 1 - mathSmoothstep(0, 5, h));
+  out.lerp(C.rock, mathSmoothstep(0.12, 0.35, slope));
+  out.lerp(C.snow, mathSmoothstep(280, 340, h + (mid - 0.5) * 60) * 0.5);
   const shade = 0.88 + 0.24 * fine;
   out.multiplyScalar(shade);
   return out;
@@ -83,7 +90,7 @@ export function detailTexture(): CanvasTexture {
     for (let i = 0; i < n; i++) {
       const u = i / n;
       const val = pNoise(u, v, 8, 21) * 0.50 + pNoise(u, v, 16, 43) * 0.28 + pNoise(u, v, 32, 67) * 0.14 + pNoise(u, v, 64, 91) * 0.08;
-      const g = Math.round(clamp(0.76 + (val - 0.5) * 0.42, 0, 1) * 255);
+      const g = Math.round(mathClamp(0.76 + (val - 0.5) * 0.42, 0, 1) * 255);
       const k = (j * n + i) * 4;
       img.data[k] = g;
       img.data[k + 1] = g;
@@ -101,7 +108,7 @@ export function detailTexture(): CanvasTexture {
 }
 
 /** Terrain mesh built from the same height function the physics uses, so what you see is what you land on. */
-export function buildTerrain(world: World, meta: TerrainMeta, weatherUniforms?: WeatherUniforms): Group {
+export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?: WeatherUniforms): Group {
   const group = new Group();
   const n = meta.size;
   const step = meta.post_spacing_m;
@@ -170,45 +177,83 @@ export function buildTerrain(world: World, meta: TerrainMeta, weatherUniforms?: 
   }
   geometry.setAttribute('color', new BufferAttribute(colours, 3));
 
-  const detailMap = detailTexture();
+  const noiseMap = groundNoiseTexture();
   const normalMap = groundNormalTexture();
-  const material = new MeshStandardMaterial({
-    vertexColors: true,
-    map: detailMap,
+  const material = new MeshStandardNodeMaterial({
     roughness: 0.84,
     metalness: 0.04,
     envMapIntensity: 0.9,
   });
-  const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uWxLight = wxLight;
-    shader.uniforms.uGroundNrmPuddle = { value: normalMap };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 uWxLight;\nuniform sampler2D uGroundNrmPuddle;')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        vec4 sf2NrmA = texture2D(uGroundNrmPuddle, vMapUv * 2.4);
-        vec4 sf2NrmB = texture2D(uGroundNrmPuddle, vMapUv * 0.55 + vec2(0.31, 0.57));
-        float sf2Wet = clamp(uWxLight.w, 0.0, 1.0);
-        float sf2Puddle = smoothstep(0.55, 0.80, sf2NrmB.a * 0.65 + sf2NrmA.a * 0.35) * sf2Wet;
-        diffuseColor.rgb *= mix(0.84, 1.04, sf2NrmA.b);
-        diffuseColor.rgb *= mix(1.0, 0.72, sf2Wet * 0.55 + sf2Puddle * 0.35);`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.14, clamp(sf2Wet * 0.55 + sf2Puddle * 0.65, 0.0, 0.92));`,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec2 sf2Slope = ((sf2NrmA.rg * 2.0 - 1.0) * 0.55 + (sf2NrmB.rg * 2.0 - 1.0) * 0.30) * (1.0 - sf2Puddle * 0.88);
-        normal = normalize(normal + mat3(viewMatrix) * vec3(sf2Slope.x, 0.0, sf2Slope.y));`,
-      );
-  };
-  material.customProgramCacheKey = () => 'sf2-fallback-terrain-pbr';
+  void _weatherUniforms;
+  const noiseTexNode = texture(noiseMap);
+  const puddleNrmNode = texture(normalMap);
+  const vMapUv = uv();
+
+  // Four rotated world-space detail scales (1 UV unit = 60 m): 2.6 m micro, 11 m fine, 46 m meso, 210 m macro
+  const uvMicro = vec2(vMapUv.x.mul(22.15).sub(vMapUv.y.mul(6.46)), vMapUv.x.mul(6.46).add(vMapUv.y.mul(22.15)));
+  const uvFine = vec2(vMapUv.x.mul(4.92).add(vMapUv.y.mul(2.38)), vMapUv.y.mul(4.92).sub(vMapUv.x.mul(2.38)));
+  const uvMeso = vec2(vMapUv.x.mul(1.04).sub(vMapUv.y.mul(0.78)), vMapUv.x.mul(0.78).add(vMapUv.y.mul(1.04))).add(vec2(0.31, 0.57));
+  const uvMacro = vec2(vMapUv.x.mul(0.093).sub(vMapUv.y.mul(0.270)), vMapUv.x.mul(0.270).add(vMapUv.y.mul(0.093))).add(vec2(0.73, 0.19));
+
+  const nMicro = noiseTexNode.sample(uvMicro).toVar();
+  const nFine = noiseTexNode.sample(uvFine).toVar();
+  const nMeso = noiseTexNode.sample(uvMeso).toVar();
+  const nMacro = noiseTexNode.sample(uvMacro).toVar();
+
+  const sf2NrmMicro = puddleNrmNode.sample(uvMicro.mul(1.12)).toVar();
+  const sf2NrmFine = puddleNrmNode.sample(uvFine.mul(1.05)).toVar();
+  const sf2NrmMeso = puddleNrmNode.sample(uvMeso).toVar();
+
+  const camDist = length(positionWorld.sub(cameraPosition)).toVar();
+  const micro = float(1.0).sub(smoothstep(45.0, 480.0, camDist)).toVar();
+  const near = float(1.0).sub(smoothstep(140.0, 1800.0, camDist)).toVar();
+  const mid = float(1.0).sub(smoothstep(900.0, 9500.0, camDist)).toVar();
+
+  const sf2Wet = clamp(wxTslUniforms.light.w, 0.0, 1.0).toVar();
+  const sf2Puddle = smoothstep(0.54, 0.80, sf2NrmMeso.a.mul(0.55).add(sf2NrmFine.a.mul(0.30)).add(sf2NrmMicro.a.mul(0.15)))
+    .mul(sf2Wet)
+    .mul(smoothstep(0.92, 0.99, normalWorldGeometry.y))
+    .toVar();
+  const slopeBasalt = smoothstep(0.95, 0.78, normalWorldGeometry.y).toVar();
+
+  const macroTone = mix(0.84, 1.16, nMacro.r.mul(0.55).add(nMeso.r.mul(0.45))).toVar();
+  const grain = float(1.0)
+    .add(nMicro.r.sub(0.5).mul(0.42).mul(micro))
+    .add(nFine.g.sub(0.5).mul(0.30).mul(near))
+    .add(nMeso.b.sub(0.5).mul(0.20).mul(mid))
+    .toVar();
+  const clumpTone = mix(0.86, 1.14, nFine.a.mul(0.58).add(nMeso.a.mul(0.42))).toVar();
+  const cavityAo = mix(1.0, mix(0.72, 1.10, sf2NrmMicro.b.mul(0.55).add(sf2NrmFine.b.mul(0.45))), near.mul(0.75).add(mid.mul(0.25))).toVar();
+  const tussockTint = mix(
+    vec3(0.91, 0.95, 0.89),
+    vec3(1.12, 1.07, 0.88),
+    clamp(nFine.a.mul(0.60).add(nMeso.g.mul(0.40)), 0.0, 1.0),
+  ).toVar();
+
+  const baseCol = vertexColor().rgb.mul(tussockTint).mul(macroTone).mul(grain).mul(clumpTone).mul(cavityAo).toVar();
+  const basaltTex = vec3(0.64, 0.66, 0.70).mul(mix(0.84, 1.16, nFine.b));
+  const cliffTint = mix(baseCol, baseCol.mul(basaltTex), slopeBasalt.mul(0.70)).toVar();
+
+  const vOcRel = positionWorld.sub(cameraPosition);
+  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), positionWorld.y);
+  material.colorNode = cliffTint
+    .mul(wxCloudShadowTintNode(groundSun))
+    .mul(mix(1.0, 0.70, sf2Wet.mul(0.55).add(sf2Puddle.mul(0.35))));
+  material.roughnessNode = mix(float(0.86), float(0.14), clamp(sf2Wet.mul(0.55).add(sf2Puddle.mul(0.68)), 0.0, 0.92));
+
+  const sf2Slope = sf2NrmMicro.rg
+    .mul(2.0)
+    .sub(1.0)
+    .mul(micro.mul(0.95))
+    .add(sf2NrmFine.rg.mul(2.0).sub(1.0).mul(near.mul(0.70).add(0.22)))
+    .add(sf2NrmMeso.rg.mul(2.0).sub(1.0).mul(mid.mul(0.42)))
+    .mul(float(1.0).sub(sf2Puddle.mul(0.88)))
+    .toVar();
+  material.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(sf2Slope.x, 0.0, sf2Slope.y))));
+  material.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.16, 1.0, groundSun))) as never;
+
   const mesh = new Mesh(geometry, material);
+  mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   group.add(mesh);
 
@@ -218,7 +263,7 @@ export function buildTerrain(world: World, meta: TerrainMeta, weatherUniforms?: 
   // Sea: drawn first and kept out of the depth buffer (see the note at the top of this file).
   const sea = new Mesh(
     new PlaneGeometry(400000, 400000).rotateX(-Math.PI / 2),
-    new MeshLambertMaterial({ color: new Color(SEA_COLOUR), depthTest: false, depthWrite: false }),
+    new MeshBasicNodeMaterial({ color: new Color(SEA_COLOUR), depthTest: false, depthWrite: false, fog: true }),
   );
   sea.position.y = 0;
   sea.renderOrder = -500; // after the sky (-1000), before everything else
@@ -240,11 +285,11 @@ function buildSkirt(world: World, half: number): Mesh {
   const tmp = new Color();
   const inside = (x: number, y: number) => Math.abs(x) < half - cell && Math.abs(y) < half - cell;
   const heightAt = (x: number, y: number): number => {
-    const ex = clamp(x, -half + 1, half - 1);
-    const ey = clamp(y, -half + 1, half - 1);
+    const ex = mathClamp(x, -half + 1, half - 1);
+    const ey = mathClamp(y, -half + 1, half - 1);
     const edge = world.groundHeight(ex, ey);
     const out = Math.max(Math.abs(x) - half, Math.abs(y) - half, 0);
-    const fade = 1 - smoothstep(0, 22000, out);
+    const fade = 1 - mathSmoothstep(0, 22000, out);
     // Land beyond the tile sinks to sea level and is then treated as open water (the same rule as inside the tile).
     return edge > WATER_LEVEL ? edge * fade * 0.8 - (1 - fade) * 4 : 0;
   };
@@ -284,7 +329,7 @@ function buildSkirt(world: World, half: number): Mesh {
   g.computeVertexNormals();
   const skirtNormals = g.getAttribute('normal');
   for (let i = 0; i < n * n; i++) if (wetVertex[i]) skirtNormals.setXYZ(vi[i]!, 0, 1, 0);
-  const mesh = new Mesh(g, new MeshLambertMaterial({ vertexColors: true }));
+  const mesh = new Mesh(g, new MeshStandardNodeMaterial({ vertexColors: true }));
   mesh.frustumCulled = false;
   return mesh;
 }

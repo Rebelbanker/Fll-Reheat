@@ -1,7 +1,14 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, ConeGeometry, Group, Mesh, MeshStandardMaterial, type Object3D,
-  Points, ShaderMaterial, type PerspectiveCamera, type Texture, Vector3,
+  AdditiveBlending, ConeGeometry, Group, InstancedBufferAttribute, Mesh, MeshStandardMaterial, type Object3D,
+  type PerspectiveCamera, Sprite, type Texture, Vector3,
 } from 'three';
+import { PointsNodeMaterial } from 'three/webgpu';
+import {
+  abs, cameraViewMatrix, clamp, Discard, dot, exp, float, Fn, instancedBufferAttribute, length, max, mix,
+  select, smoothstep, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { srgbToLinearNode } from './tsl/noiseNodes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
 import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3 } from '../sim';
@@ -11,7 +18,6 @@ import { velocityAttitude } from '../sim/combat/engagement';
 import { modelOrientation, toThree } from './frames';
 import { makeAim9L, makeHeavyMissileMesh } from './sidewinder';
 import { cloneWeaponModel } from './weaponModels';
-import { HDR_GAIN } from './postfx';
 import { StrikeView } from './strikeView';
 import { DamageView } from './damageView';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
@@ -26,55 +32,58 @@ import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 
 const FLARE_MAX = 96;
 
-const FLARE_VERT = /* glsl */ `
-attribute float size0;
-uniform float pxScale;
-varying float vSize;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_Position = projectionMatrix * mv;
-  // A flare is a few metres of flame, but it is far too bright to look small: never less than a few pixels.
-  gl_PointSize = clamp(max(size0 * pxScale / max(-mv.z, 1.0), size0 > 0.0 ? 5.0 : 0.0), 0.0, 128.0);
-  vSize = size0;
-}`;
-const FLARE_FRAG = /* glsl */ `
-uniform float uHdrGain;
-varying float vSize;
-void main() {
-  vec2 c = gl_PointCoord - 0.5;
-  float d = dot(c, c) * 4.0;
-  if (d > 1.0 || vSize <= 0.0) discard;
-  float core = exp(-d * 10.0);
-  float halo = exp(-d * 2.4) * 0.55;
-  // Crisp optical diffraction 4-point star-glint + subtle horizontal anamorphic streak
-  float hStreak = exp(-abs(c.y) * 28.0) * exp(-abs(c.x) * 4.5) * 0.72;
-  float vStreak = exp(-abs(c.x) * 32.0) * exp(-abs(c.y) * 9.0) * 0.34;
-  float glint = (hStreak + vStreak) * (1.0 - smoothstep(0.65, 1.0, d));
-  vec3 col = mix(vec3(1.0, 0.70, 0.34), vec3(1.0, 0.99, 0.94), clamp(core + glint * 0.45, 0.0, 1.0));
-  gl_FragColor = vec4(col, clamp(core + halo + glint, 0.0, 1.0));
-  // These colours are written as display values. Drawn into the linear high-range image they are converted first, so the final encode gives the same colour back.
-  gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
-  gl_FragColor.rgb *= mix(1.0, uHdrGain * 1.35, clamp(core + glint * 0.6, 0.0, 1.0));
-  gl_FragColor = linearToOutputTexel(gl_FragColor);
-}`;
-
-/** Burning flares: one bright point each, moved every frame. */
+/** Burning flares and tracers: instanced Sprites with PointsNodeMaterial (WebGPU & WebGL2). */
 class FlareCores {
-  readonly points: Points;
+  readonly points: Sprite;
   private readonly pos = new Float32Array(FLARE_MAX * 3);
   private readonly size = new Float32Array(FLARE_MAX);
-  private readonly mat: ShaderMaterial;
+  private readonly posAttr: InstancedBufferAttribute;
+  private readonly sizeAttr: InstancedBufferAttribute;
+  private readonly uPxScale = uniform(600);
+  private readonly mat: PointsNodeMaterial;
+
   constructor() {
-    const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(this.pos, 3));
-    g.setAttribute('size0', new BufferAttribute(this.size, 1));
-    this.mat = new ShaderMaterial({
-      vertexShader: FLARE_VERT, fragmentShader: FLARE_FRAG, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { pxScale: { value: 600 }, uHdrGain: HDR_GAIN },
+    this.posAttr = new InstancedBufferAttribute(this.pos, 3);
+    this.sizeAttr = new InstancedBufferAttribute(this.size, 1);
+    const aPos = vec3(instancedBufferAttribute(this.posAttr));
+    const aSize0 = float(instancedBufferAttribute(this.sizeAttr));
+
+    this.mat = new PointsNodeMaterial({
+      sizeAttenuation: false,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      blending: AdditiveBlending,
     });
-    this.points = new Points(g, this.mat);
+    this.mat.positionNode = aPos;
+    this.mat.sizeNode = Fn(() => {
+      const mv = cameraViewMatrix.mul(vec4(aPos, 1.0));
+      const rawPx = aSize0.mul(this.uPxScale).div(max(mv.z.negate(), 1.0));
+      const px = select(aSize0.greaterThan(0.0), clamp(max(rawPx, 5.0), 0.0, 128.0), float(0.0));
+      return vec2(px);
+    })();
+    this.mat.fragmentNode = Fn(() => {
+      const c = uv().sub(0.5);
+      const d = dot(c, c).mul(4.0);
+      Discard(d.greaterThan(1.0).or(aSize0.lessThanEqual(0.0)));
+      const core = exp(d.mul(-10.0));
+      const halo = exp(d.mul(-2.4)).mul(0.55);
+      const hStreak = exp(abs(c.y).mul(-28.0)).mul(exp(abs(c.x).mul(-4.5))).mul(0.72);
+      const vStreak = exp(abs(c.x).mul(-32.0)).mul(exp(abs(c.y).mul(-9.0))).mul(0.34);
+      const glint = hStreak.add(vStreak).mul(float(1.0).sub(smoothstep(0.65, 1.0, d)));
+      const col = mix(vec3(1.0, 0.70, 0.34), vec3(1.0, 0.99, 0.94), clamp(core.add(glint.mul(0.45)), 0.0, 1.0));
+      const lin = srgbToLinearNode(col).mul(mix(1.0, atmoUniforms.hdrGain.mul(1.35), clamp(core.add(glint.mul(0.6)), 0.0, 1.0)));
+      return vec4(lin, clamp(core.add(halo).add(glint), 0.0, 1.0));
+    })();
+
+    this.points = new Sprite(this.mat);
+    this.points.count = FLARE_MAX;
     this.points.frustumCulled = false;
     this.points.renderOrder = 13;
+    // Preserve length import usage
+    void length;
   }
+
   set(items: Array<{ p: Vector3; size: number }>, pxScale: number): void {
     this.size.fill(0);
     items.slice(0, FLARE_MAX).forEach((it, i) => {
@@ -83,10 +92,9 @@ class FlareCores {
       this.pos[i * 3 + 2] = it.p.z;
       this.size[i] = it.size;
     });
-    this.mat.uniforms.pxScale!.value = pxScale;
-    const g = this.points.geometry;
-    g.getAttribute('position').needsUpdate = true;
-    g.getAttribute('size0').needsUpdate = true;
+    this.uPxScale.value = pxScale;
+    this.posAttr.needsUpdate = true;
+    this.sizeAttr.needsUpdate = true;
   }
 }
 
@@ -317,7 +325,7 @@ export class CombatView {
     for (const t of eng.targets) {
       liveTargets.add(t.id);
       const d = this.targetRoot(t);
-      if (t.down) {
+      if (t.down || t.landed) {
         if (d.crashedAt === null) d.crashedAt = nowS;
         d.root.visible = false;
         continue;
@@ -629,6 +637,21 @@ export class CombatView {
         water: isWater,
         onGround: isGround && !isWater,
         preset: isWater ? 'waterSplash' : isGround ? 'groundBlast' : 'airburst',
+        smoke: this.smoke,
+        vapour: this.vapour,
+        glow: this.glow,
+        pyro: this.smoke,
+        sparks: this.sparks,
+      });
+    } else if (e.kind === 'aiCasAttack') {
+      const p = at(e.impactPos);
+      this.explosions.detonate({
+        pos: p,
+        nowS,
+        radiusM: e.destroyedNow ? 24 : 15,
+        water: false,
+        onGround: true,
+        preset: 'groundBlast',
         smoke: this.smoke,
         vapour: this.vapour,
         glow: this.glow,

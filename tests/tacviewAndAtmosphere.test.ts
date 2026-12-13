@@ -84,7 +84,8 @@ describe('Living NAS Keflavik Airbase & ALSF-2 Strobes', () => {
     const mat = approachStrobeMaterial();
     expect(mat.transparent).toBe(true);
     expect(mat.toneMapped).toBe(false);
-    expect(mat.customProgramCacheKey()).toBe('sf2-alsf2-strobes');
+    expect(mat.sizeNode).toBeDefined();
+    expect(mat.fragmentNode).toBeDefined();
   });
 
   it('builds HAS shelters, parked NATO aircraft, rotating ATC radar, crash tenders, and animated pattern traffic', () => {

@@ -1,8 +1,9 @@
 import { airfields } from '../data/airfields';
 import {
-  EAST_COAST_X_M, ENVELOPE_200NM_X_M, TERRITORIAL_12NM_M, computeSovietCapZones, frontPosition,
-  type CampaignState, type GeneratedMission,
+  EAST_COAST_X_M, ENVELOPE_200NM_X_M, TERRITORIAL_12NM_M, computeAwacsOrbits, computeSovietCapZones, frontPosition,
+  type AwacsOrbitPlan, type CampaignState, type GeneratedMission,
 } from '../campaign/engine';
+import type { QraAlertSnapshot } from '../sim/combat/qraDirector';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
 import {
   FogOfWarTracker,
@@ -751,6 +752,85 @@ function drawPlannedRoute(
   ctx.restore();
 }
 
+/** Draw a racetrack AWACS station icon and dashed oval on a theater chart canvas. */
+function drawAwacsOrbit(
+  ctx: CanvasRenderingContext2D,
+  orbit: AwacsOrbitPlan,
+  pxOf: (x: number) => number,
+  pyOf: (y: number) => number,
+  pxPerM: number,
+  team: 'blue' | 'red',
+): void {
+  const cx = pxOf(orbit.x);
+  const cy = pyOf(orbit.y);
+  const halfLenPx = Math.max(12, Math.min(46, orbit.legM * 0.42 * pxPerM));
+  const halfWidPx = Math.max(7, Math.min(20, orbit.radiusM * 0.35 * pxPerM));
+  const hdgRad = (orbit.headingDeg * Math.PI) / 180;
+  const col = team === 'blue' ? 'rgba(94, 224, 255, 0.72)' : 'rgba(255, 108, 128, 0.68)';
+  const fill = team === 'blue' ? 'rgba(94, 224, 255, 0.08)' : 'rgba(255, 108, 128, 0.07)';
+  const textCol = team === 'blue' ? '#8ce9ff' : '#ff9aad';
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(hdgRad);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.25;
+  ctx.setLineDash([5, 3]);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, halfWidPx, halfLenPx, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = textCol;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 8.5px ui-monospace, monospace';
+  ctx.fillText(`AWACS ${orbit.label}`, cx + 6, cy - 5);
+  ctx.restore();
+}
+
+/** Draw a compact QRA alert pill beside a fighter airfield on a tactical chart. */
+function drawQraBadge(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  text: string,
+  state: 'ready' | 'scrambling' | 'airborne' | 'neutralized',
+  team: 'blue' | 'red',
+): void {
+  if (state === 'neutralized') return;
+  const fg = state === 'scrambling'
+    ? '#ffd24a'
+    : state === 'airborne'
+      ? '#9fb8c8'
+      : team === 'blue'
+        ? '#7de8ff'
+        : '#ff9b8f';
+  const bg = state === 'scrambling'
+    ? 'rgba(255, 210, 74, 0.22)'
+    : team === 'blue'
+      ? 'rgba(18, 48, 72, 0.85)'
+      : 'rgba(64, 20, 24, 0.85)';
+  ctx.save();
+  ctx.font = 'bold 8px ui-monospace, monospace';
+  const w = Math.max(36, ctx.measureText(text).width + 8);
+  const bx = ax + 6;
+  const by = ay + 6;
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 0.9;
+  ctx.fillRect(bx, by, w, 12);
+  ctx.strokeRect(bx, by, w, 12);
+  ctx.fillStyle = fg;
+  ctx.fillText(text, bx + 4, by + 9);
+  ctx.restore();
+}
+
 /** Draw the live Operation Northern Watch Strategic Map onto a canvas (Command Screen or Interactive Briefing Planner). */
 export function drawCampaignStrategicMap(
   canvas: HTMLCanvasElement,
@@ -934,6 +1014,27 @@ export function drawCampaignStrategicMap(
     }
   }
 
+  // Dynamic Frontline-Reactive AWACS Orbits & Airfield QRA Readiness Pills
+  const awacsOrbits = computeAwacsOrbits(c);
+  if (awacsOrbits.nato) {
+    drawAwacsOrbit(ctx, awacsOrbits.nato, pxOf, pyOf, pxPerM, 'blue');
+  }
+  if (awacsOrbits.soviet && layers.threats) {
+    drawAwacsOrbit(ctx, awacsOrbits.soviet, pxOf, pyOf, pxPerM, 'red');
+  }
+  const bikfAf = c.airfields.find((a) => a.id === 'BIKF');
+  if (bikfAf && bikfAf.owner === 'nato' && bikfAf.operational && (c.natoAir?.['lightning-f6']?.available ?? 2) >= 2) {
+    drawQraBadge(ctx, pxOf(bikfAf.x), pyOf(bikfAf.y), 'QRA 2× F.6', 'ready', 'blue');
+  }
+  if (layers.threats) {
+    for (const af of c.airfields) {
+      if (af.owner === 'soviet' && af.operational && (af.airheadStage === 'fighter-ops' || af.airheadStage === 'supplying')) {
+        const qTag = af.id === 'BIAR' && af.airheadStage === 'fighter-ops' ? 'QRA 2× MiG-31' : af.airheadStage === 'fighter-ops' ? 'QRA 2× MiG-29' : 'QRA 2× MiG-23';
+        drawQraBadge(ctx, pxOf(af.x), pyOf(af.y), qTag, 'ready', 'red');
+      }
+    }
+  }
+
   // Live Ground Formations & Land SAM Threat / NATO Western Airfield Defence Rings
   for (const fm of c.formations) {
     const alive = fm.units.filter((u) => !u.destroyed).length;
@@ -968,13 +1069,39 @@ export function drawCampaignStrategicMap(
         ctx.restore();
       }
     }
-    ctx.fillStyle = isNato ? '#5ed4ff' : fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
-    ctx.fillRect(fx - 4, fy - 4, 8, 8);
-    if (fm.kind === 'sam-battery' && layers.threats) {
+    if (fm.kind === 'logistics') {
+      ctx.save();
+      ctx.fillStyle = '#f5c542';
+      ctx.strokeStyle = '#1c1400';
+      ctx.lineWidth = 1;
+      ctx.translate(fx, fy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
+      ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
+      ctx.restore();
       ctx.font = 'bold 8.5px ui-monospace, monospace';
-      ctx.fillStyle = isNato ? '#88e3ff' : '#ffb86b';
-      const hasHawk = isNato && fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-launcher');
-      ctx.fillText(isNato ? (hasHawk ? 'I-HAWK' : 'RAPIER') : 'SAM', fx + 6, fy + 3);
+      ctx.fillStyle = '#ffe082';
+      ctx.fillText('SUP', fx + 6, fy + 3);
+    } else if (isNato && fm.kind === 'armour-column') {
+      ctx.save();
+      ctx.fillStyle = '#5ed4ff';
+      ctx.strokeStyle = '#e6f9ff';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(fx - 4.5, fy - 4.5, 9, 9);
+      ctx.strokeRect(fx - 4.5, fy - 4.5, 9, 9);
+      ctx.restore();
+      ctx.font = 'bold 8.5px ui-monospace, monospace';
+      ctx.fillStyle = '#9ee9ff';
+      ctx.fillText('NATO', fx + 6, fy + 3);
+    } else {
+      ctx.fillStyle = isNato ? '#5ed4ff' : fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
+      ctx.fillRect(fx - 4, fy - 4, 8, 8);
+      if (fm.kind === 'sam-battery' && layers.threats) {
+        ctx.font = 'bold 8.5px ui-monospace, monospace';
+        ctx.fillStyle = isNato ? '#88e3ff' : '#ffb86b';
+        const hasHawk = isNato && fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-launcher');
+        ctx.fillText(isNato ? (hasHawk ? 'I-HAWK' : 'RAPIER') : 'SAM', fx + 6, fy + 3);
+      }
     }
   }
 
@@ -1272,6 +1399,10 @@ export interface TheaterMapRenderOptions {
   playerVisualRadiusM?: number;
   /** Terrain height lookup for line-of-sight masking on player visual detection. */
   envLos?: { heightAt(x: number, y: number): number } | null;
+  /** Optional campaign-reactive AWACS stations (`MAGIC 01` & `MAINSTAY 1`). */
+  awacsOrbits?: { nato?: AwacsOrbitPlan | null; soviet?: AwacsOrbitPlan | null };
+  /** Live IADS-driven QRA parked/scrambling/airborne status badges by airfield. */
+  qraAlerts?: ReadonlyArray<QraAlertSnapshot>;
 }
 
 export class TheaterMap {
@@ -1915,6 +2046,25 @@ export class TheaterMap {
     }
 
     // Live RWR emitter bearing strobes from ownship (shows hostile radars lighting you up even deep inside Fog!)
+    if (opts.awacsOrbits?.nato) {
+      drawAwacsOrbit(ctx, opts.awacsOrbits.nato, pxOf, pyOf, pxPerM, 'blue');
+    }
+    if (opts.awacsOrbits?.soviet && (!fogActive || contacts.some((c) => c.team === 'red' && c.id && c.name.includes('A-50')))) {
+      drawAwacsOrbit(ctx, opts.awacsOrbits.soviet, pxOf, pyOf, pxPerM, 'red');
+    }
+    if (opts.qraAlerts) {
+      for (const qa of opts.qraAlerts) {
+        if (qa.team === 'red' && fogActive) continue;
+        const af = allAfs.find((a) => a.id === qa.airfieldId);
+        if (!af) continue;
+        const tag = qa.state === 'scrambling'
+          ? `SCRAMBLE ${Math.ceil(qa.remainingS ?? 0)}s`
+          : qa.state === 'airborne'
+            ? 'QRA AIRBORNE'
+            : `QRA ${qa.count}× ${qa.aircraftId.toUpperCase()}`;
+        drawQraBadge(ctx, pxOf(af.x), pyOf(af.y), tag, qa.state, qa.team);
+      }
+    }
     const px = pxOf(p.x);
     const py = pyOf(p.y);
     const hdg = opts.state.data.heading;

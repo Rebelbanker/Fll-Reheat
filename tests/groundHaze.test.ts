@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ShaderChunk } from 'three';
-import { HAZE_SCALE_M, HAZE_STRENGTH, hazeFactor, hazeMean, hazyFog, installGroundHaze } from '../src/render/groundHaze';
+import { createGroundHazeFogNode, HAZE_SCALE_M, HAZE_STRENGTH, hazeFactor, hazeMean, hazyFog, installGroundHaze } from '../src/render/groundHaze';
+import { atmoUniforms } from '../src/render/tsl/atmosphereNodes';
 
 describe('ground haze maths', () => {
   it('is 1 at sea level, falls to about 0.37 one scale height up, and to nothing high up', () => {
@@ -59,37 +59,31 @@ describe('ground haze maths', () => {
 });
 
 describe('installing the haze into three', () => {
-  const chunks = ShaderChunk as unknown as Record<string, string>;
-  const saved = { ...chunks };
   afterEach(() => {
-    installGroundHaze(0);
-    Object.assign(chunks, saved);
+    installGroundHaze(HAZE_STRENGTH, HAZE_SCALE_M);
   });
 
-  it('puts the layer into the fog chunks and restores the old fog when switched off', () => {
-    const before = chunks.fog_fragment;
-    expect(installGroundHaze()).toBe(true);
-    expect(chunks.fog_fragment).toContain('sf2HazeFactor');
-    expect(chunks.fog_pars_fragment).toContain('SF2_GROUND_HAZE');
-    expect(chunks.fog_vertex).toContain('vFogY');
-    expect(chunks.fog_pars_vertex).toContain('varying float vFogY');
+  it('syncs shared atmosphere uniforms and builds TSL Scene.fogNode cleanly', () => {
+    expect(installGroundHaze(2.2, 320)).toBe(true);
+    expect(atmoUniforms.hazeStrength.value).toBeCloseTo(2.2, 6);
+    expect(atmoUniforms.hazeScaleM.value).toBe(320);
+    expect(createGroundHazeFogNode()).toBeDefined();
+
     expect(installGroundHaze(0)).toBe(false);
-    expect(chunks.fog_fragment).toBe(before);
-    expect(chunks.fog_fragment).not.toContain('sf2HazeFactor');
+    expect(atmoUniforms.hazeStrength.value).toBe(0);
   });
 
-  it('refuses nonsense strengths instead of writing them into a shader', () => {
+  it('refuses nonsense strengths instead of writing them into uniforms', () => {
     expect(installGroundHaze(Number.NaN)).toBe(false);
-    expect(chunks.fog_fragment).not.toContain('NaN');
+    expect(Number.isFinite(atmoUniforms.hazeStrength.value)).toBe(true);
+    expect(atmoUniforms.hazeStrength.value).toBe(0);
     expect(installGroundHaze(-3)).toBe(false);
+    expect(atmoUniforms.hazeStrength.value).toBe(0);
   });
 
-  it('keeps the fog code self-consistent: every varying declared in the vertex chunk is declared in the fragment chunk', () => {
+  it('updates height scale safely when installed with custom values', () => {
     installGroundHaze(1.5, 400);
-    for (const name of ['vFogDepth', 'vFogY']) {
-      expect(chunks.fog_pars_vertex).toContain(`varying float ${name}`);
-      expect(chunks.fog_pars_fragment).toContain(`varying float ${name}`);
-    }
-    expect(chunks.fog_pars_fragment).toContain('#define SF2_HAZE_A 1.500');
+    expect(atmoUniforms.hazeStrength.value).toBeCloseTo(1.5, 6);
+    expect(atmoUniforms.hazeScaleM.value).toBe(400);
   });
 });

@@ -1,11 +1,16 @@
 import {
-  AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, PointLight, ShaderMaterial,
+  AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, PointLight,
   SphereGeometry, Vector3,
 } from 'three';
+import { NodeMaterial } from 'three/webgpu';
+import {
+  abs, clamp, Discard, dot, exp, float, Fn, max, mix, normalView, positionView, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl';
 import type { CrashDebrisPiece } from '../sim';
 import { toThree } from './frames';
-import { HDR_GAIN } from './postfx';
 import { armorMaps } from './pbrTextures';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { vnoise2Node } from './tsl/noiseNodes';
 
 // Reusable high-craft combat & crash VFX:
 //  1. Procedural GLSL supersonic rocket-motor exhaust plume (Mach shock cells + turbulent outer envelope + HDR core)
@@ -92,8 +97,8 @@ void main() {
 
 export interface RocketMotorMesh {
   group: Group;
-  material: ShaderMaterial;
-  coreMaterial: ShaderMaterial;
+  material: NodeMaterial;
+  coreMaterial: NodeMaterial;
   nozzleOffsetZ: number;
   update(nowS: number, motorOn: boolean): void;
 }
@@ -106,87 +111,74 @@ export function createRocketMotorPlume(radiusM: number, lengthM: number, nozzleZ
   const seed = Math.random() * 17.3;
   const outerGeo = new CylinderGeometry(radiusM * 0.95, radiusM * 0.14, lengthM, 14, 6, true);
   outerGeo.translate(0, -lengthM * 0.5, 0);
-  outerGeo.rotateX(-Math.PI / 2); // local +z points aft from nozzle (0 -> +lengthM)
+  outerGeo.rotateX(-Math.PI / 2);
 
   const coreGeo = new CylinderGeometry(radiusM * 0.46, radiusM * 0.06, lengthM * 0.62, 12, 4, true);
   coreGeo.translate(0, -lengthM * 0.31, 0);
   coreGeo.rotateX(-Math.PI / 2);
 
-  const mkMat = (coreCol: Vector3, outerCol: Vector3) => new ShaderMaterial({
-    vertexShader: ROCKET_PLUME_VERT,
-    fragmentShader: ROCKET_PLUME_FRAG,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: AdditiveBlending,
-    uniforms: {
-      uTime: { value: 0 },
-      uHdrGain: HDR_GAIN,
-      uCoreCol: { value: coreCol },
-      uOuterCol: { value: outerCol },
-      uSeed: { value: seed },
-    },
-  });
+  const mkMat = (coreCol: Vector3, outerCol: Vector3) => {
+    const uTime = uniform(0);
+    const uCoreCol = uniform(coreCol);
+    const uOuterCol = uniform(outerCol);
+    const uSeed = uniform(seed);
 
-  // Solid-rocket propellants burn blinding white-gold at core and warm fiery orange-amber along the mixing shear layer
-  const material = mkMat(
-    new Vector3(1.0, 0.96, 0.86),
-    hostile ? new Vector3(1.0, 0.44, 0.10) : new Vector3(1.0, 0.58, 0.18),
-  );
-  const coreMaterial = mkMat(
-    new Vector3(1.0, 0.99, 0.96),
-    new Vector3(1.0, 0.86, 0.52),
-  );
+    const mat = new NodeMaterial();
+    mat.transparent = true;
+    mat.depthWrite = false;
+    mat.side = DoubleSide;
+    mat.fog = false;
+    mat.blending = AdditiveBlending;
+    mat.userData.uTime = uTime;
+    mat.fragmentNode = Fn(() => {
+      const vUv = uv();
+      const t = float(1.0).sub(vUv.y);
+      const rim = pow(abs(dot(normalView.normalize(), positionView.negate().normalize())), 1.35);
+      const flow = vnoise2Node(vec2(vUv.x.mul(6.0).add(uSeed), t.mul(8.5).sub(uTime.mul(36.0)))).mul(0.65)
+        .add(vnoise2Node(vec2(vUv.x.mul(14.0), t.mul(18.0).sub(uTime.mul(62.0)))).mul(0.35));
+      const diamondWave = pow(max(0.0, sin(t.mul(28.0).sub(uTime.mul(22.0)).add(uSeed))), 4.0);
+      const diamonds = diamondWave.mul(exp(t.mul(-3.4))).mul(smoothstep(0.0, 0.06, t));
+      const axial = smoothstep(0.0, 0.05, t).mul(pow(max(float(1.0).sub(t), 0.0), 1.35));
+      const edgeBreak = mix(1.0, float(0.45).add(flow.mul(0.95)), smoothstep(0.18, 0.9, t));
+      const intensity = axial.mul(rim).mul(edgeBreak).add(diamonds.mul(rim).mul(0.95));
+      Discard(intensity.lessThan(0.01));
+      const coreMask = clamp(exp(t.mul(-3.8)).mul(rim).mul(1.45).add(diamonds.mul(0.85)), 0.0, 1.0);
+      const col = mix(uOuterCol, uCoreCol, coreMask);
+      const hdr = mix(1.2, atmoUniforms.hdrGain.mul(1.65), coreMask);
+      return vec4(col.mul(hdr), clamp(intensity.mul(1.25), 0.0, 1.0));
+    })();
+    return { mat, uTime };
+  };
 
-  const outerMesh = new Mesh(outerGeo, material);
-  const coreMesh = new Mesh(coreGeo, coreMaterial);
+  const outer = mkMat(new Vector3(1.0, 0.96, 0.86), hostile ? new Vector3(1.0, 0.44, 0.10) : new Vector3(1.0, 0.58, 0.18));
+  const core = mkMat(new Vector3(1.0, 0.99, 0.96), new Vector3(1.0, 0.86, 0.52));
+
+  const outerMesh = new Mesh(outerGeo, outer.mat);
+  const coreMesh = new Mesh(coreGeo, core.mat);
   outerMesh.renderOrder = 13;
   coreMesh.renderOrder = 14;
   group.add(outerMesh, coreMesh);
 
   return {
     group,
-    material,
-    coreMaterial,
+    material: outer.mat,
+    coreMaterial: core.mat,
     nozzleOffsetZ: nozzleZ,
     update(nowS: number, motorOn: boolean): void {
       group.visible = motorOn;
       if (!motorOn) return;
-      material.uniforms.uTime!.value = nowS;
-      coreMaterial.uniforms.uTime!.value = nowS + 0.37;
+      outer.uTime.value = nowS;
+      core.uTime.value = nowS + 0.37;
       const pulse = 0.90 + 0.24 * Math.sin(nowS * 67 + seed) * Math.cos(nowS * 41);
       group.scale.set(0.92 + 0.14 * pulse, 0.92 + 0.14 * pulse, 0.86 + 0.28 * pulse);
     },
   };
 }
 
-// ---- Expanding Fresnel Shockwave Shell ----
-
-const SHOCK_VERT = /* glsl */ `
-varying vec3 vN;
-varying vec3 vV;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vN = normalize(normalMatrix * normal);
-  vV = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const SHOCK_FRAG = /* glsl */ `
-uniform float uAlpha;
-uniform vec3 uColor;
-varying vec3 vN;
-varying vec3 vV;
-void main() {
-  float fresnel = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.6);
-  float a = fresnel * uAlpha;
-  if (a < 0.004) discard;
-  gl_FragColor = vec4(uColor, a);
-}`;
-
 interface ActiveShockwave {
   mesh: Mesh;
-  mat: ShaderMaterial;
+  mat: NodeMaterial;
+  uAlpha: ReturnType<typeof uniform<number>>;
   bornS: number;
   lifeS: number;
   maxRadiusM: number;
@@ -194,6 +186,7 @@ interface ActiveShockwave {
 
 interface ActiveBlastLight {
   light: PointLight;
+  active: boolean;
   bornS: number;
   lifeS: number;
   peakIntensity: number;
@@ -228,12 +221,14 @@ export class ExplosionManager {
   private readonly tmp = new Vector3();
 
   constructor() {
-    // Pool of 3 dynamic blast PointLights so multiple nearby hits illuminate airframes & terrain smoothly with zero shader recompile
+    // Pool of 3 dynamic blast PointLights kept permanently visible=true (parked underground at intensity=0 when idle)
+    // so explosions never change active light count -> zero WebGPU shader recompiles mid-flight.
     for (let i = 0; i < 3; i++) {
       const light = new PointLight('#ffaa4c', 0, 220, 1.6);
-      light.visible = false;
+      light.position.set(0, -99999, 0);
+      light.visible = true;
       this.group.add(light);
-      this.lights.push({ light, bornS: -1e9, lifeS: 0.5, peakIntensity: 0 });
+      this.lights.push({ light, active: false, bornS: -1e9, lifeS: 0.5, peakIntensity: 0 });
     }
   }
 
@@ -266,18 +261,20 @@ export class ExplosionManager {
 
     // 1. Ultra-brief subtle Wilson condensation flash-ring (0.12 - 0.22 s)
     const shockAlpha = preset === 'airburst' ? 0.22 : 0.28;
-    const shockMat = new ShaderMaterial({
-      vertexShader: SHOCK_VERT,
-      fragmentShader: SHOCK_FRAG,
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      uniforms: {
-        uAlpha: { value: shockAlpha },
-        uColor: { value: water ? new Vector3(0.90, 0.96, 1.0) : new Vector3(0.98, 0.95, 0.90) },
-      },
-    });
+    const uShockAlpha = uniform(shockAlpha);
+    const uShockColor = uniform(water ? new Vector3(0.90, 0.96, 1.0) : new Vector3(0.98, 0.95, 0.90));
+    const shockMat = new NodeMaterial();
+    shockMat.transparent = true;
+    shockMat.depthWrite = false;
+    shockMat.side = DoubleSide;
+    shockMat.fog = false;
+    shockMat.blending = AdditiveBlending;
+    shockMat.fragmentNode = Fn(() => {
+      const fresnel = pow(float(1.0).sub(abs(dot(normalView.normalize(), positionView.negate().normalize()))), 2.6);
+      const a = fresnel.mul(uShockAlpha);
+      Discard(a.lessThan(0.004));
+      return vec4(uShockColor, a);
+    })();
     const shockMesh = new Mesh(SHOCK_GEO, shockMat);
     shockMesh.position.copy(pos);
     shockMesh.scale.setScalar(Math.max(1.5, R * 0.25));
@@ -286,17 +283,18 @@ export class ExplosionManager {
     this.shocks.push({
       mesh: shockMesh,
       mat: shockMat,
+      uAlpha: uShockAlpha,
       bornS: nowS,
       lifeS: Math.min(0.22, 0.11 + R * 0.0032),
       maxRadiusM: Math.max(14, R * 2.25),
     });
 
-    // 2. Dynamic flash PointLight illuminating surroundings
+    // 2. Dynamic flash PointLight illuminating surroundings (never toggle visible)
     let slot = this.lights[0]!;
     for (const l of this.lights) if (l.bornS < slot.bornS) slot = l;
     slot.light.position.set(pos.x, pos.y + Math.max(2, R * 0.25), pos.z);
     slot.light.distance = Math.max(120, R * 14);
-    slot.light.visible = true;
+    slot.active = true;
     slot.bornS = nowS;
     slot.lifeS = Math.min(0.55, 0.16 + R * 0.01);
     slot.peakIntensity = Math.min(9000, 1400 + R * 180);
@@ -500,15 +498,16 @@ export class ExplosionManager {
       }
       const ease = 1 - Math.pow(1 - Math.max(0, k), 2.8);
       s.mesh.scale.setScalar(Math.max(1.5, s.maxRadiusM * ease));
-      s.mat.uniforms.uAlpha!.value = Math.pow(1 - Math.max(0, k), 2.2) * 0.28;
+      s.uAlpha.value = Math.pow(1 - Math.max(0, k), 2.2) * 0.28;
     }
 
     for (const l of this.lights) {
-      if (!l.light.visible) continue;
+      if (!l.active) continue;
       const k = (nowS - l.bornS) / l.lifeS;
       if (k >= 1) {
-        l.light.visible = false;
+        l.active = false;
         l.light.intensity = 0;
+        l.light.position.set(0, -99999, 0);
       } else {
         l.light.intensity = l.peakIntensity * Math.pow(1 - Math.max(0, k), 2.4);
       }

@@ -1,6 +1,6 @@
-import { ClampToEdgeWrapping, Color, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType, Vector2, Vector3, Vector4, type IUniform } from 'three';
+import { ClampToEdgeWrapping, Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType, Vector2, Vector3, Vector4, type IUniform } from 'three';
 import { CLOUD_LAYERS, CLOUD_TEX_SIZE, type WeatherMap, type WeatherSystem } from '../sim';
-import { getCloudVolumeTextures } from './cloudVolumes';
+import { getCloudVolumeTextures, type Cloud3DTexture } from './cloudVolumes';
 
 // The uniform values the weather shaders read (cloud layers, macro noise, 2D synoptic WeatherMap,
 // 3D volumetric shapes, isotropic blue noise, sun direction, and shade lighting).
@@ -12,8 +12,8 @@ export interface WeatherUniforms extends Record<string, IUniform> {
   uWxMapBounds: IUniform<Vector4>;
   uWxMapDrift: IUniform<Vector2>;
   uWxMapOn: IUniform<number>;
-  uWxShape3D: IUniform<Data3DTexture>;
-  uWxDetail3D: IUniform<Data3DTexture>;
+  uWxShape3D: IUniform<Cloud3DTexture>;
+  uWxDetail3D: IUniform<Cloud3DTexture>;
   uWxBlueNoise: IUniform<DataTexture>;
   uWxL: IUniform<Vector4[]>;
   uWxM: IUniform<Vector4[]>;

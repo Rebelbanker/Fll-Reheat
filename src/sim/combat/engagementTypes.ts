@@ -15,6 +15,8 @@ import type { FallState, Racetrack } from './targetFlight';
 import type { StrikeEvent } from './strike';
 import type { FriendlySamEvent, SamEvent } from './samSite';
 import type { FighterAiState } from './fighterAi';
+import type { AiCasState } from './aiCas';
+import type { AiBaseTrafficState, AiLandingState, AiRunwayRef, AiTakeoffState } from '../ai/runwayOps';
 
 // Shared pure-sim types, constants, and stateless helpers for Engagement and its combat subsystems.
 
@@ -94,6 +96,18 @@ export interface CombatTarget {
   fall: FallState | null;
   /** The wreck has hit the ground or the sea. */
   down: boolean;
+  /** Safely landed and parked at a friendly airfield (excluded from combat losses). */
+  landed?: boolean;
+  /** Active 6-DOF approach, flare & rollout state during RTB recovery. */
+  landing?: AiLandingState | null;
+  /** Active 6-DOF runway takeoff roll state (visual-range QRA or staggered AI departure). */
+  takeoff?: AiTakeoffState | null;
+  /** Visual-range kinematic runway arrival/departure state for transport/airlift aircraft. */
+  baseTraffic?: AiBaseTrafficState | null;
+  /** Active Close Air Support state machine (Su-25, Mi-24V, post-relief Tornado GR.1). */
+  cas?: AiCasState | null;
+  /** Preferred recovery airfield ID for RTB landing. */
+  rtbAirfieldId?: string;
 }
 
 /** What happened to something an outside pilot (the wingman) fired or dropped, for its radio calls. */
@@ -163,6 +177,24 @@ export type CombatEvent =
   | { kind: 'crippled'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean }
   | { kind: 'gunBurst'; time: number; shooterId: string; shooterName: string; targetId?: string; isTailGun?: boolean; durS: number; pos: Vec3 }
   | { kind: 'hit'; time: number; targetId: string; targetName: string; partId: string; partName: string; points: number; destroyedNow: boolean; fireNow: boolean; pos: Vec3; byId: string }
+  | { kind: 'qraScramble'; time: number; team: 'blue' | 'red'; airfieldId: string; airfieldName: string; aircraftId: string; callsign: string; count: number }
+  | { kind: 'aiTakeoff'; time: number; targetId: string; name: string; team: 'blue' | 'red'; airfieldId: string; airfieldName: string; runwayId: string; isQra?: boolean }
+  | { kind: 'aiApproach'; time: number; targetId: string; name: string; team: 'blue' | 'red'; airfieldId: string; airfieldName: string; runwayId: string; phase: 'final' | 'go-around' | 'hold-short' }
+  | { kind: 'aiLanded'; time: number; targetId: string; name: string; team: 'blue' | 'red'; airfieldId: string; airfieldName: string }
+  | {
+      kind: 'aiCasAttack';
+      time: number;
+      attackerId: string;
+      attackerName: string;
+      team: 'blue' | 'red';
+      targetUid: string;
+      targetName: string;
+      weaponLabel: string;
+      originPos: Vec3;
+      impactPos: Vec3;
+      damageAdded: number;
+      destroyedNow: boolean;
+    }
   | SamEvent
   | FriendlySamEvent
   | StrikeEvent;
@@ -189,6 +221,8 @@ export interface CombatSetup {
   /** Whether hostilities are open (false in Turn 1 peacetime overflight -> Soviet fighters hold fire). */
   hostilitiesOpen?: boolean;
   seed?: number;
+  /** Operational runways available for AI 6-DOF RTB approach, landing, and ATC deconfliction. */
+  runways?: ReadonlyArray<AiRunwayRef>;
   /** Every air-to-air missile works and none is blind to flares (for tests of guidance and decoy geometry). */
   perfectShots?: boolean;
 }

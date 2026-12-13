@@ -1,6 +1,24 @@
 import type { AircraftSpec } from '../aircraft';
-import { createAiAirframe, flyAiAirframe, missileLoadEffect, setAirframeStores, type AiAirframe, type AirframeView } from '../ai/airframe';
-import type { FlightIntent } from '../ai/hands';
+import {
+  createAiAirframe,
+  createRunwayAiAirframe,
+  flyAiAirframe,
+  flyAiAirframeWithController,
+  missileLoadEffect,
+  setAirframeStores,
+  type AiAirframe,
+  type AirframeView,
+} from '../ai/airframe';
+import { computeBingoJokerKg } from '../ai/fuelPlan';
+import { stallSpeedMs, type FlightIntent } from '../ai/hands';
+import {
+  createAiLandingState,
+  createWingmanTakeoffController,
+  stepAiLanding,
+  type AiLandingState,
+  type AiRunwayRef,
+  type WingmanTakeoffController,
+} from '../ai/runwayOps';
 import { RADAR_ACQUIRE_S, spotTimeS } from '../ai/senses';
 import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler } from '../attitude';
@@ -12,6 +30,7 @@ import { transmission } from '../sensors/transmission';
 import type { SimState } from '../sim';
 import { clamp, DEG, dot, length, qRotate, sub, type Vec3 } from '../vec';
 import { storesEffect, type CarriedStore, type StationSpec, type StoresEffect, type WeaponClass, type WeaponSpec } from '../weapons';
+import type { RunwaySpec } from '../world';
 import { aircraftHasRwr } from './aiCrewCm';
 import { liftFraction } from './airframeFx';
 import { targetDataFromAircraft } from './aiTraffic';
@@ -32,7 +51,7 @@ import { avoidSamThreatRings } from './samSite';
 // - Jumped by fighters, a TSR-2 wingman dumps his external attack stores to run faster. He keeps the bay load (it costs no drag),
 //   his Sidewinders and his pods. With nothing left to attack with, he rejoins his leader once clear.
 
-export type WingmanOrder = 'fly-route' | 'rejoin' | 'attack-target' | 'engage-air' | 'cover-me';
+export type WingmanOrder = 'fly-route' | 'rejoin' | 'attack-target' | 'engage-air' | 'cover-me' | 'rtb';
 
 /** What the wingman is flying: the aircraft's data, the weapons library and its flare and chaff fit. */
 export interface WingmanKit {
@@ -91,6 +110,16 @@ export interface WingmanState extends AirframeView {
   /** Remaining self-defense chaff & flare cartridges. */
   chaffLeft: number;
   flaresLeft: number;
+  /** Safely landed and parked on an operational friendly runway (Stage 2a/4). */
+  landed: boolean;
+  landedAt: string | null;
+  /** Currently rolling on a 6-DOF runway departure before joining formation. */
+  onTakeoffRoll: boolean;
+  /** True once distance-based Joker call has been made this sortie. */
+  jokerCalled: boolean;
+  bingoKg: number;
+  jokerKg: number;
+  rtbAirfieldName: string | null;
 }
 
 interface WeaponProfile {
@@ -118,10 +147,6 @@ interface Goal {
 }
 
 const FT_TO_M = 0.3048;
-
-/** Below this share of full tanks he goes home, and below the reserve (until AI aircraft can land) he is not allowed to flame out. */
-const BINGO_FUEL_FRAC = 0.18;
-const RESERVE_FUEL_FRAC = 0.06;
 
 /**
  * Jumped: a fighter's missile is coming at him, or a fighter he knows about is closing inside the first range, or is inside the
@@ -258,10 +283,19 @@ export class WingmanDirector {
   private jamming = false;
   /** The engagement he is one of the aircraft in. */
   private attached: Engagement | null = null;
-  private goingHome: 'damage' | 'bingo' | null = null;
+  private goingHome: 'damage' | 'bingo' | 'ordered' | null = null;
   private justSpawned = false;
   private saidLimp = false;
   private saidCrippled = false;
+  private saidFinal = false;
+  private saidGoAround = false;
+  private saidFlameout = false;
+  private runways: AiRunwayRef[] = [];
+  private preferredHomeId = 'BIKF';
+  private rtbField: AiRunwayRef | null = null;
+  private takeoffCtrl: WingmanTakeoffController | null = null;
+  private playerRollStartedAtS: number | null = null;
+  private landing: AiLandingState | null = null;
   /** Set when he has gone past a target without being able to let go, and is extending to come round again. */
   private extending = false;
   /** The way out he has chosen, as an angle off "straight away from him", and when he will think about it again. */
@@ -332,6 +366,13 @@ export class WingmanDirector {
       agmLeft: 0,
       chaffLeft: carriedKind('chaff'),
       flaresLeft: carriedKind('flare'),
+      landed: false,
+      landedAt: null,
+      onTakeoffRoll: false,
+      jokerCalled: false,
+      bingoKg: Math.round(kit.spec.mass.fuelCapacityKg * 0.18),
+      jokerKg: Math.round(kit.spec.mass.fuelCapacityKg * 0.225),
+      rtbAirfieldName: null,
     };
     this.syncWeaponCounts();
   }
@@ -446,10 +487,22 @@ export class WingmanDirector {
     this.state.targetId = null;
     this.state.targetKind = null;
     this.state.targetName = null;
-    this.airframe = createAiAirframe(this.kit.spec, this.state, this.lastGroundAt, this.maxFuelCapKg());
+    this.airframe = createAiAirframe(this.kit.spec, this.state, this.lastGroundAt, this.maxFuelCapKg(), this.runways.map((r) => r.runway));
     this.applyStores();
     this.justSpawned = true;
     this.goingHome = null;
+    this.rtbField = null;
+    this.takeoffCtrl = null;
+    this.landing = null;
+    this.playerRollStartedAtS = null;
+    this.state.onTakeoffRoll = false;
+    this.state.landed = false;
+    this.state.landedAt = null;
+    this.state.jokerCalled = false;
+    this.state.rtbAirfieldName = null;
+    this.saidFinal = false;
+    this.saidGoAround = false;
+    this.saidFlameout = false;
     this.extending = false;
     this.illuminatingId = null;
     this.evasionClearSinceS = null;
@@ -471,17 +524,117 @@ export class WingmanDirector {
     }
   }
 
+  /** Provide operational friendly runways for 6-DOF takeoff, distance-based fuel planning, and RTB landings. */
+  setRunways(runways: ReadonlyArray<AiRunwayRef>, preferredHomeId = 'BIKF'): void {
+    this.runways = runways.map((r) => ({ ...r }));
+    this.preferredHomeId = preferredHomeId;
+  }
+
+  /** Allow tests or immediate scrambles to release wingman takeoff brakes right away. */
+  releaseTakeoffBrakes(): void {
+    this.takeoffCtrl?.releaseNow();
+  }
+
+  /** Set remaining internal fuel directly (kg) across wingman state and 6-DOF airframe. */
+  setFuelKg(kg: number): void {
+    this.state.fuelKg = clamp(kg, 0, this.maxFuelCapKg());
+    if (this.airframe) {
+      this.airframe.sim.state.fuelKg = this.state.fuelKg;
+    }
+  }
+
+  /** Place wingman on the runway behind and staggered right of the leader for a real 6-DOF takeoff roll (Stage 2a). */
+  spawnOnRunway(
+    player: SimState,
+    runway: RunwaySpec,
+    opts: { reverse?: boolean; groundAt?: (x: number, y: number) => number; alongM?: number; offsetM?: number; immediateRelease?: boolean } = {},
+  ): void {
+    if (this.state.condition === 'lost') return;
+    if (opts.groundAt) this.lastGroundAt = opts.groundAt;
+    this.state.fuelKg = player.fuelKg;
+    this.state.evading = false;
+    this.state.tfrActive = false;
+    this.state.active = true;
+    this.state.alive = true;
+    this.state.landed = false;
+    this.state.landedAt = null;
+    this.state.onTakeoffRoll = true;
+    this.state.jokerCalled = false;
+    this.state.targetId = null;
+    this.state.targetKind = null;
+    this.state.targetName = null;
+    this.goingHome = null;
+    this.rtbField = null;
+    this.landing = null;
+    this.saidFinal = false;
+    this.saidGoAround = false;
+    this.saidFlameout = false;
+    this.playerRollStartedAtS = opts.immediateRelease ? -99 : null;
+
+    this.airframe = createRunwayAiAirframe(this.kit.spec, this.state, runway, this.lastGroundAt, {
+      reverse: opts.reverse,
+      alongM: opts.alongM ?? 42,
+      offsetM: opts.offsetM ?? -12,
+      maxFuelKg: this.maxFuelCapKg(),
+      runways: this.runways.map((r) => r.runway),
+      stores: this.storesNow(),
+    });
+    const massKg = this.airframe.sim.state.data.massKg;
+    const rotMs = Math.max(70, stallSpeedMs(this.kit.spec, massKg, this.state.pos.z) * 1.24);
+    this.takeoffCtrl = createWingmanTakeoffController(runway, {
+      reverse: opts.reverse,
+      rotateSpeedMs: rotMs,
+      releaseAtS: opts.immediateRelease ? 0 : undefined,
+      climbAltAglM: 150,
+    });
+    this.state.order = this.route.length > 0 ? 'fly-route' : 'rejoin';
+    this.pushCallout('Ready for departure in trail on your right.', 'normal');
+  }
+
   /** Issue a radio order from the Tab menu. */
   issueOrder(order: WingmanOrder, eng: Engagement, weaponsFree: boolean): string {
     const cs = this.state.callsign;
     if (!this.state.alive) {
       return `No reply from ${cs}`;
     }
+    if (this.state.landed) {
+      return `${cs}: Parked safe on deck at ${this.state.landedAt ?? 'base'}.`;
+    }
     if (!this.state.active) {
       return `${cs} will join on your wing once you are airborne`;
     }
-    if (this.goingHome) {
-      const msg = this.goingHome === 'damage' ? 'Negative — I am damaged and heading home.' : 'Negative — bingo fuel, heading home.';
+    if (this.goingHome && order !== 'rtb') {
+      const msg = this.goingHome === 'damage'
+        ? 'Negative — I am damaged and heading home.'
+        : this.goingHome === 'ordered'
+          ? 'Copy, already returning to base for landing.'
+          : 'Negative — bingo fuel, heading home.';
+      this.pushCallout(msg, 'normal');
+      return `${cs}: ${msg}`;
+    }
+
+    if (order === 'rtb') {
+      const est = computeBingoJokerKg(
+        this.kit.spec,
+        this.state.pos,
+        this.state.fuelKg,
+        this.maxFuelCapKg(),
+        this.storesNow().dragAreaM2,
+        this.runways,
+        this.preferredHomeId,
+      );
+      this.rtbField = est.targetField ?? this.runways.find((r) => r.operational && r.faction === 'nato') ?? null;
+      this.state.rtbAirfieldName = this.rtbField?.name ?? null;
+      this.landing = null;
+      this.saidFinal = false;
+      this.goingHome = 'ordered';
+      this.state.order = 'rtb';
+      this.state.targetId = null;
+      this.state.targetKind = null;
+      this.state.targetName = null;
+      this.extending = false;
+      const where = this.rtbField ? this.rtbField.name : 'home plate';
+      const msg = `Copy, breaking off — RTB ${where} for landing.`;
       this.pushCallout(msg, 'normal');
       return `${cs}: ${msg}`;
     }
@@ -613,6 +766,7 @@ export class WingmanDirector {
   ): void {
     this.time += dt;
     this.lastGroundAt = groundAt;
+    if (this.state.landed) return;
     if (!this.state.alive) {
       this.followWreck(eng);
       return;
@@ -638,8 +792,39 @@ export class WingmanDirector {
       this.markLost(eng, 'Ejecting! Ejecting!');
       return;
     }
+
+    // Real 6-DOF takeoff roll in trail behind player on runway starts.
+    if (this.state.onTakeoffRoll && this.takeoffCtrl && this.airframe) {
+      if (player.data.tas > 12 && this.playerRollStartedAtS === null) this.playerRollStartedAtS = this.time;
+      if ((!player.data.weightOnWheels && player.data.altitudeAgl > 10) || (this.playerRollStartedAtS !== null && this.time - this.playerRollStartedAtS >= 8)) {
+        this.takeoffCtrl.releaseNow();
+      }
+      flyAiAirframeWithController(this.airframe, this.state, (sim) => this.takeoffCtrl!.step(sim), me.fx, groundAt, dt);
+      this.state.rollRad = this.state.bankRad;
+      this.state.reheat = this.airframe.reheat;
+      this.state.aglM = Math.max(0, this.state.pos.z - Math.max(0, groundAt(this.state.pos.x, this.state.pos.y)));
+      if (this.airframe.crashed) {
+        eng.crashPiloted(WINGMAN, `${this.state.callsign} crashed on takeoff`);
+        this.markLost(eng, null);
+        return;
+      }
+      this.syncToEngagement(eng, this.airframe);
+      if (this.takeoffCtrl.isHandoverReady(this.airframe.sim)) {
+        this.state.onTakeoffRoll = false;
+        this.takeoffCtrl = null;
+        this.pushCallout(this.route.length > 0 ? 'Airborne — joining briefed route.' : 'Airborne — joining your right wing.', 'normal');
+      }
+      return;
+    }
+
     this.checkDamage(me);
     this.checkFuel();
+    if (this.state.fuelKg <= 1 && !this.state.landed && !this.saidFlameout && !this.airframe!.sim.state.data.weightOnWheels) {
+      this.saidFlameout = true;
+      eng.crashPiloted(WINGMAN, `${this.state.callsign} flamed out — tanks dry`);
+      this.markLost(eng, 'Flameout — tanks dry, punching out!');
+      return;
+    }
     const left = eng.countermeasuresLeft(WINGMAN);
     this.state.chaffLeft = left.chaff;
     this.state.flaresLeft = left.flare;
@@ -678,10 +863,87 @@ export class WingmanDirector {
       this.tryDefensiveAim9Snap(eng, player);
     }
 
+    // Real 6-DOF pattern, final approach, flare, touchdown, and rollout once returning inside 22 km of friendly base
+    if (this.goingHome && !shouldEvade && this.airframe) {
+      if (!this.rtbField || !this.rtbField.operational) {
+        const est = computeBingoJokerKg(
+          this.kit.spec,
+          this.state.pos,
+          this.state.fuelKg,
+          this.maxFuelCapKg(),
+          this.storesNow().dragAreaM2,
+          this.runways,
+          this.preferredHomeId,
+        );
+        this.rtbField = est.targetField;
+        this.state.rtbAirfieldName = this.rtbField?.name ?? null;
+      }
+      if (this.rtbField) {
+        const [e0, e1] = this.rtbField.runway.ends;
+        const rwMidX = 0.5 * (e0.xM + e1.xM);
+        const rwMidY = 0.5 * (e0.yM + e1.yM);
+        const dRwy = Math.hypot(this.state.pos.x - rwMidX, this.state.pos.y - rwMidY);
+        if (this.landing || dRwy <= 22_000) {
+          this.landing ??= createAiLandingState(this.rtbField);
+          this.state.tfrActive = false;
+          this.state.evading = false;
+          this.illuminatingId = null;
+          flyAiAirframeWithController(
+            this.airframe,
+            this.state,
+            (sim, lDt) => stepAiLanding(sim, this.landing!, eng.atc, WINGMAN, eng.time, groundAt, lDt, player.pos),
+            me.fx,
+            groundAt,
+            dt,
+          );
+          this.state.rollRad = this.state.bankRad;
+          this.state.reheat = this.airframe.reheat;
+          this.state.aglM = Math.max(0, this.state.pos.z - Math.max(0, groundAt(this.state.pos.x, this.state.pos.y)));
+          if (this.airframe.crashed) {
+            eng.atc.release(WINGMAN);
+            eng.crashPiloted(WINGMAN, `${this.state.callsign} crashed on landing`);
+            this.markLost(eng, null);
+            return;
+          }
+          if (this.landing.phase === 'final' && !this.saidFinal) {
+            this.saidFinal = true;
+            this.saidGoAround = false;
+            this.pushCallout(`On final for ${this.rtbField.name}, gear down.`, 'normal');
+          } else if (this.landing.phase === 'go-around' && !this.saidGoAround) {
+            this.saidGoAround = true;
+            this.saidFinal = false;
+            this.pushCallout('Going around — runway occupied.', 'urgent');
+          } else if (this.landing.phase === 'parked') {
+            this.state.landed = true;
+            this.state.landedAt = this.rtbField.airfieldId;
+            eng.atc.release(WINGMAN);
+            this.pushCallout(`${this.state.callsign} safe on deck — clear of runway at ${this.rtbField.name}.`, 'normal', `${this.rtbField.airfieldId} TWR`);
+            this.syncToEngagement(eng, this.airframe, true);
+            return;
+          }
+          this.syncToEngagement(eng, this.airframe);
+          return;
+        }
+      }
+    }
+
     const activeThreat = threat ?? this.lastThreat;
     let goal: Goal;
     if (shouldEvade && activeThreat) {
       goal = this.steerEscape(eng, activeThreat, groundAt);
+    } else if (this.goingHome && this.rtbField) {
+      const [e0, e1] = this.rtbField.runway.ends;
+      const rwMidX = 0.5 * (e0.xM + e1.xM);
+      const rwMidY = 0.5 * (e0.yM + e1.yM);
+      const rtbZ = Math.max(Math.max(e0.elevationM, e1.elevationM) + 600, this.goingHome === 'bingo' ? 6_800 : 2_600);
+      goal = {
+        pos: { x: rwMidX, y: rwMidY, z: rtbZ },
+        speedMs: this.goingHome === 'damage' ? 210 : 245,
+        tfr: false,
+        clearanceM: 300,
+        maxG: 2.5,
+        hard: false,
+      };
     } else {
       goal = this.steerTasking(eng, player, groundAt, weaponsFree && !this.goingHome, dt);
       // Proactively detour around known unsuppressed Soviet SAM threat rings unless explicitly pressing a SEAD/strike run on that site or final TGT overflight
@@ -705,11 +967,16 @@ export class WingmanDirector {
 
     const af = this.airframe!;
     if (af.crashed) {
+      eng.atc.release(WINGMAN);
       eng.crashPiloted(WINGMAN, `${this.state.callsign} flew into the ground`);
       this.markLost(eng, null);
       return;
     }
     this.updateIllumination(eng);
+    this.syncToEngagement(eng, af);
+  }
+
+  private syncToEngagement(eng: Engagement, af: AiAirframe, landed = false): void {
     const sound = atmosphere(Math.max(0, this.state.pos.z)).soundSpeed;
     eng.syncPiloted(WINGMAN, {
       pos: this.state.pos,
@@ -722,6 +989,7 @@ export class WingmanDirector {
       attackingId: this.state.targetKind === 'air' ? this.state.targetId : null,
       storesRcsM2: this.storesNow().rcsM2,
       ecmDb: this.jamming ? this.jammerDb() : 0,
+      landed,
     });
   }
 
@@ -807,8 +1075,37 @@ export class WingmanDirector {
   }
 
   private checkFuel(): void {
-    if (this.goingHome || this.state.fuelKg >= BINGO_FUEL_FRAC * this.maxFuelCapKg()) return;
-    this.headHome('bingo', this.route.length > 0 ? 'Bingo fuel — heading home.' : 'Bingo fuel — we need to head home.');
+    const est = computeBingoJokerKg(
+      this.kit.spec,
+      this.state.pos,
+      this.state.fuelKg,
+      this.maxFuelCapKg(),
+      this.storesNow().dragAreaM2,
+      this.runways,
+      this.preferredHomeId,
+    );
+    this.state.bingoKg = Math.round(est.bingoKg);
+    this.state.jokerKg = Math.round(est.jokerKg);
+    if (!this.goingHome && !this.state.jokerCalled && this.state.fuelKg <= est.jokerKg) {
+      this.state.jokerCalled = true;
+      this.pushCallout(`Joker fuel — ${Math.round(this.state.fuelKg)} kg remaining.`, 'normal');
+    }
+    if (!this.goingHome && this.state.fuelKg <= est.bingoKg) {
+      this.rtbField = est.targetField;
+      this.state.rtbAirfieldName = this.rtbField?.name ?? null;
+      const msg = est.mustDivert && this.rtbField
+        ? `Bingo fuel — Keflavík out of range, diverting to ${this.rtbField.name}!`
+        : this.rtbField
+          ? `Bingo fuel — RTB ${this.rtbField.name} for landing.`
+          : this.route.length > 0
+            ? 'Bingo fuel — heading home.'
+            : 'Bingo fuel — we need to head home.';
+      this.headHome('bingo', msg);
+    } else if (this.goingHome === 'bingo' && est.mustDivert && est.targetField && this.rtbField?.airfieldId !== est.targetField.airfieldId && !this.landing) {
+      this.rtbField = est.targetField;
+      this.state.rtbAirfieldName = this.rtbField.name;
+      this.pushCallout(`Fuel critical — diverting to closer field ${this.rtbField.name}!`, 'urgent');
+    }
   }
 
   private headHome(why: 'damage' | 'bingo', call: string): void {
@@ -817,7 +1114,9 @@ export class WingmanDirector {
     this.state.targetKind = null;
     this.state.targetName = null;
     this.extending = false;
-    if (this.route.length > 0) {
+    if (this.rtbField) {
+      this.state.order = 'rtb';
+    } else if (this.route.length > 0) {
       this.state.order = 'fly-route';
       this.syncRouteIndex(this.state.pos, true);
     } else {
@@ -856,9 +1155,6 @@ export class WingmanDirector {
     s.rollRad = s.bankRad;
     s.reheat = this.airframe!.reheat;
     s.aglM = Math.max(0, s.pos.z - Math.max(0, groundAt(s.pos.x, s.pos.y)));
-    // Until AI aircraft can land (Stage 2a), an undamaged tank is never allowed to run dry.
-    const reserve = RESERVE_FUEL_FRAC * this.kit.spec.mass.fuelCapacityKg;
-    if (s.fuelKg < reserve && !me.fx?.fuelLeakKgS) s.fuelKg = reserve;
   }
 
   /** High-speed low-level escape (TSR-2 doctrine) or missile evasion, with flares and chaff. */

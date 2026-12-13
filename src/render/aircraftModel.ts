@@ -1,8 +1,10 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry,
-  Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3,
 } from 'three';
+import { NodeMaterial } from 'three/webgpu';
+import { abs, clamp, Discard, dot, float, Fn, normalView, positionView, pow, smoothstep, uniform, uv, vec3, vec4 } from 'three/tsl';
 import type { NavLightMode } from './cockpit/mfd';
 import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec, SurfaceDamageMark } from '../sim';
 import { atmosphere } from '../sim';
@@ -529,45 +531,29 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   const coneGeo = new ConeGeometry(2.6, coneLen, 14, 1, true);
   coneGeo.rotateX(Math.PI / 2); // apex (+y) -> +z, wide base (-y) -> -z (forward)
   coneGeo.translate(0, 0, -coneLen / 2); // lock exact apex right onto the landing bulb at (0,0,0)!
-  const landingConeMat = new ShaderMaterial({
-    uniforms: { uOpacity: { value: 0.04 } },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vViewNormal;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mvPos.xyz;
-        vViewNormal = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      varying vec2 vUv;
-      varying vec3 vViewNormal;
-      varying vec3 vViewPos;
-      uniform float uOpacity;
-      void main() {
-        float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.85) * smoothstep(0.0, 0.14, vUv.y);
-        float edge = pow(abs(dot(normalize(vViewNormal), normalize(vViewPos))), 1.7);
-        float alpha = axial * edge * uOpacity;
-        if (alpha < 0.001) discard;
-        gl_FragColor = vec4(vec3(1.0, 0.96, 0.84), alpha);
-      }
-    `,
-    transparent: true,
-    blending: AdditiveBlending,
-    depthWrite: false,
-    side: DoubleSide,
-    toneMapped: false,
-  });
+  const uConeOpacity = uniform(0.04);
+  const landingConeMat = new NodeMaterial();
+  landingConeMat.transparent = true;
+  landingConeMat.blending = AdditiveBlending;
+  landingConeMat.depthWrite = false;
+  landingConeMat.side = DoubleSide;
+  landingConeMat.toneMapped = false;
+  landingConeMat.fog = false;
+  landingConeMat.fragmentNode = Fn(() => {
+    const vUv = uv();
+    const axial = pow(clamp(vUv.y, 0.0, 1.0), 1.85).mul(smoothstep(0.0, 0.14, vUv.y));
+    const edge = pow(abs(dot(normalView.normalize(), positionView.negate().normalize())), 1.7);
+    const alpha = axial.mul(edge).mul(uConeOpacity);
+    Discard(alpha.lessThan(0.001));
+    return vec4(vec3(1.0, 0.96, 0.84), alpha);
+  })();
   const landingCone = new Mesh(coneGeo, landingConeMat);
   landingCone.rotation.x = -0.055; // gently angled ~3° downward onto the runway ahead
   landingLightGroup.add(landingCone);
+  // Attach landingPoint directly to body (NOT landingLightGroup) so toggling nav lights/gear never changes active light count -> zero WebGPU shader recompile.
   const landingPoint = new PointLight('#fff1cf', 0, 55, 1.4);
-  landingPoint.position.set(0, -0.4, -6);
-  landingLightGroup.add(landingPoint);
+  landingPoint.position.set(ldgPos.x, ldgPos.y - 0.4, ldgPos.z - 6);
+  body.add(landingPoint);
   body.add(landingLightGroup);
 
   let navLightMode: NavLightMode = 'flash';
@@ -692,7 +678,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       landingLightGroup.visible = ldgOn;
       landingPoint.intensity = ldgOn ? 5.5 : 0;
       const dayDim = Math.max(0, Math.min(1, (sunElev - 0.02) / 0.28));
-      landingConeMat.uniforms.uOpacity!.value = 0.11 - 0.088 * dayDim;
+      uConeOpacity.value = 0.11 - 0.088 * dayDim;
     },
   };
 }

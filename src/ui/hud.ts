@@ -75,6 +75,30 @@ export class Hud {
     this.canvas = root.querySelector('#h-adi') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.el.help!.innerHTML = this.helpHtml();
+    const tabCtrl = this.el.help!.querySelector<HTMLButtonElement>('#h-tab-controls');
+    const tabSet = this.el.help!.querySelector<HTMLButtonElement>('#h-tab-settings');
+    const paneCtrl = this.el.help!.querySelector<HTMLElement>('#h-pane-controls');
+    const paneSet = this.el.help!.querySelector<HTMLElement>('#h-pane-settings');
+    const closeBtn = this.el.help!.querySelector<HTMLButtonElement>('#h-help-close');
+    const showTab = (which: 'controls' | 'settings') => {
+      const isSet = which === 'settings';
+      tabCtrl?.classList.toggle('on', !isSet);
+      tabCtrl?.setAttribute('aria-selected', String(!isSet));
+      tabSet?.classList.toggle('on', isSet);
+      tabSet?.setAttribute('aria-selected', String(isSet));
+      if (paneCtrl) paneCtrl.hidden = isSet;
+      if (paneSet) paneSet.hidden = !isSet;
+    };
+    tabCtrl?.addEventListener('click', () => showTab('controls'));
+    tabSet?.addEventListener('click', () => showTab('settings'));
+    closeBtn?.addEventListener('click', () => { this.toggleHelp(); });
+  }
+
+  /** Attach live graphics & simulator settings panel into the H menu's Settings tab. */
+  setSettingsPanel(panelEl: HTMLElement): void {
+    const mount = this.el.help?.querySelector('#h-settings-mount');
+    if (!mount) return;
+    mount.replaceChildren(panelEl);
   }
 
   /** The key list shown with H: every key the sim already acts on, read from the Strike Fighters 2 key map. */
@@ -85,13 +109,26 @@ export class Hud {
     for (let i = 0; i < cells.length; i += 2) rows.push(`<tr>${cells[i]}${cells[i + 1] ?? '<td></td><td></td>'}</tr>`);
     const k = this.k;
     return `
-      <h2>${esc(this.spec.name)} · Iceland 1986 · Browser-Safe Controls</h2>
-      <table>${rows.join('')}</table>
-      <p><b>Flight, Lights & Autopilot:</b> release parking brake (${k('parkingBrake')}), ${k('throttleReheat')} full reheat, steer with ${k('rudderLeft')}/${k('rudderRight')}, rotate gently (${k('pitchUp')}) ~140 kt, then ${k('gearToggle')} gear & ${k('flapsRetract')} flaps. Use ${k('speedBrake')} for airbrakes, ${k('navLights')} (or the clickable cockpit NAV LTS switch) to cycle exterior nav/strobe/landing lights (Off / Flash / Steady), ${k('waypointNext')}/${k('waypointPrev')} to cycle route waypoints manually, ${k('autopilot')} for cruise heading/altitude hold, ${k('wingLeveler')} for wing leveler, ${k('tfrToggle')} for Terrain Following Radar, and ${k('eject')} to eject. USB joysticks / HOTAS work automatically.</p>
-      <p><b>Views, External Cameras & Padlock:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide, ${k('viewCockpitNarrow')} gunsight, ${k('viewChase')} chase, ${k('viewRear')} rear nose-on, ${k('viewOrbit')}/${k('viewAircraftPrev')} orbit & cycle wingman/bandit aircraft, ${k('viewGroundNext')}/${k('viewGroundPrev')} cycle Soviet ships & ground targets, ${k('viewFlyby')} fly-by, ${k('viewLosTarget')} target LOS action cam, ${k('viewTargetEnlarged')} target zoom, ${k('viewWeapon')}/${k('viewLosWeapon')} missile & bomb weapon cam, ${k('viewTower')} nearest-airfield tower, ${k('cockpitArt')} HUD-only, and ${k('padlock')} padlock. You can also click any view directly in the bottom Camera Bar.</p>
-      <p><b>WSO / RIO, AWACS / GCI, FLIR & Wingman:</b> your AI backseater automatically operates radar, TIALD/FLIR thermal tracking & lasing, ECM (${k('ecmJammer')}), and chaff/flares. Press ${k('radioMenu')} to task your WSO/RIO, AI wingman (VULCAN 2 / DEVIL 2), or press <b>${k('radioMenu')} → 0</b> for NATO AWACS / GCI UHF Radio (<b>MAGIC 01</b> E-3A Sentry / <b>LOKI</b> Rockville GCI: Bogey Dope BRAA, Bullseye Picture, Declare, Vector Home Plate, and Judy).</p>
-      <p><b>Weapons:</b> ${k('weaponAaNext')} cycles A/A missiles, ${k('weaponAgNext')} cycles A/G weapons (bombs, Paveway II, Maverick, ALARM, Sea Eagle), ${k('fireWeapon')} fires/drops, and ${k('fireGun')} fires the F-4J's 20mm Vulcan gunpod. ${k('targetAirNext')}/${k('targetAirClosest')} air targets, ${k('targetGroundNext')}/${k('targetGroundClosest')} ground/ship targets, ${k('fuzeToggle')} instant/delay fuze, ${k('rippleNext')}/${k('rippleIntervalNext')} ripple, ${k('skipEncounter')} autopilot skip to IP/RTB, ${k('theaterMap')} theater map, ${k('pause')} pause.</p>
-      <p>${k('help')} closes this window (the sim is paused while help is open).</p>`;
+      <div class="help-bar">
+        <h2>${esc(this.spec.name)} · Iceland 1986</h2>
+        <div class="help-tabs" role="tablist">
+          <button id="h-tab-controls" type="button" class="help-tab on" role="tab" aria-selected="true">Controls</button>
+          <button id="h-tab-settings" type="button" class="help-tab" role="tab" aria-selected="false">Settings &amp; Graphics</button>
+        </div>
+        <button id="h-help-close" type="button" class="help-close">Close (${k('help')})</button>
+      </div>
+      <div id="h-pane-controls">
+        <table>${rows.join('')}</table>
+        <p><b>Flight, Lights & Autopilot:</b> release parking brake (${k('parkingBrake')}), ${k('throttleReheat')} full reheat, steer with ${k('rudderLeft')}/${k('rudderRight')}, rotate gently (${k('pitchUp')}) ~140 kt, then ${k('gearToggle')} gear & ${k('flapsRetract')} flaps. Use ${k('speedBrake')} for airbrakes, ${k('navLights')} (or the clickable cockpit NAV LTS switch) to cycle exterior nav/strobe/landing lights (Off / Flash / Steady), ${k('waypointNext')}/${k('waypointPrev')} to cycle route waypoints manually, ${k('autopilot')} for cruise heading/altitude hold, ${k('wingLeveler')} for wing leveler, ${k('tfrToggle')} for Terrain Following Radar, and ${k('eject')} to eject. USB joysticks / HOTAS work automatically.</p>
+        <p><b>Views, External Cameras & Padlock:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide, ${k('viewCockpitNarrow')} gunsight, ${k('viewChase')} chase, ${k('viewRear')} rear nose-on, ${k('viewOrbit')}/${k('viewAircraftPrev')} orbit & cycle wingman/bandit aircraft, ${k('viewGroundNext')}/${k('viewGroundPrev')} cycle Soviet ships & ground targets, ${k('viewFlyby')} fly-by, ${k('viewLosTarget')} target LOS action cam, ${k('viewTargetEnlarged')} target zoom, ${k('viewWeapon')}/${k('viewLosWeapon')} missile & bomb weapon cam, ${k('viewTower')} nearest-airfield tower, ${k('cockpitArt')} HUD-only, and ${k('padlock')} padlock. You can also click any view directly in the bottom Camera Bar.</p>
+        <p><b>WSO / RIO, AWACS / GCI, FLIR & Wingman:</b> your AI backseater automatically operates radar, TIALD/FLIR thermal tracking & lasing, ECM (${k('ecmJammer')}), and chaff/flares. Press ${k('radioMenu')} to task your WSO/RIO, AI wingman (VULCAN 2 / DEVIL 2), or press <b>${k('radioMenu')} → 0</b> for NATO AWACS / GCI UHF Radio (<b>MAGIC 01</b> E-3A Sentry / <b>LOKI</b> Rockville GCI: Bogey Dope BRAA, Bullseye Picture, Declare, Vector Home Plate, and Judy).</p>
+        <p><b>Weapons:</b> ${k('weaponAaNext')} cycles A/A missiles, ${k('weaponAgNext')} cycles A/G weapons (bombs, Paveway II, Maverick, ALARM, Sea Eagle), ${k('fireWeapon')} fires/drops, and ${k('fireGun')} fires the F-4J's 20mm Vulcan gunpod. ${k('targetAirNext')}/${k('targetAirClosest')} air targets, ${k('targetGroundNext')}/${k('targetGroundClosest')} ground/ship targets, ${k('fuzeToggle')} instant/delay fuze, ${k('rippleNext')}/${k('rippleIntervalNext')} ripple, ${k('skipEncounter')} autopilot skip to IP/RTB, ${k('theaterMap')} theater map, ${k('pause')} pause.</p>
+        <p>${k('help')} closes this window (the sim is paused while help is open).</p>
+      </div>
+      <div id="h-pane-settings" hidden>
+        <p class="help-settings-note">Adjust graphics fidelity, clouds, shadows, ocean, scenery, foliage density, or re-run the GPU hardware test. Changes apply live; close (${k('help')}) to resume flight.</p>
+        <div id="h-settings-mount"></div>
+      </div>`;
   }
 
   /** In the cockpit the HUD and the displays carry the numbers, so the overlay panels step aside (messages stay). */

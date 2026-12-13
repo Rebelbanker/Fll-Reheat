@@ -1,6 +1,7 @@
 import {
-  DirectionalLight, FogExp2, HemisphereLight, PMREMGenerator, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer,
+  AgXToneMapping, DirectionalLight, FogExp2, HemisphereLight, NoToneMapping, PerspectiveCamera, Quaternion, Scene, Vector3,
 } from 'three';
+import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
 import { Raycaster as ProbeRaycaster, Vector3 as ProbeVec } from 'three';
 import terrainMeta from '../content/terrain/keflavik/meta.json';
 import heightUrl from '../content/terrain/keflavik/height.f32?url';
@@ -13,10 +14,12 @@ import { weaponLibrary } from './data/weapons';
 import { buildGroundRange, groundContent } from './data/ground';
 import { difficultyById, type DifficultyId } from './campaign/theater';
 import {
-  DEV_CAMPAIGN_STAGES, activeSovietAirhead, activeSovietFighterAirhead, buildStrikePackage, computeSovietCapZones,
-  QUICK_COMBAT_FRONT_X_M, createCampaignAtStage, createQuickCombatTheatre, friendlyNatoAirfields, generateMissions, generateQuickCombatMissions, isKievAlive,
-  isQuickCombatFlight, isQuickCombatMissionId, loadSavedCampaign, natoAirLiveCounts, newCampaign, resolveCampaignTurn, saveCampaign, sovietAirLiveCounts, spawnCampaignWorldTargets, squadronCanFlyWingman,
-  type CampaignState, type DevCampaignStageId, type GeneratedMission, type SortieReport, type StrikePackagePlan,
+  DEV_CAMPAIGN_STAGES, activeSovietAirhead, activeSovietFighterAirhead, buildStrikePackage, buildTheaterAto,
+  computeAwacsOrbits, computeSovietCapZones, QUICK_COMBAT_FRONT_X_M, createCampaignAtStage, createQuickCombatTheatre,
+  friendlyNatoAirfields, generateMissions, generateQuickCombatMissions, isKievAlive, isQuickCombatFlight,
+  isQuickCombatMissionId, loadSavedCampaign, natoAirLiveCounts, newCampaign, resolveCampaignTurn, saveCampaign,
+  sovietAirLiveCounts, spawnCampaignRampAircraft, spawnCampaignWorldTargets, squadronCanFlyWingman,
+  type AwacsOrbitPlan, type CampaignState, type DevCampaignStageId, type GeneratedMission, type SortieReport, type StrikePackagePlan,
 } from './campaign/engine';
 import { calculateLegFuelBurnKg, evaluateMissionFuel, missionFuelCapacityKg } from './campaign/fuelPlan';
 import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan } from './campaign/atmospherePlan';
@@ -26,7 +29,7 @@ import {
   AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, StrikePackageDirector, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, length, loadoutEffect, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, storesToDraw, sub, syncPlayer, tasFromKias,
   qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap,
-  type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
+  type AiRunwayRef, type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type QraBaseConfig, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
   describeBlow,
 } from './sim';
 import { CREW_ALERTNESS, type CrewAlertnessId } from './sim/ai/senses';
@@ -41,7 +44,10 @@ import { buildDefaultMissionRoute, summarizeRouteLegs, type PlannedWaypoint } fr
 import { createLandingTracker, findNearestFriendlyAirfield, stepLandingCompletion, type FriendlyAirfieldRef } from './mission/landing';
 import { SortieLog, formatMissionTime, type SortieEndReason } from './mission/debrief';
 import { TacviewRecorder } from './mission/tacviewTape';
-import { confirmEndMission, loadSavedChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
+import { confirmEndMission, loadSavedChoice, saveChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
+import { createGraphicsPanel } from './ui/graphicsPanel';
+import { resolveGraphicsProfile, isFoliageTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from './mission/graphics';
+import { getCachedBenchmark, runHardwareBenchmark } from './render/hardwareBenchmark';
 import { showMissionBriefing } from './ui/missionBriefing';
 import { showDetailedDebriefModal } from './ui/debriefModal';
 import { CameraHudBar, cameraModeToBarId, type CameraBarAction } from './ui/cameraBar';
@@ -60,12 +66,12 @@ import { preloadWeaponModels } from './render/weaponModels';
 import { modelOrientation, toThree } from './render/frames';
 import { BlobShadow } from './render/shadow';
 import { SunShadow, type ShadowQuality } from './render/sunShadow';
-import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, makeSky, setSun } from './render/sky';
+import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, makeEnvironmentCloudDome, makeSky, setSun } from './render/sky';
 import { DEFAULT_TIME_OF_DAY_ID, clockText, hourAfter, parseHour, sunPosition, timeOfDayPreset } from './sim/timeOfDay';
 import { WeatherRig, seaStateFromWeather, type CloudQuality } from './render/weatherRig';
 import { buildTerrain } from './render/terrain';
 import { Ocean, type OceanQuality } from './render/ocean';
-import { HAZE_STRENGTH, installGroundHaze } from './render/groundHaze';
+import { HAZE_STRENGTH, createGroundHazeFogNode, installGroundHaze } from './render/groundHaze';
 import { runwayApproaches } from './cockpit/hits';
 import { seaStateFromBeaufort } from './render/oceanSpectrum';
 import { cascadeFields } from './render/oceanFftMath';
@@ -73,12 +79,16 @@ import { WorldBuildings } from './render/worldBuildings';
 import { WorldRoads } from './render/worldRoads';
 import { WorldTrees } from './render/worldTrees';
 import { WorldGroundCover } from './render/worldGroundCover';
+import { GrassCarpet } from './render/grassCarpet';
+import { buildAirfieldSurfaceMask } from './world/airfieldMask';
 import { sceneryFromParams } from './world/scenery';
 import { WorldTerrain } from './render/worldTerrain';
+import { HorizonShadow } from './render/horizonShadow';
 import { Hud } from './ui/hud';
 import { SensorOverlay } from './render/sensorOverlay';
 import { CombatView } from './render/combatView';
-import { PostFx, postSupported } from './render/postfx';
+import { PostFx, postSupported, type AoQuality } from './render/postfx';
+import { wetReflUniforms } from './render/wetReflection';
 import { HAZE_MAX, hazeSource, type HazeSource } from './render/heatHaze';
 import { AirEffects, type AirEffectsLevel } from './render/airEffects';
 import { humidityFromWeather } from './sim/airEffects';
@@ -198,8 +208,14 @@ async function boot(): Promise<void> {
   // `?clouds=0|low|medium|high`, `?rain=0`, `?windsim=0` (calm air for the flight model) and `?wxt=` (freeze the weather clock at that many seconds).
   const campaignWeather = activeCampaign && WEATHER_PRESETS.some((w) => w.id === activeCampaign.weather) ? activeCampaign.weather : null;
   const weatherId = campaignWeather ?? (WEATHER_PRESETS.some((w) => w.id === params.get('weather')) ? params.get('weather')! : DEFAULT_WEATHER_ID);
+  const gfxInitialProfile = resolveGraphicsProfile(mission.graphics, mission.graphicsOverrides);
   const cloudParam = params.get('clouds');
-  const cloudQuality: CloudQuality = cloudParam === '0' || cloudParam === 'off' ? 'off' : cloudParam === 'low' || cloudParam === 'high' ? cloudParam : 'medium';
+  const cloudQuality: CloudQuality =
+    cloudParam === '0' || cloudParam === 'off'
+      ? 'off'
+      : cloudParam === 'low' || cloudParam === 'medium' || cloudParam === 'high' || cloudParam === 'ultra'
+        ? cloudParam
+        : gfxInitialProfile.clouds;
   const basePreset = weatherPreset(weatherId)!;
   const seaOverride: Record<string, number> = {};
   if (params.has('sea') || params.has('wind')) {
@@ -263,29 +279,83 @@ async function boot(): Promise<void> {
   const maxFlap = spec.aero.flaps.length - 1;
 
   // ---- Renderer and scene ----
-  // The low layer of haze lives in the shared fog code, so it goes in before any material compiles. `?groundhaze=0` leaves the fog even; a number sets how thick the layer is.
+  // The low layer of haze lives in the shared ground-haze TSL fog node; `?groundhaze=0` leaves the fog uniform.
   const groundHaze = installGroundHaze(params.has('groundhaze') ? Number(params.get('groundhaze')) : HAZE_STRENGTH);
-  let renderer: WebGLRenderer;
-  // The picture is drawn into a high-range image first (for glow and a soft highlight roll-off) unless `?post=0` or the browser cannot do it.
-  // That image has its own anti-aliasing, so the screen's own is only wanted when it is not used.
   const wantPost = params.get('post') !== '0' && postSupported();
+  let requiredLimits: Record<string, number> | undefined;
   try {
-    renderer = new WebGLRenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
+    if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
+      const gpuApi = (navigator as unknown as {
+        gpu?: { requestAdapter(opts?: { powerPreference?: string }): Promise<{ limits?: Record<string, number> } | null> };
+      }).gpu;
+      const adapter = await gpuApi?.requestAdapter({ powerPreference: 'high-performance' });
+      const lim = adapter?.limits;
+      if (lim) {
+        const next: Record<string, number> = {};
+        if ((lim.maxSampledTexturesPerShaderStage ?? 0) > 16) {
+          next.maxSampledTexturesPerShaderStage = Math.min(lim.maxSampledTexturesPerShaderStage!, 32);
+        }
+        if ((lim.maxSamplersPerShaderStage ?? 0) > 16) {
+          next.maxSamplersPerShaderStage = Math.min(lim.maxSamplersPerShaderStage!, 32);
+        }
+        if (Object.keys(next).length > 0) requiredLimits = next;
+      }
+    }
   } catch {
-    throw new Error('This browser could not start 3D graphics (WebGL). Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration turned on.');
+    // Ignore adapter probe failures and fall back to default WebGPURenderer device limits.
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(params.get('pr') ?? 2)));
+
+  let renderer: WebGPURenderer;
+  // The picture is drawn into a high-range image first (for glow and AgX tone mapping) unless `?post=0`.
+  try {
+    renderer = new WebGPURenderer({
+      antialias: !wantPost,
+      powerPreference: 'high-performance',
+      ...(requiredLimits ? { requiredLimits } : {}),
+    });
+    await renderer.init();
+  } catch {
+    try {
+      renderer = new WebGPURenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
+      await renderer.init();
+    } catch {
+      throw new Error('This browser could not start 3D graphics (WebGPU or WebGL2). Try a recent Chrome, Edge, Firefox or Safari with hardware acceleration turned on.');
+    }
+  }
+  renderer.toneMapping = wantPost ? NoToneMapping : AgXToneMapping;
+  const initResScale = params.has('resscale') ? Math.max(0.5, Math.min(1, Number(params.get('resscale')))) : gfxInitialProfile.resolutionScale;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(params.get('pr') ?? gfxInitialProfile.maxDpr)) * initResScale);
   // Drawing counts are reset once per frame (not per render call), so stats() covers the world and the cockpit together.
   renderer.info.autoReset = false;
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('view').appendChild(renderer.domElement);
+  const aoQualityForShadow = (q: string | null | undefined): AoQuality => {
+    if (q === 'off' || q === '0' || q === 'low') return 'off';
+    if (q === 'medium') return 'medium';
+    if (q === 'ultra') return 'ultra';
+    return 'high';
+  };
+  const initAoQuality = params.get('ao') === '0'
+    ? 'off'
+    : aoQualityForShadow(params.get('shadows') ?? gfxInitialProfile.shadows);
+  if (params.get('wetrefl') === '0') wetReflUniforms.on.value = 0; // Build G3: wet-ground reflections off
   const post = wantPost
-    ? PostFx.create(renderer, { bloom: params.get('bloom') !== '0', samples: params.has('msaa') ? Number(params.get('msaa')) : 4, haze: params.get('haze') !== '0', ...(params.has('bloomstr') ? { bloomStrength: Number(params.get('bloomstr')) } : {}) })
+    ? PostFx.create(renderer, {
+      bloom: params.get('bloom') !== '0',
+      samples: params.has('msaa') ? Number(params.get('msaa')) : 4,
+      haze: params.get('haze') !== '0',
+      aoQuality: initAoQuality,
+      taa: params.get('taa') !== '0' && gfxInitialProfile.tier !== 'low',
+      autoExposure: params.get('autoexp') !== '0',
+      seaReflections: params.get('searefl') !== '0' && gfxInitialProfile.tier !== 'low',
+      ...(params.has('bloomstr') ? { bloomStrength: Number(params.get('bloomstr')) } : {}),
+    })
     : null;
 
   const scene = new Scene();
   const fog = new FogExp2(HORIZON, 0.000048);
   scene.fog = fog;
+  scene.fogNode = createGroundHazeFogNode();
   const sky = makeSky();
   scene.add(sky);
   const hemi = new HemisphereLight('#c3d6ee', '#5d594b', 1.5);
@@ -294,63 +364,100 @@ async function boot(): Promise<void> {
   sun.position.copy(SUN_DIRECTION).multiplyScalar(1000);
   scene.add(sun);
   scene.add(sun.target);
-  // Real sun shadows round the aircraft (on itself, the runway and the buildings); `?shadows=off|normal|high`.
+  // Real sun CSM shadows round the aircraft, Keflavik base & nearby hills; `?shadows=off|low|medium|normal|high|ultra`.
   const shadowParam = params.get('shadows');
-  const sunShadow = new SunShadow(renderer, sun, shadowParam === 'off' || shadowParam === '0' ? 'off' : shadowParam === 'high' ? 'high' : 'normal' satisfies ShadowQuality);
+  const shadowQuality: ShadowQuality =
+    shadowParam === 'off' || shadowParam === '0'
+      ? 'off'
+      : shadowParam === 'low' || shadowParam === 'medium' || shadowParam === 'normal' || shadowParam === 'high' || shadowParam === 'ultra'
+        ? shadowParam
+        : 'normal';
+  const sunShadow = new SunShadow(renderer, sun, shadowQuality);
   // The sea follows the weather: the same wind, and the swell the weather brings (see the weather options above).
   const seaState = seaStateFromWeather(weather.system.state);
   const oceanQuality = (['low', 'medium', 'high'].includes(params.get('oceanq') ?? '') ? params.get('oceanq') : 'medium') as OceanQuality;
   const ocean = new Ocean(seaState, oceanQuality, renderer, params.get('oceanfft') !== '0', weather.uniforms);
   weather.attach({ scene, sun, hemi, fog, sky, ocean });
   const oceanFrozen = params.has('seat') ? Number(params.get('seat')) : null;
-  // How much scenery to draw: the graphics level picks a tier (Fast low, Balanced medium, Best high); ?scenery=low|medium|high overrides it.
+  // How much scenery to draw: the graphics level picks a tier; `?scenery=low|medium|high` overrides it.
   const scenery = sceneryFromParams(params);
   let worldTerrain: WorldTerrain | null = null;
+  let horizonShadow: HorizonShadow | null = null;
   let worldBuildings: WorldBuildings | null = null;
   let worldRoads: WorldRoads | null = null;
   let worldTrees: WorldTrees | null = null;
   let worldGroundCover: WorldGroundCover | null = null;
+  let grassCarpet: GrassCarpet | null = null;
+  const activeAirfields = loadedWorld ? airfields() : [homeAirfield];
+  const airfieldExclusions = activeAirfields.map((a) => ({ x: a.x, y: a.y, radiusM: a.radiusM + 900 }));
+  const airfieldMask = buildAirfieldSurfaceMask(activeAirfields, DEFAULT_AIRFIELD, !loadedWorld);
+  const foliageParam = params.get('foliage');
+  const initialFoliageTier: FoliageTier =
+    foliageParam === '0' || foliageParam === 'off'
+      ? 'off'
+      : isFoliageTier(foliageParam)
+        ? foliageParam
+        : gfxInitialProfile.foliage;
+
   if (loadedWorld) {
-    worldTerrain = new WorldTerrain(loadedWorld, world, ocean, renderer.capabilities.getMaxAnisotropy(), {
+    worldTerrain = new WorldTerrain(loadedWorld, world, ocean, renderer.getMaxAnisotropy(), {
       relief: Number(params.get('relief') ?? 0.7),
       detail: Number(params.get('detail') ?? 1),
       reach: scenery.terrainReach,
+      delight: Number(params.get('delight') ?? 0.85),
     });
-    const airfieldExclusions = airfields().map((a) => ({ x: a.x, y: a.y, radiusM: a.radiusM + 900 }));
+    // Mountain shadows (Build G1): a height map of the land the sun's rays are walked over (?mtnshadow=0 turns them off; off on the Low tier).
+    horizonShadow = new HorizonShadow(renderer, worldTerrain);
+    horizonShadow.enabled = params.get('mtnshadow') !== '0' && gfxInitialProfile.tier !== 'low';
+    horizonShadow.debug = params.get('mtnshadow') === 'debug';
     // Buildings near the runway sit on the sim's levelled ground, not on the raw terrain.
     // (Every airfield in the country has levelled ground, so each has a zone.)
     worldBuildings = new WorldBuildings(loadedWorld, world, airfieldExclusions, scenery.buildingReach, weather.uniforms);
     scene.add(worldTerrain.group);
     scene.add(worldBuildings.group);
     // Real roads (?roads=0 turns them off, leaving the photo's own faint roads).
-    // Trees in the forests (?trees=0 turns them off).
+    // Trees in the forests (?trees=0 turns off).
     if (params.get('trees') !== '0') {
       worldTrees = new WorldTrees(loadedWorld, world, worldTerrain.landFields, scenery);
       scene.add(worldTrees.group);
     }
-    // Procedural 3D Icelandic ground cover: volcanic boulders, mossy lava hummocks, dwarf birch scrub & heather tussocks (?cover=0 turns off).
-    if (params.get('cover') !== '0') {
-      worldGroundCover = new WorldGroundCover(loadedWorld, world, worldTerrain.landFields, airfieldExclusions, scenery, weather.uniforms);
-      scene.add(worldGroundCover.group);
-    }
     if (params.get('roads') !== '0' && loadedWorld.roads.size > 0) {
-      worldRoads = new WorldRoads(loadedWorld, world, renderer.capabilities.getMaxAnisotropy(), scenery.terrainReach, weather.uniforms);
+      worldRoads = new WorldRoads(loadedWorld, world, renderer.getMaxAnisotropy(), scenery.terrainReach, weather.uniforms);
       scene.add(worldRoads.group);
     }
   } else {
     scene.add(buildTerrain(world, terrainMeta, weather.uniforms));
   }
-  // Dynamic sky environment map built from the same live sky uniforms the player sees: refreshes automatically on
-  // dawn/dusk/weather shifts so PBR reflections on wet runways, roads, buildings, TSR-2 hull, cockpit & warships stay true.
+  // Procedural 3D Icelandic ground cover & living grass/wildflower carpet run in both ./world/ and standalone Play-SF2-Modern.html (?cover=0 / ?foliage=0 disable).
+  if (params.get('cover') !== '0') {
+    worldGroundCover = new WorldGroundCover(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldExclusions, scenery, weather.uniforms, airfieldMask);
+    scene.add(worldGroundCover.group);
+  }
+  if (initialFoliageTier !== 'off') {
+    grassCarpet = new GrassCarpet(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldMask, initialFoliageTier);
+    scene.add(grassCarpet.group);
+  }
+  // Dynamic sky+cloud environment map built once at startup (mid-flight IBL brightness scales via scene.environmentIntensity
+  // rather than swapping scene.environment texture, avoiding WebGPU pipeline cache invalidation mid-flight).
   const pmrem = new PMREMGenerator(renderer);
   const skyScene = new Scene();
   skyScene.add(makeSky());
-  let envRt = pmrem.fromScene(skyScene, 0, 1, 400000);
+  skyScene.add(makeEnvironmentCloudDome());
+  const envRt = pmrem.fromScene(skyScene, 0, 1, 400000);
   scene.environment = envRt.texture;
-  let lastEnvAt = -1e9;
-  let lastEnvSunY = Number.NaN;
-  let lastEnvOv = Number.NaN;
-  let lastEnvRain = Number.NaN;
+  // The reflections are redrawn into the same texture now and then (Build G1), so a long flight, a change of weather or a sun that has
+  // moved no longer leaves the aircraft's metal and the wet runways reflecting the sky from the start of the flight. The texture is the
+  // same object, so no shader is rebuilt.
+  const envState = { sunY: SUN_DIRECTION.y, overcast: 0, atMs: performance.now(), draws: 0 };
+  const refreshEnvironment = (overcast: number, nowMs: number): void => {
+    if (params.get('envrefresh') === '0' || nowMs - envState.atMs < 15000) return;
+    if (Math.abs(SUN_DIRECTION.y - envState.sunY) < 0.05 && Math.abs(overcast - envState.overcast) < 0.12) return;
+    pmrem.fromScene(skyScene, 0, 1, 400000, { renderTarget: envRt });
+    envState.sunY = SUN_DIRECTION.y;
+    envState.overcast = overcast;
+    envState.atMs = nowMs;
+    envState.draws++;
+  };
 
   // Every airfield is drawn when the aircraft comes near it: PBR runways with rain puddles, markings, PAPI/edge lights and windsocks.
   const airfieldField = new AirfieldField(loadedWorld ? airfields() : [homeAirfield], world, renderer, {
@@ -366,14 +473,14 @@ async function boot(): Promise<void> {
   scene.add(airfieldField.group);
 
   // Preload any optional bundled 3D weapon models (falls back to procedural weapon meshes when absent)
-  await preloadWeaponModels(renderer.capabilities.getMaxAnisotropy());
+  await preloadWeaponModels(renderer.getMaxAnisotropy());
 
   // The aircraft's metal and paint reflect the live `scene.environment` (`?hull=0` skips the supplied 3D model and shows the simple built-in shape).
   let hull;
   const modelUrl = aircraftModelUrl(spec);
   if (modelUrl && params.get('hull') !== '0') {
     try {
-      hull = await loadHull(modelUrl, spec, { maxAnisotropy: renderer.capabilities.getMaxAnisotropy() });
+      hull = await loadHull(modelUrl, spec, { maxAnisotropy: renderer.getMaxAnisotropy() });
     } catch (err) {
       console.warn('Could not load the 3D aircraft model; using the built-in shape instead.', err);
     }
@@ -404,7 +511,7 @@ async function boot(): Promise<void> {
   // The front cockpit (F1, F2, F3, Shift+F1), if the aircraft file gives an eye point. It is its own small scene drawn
   // over the world; see src/render/cockpit/cockpitView.ts.
   const eyeM = spec.visual?.cockpitEyeM;
-  const cockpit = eyeM ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap: envRt.texture, maxAnisotropy: renderer.capabilities.getMaxAnisotropy(), aircraftId: spec.id }) : null;
+  const cockpit = eyeM ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap: envRt.texture, maxAnisotropy: renderer.getMaxAnisotropy(), aircraftId: spec.id }) : null;
   cockpit?.setAspect(window.innerWidth / window.innerHeight);
   const requested = params.get('cam') as CameraMode | null;
   if (requested === 'chase' || requested === 'orbit' || requested === 'tower') rig.setMode(requested);
@@ -445,18 +552,19 @@ async function boot(): Promise<void> {
   const vistaMove = params.get('vistaMove')?.split(',').map(Number) ?? null;
   const vistaRaw = params.get('vista')?.split(',').map(Number) ?? null;
   const vista = vistaRaw && vistaRaw.length >= 3 && vistaRaw.every((n) => Number.isFinite(n)) && loadedWorld ? vistaRaw : null;
+  const primeX = vista ? vista[0]! : startX;
+  const primeY = vista ? vista[1]! : startY;
   if (loadedWorld && worldTerrain && worldBuildings) {
-    const px = vista ? vista[0]! : startX;
-    const py = vista ? vista[1]! : startY;
-    if (vista) await loadedWorld.streamer.preload(px, py);
+    if (vista) await loadedWorld.streamer.preload(primeX, primeY);
     $('loading').textContent = 'Building the scenery…';
-    await worldTerrain.prime(px, py);
-    airfieldField.prime(px, py);
-    worldBuildings.prime(px, py);
-    await worldRoads?.prime(px, py);
-    worldTrees?.prime(px, py);
-    worldGroundCover?.prime(px, py);
+    await worldTerrain.prime(primeX, primeY);
+    airfieldField.prime(primeX, primeY);
+    worldBuildings.prime(primeX, primeY);
+    await worldRoads?.prime(primeX, primeY);
+    worldTrees?.prime(primeX, primeY);
   }
+  worldGroundCover?.prime(primeX, primeY);
+  grassCarpet?.prime(primeX, primeY);
 
   const hudRoot = $('hud');
   if (params.get('hud') === '0') hudRoot.style.display = 'none';
@@ -478,8 +586,20 @@ async function boot(): Promise<void> {
       ? plannedWaypoints
       : buildDefaultMissionRoute(activeMission, { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y }))
     : [];
+  const simRunways: AiRunwayRef[] = (loadedWorld ? airfields() : [homeAirfield]).map((af) => {
+    const campAf = activeCampaign?.airfields.find((ca) => ca.id === af.id);
+    const longestRw = af.runways.reduce((a, b) => (runwayFrame(b).length > runwayFrame(a).length ? b : a));
+    return {
+      airfieldId: af.id,
+      name: af.name,
+      faction: campAf?.owner === 'soviet' ? 'soviet' : 'nato',
+      operational: campAf ? campAf.operational && campAf.owner !== 'contested' : true,
+      runway: longestRw,
+    };
+  });
   const configureWingman = (): void => {
     if (!wingman) return;
+    wingman.setRunways(simRunways, homeAirfield.id);
     wingman.setLoadout(storesFx.stores);
     if (wingmanBriefRoute.length >= 2) {
       wingman.setRoute(wingmanBriefRoute.map((w) => ({
@@ -516,6 +636,7 @@ async function boot(): Promise<void> {
   let activePackagePlan: StrikePackagePlan | null = null;
   let packageDirector: StrikePackageDirector | null = null;
   let latestPackageTot: PackageTotSnapshot | null = null;
+  let activeAwacsOrbits: { nato: AwacsOrbitPlan | null; soviet: AwacsOrbitPlan | null } | null = null;
   const pendingPackageCallouts: Array<{ callsign: string; text: string; spoken: string; priority: 'normal' | 'urgent' }> = [];
   const pendingPackageImpacts: Array<{ pos: Vec3; targetName: string; destroyed: boolean; suppressedCount: number }> = [];
   let tacview: TacviewRecorder = new TacviewRecorder(activeMission?.title ?? 'Free Flight', spec.name);
@@ -657,6 +778,7 @@ async function boot(): Promise<void> {
   const thrOr = (t: number) => t;
   let gunWarned = false;
   let reverse = false;
+  let activeTakeoffRunway: RunwaySpec = mainRunway;
   const friendlyLandingFields: FriendlyAirfieldRef[] = activeCampaign
     ? activeCampaign.airfields.filter((a) => a.owner === 'nato').map((a) => ({ id: a.id, name: a.name, x: a.x, y: a.y }))
     : [];
@@ -673,6 +795,7 @@ async function boot(): Promise<void> {
     } else {
       const t = takeOff();
       reverse = t.reverse;
+      activeTakeoffRunway = t.runway;
       sim = startOnRunway(spec, world, t.runway, { reverse, fuelKg, stores: storesFx });
       demo = makeTakeoffPilot(t.runway, { reverse });
       keys.adopt({ ...neutralInput(), throttle: 0, gearDown: true, flapSetting: 1, parkingBrake: !demoWanted, assist: allowAssist });
@@ -698,7 +821,13 @@ async function boot(): Promise<void> {
     // A flown-again sortie gets a fresh wingman, not the one left wherever the last sortie ended.
     if (wingman) wingman = newWingman();
     configureWingman();
-    if (wingman && airPlace) wingman.spawnInFormation(sim.state);
+    if (wingman) {
+      if (airPlace) {
+        wingman.spawnInFormation(sim.state);
+      } else {
+        wingman.spawnOnRunway(sim.state, activeTakeoffRunway, { reverse, groundAt: groundAtFn });
+      }
+    }
     crashSeq.reset();
     crashMidAirHint = false;
     combatView.clearCrashDebris();
@@ -818,7 +947,7 @@ async function boot(): Promise<void> {
   let lastBayDoor = 0;
   let tfrAtStart = params.get('tfr') === '1';
   const groundAtFn = (x: number, y: number): number => world.groundHeight(x, y);
-  const combatView = new CombatView(null, renderer.capabilities.getMaxAnisotropy());
+  const combatView = new CombatView(null, renderer.getMaxAnisotropy());
   scene.add(combatView.group);
   const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn);
   scene.add(theaterAtmosphere.group);
@@ -888,6 +1017,7 @@ async function boot(): Promise<void> {
       playerFuelCapacityKg: missionCapKg,
       hostileWeapons: weaponLibrary(),
       hostilitiesOpen: activeCampaign ? activeCampaign.hostilitiesOpen : true,
+      runways: simRunways,
       seed: Number(params.get('seed') ?? 7),
     });
     eng.setActiveGunLocks(new Set());
@@ -899,7 +1029,13 @@ async function boot(): Promise<void> {
     eng.samDefense.reactionScale = enemyDiff.samReactionScale;
     eng.samDefense.lethalityScale = enemyDiff.lethalityScale;
     // How much help the crew and wingman are: generous on the easiest level, held to the enemy pilots' limits on the hardest.
-    eng.crewAlertness = CREW_ALERTNESS[CREW_BY_DIFFICULTY[enemyDiff.id]];
+    // Crew fatigue from consecutive 3h surge sorties degrades WSO/wingman alertness unless the crew rests.
+    const crewTierOrder: CrewAlertnessId[] = ['generous', 'good', 'fair', 'strict'];
+    const baseTierIdx = crewTierOrder.indexOf(CREW_BY_DIFFICULTY[enemyDiff.id]);
+    const fatPct = activeCampaign?.squadron.fatiguePct ?? 0;
+    const fatiguePenalty = fatPct >= 85 ? 2 : fatPct >= 60 ? 1 : 0;
+    const effectiveTier = crewTierOrder[Math.min(crewTierOrder.length - 1, Math.max(0, baseTierIdx + fatiguePenalty))]!;
+    eng.crewAlertness = CREW_ALERTNESS[effectiveTier];
     // The same trails the picture draws are what pilots can see.
     eng.airHumidity = humidityFromWeather(weather.info().overcast, weather.info().rain);
     // The weapons range (W1): bombing circle, vehicles, a radar van, a missile launcher, a bunker, a hangar and a runway section on the lava field south of Keflavik.
@@ -909,6 +1045,7 @@ async function boot(): Promise<void> {
     rtbAnnounced = false;
     divertPrompted = false;
     airKills = 0;
+    lastGroundBattleHudMs = -30_000;
     if (activeCampaign && activeMission) {
       eng.samDefense.enabled = true;
       // Turn 1 Cold War shadowing overflight: Soviet Northern Fleet holds fire to make NATO question if it is an exercise!
@@ -1005,6 +1142,16 @@ async function boot(): Promise<void> {
         }] : []),
       ];
 
+      activeAwacsOrbits = computeAwacsOrbits(activeCampaign);
+      const sovLive = sovietAirLiveCounts(activeCampaign);
+      const natoLive = natoAirLiveCounts(activeCampaign);
+      const sovietHomeAirfieldId = activeCampaign.airfields.find((a) => a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops')?.id ?? anyAh?.id;
+      const useExternalQra = Boolean(!quickCombat && loadedWorld);
+      const activeAto = !quickCombat ? buildTheaterAto(activeCampaign, activeMission) : null;
+      if (activeAto && loadedWorld) {
+        const rampTargets = spawnCampaignRampAircraft(activeAto, airfields(), groundContent().types, groundAtFn);
+        if (rampTargets.length > 0) eng.strike.addGround(rampTargets);
+      }
       const aiFlights = buildCampaignAirTraffic({
         phase: activeCampaign.phase,
         turn: activeCampaign.turn,
@@ -1018,11 +1165,15 @@ async function boot(): Promise<void> {
         sovietAirheadPos: anyAh ? { x: anyAh.x, y: anyAh.y } : null,
         sovietAirheadStage: anyAh ? anyAh.airheadStage : 'none',
         biarSovietFighterOps: Boolean(biarAf && biarAf.owner === 'soviet' && biarAf.operational && biarAf.airheadStage === 'fighter-ops'),
-        sovietAir: sovietAirLiveCounts(activeCampaign),
-        natoAir: natoAirLiveCounts(activeCampaign),
+        sovietAir: activeAto && useExternalQra ? activeAto.airborneSovietBudgets : sovLive,
+        natoAir: natoLive,
         natoReliefArrived: activeCampaign.natoReliefArrived,
         sovietCapZones: computeSovietCapZones(activeCampaign),
         packageFlights: packageSpawns,
+        seed: activeCampaign.seed + activeCampaign.turn * 997,
+        awacsOrbits: activeAwacsOrbits ?? undefined,
+        sovietHomeAirfieldId,
+        externalQra: useExternalQra,
         aircraftLookup: (id) => aircraft.get(id),
         countermeasureLookup: (acSpec) => fitFor(acSpec.countermeasures, `The aircraft file for the ${acSpec.name}`),
       });
@@ -1031,13 +1182,78 @@ async function boot(): Promise<void> {
         eng.addTarget(fl.data, fl.track, fl.s0, fl.team, {
           escortPlayer: fl.escortPlayer,
           weaponIdOverride: fl.weaponIdOverride,
+          initialFuelFrac: fl.initialFuelFrac,
+          rtbAirfieldId: fl.rtbAirfieldId,
+          baseOps: fl.baseOps,
+          casRole: fl.casRole,
         });
       }
+      if (useExternalQra) {
+        const qraConfigs: QraBaseConfig[] = [];
+        const bikfCamp = activeCampaign.airfields.find((a) => a.id === 'BIKF');
+        const bikfRw = simRunways.find((r) => r.airfieldId === 'BIKF');
+        if (bikfCamp && bikfCamp.owner === 'nato' && bikfCamp.operational && bikfRw) {
+          const blueId = (natoLive['lightning-f6'] ?? 0) >= 2
+            ? 'lightning-f6'
+            : activeCampaign.natoReliefArrived && (natoLive['f-15c'] ?? 0) >= 2
+              ? 'f-15c'
+              : null;
+          if (blueId) {
+            qraConfigs.push({
+              airfieldId: bikfCamp.id,
+              airfieldName: bikfCamp.name,
+              team: 'blue',
+              aircraftId: blueId,
+              callsignPrefix: blueId === 'f-15c' ? 'EAGLE QRA' : 'LIGHTNING QRA',
+              runway: bikfRw.runway,
+              count: 2,
+              operational: true,
+              weaponIdOverride: blueId === 'lightning-f6' ? 'aim-9l' : undefined,
+            });
+          }
+        }
+        for (const af of activeCampaign.airfields) {
+          if (af.owner !== 'soviet' || !af.operational) continue;
+          if (af.airheadStage !== 'fighter-ops' && af.airheadStage !== 'supplying') continue;
+          const rwRef = simRunways.find((r) => r.airfieldId === af.id);
+          if (!rwRef) continue;
+          const redId = af.id === 'BIAR' && af.airheadStage === 'fighter-ops' && (sovLive['mig-31'] ?? 0) >= 2
+            ? 'mig-31'
+            : af.airheadStage === 'fighter-ops' && (sovLive['mig-29'] ?? 0) >= 2
+              ? 'mig-29'
+              : af.airheadStage === 'fighter-ops' && (sovLive['su-27s'] ?? 0) >= 2
+                ? 'su-27s'
+                : (sovLive['mig-23mld'] ?? 0) >= 2
+                  ? 'mig-23mld'
+                  : null;
+          if (!redId) continue;
+          qraConfigs.push({
+            airfieldId: af.id,
+            airfieldName: af.name,
+            team: 'red',
+            aircraftId: redId,
+            callsignPrefix: redId === 'mig-31' ? 'FOXTROT QRA' : redId === 'su-27s' ? 'FLANKER QRA' : 'FULCRUM QRA',
+            runway: rwRef.runway,
+            count: 2,
+            operational: true,
+          });
+        }
+        if (qraConfigs.length > 0) {
+          eng.initQra(qraConfigs, groundContent().types, {
+            aircraftLookup: (id) => aircraft.get(id),
+            countermeasureLookup: (acSpec) => fitFor(acSpec.countermeasures, `The aircraft file for the ${acSpec.name}`),
+          });
+        }
+      }
+    } else {
+      activeAwacsOrbits = null;
     }
     combatView.setStrike(eng.strike);
     const atmoAirfields = loadedWorld ? airfields() : [homeAirfield];
     const atmoPlan = activeCampaign
-      ? buildCampaignAtmospherePlan(activeCampaign, atmoAirfields)
+      ? buildCampaignAtmospherePlan(activeCampaign, atmoAirfields, {
+          skipSovietRampAircraft: Boolean(!quickCombat && loadedWorld),
+        })
       : buildFreeFlightAtmospherePlan(atmoAirfields);
     groundWar = new GroundWarSystem({
       zones: atmoPlan.battleZones,
@@ -1063,6 +1279,7 @@ async function boot(): Promise<void> {
   let rtbAnnounced = false;
   let divertPrompted = false;
   let airKills = 0;
+  let lastGroundBattleHudMs = -30_000;
   // The weapon camera (6 / F9 behind missile or bomb, Shift+F9 looking from behind weapon toward target), held briefly on impact.
   let damageWords: string[] = [];
   let damageWordsAt = 0;
@@ -1235,6 +1452,7 @@ async function boot(): Promise<void> {
     weaponHud.resize();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    sunShadow.updateFrustums();
     cockpit?.setAspect(window.innerWidth / window.innerHeight);
   });
   let cockpitHinted = false;
@@ -1445,6 +1663,79 @@ async function boot(): Promise<void> {
     });
   });
 
+  // ---- Live Graphics Settings (mounted inside the H menu Settings tab) ----
+  let liveGfxTier: GraphicsTier = mission.graphics;
+  let liveGfxOverrides: GraphicsOverrides | undefined = mission.graphicsOverrides;
+  let liveBench = getCachedBenchmark();
+  let liveBenchRunning = false;
+  const liveBackend: 'WebGPU' | 'WebGL2' =
+    (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true ? 'WebGPU' : 'WebGL2';
+
+  const applyLiveGraphics = (tier: GraphicsTier, overrides?: GraphicsOverrides): void => {
+    liveGfxTier = tier;
+    liveGfxOverrides = overrides;
+    const prof = resolveGraphicsProfile(tier, overrides);
+    weather.setQuality(prof.clouds);
+    sunShadow.setQuality(prof.shadows);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, prof.maxDpr) * prof.resolutionScale);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    post?.setBloom(prof.bloom);
+    post?.setTaa(params.get('taa') !== '0' && tier !== 'low');
+    post?.setSeaReflections(params.get('searefl') !== '0' && tier !== 'low');
+    post?.setAoQuality(params.get('ao') === '0' ? 'off' : aoQualityForShadow(prof.shadows));
+    post?.resize();
+    worldTerrain?.setGround({ detail: prof.detail });
+    if (horizonShadow) horizonShadow.enabled = params.get('mtnshadow') !== '0' && tier !== 'low';
+    if (grassCarpet) {
+      grassCarpet.setTier(prof.foliage);
+    } else if (prof.foliage !== 'off' && params.get('foliage') !== '0') {
+      grassCarpet = new GrassCarpet(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldMask, prof.foliage);
+      scene.add(grassCarpet.group);
+      grassCarpet.prime(sim.state.pos.x, sim.state.pos.y);
+    }
+    const saved = loadSavedChoice();
+    saved.graphics = tier;
+    if (overrides && Object.keys(overrides).length > 0) saved.graphicsOverrides = overrides;
+    else delete saved.graphicsOverrides;
+    saveChoice(saved);
+  };
+
+  const liveGfxPanel = createGraphicsPanel({
+    compact: true,
+    initial: {
+      tier: liveGfxTier,
+      overrides: liveGfxOverrides,
+      benchmark: liveBench,
+      benchmarkRunning: liveBenchRunning,
+      liveBackend,
+    },
+    onChange: (tier, overrides) => applyLiveGraphics(tier, overrides),
+    onRerunBenchmark: () => {
+      if (liveBenchRunning) return;
+      liveBenchRunning = true;
+      liveGfxPanel.setState({
+        tier: liveGfxTier,
+        overrides: liveGfxOverrides,
+        benchmark: liveBench,
+        benchmarkRunning: true,
+        liveBackend,
+      });
+      void runHardwareBenchmark(renderer).then((res) => {
+        liveBenchRunning = false;
+        liveBench = res;
+        applyLiveGraphics(res.recommended, undefined);
+        liveGfxPanel.setState({
+          tier: liveGfxTier,
+          overrides: liveGfxOverrides,
+          benchmark: liveBench,
+          benchmarkRunning: false,
+          liveBackend,
+        });
+      });
+    },
+  });
+  hud.setSettingsPanel(liveGfxPanel.element);
+
   // ---- Main loop ----
   let acc = 0;
   let endAsked = false;
@@ -1580,6 +1871,42 @@ async function boot(): Promise<void> {
     battle: () => battle,
     sensorCheck: (on: boolean) => { if (on && !battle) startSensorCheck(); else if (!on && battle) stopSensorCheck(); },
     groundAt: (x: number, y: number) => world.groundHeight(x, y),
+    /** For the check tools: the mountain-shadow height map (where it is centred, how often it was redrawn) and one height read back from it. */
+    horizon: () => horizonShadow?.info() ?? null,
+    /** For the check tools: switch the Build G1 picture features on or off while running. */
+    fx: (o: { taa?: boolean; wetRefl?: boolean | number; seaRefl?: boolean | 'debug'; autoExposure?: boolean; mtnShadow?: boolean | 'debug'; delight?: number; autoTarget?: number }) => {
+      if (o.taa !== undefined) post?.setTaa(o.taa);
+      if (o.wetRefl !== undefined) {
+        wetReflUniforms.on.value = o.wetRefl === false ? 0 : 1;
+        wetReflUniforms.gain.value = typeof o.wetRefl === 'number' ? o.wetRefl : 1;
+      }
+      if (o.seaRefl !== undefined) {
+        post?.setSeaReflections(o.seaRefl !== false);
+        post?.setSeaReflectionDebug(o.seaRefl === 'debug');
+      }
+      if (o.autoExposure !== undefined) post?.setAutoExposure(o.autoExposure);
+      if (o.autoTarget !== undefined) post?.configureAutoExposure({ targetLum: o.autoTarget });
+      if (o.mtnShadow !== undefined && horizonShadow) {
+        horizonShadow.enabled = o.mtnShadow !== false;
+        horizonShadow.debug = o.mtnShadow === 'debug';
+      }
+      if (o.delight !== undefined) worldTerrain?.setGround({ delight: o.delight });
+    },
+    /** For the check tools: turn the orbit camera (degrees; yaw 0 is behind the aircraft) and read the way the camera faces. */
+    cam: (yawDeg: number, pitchDeg?: number, dist?: number) => {
+      rig.yawOffset = yawDeg * (Math.PI / 180);
+      rig.orbitYawDeg = yawDeg;
+      if (pitchDeg !== undefined) rig.setPitchDeg(pitchDeg);
+      if (dist !== undefined) rig.distance = dist;
+    },
+    camHeadingDeg: () => { const d = camera.getWorldDirection(new Vector3()); return (Math.atan2(d.x, -d.z) * 180 / Math.PI + 360) % 360; },
+    /** For the check tools: how often the sky reflections were redrawn. */
+    envDraws: () => envState.draws,
+    /** For the check tools: eye adaptation (gain, measured average brightness) and the number of temporal-AA frames resolved. */
+    post: () => (post ? { taaFrames: post.taaFrames, exposure: post.exposure, seaRefl: post.seaReflectionsOn } : null),
+    autoExposure: () => post?.autoExposureInfo() ?? Promise.resolve(null),
+    seaReflStats: () => post?.seaReflectionStats() ?? Promise.resolve(null),
+    horizonHeight: (east: number, north: number) => horizonShadow?.debugHeightAt(east, north) ?? Promise.resolve(null),
     /** For the check tools: the runway ends that the highway in the sky leads to. */
     hitsEnds: () => hitsEnds,
     /** For the check tools: an attitude from heading, pitch and roll (radians), to put the jet somewhere pointing a given way. */
@@ -1643,6 +1970,26 @@ async function boot(): Promise<void> {
     eng.syncPlayer(sim.state, sim.stores.rcsM2);
     eng.step(SIM_DT);
     groundWar.step(SIM_DT, eng.strike.ground, sim.state.pos, groundAtFn);
+    const nowMs = performance.now();
+    for (const ge of groundWar.drainEvents()) {
+      tacview.recordFlash({
+        t: sim.state.time,
+        x: ge.pos.x,
+        y: ge.pos.y,
+        kind: 'kill',
+        label: `${ge.killerFaction === 'nato' ? 'NATO' : 'RED'} GND ${ge.victimName.slice(0, 12)}`,
+      });
+      if (Math.hypot(ge.pos.x - sim.state.pos.x, ge.pos.y - sim.state.pos.y) <= 18_000 && nowMs - lastGroundBattleHudMs >= 8_000) {
+        lastGroundBattleHudMs = nowMs;
+        hud.flash(
+          ge.killerFaction === 'nato'
+            ? `GROUND BATTLE: ${ge.killerName} knocked out Soviet ${ge.victimName}`
+            : `GROUND BATTLE: Soviet ${ge.killerName} knocked out NATO ${ge.victimName}`,
+          nowMs,
+          4500,
+        );
+      }
+    }
     if (eng.playerGunRounds < prevGunRoundsLeft) {
       sortieLog.recordGunRounds(prevGunRoundsLeft - eng.playerGunRounds);
       prevGunRoundsLeft = eng.playerGunRounds;
@@ -1944,6 +2291,7 @@ async function boot(): Promise<void> {
     }
 
     for (const e of eng.events.splice(0)) {
+      if (e.kind === 'aiCasAttack') groundWar.spawnCasSalvo(e.originPos, e.impactPos, e.team);
       combatView.onEvent(e, now / 1000);
       routeCombatEvent(e, {
         nowMs: now,
@@ -2004,6 +2352,21 @@ async function boot(): Promise<void> {
       const wxNow = weather.system.target;
       const inHotCombat = eng.rwr.threats.some((t) => t.level === 'lock' || t.level === 'launch')
         || eng.targets.some((t) => t.team === 'red' && !t.down && !t.fall && Math.hypot(t.entity.pos.x - sim.state.pos.x, t.entity.pos.y - sim.state.pos.y) < 18_000);
+      const homeOcc = eng.atc.occupantOf(homeAirfield.id, sim.state.time);
+      const occTarget = homeOcc ? eng.targets.find((t) => t.id === homeOcc.actorId) : undefined;
+      const awacsAlive = eng.targets.some((t) => t.team === 'blue' && t.data.id === 'e-3a' && !t.down && !t.fall && !t.landed);
+      const liveFlights = eng.targets
+        .filter((t) => !t.down && !t.fall && !t.landed && t.id !== WINGMAN)
+        .map((t) => ({
+          id: t.id,
+          callsign: t.data.name,
+          aircraftId: t.data.id,
+          team: t.team,
+          pos: t.entity.pos,
+          vel: t.entity.vel,
+          baseOpsPhase: t.baseTraffic?.phase,
+          rtb: t.fighterAi?.mode === 'rtb',
+        }));
       radioChatter.step({
         timeS: sim.state.time,
         playerCallsign: spec.id === 'f-4j' ? 'Devil 1' : spec.id === 'lightning-f6' ? 'Lightning 1' : 'Vulcan 1',
@@ -2021,7 +2384,13 @@ async function boot(): Promise<void> {
         windKt: wxNow.windMs / KT_MS,
         homeAirfield: { id: homeAirfield.id, name: homeAirfield.name, x: homeAirfield.x, y: homeAirfield.y, runwayId: rwyId },
         friendlyAirfields: friendlyLandingFields,
-        friendlyCallsigns: eng.targets.filter((t) => t.team === 'blue' && !t.down && t.id !== WINGMAN).map((t) => t.data.name.split(' (')[0] ?? t.data.name),
+        friendlyCallsigns: liveFlights.filter((f) => f.team === 'blue').map((f) => f.callsign.split(' (')[0] ?? f.callsign),
+        liveFlights,
+        homeRunwayStatus: homeOcc
+          ? { airfieldId: homeAirfield.id, occupantCallsign: occTarget?.data.name ?? null, phase: homeOcc.phase }
+          : null,
+        awacsActive: awacsAlive,
+        activeQraAlerts: eng.qra.getAlerts(),
       });
       for (const rc of radioChatter.drainCallouts()) crewComms.emit(rc, now);
     }
@@ -2518,48 +2887,62 @@ async function boot(): Promise<void> {
       camera.lookAt(vista[0]! + Math.sin(yaw) * Math.cos(pitch), vista[2]! + Math.sin(pitch), -(vista[1]! + Math.cos(yaw) * Math.cos(pitch)));
       camera.updateMatrixWorld();
     }
+    // Nothing is drawn closer to the camera than a couple of metres except at the runway or in the weapon camera, and a nearer 'near' plane
+    // gives the distant ground twice the depth precision (less z-fighting on far roads and coast lines).
+    {
+      const wantNear = weaponCam ? 0.5 : sim.state.data.altitudeAgl < 40 ? 0.8 : 2.0;
+      if (Math.abs(camera.near - wantNear) > 1e-3) {
+        camera.near = wantNear;
+        camera.updateProjectionMatrix();
+      }
+    }
     sky.position.copy(camera.position);
     focus.copy(vista ? camera.position : drawPos);
     moveSun(sim.state.time);
-    if (post) post.exposure = 1 + 1.5 * (1 - SKY_LIGHT.day);
+    if (post) {
+      post.exposure = 1 + 1.5 * (1 - SKY_LIGHT.day);
+      post.setFrameDt(dt);
+    }
     weather.update({ dt, warp, paused: paused || sim.state.crashed !== null, camera, viewportPx: renderer.domElement.height, focus });
     {
       const wxNow = weather.info();
-      const firstEnv = Number.isNaN(lastEnvSunY);
-      const envChanged = Math.abs(SUN_DIRECTION.y - lastEnvSunY) > 0.04 || Math.abs(wxNow.overcast - lastEnvOv) > 0.10 || Math.abs(wxNow.rain - lastEnvRain) > 0.14;
-      if (firstEnv || (envChanged && now - lastEnvAt > 1500)) {
-        const nextRt = pmrem.fromScene(skyScene, 0, 1, 400000);
-        scene.environment = nextRt.texture;
-        cockpit?.setEnvironment(nextRt.texture);
-        envRt.dispose();
-        envRt = nextRt;
-        lastEnvAt = now;
-        lastEnvSunY = SUN_DIRECTION.y;
-        lastEnvOv = wxNow.overcast;
-        lastEnvRain = wxNow.rain;
-      }
+      scene.environmentIntensity = (0.35 + 0.65 * SKY_LIGHT.day) * (1 - 0.35 * wxNow.overcast);
     }
     airfieldField.update(vista ? vista[0]! : sim.state.pos.x, vista ? vista[1]! : sim.state.pos.y, dt, weather.clock + now / 1000, (x, y) => {
       const w = weather.system.windAt(x, y, 8, sim.state.time, { aglM: 8, land: true });
       return { east: w.x, north: w.y };
     });
+    const wxInfo = weather.info();
+    const sNow = sim.state;
+    const velXZ = vista ? { vx: vistaMove?.[0] ?? 0, vy: vistaMove?.[1] ?? 0 } : { vx: sNow.vel.x, vy: sNow.vel.y };
     if (loadedWorld && worldTerrain && worldBuildings) {
-      const s = sim.state;
       const t0 = performance.now();
-      loadedWorld.streamer.update(vista ? vista[0]! : s.pos.x, vista ? vista[1]! : s.pos.y, vista ? (vistaMove?.[0] ?? 0) : s.vel.x, vista ? (vistaMove?.[1] ?? 0) : s.vel.y);
+      loadedWorld.streamer.update(vista ? vista[0]! : sNow.pos.x, vista ? vista[1]! : sNow.pos.y, velXZ.vx, velXZ.vy);
       worldTerrain.update(camera.position);
       ocean.update(camera.position, oceanFrozen ?? now / 1000);
       worldBuildings.update(camera.position);
       worldRoads?.update(camera.position);
-      const wxInfo = weather.info();
       worldTrees?.setSun(SUN_DIRECTION, wxInfo.sunVisible);
       worldTrees?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
       worldTrees?.update(camera.position);
-      worldGroundCover?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
-      worldGroundCover?.update(camera.position);
       const spent = performance.now() - t0;
       worldMs += (spent - worldMs) * 0.1;
       worldMsWorst = Math.max(spent, worldMsWorst * 0.995);
+    }
+    worldGroundCover?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
+    worldGroundCover?.update(camera.position, 2, velXZ);
+    if (grassCarpet) {
+      const nEng = sNow.engines.length;
+      const rhAvg = nEng > 0 ? sNow.engines.reduce((sum, e) => sum + e.reheat, 0) / nEng : 0;
+      grassCarpet.update({
+        camera: camera.position,
+        aircraftPos: drawPos,
+        aircraftVel: velXZ,
+        thrust01: Math.max(sNow.lastInput.throttle, rhAvg * 1.45),
+        windFromDeg: wxInfo.windFromDeg,
+        windMs: wxInfo.windMs,
+        clockS: weather.clock,
+      });
     }
 
     if (battle && overlay) {
@@ -2605,10 +2988,15 @@ async function boot(): Promise<void> {
       const inFront = sunWorld.z < 1 && align > 0.25;
       const glareStr = inFront ? Math.pow((align - 0.25) / 0.75, 1.8) * wxGlare * 0.88 : 0;
       post.setSunGlare(sunWorld.x * 0.5 + 0.5, sunWorld.y * 0.5 + 0.5, glareStr, SUN_TINT.r, SUN_TINT.g, SUN_TINT.b);
+      post.setCameraAndSun(camera, SUN_DIRECTION, wxGlare);
     }
+    horizonShadow?.update(camera.position.x, -camera.position.z, SUN_DIRECTION, dt);
+    refreshEnvironment(wxInfo.overcast, now);
     weather.renderClouds(renderer, camera);
     post?.begin();
+    post?.beginWorld(camera);
     renderer.render(scene, camera);
+    post?.endWorld(camera);
     model.root.visible = prevModelVis;
     if (inCockpit() && !weaponCam) {
       post?.captureGlow();
@@ -2679,6 +3067,8 @@ async function boot(): Promise<void> {
       iadsAirIds,
       playerVisualRadiusM: 12_000 * daylightVisualFactor(eng.b.env.sunDir.z, false),
       envLos: losTerrain,
+      awacsOrbits: activeAwacsOrbits ?? undefined,
+      qraAlerts: eng.qra.getAlerts(),
     };
     if (theaterMap.visible) {
       theaterMap.render(mapRenderOpts);

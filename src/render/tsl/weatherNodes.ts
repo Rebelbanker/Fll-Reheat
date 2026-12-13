@@ -1,0 +1,194 @@
+import { Color, Data3DTexture, DataTexture, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
+import {
+  cameraPosition, clamp, dot, exp, float, Fn, If, int, Loop, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
+} from 'three/tsl';
+import { CLOUD_LAYERS, CLOUD_SIGMA } from '../../sim';
+import type { WeatherUniforms } from '../weatherUniforms';
+import { horizonVisNode } from '../horizonShadow';
+import { texSampleLod, type TslVal } from './noiseNodes';
+
+// Shared TSL Weather & Cloud Shadow Nodes.
+// Keeps `WeatherUniforms` compatible with plain Three.js IUniforms while mirroring every value into reactive
+// TSL uniform nodes so clouds, ocean, terrain, lakes, roads, and airbases share one weather truth.
+
+const dummyTex2D = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+dummyTex2D.needsUpdate = true;
+const dummyTex3D = new Data3DTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, 1);
+dummyTex3D.needsUpdate = true;
+
+const mkVec4Arr = () => Array.from({ length: CLOUD_LAYERS }, () => new Vector4());
+const mkVec2Arr = () => Array.from({ length: CLOUD_LAYERS }, () => new Vector2());
+
+export const wxLArray = mkVec4Arr();
+export const wxMArray = mkVec4Arr();
+export const wxDArray = mkVec4Arr();
+export const wxUv0Array = mkVec2Arr();
+export const wxShape0Array = mkVec2Arr();
+export const wxDetail0Array = mkVec2Arr();
+
+export const wxTslUniforms = {
+  noiseTex: texture(dummyTex2D),
+  mapTex: texture(dummyTex2D),
+  shape3D: texture3D(dummyTex3D),
+  detail3D: texture3D(dummyTex3D),
+  blueNoiseTex: texture(dummyTex2D),
+  mapBounds: uniform(new Vector4(0, 0, 1, 1)),
+  mapDrift: uniform(new Vector2(0, 0)),
+  mapOn: uniform(0),
+  L: uniformArray(wxLArray, 'vec4'),
+  M: uniformArray(wxMArray, 'vec4'),
+  D: uniformArray(wxDArray, 'vec4'),
+  uv0: uniformArray(wxUv0Array, 'vec2'),
+  shape0: uniformArray(wxShape0Array, 'vec2'),
+  detail0: uniformArray(wxDetail0Array, 'vec2'),
+  sun: uniform(new Vector3(0, 0, 1)),
+  cam: uniform(new Vector2(0, 0)),
+  light: uniform(new Vector4(0.6, 1, 0.3, 0)),
+  grade: uniform(new Color(1, 1, 1)),
+  tint: uniform(new Color(1, 0.86, 0.62)),
+  amb: uniform(new Color(0.7, 0.78, 0.9)),
+  haze: uniform(new Color('#b8c6d6')),
+  zenith: uniform(new Color('#4d7cb8')),
+  view: uniform(new Vector4(0.00002, 0.001, 56, 1)),
+  /** How strongly rain curtains are drawn: the weather's rain amount (1.15 with a weather map, as in the simulation's rainAt), 0 when rain is switched off. */
+  rainK: uniform(0),
+  /** For the check tools: 1 pretends the sun reaches the rain everywhere (to look at a rainbow without waiting for a sunny shower). */
+  bowForce: uniform(0),
+  time: uniform(0),
+  frame: uniform(0),
+};
+
+/** Synchronize reactive TSL weather nodes from `WeatherUniforms` once per frame (or on weather map change). */
+export function syncWeatherTslNodes(u: WeatherUniforms): void {
+  wxTslUniforms.noiseTex.value = u.uWxNoise.value;
+  wxTslUniforms.mapTex.value = u.uWxMap.value;
+  wxTslUniforms.shape3D.value = u.uWxShape3D.value;
+  wxTslUniforms.detail3D.value = u.uWxDetail3D.value;
+  wxTslUniforms.blueNoiseTex.value = u.uWxBlueNoise.value;
+  wxTslUniforms.mapBounds.value.copy(u.uWxMapBounds.value);
+  wxTslUniforms.mapDrift.value.copy(u.uWxMapDrift.value);
+  wxTslUniforms.mapOn.value = u.uWxMapOn.value;
+  for (let i = 0; i < CLOUD_LAYERS; i++) {
+    wxLArray[i]!.copy(u.uWxL.value[i]!);
+    wxMArray[i]!.copy(u.uWxM.value[i]!);
+    wxDArray[i]!.copy(u.uWxD.value[i]!);
+    wxUv0Array[i]!.copy(u.uWxUv0.value[i]!);
+    wxShape0Array[i]!.copy(u.uWxShape0.value[i]!);
+    wxDetail0Array[i]!.copy(u.uWxDetail0.value[i]!);
+  }
+  wxTslUniforms.sun.value.copy(u.uWxSun.value);
+  wxTslUniforms.cam.value.copy(u.uWxCam.value);
+  wxTslUniforms.light.value.copy(u.uWxLight.value);
+  wxTslUniforms.grade.value.copy(u.uWxGrade.value);
+  wxTslUniforms.tint.value.copy(u.uWxTint.value);
+  wxTslUniforms.amb.value.copy(u.uWxAmb.value);
+  wxTslUniforms.haze.value.copy(u.uWxHaze.value);
+  wxTslUniforms.zenith.value.copy(u.uWxZenith.value);
+  wxTslUniforms.view.value.copy(u.uWxView.value);
+  wxTslUniforms.time.value = u.uWxTime.value;
+  wxTslUniforms.frame.value = u.uWxFrame.value;
+}
+
+export const wxThresholdNode = Fn(([c]: [TslVal]) =>
+  float(0.89).sub(c).sub(max(c.sub(0.85), 0.0).mul(0.8)),
+);
+
+export const wxMapAtNode = Fn(([relEn]: [TslVal]) => {
+  const uvMap = clamp(
+    wxTslUniforms.cam.add(relEn).sub(wxTslUniforms.mapDrift).sub(wxTslUniforms.mapBounds.xy).mul(wxTslUniforms.mapBounds.zw),
+    0.004,
+    0.996,
+  );
+  return texSampleLod(wxTslUniforms.mapTex, uvMap, 0.0);
+});
+
+export const wxLocalLayerNode = Fn(([i, relEn]: [TslVal, TslVal]) => {
+  const l = wxTslUniforms.L.element(i);
+  const m = wxTslUniforms.M.element(i);
+  const out = vec4(l.z, l.w, m.y, m.w).toVar();
+  If(wxTslUniforms.mapOn.greaterThanEqual(0.5), () => {
+    const mp = wxMapAtNode(relEn);
+    If(i.equal(0), () => {
+      const dens = mix(0.52, 0.96, clamp(mp.r.mul(0.55).add(mp.g.mul(0.55)), 0.0, 1.0));
+      out.assign(vec4(mp.r, mp.b, dens, mp.g));
+    }).ElseIf(i.equal(1), () => {
+      const c1 = smoothstep(0.40, 0.92, mp.r).mul(0.78);
+      out.assign(vec4(c1, mix(0.10, 0.28, mp.b), 0.36, mp.g.mul(0.35)));
+    }).Else(() => {
+      out.assign(vec4(mp.a, 0.0, 0.055, 0.0));
+    });
+  });
+  return out;
+});
+
+export const wxNoisePuffNode = Fn(([i, relEn, lod, puff]: [TslVal, TslVal, TslVal, TslVal]) => {
+  const d = wxTslUniforms.D.element(i);
+  const m = wxTslUniforms.M.element(i);
+  const uv0 = wxTslUniforms.uv0.element(i);
+  const cs = d.z;
+  const sn = d.w;
+  const rx = cs.mul(relEn.x).add(sn.mul(relEn.y)).div(float(1.0).add(m.z.mul(5.0)));
+  const ry = sn.negate().mul(relEn.x).add(cs.mul(relEn.y));
+  const noiseUv = uv0.add(vec2(rx, ry).div(m.x));
+  const t = texSampleLod(wxTslUniforms.noiseTex, noiseUv, lod).rgb;
+  const base = mix(t.r, t.g, puff);
+  return mix(base, t.b, m.z);
+});
+
+export const wxThickCovNode = Fn(([cover, n]: [TslVal, TslVal]) => {
+  const t = wxThresholdNode(cover);
+  return smoothstep(t, t.add(0.45), n).mul(smoothstep(0.0, 0.05, cover));
+});
+
+export const wxTopPuffNode = Fn(([puff, th]: [TslVal, TslVal]) => {
+  const ll = min(1.0, th.mul(3.0));
+  return mix(ll, float(1.0).sub(float(1.0).sub(th).mul(float(1.0).sub(th))), puff);
+});
+
+export const wxOpticalLocalNode = Fn(([i, th, puff, dens]: [TslVal, TslVal, TslVal, TslVal]) => {
+  const l = wxTslUniforms.L.element(i);
+  return float(CLOUD_SIGMA).mul(dens).mul(l.y).mul(smoothstep(0.0, 0.25, th)).mul(max(wxTopPuffNode(puff, th).mul(0.85).sub(0.04), 0.0));
+});
+
+/** Direct sunlight visibility (0..1) reaching camera-relative ENU point (relEn.xy, worldZ). */
+export const wxSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) => {
+  const up = max(wxTslUniforms.sun.z, 0.05);
+  const t = float(1.0).toVar();
+  Loop(3, ({ i }) => {
+    const idx = int(i);
+    const l = wxTslUniforms.L.element(idx);
+    const skipStatic = wxTslUniforms.mapOn.lessThan(0.5).and(l.z.lessThan(0.001));
+    const aboveLayer = worldZ.greaterThan(l.x.add(l.y));
+    If(skipStatic.not().and(aboveLayer.not()), () => {
+      const k = l.x.add(l.y.mul(0.5)).sub(worldZ).div(up);
+      const sp = relEn.add(wxTslUniforms.sun.xy.mul(k));
+      const lp = wxLocalLayerNode(idx, sp);
+      If(lp.x.greaterThanEqual(0.002), () => {
+        const th = wxThickCovNode(lp.x, wxNoisePuffNode(idx, sp, float(1.5), lp.y));
+        t.mulAssign(exp(wxOpticalLocalNode(idx, th, lp.y, lp.z).negate().div(clamp(up, 0.15, 1.0))));
+      });
+    });
+  });
+  return t;
+});
+
+/**
+ * Direct sunlight reaching a point on the GROUND: cloud shadows (wxSunVisNode) times the shadows of hills (horizonVisNode, Build G1).
+ * Use this for anything that sits on the land; the sky and the clouds themselves use wxSunVisNode.
+ */
+export const wxGroundSunVisNode = Fn(([relEn, worldY]: [TslVal, TslVal]) => wxSunVisNode(relEn, worldY).mul(horizonVisNode(relEn, worldY)));
+
+/** Direct sunlight visibility (0..1) reaching a Three.js world-space point `worldPos` on the ground (clouds and hills). */
+export const wxCloudShadowVisNode = Fn(([worldPos]: [TslVal]) =>
+  wxGroundSunVisNode(vec2(worldPos.x.sub(cameraPosition.x), worldPos.z.sub(cameraPosition.z).negate()), worldPos.y),
+);
+
+/** Cool sky-bounce tint applied to cloud-shaded surfaces so shadow patches carry atmospheric contrast. */
+export const wxCloudShadowTintNode = Fn(([vis]: [TslVal]) => mix(vec3(0.86, 0.92, 1.04), vec3(1.0), vis));
+
+/** Applies cloud-shadow darkening, shade desaturation, and sunlight color grade to `col`. */
+export const wxLightNode = Fn(([col, vis]: [TslVal, TslVal]) => {
+  const luma = dot(col, vec3(0.299, 0.587, 0.114));
+  const desat = mix(col, vec3(luma), wxTslUniforms.light.z.mul(float(1.0).sub(vis)));
+  return desat.mul(mix(wxTslUniforms.light.x, 1.0, vis)).mul(wxTslUniforms.light.y).mul(wxTslUniforms.grade);
+});

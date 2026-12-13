@@ -459,13 +459,14 @@ describe('synoptic weather map', () => {
 });
 
 describe('the cloud formulas agree with the shader copy', () => {
-  // The GLSL copy in src/render/cloudShader.ts holds the same numbers; this fails if one side is changed without the other.
-  const src = readFileSync(new URL('../src/render/cloudShader.ts', import.meta.url), 'utf8');
+  // The TSL shared helpers in weatherNodes.ts + cloudShader.ts hold the same numbers; fails if one side drifts.
+  const wxNodes = readFileSync(new URL('../src/render/tsl/weatherNodes.ts', import.meta.url), 'utf8');
+  const cloudSrc = readFileSync(new URL('../src/render/cloudShader.ts', import.meta.url), 'utf8');
   it('uses the same constants in both places', () => {
-    expect(src).toContain('0.89');
-    expect(src).toContain('1.0 - (1.0 - th) * (1.0 - th)'); // the domed top of heaped cloud, as in cloudTop
-    expect(src).toContain('0.8 * max(c - 0.85, 0.0)');
-    expect(src).toContain('smoothstep(t, t + 0.45');
-    expect(src).toContain('CLOUD_SIGMA');
+    expect(wxNodes).toContain('0.89');
+    expect(wxNodes).toContain('float(1.0).sub(th).mul(float(1.0).sub(th))');
+    expect(wxNodes).toContain('max(c.sub(0.85), 0.0).mul(0.8)');
+    expect(wxNodes).toContain('smoothstep(t, t.add(0.45)');
+    expect(cloudSrc).toContain('CLOUD_SIGMA');
   });
 });

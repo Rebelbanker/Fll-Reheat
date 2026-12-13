@@ -1,35 +1,37 @@
 import {
-  AdditiveBlending,
-  BufferAttribute,
-  BufferGeometry,
-  CustomBlending,
-  HalfFloatType,
-  LinearFilter,
-  Mesh,
-  NoBlending,
-  OneFactor,
-  OrthographicCamera,
-  RGBAFormat,
-  Scene,
-  ShaderMaterial,
-  Vector2,
-  Vector3,
-  WebGLRenderTarget,
-  ZeroFactor,
-  type Blending,
-  type IUniform,
-  Vector4,
-  type WebGLRenderer,
+  AdditiveBlending, Color, CustomBlending, DataTexture, DepthFormat, DepthTexture, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoBlending, OneFactor, RGBAFormat, Texture,
+  UnsignedByteType, UnsignedIntType, Vector2, Vector3, Vector4, ZeroFactor, type IUniform, type PerspectiveCamera,
 } from 'three';
+import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
+import {
+  If, Loop, abs, agxToneMapping, clamp, cross, dot, exp, float, floor, Fn, fract, getScreenPosition, getViewPosition, int, length, max, min, mix, normalize, pow, smoothstep, sqrt,
+  texture, uniform, uniformArray, vec2, vec3, vec4, viewportCoordinate, viewportUV,
+} from 'three/tsl';
 import { HAZE_MAX, type HazeSource } from './heatHaze';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { AutoExposure } from './autoExposure';
+import { TemporalAA } from './taa';
+import { SeaReflection } from './seaReflection';
+import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
 
-/**
- * The picture is first drawn into a high-range (half-float, linear-light) image instead of straight to the screen. Two things need that:
- *  - bloom: only things brighter than the screen can show (the sun, reheat flame, flares, glints on the sea) should glow, and they can only be told
- *    apart from white paper-bright objects if the over-bright values are kept;
- *  - a soft highlight shoulder: instead of clipping flat at white, the brightest values roll off, which is what film and cameras do.
- * Everything below ~0.8 passes through unchanged, so the look of the ordinary scene is the same as before.
- */
+export type AoQuality = 'off' | 'medium' | 'high' | 'ultra';
+
+export function aoSettingsForQuality(q: AoQuality): {
+  enabled: boolean;
+  aoStrength: number;
+  contactStrength: number;
+} {
+  switch (q) {
+    case 'off':
+      return { enabled: false, aoStrength: 0, contactStrength: 0 };
+    case 'medium':
+      return { enabled: true, aoStrength: 0.52, contactStrength: 0.52 };
+    case 'high':
+      return { enabled: true, aoStrength: 0.75, contactStrength: 0.72 };
+    case 'ultra':
+      return { enabled: true, aoStrength: 0.88, contactStrength: 0.84 };
+  }
+}
 
 export interface PostOptions {
   /** Samples for the anti-aliasing of the main image (0 off). */
@@ -42,20 +44,29 @@ export interface PostOptions {
   bloomLevels: number;
   /** The shimmer of hot air behind the engines. */
   haze: boolean;
+  /** Half-resolution GTAO + screen-space contact shadow tier. */
+  aoQuality: AoQuality;
+  /** Temporal anti-aliasing of the main picture (src/render/taa.ts). */
+  taa: boolean;
+  /** Eye adaptation: the exposure follows how bright the scene is (src/render/autoExposure.ts). */
+  autoExposure: boolean;
+  /** The sea reflects the last frame's picture: ships, coast, aircraft and clouds (src/render/seaReflection.ts). */
+  seaReflections: boolean;
 }
 
-export const DEFAULT_POST: PostOptions = { samples: 4, bloom: true, bloomStrength: 0.35, bloomLevels: 6, haze: true };
+export const DEFAULT_POST: PostOptions = { samples: 4, bloom: true, bloomStrength: 0.35, bloomLevels: 6, haze: true, aoQuality: 'high', taa: true, autoExposure: true, seaReflections: true };
 
 /**
- * How much brighter than the screen's white the hottest things (the sun, reheat flame, flares, fire) are drawn when the high-range image is in use.
- * One shared value that those shaders read; it stays 1 when drawing straight to the screen, where anything brighter would just clip.
+ * How much brighter than the screen's white the hottest things (the sun, reheat flame, flares, fire) are drawn when HDR postfx is active.
  */
 export const HDR_GAIN: IUniform<number> = { value: 1 };
 export const HDR_GAIN_ON = 3;
 
-/** Whether this browser can draw into a half-float image (WebGL2 with float colour buffers), tested on a throwaway canvas before the real one exists. */
+/** Whether this browser can draw into a half-float image (WebGPU or WebGL2 with float colour buffers). */
 export function postSupported(): boolean {
   try {
+    if (typeof navigator !== 'undefined' && 'gpu' in navigator && (navigator as { gpu?: unknown }).gpu) return true;
+    if (typeof document === 'undefined') return false;
     const gl = document.createElement('canvas').getContext('webgl2');
     return !!gl && (!!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float'));
   } catch {
@@ -71,14 +82,12 @@ export const BLOOM_KNEE = 0.35;
 
 // ---- Pure maths shared with the shader (and tested) ----
 
-/** The highlight roll-off the composite pass uses, for one colour channel: unchanged up to `start`, then eases towards 1 without ever reaching it. */
 export function shoulder(x: number, start = SHOULDER_START): number {
   if (x <= start) return x;
   const room = 1 - start;
   return start + room * (1 - Math.exp(-(x - start) / room));
 }
 
-/** How much of a pixel of brightness `b` goes into the glow: nothing below the threshold, a smooth ramp over the knee, then everything above. */
 export function bloomContribution(b: number, threshold = BLOOM_THRESHOLD, knee = BLOOM_KNEE): number {
   if (b <= 0) return 0;
   let soft = Math.min(Math.max(b - threshold + knee, 0), 2 * knee);
@@ -86,263 +95,583 @@ export function bloomContribution(b: number, threshold = BLOOM_THRESHOLD, knee =
   return Math.max(soft, b - threshold) / Math.max(b, 1e-4);
 }
 
-const FULLSCREEN_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = position.xy * 0.5 + 0.5;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }`;
+const DUMMY_BLACK = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+DUMMY_BLACK.needsUpdate = true;
 
-// The 13-tap downsample from "Next Generation Post Processing in Call of Duty: Advanced Warfare" (taps in the source's pixels).
-// With FIRST defined it also takes out everything below the glow threshold and weights taps by 1/(1+brightness), so one very bright
-// pixel cannot make the glow flicker as it moves ("Karis average").
-const DOWN_FRAG = /* glsl */ `
-  uniform sampler2D tSrc;
-  uniform vec2 uTexel;
-  uniform float uThreshold;
-  uniform float uKnee;
-  varying vec2 vUv;
-  float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-  vec3 tap(vec2 o) {
-    vec3 c = texture2D(tSrc, vUv + o * uTexel).rgb;
-    #ifdef FIRST
-    float b = max(c.r, max(c.g, c.b));
-    float soft = clamp(b - uThreshold + uKnee, 0.0, 2.0 * uKnee);
-    soft = soft * soft / (4.0 * uKnee + 1e-4);
-    c *= max(soft, b - uThreshold) / max(b, 1e-4);
-    #endif
+const DUMMY_WHITE = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+DUMMY_WHITE.needsUpdate = true;
+
+const lumNode = (c: TslVal) => dot(c, vec3(0.2126, 0.7152, 0.0722));
+
+function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
+  mat: NodeMaterial;
+  uProj: ReturnType<typeof uniform<Matrix4>>;
+  uProjInv: ReturnType<typeof uniform<Matrix4>>;
+  uSunViewDir: ReturnType<typeof uniform<Vector3>>;
+  uAoParams: ReturnType<typeof uniform<Vector4>>;
+  uFullRes: ReturnType<typeof uniform<Vector2>>;
+} {
+  const uProj = uniform(new Matrix4());
+  const uProjInv = uniform(new Matrix4());
+  const uSunViewDir = uniform(new Vector3(0, 0.5, -0.5));
+  const uAoParams = uniform(new Vector4(0.75, 0.72, 1.0, 1.77));
+  const uFullRes = uniform(new Vector2(1280, 720));
+
+  const fragFn = Fn(() => {
+    const out = vec4(1.0, 1.0, 1.0, 1.0).toVar();
+    const uv0 = clamp(viewportUV, 0.001, 0.999).toVar();
+    const d0 = tDepth.sample(uv0).r.toVar();
+
+    If(d0.lessThan(0.99998), () => {
+      const pInv = uProjInv as unknown as TslVal;
+      const proj = uProj as unknown as TslVal;
+      const posV = getViewPosition(uv0, d0, pInv).toVar();
+      const viewDist = length(posV).toVar();
+
+      If(viewDist.lessThan(1450.0), () => {
+        const px = vec2(1.0).div(max(uFullRes, vec2(2.0))).toVar();
+        const uvL = clamp(uv0.sub(vec2(px.x, 0.0)), 0.001, 0.999);
+        const uvR = clamp(uv0.add(vec2(px.x, 0.0)), 0.001, 0.999);
+        const uvU = clamp(uv0.sub(vec2(0.0, px.y)), 0.001, 0.999);
+        const uvD = clamp(uv0.add(vec2(0.0, px.y)), 0.001, 0.999);
+
+        const dL = tDepth.sample(uvL).r.toVar();
+        const dR = tDepth.sample(uvR).r.toVar();
+        const dU = tDepth.sample(uvU).r.toVar();
+        const dD = tDepth.sample(uvD).r.toVar();
+
+        const pL = getViewPosition(uvL, dL, pInv);
+        const pR = getViewPosition(uvR, dR, pInv);
+        const pU = getViewPosition(uvU, dU, pInv);
+        const pD = getViewPosition(uvD, dD, pInv);
+
+        const dpdx = abs(dL.sub(d0)).lessThan(abs(dR.sub(d0))).select(posV.sub(pL), pR.sub(posV)).toVar();
+        const dpdy = abs(dD.sub(d0)).lessThan(abs(dU.sub(d0))).select(posV.sub(pD), pU.sub(posV)).toVar();
+        const nRaw = normalize(cross(dpdx, dpdy)).toVar();
+        const nrmV = dot(nRaw, posV.negate()).lessThan(0.0).select(nRaw.negate(), nRaw).toVar();
+
+        const j1 = ignNode(viewportCoordinate.xy).toVar();
+        const j2 = ignNode(viewportCoordinate.xy.add(vec2(17.3, 31.7))).toVar();
+
+        // 1. Half-res Horizon GTAO (4 directions x 2 radial steps)
+        const worldRad = clamp(viewDist.mul(0.055), 0.65, 7.5).toVar();
+        const projEdge = getScreenPosition(posV.add(vec3(worldRad, 0.0, 0.0)), proj);
+        const uvRadX = clamp(abs(projEdge.x.sub(uv0.x)), 0.004, 0.055).toVar();
+        const uvRad = vec2(uvRadX, uvRadX.mul(uAoParams.w)).toVar();
+
+        const aoSum = float(0.0).toVar();
+        Loop(4, ({ i: dIdx }) => {
+          const ang = float(dIdx).add(j1).mul(Math.PI * 0.5);
+          const dir2 = vec2(ang.cos(), ang.sin()).toVar();
+          Loop(2, ({ i: sIdx }) => {
+            const r = float(sIdx).add(0.35).add(j2.mul(0.30)).mul(0.5);
+            const suv = clamp(uv0.add(dir2.mul(uvRad).mul(r)), 0.002, 0.998);
+            const sd = tDepth.sample(suv).r;
+            const sPos = getViewPosition(suv, sd, pInv);
+            const diff = sPos.sub(posV).toVar();
+            const dist2 = max(dot(diff, diff), 1e-4).toVar();
+            const hor = dot(diff, nrmV).div(sqrt(dist2));
+            const falloff = clamp(float(1.0).sub(dist2.div(worldRad.mul(worldRad).mul(1.8))), 0.0, 1.0);
+            aoSum.addAssign(smoothstep(0.14, 0.85, hor).mul(falloff));
+          });
+        });
+
+        const aoRaw = clamp(float(1.0).sub(aoSum.div(8.0).mul(1.45)), 0.18, 1.0);
+        const aoFade = float(1.0).sub(smoothstep(450.0, 1200.0, viewDist));
+        const ao = mix(float(1.0), aoRaw, uAoParams.x.mul(aoFade)).toVar();
+
+        // 2. Screen-space contact shadows (6 IGN-jittered depth-buffer march steps along sun direction)
+        const cs = float(1.0).toVar();
+        const sunDot = dot(nrmV, uSunViewDir).toVar();
+        If(uAoParams.y.mul(uAoParams.z).greaterThan(0.01).and(sunDot.greaterThan(0.04)).and(viewDist.lessThan(1050.0)), () => {
+          const rayLen = clamp(viewDist.mul(0.032), 0.45, 5.5).toVar();
+          const thickMin = float(0.025).add(viewDist.mul(0.0012)).toVar();
+          const thickMax = clamp(viewDist.mul(0.018), 0.18, 2.2).toVar();
+          const rayStart = posV.add(nrmV.mul(clamp(viewDist.mul(0.0035), 0.02, 0.35))).toVar();
+          const hit = float(0.0).toVar();
+
+          Loop(6, ({ i }) => {
+            const stepT = float(i).add(0.25).add(j2.mul(0.65)).div(6.0);
+            const mPos = rayStart.add(uSunViewDir.mul(rayLen.mul(stepT))).toVar();
+            const mUv = getScreenPosition(mPos, proj).toVar();
+            const inBounds = mUv.x.greaterThan(0.002).and(mUv.x.lessThan(0.998)).and(mUv.y.greaterThan(0.002)).and(mUv.y.lessThan(0.998));
+            If(inBounds, () => {
+              const md = tDepth.sample(mUv).r;
+              const sV = getViewPosition(mUv, md, pInv);
+              const dz = sV.z.sub(mPos.z).toVar();
+              const sHit = smoothstep(thickMin, thickMin.mul(2.4), dz).mul(float(1.0).sub(smoothstep(thickMax.mul(0.65), thickMax, dz)));
+              hit.assign(max(hit, sHit));
+            });
+          });
+
+          const csFade = float(1.0).sub(smoothstep(380.0, 1050.0, viewDist));
+          cs.assign(float(1.0).sub(hit.mul(uAoParams.y).mul(uAoParams.z).mul(csFade)));
+        });
+
+        out.assign(vec4(ao, cs, clamp(viewDist.div(1500.0), 0.0, 1.0), 1.0));
+      });
+    });
+
+    return out;
+  });
+
+  const mat = new NodeMaterial();
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.fog = false;
+  mat.toneMapped = false;
+  mat.blending = NoBlending;
+  mat.fragmentNode = fragFn();
+  return { mat, uProj, uProjInv, uSunViewDir, uAoParams, uFullRes };
+}
+
+function makeAoBlurMaterial(): {
+  mat: NodeMaterial;
+  tSrc: ReturnType<typeof texture>;
+  uBlurDir: ReturnType<typeof uniform<Vector2>>;
+} {
+  const tSrc = texture(DUMMY_WHITE);
+  const uBlurDir = uniform(new Vector2(1 / 640, 0));
+
+  const fragFn = Fn(() => {
+    const uv0 = clamp(viewportUV, 0.001, 0.999).toVar();
+    const center = texSampleLod(tSrc, uv0, 0.0).toVar();
+    const acc = center.rg.mul(0.32).toVar();
+    const wSum = float(0.32).toVar();
+
+    for (const [off, wt] of [
+      [-2.0, 0.12],
+      [-1.0, 0.22],
+      [1.0, 0.22],
+      [2.0, 0.12],
+    ] as const) {
+      const s = texSampleLod(tSrc, clamp(uv0.add(uBlurDir.mul(off)), 0.001, 0.999), 0.0).toVar();
+      const dz = s.b.sub(center.b).mul(140.0);
+      const w = exp(dz.mul(dz).negate()).mul(wt);
+      acc.addAssign(s.rg.mul(w));
+      wSum.addAssign(w);
+    }
+
+    return vec4(acc.div(max(wSum, float(1e-4))), center.b, 1.0);
+  });
+
+  const mat = new NodeMaterial();
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.fog = false;
+  mat.toneMapped = false;
+  mat.blending = NoBlending;
+  mat.fragmentNode = fragFn();
+  return { mat, tSrc, uBlurDir };
+}
+
+function makeDownMaterial(first: boolean): {
+  mat: NodeMaterial;
+  tSrc: ReturnType<typeof texture>;
+  uTexel: ReturnType<typeof uniform<Vector2>>;
+} {
+  const tSrc = texture(DUMMY_BLACK);
+  const uTexel = uniform(new Vector2(1 / 640, 1 / 360));
+  const uThreshold = uniform(BLOOM_THRESHOLD);
+  const uKnee = uniform(BLOOM_KNEE);
+
+  const tap = (ox: number, oy: number): TslVal => {
+    const c = texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb.toVar();
+    if (first) {
+      const b = max(c.r, max(c.g, c.b));
+      const soft = clamp(b.sub(uThreshold).add(uKnee), 0.0, uKnee.mul(2.0));
+      const softSq = soft.mul(soft).div(uKnee.mul(4.0).add(1e-4));
+      c.mulAssign(max(softSq, b.sub(uThreshold)).div(max(b, 1e-4)));
+    }
     return min(c, vec3(64.0));
-  }
-  void main() {
-    vec3 a = tap(vec2(-2.0, 2.0)), b = tap(vec2(0.0, 2.0)), c = tap(vec2(2.0, 2.0));
-    vec3 d = tap(vec2(-2.0, 0.0)), e = tap(vec2(0.0, 0.0)), f = tap(vec2(2.0, 0.0));
-    vec3 g = tap(vec2(-2.0, -2.0)), h = tap(vec2(0.0, -2.0)), i = tap(vec2(2.0, -2.0));
-    vec3 j = tap(vec2(-1.0, 1.0)), k = tap(vec2(1.0, 1.0)), l = tap(vec2(-1.0, -1.0)), m = tap(vec2(1.0, -1.0));
-    vec3 g0 = (a + b + d + e) * 0.25;
-    vec3 g1 = (b + c + e + f) * 0.25;
-    vec3 g2 = (d + e + g + h) * 0.25;
-    vec3 g3 = (e + f + h + i) * 0.25;
-    vec3 g4 = (j + k + l + m) * 0.25;
-    #ifdef FIRST
-    float w0 = 0.125 / (1.0 + lum(g0)), w1 = 0.125 / (1.0 + lum(g1)), w2 = 0.125 / (1.0 + lum(g2)), w3 = 0.125 / (1.0 + lum(g3)), w4 = 0.5 / (1.0 + lum(g4));
-    gl_FragColor = vec4((g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4), 1.0);
-    #else
-    gl_FragColor = vec4(g0 * 0.125 + g1 * 0.125 + g2 * 0.125 + g3 * 0.125 + g4 * 0.5, 1.0);
-    #endif
-  }`;
+  };
 
-// A 3x3 tent filter, added onto the next larger level (so each level carries the glow of all the smaller ones).
-const UP_FRAG = /* glsl */ `
-  uniform sampler2D tSrc;
-  uniform vec2 uTexel;
-  uniform float uWeight;
-  varying vec2 vUv;
-  void main() {
-    vec3 s = texture2D(tSrc, vUv + vec2(-1.0, 1.0) * uTexel).rgb + texture2D(tSrc, vUv + vec2(1.0, 1.0) * uTexel).rgb
-           + texture2D(tSrc, vUv + vec2(-1.0, -1.0) * uTexel).rgb + texture2D(tSrc, vUv + vec2(1.0, -1.0) * uTexel).rgb;
-    vec3 t = texture2D(tSrc, vUv + vec2(0.0, 1.0) * uTexel).rgb + texture2D(tSrc, vUv + vec2(0.0, -1.0) * uTexel).rgb
-           + texture2D(tSrc, vUv + vec2(-1.0, 0.0) * uTexel).rgb + texture2D(tSrc, vUv + vec2(1.0, 0.0) * uTexel).rgb;
-    vec3 c = texture2D(tSrc, vUv).rgb;
-    gl_FragColor = vec4((s + t * 2.0 + c * 4.0) * (1.0 / 16.0) * uWeight, 1.0);
-  }`;
+  const fragFn = Fn(() => {
+    const a = tap(-2.0, 2.0);
+    const b = tap(0.0, 2.0);
+    const c = tap(2.0, 2.0);
+    const d = tap(-2.0, 0.0);
+    const e = tap(0.0, 0.0);
+    const f = tap(2.0, 0.0);
+    const g = tap(-2.0, -2.0);
+    const h = tap(0.0, -2.0);
+    const i = tap(2.0, -2.0);
+    const j = tap(-1.0, 1.0);
+    const k = tap(1.0, 1.0);
+    const l = tap(-1.0, -1.0);
+    const m = tap(1.0, -1.0);
 
-const COMPOSITE_FRAG = /* glsl */ `
-  uniform sampler2D tScene;
-  uniform sampler2D tBloom;
-  uniform float uBloom;
-  uniform float uCover; // 1 when the cockpit has been drawn over the world (its solid parts then carry alpha 1 and keep the glow off them)
-  uniform float uExposure;
-  uniform float uShoulder;
-  uniform vec2 uRes;
-  uniform float uTime;
-  uniform vec4 uSunGlare; // xy screen UV (0..1), z intensity (0..1), w aspect (w/h)
-  uniform vec3 uSunColor;
-  uniform float uHazeCount;
-  uniform vec4 uHazeA[${HAZE_MAX}]; // nozzle x, y, far end x, y (pixels)
-  uniform vec4 uHazeB[${HAZE_MAX}]; // half-width at the nozzle, at the far end, largest shift (pixels)
-  varying vec2 vUv;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-  #ifdef HAZE
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-  }
-  // How far (pixels) the picture is shifted at this pixel by the hot air behind each nozzle: a slim cone, strongest a little way back from the nozzle
-  // and fading out towards its far end and its edges, filled with noise that drifts away along the flow.
-  vec2 hazeShift(vec2 px) {
-    vec2 sum = vec2(0.0);
-    for (int i = 0; i < ${HAZE_MAX}; i++) {
-      if (float(i) >= uHazeCount) break;
-      vec4 A = uHazeA[i];
-      vec4 B = uHazeB[i];
-      vec2 ab = A.zw - A.xy;
-      float len = max(length(ab), 1.0);
-      vec2 ap = px - A.xy;
-      float t = clamp(dot(ap, ab) / (len * len), 0.0, 1.0);
-      float r = mix(B.x, B.y, t);
-      float d = length(ap - ab * t);
-      float w = (1.0 - smoothstep(0.35, 1.0, d / r)) * (1.0 - t) * smoothstep(0.0, 0.12, t);
-      if (w <= 0.0) continue;
-      float across = (ap.x * ab.y - ap.y * ab.x) / len;
-      vec2 q = vec2(t * len / (r * 1.6), across / (r * 1.6)) * 1.4 - vec2(uTime * 2.2, 0.0);
-      sum += (vec2(vnoise(q), vnoise(q + vec2(31.7, 17.3))) - 0.5) * 2.0 * B.z * w;
+    const g0 = a.add(b).add(d).add(e).mul(0.25);
+    const g1 = b.add(c).add(e).add(f).mul(0.25);
+    const g2 = d.add(e).add(g).add(h).mul(0.25);
+    const g3 = e.add(f).add(h).add(i).mul(0.25);
+    const g4 = j.add(k).add(l).add(m).mul(0.25);
+
+    if (first) {
+      const w0 = float(0.125).div(float(1.0).add(lumNode(g0)));
+      const w1 = float(0.125).div(float(1.0).add(lumNode(g1)));
+      const w2 = float(0.125).div(float(1.0).add(lumNode(g2)));
+      const w3 = float(0.125).div(float(1.0).add(lumNode(g3)));
+      const w4 = float(0.5).div(float(1.0).add(lumNode(g4)));
+      const outRgb = g0.mul(w0).add(g1.mul(w1)).add(g2.mul(w2)).add(g3.mul(w3)).add(g4.mul(w4)).div(w0.add(w1).add(w2).add(w3).add(w4));
+      return vec4(outRgb, 1.0);
     }
-    return sum;
-  }
-  #endif
-  // Fitted ACES Filmic tone-mapping curve (Krzysztof Narkowicz) — replaces flat linear 2004 look with deep shadows,
-  // punchy micro-contrast, and smooth photographic highlight roll-off.
-  vec3 acesFilm(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-  }
-  void main() {
-    vec2 uv = vUv;
-    bool hazed = false;
-    #ifdef HAZE
-    if (uHazeCount > 0.5) {
-      vec2 sh = hazeShift(gl_FragCoord.xy);
-      if (dot(sh, sh) > 1e-4) { uv += sh / uRes; hazed = true; }
-    }
-    #endif
-    vec4 scene = texture2D(tScene, uv);
-    vec3 c = scene.rgb;
-    // Subtle Contrast-Adaptive Sharpening (CAS) brings out terrain micro-relief, cockpit lettering, and distant ships cleanly.
-    if (!hazed) {
-      vec2 px = 1.0 / max(uRes, vec2(1.0));
-      vec3 nN = texture2D(tScene, uv + vec2(0.0, px.y)).rgb;
-      vec3 nS = texture2D(tScene, uv - vec2(0.0, px.y)).rgb;
-      vec3 nE = texture2D(tScene, uv + vec2(px.x, 0.0)).rgb;
-      vec3 nW = texture2D(tScene, uv - vec2(px.x, 0.0)).rgb;
-      vec3 mn = min(c, min(min(nN, nS), min(nE, nW)));
-      vec3 mx = max(c, max(max(nN, nS), max(nE, nW)));
-      vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
-      float w = -0.14 * sqrt(max(amp.r, max(amp.g, amp.b)));
-      c = max((c + (nN + nS + nE + nW) * w) / (1.0 + 4.0 * w), vec3(0.0));
-    }
-    c *= uExposure * 1.12;
-    float gate = 1.0 - uCover * clamp(scene.a, 0.0, 1.0);
-    #ifdef BLOOM
-    // The glow is of the world only. Where the cockpit is solid it must not show through.
-    c += texture2D(tBloom, vUv).rgb * uBloom * gate;
-    #endif
-    // Subtle optical sun-glare corona + delicate horizontal anamorphic lens streak when facing the sun (occluded cleanly by cockpit frames).
-    if (uSunGlare.z > 0.002) {
-      vec2 sd = vUv - uSunGlare.xy;
-      vec2 sdAsp = vec2(sd.x * uSunGlare.w, sd.y);
-      float sunR = length(sdAsp);
-      float corona = exp(-sunR * 3.4) * 0.22 + exp(-sunR * 11.0) * 0.18;
-      float streak = exp(-abs(sd.y) * 32.0) * exp(-abs(sd.x) * 2.4) * 0.20;
-      // Faint opposing iris ghost rings along the optical lens axis
-      vec2 ghostD = (vUv - (vec2(1.0) - uSunGlare.xy)) * vec2(uSunGlare.w, 1.0);
-      float ghost = exp(-pow((length(ghostD) - 0.11) * 26.0, 2.0)) * 0.045;
-      c += uSunColor * (corona + streak + ghost) * uSunGlare.z * gate;
-    }
-    // Blend gentle highlight shoulder into ACES Filmic tone mapping for rich cinematic contrast without crushing night/cockpit gauges.
-    float room = 1.0 - uShoulder;
-    vec3 over = max(c - uShoulder, 0.0);
-    vec3 shouldered = min(c, vec3(uShoulder)) + room * (1.0 - exp(-over / room));
-    vec3 filmic = acesFilm(c * 0.92);
-    c = mix(shouldered, filmic, 0.72);
-    // North Atlantic Cold War subtle color grade: cool slate shadows, crisp sunlit highlights, gentle saturation boost.
-    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(luma), c, 1.09);
-    vec3 shadowTint = vec3(0.96, 0.985, 1.03);
-    vec3 hiTint = vec3(1.025, 1.005, 0.975);
-    c *= mix(shadowTint, hiTint, smoothstep(0.15, 0.75, luma));
-    // Soft optical camera vignette (~11% at extreme corners)
-    vec2 centered = vUv * 2.0 - 1.0;
-    c *= 1.0 - dot(centered, centered) * 0.055;
-    c = clamp(c, 0.0, 1.0);
-    gl_FragColor = vec4(c, 1.0);
-    #include <colorspace_fragment>
-    // A hair of noise stops the long smooth sky gradients from showing bands.
-    gl_FragColor.rgb += (hash(gl_FragCoord.xy) + hash(gl_FragCoord.yx + 17.0) - 1.0) * (1.0 / 255.0);
-  }`;
+    return vec4(g0.mul(0.125).add(g1.mul(0.125)).add(g2.mul(0.125)).add(g3.mul(0.125)).add(g4.mul(0.5)), 1.0);
+  });
+
+  const mat = new NodeMaterial();
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.fog = false;
+  mat.toneMapped = false;
+  mat.blending = NoBlending;
+  mat.fragmentNode = fragFn();
+  return { mat, tSrc, uTexel };
+}
+
+function makeUpMaterial(): {
+  mat: NodeMaterial;
+  tSrc: ReturnType<typeof texture>;
+  uTexel: ReturnType<typeof uniform<Vector2>>;
+} {
+  const tSrc = texture(DUMMY_BLACK);
+  const uTexel = uniform(new Vector2(1 / 320, 1 / 180));
+  const uWeight = uniform(1.0);
+
+  const sampleOff = (ox: number, oy: number): TslVal =>
+    texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb;
+
+  const fragFn = Fn(() => {
+    const s = sampleOff(-1, 1).add(sampleOff(1, 1)).add(sampleOff(-1, -1)).add(sampleOff(1, -1));
+    const t = sampleOff(0, 1).add(sampleOff(0, -1)).add(sampleOff(-1, 0)).add(sampleOff(1, 0));
+    const c = sampleOff(0, 0);
+    return vec4(s.add(t.mul(2.0)).add(c.mul(4.0)).mul(1.0 / 16.0).mul(uWeight), 1.0);
+  });
+
+  const mat = new NodeMaterial();
+  mat.depthTest = false;
+  mat.depthWrite = false;
+  mat.fog = false;
+  mat.toneMapped = false;
+  mat.blending = AdditiveBlending;
+  mat.fragmentNode = fragFn();
+  return { mat, tSrc, uTexel };
+}
 
 /**
- * The main image and what is done to it before it reaches the screen. Use: `begin()` before each thing drawn into the picture (the world, then the
- * cockpit over it), `finish()` once at the end of the frame. When `PostFx.create` returns null (turned off, or this browser cannot draw to a
- * high-range image) the game just draws straight to the screen as it always did.
+ * High-dynamic-range scene target, engine heat-haze distortion, Karis selective bloom,
+ * optical sun corona, Khronos AgX filmic tone mapping, and CAS crispness.
  */
 export class PostFx {
   readonly options: PostOptions;
-  /** Brightness multiplier applied before the highlight shoulder (used for day/night exposure). */
+  /** Brightness multiplier applied before AgX / highlight shoulder. */
   exposure = 1;
-  private readonly renderer: WebGLRenderer;
-  private readonly sceneTarget: WebGLRenderTarget;
-  private levels: WebGLRenderTarget[] = [];
-  private readonly quadScene = new Scene();
-  private readonly quadCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly quad: Mesh;
-  private readonly downFirst: ShaderMaterial;
-  private readonly down: ShaderMaterial;
-  private readonly up: ShaderMaterial;
-  private readonly composite: ShaderMaterial;
-  /** Sets the alpha of the main image to 0 and leaves its colour alone (see `captureGlow`). */
-  private readonly clearCover: ShaderMaterial;
-  private readonly size = new Vector2();
-  private glowKept = false;
+  private readonly renderer: WebGPURenderer;
+  private readonly sceneTarget: RenderTarget;
+  private levels: RenderTarget[] = [];
+  private aoRawRT: RenderTarget | null = null;
+  private aoBlurHRT: RenderTarget | null = null;
+  private aoBlurRT: RenderTarget | null = null;
+  private readonly quad: QuadMesh;
 
-  private constructor(renderer: WebGLRenderer, options: PostOptions) {
+  private readonly aoContact: ReturnType<typeof makeAoContactMaterial>;
+  private readonly aoBlur: ReturnType<typeof makeAoBlurMaterial>;
+  private readonly downFirst: { mat: NodeMaterial; tSrc: ReturnType<typeof texture>; uTexel: ReturnType<typeof uniform<Vector2>> };
+  private readonly down: { mat: NodeMaterial; tSrc: ReturnType<typeof texture>; uTexel: ReturnType<typeof uniform<Vector2>> };
+  private readonly up: { mat: NodeMaterial; tSrc: ReturnType<typeof texture>; uTexel: ReturnType<typeof uniform<Vector2>> };
+  private readonly clearCover: NodeMaterial;
+  private readonly compositeMat: NodeMaterial;
+
+  private readonly tScene = texture(DUMMY_BLACK);
+  private readonly tDepth: ReturnType<typeof texture>;
+  private readonly tAo = texture(DUMMY_WHITE);
+  private readonly tBloom = texture(DUMMY_BLACK);
+  private readonly uAoOn = uniform(1);
+  private readonly uBloomOn = uniform(1);
+  private readonly uBloom = uniform(0.35);
+  private readonly uCover = uniform(0);
+  private readonly uExposure = uniform(1);
+  private readonly uShoulder = uniform(SHOULDER_START);
+  private readonly uRes = uniform(new Vector2(2, 2));
+  private readonly uTime = uniform(0);
+  private readonly uSunGlare = uniform(new Vector4(0.5, 0.5, 0, 1.77));
+  private readonly uSunColor = uniform(new Color(1, 0.88, 0.65));
+  private readonly uHazeOn = uniform(1);
+  private readonly uHazeCount = uniform(0);
+  private readonly hazeVecA = Array.from({ length: HAZE_MAX }, () => new Vector4());
+  private readonly hazeVecB = Array.from({ length: HAZE_MAX }, () => new Vector4());
+  private readonly uHazeA = uniformArray(this.hazeVecA, 'vec4');
+  private readonly uHazeB = uniformArray(this.hazeVecB, 'vec4');
+
+  private readonly size = new Vector2();
+  private readonly tmpDir = new Vector3();
+  private glowKept = false;
+  private aoKept = false;
+  private readonly taa: TemporalAA;
+  private readonly seaRefl: SeaReflection;
+  private readonly autoExp: AutoExposure;
+  private readonly tGain = texture(DUMMY_WHITE);
+  private readonly uAutoOn = uniform(1);
+  private frameDt = 0.016;
+
+  private constructor(renderer: WebGPURenderer, options: PostOptions) {
     this.renderer = renderer;
-    this.options = options;
-    const tri = new BufferGeometry();
-    tri.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    const common = { depthTest: false, depthWrite: false, fog: false } as const;
-    const mk = (fragmentShader: string, uniforms: Record<string, IUniform>, defines: Record<string, string> = {}, blending: Blending = NoBlending) =>
-      new ShaderMaterial({ vertexShader: FULLSCREEN_VERT, fragmentShader, uniforms, defines, blending, ...common });
-    this.downFirst = mk(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new Vector2() }, uThreshold: { value: BLOOM_THRESHOLD }, uKnee: { value: BLOOM_KNEE } }, { FIRST: '1' });
-    this.down = mk(DOWN_FRAG, { tSrc: { value: null }, uTexel: { value: new Vector2() }, uThreshold: { value: 0 }, uKnee: { value: 0.01 } });
-    this.up = mk(UP_FRAG, { tSrc: { value: null }, uTexel: { value: new Vector2() }, uWeight: { value: 1 } }, {}, AdditiveBlending);
-    this.composite = mk(
-      COMPOSITE_FRAG,
-      {
-        tScene: { value: null }, tBloom: { value: null }, uBloom: { value: options.bloomStrength }, uCover: { value: 0 }, uExposure: { value: 1 }, uShoulder: { value: SHOULDER_START },
-        uRes: { value: new Vector2(2, 2) }, uTime: { value: 0 },
-        uSunGlare: { value: new Vector4(0.5, 0.5, 0, 1.77) }, uSunColor: { value: new Vector3(1, 0.88, 0.65) },
-        uHazeCount: { value: 0 },
-        uHazeA: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) }, uHazeB: { value: Array.from({ length: HAZE_MAX }, () => new Vector4()) },
-      },
-      { ...(options.bloom ? { BLOOM: '1' } : {}), ...(options.haze ? { HAZE: '1' } : {}) },
-    );
-    this.clearCover = new ShaderMaterial({
-      vertexShader: FULLSCREEN_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }', blending: CustomBlending,
-      blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor, ...common,
+    this.options = { ...options };
+    const aoCfg = aoSettingsForQuality(options.aoQuality);
+    this.uAoOn.value = aoCfg.enabled ? 1 : 0;
+    this.uBloomOn.value = options.bloom ? 1 : 0;
+    this.uBloom.value = options.bloomStrength;
+    this.uHazeOn.value = options.haze ? 1 : 0;
+
+    this.sceneTarget = new RenderTarget(4, 4, {
+      type: HalfFloatType,
+      format: RGBAFormat,
+      samples: options.samples,
+      depthBuffer: true,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      generateMipmaps: false,
     });
-    this.quad = new Mesh(tri, this.downFirst);
-    this.quad.frustumCulled = false;
-    this.quadScene.add(this.quad);
-    this.sceneTarget = new WebGLRenderTarget(4, 4, { type: HalfFloatType, format: RGBAFormat, samples: options.samples, depthBuffer: true, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false });
-    // Nothing later reads the depth, so the (costly) copy of it out of the anti-aliased image is skipped.
-    this.sceneTarget.resolveDepthBuffer = false;
+    const depthTex = new DepthTexture(4, 4);
+    depthTex.format = DepthFormat;
+    depthTex.type = UnsignedIntType;
+    depthTex.minFilter = NearestFilter;
+    depthTex.magFilter = NearestFilter;
+    depthTex.generateMipmaps = false;
+    this.sceneTarget.depthTexture = depthTex;
+    this.sceneTarget.resolveDepthBuffer = true;
+    this.tDepth = texture(depthTex);
+
+    this.aoContact = makeAoContactMaterial(this.tDepth);
+    this.aoContact.uAoParams.value.set(aoCfg.aoStrength, aoCfg.contactStrength, 1.0, 1.77);
+    this.aoBlur = makeAoBlurMaterial();
+    this.downFirst = makeDownMaterial(true);
+    this.down = makeDownMaterial(false);
+    this.up = makeUpMaterial();
+
+    this.clearCover = new NodeMaterial();
+    this.clearCover.depthTest = false;
+    this.clearCover.depthWrite = false;
+    this.clearCover.fog = false;
+    this.clearCover.toneMapped = false;
+    this.clearCover.blending = CustomBlending;
+    this.clearCover.blendSrc = ZeroFactor;
+    this.clearCover.blendDst = OneFactor;
+    this.clearCover.blendSrcAlpha = ZeroFactor;
+    this.clearCover.blendDstAlpha = ZeroFactor;
+    this.clearCover.fragmentNode = Fn(() => vec4(0.0, 0.0, 0.0, 0.0))();
+
+    const compHash = (p: TslVal): TslVal => fract(dot(p, vec2(12.9898, 78.233)).sin().mul(43758.5453));
+    const compVnoise = (p: TslVal): TslVal => {
+      const i = floor(p);
+      const fr = fract(p);
+      const u = fr.mul(fr).mul(float(3.0).sub(fr.mul(2.0)));
+      return mix(
+        mix(compHash(i), compHash(i.add(vec2(1.0, 0.0))), u.x),
+        mix(compHash(i.add(vec2(0.0, 1.0))), compHash(i.add(vec2(1.0, 1.0))), u.x),
+        u.y,
+      );
+    };
+
+    const compFn = Fn(() => {
+      // viewportUV has (0,0) top-left; convert bottom-left uv for heatHaze & sunGlare screen coords
+      const sampUv = viewportUV.toVar();
+      const glUv = vec2(viewportUV.x, float(1.0).sub(viewportUV.y));
+      const hazed = float(0.0).toVar();
+
+      If(this.uHazeOn.greaterThan(0.5).and(this.uHazeCount.greaterThan(0.5)), () => {
+        const pxGl = glUv.mul(this.uRes);
+        const shift = vec2(0.0).toVar();
+        const cnt = int(this.uHazeCount);
+        Loop(HAZE_MAX, ({ i: idx }) => {
+          const iNode = int(idx);
+          If(iNode.lessThan(cnt), () => {
+            const A = this.uHazeA.element(iNode);
+            const B = this.uHazeB.element(iNode);
+            const ab = A.zw.sub(A.xy);
+            const abLen = max(length(ab), 1.0);
+            const ap = pxGl.sub(A.xy);
+            const t = clamp(dot(ap, ab).div(abLen.mul(abLen)), 0.0, 1.0);
+            const r = mix(B.x, B.y, t);
+            const d = length(ap.sub(ab.mul(t)));
+            const w = float(1.0).sub(smoothstep(0.35, 1.0, d.div(r))).mul(float(1.0).sub(t)).mul(smoothstep(0.0, 0.12, t));
+            If(w.greaterThan(0.0), () => {
+              const across = ap.x.mul(ab.y).sub(ap.y.mul(ab.x)).div(abLen);
+              const q = vec2(t.mul(abLen).div(r.mul(1.6)), across.div(r.mul(1.6))).mul(1.4).sub(vec2(this.uTime.mul(2.2), 0.0));
+              const nz = vec2(compVnoise(q), compVnoise(q.add(vec2(31.7, 17.3)))).sub(0.5);
+              shift.addAssign(nz.mul(2.0).mul(B.z).mul(w));
+            });
+          });
+        });
+        If(dot(shift, shift).greaterThan(1e-4), () => {
+          sampUv.assign(clamp(sampUv.add(vec2(shift.x.div(this.uRes.x), shift.y.negate().div(this.uRes.y))), 0.001, 0.999));
+          hazed.assign(1.0);
+        });
+      });
+
+      const scene = texSampleLod(this.tScene, sampUv, 0.0);
+      const c = scene.rgb.toVar();
+
+      // Subtle Contrast-Adaptive Sharpening (CAS)
+      If(hazed.lessThan(0.5), () => {
+        const px = vec2(1.0).div(max(this.uRes, vec2(1.0)));
+        const nN = texSampleLod(this.tScene, clamp(sampUv.add(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb;
+        const nS = texSampleLod(this.tScene, clamp(sampUv.sub(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb;
+        const nE = texSampleLod(this.tScene, clamp(sampUv.add(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb;
+        const nW = texSampleLod(this.tScene, clamp(sampUv.sub(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb;
+        const mn = min(c, min(min(nN, nS), min(nE, nW)));
+        const mx = max(c, max(max(nN, nS), max(nE, nW)));
+        const amp = clamp(min(mn, vec3(2.0).sub(mx)).div(max(mx, vec3(1e-4))), 0.0, 1.0);
+        const w = float(-0.14).mul(sqrt(max(amp.r, max(amp.g, amp.b))));
+        c.assign(max(c.add(nN.add(nS).add(nE).add(nW).mul(w)).div(float(1.0).add(w.mul(4.0))), vec3(0.0)));
+      });
+
+      c.mulAssign(this.uExposure.mul(1.12).mul(mix(float(1.0), texSampleLod(this.tGain, vec2(0.5, 0.5), 0.0).r, this.uAutoOn)));
+      const gate = float(1.0).sub(this.uCover.mul(clamp(scene.a, 0.0, 1.0)));
+
+      If(this.uAoOn.greaterThan(0.5), () => {
+        const aoCs = texSampleLod(this.tAo, viewportUV, 0.0).rg.toVar();
+        const aoMult = mix(float(1.0), aoCs.r, gate);
+        const csMult = mix(float(1.0), aoCs.g, gate);
+        c.mulAssign(aoMult.mul(csMult));
+        c.mulAssign(mix(vec3(0.88, 0.93, 1.02), vec3(1.0), csMult));
+      });
+
+      If(this.uBloomOn.greaterThan(0.5), () => {
+        c.addAssign(texSampleLod(this.tBloom, viewportUV, 0.0).rgb.mul(this.uBloom).mul(gate));
+      });
+
+      If(this.uSunGlare.z.greaterThan(0.002), () => {
+        const sd = glUv.sub(this.uSunGlare.xy);
+        const sdAsp = vec2(sd.x.mul(this.uSunGlare.w), sd.y);
+        const sunR = length(sdAsp);
+        const corona = exp(sunR.negate().mul(3.4)).mul(0.22).add(exp(sunR.negate().mul(11.0)).mul(0.18));
+        const streak = exp(abs(sd.y).negate().mul(32.0)).mul(exp(abs(sd.x).negate().mul(2.4))).mul(0.20);
+        const ghostD = glUv.sub(vec2(1.0).sub(this.uSunGlare.xy)).mul(vec2(this.uSunGlare.w, 1.0));
+        const ghost = exp(pow(length(ghostD).sub(0.11).mul(26.0), 2.0).negate()).mul(0.045);
+        c.addAssign(vec3(this.uSunColor).mul(corona.add(streak).add(ghost)).mul(this.uSunGlare.z).mul(gate));
+      });
+
+      // Khronos AgX filmic tone mapping blended lightly with soft highlight shoulder so night gauges & sky gradients shine
+      const room = float(1.0).sub(this.uShoulder);
+      const over = max(c.sub(this.uShoulder), 0.0);
+      const shouldered = min(c, vec3(this.uShoulder)).add(room.mul(float(1.0).sub(exp(over.negate().div(room)))));
+      const agx = agxToneMapping(c, float(1.0));
+      c.assign(mix(shouldered, agx, 0.80));
+
+      // Cold War North Atlantic subtle contrast & temperature grade
+      const luma = lumNode(c);
+      c.assign(mix(vec3(luma), c, 1.08));
+      c.mulAssign(mix(vec3(0.96, 0.985, 1.03), vec3(1.025, 1.005, 0.975), smoothstep(0.15, 0.75, luma)));
+
+      // Soft optical vignette + 1/255 dithering
+      const centered = viewportUV.mul(2.0).sub(1.0);
+      c.mulAssign(float(1.0).sub(dot(centered, centered).mul(0.055)));
+      c.assign(clamp(c.add(ignNode(viewportCoordinate.xy).sub(0.5).div(255.0)), 0.0, 1.0));
+      return vec4(c, 1.0);
+    });
+
+    this.compositeMat = new NodeMaterial();
+    this.compositeMat.depthTest = false;
+    this.compositeMat.depthWrite = false;
+    this.compositeMat.fog = false;
+    this.compositeMat.toneMapped = false;
+    this.compositeMat.blending = NoBlending;
+    this.compositeMat.fragmentNode = compFn();
+
+    this.quad = new QuadMesh(this.downFirst.mat);
+    this.taa = new TemporalAA(this.tDepth, (m, t) => this.draw(m, t));
+    this.autoExp = new AutoExposure((m, t) => this.draw(m, t));
+    this.seaRefl = new SeaReflection((m, t) => this.draw(m, t));
+    this.seaRefl.setEnabled(options.seaReflections);
+    this.uAutoOn.value = options.autoExposure ? 1 : 0;
     this.resize();
   }
 
-  /** Returns null when the browser cannot draw into a half-float image (the game then draws directly, as before). */
-  static create(renderer: WebGLRenderer, options: Partial<PostOptions> = {}): PostFx | null {
-    const ext = renderer.extensions;
-    if (!ext.has('EXT_color_buffer_float') && !ext.has('EXT_color_buffer_half_float')) return null;
+  /** Returns null if HDR target creation fails on this device. */
+  static create(renderer: WebGPURenderer, options: Partial<PostOptions> = {}): PostFx | null {
     try {
       const fx = new PostFx(renderer, { ...DEFAULT_POST, ...options });
       HDR_GAIN.value = HDR_GAIN_ON;
+      atmoUniforms.hdrGain.value = HDR_GAIN_ON;
       return fx;
     } catch {
       return null;
     }
   }
 
-  /** Match the screen's drawing size (call after the renderer is resized). */
+  /** Toggle selective bloom live without recreating the post pipeline. */
+  setBloom(enabled: boolean, strength = this.options.bloomStrength): void {
+    this.options.bloom = enabled;
+    this.options.bloomStrength = strength;
+    this.uBloomOn.value = enabled ? 1 : 0;
+    this.uBloom.value = strength;
+    if (enabled && this.levels.length === 0) this.resize();
+  }
+
+  /** Update half-res GTAO and screen-space contact shadow tier live without shader recompile. */
+  setAoQuality(quality: AoQuality): void {
+    this.options.aoQuality = quality;
+    const cfg = aoSettingsForQuality(quality);
+    this.uAoOn.value = cfg.enabled ? 1 : 0;
+    this.aoContact.uAoParams.value.x = cfg.aoStrength;
+    this.aoContact.uAoParams.value.y = cfg.contactStrength;
+    if (cfg.enabled && !this.aoRawRT) this.resize();
+  }
+
+  /** Provide current camera projection & view-space sun vector for GTAO & contact shadows. */
+  setCameraAndSun(camera: PerspectiveCamera, sunDirWorld: Vector3, sunVisible: number): void {
+    this.aoContact.uProj.value.copy(camera.projectionMatrix);
+    this.aoContact.uProjInv.value.copy(camera.projectionMatrixInverse);
+    this.tmpDir.copy(sunDirWorld).transformDirection(camera.matrixWorldInverse).normalize();
+    this.aoContact.uSunViewDir.value.copy(this.tmpDir);
+    const aspect = this.sceneTarget.width / Math.max(this.sceneTarget.height, 1);
+    this.aoContact.uAoParams.value.z = Math.max(0, Math.min(1, sunVisible));
+    this.aoContact.uAoParams.value.w = aspect;
+  }
+
+  /** Match the screen's drawing size (call after renderer resize or resolution-scale change). */
   resize(): void {
     this.renderer.getDrawingBufferSize(this.size);
     const w = Math.max(this.size.x, 2);
     const h = Math.max(this.size.y, 2);
     this.sceneTarget.setSize(w, h);
+    this.taa.resize(w, h);
+    this.seaRefl.resize(w, h);
+    this.tScene.value = this.sceneTarget.texture;
+    if (this.sceneTarget.depthTexture) this.tDepth.value = this.sceneTarget.depthTexture;
+    this.aoContact.uFullRes.value.set(w, h);
+
+    this.tAo.value = DUMMY_WHITE;
+    this.aoBlur.tSrc.value = DUMMY_WHITE;
+    this.aoRawRT?.dispose();
+    this.aoBlurHRT?.dispose();
+    this.aoBlurRT?.dispose();
+    this.aoRawRT = null;
+    this.aoBlurHRT = null;
+    this.aoBlurRT = null;
+
+    if (aoSettingsForQuality(this.options.aoQuality).enabled) {
+      const aw = Math.max(Math.floor(w / 2), 2);
+      const ah = Math.max(Math.floor(h / 2), 2);
+      const aoOpts = {
+        type: UnsignedByteType,
+        format: RGBAFormat,
+        depthBuffer: false,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        generateMipmaps: false,
+      };
+      this.aoRawRT = new RenderTarget(aw, ah, aoOpts);
+      this.aoBlurHRT = new RenderTarget(aw, ah, aoOpts);
+      this.aoBlurRT = new RenderTarget(aw, ah, aoOpts);
+      this.tAo.value = this.aoBlurRT.texture;
+    }
+
+    this.tBloom.value = DUMMY_BLACK;
+    this.downFirst.tSrc.value = DUMMY_BLACK;
+    this.down.tSrc.value = DUMMY_BLACK;
+    this.up.tSrc.value = DUMMY_BLACK;
     for (const l of this.levels) l.dispose();
     this.levels = [];
     if (!this.options.bloom) return;
@@ -351,51 +680,121 @@ export class PostFx {
     for (let i = 0; i < this.options.bloomLevels; i++) {
       lw = Math.max(Math.floor(lw / 2), 2);
       lh = Math.max(Math.floor(lh / 2), 2);
-      this.levels.push(new WebGLRenderTarget(lw, lh, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter, generateMipmaps: false }));
+      this.levels.push(
+        new RenderTarget(lw, lh, {
+          type: HalfFloatType,
+          format: RGBAFormat,
+          depthBuffer: false,
+          minFilter: LinearFilter,
+          magFilter: LinearFilter,
+          generateMipmaps: false,
+        }),
+      );
       if (lw <= 4 && lh <= 4) break;
     }
+    if (this.levels.length > 0) this.tBloom.value = this.levels[0]!.texture;
   }
 
-  /**
-   * The hot air to shimmer this frame (screen cones from `hazeSource`, at most HAZE_MAX) and a clock in seconds for the drift of the noise.
-   * Does nothing when the shimmer is turned off.
-   */
   setHaze(sources: readonly HazeSource[], timeS: number): void {
     if (!this.options.haze) return;
-    const u = this.composite.uniforms;
     const n = Math.min(sources.length, HAZE_MAX);
-    const a = u.uHazeA!.value as Vector4[];
-    const b = u.uHazeB!.value as Vector4[];
     for (let i = 0; i < n; i++) {
       const s = sources[i]!;
-      a[i]!.set(s.x0, s.y0, s.x1, s.y1);
-      b[i]!.set(s.r0, s.r1, s.amp, 0);
+      this.hazeVecA[i]!.set(s.x0, s.y0, s.x1, s.y1);
+      this.hazeVecB[i]!.set(s.r0, s.r1, s.amp, 0);
     }
-    u.uHazeCount!.value = n;
-    u.uTime!.value = timeS;
+    this.uHazeCount.value = n;
+    this.uTime.value = timeS;
   }
 
-  /** Set screen-space optical sun glare position (UV 0..1), strength (0..1) and RGB tint. */
   setSunGlare(uvX: number, uvY: number, strength: number, r = 1, g = 0.88, b = 0.65): void {
     const aspect = this.sceneTarget.width / Math.max(this.sceneTarget.height, 1);
-    (this.composite.uniforms.uSunGlare!.value as Vector4).set(uvX, uvY, Math.max(0, Math.min(1, strength)), aspect);
-    (this.composite.uniforms.uSunColor!.value as Vector3).set(r, g, b);
+    this.uSunGlare.value.set(uvX, uvY, Math.max(0, Math.min(1, strength)), aspect);
+    this.uSunColor.value.setRGB(r, g, b);
   }
 
-  /** Direct the next drawing into the main image. Call before the world and again before the cockpit. */
+  /** Turn temporal anti-aliasing on or off while running. */
+  setTaa(on: boolean): void {
+    this.options.taa = on;
+    this.taa.reset();
+  }
+
+  /** The camera is nudged a fraction of a pixel for the world draw that follows (then `endWorld` puts it right and blends the frames). */
+  beginWorld(camera: PerspectiveCamera): void {
+    this.seaRefl.beginFrame(camera);
+    if (this.options.taa) this.taa.jitter(camera);
+  }
+
+  /** Call straight after the world is drawn into the scene target: blends the frames, then measures how bright the picture is. */
+  endWorld(camera: PerspectiveCamera): void {
+    const auto = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    if (this.options.taa) this.taa.resolve(camera, this.sceneTarget);
+    this.seaRefl.capture(camera, this.sceneTarget.texture, this.sceneTarget.depthTexture);
+    if (this.options.autoExposure) {
+      this.autoExp.meter(this.sceneTarget.texture, this.exposure, this.frameDt);
+      this.tGain.value = this.autoExp.gainTexture;
+    }
+    this.renderer.autoClear = auto;
+  }
+
+  /** Sea reflections on or off while running. */
+  setSeaReflections(on: boolean): void {
+    this.options.seaReflections = on;
+    this.seaRefl.setEnabled(on);
+  }
+
+  /** For the check tools: show what each water pixel found in the sea-reflection lookup. */
+  setSeaReflectionDebug(on: boolean): void {
+    this.seaRefl.setDebug(on);
+  }
+
+  /** For the check tools: whether the sea is using last frame's picture right now. */
+  get seaReflectionsOn(): boolean {
+    return this.seaRefl.isOn;
+  }
+
+  /** Eye adaptation on or off while running. */
+  setAutoExposure(on: boolean): void {
+    this.options.autoExposure = on;
+    this.uAutoOn.value = on ? 1 : 0;
+    this.autoExp.reset();
+  }
+
+  /** Change the eye-adaptation target or strength while running. */
+  configureAutoExposure(s: Partial<import('./autoExposure').AutoExposureSettings>): void {
+    this.autoExp.configure(s);
+  }
+
+  /** Seconds the last frame took (real time), for the speed of eye adaptation. */
+  setFrameDt(dt: number): void {
+    this.frameDt = dt;
+  }
+
+  /** For the check tools: the eye-adaptation gain and the measured average brightness of the last picture. */
+  autoExposureInfo(): Promise<{ gain: number; avgLum: number }> {
+    return this.autoExp.debugRead((rt) => this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 1, 1) as Promise<ArrayBufferView>);
+  }
+
+  /** For the check tools: what the sea-reflection picture holds (see SeaReflection.debugStats). */
+  seaReflectionStats(): Promise<unknown> {
+    return this.seaRefl.debugStats((rt, w, h) => this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h) as Promise<ArrayBufferView>);
+  }
+
+  /** Temporal anti-aliasing frames resolved so far (for the check tools). */
+  get taaFrames(): number {
+    return this.taa.frames;
+  }
+
   begin(): void {
     this.renderer.setRenderTarget(this.sceneTarget);
   }
 
-  /**
-   * Work out the glow from what has been drawn so far and keep it for `finish`. Call after the world is drawn and before the cockpit goes over it, so
-   * the cockpit's own shiny edges (a sun glint on the HUD frame) do not glow, and the world's glow stays off the cockpit's solid parts.
-   */
   captureGlow(): void {
+    this.computeAoContact();
+    this.aoKept = true;
     this.makeGlow();
     this.glowKept = true;
-    // The alpha of the main image becomes "how much of this pixel is cockpit": cleared to 0 here, and the cockpit's solid surfaces write 1 (its glass
-    // writes its small opacity). `finish` keeps the glow off the pixels where it is 1, so the world's glow does not shine through the solid cockpit.
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
@@ -403,65 +802,98 @@ export class PostFx {
     r.autoClear = auto;
   }
 
-  /** Glow, tone-map and put the picture on the screen. */
   finish(): void {
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
-    const src = this.sceneTarget.texture;
-    this.composite.uniforms.tScene!.value = src;
+    this.tScene.value = this.sceneTarget.texture;
+    if (aoSettingsForQuality(this.options.aoQuality).enabled && this.aoBlurRT) {
+      if (!this.aoKept) this.computeAoContact();
+      this.tAo.value = this.aoBlurRT.texture;
+    } else {
+      this.tAo.value = DUMMY_WHITE;
+    }
     if (this.options.bloom && this.levels.length) {
       if (!this.glowKept) this.makeGlow();
-      this.composite.uniforms.tBloom!.value = this.levels[0]!.texture;
+      this.tBloom.value = this.levels[0]!.texture;
+    } else {
+      this.tBloom.value = DUMMY_BLACK;
     }
-    this.composite.uniforms.uCover!.value = this.glowKept ? 1 : 0;
+    this.uCover.value = this.glowKept ? 1 : 0;
     this.glowKept = false;
-    (this.composite.uniforms.uRes!.value as Vector2).set(this.sceneTarget.width, this.sceneTarget.height);
-    this.composite.uniforms.uExposure!.value = this.exposure;
-    this.composite.uniforms.uBloom!.value = this.options.bloomStrength;
-    this.draw(this.composite, null);
+    this.aoKept = false;
+    this.uRes.value.set(this.sceneTarget.width, this.sceneTarget.height);
+    this.uExposure.value = this.exposure;
+    this.uBloom.value = this.options.bloomStrength;
+    this.draw(this.compositeMat, null);
     r.autoClear = auto;
   }
 
-  /** The glow image: the bright parts of the main image, blurred over several half-size steps. */
+  private computeAoContact(): void {
+    if (!aoSettingsForQuality(this.options.aoQuality).enabled || !this.aoRawRT || !this.aoBlurHRT || !this.aoBlurRT) return;
+    const r = this.renderer;
+    const auto = r.autoClear;
+    r.autoClear = false;
+    const aw = this.aoRawRT.width;
+    const ah = this.aoRawRT.height;
+    this.draw(this.aoContact.mat, this.aoRawRT);
+    this.aoBlur.tSrc.value = this.aoRawRT.texture;
+    this.aoBlur.uBlurDir.value.set(1 / aw, 0);
+    this.draw(this.aoBlur.mat, this.aoBlurHRT);
+    this.aoBlur.tSrc.value = this.aoBlurHRT.texture;
+    this.aoBlur.uBlurDir.value.set(0, 1 / ah);
+    this.draw(this.aoBlur.mat, this.aoBlurRT);
+    r.autoClear = auto;
+  }
+
   private makeGlow(): void {
     if (!this.options.bloom || !this.levels.length) return;
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
     const src = this.sceneTarget.texture;
-    let input: WebGLRenderTarget | null = null;
+    let input: RenderTarget | null = null;
     for (let i = 0; i < this.levels.length; i++) {
       const out = this.levels[i]!;
-      const mat = i === 0 ? this.downFirst : this.down;
+      const passMat = i === 0 ? this.downFirst : this.down;
       const from = input ? input.texture : src;
       const fw = input ? input.width : this.sceneTarget.width;
       const fh = input ? input.height : this.sceneTarget.height;
-      mat.uniforms.tSrc!.value = from;
-      (mat.uniforms.uTexel!.value as Vector2).set(1 / fw, 1 / fh);
-      this.draw(mat, out);
+      passMat.tSrc.value = from;
+      passMat.uTexel.value.set(1 / fw, 1 / fh);
+      this.draw(passMat.mat, out);
       input = out;
     }
     for (let i = this.levels.length - 2; i >= 0; i--) {
       const from = this.levels[i + 1]!;
-      this.up.uniforms.tSrc!.value = from.texture;
-      (this.up.uniforms.uTexel!.value as Vector2).set(1 / from.width, 1 / from.height);
-      this.up.uniforms.uWeight!.value = 1;
-      this.draw(this.up, this.levels[i]!);
+      this.up.tSrc.value = from.texture;
+      this.up.uTexel.value.set(1 / from.width, 1 / from.height);
+      this.draw(this.up.mat, this.levels[i]!);
     }
     r.autoClear = auto;
   }
 
-  private draw(material: ShaderMaterial, target: WebGLRenderTarget | null): void {
+  private draw(material: NodeMaterial, target: RenderTarget | null): void {
     this.quad.material = material;
     this.renderer.setRenderTarget(target);
-    this.renderer.render(this.quadScene, this.quadCamera);
+    this.quad.render(this.renderer);
   }
 
   dispose(): void {
+    HDR_GAIN.value = 1;
+    atmoUniforms.hdrGain.value = 1;
+    this.taa.dispose();
+    this.seaRefl.dispose();
+    this.autoExp.dispose();
+    this.sceneTarget.depthTexture?.dispose();
     this.sceneTarget.dispose();
+    this.aoRawRT?.dispose();
+    this.aoBlurHRT?.dispose();
+    this.aoBlurRT?.dispose();
     for (const l of this.levels) l.dispose();
-    for (const m of [this.downFirst, this.down, this.up, this.composite]) m.dispose();
+    for (const m of [this.aoContact.mat, this.aoBlur.mat, this.downFirst.mat, this.down.mat, this.up.mat, this.clearCover, this.compositeMat]) m.dispose();
     this.quad.geometry.dispose();
   }
 }
+
+export type { Vector3 };

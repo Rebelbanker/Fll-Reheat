@@ -1,17 +1,21 @@
 import {
-  BackSide, BufferAttribute, BufferGeometry, Color, DirectionalLight, FogExp2, GLSL3, HalfFloatType, HemisphereLight,
-  LinearFilter, Matrix4, Mesh, NearestFilter, NoBlending, OrthographicCamera, RGBAFormat, Scene, ShaderMaterial, SphereGeometry,
-  UnsignedByteType, Vector2, Vector3, WebGLRenderTarget, type PerspectiveCamera, type WebGLRenderer,
+  Color, DataTexture, DirectionalLight, FogExp2, HalfFloatType, HemisphereLight, LinearFilter, Matrix4, Mesh, NearestFilter,
+  RGBAFormat, Scene, SphereGeometry, UnsignedByteType, Vector2, Vector3, Vector4, type PerspectiveCamera,
 } from 'three';
+import { QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
+import { uniform } from 'three/tsl';
 import { BASE_HAZE_FOG, DEFAULT_WEATHER_ID, WeatherSystem, cloudThickness, cloudTop, layerNoise, nextWeatherId, smoothstep, weatherPreset, type WeatherMap, type WeatherState } from '../sim';
 import {
-  CLOUD_COMPOSITE_FRAGMENT, CLOUD_DENOISE_FRAGMENT, CLOUD_DENOISE_VERTEX, CLOUD_MARCH_VERTEX, CLOUD_VERTEX, cloudSkyFragment,
+  createCloudCompositeMaterial, createCloudDenoiseMaterial, createCloudMarchMaterial,
+  type CloudCompositeNodes, type CloudDenoiseNodes,
 } from './cloudShader';
-import { getCloudVolumeTextures, sampleShapeVolume3D, type CloudVolumeTextures } from './cloudVolumes';
+import { getCloudVolumeTextures, sampleShapeVolume3D, upgradeCloudVolumesWebGPU, type CloudVolumeTextures } from './cloudVolumes';
 import type { Ocean } from './ocean';
 import type { SeaState } from './oceanSpectrum';
 import { Rain } from './rain';
-import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather } from './sky';
+import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, updateSkySunStrength } from './sky';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
 import { makeWeatherUniforms, setCloudLayers, weatherMapTexture, type WeatherUniforms } from './weatherUniforms';
 
 const SUN_LIGHT_DAY = new Color('#fff0d8');
@@ -25,18 +29,27 @@ const GRADE_LOW_SUN = new Color(1.0, 0.7, 0.48);
 const GRADE_NIGHT = new Color(0.55, 0.7, 1.0);
 
 // The weather as the player sees it. The simulation owns the weather itself (src/sim/weather.ts: wind, cloud layers, rain); this module is the
-// bridge to the picture. Every frame it hands the cloud layers to the shaders, tints the sky, haze and sea for the weather, dims the sun when
+// bridge to the picture. Every frame it hands the cloud layers to the TSL nodes, tints the sky, haze and sea for the weather, dims the sun when
 // cloud is in front of it, thickens the fog in rain and inside cloud, and draws the rain.
-//
-// One weather, one set of numbers: the clouds you see are the clouds that shade the ground and the sea, that you fly through, that rain on you and
-// that carry the wind's direction.
 
-export type CloudQuality = 'off' | 'low' | 'medium' | 'high';
-/** Steps along each line of sight in the half-resolution volumetric cloud pass (smoothed by 3x3 depth-aware denoiser). */
-const STEPS: Record<Exclude<CloudQuality, 'off'>, number> = { low: 18, medium: 26, high: 36 };
-const MAX_STEPS = 36;
-const MAX_CLOUD_W = 960;
-const MAX_CLOUD_H = 540;
+export type CloudQuality = 'off' | 'low' | 'medium' | 'high' | 'ultra';
+
+interface CloudTierCfg {
+  scale: number;
+  maxW: number;
+  maxH: number;
+  steps: number;
+  sunTaps: number;
+  crepuscular: number;
+  detail: number;
+}
+
+const CLOUD_TIER_CFG: Record<Exclude<CloudQuality, 'off'>, CloudTierCfg> = {
+  low: { scale: 0.35, maxW: 640, maxH: 360, steps: 24, sunTaps: 2, crepuscular: 0.0, detail: 0.65 },
+  medium: { scale: 0.50, maxW: 960, maxH: 540, steps: 44, sunTaps: 4, crepuscular: 0.35, detail: 1.0 },
+  high: { scale: 0.65, maxW: 1280, maxH: 720, steps: 68, sunTaps: 5, crepuscular: 0.70, detail: 1.0 },
+  ultra: { scale: 0.75, maxW: 1600, maxH: 900, steps: 92, sunTaps: 6, crepuscular: 1.0, detail: 1.0 },
+};
 
 /** Normal clear-day haze (the fog density the game has always had); weather scales it. */
 // The same haze the sensors see (src/sim/sensors/transmission.ts), so what you can see and what a TV seeker can see agree.
@@ -45,6 +58,9 @@ const BASE_FOG = BASE_HAZE_FOG;
 const CLOUD_FOG = 0.0038;
 const CLOUD_FOG_COLOUR = new Color('#dce4ee');
 const CLOUD_RADIUS_M = 90000;
+
+const DUMMY_BLACK = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+DUMMY_BLACK.needsUpdate = true;
 
 export interface WeatherOptions {
   /** Which weather to start in (`showers` unless asked otherwise). */
@@ -122,7 +138,6 @@ export class WeatherRig {
   private sunLight: DirectionalLight | null = null;
   private hemi: HemisphereLight | null = null;
   private fog: FogExp2 | null = null;
-  private skyMaterial: ShaderMaterial | null = null;
   private sunEnu = new Vector3(SUN_DIRECTION.x, -SUN_DIRECTION.z, SUN_DIRECTION.y);
   private camVel = new Vector3();
   private prevCam = new Vector3();
@@ -134,22 +149,31 @@ export class WeatherRig {
   private overcast = 0;
   private wet = 0;
   private rainNow = 0;
+  /** Distant rain curtains and rainbows on or off (for the check tools; the rain option switches them off as well). */
+  curtains = true;
+  /** For the check tools: multiplies the rain amount the curtains use (1 is the real amount). */
+  curtainBoost = 1;
+  /** For the check tools: 1 pretends the sun reaches the rain everywhere, so a rainbow shows. */
+  bowForce = 0;
+  /** Test switch (Build G3): 0 to 1, makes the ground and air wet whatever the weather (for looking at wet-ground reflections without waiting for a shower). */
+  wetForce = 0;
   private inCloud = 0;
   private localHaze = 1;
   private localLabel = '';
   private seaSwapInS: number | null = null;
   private seaSwapState: SeaState | null = null;
+  private quality: CloudQuality;
   private steps: number;
+  private readonly uCloudCfg = uniform(new Vector4(44, 4, 0.35, 1.0));
 
-  // Half-resolution volumetric cloud render pipeline (Pass 1 MRT raymarch -> Pass 2 MRT denoise + TAA -> Pass 3 composite).
+  // Volumetric cloud pipeline (Pass 1 MRT raymarch -> Pass 2 MRT denoise + TAA -> Pass 3 composite).
   private readonly cloudMarchScene = new Scene();
   private readonly cloudMarchMesh: Mesh;
-  private readonly cloudDenoiseScene = new Scene();
-  private readonly cloudDenoiseCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly cloudDenoiseMat: ShaderMaterial;
-  private readonly cloudCompositeMat: ShaderMaterial;
-  private cloudRawRT: WebGLRenderTarget | null = null;
-  private cloudHistRT: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
+  private readonly cloudDenoiseQuad: QuadMesh;
+  private readonly cloudDenoise: CloudDenoiseNodes;
+  private readonly cloudComposite: CloudCompositeNodes;
+  private cloudRawRT: RenderTarget | null = null;
+  private cloudHistRT: [RenderTarget, RenderTarget] | null = null;
   private cloudHistIdx = 0;
   private cloudHasHistory = false;
   private cloudFrame = 0;
@@ -164,75 +188,33 @@ export class WeatherRig {
   private readonly volumes: CloudVolumeTextures;
 
   constructor(opts: WeatherOptions) {
-    this.opts = opts;
+    this.opts = { ...opts };
+    this.quality = opts.clouds;
     const wxMap = opts.clouds === 'off' ? null : (opts.weatherMap ?? null);
     this.system = new WeatherSystem(resolveWeather(opts), undefined, wxMap);
     this.volumes = getCloudVolumeTextures();
     this.uniforms = makeWeatherUniforms(this.system.noise, wxMap);
-    this.steps = STEPS[opts.clouds === 'off' ? 'low' : opts.clouds];
+    const tier = CLOUD_TIER_CFG[opts.clouds === 'off' ? 'low' : opts.clouds];
+    this.steps = tier.steps;
+    this.uCloudCfg.value.set(tier.steps, tier.sunTaps, tier.crepuscular, tier.detail);
     if (opts.frozenS !== null) this.system.advance(Math.max(0, opts.frozenS));
+    syncWeatherTslNodes(this.uniforms);
 
     const sphereGeo = new SphereGeometry(CLOUD_RADIUS_M, 48, 24);
 
-    // Pass 1: half-res MRT volumetric raymarch (GLSL3)
-    const marchMat = new ShaderMaterial({
-      glslVersion: GLSL3,
-      side: BackSide,
-      transparent: false,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      fog: false,
-      uniforms: this.uniforms,
-      vertexShader: CLOUD_MARCH_VERTEX,
-      fragmentShader: cloudSkyFragment(MAX_STEPS),
-    });
+    // Pass 1: volumetric TSL MRT raymarch
+    const marchMat = createCloudMarchMaterial(this.uCloudCfg);
     this.cloudMarchMesh = new Mesh(sphereGeo, marchMat);
     this.cloudMarchMesh.frustumCulled = false;
     this.cloudMarchScene.add(this.cloudMarchMesh);
 
-    // Pass 2: half-res GLSL3 MRT spatial 3x3 denoise + alpha-weighted smooth depth + camera-reprojected TAA
-    const tri = new BufferGeometry();
-    tri.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    this.cloudDenoiseMat = new ShaderMaterial({
-      glslVersion: GLSL3,
-      depthTest: false,
-      depthWrite: false,
-      fog: false,
-      blending: NoBlending,
-      uniforms: {
-        uCloudRaw: { value: null },
-        uCloudDepth: { value: null },
-        uCloudHist: { value: null },
-        uCloudHistDepth: { value: null },
-        uCloudTexel: { value: new Vector2(1 / 640, 1 / 360) },
-        uInvCurrVP: { value: new Matrix4() },
-        uPrevVP: { value: new Matrix4() },
-        uHasHistory: { value: 0 },
-      },
-      vertexShader: CLOUD_DENOISE_VERTEX,
-      fragmentShader: CLOUD_DENOISE_FRAGMENT,
-    });
-    const denoiseQuad = new Mesh(tri, this.cloudDenoiseMat);
-    denoiseQuad.frustumCulled = false;
-    this.cloudDenoiseScene.add(denoiseQuad);
+    // Pass 2: MRT spatial 3x3 bilateral denoise + variance-bounded camera-reprojected TAA
+    this.cloudDenoise = createCloudDenoiseMaterial(DUMMY_BLACK);
+    this.cloudDenoiseQuad = new QuadMesh(this.cloudDenoise.material);
 
-    // Pass 3: full-res main-scene composite with hardware bilinear upsample + exact gl_FragDepth
-    this.cloudCompositeMat = new ShaderMaterial({
-      side: BackSide,
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      fog: false,
-      uniforms: {
-        uCloudSmooth: { value: null },
-        uCloudDepth: { value: null },
-        uCloudViewport: { value: new Vector2(1280, 720) },
-      },
-      vertexShader: CLOUD_VERTEX,
-      fragmentShader: CLOUD_COMPOSITE_FRAGMENT,
-    });
-    this.clouds = new Mesh(sphereGeo, this.cloudCompositeMat);
+    // Pass 3: full-res main-scene premultiplied composite with hardware depth occlusion
+    this.cloudComposite = createCloudCompositeMaterial(DUMMY_BLACK);
+    this.clouds = new Mesh(sphereGeo, this.cloudComposite.material);
     this.clouds.frustumCulled = false;
     this.clouds.renderOrder = 10;
     this.clouds.visible = opts.clouds !== 'off';
@@ -244,16 +226,48 @@ export class WeatherRig {
     this.localLabel = this.system.localLabelAt(0, 0);
   }
 
+  get cloudQuality(): CloudQuality {
+    return this.quality;
+  }
+
+  /** Change volumetric cloud tier live (adjusts raymarch steps, sun taps, crepuscular rays, and render scale). */
+  setQuality(q: CloudQuality): void {
+    if (this.quality === q) return;
+    const wasOff = this.quality === 'off';
+    this.quality = q;
+    this.opts.clouds = q;
+    this.clouds.visible = q !== 'off';
+    if (q === 'off') {
+      for (const l of this.system.state.layers) l.cover = 0;
+      this.cloudHasHistory = false;
+      return;
+    }
+    if (wasOff) {
+      this.system.set(resolveWeather({ ...this.opts, preset: this.id, clouds: q }));
+    }
+    const tier = CLOUD_TIER_CFG[q];
+    this.steps = tier.steps;
+    this.uCloudCfg.value.set(tier.steps, tier.sunTaps, tier.crepuscular, tier.detail);
+    this.cloudHasHistory = false;
+  }
+
   /**
-   * Renders the half-resolution volumetric cloud pass and 3x3 depth-aware denoiser into offscreen targets.
+   * Renders the scaled volumetric cloud pass and 3x3 depth-aware denoiser into offscreen targets.
    * Call once per frame immediately before `renderer.render(scene, camera)`.
    */
-  renderClouds(renderer: WebGLRenderer, camera: PerspectiveCamera): void {
-    if (!this.clouds.visible) return;
+  renderClouds(renderer: WebGPURenderer, camera: PerspectiveCamera): void {
+    if (!this.clouds.visible || this.quality === 'off') return;
+    if (upgradeCloudVolumesWebGPU(renderer, this.volumes)) {
+      this.uniforms.uWxShape3D.value = this.volumes.shape;
+      this.uniforms.uWxDetail3D.value = this.volumes.detail;
+      syncWeatherTslNodes(this.uniforms);
+    }
+
+    const tier = CLOUD_TIER_CFG[this.quality];
     renderer.getDrawingBufferSize(this.vpSize);
     const fullW = Math.max(this.vpSize.x, 2);
     const fullH = Math.max(this.vpSize.y, 2);
-    const scale = Math.min(0.5, MAX_CLOUD_W / fullW, MAX_CLOUD_H / fullH);
+    const scale = Math.min(tier.scale, tier.maxW / fullW, tier.maxH / fullH);
     const cw = Math.max(Math.round(fullW * scale), 120);
     const ch = Math.max(Math.round(fullH * scale), 68);
 
@@ -261,12 +275,10 @@ export class WeatherRig {
       this.cloudRawRT?.dispose();
       this.cloudHistRT?.[0].dispose();
       this.cloudHistRT?.[1].dispose();
-      const hasFloat = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
-      const rtType = hasFloat ? HalfFloatType : UnsignedByteType;
       const makeMrt = (depthFilter: typeof NearestFilter | typeof LinearFilter) => {
-        const rt = new WebGLRenderTarget(cw, ch, {
+        const rt = new RenderTarget(cw, ch, {
           count: 2,
-          type: rtType,
+          type: HalfFloatType,
           format: RGBAFormat,
           depthBuffer: false,
           stencilBuffer: false,
@@ -274,17 +286,18 @@ export class WeatherRig {
           magFilter: LinearFilter,
           generateMipmaps: false,
         });
+        rt.textures[0]!.name = 'output';
+        rt.textures[1]!.name = 'dist';
         rt.textures[1]!.minFilter = depthFilter;
         rt.textures[1]!.magFilter = depthFilter;
         return rt;
       };
-      // Pass 1 raw depth uses NearestFilter; Pass 2 outputs alpha-weighted smooth depth that interpolates cleanly!
       this.cloudRawRT = makeMrt(NearestFilter);
       this.cloudHistRT = [makeMrt(LinearFilter), makeMrt(LinearFilter)];
       this.cloudHistIdx = 0;
       this.cloudHasHistory = false;
-      this.cloudDenoiseMat.uniforms.uCloudRaw!.value = this.cloudRawRT.textures[0];
-      this.cloudDenoiseMat.uniforms.uCloudDepth!.value = this.cloudRawRT.textures[1];
+      this.cloudDenoise.uCloudRaw.value = this.cloudRawRT.textures[0]!;
+      this.cloudDenoise.uCloudDepth.value = this.cloudRawRT.textures[1]!;
     }
 
     camera.updateMatrixWorld();
@@ -293,18 +306,17 @@ export class WeatherRig {
     this.tmpCurrViewRot.elements[13] = 0;
     this.tmpCurrViewRot.elements[14] = 0;
     this.tmpCurrVP.multiplyMatrices(camera.projectionMatrix, this.tmpCurrViewRot);
-    (this.cloudDenoiseMat.uniforms.uInvCurrVP!.value as Matrix4).copy(this.tmpCurrVP).invert();
+    this.cloudDenoise.uInvCurrVP.value.copy(this.tmpCurrVP).invert();
 
     this.tmpCamDelta.subVectors(camera.position, this.prevCamPos);
     const validHist = this.cloudHasHistory && this.tmpCamDelta.lengthSq() < 2500 * 2500;
     if (validHist) {
-      // Camera-relative previous view matrix (zero float32 precision loss even 800+ km offshore).
       this.tmpCamDelta.applyMatrix4(this.prevViewRot);
       this.tmpPrevViewRel.copy(this.prevViewRot);
       this.tmpPrevViewRel.elements[12] = this.tmpCamDelta.x;
       this.tmpPrevViewRel.elements[13] = this.tmpCamDelta.y;
       this.tmpPrevViewRel.elements[14] = this.tmpCamDelta.z;
-      (this.cloudDenoiseMat.uniforms.uPrevVP!.value as Matrix4).multiplyMatrices(this.prevProj, this.tmpPrevViewRel);
+      this.cloudDenoise.uPrevVP.value.multiplyMatrices(this.prevProj, this.tmpPrevViewRel);
     }
 
     const readRT = this.cloudHistRT[this.cloudHistIdx]!;
@@ -312,13 +324,13 @@ export class WeatherRig {
     const writeRT = this.cloudHistRT[writeIdx]!;
 
     this.uniforms.uWxFrame.value = this.cloudFrame;
-    this.cloudDenoiseMat.uniforms.uCloudHist!.value = readRT.textures[0];
-    this.cloudDenoiseMat.uniforms.uCloudHistDepth!.value = readRT.textures[1];
-    this.cloudDenoiseMat.uniforms.uHasHistory!.value = validHist ? 1 : 0;
-    (this.cloudDenoiseMat.uniforms.uCloudTexel!.value as Vector2).set(1 / cw, 1 / ch);
-    (this.cloudCompositeMat.uniforms.uCloudViewport!.value as Vector2).set(fullW, fullH);
-    this.cloudCompositeMat.uniforms.uCloudSmooth!.value = writeRT.textures[0];
-    this.cloudCompositeMat.uniforms.uCloudDepth!.value = writeRT.textures[1];
+    syncWeatherTslNodes(this.uniforms);
+    this.cloudDenoise.uCloudHist.value = readRT.textures[0]!;
+    this.cloudDenoise.uCloudHistDepth.value = readRT.textures[1]!;
+    this.cloudDenoise.uHasHistory.value = validHist ? 1 : 0;
+    this.cloudDenoise.uCloudTexel.value.set(1 / cw, 1 / ch);
+    this.cloudComposite.uCloudSmooth.value = writeRT.textures[0]!;
+    this.cloudComposite.uCloudDepth.value = writeRT.textures[1]!;
     this.cloudMarchMesh.position.copy(camera.position);
 
     const prevRT = renderer.getRenderTarget();
@@ -327,7 +339,7 @@ export class WeatherRig {
     renderer.setRenderTarget(this.cloudRawRT);
     renderer.render(this.cloudMarchScene, camera);
     renderer.setRenderTarget(writeRT);
-    renderer.render(this.cloudDenoiseScene, this.cloudDenoiseCam);
+    this.cloudDenoiseQuad.render(renderer);
     renderer.setRenderTarget(prevRT);
     renderer.autoClear = prevAutoClear;
 
@@ -346,6 +358,7 @@ export class WeatherRig {
     this.uniforms.uWxMap.value.dispose();
     this.uniforms.uWxMap.value = weatherMapTexture(nextMap);
     this.uniforms.uWxMapOn.value = nextMap ? 1 : 0;
+    syncWeatherTslNodes(this.uniforms);
   }
 
   /** Hands the rig the parts of the scene it tunes. Call once after they exist. */
@@ -354,7 +367,6 @@ export class WeatherRig {
     this.sunLight = parts.sun;
     this.hemi = parts.hemi;
     this.fog = parts.fog;
-    this.skyMaterial = parts.sky.material as ShaderMaterial;
     parts.scene.add(this.clouds);
     parts.scene.add(this.rain.mesh);
   }
@@ -515,7 +527,7 @@ export class WeatherRig {
     this.localLabel = sys.localLabelAt(camE, camN);
     // Wet air: rain here, plus a share of the dull light of a rainy sky that is closed overall.
     const localRainFactor = sys.localRainFactorAt(camE, camN);
-    const wetSky = Math.min(1, Math.max(this.rainNow, localRainFactor * Math.pow(this.overcast, 3) * 0.6));
+    const wetSky = Math.min(1, Math.max(this.rainNow, localRainFactor * Math.pow(this.overcast, 3) * 0.6, this.wetForce));
     this.wet = smooth(this.wet, wetSky, dt, 1.5);
 
     // Colours of the sky, the haze, the sea's reflection and the sun's light (these shared colours drive the sky, the sea and the fog together).
@@ -547,7 +559,7 @@ export class WeatherRig {
       this.hemi.color.copy(HEMI_SKY_DAY).lerp(HEMI_SKY_NIGHT, 1 - light.day).lerp(HEMI_SKY_DUSK, light.twilight * 0.35);
       this.hemi.groundColor.copy(HEMI_GROUND_DAY).lerp(HEMI_GROUND_NIGHT, 1 - light.day);
     }
-    if (this.skyMaterial) (this.skyMaterial.uniforms.sunStrength as { value: number }).value = 1 - 0.5 * this.wet;
+    updateSkySunStrength(1 - 0.5 * this.wet);
 
     // The cloud shader.
     f.camera.getWorldDirection(this.forward);
@@ -561,9 +573,14 @@ export class WeatherRig {
     u.uWxHaze.value.copy(HORIZON);
     u.uWxZenith.value.copy(ZENITH);
     u.uWxTime.value = this.clock;
+    atmoUniforms.time.value = this.clock;
     const fov = (f.camera.fov * Math.PI) / 180;
     const hazeDensity = BASE_FOG * this.localHaze * (1 + 2.6 * this.wet) * 0.42;
     u.uWxView.value.set(hazeDensity, (2 * Math.tan(fov / 2)) / Math.max(f.viewportPx, 1), this.steps, 1 - 0.30 * this.wet);
+    syncWeatherTslNodes(u);
+    // Rain curtains in the distance follow the same rain amount as the simulation (sim/weather.ts rainAt).
+    wxTslUniforms.rainK.value = this.opts.rain && this.curtains ? (u.uWxMapOn.value >= 0.5 ? 1.15 : sys.state.rain) * this.curtainBoost : 0;
+    wxTslUniforms.bowForce.value = this.bowForce;
     this.clouds.position.copy(cam);
 
     // Rain.

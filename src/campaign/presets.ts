@@ -1,6 +1,6 @@
 import type { DifficultyId } from './theater';
 import {
-  computeNatoAirSuperiorityPct, ensureCampaignAccounting, formatCampaignClock, frontPosition, newCampaign,
+  computeNatoAirSuperiorityPct, ensureCampaignAccounting, ensureSovietSupplyConvoys, formatCampaignClock, frontPosition, newCampaign,
   offloadAmphibiousWave, spawnCapturedAirfieldFacilities, spawnVdvAirhead, stageAirheadAircraft,
 } from './state';
 import { resolveCampaignTurn } from './turnResolver';
@@ -62,6 +62,7 @@ export function createCampaignAtStage(
   const nPos3 = frontPosition(north);
   const vdvCol = c.formations.find((f) => f.id === 'vdv-bieg-armour');
   if (vdvCol) { vdvCol.x = nPos3.x; vdvCol.y = nPos3.y; }
+  ensureSovietSupplyConvoys(c);
   c.natoAirSuperiorityPct = computeNatoAirSuperiorityPct(c);
   c.history.unshift(`${clk3.dateLabel} ${clk3.zuluTime} — [DEV STAGE 3] 61st Naval Infantry landed at Hornafjörður (BIHN); BIEG now at FIGHTER-OPS (Su-27S/MiG-29/Su-25). Zero NATO ground forces.`);
   if (stageId === 'stage-3-beachhead') return c;
@@ -87,6 +88,7 @@ export function createCampaignAtStage(
     const p = frontPosition(fr);
     for (const fm of c.formations) if (fm.frontId === fr.id && fm.kind === 'armour-column') { fm.x = p.x; fm.y = p.y; }
   }
+  ensureSovietSupplyConvoys(c);
   c.history.unshift(`${clk4.dateLabel} ${clk4.zuluTime} — [DEV STAGE 4] Akureyri (BIAR) fell to Soviets! Friendly diverts now restricted to BIKF, BIRK & BIIS.`);
   if (stageId === 'stage-4-akureyri') return c;
 
@@ -103,6 +105,7 @@ export function createCampaignAtStage(
     const p = frontPosition(fr);
     for (const fm of c.formations) if (fm.frontId === fr.id && fm.kind === 'armour-column') { fm.x = p.x; fm.y = p.y; }
   }
+  ensureSovietSupplyConvoys(c);
   c.history.unshift(`${clk5.dateLabel} ${clk5.zuluTime} — [DEV STAGE 5] CRITICAL: Soviet spearhead at Hellisheiði Pass (~22 km from Reykjavík)!`);
   if (stageId === 'stage-5-last-stand') return c;
 

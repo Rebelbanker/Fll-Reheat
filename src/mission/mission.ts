@@ -11,6 +11,10 @@ import {
   DEFAULT_REALISM, applyRealismParams, realismFromParams, sanitizeRealism,
   type RealismSettings,
 } from './realism';
+import {
+  GRAPHICS_TIER_HINTS, graphicsProfileToParams, normalizeGraphicsTier, resolveGraphicsProfile, sanitizeGraphicsOverrides,
+  type GraphicsOverrides, type GraphicsTier,
+} from './graphics';
 
 /** Player-flyable aircraft available in both Operation Northern Watch Campaign and Quick Start / Free Flight. */
 export interface AircraftChoice {
@@ -48,7 +52,7 @@ export type StartMode = string;
 /** The airfield a flight starts from unless the choice says another (Keflavik). */
 export const DEFAULT_AIRFIELD = 'BIKF';
 export type FuelChoice = 'light' | 'standard' | 'full';
-export type GraphicsChoice = 'fast' | 'balanced' | 'best';
+export type GraphicsChoice = GraphicsTier;
 
 export const FT_M = 0.3048;
 export const KT_MS = 0.514444;
@@ -82,6 +86,8 @@ export interface MissionChoice {
   realism?: RealismSettings;
   /** Optional alternate livery / squadron skin id (e.g. '617-arctic', '16-sqn', '41-sqn'). */
   skin?: string;
+  /** Optional per-subsystem graphics overrides from the collapsible Advanced drawer. */
+  graphicsOverrides?: GraphicsOverrides;
 }
 
 /** Resolve effective realism settings for a MissionChoice (falling back to Normal SF2 defaults). */
@@ -94,7 +100,7 @@ export function realismForChoice(choice: MissionChoice): RealismSettings {
 export const DEFAULT_LOADOUT = 'sidewinders';
 
 export function defaultChoice(): MissionChoice {
-  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', airfield: DEFAULT_AIRFIELD, place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'balanced', timeOfDay: DEFAULT_TIME_OF_DAY_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
+  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', airfield: DEFAULT_AIRFIELD, place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'medium', timeOfDay: DEFAULT_TIME_OF_DAY_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
 }
 
 /** A loadout as the screen shows it (built by main.ts from the aircraft file and the weapon files). */
@@ -239,16 +245,13 @@ export function fuelKgFor(choice: FuelChoice, mass: { fuelCapacityKg: number; de
  * the web address does not already name, so `?clouds=low` still works on top of any level.
  */
 export const GRAPHICS_PRESETS: Record<GraphicsChoice, Record<string, string>> = {
-  fast: { clouds: 'low', oceanq: 'low', detail: '0', scenery: 'low', pr: '1', post: '0', airfx: 'low', shadows: 'off' },
-  balanced: {},
-  best: { clouds: 'high', oceanq: 'high', shadows: 'high', scenery: 'high' },
+  low: graphicsProfileToParams('low'),
+  medium: graphicsProfileToParams('medium'),
+  high: graphicsProfileToParams('high'),
+  ultra: graphicsProfileToParams('ultra'),
 };
 
-export const GRAPHICS_HINTS: Record<GraphicsChoice, string> = {
-  fast: 'Lower-quality clouds and sea, no ground detail, thinner and simpler forests (no swaying, no tree shadows) and a shorter reach for the detailed ground, roads and buildings, no glow, soft highlights, engine heat shimmer or sun shadows (just a soft patch under the aircraft), no vapour cone at Mach 1, and drawn at normal rather than Retina sharpness. Pick this if the frame rate drops.',
-  balanced: 'The way the game normally looks, with dense forests to 800 m and sparser ones to 3 km, glow round bright lights, a soft roll-off in the brightest highlights, heat shimmer behind the engines, vapour at the wingtips and at Mach 1, and sun shadows on the aircraft and the runway.',
-  best: 'Finest clouds and waves, sharper shadows, and the richest scenery: denser forests of fuller trees out to 4.5 km, and the detailed ground, roads and buildings drawn well out beyond the standard distances. Needs a strong graphics card.',
-};
+export const GRAPHICS_HINTS: Record<GraphicsChoice, string> = GRAPHICS_TIER_HINTS;
 
 export const FUEL_HINTS: Record<FuelChoice, string> = {
   light: 'About 5,200 kg. A quick take-off and a short flight.',
@@ -290,14 +293,13 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'tod', 'load', 'target', 'skin'] as const;
+export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'clouds', 'shadows', 'oceanq', 'scenery', 'resscale', 'bloom', 'pr', 'airfx', 'tod', 'load', 'target', 'skin'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
 export const isRunwayEndId = (v: unknown): v is string => typeof v === 'string' && /^(0[1-9]|[12]\d|3[0-6])[LRC]?$/.test(v);
 const isStart = (v: unknown): v is StartMode => v === 'auto' || v === 'air' || v === 'ip' || isRunwayEndId(v);
 const isFuel = (v: unknown): v is FuelChoice => v === 'light' || v === 'standard' || v === 'full';
-const isGraphics = (v: unknown): v is GraphicsChoice => v === 'fast' || v === 'balanced' || v === 'best';
 
 /** Make a usable choice out of anything (for example what was saved last time): every field is checked, anything wrong falls back to the default. */
 export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice()): MissionChoice {
@@ -310,7 +312,11 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (typeof r.place === 'string' && placeById(r.place)) out.place = r.place;
   if (typeof r.altitudeFt === 'number' && (START_ALTITUDES_FT as readonly number[]).includes(r.altitudeFt)) out.altitudeFt = r.altitudeFt;
   if (isFuel(r.fuel)) out.fuel = r.fuel;
-  if (isGraphics(r.graphics)) out.graphics = r.graphics;
+  const gNorm = normalizeGraphicsTier(r.graphics);
+  if (gNorm) out.graphics = gNorm;
+  const ov = sanitizeGraphicsOverrides(r.graphicsOverrides);
+  if (ov) out.graphicsOverrides = ov;
+  else delete out.graphicsOverrides;
   if (typeof r.timeOfDay === 'string' && timeOfDayPreset(r.timeOfDay)) out.timeOfDay = r.timeOfDay;
   if (typeof r.loadout === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.loadout)) out.loadout = r.loadout;
   if (typeof r.target === 'string' && (r.target === 'none' || parseTargetChoice(r.target))) out.target = r.target;
@@ -354,6 +360,20 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   if (fuel) raw.fuel = fuel;
   const gfx = params.get('gfx');
   if (gfx) raw.graphics = gfx;
+  const targetTier = normalizeGraphicsTier(gfx) ?? base.graphics;
+  const baseProf = resolveGraphicsProfile(targetTier);
+  const ovRaw: Record<string, unknown> = {};
+  if (params.has('clouds') && params.get('clouds') !== baseProf.clouds) ovRaw.clouds = params.get('clouds');
+  if (params.has('shadows') && params.get('shadows') !== baseProf.shadows) ovRaw.shadows = params.get('shadows');
+  if (params.has('oceanq') && params.get('oceanq') !== baseProf.ocean) ovRaw.ocean = params.get('oceanq');
+  if (params.has('scenery') && params.get('scenery') !== baseProf.scenery) ovRaw.scenery = params.get('scenery');
+  if (params.has('resscale') && Number(params.get('resscale')) !== baseProf.resolutionScale) {
+    ovRaw.resolutionScale = Number(params.get('resscale'));
+  }
+  if (Object.keys(ovRaw).length > 0) {
+    const ov = sanitizeGraphicsOverrides(ovRaw);
+    if (ov) raw.graphicsOverrides = ov;
+  }
   const tod = params.get('tod');
   if (tod) raw.timeOfDay = tod;
   const load = params.get('load');
@@ -411,16 +431,18 @@ export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): 
   out.set('load', choice.loadout);
   if (choice.target === 'none') out.delete('target');
   else out.set('target', choice.target);
-  for (const [k, v] of Object.entries(GRAPHICS_PRESETS[choice.graphics])) if (!urlParams.has(k)) out.set(k, v);
+  for (const [k, v] of Object.entries(graphicsProfileToParams(choice.graphics, choice.graphicsOverrides))) {
+    if (!urlParams.has(k)) out.set(k, v);
+  }
   return out;
 }
 
-/** The options a bare `?gfx=fast` (with no screen) means: fill in the level's options the address does not already have. */
+/** The options a bare `?gfx=...` (with no screen) means: fill in the level's options the address does not already have. */
 export function applyGraphicsParam(params: URLSearchParams): URLSearchParams {
-  const g = params.get('gfx');
-  if (!isGraphics(g)) return params;
+  const g = normalizeGraphicsTier(params.get('gfx'));
+  if (!g) return params;
   const out = new URLSearchParams(params);
-  for (const [k, v] of Object.entries(GRAPHICS_PRESETS[g])) if (!out.has(k)) out.set(k, v);
+  for (const [k, v] of Object.entries(graphicsProfileToParams(g))) if (!out.has(k)) out.set(k, v);
   return out;
 }
 

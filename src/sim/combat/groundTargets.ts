@@ -10,8 +10,9 @@ import type { Vec3 } from '../vec';
 // A bomb that goes off buried (a delay fuze) is worth more against hard targets and much less against soft ones. These numbers are estimates made
 // for the game, not from any weapons-effects manual.
 
-export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'spaag' | 'bunker' | 'hangar' | 'runway' | 'infrastructure' | 'ship' | 'marker';
+export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'spaag' | 'bunker' | 'hangar' | 'runway' | 'infrastructure' | 'aircraft' | 'ship' | 'marker';
 export type GroundFaction = 'nato' | 'soviet' | 'neutral';
+export type GroundKiller = 'player' | 'wingman' | 'allied' | 'soviet';
 
 export interface GroundTargetType {
   id: string;
@@ -77,9 +78,33 @@ export interface GroundTarget {
     active: boolean;
     done: boolean;
   };
+  /** Parked QRA aircraft metadata: links an apron ground target to its live QRA scramble flight. */
+  qraAircraftId?: string;
+  qraAirfieldId?: string;
+  qraPairId?: string;
+  /** Who dealt the killing blow (separates player/wingman score from Allied/Soviet ground & CAS kills). */
+  killedBy?: GroundKiller;
+  /** Rear-area logistics shuttle oscillating along a Route 1 front corridor between airhead/beachhead and spearhead. */
+  supplyShuttle?: {
+    convoyId: string;
+    minPct: number;
+    maxPct: number;
+    direction: 1 | -1; // 1 = west toward spearhead, -1 = east back to airhead/beachhead
+    waitRemainingS: number;
+  };
+  /** Ship-to-shore amphibious landing craft shuttle (Aist LCAC / Ondatra LCM) oscillating between anchored LSTs and beachhead. */
+  amphibShuttle?: {
+    shipX: number;
+    shipY: number;
+    beachX: number;
+    beachY: number;
+    speedMs: number;
+    leg: 'to-beach' | 'unloading' | 'to-ship' | 'loading';
+    waitRemainingS: number;
+  };
 }
 
-const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'ship', 'marker'];
+const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'aircraft', 'ship', 'marker'];
 const FACTIONS: GroundFaction[] = ['nato', 'soviet', 'neutral'];
 
 const num = (v: unknown, what: string, where: string, min = -Infinity): number => {

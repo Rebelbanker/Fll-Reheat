@@ -29,7 +29,8 @@ export interface CombatEventRouterContext {
   crewComms: {
     emit(msg: { callsign: string; text: string; spoken: string; priority: 'normal' | 'urgent' }, nowMs: number): void;
   };
-  radioChatter: Pick<RadioChatterDirector, 'notifyNatoSamLaunch' | 'notifyNatoSamHit'>;
+  radioChatter: Pick<RadioChatterDirector, 'notifyNatoSamLaunch' | 'notifyNatoSamHit'>
+    & Partial<Pick<RadioChatterDirector, 'notifyAiTakeoff' | 'notifyAiApproach' | 'notifyAiLanded'>>;
   sortieLog: SortieLog;
   onTacviewFlash?: (flash: TacviewFlash) => void;
   addCockpitImpulse: (strength: number) => void;
@@ -86,7 +87,32 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (!e.byId) sortieLog.recordPlayerKill(simState.time, domain, e.name, 'Ordnance hit');
       else if (e.byId === WINGMAN) sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.name, false);
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'kill', label: `KILL ${e.name.slice(0, 14)}` });
-      hud.flash(`${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
+      if (!e.byId || e.byId === WINGMAN || distTo(e.pos) <= 25_000) {
+        hud.flash(`${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
+      }
+      return;
+    }
+
+    case 'aiCasAttack': {
+      const cs = e.attackerName.split(' (')[0] ?? e.attackerName;
+      ctx.onTacviewFlash?.({
+        t: simState.time,
+        x: e.impactPos.x,
+        y: e.impactPos.y,
+        kind: e.destroyedNow ? 'kill' : 'explosion',
+        label: e.team === 'blue' ? `CAS ${cs}` : `RED CAS ${cs}`,
+      });
+      if (distTo(e.impactPos) <= 25_000) {
+        sound.boom(distTo(e.impactPos));
+        if (e.team === 'blue') {
+          const msg = `Rolling in hot (${e.weaponLabel}) on ${e.targetName}${e.destroyedNow ? ' — shack!' : '!'}`;
+          crewComms.emit({ callsign: cs, text: msg, spoken: `${cs}, ${msg}`, priority: 'normal' }, now);
+          hud.flash(`${cs}: ${msg}`, now, 4500);
+        } else {
+          const msg = `Bandit CAS (${cs}) striking ${e.targetName}!`;
+          crewComms.emit({ callsign: 'MAGIC 01', text: msg, spoken: `Magic zero one, ${msg}`, priority: 'normal' }, now);
+        }
+      }
       return;
     }
 
@@ -267,6 +293,69 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         hud.flash(`${e.targetName.split(' (')[0]} is badly hit and going home`, now, 5000);
       }
       return;
+
+    case 'qraScramble': {
+      const text = e.team === 'blue'
+        ? `${e.callsign} (${e.count}x ${e.aircraftId.toUpperCase()}) scrambling off ${e.airfieldId}!`
+        : `MAGIC 01: Bandit scramble — ${e.count}x ${e.aircraftId.toUpperCase()} (${e.callsign}) lifting off ${e.airfieldId}!`;
+      crewComms.emit({ callsign: 'MAGIC 01', text, spoken: text, priority: 'urgent' }, now);
+      hud.flash(text, now, 5000);
+      sortieLog.add(simState.time, e.team === 'red' ? 'THREAT' : 'NAV', text);
+      return;
+    }
+
+    case 'aiTakeoff': {
+      const actor = eng.targets.find((t) => t.id === e.targetId);
+      const distToPlayerM = actor ? distTo(actor.entity.pos) : undefined;
+      radioChatter.notifyAiTakeoff?.(simState.time, {
+        name: e.name,
+        team: e.team,
+        airfieldId: e.airfieldId,
+        airfieldName: e.airfieldName,
+        runwayId: e.runwayId,
+        isQra: e.isQra,
+        distToPlayerM,
+      });
+      if (e.team === 'blue' || (distToPlayerM !== undefined && distToPlayerM < 30_000)) {
+        sortieLog.add(simState.time, 'NAV', `${e.name} cleared takeoff Runway ${e.runwayId} at ${e.airfieldId}`);
+      }
+      return;
+    }
+
+    case 'aiApproach': {
+      const actor = eng.targets.find((t) => t.id === e.targetId);
+      const distToPlayerM = actor ? distTo(actor.entity.pos) : undefined;
+      radioChatter.notifyAiApproach?.(simState.time, {
+        name: e.name,
+        team: e.team,
+        airfieldId: e.airfieldId,
+        airfieldName: e.airfieldName,
+        runwayId: e.runwayId,
+        phase: e.phase,
+        distToPlayerM,
+      });
+      return;
+    }
+
+    case 'aiLanded': {
+      const actor = eng.targets.find((t) => t.id === e.targetId);
+      const distToPlayerM = actor ? distTo(actor.entity.pos) : undefined;
+      if (radioChatter.notifyAiLanded) {
+        radioChatter.notifyAiLanded(simState.time, {
+          name: e.name,
+          team: e.team,
+          airfieldId: e.airfieldId,
+          distToPlayerM,
+        });
+      } else if (e.team === 'blue') {
+        const msg = `${e.name}, clear of the active at ${e.airfieldId}, safe on deck.`;
+        crewComms.emit({ callsign: `${e.airfieldId} TWR`, text: msg, spoken: msg, priority: 'normal' }, now);
+      }
+      if (e.team === 'blue') {
+        sortieLog.add(simState.time, 'LANDING', `${e.name} recovered safely at ${e.airfieldId}`);
+      }
+      return;
+    }
 
     case 'crash':
       hud.flash(`The ${e.targetName} has hit the ${ctx.groundOrSea(e.pos.x, e.pos.y) > 0 ? 'ground' : 'sea'}`, now, 5000);

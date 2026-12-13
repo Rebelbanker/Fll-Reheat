@@ -1,4 +1,10 @@
+import { clamp, dot, float, floor, Fn, If, max, mix, mod, normalize, pow, reflect, smoothstep, step, texture, vec2, vec3 } from 'three/tsl';
 import { LC_CELLS } from '../world/landcover';
+import type { Ocean } from './ocean';
+import { groundReflectionNode } from './seaReflection';
+import { wetReflUniforms } from './wetReflection';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { texSampleGrad, type TslVal } from './tsl/noiseNodes';
 
 // Inland lakes: water you can tell is water.
 //
@@ -21,68 +27,99 @@ export function lakeFresnel(cosView: number): number {
   return 0.02 + 0.98 * Math.pow(1 - c, 5);
 }
 
-/** Tile size in metres is needed to turn tile coordinates into ground-cover cells. */
-export function lakeGlsl(tileM: number): string {
-  const f = (n: number) => n.toFixed(6);
-  return /* glsl */ `
-uniform float uHasLake;
-uniform vec4 uOcLake;   // x wind speed (m/s)
+export type TslTexNode = ReturnType<typeof texture>;
 
-// 1 if the ground-cover cell (column, row) is inland water, else 0.
-float lakeCell(vec2 cell) {
-  vec2 st = (clamp(cell, 0.0, ${f(LC_CELLS - 1)}) + 0.5) / ${f(LC_CELLS)};
-  float cls = mod(floor(texture2D(uLand, st).r * 255.0 + 0.5), 16.0);
-  return step(9.5, cls) * step(cls, 10.5);
+export interface LakeNodes {
+  lakeCoverNode: (tile: TslVal) => TslVal;
+  lakeColourNode: (
+    photo: TslVal,
+    wp: TslVal,
+    dWx: TslVal,
+    dWy: TslVal,
+    toCam: TslVal,
+    sunVis: TslVal,
+    cover: TslVal,
+    /** Build G3: the water point relative to the camera, world axes (metres), for the reflection lookup. */
+    rel: TslVal,
+  ) => TslVal;
 }
 
-// Smooth water coverage 0..1 at a point given in metres from the tile centre (east, south). Run in uniform control flow (it samples a texture).
-float lakeCover(vec2 tile) {
-  vec2 q = (tile + ${f(tileM / 2)}) / ${f(tileM / LC_CELLS)} - 0.5;
-  vec2 i = floor(q);
-  vec2 fr = q - i;
-  float a = mix(lakeCell(i), lakeCell(i + vec2(1.0, 0.0)), fr.x);
-  float b = mix(lakeCell(i + vec2(0.0, 1.0)), lakeCell(i + vec2(1.0, 1.0)), fr.x);
-  return mix(a, b, fr.y);
-}
+/** Build TSL inland-lake coverage & optical water shader nodes for a tile of width `tileM` metres. */
+export function createLakeNodes(
+  tileM: number,
+  uLandTex: TslTexNode,
+  uNoiseTex: TslTexNode,
+  oceanTsl: Ocean['tsl'],
+): LakeNodes {
+  const cellM = tileM / LC_CELLS;
 
-// The lake's own colour. photo: the satellite photo here. wp: ground position (east, north) in metres, and its screen-space steps dWx, dWy.
-// toCam: unit vector from the water to the camera. sunVis: how much of the sun reaches the water (cloud shades it). cover: 0..1 water coverage.
-vec3 lakeColour(vec3 photo, vec2 wp, vec2 dWx, vec2 dWy, vec3 toCam, float sunVis, float cover) {
-  vec2 wd = vec2(uOcWind.x, -uOcWind.y);       // wind direction in (east, north)
-  vec2 wn = vec2(-wd.y, wd.x);
-  float t = uOcParam2.x;
-  // Ripples: short along the wind, long across it, drifting downwind. Two scales; the noise averages to nothing when it is too fine to see.
-  vec2 p1 = vec2(dot(wp, wd) - t * 0.35, dot(wp, wn) * 0.45) / 4.7;
-  vec2 g1x = vec2(dot(dWx, wd), dot(dWx, wn) * 0.45) / 4.7;
-  vec2 g1y = vec2(dot(dWy, wd), dot(dWy, wn) * 0.45) / 4.7;
-  vec2 p2 = vec2(dot(wp, wd) - t * 0.6, dot(wp, wn) * 0.5) / 1.9 + vec2(0.37, 0.61);
-  vec2 g2x = vec2(dot(dWx, wd), dot(dWx, wn) * 0.5) / 1.9;
-  vec2 g2y = vec2(dot(dWy, wd), dot(dWy, wn) * 0.5) / 1.9;
-  vec2 s1 = textureGrad(uNoise, p1, g1x, g1y).rg - 0.5;
-  vec2 s2 = textureGrad(uNoise, p2, g2x, g2y).gb - 0.5;
-  float amp = clamp(0.018 * uOcLake.x, 0.012, 0.3);
-  vec2 sl = (s1 * 1.0 + s2 * 0.7) * amp * 2.2;
-  // slope in the along/across frame back to (east, north), then the normal in three.js axes (x east, y up, z south).
-  vec2 slEN = wd * sl.x + wn * sl.y;
-  vec3 N = normalize(vec3(-slEN.x, 1.0, slEN.y));
-  vec3 V = normalize(toCam);
-  float nv = clamp(dot(N, V), 0.03, 1.0);
-  float F = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-  F *= smoothstep(0.35, 1.0, cover);
-  vec3 R = reflect(-V, N);
-  R.y = max(R.y, 0.02);
-  vec3 L = normalize(uOcSunDir);
-  vec3 sky = ocSky(R);
-  float day = mix(0.16, 1.0, smoothstep(-0.05, 0.3, L.y));
-  // Icelandic glacial turquoise-blue mineral water tint in deeper lakes, blending cleanly into shoreline shallows.
-  vec3 glacialDeep = vec3(0.022, 0.075, 0.095);
-  vec3 body = mix(photo, glacialDeep, 0.56) * (0.5 + 0.5 * sunVis) * day;
-  float s = max(dot(R, L), 0.0);
-  vec3 glint = uOcSunTint * (pow(s, 700.0) * 14.0 + pow(s, 70.0) * 0.38) * sunVis * smoothstep(0.0, 0.08, L.y);
-  // Subtle wind-blown shoreline lap foam right along the lake edge
-  float edgeFoam = smoothstep(0.36, 0.46, cover) * (1.0 - smoothstep(0.48, 0.64, cover)) * clamp(uOcLake.x / 10.0, 0.2, 0.9);
-  vec3 waterCol = body * (1.0 - F) + sky * F + glint * F * 1.4;
-  return mix(waterCol, vec3(0.76, 0.84, 0.88) * day * (0.55 + 0.45 * sunVis), edgeFoam * 0.26);
-}
-`;
+  // 1 if the ground-cover cell (column, row) is inland water (class 10), else 0.
+  const lakeCellNode = Fn(([cell]: [TslVal]) => {
+    const st = clamp(cell, 0.0, LC_CELLS - 1).add(0.5).div(LC_CELLS);
+    const cls = mod(floor(uLandTex.sample(st).r.mul(255.0).add(0.5)), 16.0);
+    return step(9.5, cls).mul(step(cls, 10.5));
+  });
+
+  // Smooth water coverage 0..1 at a point given in metres from the tile centre (east, south).
+  const lakeCoverNode = Fn(([tile]: [TslVal]) => {
+    const q = tile.add(tileM / 2).div(cellM).sub(0.5);
+    const i = floor(q);
+    const fr = q.sub(i);
+    const a = mix(lakeCellNode(i), lakeCellNode(i.add(vec2(1.0, 0.0))), fr.x);
+    const b = mix(lakeCellNode(i.add(vec2(0.0, 1.0))), lakeCellNode(i.add(vec2(1.0, 1.0))), fr.x);
+    return mix(a, b, fr.y);
+  });
+
+  // The lake's own colour. photo: satellite photo albedo; wp: ground position (east, north) in metres + screen-space derivatives;
+  // toCam: unit vector from water to camera; sunVis: cloud sun visibility; cover: 0..1 water coverage.
+  const lakeColourNode = Fn(
+    ([photo, wp, dWx, dWy, toCam, sunVis, cover, rel]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+      const wd = vec2(oceanTsl.uWind.x, oceanTsl.uWind.y.negate());
+      const wn = vec2(wd.y.negate(), wd.x);
+      const t = oceanTsl.uParam2.x;
+      const p1 = vec2(dot(wp, wd).sub(t.mul(0.35)), dot(wp, wn).mul(0.45)).div(4.7);
+      const g1x = vec2(dot(dWx, wd), dot(dWx, wn).mul(0.45)).div(4.7);
+      const g1y = vec2(dot(dWy, wd), dot(dWy, wn).mul(0.45)).div(4.7);
+      const p2 = vec2(dot(wp, wd).sub(t.mul(0.6)), dot(wp, wn).mul(0.5)).div(1.9).add(vec2(0.37, 0.61));
+      const g2x = vec2(dot(dWx, wd), dot(dWx, wn).mul(0.5)).div(1.9);
+      const g2y = vec2(dot(dWy, wd), dot(dWy, wn).mul(0.5)).div(1.9);
+      const s1 = texSampleGrad(uNoiseTex, p1, g1x, g1y).rg.sub(0.5);
+      const s2 = texSampleGrad(uNoiseTex, p2, g2x, g2y).gb.sub(0.5);
+      const amp = clamp(oceanTsl.uLake.x.mul(0.018), 0.012, 0.3);
+      const sl = s1.add(s2.mul(0.7)).mul(amp.mul(2.2));
+      const slEN = wd.mul(sl.x).add(wn.mul(sl.y));
+      const N = normalize(vec3(slEN.x.negate(), 1.0, slEN.y));
+      const V = normalize(toCam);
+      const nv = clamp(dot(N, V), 0.03, 1.0);
+      const F = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(nv), 5.0))).mul(smoothstep(0.35, 1.0, cover));
+      const R = reflect(V.negate(), N).toVar();
+      R.y.assign(max(R.y, 0.02));
+      const L = normalize(atmoUniforms.sunDir);
+      const paintedSky = oceanTsl.oceanSky(R);
+      // Build G3: the real sky, hills, aircraft and shore, looked up in last frame's picture (see seaReflection.ts), over the painted sky.
+      const sky = paintedSky.toVar();
+      If(F.greaterThan(0.035).and(wetReflUniforms.on.greaterThan(0.5)), () => {
+        const rf = groundReflectionNode(rel, R);
+        sky.assign(mix(paintedSky, rf.rgb, rf.a));
+      });
+      const day = mix(0.16, 1.0, smoothstep(-0.05, 0.3, L.y));
+      const glacialDeep = vec3(0.022, 0.075, 0.095);
+      const body = mix(photo, glacialDeep, 0.56).mul(float(0.5).add(sunVis.mul(0.5))).mul(day);
+      const s = max(dot(R, L), 0.0);
+      const glint = atmoUniforms.sunTint
+        .mul(pow(s, 700.0).mul(14.0).add(pow(s, 70.0).mul(0.38)))
+        .mul(sunVis)
+        .mul(smoothstep(0.0, 0.08, L.y));
+      const edgeFoam = smoothstep(0.36, 0.46, cover)
+        .mul(float(1.0).sub(smoothstep(0.48, 0.64, cover)))
+        .mul(clamp(oceanTsl.uLake.x.div(10.0), 0.2, 0.9));
+      const waterCol = body.mul(float(1.0).sub(F)).add(sky.mul(F)).add(glint.mul(F).mul(1.4));
+      return mix(waterCol, vec3(0.76, 0.84, 0.88).mul(day).mul(float(0.55).add(sunVis.mul(0.45))), edgeFoam.mul(0.26));
+    },
+  );
+
+  return {
+    lakeCoverNode: (tile) => lakeCoverNode(tile),
+    lakeColourNode: (photo, wp, dWx, dWy, toCam, sunVis, cover, rel) => lakeColourNode(photo, wp, dWx, dWy, toCam, sunVis, cover, rel),
+  };
 }

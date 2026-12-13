@@ -1,20 +1,25 @@
 import { Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three';
+import { Storage3DTexture, type WebGPURenderer } from 'three/webgpu';
+import {
+  clamp, dot, float, floor, Fn, fract, instanceIndex, int, ivec3, length, Loop, max, min, mix, mod, pow, sqrt,
+  textureStore, vec3, vec4,
+} from 'three/tsl';
+import type { TslVal } from './tsl/noiseNodes';
 
-// Procedural seamless 3D volumetric cloud noise textures (WebGL2 Data3DTexture) + isotropic 2D Blue Noise.
-// Key design choices to avoid repeating "Gaussian blob" cells or static diagonal halftone patterns:
-//   1. Domain-warped 3D coordinates: before evaluating Worley cellular billows, (u,v,w) is displaced by a
-//      periodic 3D turbulent Perlin vector field so every cumulus lobe is asymmetrical, wind-torn, and organic
-//      (never a symmetric grid of parabolic domes).
-//   2. Sharper billow falloff (pow(1 - d, 1.35)) + multi-octave turbulent FBM at 64^3 (shape) and 48^3 (detail).
-//   3. 64x64 isotropic tileable Blue Noise texture (high-pass filtered via void-and-cluster / 5x5 Gaussian subtraction)
-//      for jitter without any diagonal screen-door lattice (unlike static IGN without TAA).
+// Procedural seamless 3D volumetric cloud noise textures:
+//   - High-resolution WebGPU compute 128^3 shape + 64^3 detail Storage3DTexture (dispatched once on WebGPUBackend)
+//   - Deterministic 64^3 shape + 32^3 detail Data3DTexture fallback for WebGL2 and headless CPU parity
+//   - 64x64 isotropic tileable Blue Noise texture for raymarch jitter without screen-door patterns.
+
+export type Cloud3DTexture = Data3DTexture | Storage3DTexture;
 
 export interface CloudVolumeTextures {
-  shape: Data3DTexture;
-  detail: Data3DTexture;
+  shape: Cloud3DTexture;
+  detail: Cloud3DTexture;
   blueNoise: DataTexture;
   shapeBytes: Uint8Array;
   shapeSize: number;
+  webgpuUpgraded: boolean;
 }
 
 const hash3 = (x: number, y: number, z: number, seed: number): number => {
@@ -139,7 +144,7 @@ function sampleWorley3D(grid: WorleyGrid, u: number, v: number, w: number): numb
     }
   }
   const d = Math.min(Math.sqrt(minD2), 1.0);
-  return Math.pow(1.0 - d, 1.25);
+  return Math.pow(1.0 - d, 1.35);
 }
 
 const remap01 = (v: number, lo: number, hi: number): number => {
@@ -321,9 +326,178 @@ export function getCloudVolumeTextures(): CloudVolumeTextures {
       blueNoise: buildBlueNoise(64),
       shapeBytes: shapeBuilt.data,
       shapeSize: 64,
+      webgpuUpgraded: false,
     };
   }
   return cachedVolumes;
+}
+
+/** GPU TSL hash3 -> [0, 1]^3 */
+const gpuHash3 = Fn(([ip, seed]: [TslVal, TslVal]) => {
+  const p3 = fract(vec3(ip).add(seed).mul(vec3(0.1031, 0.1030, 0.0973))).toVar();
+  p3.addAssign(dot(p3, p3.yxz.add(33.33)));
+  return fract(p3.xxy.add(p3.yxx).mul(p3.zyx));
+});
+
+const gpuTilePerlin3D = (uvw: TslVal, period: number, seed: number): TslVal => {
+  const pF = float(period);
+  const pI = float(period);
+  const x = fract(uvw).mul(pF);
+  const c0 = floor(x);
+  const f = x.sub(c0);
+  const s = f.mul(f).mul(f).mul(f.mul(f.mul(6.0).sub(15.0)).add(10.0));
+  const i0 = mod(c0, pI);
+  const i1 = mod(c0.add(1.0), pI);
+  const sd = float(seed);
+
+  const c000 = gpuHash3(vec3(i0.x, i0.y, i0.z), sd).x;
+  const c100 = gpuHash3(vec3(i1.x, i0.y, i0.z), sd).x;
+  const c010 = gpuHash3(vec3(i0.x, i1.y, i0.z), sd).x;
+  const c110 = gpuHash3(vec3(i1.x, i1.y, i0.z), sd).x;
+  const c001 = gpuHash3(vec3(i0.x, i0.y, i1.z), sd).x;
+  const c101 = gpuHash3(vec3(i1.x, i0.y, i1.z), sd).x;
+  const c011 = gpuHash3(vec3(i0.x, i1.y, i1.z), sd).x;
+  const c111 = gpuHash3(vec3(i1.x, i1.y, i1.z), sd).x;
+
+  const x00 = mix(c000, c100, s.x);
+  const x10 = mix(c010, c110, s.x);
+  const x01 = mix(c001, c101, s.x);
+  const x11 = mix(c011, c111, s.x);
+  return mix(mix(x00, x10, s.y), mix(x01, x11, s.y), s.z);
+};
+
+const gpuPerlinFbm3D = (uvw: TslVal, basePeriod: number, octaves: number, seed: number): TslVal => {
+  let sum: TslVal = float(0.0);
+  let amp = 0.5;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    sum = sum.add(gpuTilePerlin3D(uvw, basePeriod << o, seed + o * 31).mul(amp));
+    norm += amp;
+    amp *= 0.52;
+  }
+  return sum.div(norm);
+};
+
+const gpuWorley3D = Fn(([uvw, period, seed]: [TslVal, TslVal, TslVal]) => {
+  const x = fract(uvw).mul(period);
+  const c = floor(x);
+  const f = x.sub(c);
+  const minD2 = float(10.0).toVar();
+  Loop(3, ({ i: iz }) => {
+    const dz = float(iz).sub(1.0);
+    Loop(3, ({ i: iy }) => {
+      const dy = float(iy).sub(1.0);
+      Loop(3, ({ i: ix }) => {
+        const dx = float(ix).sub(1.0);
+        const offset = vec3(dx, dy, dz);
+        const nCell = mod(c.add(offset).add(period), period);
+        const pt = float(0.05).add(gpuHash3(nCell, seed).mul(0.90));
+        const r = offset.add(pt).sub(f);
+        minD2.assign(min(minD2, dot(r, r)));
+      });
+    });
+  });
+  const d = min(sqrt(minD2), 1.0);
+  return pow(float(1.0).sub(d), 1.35);
+});
+
+function makeStorage3D(size: number): Storage3DTexture {
+  const tex = new Storage3DTexture(size, size, size);
+  tex.format = RGBAFormat;
+  tex.type = UnsignedByteType;
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  tex.wrapR = RepeatWrapping;
+  tex.minFilter = LinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
+/**
+ * Upgrade cloud volumes in-place to high-resolution 128^3 shape + 64^3 detail `Storage3DTexture` via WebGPU compute
+ * shaders when running on `WebGPUBackend`. Keeps WebGL2 `Data3DTexture` untouched when WebGPU is unavailable.
+ */
+export function upgradeCloudVolumesWebGPU(renderer: WebGPURenderer, vols: CloudVolumeTextures): boolean {
+  if (vols.webgpuUpgraded) return false;
+  const isWebGPU = (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
+  if (!isWebGPU) return false;
+
+  try {
+    const shapeSize = 128;
+    const detailSize = 64;
+    const shapeTex = makeStorage3D(shapeSize);
+    const detailTex = makeStorage3D(detailSize);
+
+    const shapeKernel = Fn(() => {
+      const idx = instanceIndex;
+      const n = int(shapeSize);
+      const n2 = int(shapeSize * shapeSize);
+      const z = idx.div(n2);
+      const rem = idx.mod(n2);
+      const y = rem.div(n);
+      const x = rem.mod(n);
+      const uvw = vec3(float(x).add(0.5), float(y).add(0.5), float(z).add(0.5)).div(shapeSize);
+
+      const wx = gpuPerlinFbm3D(uvw, 3, 2, 17).sub(0.5).mul(0.17);
+      const wy = gpuPerlinFbm3D(uvw, 3, 2, 59).sub(0.5).mul(0.17);
+      const wz = gpuPerlinFbm3D(uvw, 3, 2, 97).sub(0.5).mul(0.13);
+      const uvwW = uvw.add(vec3(wx, wy, wz));
+
+      const w3 = gpuWorley3D(uvwW, float(3.0), float(101.0));
+      const w6 = gpuWorley3D(uvwW, float(6.0), float(211.0));
+      const w12 = gpuWorley3D(uvwW, float(12.0), float(307.0));
+      const w24 = gpuWorley3D(uvw.add(vec3(wx, wy, wz).mul(0.5)), float(24.0), float(409.0));
+
+      const wf1 = w3.mul(0.58).add(w6.mul(0.28)).add(w12.mul(0.14));
+      const wf2 = w6.mul(0.60).add(w12.mul(0.26)).add(w24.mul(0.14));
+      const wf3 = w12.mul(0.65).add(w24.mul(0.35));
+
+      const perl = gpuPerlinFbm3D(uvwW, 4, 4, 131);
+      const lo = float(1.0).sub(wf1.mul(0.88));
+      const pw = clamp(perl.sub(lo).div(max(float(1.0).sub(lo), 1e-5)), 0.0, 1.0);
+      const baseShape = min(float(1.0), pw.mul(0.68).add(wf1.mul(0.42)));
+
+      textureStore(shapeTex, ivec3(x, y, z) as unknown as ReturnType<typeof float>, vec4(baseShape, wf1, wf2, wf3)).toWriteOnly();
+    })().compute(shapeSize * shapeSize * shapeSize);
+
+    const detailKernel = Fn(() => {
+      const idx = instanceIndex;
+      const n = int(detailSize);
+      const n2 = int(detailSize * detailSize);
+      const z = idx.div(n2);
+      const rem = idx.mod(n2);
+      const y = rem.div(n);
+      const x = rem.mod(n);
+      const uvw = vec3(float(x).add(0.5), float(y).add(0.5), float(z).add(0.5)).div(detailSize);
+
+      const dx = gpuTilePerlin3D(uvw, 4, 811).sub(0.5).mul(0.14);
+      const dy = gpuTilePerlin3D(uvw, 4, 853).sub(0.5).mul(0.14);
+      const dz = gpuTilePerlin3D(uvw, 4, 907).sub(0.5).mul(0.12);
+      const disp = vec3(dx, dy, dz);
+
+      const w6 = gpuWorley3D(uvw.add(disp), float(6.0), float(503.0));
+      const w12 = gpuWorley3D(uvw.add(disp.mul(0.7)), float(12.0), float(607.0));
+      const w20 = gpuWorley3D(uvw, float(20.0), float(709.0));
+      const turb = gpuPerlinFbm3D(uvw.add(disp), 4, 4, 941);
+
+      const c0 = w6.mul(0.55).add(w12.mul(0.30)).add(w20.mul(0.15));
+      const c1 = w12.mul(0.62).add(w20.mul(0.38));
+      textureStore(detailTex, ivec3(x, y, z) as unknown as ReturnType<typeof float>, vec4(c0, c1, w20, turb)).toWriteOnly();
+    })().compute(detailSize * detailSize * detailSize);
+
+    renderer.compute(shapeKernel);
+    renderer.compute(detailKernel);
+
+    vols.shape.dispose();
+    vols.detail.dispose();
+    vols.shape = shapeTex;
+    vols.detail = detailTex;
+    vols.webgpuUpgraded = true;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

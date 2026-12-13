@@ -191,6 +191,7 @@ export class StrikePackageDirector {
             victim.damage = 1;
             victim.destroyed = true;
             victim.burning = true;
+            victim.killedBy = 'allied';
           } else {
             victim.damage = Math.min(0.85, victim.damage + 0.45);
           }

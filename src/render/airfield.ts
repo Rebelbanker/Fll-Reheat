@@ -1,13 +1,20 @@
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, DataTexture, DoubleSide, Group, LinearFilter,
-  LinearMipmapLinearFilter, Mesh, MeshStandardMaterial, Points, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType,
-  Vector4, type WebGLRenderer,
+  LinearMipmapLinearFilter, Mesh, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType,
 } from 'three';
+import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu';
+import {
+  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture,
+  transformNormalToView, uv, vec2, vec3,
+} from 'three/tsl';
 import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type RunwaySurface, type World } from '../sim';
 import type { WorldGrid } from '../world/grid';
 import { meshHeightAt } from '../world/tileMesh';
 import { fbm } from './noise';
-import { LIGHT_COLOURS, approachStrobeMaterial, runwayLightMaterial } from './runwayLights';
+import { LIGHT_COLOURS, buildApproachStrobeSprites, buildRunwayLightSprites } from './runwayLights';
+import type { TslVal } from './tsl/noiseNodes';
+import { wetGroundReflection } from './wetReflection';
+import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
 
 // PBR runway surfaces with weathered asphalt/concrete markings, yellow blast-pad chevrons, streaked touchdown rubber,
@@ -364,7 +371,7 @@ function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number)
 export function buildAirfield(
   specs: RunwaySpec | readonly RunwaySpec[],
   world: World,
-  renderer: WebGLRenderer,
+  renderer: WebGPURenderer,
   placeholders = true,
   weatherUniforms?: WeatherUniforms,
   grid?: WorldGrid | null,
@@ -380,20 +387,10 @@ export function buildAirfield(
     if (runwayIsLit(spec)) addRunwayLights(spec, world, grid, k, pts, cols, strobePts, strobePhases);
   });
   if (pts.length > 0) {
-    const lightGeom = new BufferGeometry();
-    lightGeom.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
-    lightGeom.setAttribute('color', new BufferAttribute(new Float32Array(cols), 3));
-    const lights = new Points(lightGeom, runwayLightMaterial());
-    lights.frustumCulled = false;
-    group.add(lights);
+    group.add(buildRunwayLightSprites(new Float32Array(pts), new Float32Array(cols)));
   }
   if (strobePts.length > 0) {
-    const stGeom = new BufferGeometry();
-    stGeom.setAttribute('position', new BufferAttribute(new Float32Array(strobePts), 3));
-    stGeom.setAttribute('aPhase', new BufferAttribute(new Float32Array(strobePhases), 1));
-    const strobes = new Points(stGeom, approachStrobeMaterial());
-    strobes.frustumCulled = false;
-    group.add(strobes);
+    group.add(buildApproachStrobeSprites(new Float32Array(strobePts), new Float32Array(strobePhases)));
   }
   if (placeholders) group.add(placeholderBuildings(list[0]!, world));
   return group;
@@ -408,8 +405,8 @@ function runwaySurface(
   spec: RunwaySpec,
   order: number,
   world: World,
-  renderer: WebGLRenderer,
-  weatherUniforms?: WeatherUniforms,
+  renderer: WebGPURenderer,
+  _weatherUniforms?: WeatherUniforms,
   grid?: WorldGrid | null,
 ): Mesh {
   const rw = runwayFrame(spec);
@@ -462,14 +459,14 @@ function runwaySurface(
   geom.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
   geom.setIndex(index);
   geom.computeVertexNormals();
-  const tex = runwayTexture(spec, total, renderer.capabilities.getMaxAnisotropy());
+  const tex = runwayTexture(spec, total, renderer.getMaxAnisotropy());
   const isPaved = (spec.surface ?? 'asphalt') === 'asphalt';
   const detailTex = runwayDetailTexture();
-  const wxLight = weatherUniforms?.uWxLight ?? { value: new Vector4(0.6, 1, 0.3, 0) };
   const factor = -6 - order * 2;
   const units = -8 - order * 2;
 
-  const mat = new MeshStandardMaterial({
+  // Physical (not Standard) so the painted-sky specular can be turned down where the wet surface mirrors the real picture instead (Build G3).
+  const mat = new MeshPhysicalNodeMaterial({
     map: tex,
     roughness: isPaved ? 0.82 : 0.92,
     metalness: isPaved ? 0.05 : 0.01,
@@ -479,42 +476,41 @@ function runwaySurface(
     polygonOffsetFactor: factor,
     polygonOffsetUnits: units,
   });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRwDetail = { value: detailTex };
-    shader.uniforms.uWxLight = wxLight;
-    shader.uniforms.uRwPaved = { value: isPaved ? 1.0 : 0.0 };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vRwWorldXZ;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRwWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vRwWorldXZ;\nuniform sampler2D uRwDetail;\nuniform vec4 uWxLight;\nuniform float uRwPaved;')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        vec4 rwDetA = texture2D(uRwDetail, vRwWorldXZ / 8.5);
-        vec4 rwDetB = texture2D(uRwDetail, vRwWorldXZ / 29.0 + vec2(0.37, 0.61));
-        float rwWet = clamp(uWxLight.w, 0.0, 1.0);
-        float rwPuddle = smoothstep(0.50, 0.78, rwDetB.a * 0.68 + rwDetA.a * 0.32) * rwWet * uRwPaved;
-        // Subtle micro aggregate contrast + realistic wet-asphalt darkening
-        diffuseColor.rgb *= mix(0.92, 1.08, rwDetA.b);
-        diffuseColor.rgb *= mix(1.0, 0.56, rwWet * (0.55 + 0.35 * uRwPaved) + rwPuddle * 0.22);`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor *= mix(0.84, 1.08, rwDetA.b);
-        roughnessFactor = mix(roughnessFactor, mix(0.42, 0.24, uRwPaved), rwWet * 0.78);
-        roughnessFactor = mix(roughnessFactor, 0.055, rwPuddle);`,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec2 rwSlope = ((rwDetA.rg * 2.0 - 1.0) * 0.42 + (rwDetB.rg * 2.0 - 1.0) * 0.16) * (1.0 - rwPuddle * 0.92);
-        normal = normalize(normal + mat3(viewMatrix) * vec3(rwSlope.x, 0.0, rwSlope.y));`,
-      );
-  };
-  mat.customProgramCacheKey = () => (isPaved ? 'sf2-runway-pbr-paved' : 'sf2-runway-pbr-loose');
+
+  const texNode = texture(tex);
+  const detailTexNode = texture(detailTex);
+  const pavedVal = isPaved ? 1.0 : 0.0;
+  const rwDetA = detailTexNode.sample(positionWorld.xz.div(8.5));
+  const rwDetB = detailTexNode.sample(positionWorld.xz.div(29.0).add(vec2(0.37, 0.61)));
+  const rwWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
+  const rwPuddle = smoothstep(0.50, 0.78, rwDetB.a.mul(0.68).add(rwDetA.a.mul(0.32))).mul(rwWet).mul(pavedVal);
+
+  mat.colorNode = texNode
+    .sample(uv())
+    .rgb.mul(mix(0.92, 1.08, rwDetA.b))
+    .mul(mix(1.0, 0.56, rwWet.mul(isPaved ? 0.90 : 0.55).add(rwPuddle.mul(0.22))));
+  const baseRough = isPaved ? 0.82 : 0.92;
+  const rMid = mix(float(baseRough).mul(mix(0.84, 1.08, rwDetA.b)), float(isPaved ? 0.24 : 0.42), rwWet.mul(0.78));
+  mat.roughnessNode = mix(rMid, float(0.055), rwPuddle);
+  const rwSlope = rwDetA.rg
+    .mul(2.0)
+    .sub(1.0)
+    .mul(0.42)
+    .add(rwDetB.rg.mul(2.0).sub(1.0).mul(0.16))
+    .mul(float(1.0).sub(rwPuddle.mul(0.92)));
+  mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(rwSlope.x, 0.0, rwSlope.y))));
+  const vOcRel = positionWorld.sub(cameraPosition);
+  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), positionWorld.y);
+  mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, groundSun))) as never;
+  // Build G3: a wet paved runway mirrors last frame's picture (sky, lights, aircraft, buildings): fully in puddles, as a sheen on the wet film.
+  const rwMirror = clamp(rwPuddle.add(rwWet.mul(0.45).mul(pavedVal)), 0.0, 1.0);
+  const rwMirrorN = normalize(normalWorldGeometry.add(vec3(rwSlope.x.mul(0.35), 0.0, rwSlope.y.mul(0.35))));
+  const rwRefl = wetGroundReflection(vOcRel, rwMirrorN, rwMirror).toVar();
+  mat.emissiveNode = rwRefl.xyz;
+  mat.specularIntensityNode = float(1.0).sub(rwRefl.w.mul(0.6));
+
   const mesh = new Mesh(geom, mat);
+  mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.renderOrder = 2 + order;
   return mesh;
@@ -623,9 +619,9 @@ function addRunwayLights(
 function placeholderBuildings(spec: RunwaySpec, world: World): Group {
   const g = new Group();
   const rw = runwayFrame(spec);
-  const concrete = new MeshStandardMaterial({ color: '#8d8f90', roughness: 0.88, metalness: 0.04 });
-  const roof = new MeshStandardMaterial({ color: '#5f6b73', roughness: 0.55, metalness: 0.35 });
-  const glass = new MeshStandardMaterial({ color: '#2b3d4a', roughness: 0.14, metalness: 0.82 });
+  const concrete = new MeshStandardNodeMaterial({ color: '#8d8f90', roughness: 0.88, metalness: 0.04 });
+  const roof = new MeshStandardNodeMaterial({ color: '#5f6b73', roughness: 0.55, metalness: 0.35 });
+  const glass = new MeshStandardNodeMaterial({ color: '#2b3d4a', roughness: 0.14, metalness: 0.82 });
   const place = (along: number, across: number, len: number, wid: number, hei: number, mat = concrete, yaw = 0) => {
     const x = rw.x0 + rw.ux * along + -rw.uy * across;
     const y = rw.y0 + rw.uy * along + rw.ux * across;

@@ -148,19 +148,15 @@ describe('tree fade and sway', () => {
     expect(gale.lean + gale.swing).toBeLessThan(1);
   });
 
-  it('builds the two materials with their own shader variants', () => {
+  it('builds the two materials with their own TSL shader variants', () => {
     const sway = newTreeSway();
     const near = treeMaterial(0, sway);
     const far = treeMaterial(1, sway);
-    expect(near.vertexColors).toBe(true);
-    expect(near.customProgramCacheKey()).not.toBe(far.customProgramCacheKey());
-    expect((near as unknown as { defines: Record<string, string> }).defines).toHaveProperty('TREE_SWAY');
-    expect((far as unknown as { defines: Record<string, string> }).defines).toHaveProperty('TREE_FAR');
-    const shader = { uniforms: {} as Record<string, unknown>, vertexShader: '#include <common>\n#include <color_vertex>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>' };
-    near.onBeforeCompile(shader as never, null as never);
-    expect(shader.uniforms.uSway).toBe(sway);
-    expect(shader.vertexShader).toContain('treeSway');
-    expect(shader.vertexShader).not.toContain('#include <color_vertex>');
-    expect(shader.fragmentShader).toContain('discard');
+    expect(near.userData.uSway).toBeDefined();
+    expect(near.positionNode).toBeDefined();
+    expect(far.positionNode).toBeNull();
+    expect(near.colorNode).toBeDefined();
+    expect(near.opacityNode).toBeDefined();
+    expect(far.opacityNode).toBeDefined();
   });
 });

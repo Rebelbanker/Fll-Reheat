@@ -1,322 +1,41 @@
 import {
-  Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, ShaderMaterial, UniformsLib,
-  UniformsUtils, UnsignedByteType, Vector2, Vector3, Vector4, type IUniform, type Texture, type WebGLRenderer,
+  Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, UnsignedByteType,
+  Vector2, Vector3, Vector4, type IUniform, type Texture,
 } from 'three';
+import { MeshBasicNodeMaterial, type WebGPURenderer } from 'three/webgpu';
+import {
+  abs, Break, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, Fn, fract, If, int, length, log2, Loop, max, min, mix,
+  floor, normalize, positionLocal, pow, reflect, sin, smoothstep, sqrt, texture, uniform, uniformArray, vec2, vec3, vec4,
+} from 'three/tsl';
 import { spindrift } from '../sim/airEffects';
 import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
 import { HDR_GAIN } from './postfx';
-import { cloudCommonGlsl } from './cloudShader';
 import {
-  FOAM_GATE_HI, FOAM_GATE_LO, FOAM_SOFT, FOAM_TEX_BASE, FOAM_TEX_GAIN, FOAM_TRAIL_S, FOAM_TRAIL_WEIGHT, MAX_WAVES, buildWaveTable, travelDirection, type SeaState, type WaveTable, seaStateFromBeaufort,
+  FOAM_GATE_HI, FOAM_GATE_LO, FOAM_SOFT, FOAM_TEX_BASE, FOAM_TEX_GAIN, FOAM_TRAIL_S, FOAM_TRAIL_WEIGHT, MAX_WAVES,
+  buildWaveTable, travelDirection, type SeaState, type WaveTable, seaStateFromBeaufort,
 } from './oceanSpectrum';
 import { OceanFft } from './oceanFft';
 import { FOAM_FFT_BOOST } from './oceanFftMath';
-
-// The ocean, drawn per pixel. The water surface is a flat sheet; every pixel reads the surface's lean, height and foam from the FFT sea
-// (src/render/oceanFft.ts: tens of thousands of random waves added up on the graphics card, three tiles of different sizes laid over
-// each other so no pattern repeats), lights it with the sky and sun, and paints foam where waves pile up and break and along the shore.
-// If the graphics card cannot run the FFT, the same shader adds up a few dozen sine waves instead (src/render/oceanSpectrum.ts).
-// The same function colours the open-sea sheet and the water pixels of the coastal terrain tiles, so the two match exactly
-// and no seam shows where the sea meets the land mesh.
-//
-// Two things keep it clean at a distance. Waves too small for a pixel to resolve are folded into a rougher highlight instead of
-// shimmering. And foam far away is shown as an average whitening rather than as flickering specks.
+import { atmoUniforms, evalSkyRadianceNode } from './tsl/atmosphereNodes';
+import { texSampleGrad, type TslVal } from './tsl/noiseNodes';
+import { seaReflectionNode } from './seaReflection';
+import { wxTslUniforms, wxSunVisNode } from './tsl/weatherNodes';
 
 export type OceanQuality = 'low' | 'medium' | 'high';
 const WAVES_BY_QUALITY: Record<OceanQuality, number> = { low: 24, medium: 40, high: 56 };
 
 const TAU = Math.PI * 2;
-/** Foam texture scales (metres per repeat across the wind) and how much longer the patches are along the wind. */
 const FOAM_COARSE_M = 55;
 const FOAM_FINE_M = 7;
 const FOAM_STREAK = 2.4;
-const f3 = (v: number) => v.toFixed(3);
-
-/** Surf lines running in over the shallows: spacing (m) and speed (m/s). */
 const SURF_SPACING_M = 34;
 const SURF_SPEED = 1.1;
-/** How far (m) the foam lookup is shifted by noise, to break up the repeat of a wave tile. */
 const FOAM_WARP_M = 30;
-/** The swash at the water's edge swells and fades slowly; radians per second. */
 const SWASH_RATE = 0.5;
 
-/** Uniforms, sky and noise helpers shared by both ways of making waves. */
-function commonGlsl(): string {
-  return /* glsl */ `
-${cloudCommonGlsl()}
-uniform vec4 uOcParam;         // x chop, y foam threshold, z significant wave height, w foam coverage
-uniform vec4 uOcParam2;        // x time (s, wraps hourly), y swell strength 0..1, z swash phase (rad), w surf-line phase (cycles)
-uniform vec4 uOcFoamUv;        // texture shifts so foam drifts with the water: xy coarse, zw fine
-uniform vec2 uOcWind;          // unit vector the wind blows towards (three x, z)
-uniform float uOcSpray;        // 0..1: how much of the surface the wind is tearing spray off (spindrift)
-uniform vec3 uOcSunDir;
-uniform vec3 uOcSunTint;
-uniform float uOcSunPower;
-uniform vec3 uOcHorizon;
-uniform vec3 uOcZenith;
-uniform vec3 uOcDeep;
-uniform vec3 uOcSss;
-uniform float uOcHdrGain;
-uniform sampler2D uOcFoamTex;
+const dummyFftTex = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+dummyFftTex.needsUpdate = true;
 
-vec3 ocSky(vec3 dir) {
-  float h = max(dir.y, 0.0);
-  vec3 col = mix(uOcHorizon, uOcZenith, pow(clamp(h * 1.18, 0.0, 1.0), 0.50));
-  col += uOcHorizon * exp(-h * 13.0) * 0.12;
-  float s = max(dot(dir, uOcSunDir), 0.0);
-  return col + uOcSunTint * (pow(s, 6.0) * 0.12 + pow(s, 24.0) * 0.24);
-}
-
-// Foam texture coordinates: turned to the wind and stretched along it, so bubbles lie in streaks downwind.
-vec2 ocFoamUv(vec2 p, float scale) {
-  return vec2(dot(p, uOcWind) / (scale * ${FOAM_STREAK.toFixed(2)}), dot(p, vec2(-uOcWind.y, uOcWind.x)) / scale);
-}
-
-vec3 ocFoamColour(float nl) {
-  return vec3(0.8, 0.85, 0.88) * (0.55 + 0.45 * clamp(nl * 0.8 + 0.4, 0.0, 1.0));
-}
-
-// The two bubble noises (coarse, fine) at a point. World-anchored: the shifts in uOcFoamUv carry the camera's world position, so
-// nothing here depends on where the camera happens to be. Explicit gradients keep it legal inside any branch.
-vec2 ocNoise(vec2 rel, vec2 dRx, vec2 dRy) {
-  vec2 uv1 = ocFoamUv(rel, ${FOAM_COARSE_M.toFixed(1)}) + uOcFoamUv.xy;
-  vec2 uv2 = ocFoamUv(rel, ${FOAM_FINE_M.toFixed(1)}) + uOcFoamUv.zw;
-  float t1 = textureGrad(uOcFoamTex, uv1, ocFoamUv(dRx, ${FOAM_COARSE_M.toFixed(1)}), ocFoamUv(dRy, ${FOAM_COARSE_M.toFixed(1)})).r;
-  float t2 = textureGrad(uOcFoamTex, uv2, ocFoamUv(dRx, ${FOAM_FINE_M.toFixed(1)}), ocFoamUv(dRy, ${FOAM_FINE_M.toFixed(1)})).r;
-  return vec2(t1, t2);
-}
-
-// Width of the foam where the water meets the shore, in metres. It never gets narrower than 2.6 pixels, so it stays a clear white
-// line from high up instead of shrinking to nothing, and it is tied to the shore and the world (not to the camera), so it holds still.
-float ocSwashWidth(float fp, float t1) {
-  float pulse = 0.88 + 0.12 * sin(uOcParam2.z + 9.0 * t1); // slow, and out of step from place to place along the coast
-  return max(4.0 + 5.0 * uOcParam2.y, 2.6 * max(fp, 0.3)) * (0.55 + 0.9 * t1) * pulse;
-}
-
-// The film of foam on the wet sand just above the water's edge (shoreD <= 0). It meets the swash on the water side exactly.
-float ocShoreFilm(vec2 rel, vec2 dRx, vec2 dRy, float shoreD) {
-  float fp = max(length(dRx), length(dRy));
-  vec2 t = ocNoise(rel, dRx, dRy);
-  float wl = max(0.9, 1.3 * max(fp, 0.3)) * (0.5 + t.x);
-  float amp = 0.8 + 0.2 * uOcParam2.y;
-  return smoothstep(-wl, 0.0, shoreD) * clamp(0.55 + 0.9 * t.y, 0.0, 1.0) * amp;
-}
-`;
-}
-
-/** The waves as a sum of a few dozen sines per pixel (the fallback, for graphics cards that cannot do the FFT sea). */
-function wavesSumGlsl(n: number): string {
-  return /* glsl */ `
-#define OC_N ${n}
-uniform vec4 uOcWaveA[OC_N];   // x,y direction (three x,z), z wave number, w amplitude
-uniform vec4 uOcWaveB[OC_N];   // y phase now, z slope variance of this wave and all shorter ones
-uniform vec4 uOcWaveC[OC_N];   // cos and sin of the phase step to 0.9 s and to 1.8 s earlier (foam trail)
-
-// slope: how the surface leans, hgt: height, foam: strength 0..1 before the bubble texture, tail: slope variance the pixel cannot resolve
-void ocWaves(vec2 rel, float fp, out vec2 slope, out float hgt, out float foam, out float tail) {
-  slope = vec2(0.0);
-  hgt = 0.0;
-  vec3 sq0 = vec3(0.0);
-  vec3 sq1 = vec3(0.0);
-  vec3 sq2 = vec3(0.0);
-  float resVar = 0.0; // slope variance the resolved waves carry (see the foam threshold below)
-  int used = OC_N;
-  for (int i = 0; i < OC_N; i++) {
-    vec4 A = uOcWaveA[i];
-    float lam = 6.2831853 / A.z;
-    if (lam < 2.0 * fp) { used = i; break; }
-    float vis = smoothstep(2.0 * fp, 6.0 * fp, lam);
-    float th = A.z * dot(A.xy, rel) + uOcWaveB[i].y;
-    float s = sin(th);
-    float c = cos(th);
-    float ak = A.w * A.z * vis;
-    resVar += 0.5 * ak * ak;
-    slope -= ak * A.xy * s;
-    hgt += A.w * vis * c;
-    vec4 C = uOcWaveC[i];
-    float q = ak * uOcParam.x;
-    vec3 dd = vec3(A.x * A.x, A.y * A.y, A.x * A.y);
-    sq0 += (q * c) * dd;
-    sq1 += (q * (c * C.x - s * C.y)) * dd;
-    sq2 += (q * (c * C.z - s * C.w)) * dd;
-  }
-  tail = used < OC_N ? uOcWaveB[used].z : 0.0; // slope variance of the waves skipped
-  // Foam where the surface is squeezed together (Jacobian below the threshold), now and a moment ago.
-  // The breaking threshold was set for the whole table of waves. A pixel that cannot resolve the short ones sees less squeeze,
-  // so the threshold is scaled by the share of the squeeze it can see (squeeze is nearly Gaussian, so this keeps the foam area the same).
-  float share = clamp(sqrt(resVar / max(uOcWaveB[0].z, 1e-6)), 0.25, 1.0);
-  float thr = uOcParam.y < -0.5 ? uOcParam.y : 1.0 - (1.0 - uOcParam.y) * share;
-  float j0 = (1.0 - sq0.x) * (1.0 - sq0.y) - sq0.z * sq0.z;
-  float j1 = (1.0 - sq1.x) * (1.0 - sq1.y) - sq1.z * sq1.z;
-  float j2 = (1.0 - sq2.x) * (1.0 - sq2.y) - sq2.z * sq2.z;
-  foam = max(1.0 - smoothstep(thr - ${f3(FOAM_SOFT)}, thr + ${f3(FOAM_SOFT)}, j0),
-         max(${f3(FOAM_TRAIL_WEIGHT[1])} * (1.0 - smoothstep(thr - ${f3(FOAM_SOFT)}, thr + ${f3(FOAM_SOFT)}, j1)),
-             ${f3(FOAM_TRAIL_WEIGHT[2])} * (1.0 - smoothstep(thr - ${f3(FOAM_SOFT)}, thr + ${f3(FOAM_SOFT)}, j2))));
-}
-`;
-}
-
-/** The waves as pictures made by the FFT (see oceanFft.ts): a few texture reads per pixel. */
-function wavesFftGlsl(cascades: number, foamCascades: number, grid: number): string {
-  const read = (i: number) => /* glsl */ `
-  vec4 f${i} = textureGrad(uOcFft${i}, rel * uOcInvL[${i}] + uOcCam[${i}], dRx * uOcInvL[${i}], dRy * uOcInvL[${i}]);`;
-  const lines = Array.from({ length: cascades }, (_, i) => read(i)).join('');
-  const sum = (field: string) => Array.from({ length: cascades }, (_, i) => `f${i}.${field}`).join(' + ');
-  const foamIdx = Array.from({ length: Math.max(foamCascades, 1) }, (_, i) => i);
-  const foamReads = foamIdx
-    .map((i) => `vec2 gx${i} = dRx * uOcInvL[${i}]; vec2 gy${i} = dRy * uOcInvL[${i}]; float b${i} = ocBlur(gx${i}, gy${i}); float w${i} = textureGrad(uOcFft${i}, fr * uOcInvL[${i}] + uOcCam[${i}], gx${i} * b${i}, gy${i} * b${i}).w;`)
-    .join('\n  ');
-  const foamMax = foamIdx.map((i) => `w${i}`).reduce((a, b) => `max(${a}, ${b})`);
-  return /* glsl */ `
-${Array.from({ length: cascades }, (_, i) => `uniform sampler2D uOcFft${i};`).join('\n')}
-uniform vec3 uOcInvL;          // 1 / tile length of each cascade
-uniform vec2 uOcCam[3];        // where the camera is inside each cascade's tile (0..1), plus half a texel
-uniform vec4 uOcTail[16];      // slope variance of the waves shorter than 2^(-8 + i/4) rad/m
-
-float ocTail(float kc) {
-  float u = clamp((log2(kc) + 8.0) * 4.0, 0.0, 62.999);
-  int i = int(u);
-  float f = u - float(i);
-  return mix(uOcTail[i >> 2][i & 3], uOcTail[(i + 1) >> 2][(i + 1) & 3], f);
-}
-
-// warp: metres to shift the foam lookup by (a slow world-anchored noise), so that the foam of a repeating tile does not show as a lattice.
-// Foam is read a little blurred (never sharper than ~3 texels), so thin slivers where the squeeze is just past the threshold
-// swell into patches instead of drawing outlines.
-float ocBlur(vec2 gx, vec2 gy) {
-  return max(1.0, ${(3 / grid).toFixed(6)} / max(max(length(gx), length(gy)), 1e-9));
-}
-
-void ocWaves(vec2 rel, vec2 dRx, vec2 dRy, float fp, vec2 warp, out vec2 slope, out float hgt, out float foam, out float tail) {
-  ${lines}
-  slope = vec2(${sum('y')}, ${sum('z')});
-  hgt = ${sum('x')};
-  vec2 fr = rel + warp;
-  ${foamReads}
-  foam = min(${foamMax} * ${FOAM_FFT_BOOST.toFixed(2)}, 1.3);
-  tail = ocTail(1.5707963 / max(fp, 0.002)); // waves shorter than about 4 pixels
-}
-`;
-}
-
-/** The water shader code shared by the sea sheet and the terrain material. `n` waves for the fallback, or `cascades` > 0 for the FFT sea. */
-export function oceanGlsl(n: number, cascades = 0, foamCascades = cascades, grid = 128): string {
-  const surfF = SURF_SPACING_M.toFixed(1);
-  return /* glsl */ `
-${commonGlsl()}
-${cascades > 0 ? wavesFftGlsl(cascades, foamCascades, grid) : wavesSumGlsl(n)}
-
-// rel: metres from the camera in the water plane (east, south). dRx and dRy: how rel changes one pixel right and down.
-// toCam: unit vector from the water to the camera. shoreD: metres to the water's edge (1000 = no shore near).
-// shallow: the satellite photo's colour here, shown through the shallows.
-vec3 oceanColour(vec2 rel, vec2 dRx, vec2 dRy, vec3 toCam, float shoreD, vec3 shallow) {
-  float fp = max(length(dRx), length(dRy)); // metres one pixel covers
-  vec2 slope;
-  float hgt;
-  float foam;
-  float tail;
-  vec2 tn = ocNoise(rel, dRx, dRy);
-  float t1 = tn.x;
-  float t2 = tn.y;
-  float tex = 0.55 * t1 + 0.45 * t2;
-  ${cascades > 0 ? `ocWaves(rel, dRx, dRy, fp, (tn - 0.5) * ${(2 * FOAM_WARP_M).toFixed(1)}, slope, hgt, foam, tail);` : 'ocWaves(rel, fp, slope, hgt, foam, tail);'}
-  float resolved = 1.0 - smoothstep(${cascades > 0 ? '1.1, 6.0' : '1.5, 12.0'}, fp);
-  float foamAmt = smoothstep(${f3(FOAM_GATE_LO)}, ${f3(FOAM_GATE_HI)}, clamp(foam * (${f3(FOAM_TEX_BASE)} + ${f3(FOAM_TEX_GAIN)} * tex), 0.0, 1.3));
-  foamAmt = mix(uOcParam.w * (0.5 + tex) * 0.9, foamAmt, resolved);
-
-  // The shore. Three things, all tied to the shore line and the world, none to the camera:
-  //  - the swash: a white band right at the water's edge, never thinner than a few pixels, wider where the swell is bigger;
-  //  - surf lines: broken lines of white running in over the shallows (only where a pixel is small enough to show them);
-  //  - the surf zone: patchy whitewater in the band the waves break across. It stands in for the lines from far away.
-  float sd = max(shoreD, 0.0);
-  float swellK = uOcParam2.y;
-  float wb = ocSwashWidth(fp, t1);
-  float amp = 0.8 + 0.2 * swellK;
-  float swash = (1.0 - smoothstep(0.12 * wb, wb, sd)) * clamp(0.55 + 0.9 * t2, 0.0, 1.0) * amp;
-  float sdw = sd + (t1 - 0.5) * 18.0; // wobbled, so the lines are not contours of the distance map
-  float ph = fract(sdw / ${surfF} + uOcParam2.w);
-  float front = pow(1.0 - ph, 2.5) * smoothstep(0.0, 0.08, ph); // sharp leading edge, long fading tail
-  float lineVis = 1.0 - smoothstep(${(SURF_SPACING_M * 0.15).toFixed(1)}, ${(SURF_SPACING_M * 0.35).toFixed(1)}, fp);
-  float gate = smoothstep(0.35, 0.6, 0.55 * t1 + 0.45 * t2 + 0.1 * (1.0 - ph));
-  float surfMask = 1.0 - smoothstep(25.0, 140.0, sd);
-  float lineFoam = front * surfMask * lineVis * (0.35 + 0.65 * swellK) * gate;
-  float zone = (1.0 - smoothstep(0.0, 110.0 + 2.0 * fp, sd)) * (0.16 + 0.3 * swellK);
-  float zoneFoam = clamp(zone * (0.5 + 1.1 * tex), 0.0, 1.0);
-  foamAmt = max(foamAmt, max(max(swash, lineFoam * 0.85), zoneFoam));
-  float shallowW = (1.0 - smoothstep(20.0, 110.0, sd)) * 0.7;
-
-  // Cloud shadow on the water: the sun does not reach shaded water, so no glitter and a darker body.
-  float sunVis = wxSunVis(vec2(rel.x, -rel.y), 0.0);
-
-  vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
-  float NV = max(dot(N, toCam), 0.0);
-  vec3 R = reflect(-toCam, N);
-  R.y = abs(R.y);
-  float F0 = 0.02;
-  float F = F0 + (1.0 - F0) * pow(1.0 - NV, 5.0);
-  vec3 sky = ocSky(R);
-
-  vec3 L = normalize(uOcSunDir);
-  float sunUp = max(uOcSunDir.y, 0.0);
-  float crest = smoothstep(-1.4, 2.0, hgt / max(uOcParam.z * 0.5, 0.3));
-  // Backlit North Atlantic emerald-turquoise subsurface scattering glowing through translucent wave crests toward the sun
-  float backLight = pow(max(dot(toCam, -L), 0.0), 3.0) * sunVis;
-  vec3 sssGlow = uOcSss * crest * (0.20 + 0.42 * sunUp + 0.85 * backLight * (1.0 - NV * 0.55));
-  vec3 body = uOcDeep * (0.52 + 0.48 * sunUp) + sssGlow;
-  body = mix(body, shallow * 0.9, shallowW);
-  body *= mix(0.48, 1.0, sunVis) * uWxLight.y * uWxGrade;
-  vec3 col = body * (1.0 - F) + sky * F;
-
-  // Sun glitter: a rough-surface highlight (GGX) with HDR peak boost so sun-path facets trigger cinematic Karis bloom.
-  vec3 H = normalize(L + toCam);
-  float NH = max(dot(N, H), 0.0);
-  float a2 = 0.00018 + tail + 0.0032;
-  float dd = NH * NH * (a2 - 1.0) + 1.0;
-  float D = a2 / (3.14159265 * dd * dd);
-  float VH = max(dot(toCam, H), 0.0);
-  float Fs = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
-  float NL = dot(N, L);
-  vec3 spec = uOcSunTint * uOcSunPower * (D * Fs * smoothstep(0.0, 0.1, NL) / (4.0 * max(NV, 0.06)));
-  float specLum = max(spec.r, max(spec.g, spec.b));
-  spec = (spec / (1.0 + 0.24 * spec)) * mix(1.0, max(uOcHdrGain * 0.65, 1.0), smoothstep(0.45, 2.0, specLum)) * sunVis;
-
-  vec3 foamCol = ocFoamColour(NL) * mix(0.62, 1.0, sunVis) * uWxLight.y * uWxGrade;
-  col = mix(col, foamCol, foamAmt * 0.92);
-  // Spindrift: in a gale the wind tears the tops off breaking waves and drives the spray along the surface in streaks (the bubble noise is already
-  // stretched along the wind), thickest where the sea is breaking. Far away the streaks blur into a general whitening.
-  float spray = uOcSpray * (0.16 + 0.55 * smoothstep(0.3, 0.85, tex)) * (0.3 + 0.7 * clamp(foam, 0.0, 1.0)) * mix(0.65, 1.0, resolved);
-  col = mix(col, foamCol * 1.05, clamp(spray, 0.0, 0.8));
-  return col + spec * (1.0 - foamAmt) * (1.0 - 0.6 * clamp(spray, 0.0, 1.0));
-}
-`;
-}
-
-/** The sea sheet's own shaders. Fog is the scene's, so the sea fades into the haze like the land does. */
-const SHEET_VERTEX = /* glsl */ `
-varying vec3 vOcRel;
-#include <fog_pars_vertex>
-void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  // The sea sheet is centred on (camera.x, 0, camera.z), so local position.xz is already camera-relative with full precision even 800+ km offshore.
-  vOcRel = vec3(position.x, -cameraPosition.y, position.z);
-  vec4 mvPosition = viewMatrix * wp;
-  gl_Position = projectionMatrix * mvPosition;
-  #include <fog_vertex>
-}`;
-
-const sheetFragment = (n: number, cascades: number, foamCascades: number, grid: number) => /* glsl */ `
-${oceanGlsl(n, cascades, foamCascades, grid)}
-varying vec3 vOcRel;
-#include <fog_pars_fragment>
-void main() {
-  vec2 rel = vOcRel.xz;
-  vec3 col = oceanColour(rel, dFdx(rel), dFdy(rel), normalize(-vOcRel), 1000.0, vec3(0.0));
-  gl_FragColor = vec4(col, 1.0);
-  #include <colorspace_fragment>
-  #include <fog_fragment>
-}`;
-
-/** A seamless tileable bubbly noise in 0..1 (several octaves of periodic value noise). Sampled twice at different scales for foam. */
 function foamTexture(): DataTexture {
   const size = 256;
   const data = new Uint8Array(size * size);
@@ -352,7 +71,6 @@ function foamTexture(): DataTexture {
         amp *= 0.55;
       }
       const f = sum / norm;
-      // Push towards patches and gaps, like clumps of bubbles.
       const g = Math.min(Math.max((f - 0.3) / 0.4, 0), 1);
       data[j * size + i] = Math.round(g * g * (3 - 2 * g) * 255);
     }
@@ -369,7 +87,6 @@ function foamTexture(): DataTexture {
 
 export interface OceanInfo {
   mode: 'fft' | 'sines';
-  /** FFT: number of cascades and grid size. Sines: number of waves. */
   cascades: number;
   grid: number;
   waves: number;
@@ -378,12 +95,26 @@ export interface OceanInfo {
   windMs: number;
 }
 
+export interface OceanTslContext {
+  uParam: ReturnType<typeof uniform<Vector4>>;
+  uParam2: ReturnType<typeof uniform<Vector4>>;
+  uFoamUv: ReturnType<typeof uniform<Vector4>>;
+  uWind: ReturnType<typeof uniform<Vector2>>;
+  uSpray: ReturnType<typeof uniform<number>>;
+  uSunPower: ReturnType<typeof uniform<number>>;
+  uDeep: ReturnType<typeof uniform<Color>>;
+  uSss: ReturnType<typeof uniform<Color>>;
+  uLake: ReturnType<typeof uniform<Vector4>>;
+  foamTex: ReturnType<typeof texture>;
+  oceanSky: (dir: TslVal) => TslVal;
+  oceanColor: (rel: TslVal, dRx: TslVal, dRy: TslVal, toCam: TslVal, shoreD: TslVal, shallow: TslVal) => TslVal;
+}
+
 export class Ocean {
   readonly uniforms: Record<string, IUniform>;
   readonly waveCount: number;
-  readonly glsl: string;
-  /** The FFT sea, or null where the graphics card cannot make it (the shader then adds up sine waves instead). */
   readonly fft: OceanFft | null;
+  readonly tsl: OceanTslContext;
   table: WaveTable;
   private state: SeaState;
   private waveA: Vector4[];
@@ -395,20 +126,27 @@ export class Ocean {
   private invL = new Vector3();
   private camUv = [new Vector2(), new Vector2(), new Vector2()];
   private tailVec = Array.from({ length: 16 }, () => new Vector4());
-  /** Drift of the surface water along the wind, m/s. */
   private drift = [0, 0];
   private wind = [1, 0];
 
-  /** Pass the renderer to get the FFT sea (it needs float render targets); without it, or with `useFft` false, the sine-wave sea is used. */
-  constructor(state: SeaState = seaStateFromBeaufort(6), quality: OceanQuality = 'medium', renderer?: WebGLRenderer, useFft = true, extraUniforms: Record<string, IUniform> = {}) {
+  private readonly uFftTex = [texture(dummyFftTex), texture(dummyFftTex), texture(dummyFftTex)];
+
+  constructor(
+    state: SeaState = seaStateFromBeaufort(6),
+    quality: OceanQuality = 'medium',
+    renderer?: WebGPURenderer,
+    useFft = true,
+    extraUniforms: Record<string, IUniform> = {},
+  ) {
     this.state = state;
     this.waveCount = Math.min(MAX_WAVES, WAVES_BY_QUALITY[quality]);
     this.fft = renderer && useFft && OceanFft.supported(renderer) ? new OceanFft(renderer, quality, state) : null;
-    this.glsl = oceanGlsl(this.waveCount, this.fft?.cascadeCount ?? 0, this.fft?.foamCascadeCount ?? 0, this.fft?.n ?? 128);
     this.waveA = Array.from({ length: this.waveCount }, () => new Vector4());
     this.waveB = Array.from({ length: this.waveCount }, () => new Vector4());
     this.waveC = Array.from({ length: this.waveCount }, () => new Vector4());
     this.table = buildWaveTable(state, this.waveCount);
+
+    const foamTex = foamTexture();
     this.uniforms = {
       uOcParam: { value: this.param },
       uOcParam2: { value: this.param2 },
@@ -422,13 +160,12 @@ export class Ocean {
       uOcDeep: { value: new Color().setRGB(0.009, 0.040, 0.068) },
       uOcSss: { value: new Color().setRGB(0.024, 0.115, 0.125) },
       uOcHdrGain: HDR_GAIN,
-      uOcFoamTex: { value: foamTexture() },
-      // Lakes (lakeShader.ts) are ruffled by the same wind as the sea: x is its speed in m/s.
+      uOcFoamTex: { value: foamTex },
       uOcLake: { value: new Vector4(state.windMs, 0, 0, 0) },
       uOcSpray: { value: spindrift(state.windMs) },
-      // The weather's uniforms (cloud layers and shadows) ride along, so the sea sheet and the terrain's water pixels see them too.
       ...extraUniforms,
     };
+
     if (this.fft) {
       const f = this.fft;
       this.uniforms.uOcInvL = { value: this.invL };
@@ -443,6 +180,245 @@ export class Ocean {
       this.uniforms.uOcWaveB = { value: this.waveB };
       this.uniforms.uOcWaveC = { value: this.waveC };
     }
+
+    // Build shared TSL nodes backed by the exact same mutable Vector/Color instances
+    const uParam = uniform(this.param);
+    const uParam2 = uniform(this.param2);
+    const uFoamUv = uniform(this.foamUv);
+    const uWind = uniform(this.uniforms.uOcWind!.value as Vector2);
+    const uSpray = uniform(this.uniforms.uOcSpray!.value as number);
+    const uSunPower = uniform(this.uniforms.uOcSunPower!.value as number);
+    const uDeep = uniform(this.uniforms.uOcDeep!.value as Color);
+    const uSss = uniform(this.uniforms.uOcSss!.value as Color);
+    const uLake = uniform(this.uniforms.uOcLake!.value as Vector4);
+    const foamTexNode = texture(foamTex);
+
+    const ocFoamUvNode = Fn(([p, scale]: [TslVal, TslVal]) =>
+      vec2(dot(p, uWind).div(scale.mul(FOAM_STREAK)), dot(p, vec2(uWind.y.negate(), uWind.x)).div(scale)),
+    );
+
+    const ocNoiseNode = Fn(([rel, dRx, dRy]: [TslVal, TslVal, TslVal]) => {
+      const uv1 = ocFoamUvNode(rel, float(FOAM_COARSE_M)).add(uFoamUv.xy);
+      const uv2 = ocFoamUvNode(rel, float(FOAM_FINE_M)).add(uFoamUv.zw);
+      const t1 = texSampleGrad(foamTexNode, uv1, ocFoamUvNode(dRx, float(FOAM_COARSE_M)), ocFoamUvNode(dRy, float(FOAM_COARSE_M))).r;
+      const t2 = texSampleGrad(foamTexNode, uv2, ocFoamUvNode(dRx, float(FOAM_FINE_M)), ocFoamUvNode(dRy, float(FOAM_FINE_M))).r;
+      return vec2(t1, t2);
+    });
+
+    const ocSwashWidthNode = Fn(([fp, t1]: [TslVal, TslVal]) => {
+      const pulse = float(0.88).add(sin(uParam2.z.add(t1.mul(9.0))).mul(0.12));
+      return max(float(4.0).add(uParam2.y.mul(5.0)), max(fp, 0.3).mul(2.6)).mul(float(0.55).add(t1.mul(0.9))).mul(pulse);
+    });
+
+    const oceanSky = (dir: TslVal): TslVal => evalSkyRadianceNode(dir, cameraPosition.y, float(0.0));
+
+    const cascades = this.fft?.cascadeCount ?? 0;
+    const foamCascades = this.fft?.foamCascadeCount ?? 0;
+    const gridN = this.fft?.n ?? 128;
+
+    const uInvL = uniform(this.invL);
+    const uCamArr = uniformArray(this.camUv, 'vec2');
+    const uTailArr = uniformArray(this.tailVec, 'vec4');
+    const uWaveAArr = uniformArray(this.waveA, 'vec4');
+    const uWaveBArr = uniformArray(this.waveB, 'vec4');
+    const uWaveCArr = uniformArray(this.waveC, 'vec4');
+
+    const ocTailNode = Fn(([kc]: [TslVal]) => {
+      const u = clamp(log2(kc).add(8.0).mul(4.0), 0.0, 62.999);
+      const idx = int(u);
+      const f = u.sub(float(idx));
+      const c0 = uTailArr.element(idx.shiftRight(2));
+      const i1 = idx.add(1);
+      const c1 = uTailArr.element(i1.shiftRight(2));
+      const m0 = idx.bitAnd(3);
+      const m1 = i1.bitAnd(3);
+      const v0 = max(float(0.0), m0.equal(0).select(c0.x, m0.equal(1).select(c0.y, m0.equal(2).select(c0.z, c0.w))));
+      const v1 = max(float(0.0), m1.equal(0).select(c1.x, m1.equal(1).select(c1.y, m1.equal(2).select(c1.z, c1.w))));
+      return mix(v0, v1, f);
+    });
+
+    // Rain on the sea (Build G2): rings spreading from drops, in two staggered grids, as extra surface slope. Only seen from low down (the rings are
+    // 0.4 to 0.6 m across), only where it is wet at the camera, and faded out as one pixel covers more than about a quarter of a metre.
+    const ocRainRipples = Fn(([rel, fp]: [TslVal, TslVal]) => {
+      const out = vec2(0.0).toVar();
+      const visK = smoothstep(0.08, 0.6, wxTslUniforms.light.w).mul(float(1.0).sub(smoothstep(0.05, 0.22, fp)));
+      If(visK.greaterThan(0.01), () => {
+        for (let layer = 0; layer < 2; layer++) {
+          const cellM = layer === 0 ? 0.95 : 1.55;
+          const q = rel.div(cellM).add(vec2(17.3 * layer, 5.1 * layer));
+          const id = floor(q);
+          const f = fract(q).sub(0.5);
+          const h1 = fract(sin(dot(id, vec2(127.1, 311.7))).mul(43758.5453));
+          const h2 = fract(sin(dot(id, vec2(269.5, 183.3))).mul(43758.5453));
+          const h3 = fract(sin(dot(id, vec2(419.2, 371.9))).mul(43758.5453));
+          const v = f.sub(vec2(h1, h2).sub(0.5).mul(0.3));
+          const dist = max(length(v), 1e-4);
+          const age = fract(wxTslUniforms.time.mul(0.8 + 0.3 * layer).add(h3));
+          const dr = dist.sub(age.mul(0.4)).div(0.05);
+          const ring = exp(dr.mul(dr).negate());
+          const amp = pow(float(1.0).sub(age), 2.0);
+          out.addAssign(v.div(dist).mul(dr.mul(ring).mul(amp).mul(0.3)));
+        }
+        out.mulAssign(visK);
+      });
+      return out;
+    });
+
+    const oceanColor = Fn(([rel, dRx, dRy, toCam, shoreD, shallow]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+      const fp = max(length(dRx), length(dRy));
+      const tn = ocNoiseNode(rel, dRx, dRy);
+      const t1 = tn.x;
+      const t2 = tn.y;
+      const tex = t1.mul(0.55).add(t2.mul(0.45));
+
+      const slope = vec2(0.0).toVar();
+      const hgt = float(0.0).toVar();
+      const foam = float(0.0).toVar();
+      const tail = float(0.0).toVar();
+
+      if (cascades > 0) {
+        const warp = tn.sub(0.5).mul(2 * FOAM_WARP_M);
+        const fr = rel.add(warp);
+        const blurMin = float(3 / gridN);
+        const foamMax = float(0.0).toVar();
+        for (let i = 0; i < cascades; i++) {
+          const inv = i === 0 ? uInvL.x : i === 1 ? uInvL.y : uInvL.z;
+          const samp = texSampleGrad(this.uFftTex[i]!, rel.mul(inv).add(uCamArr.element(int(i))), dRx.mul(inv), dRy.mul(inv));
+          hgt.addAssign(samp.x);
+          slope.addAssign(samp.yz);
+          if (i < Math.max(foamCascades, 1)) {
+            const gx = dRx.mul(inv);
+            const gy = dRy.mul(inv);
+            const b = max(1.0, blurMin.div(max(max(length(gx), length(gy)), 1e-9)));
+            const wf = texSampleGrad(this.uFftTex[i]!, fr.mul(inv).add(uCamArr.element(int(i))), gx.mul(b), gy.mul(b)).w;
+            foamMax.assign(max(foamMax, wf));
+          }
+        }
+        foam.assign(min(foamMax.mul(FOAM_FFT_BOOST), 1.3));
+        tail.assign(ocTailNode(float(1.5707963).div(max(fp, 0.002))));
+      } else {
+        const sq0 = vec3(0.0).toVar();
+        const sq1 = vec3(0.0).toVar();
+        const sq2 = vec3(0.0).toVar();
+        const resVar = float(0.0).toVar();
+        const used = int(this.waveCount).toVar();
+        Loop(this.waveCount, ({ i }) => {
+          const idx = int(i);
+          const A = uWaveAArr.element(idx);
+          const lam = float(6.2831853).div(A.z);
+          If(lam.lessThan(fp.mul(2.0)), () => {
+            used.assign(idx);
+            Break();
+          });
+          const vis = smoothstep(fp.mul(2.0), fp.mul(6.0), lam);
+          const th = A.z.mul(dot(A.xy, rel)).add(uWaveBArr.element(idx).y);
+          const s = sin(th);
+          const c = cos(th);
+          const ak = A.w.mul(A.z).mul(vis);
+          resVar.addAssign(ak.mul(ak).mul(0.5));
+          slope.subAssign(A.xy.mul(ak).mul(s));
+          hgt.addAssign(A.w.mul(vis).mul(c));
+          const C = uWaveCArr.element(idx);
+          const q = ak.mul(uParam.x);
+          const dd = vec3(A.x.mul(A.x), A.y.mul(A.y), A.x.mul(A.y));
+          sq0.addAssign(dd.mul(q.mul(c)));
+          sq1.addAssign(dd.mul(q.mul(c.mul(C.x).sub(s.mul(C.y)))));
+          sq2.addAssign(dd.mul(q.mul(c.mul(C.z).sub(s.mul(C.w)))));
+        });
+        If(used.lessThan(this.waveCount), () => {
+          tail.assign(uWaveBArr.element(used).z);
+        });
+        const share = clamp(sqrt(resVar.div(max(uWaveBArr.element(int(0)).z, 1e-6))), 0.25, 1.0);
+        const thr = uParam.y.lessThan(-0.5).select(uParam.y, float(1.0).sub(float(1.0).sub(uParam.y).mul(share)));
+        const j0 = float(1.0).sub(sq0.x).mul(float(1.0).sub(sq0.y)).sub(sq0.z.mul(sq0.z));
+        const j1 = float(1.0).sub(sq1.x).mul(float(1.0).sub(sq1.y)).sub(sq1.z.mul(sq1.z));
+        const j2 = float(1.0).sub(sq2.x).mul(float(1.0).sub(sq2.y)).sub(sq2.z.mul(sq2.z));
+        const f0 = float(1.0).sub(smoothstep(thr.sub(FOAM_SOFT), thr.add(FOAM_SOFT), j0));
+        const f1 = float(1.0).sub(smoothstep(thr.sub(FOAM_SOFT), thr.add(FOAM_SOFT), j1)).mul(FOAM_TRAIL_WEIGHT[1]);
+        const f2 = float(1.0).sub(smoothstep(thr.sub(FOAM_SOFT), thr.add(FOAM_SOFT), j2)).mul(FOAM_TRAIL_WEIGHT[2]);
+        foam.assign(max(f0, max(f1, f2)));
+      }
+
+      slope.addAssign(ocRainRipples(rel, fp));
+
+      const resolved = float(1.0).sub(smoothstep(cascades > 0 ? 1.1 : 1.5, cascades > 0 ? 6.0 : 12.0, fp));
+      const rawFoam = smoothstep(FOAM_GATE_LO, FOAM_GATE_HI, clamp(foam.mul(float(FOAM_TEX_BASE).add(tex.mul(FOAM_TEX_GAIN))), 0.0, 1.3));
+      const foamAmt = mix(uParam.w.mul(float(0.5).add(tex)).mul(0.9), rawFoam, resolved).toVar();
+
+      const sd = max(shoreD, 0.0);
+      const swellK = uParam2.y;
+      const wb = ocSwashWidthNode(fp, t1);
+      const amp = float(0.8).add(swellK.mul(0.2));
+      const swash = float(1.0).sub(smoothstep(wb.mul(0.12), wb, sd)).mul(clamp(float(0.55).add(t2.mul(0.9)), 0.0, 1.0)).mul(amp);
+      const sdw = sd.add(t1.sub(0.5).mul(18.0));
+      const ph = fract(sdw.div(SURF_SPACING_M).add(uParam2.w));
+      const front = pow(float(1.0).sub(ph), 2.5).mul(smoothstep(0.0, 0.08, ph));
+      const lineVis = float(1.0).sub(smoothstep(SURF_SPACING_M * 0.15, SURF_SPACING_M * 0.35, fp));
+      const gate = smoothstep(0.35, 0.6, t1.mul(0.55).add(t2.mul(0.45)).add(float(1.0).sub(ph).mul(0.1)));
+      const surfMask = float(1.0).sub(smoothstep(25.0, 140.0, sd));
+      const lineFoam = front.mul(surfMask).mul(lineVis).mul(float(0.35).add(swellK.mul(0.65))).mul(gate);
+      const zone = float(1.0).sub(smoothstep(0.0, float(110.0).add(fp.mul(2.0)), sd)).mul(float(0.16).add(swellK.mul(0.3)));
+      const zoneFoam = clamp(zone.mul(float(0.5).add(tex.mul(1.1))), 0.0, 1.0);
+      foamAmt.assign(max(foamAmt, max(max(swash, lineFoam.mul(0.85)), zoneFoam)));
+      const shallowW = float(1.0).sub(smoothstep(20.0, 110.0, sd)).mul(0.7);
+
+      const sunVis = wxSunVisNode(vec2(rel.x, rel.y.negate()), float(0.0));
+
+      const N = normalize(vec3(slope.x.negate(), 1.0, slope.y.negate()));
+      const NV = max(dot(N, toCam), 0.0);
+      const R = reflect(toCam.negate(), N).toVar();
+      R.y.assign(abs(R.y));
+      const F0 = float(0.02);
+      const F = F0.add(float(1.0).sub(F0).mul(pow(float(1.0).sub(NV), 5.0)));
+      const paintedSky = oceanSky(R);
+      // Build G2: ships, coast, aircraft and the real clouds, looked up in last frame's picture (see seaReflection.ts); the painted sky is the fallback.
+      const sky = paintedSky.toVar();
+      If(F.greaterThan(0.035), () => {
+        const rf = seaReflectionNode(vec3(rel.x, cameraPosition.y.negate(), rel.y), R);
+        sky.assign(mix(paintedSky, rf.rgb, rf.a));
+      });
+
+      const L = normalize(atmoUniforms.sunDir);
+      const sunUp = max(atmoUniforms.sunDir.y, 0.0);
+      const crest = smoothstep(-1.4, 2.0, hgt.div(max(uParam.z.mul(0.5), 0.3)));
+      const backLight = pow(max(dot(toCam, L.negate()), 0.0), 3.0).mul(sunVis);
+      const sssGlow = uSss.mul(crest).mul(float(0.20).add(sunUp.mul(0.42)).add(backLight.mul(float(1.0).sub(NV.mul(0.55))).mul(0.85)));
+      const body = mix(uDeep.mul(float(0.52).add(sunUp.mul(0.48))).add(sssGlow), shallow.mul(0.9), shallowW)
+        .mul(mix(0.48, 1.0, sunVis))
+        .mul(wxTslUniforms.light.y)
+        .mul(wxTslUniforms.grade);
+      const col = body.mul(float(1.0).sub(F)).add(sky.mul(F)).toVar();
+
+      const H = normalize(L.add(toCam));
+      const NH = max(dot(N, H), 0.0);
+      const a2 = tail.add(0.00018 + 0.0032);
+      const dd = NH.mul(NH).mul(a2.sub(1.0)).add(1.0);
+      const D = a2.div(dd.mul(dd).mul(3.14159265));
+      const VH = max(dot(toCam, H), 0.0);
+      const Fs = F0.add(float(1.0).sub(F0).mul(pow(float(1.0).sub(VH), 5.0)));
+      const NL = dot(N, L);
+      const rawSpec = atmoUniforms.sunTint.mul(uSunPower).mul(D.mul(Fs).mul(smoothstep(0.0, 0.1, NL)).div(max(NV, 0.06).mul(4.0)));
+      const specLum = max(rawSpec.r, max(rawSpec.g, rawSpec.b));
+      const spec = rawSpec.div(vec3(1.0).add(rawSpec.mul(0.24)))
+        .mul(mix(1.0, max(atmoUniforms.hdrGain.mul(0.65), 1.0), smoothstep(0.45, 2.0, specLum)))
+        .mul(sunVis);
+
+      const foamShade = vec3(0.8, 0.85, 0.88).mul(float(0.55).add(clamp(NL.mul(0.8).add(0.4), 0.0, 1.0).mul(0.45)));
+      const foamCol = foamShade.mul(mix(0.62, 1.0, sunVis)).mul(wxTslUniforms.light.y).mul(wxTslUniforms.grade);
+      col.assign(mix(col, foamCol, foamAmt.mul(0.92)));
+      const spray = uSpray.mul(float(0.16).add(smoothstep(0.3, 0.85, tex).mul(0.55)))
+        .mul(float(0.3).add(clamp(foam, 0.0, 1.0).mul(0.7)))
+        .mul(mix(0.65, 1.0, resolved));
+      col.assign(mix(col, foamCol.mul(1.05), clamp(spray, 0.0, 0.8)));
+      return col.add(spec.mul(float(1.0).sub(foamAmt)).mul(float(1.0).sub(clamp(spray, 0.0, 1.0).mul(0.6))));
+    });
+
+    this.tsl = {
+      uParam, uParam2, uFoamUv, uWind, uSpray, uSunPower, uDeep, uSss, uLake, foamTex: foamTexNode,
+      oceanSky,
+      oceanColor: (rel, dRx, dRy, toCam, shoreD, shallow) => oceanColor(rel, dRx, dRy, toCam, shoreD, shallow),
+    };
+
     this.setSeaState(state);
   }
 
@@ -455,7 +431,6 @@ export class Ocean {
     return { ...base, mode: 'sines', hs: this.table.hs, foamThreshold: this.table.foamThreshold };
   }
 
-  /** Re-makes the sea for a new wind or swell (cheap enough to do on a key press). */
   setSeaState(state: SeaState): void {
     this.state = state;
     this.table = buildWaveTable(state, this.waveCount);
@@ -483,7 +458,6 @@ export class Ocean {
     } else {
       this.param.set(t.chop, t.foamThreshold, t.hs, t.foamTarget);
     }
-    // Foam gathers into the surf lines of a swell: stronger with a bigger swell.
     this.param2.y = Math.min(1, Math.max(0.2, state.swellHsM / 3));
     const [dx, dz] = travelDirection(state.windFromDeg);
     this.drift = [dx * 0.03 * state.windMs, dz * 0.03 * state.windMs];
@@ -491,24 +465,23 @@ export class Ocean {
     (this.uniforms.uOcWind!.value as Vector2).set(dx, dz);
     (this.uniforms.uOcLake!.value as Vector4).x = state.windMs;
     this.uniforms.uOcSpray!.value = spindrift(state.windMs);
+    this.tsl.uSpray.value = spindrift(state.windMs);
   }
 
-  /** Call every frame: `camera` in three.js axes, `timeS` is a steady clock in seconds (the waves move with it). */
   update(camera: Vector3, timeS: number): void {
     const frac = (v: number) => ((v % 1) + 1) % 1;
     if (this.fft) {
       this.fft.update(timeS);
       const tex = this.fft.textures();
       this.fft.layouts.forEach((l, i) => {
-        (this.uniforms[`uOcFft${i}`] as { value: Texture | null }).value = tex[i]!;
-        // Where the camera sits inside the repeating tile, worked out in double precision, plus half a texel (texel j is at j / n).
+        const t = tex[i]!;
+        (this.uniforms[`uOcFft${i}`] as { value: Texture | null }).value = t;
+        this.uFftTex[i]!.value = t;
         this.camUv[i]!.set(frac(camera.x / l.tileM) + 0.5 / l.n, frac(camera.z / l.tileM) + 0.5 / l.n);
       });
     } else {
       const t = this.table;
       for (let i = 0; i < t.count; i++) {
-        // The phase is worked out here in double precision, from the camera's world position, so waves stay put in the world
-        // however far from the origin the camera is; the shader only sees positions measured from the camera.
         const ph = t.k[i]! * (t.dirX[i]! * camera.x + t.dirZ[i]! * camera.z) + t.phase[i]! - t.omega[i]! * timeS;
         this.waveB[i]!.y = ((ph % TAU) + TAU) % TAU;
       }
@@ -516,8 +489,6 @@ export class Ocean {
     this.param2.x = timeS % 3600;
     this.param2.z = (SWASH_RATE * timeS) % TAU;
     this.param2.w = frac((timeS * SURF_SPEED) / SURF_SPACING_M);
-    // The foam texture is laid along the wind (see ocFoamUv in the shader); its shift is the same mapping applied to where the camera is,
-    // less the water's slow drift, worked out here in double precision.
     const px = camera.x - this.drift[0]! * timeS;
     const pz = camera.z - this.drift[1]! * timeS;
     const [wx, wz] = this.wind as [number, number];
@@ -529,20 +500,19 @@ export class Ocean {
     );
   }
 
-  /** The open-sea sheet. It follows the camera (move it with `follow`) and is drawn first, without the depth buffer (see terrain.ts). */
   sheet(): Mesh {
-    const material = new ShaderMaterial({
-      uniforms: UniformsUtils.merge([UniformsLib.fog, this.uniforms]),
-      vertexShader: SHEET_VERTEX,
-      fragmentShader: sheetFragment(this.waveCount, this.fft?.cascadeCount ?? 0, this.fft?.foamCascadeCount ?? 0, this.fft?.n ?? 128),
+    const vOcRel = vec3(positionLocal.x, cameraPosition.y.negate(), positionLocal.z).toVarying('vOcSheetRel');
+    const mat = new MeshBasicNodeMaterial({
       fog: true,
       depthTest: false,
       depthWrite: false,
     });
-    // UniformsUtils.merge clones its inputs; point the clones back at ours so one update drives every user of the ocean.
-    for (const name of Object.keys(this.uniforms)) material.uniforms[name] = this.uniforms[name]!;
-    const mesh = new Mesh(new PlaneGeometry(600000, 600000).rotateX(-Math.PI / 2), material);
-    mesh.renderOrder = -500; // after the sky (-1000), before everything else
+    mat.colorNode = Fn(() => {
+      const rel = vOcRel.xz;
+      return this.tsl.oceanColor(rel, dFdx(rel), dFdy(rel), normalize(vOcRel.negate()), float(1000.0), vec3(0.0));
+    })();
+    const mesh = new Mesh(new PlaneGeometry(600000, 600000).rotateX(-Math.PI / 2), mat);
+    mesh.renderOrder = -500;
     mesh.frustumCulled = false;
     return mesh;
   }

@@ -46,20 +46,25 @@ export function computeAirframeDamagePct(dmg: DamageState | null | undefined): n
 /** Build the complete persistent SortieReport handed to resolveCampaignTurn() at the end of a sortie. */
 export function collectCampaignSortieReport(input: CollectSortieReportInput): SortieReport {
   const destroyedUids = input.groundTargets.filter((g) => g.destroyed).map((g) => g.uid);
+  const aiDestroyedUids = input.groundTargets
+    .filter((g) => g.destroyed && (g.killedBy === 'allied' || g.killedBy === 'soviet'))
+    .map((g) => g.uid);
   const damagedUnits = input.groundTargets
     .filter((g) => !g.destroyed && g.damage >= 0.15)
     .map((g) => ({ uid: g.uid, damage: g.damage, burning: Boolean(g.burning) }));
 
   // Persistent air-to-air kills: include every aircraft splashed (falling wreck, destroyed damage state, or crashed)
-  // (A mortally damaged aircraft still in the air when the sortie ends is lost too.)
-  const isSplashed = (t: CombatTarget) => t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed) || Boolean(t.damage?.crippled);
-  const destroyedAirIds = input.airTargets
-    .filter((t) => t.team === 'red' && isSplashed(t))
-    .map((t) => t.data.id);
+  // (A mortally damaged aircraft still in the air when the sortie ends is lost too; safely landed aircraft are NOT lost.)
+  const isSplashed = (t: CombatTarget) => !t.landed && (t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed) || Boolean(t.damage?.crippled));
+  const destroyedAirIds = [
+    ...input.airTargets.filter((t) => t.team === 'red' && isSplashed(t)).map((t) => t.data.id),
+    ...input.groundTargets.filter((g) => g.destroyed && g.qraAircraftId && g.type.faction === 'soviet').map((g) => g.qraAircraftId!),
+  ];
   // The wingman is reported on his own (wingmanLost).
-  const destroyedBlueAirIds = input.airTargets
-    .filter((t) => t.team === 'blue' && t.id !== WINGMAN && isSplashed(t))
-    .map((t) => t.data.id);
+  const destroyedBlueAirIds = [
+    ...input.airTargets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && isSplashed(t)).map((t) => t.data.id),
+    ...input.groundTargets.filter((g) => g.destroyed && g.qraAircraftId && g.type.faction === 'nato').map((g) => g.qraAircraftId!),
+  ];
   // Kills go to whoever did the damage, or was fighting him when he went in.
   const creditedAir = (who: string): number => input.airTargets.filter((t) => t.team === 'red' && (t.creditedTo === who || (t.creditedTo === undefined && Boolean(t.damage?.crippled) && t.hurtBy === who))).length;
   const wingmanAirKills = creditedAir(WINGMAN);
@@ -110,5 +115,6 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
     wingmanLost: input.wingmanAlive === undefined ? undefined : (!input.wingmanAlive || wingmanSplashed),
     wingmanFlew: input.wingmanAlive !== undefined,
     secondaryTargetFocusId: input.mission.secondaryTarget?.focusId ?? null,
+    aiDestroyedUids,
   };
 }

@@ -2,10 +2,12 @@ import type { AircraftSpec } from '../aircraft';
 import { alphaForLift } from '../aero';
 import { atmosphere } from '../atmosphere';
 import { noFx, type AirframeFx } from '../combat/airframeFx';
+import type { ControlInput } from '../controls';
+import { startOnRunway } from '../scenario';
 import { Simulation } from '../sim';
 import { DEG, G0, Quat, Vec3, clamp } from '../vec';
 import type { WeaponSpec, StoresEffect } from '../weapons';
-import type { World } from '../world';
+import { makeTerrainWorld, type RunwaySpec, type World } from '../world';
 import { flyHands, newHands, type FlightIntent, type GroundFn, type HandsState } from './hands';
 
 // An AI pilot's aeroplane: the player's flight model (Simulation) reading that type's aircraft.json, with a pilot's hands on it.
@@ -50,7 +52,10 @@ export interface AiAirframe {
   crashed: string | null;
 }
 
-function makeWorld(ground: { at: GroundFn }): World {
+function makeWorld(ground: { at: GroundFn }, runways?: ReadonlyArray<RunwaySpec>): World {
+  if (runways && runways.length > 0) {
+    return makeTerrainWorld({ heightAt: (x, y) => Math.max(0, ground.at(x, y)) }, runways);
+  }
   const water = { kind: 'water' as const, rollingExtra: 0.3, frictionScale: 0.3 };
   const land = { kind: 'rough' as const, rollingExtra: 0.07, frictionScale: 0.65 };
   return {
@@ -100,9 +105,34 @@ function remember(af: AiAirframe, v: AirframeView): void {
   w.fuel = v.fuelKg;
 }
 
-export function createAiAirframe(spec: AircraftSpec, v: AirframeView, groundAt: GroundFn = () => 0, maxFuelKg = spec.mass.fuelCapacityKg): AiAirframe {
+function syncViewFromSim(af: AiAirframe, v: AirframeView, ahead: number): void {
+  const s = af.sim.state;
+  v.pos.x = s.pos.x + s.vel.x * ahead;
+  v.pos.y = s.pos.y + s.vel.y * ahead;
+  v.pos.z = s.pos.z + s.vel.z * ahead;
+  v.vel = { ...s.vel };
+  v.q = { ...s.q };
+  v.headingRad = Math.atan2(Math.sin(s.data.heading), Math.cos(s.data.heading));
+  v.pitchRad = s.data.pitch;
+  v.bankRad = s.data.roll;
+  v.speedMs = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
+  v.fuelKg = s.fuelKg;
+  v.lastG = s.data.nz;
+  const n = Math.max(1, s.engines.length);
+  af.power = s.engines.reduce((a, e) => a + clamp((e.n - 0.3) / 0.7, 0, 1), 0) / n;
+  af.reheat = s.engines.reduce((a, e) => a + e.reheat, 0) / n;
+  remember(af, v);
+}
+
+export function createAiAirframe(
+  spec: AircraftSpec,
+  v: AirframeView,
+  groundAt: GroundFn = () => 0,
+  maxFuelKg = spec.mass.fuelCapacityKg,
+  runways?: ReadonlyArray<RunwaySpec>,
+): AiAirframe {
   const ground = { at: groundAt };
-  const world = makeWorld(ground);
+  const world = makeWorld(ground, runways);
   const speed = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
   const gamma = speed > 1 ? Math.asin(clamp(v.vel.z / speed, -1, 1)) : 0;
   const capKg = Math.max(spec.mass.fuelCapacityKg, maxFuelKg);
@@ -124,6 +154,51 @@ export function createAiAirframe(spec: AircraftSpec, v: AirframeView, groundAt: 
     crashed: null,
   };
   remember(af, v);
+  return af;
+}
+
+/** Build an AI airframe settled on its landing gear on a runway ready for 6-DOF takeoff. */
+export function createRunwayAiAirframe(
+  spec: AircraftSpec,
+  v: AirframeView,
+  runway: RunwaySpec,
+  groundAt: GroundFn = () => 0,
+  opts: {
+    reverse?: boolean;
+    alongM?: number;
+    offsetM?: number;
+    maxFuelKg?: number;
+    runways?: ReadonlyArray<RunwaySpec>;
+    stores?: StoresEffect | null;
+  } = {},
+): AiAirframe {
+  const ground = { at: groundAt };
+  const world = makeWorld(ground, opts.runways && opts.runways.length > 0 ? opts.runways : [runway]);
+  const capKg = Math.max(spec.mass.fuelCapacityKg, opts.maxFuelKg ?? spec.mass.fuelCapacityKg);
+  const fuelKg = clamp(v.fuelKg, 0, capKg);
+  const sim = startOnRunway(spec, world, runway, {
+    reverse: opts.reverse,
+    alongM: opts.alongM,
+    offsetM: opts.offsetM,
+    fuelKg,
+    stores: opts.stores ?? undefined,
+  });
+  const af: AiAirframe = {
+    spec,
+    maxFuelKg: capKg,
+    sim,
+    hands: newHands(),
+    accS: 0,
+    wrote: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, speed: 0, heading: 0, fuel: 0 },
+    ground,
+    world,
+    stores: opts.stores ?? null,
+    sound: noFx(spec.propulsion.engineCount),
+    power: 0.1,
+    reheat: 0,
+    crashed: null,
+  };
+  syncViewFromSim(af, v, 0);
   return af;
 }
 
@@ -183,22 +258,31 @@ export function flyAiAirframe(af: AiAirframe, v: AirframeView, intent: FlightInt
       break;
     }
   }
-  const s = sim.state;
-  // Carry the position on between flight-model steps, so it moves smoothly at the game's rate.
-  const ahead = Math.max(0, af.accS);
-  v.pos.x = s.pos.x + s.vel.x * ahead;
-  v.pos.y = s.pos.y + s.vel.y * ahead;
-  v.pos.z = s.pos.z + s.vel.z * ahead;
-  v.vel = { ...s.vel };
-  v.q = { ...s.q };
-  v.headingRad = Math.atan2(Math.sin(s.data.heading), Math.cos(s.data.heading));
-  v.pitchRad = s.data.pitch;
-  v.bankRad = s.data.roll;
-  v.speedMs = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
-  v.fuelKg = s.fuelKg;
-  v.lastG = s.data.nz;
-  const n = Math.max(1, s.engines.length);
-  af.power = s.engines.reduce((a, e) => a + clamp((e.n - 0.3) / 0.7, 0, 1), 0) / n;
-  af.reheat = s.engines.reduce((a, e) => a + e.reheat, 0) / n;
-  remember(af, v);
+  syncViewFromSim(af, v, Math.max(0, af.accS));
+}
+
+/** Step an AI airframe with an explicit 6-DOF stick/throttle/gear/brake controller (takeoff roll or landing). */
+export function flyAiAirframeWithController(
+  af: AiAirframe,
+  v: AirframeView,
+  controller: (sim: Simulation, dt: number) => ControlInput,
+  fx: AirframeFx | null,
+  groundAt: GroundFn,
+  dt: number,
+): void {
+  af.ground.at = groundAt;
+  adoptOutsideChanges(af, v);
+  const sim = af.sim;
+  sim.fx = fx ?? af.sound;
+  af.accS += dt;
+  while (af.accS >= AI_DT - 1e-9) {
+    af.accS -= AI_DT;
+    sim.step(controller(sim, AI_DT), AI_DT);
+    if (sim.state.crashed) {
+      af.crashed = sim.state.crashed;
+      af.accS = 0;
+      break;
+    }
+  }
+  syncViewFromSim(af, v, Math.max(0, af.accS));
 }

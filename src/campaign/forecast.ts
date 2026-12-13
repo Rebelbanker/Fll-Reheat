@@ -1,5 +1,6 @@
 import {
-  computeFrontAdvanceRate, ensureCampaignAccounting, frontDistanceToReykjavikKm, frontPosition, isKievAlive, liveCount,
+  computeFrontAdvanceRate, ensureCampaignAccounting, fatigueLabel, frontDistanceToReykjavikKm, frontPosition,
+  isKievAlive, liveCount,
 } from './state';
 import { LANDING_SHIP_IDS, type CampaignState, type MissionKind, type OrdnanceDepot, type PilotRecord } from './types';
 
@@ -56,6 +57,9 @@ export interface SquadronReadinessForecast {
   nextResupplyHours: number;
   maintenanceQueue: Array<{ callsign: string; readyAtHour: number; hoursRemaining: number; reason: string }>;
   lowOrdnanceAlerts: string[];
+  fatiguePct: number;
+  fatigueStatus: 'FRESH' | 'ALERT' | 'TIRED' | 'EXHAUSTED';
+  consecutiveSorties: number;
   roster: PilotRecord[];
 }
 
@@ -208,6 +212,15 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
     });
   } else {
     for (const af of c.airfields) {
+      if (af.owner === 'contested' && af.siegeHoursLeft !== null && af.siegeHoursLeft !== undefined) {
+        const rem = Math.max(1, Math.round(af.siegeHoursLeft));
+        upcomingClocks.push({
+          id: `clock-siege-${af.id}`,
+          label: `${af.id} garrison siege (NATO Rapier/VADS holding Soviet advance)`,
+          hoursRemaining: rem,
+          severity: 'critical',
+        });
+      }
       if (af.owner !== 'soviet') continue;
       if (af.airheadStage === 'cratered' && af.repairCompleteHour !== null) {
         const rem = Math.max(1, Math.round(af.repairCompleteHour - c.elapsedHours));
@@ -427,6 +440,9 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
       nextResupplyHours: Math.max(1, Math.round(c.squadron.nextReplacementHour - c.elapsedHours)),
       maintenanceQueue: maintQueue,
       lowOrdnanceAlerts,
+      fatiguePct: Math.round(c.squadron.fatiguePct ?? 0),
+      fatigueStatus: fatigueLabel(c.squadron.fatiguePct ?? 0),
+      consecutiveSorties: c.squadron.consecutiveSorties ?? 0,
       roster: c.squadron.roster ?? [],
     },
   };

@@ -2,6 +2,7 @@ import { createAiAirframe, flyAiAirframe, type AiAirframe } from '../ai/airframe
 import { newContact, rememberedPosition, spotTimeS, stepContact, type Contact } from '../ai/senses';
 import { stallSpeedMs } from '../ai/hands';
 import type { AircraftSpec } from '../aircraft';
+import type { RunwaySpec } from '../world';
 import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler, bodyAxes } from '../attitude';
 import { K_OPTICAL, K_RADAR, horizonDistanceM, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
@@ -1487,6 +1488,7 @@ export function createFighterAi(
   carrierTethered: boolean,
   spec: FighterAiSpec,
   aircraft: AircraftSpec,
+  runways?: ReadonlyArray<RunwaySpec>,
 ): FighterAiState {
   const sp = clamp(speedMs, 145, Math.max(320, spec.maxMach * 300));
   const vel: Vec3 = { x: Math.sin(headingRad) * sp, y: Math.cos(headingRad) * sp, z: 0 };
@@ -1535,7 +1537,7 @@ export function createFighterAi(
     estTargetVel: null,
   };
   const state = pilot as FighterAiState;
-  state.airframe = createAiAirframe(aircraft, state);
+  state.airframe = createAiAirframe(aircraft, state, undefined, undefined, runways);
   return state;
 }
 

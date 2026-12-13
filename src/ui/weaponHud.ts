@@ -475,7 +475,7 @@ export class WeaponHud {
     c.textAlign = 'center';
     lines.forEach((l, i) => {
       c.fillStyle = l.col;
-      c.fillText(l.text, W / 2, H - 58 - (lines.length - 1 - i) * 16);
+      c.fillText(l.text, W / 2, H - 96 - (lines.length - 1 - i) * 16);
     });
 
     // Falcon 4.0–style Coordinated Strike Package & Time-On-Target (TOT) Guidance Strip (top-center)

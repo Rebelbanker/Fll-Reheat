@@ -19,8 +19,8 @@ export function createWesternNatoSamFormations(): GroundFormation[] {
       kind: 'sam-battery',
       frontId: 'south',
       airfieldId: 'BIKF',
-      x: 5_800,
-      y: 2_600,
+      x: 4_500,
+      y: -5_500,
       units: [
         { uid: 'nato-bikf-hawk-rdr', typeId: 'ihawk-radar', hullName: 'BIKF AN/MPQ-50 I-HAWK Radar', dx: 0, dy: 0, headingDeg: 85, destroyed: false },
         { uid: 'nato-bikf-hawk-1', typeId: 'ihawk-launcher', hullName: 'BIKF MIM-23B I-HAWK Alpha', dx: 110, dy: 95, headingDeg: 80, destroyed: false },
@@ -38,8 +38,8 @@ export function createWesternNatoSamFormations(): GroundFormation[] {
       kind: 'sam-battery',
       frontId: 'south',
       airfieldId: 'BIRK',
-      x: 38_400,
-      y: 18_200,
+      x: 38_900,
+      y: 20_700,
       units: [
         { uid: 'nato-birk-hawk-rdr', typeId: 'ihawk-radar', hullName: 'BIRK AN/MPQ-50 I-HAWK Radar', dx: 0, dy: 0, headingDeg: 85, destroyed: false },
         { uid: 'nato-birk-hawk-1', typeId: 'ihawk-launcher', hullName: 'BIRK MIM-23B I-HAWK 1', dx: 105, dy: 80, headingDeg: 75, destroyed: false },
@@ -71,8 +71,8 @@ export function createWesternNatoSamFormations(): GroundFormation[] {
       kind: 'sam-battery',
       frontId: 'north',
       airfieldId: 'BIAR',
-      x: 213_200,
-      y: 191_800,
+      x: 209_964,
+      y: 189_814,
       units: [
         { uid: 'nato-biar-rapier-1', typeId: 'rapier-launcher', hullName: 'BIAR RAF Regiment Rapier', dx: 0, dy: 0, headingDeg: 90, destroyed: false },
         { uid: 'nato-biar-vads-1', typeId: 'm163-vads', hullName: 'BIAR M163 VADS', dx: -90, dy: 70, headingDeg: 90, destroyed: false },
@@ -85,8 +85,8 @@ export function createWesternNatoSamFormations(): GroundFormation[] {
       kind: 'sam-battery',
       frontId: 'south',
       airfieldId: 'BIHN',
-      x: 368_000,
-      y: 42_000,
+      x: 368_500,
+      y: 50_500,
       units: [
         { uid: 'nato-bihn-radome-h3', typeId: 'nato-radome', hullName: 'Stokksnes H-3 Iceland IADS Dome', dx: 0, dy: 0, headingDeg: 0, destroyed: false },
       ],
@@ -255,4 +255,51 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
   }
 
   return zones;
+}
+
+export interface AwacsOrbitPlan {
+  label: string;
+  x: number;
+  y: number;
+  headingDeg: number;
+  legM: number;
+  altM: number;
+  /** Safe radar orbit radius around anchor (m) for Tactical Map visualization. */
+  radiusM: number;
+}
+
+/**
+ * Compute dynamic E-3A Sentry and A-50 Mainstay AEW orbit stations directly from the live campaign frontline,
+ * airhead status, and surviving air inventory (Stage 2a): as Soviet columns push west (or fall back east),
+ * both AWACS stations shift dynamically to stay safely outside hostile SAM/CAP envelopes.
+ */
+export function computeAwacsOrbits(c: CampaignState): { nato: AwacsOrbitPlan | null; soviet: AwacsOrbitPlan | null } {
+  const activeFronts = c.fronts.filter((f) => f.active);
+  const frontXs = activeFronts.map((f) => frontPosition(f).x);
+  const westFrontX = frontXs.length > 0 ? Math.min(...frontXs) : 340_000;
+  const eastFrontX = frontXs.length > 0 ? Math.max(...frontXs) : 340_000;
+
+  const sovietAh = c.airfields.find(
+    (a) => a.owner === 'soviet' && a.operational && (a.airheadStage === 'supplying' || a.airheadStage === 'fighter-ops'),
+  );
+  const biarFighterOps = c.airfields.some(
+    (a) => a.id === 'BIAR' && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops',
+  );
+
+  const natoAlive = (c.natoAir?.['e-3a']?.available ?? 1) > 0;
+  const natoX = Math.max(-85_000, Math.min(72_000, westFrontX - 185_000));
+  const nato: AwacsOrbitPlan | null = natoAlive
+    ? { label: 'MAGIC 01 (E-3A)', x: Math.round(natoX), y: 112_000, headingDeg: 15, legM: 70_000, altM: 9_200, radiusM: 35_000 }
+    : null;
+
+  const sovietAlive = (c.phase >= 2 || biarFighterOps) && (c.sovietAir?.['a-50']?.available ?? 1) > 0;
+  const kpug = c.taskForces.find((t) => t.role === 'carrier' && t.ships.some((s) => !s.destroyed && !s.withdrawing));
+  const ahAnchorX = sovietAh ? sovietAh.x + 65_000 : kpug ? kpug.x + 55_000 : 410_000;
+  const sovietX = Math.max(270_000, Math.min(540_000, Math.max(eastFrontX + 150_000, ahAnchorX)));
+  const sovietY = biarFighterOps ? 155_000 : 128_000;
+  const soviet: AwacsOrbitPlan | null = sovietAlive
+    ? { label: 'MAINSTAY 1 (A-50)', x: Math.round(sovietX), y: sovietY, headingDeg: 215, legM: 95_000, altM: 9_400, radiusM: 47_500 }
+    : null;
+
+  return { nato, soviet };
 }

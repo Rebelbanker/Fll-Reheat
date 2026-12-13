@@ -9,6 +9,7 @@ import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveToggle, type LiveToggle } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
+import { createCanopyGlassMaterial } from './canopyGlass';
 import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
 import type { CockpitBuild, CockpitEye } from './tsr2Cockpit';
 
@@ -40,6 +41,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   const stripeTex = stripeTexture();
   const CRINKLE = cockpitCrinkleMaps();
   const PANEL_TEX = cockpitPanelMaps();
+  const canopyGlass = createCanopyGlassMaterial('#ffffff');
   const M = {
     tub: new MeshStandardMaterial({ color: '#5b6268', roughness: 0.78, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
     tubDark: new MeshStandardMaterial({ color: '#383d42', roughness: 0.84, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
@@ -57,64 +59,14 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
     cushion: new MeshStandardMaterial({ map: cushionTexture(), roughness: 1 }),
     seatFrame: new MeshStandardMaterial({ color: '#25282b', roughness: 0.72, metalness: 0.2 }),
     rubber: new MeshStandardMaterial({ color: '#141517', roughness: 0.95 }),
-    glass: new MeshStandardMaterial({
-      color: '#c9e0e8', transparent: true, opacity: 0.08, roughness: 0.04, metalness: 0.06, depthWrite: false, side: DoubleSide,
-      envMapIntensity: 0.9,
-    }),
+    glass: canopyGlass.material,
     combiner: new MeshStandardMaterial({
-      color: '#9affc2', transparent: true, opacity: 0.12, roughness: 0.05, depthWrite: false, side: DoubleSide, envMapIntensity: 0.45,
+      color: '#ffffff', transparent: true, opacity: 0.015, roughness: 0.04, depthWrite: false, side: DoubleSide, envMapIntensity: 0.15,
     }),
     screen: new MeshStandardMaterial({ color: '#040806', roughness: 0.14, metalness: 0.18 }),
   };
 
-  // Canopy grazing Fresnel tint & airspeed-swept rain droplets/streaks
-  const glassUniforms = { uRain: { value: 0 }, uTime: { value: 0 }, uFlow: { value: 1 } };
-  M.glass.onBeforeCompile = (shader) => {
-    shader.uniforms.uRain = glassUniforms.uRain;
-    shader.uniforms.uTime = glassUniforms.uTime;
-    shader.uniforms.uFlow = glassUniforms.uFlow;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCanopyPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCanopyPos = position;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uRain;
-        uniform float uTime;
-        uniform float uFlow;
-        varying vec3 vCanopyPos;
-        float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `#include <dithering_fragment>
-        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.2);
-        vec3 arTint = mix(vec3(0.42, 0.64, 0.78), vec3(0.76, 0.68, 0.52), smoothstep(0.35, 0.9, canFresnel));
-        gl_FragColor.rgb += arTint * canFresnel * 0.15;
-        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.11, 0.0, 0.42);
-        if (uRain > 0.01) {
-          float speed = mix(0.55, 4.4, clamp(uFlow, 0.0, 1.0));
-          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 22.0, -vCanopyPos.z * 16.0);
-          vec2 pA = vec2(gUv.x, gUv.y + uTime * speed);
-          vec2 cellA = floor(pA);
-          vec2 fA = fract(pA);
-          float hA = rHash(cellA);
-          vec2 jA = vec2(0.25 + 0.5 * rHash(cellA + 3.1), 0.25 + 0.5 * rHash(cellA + 7.9));
-          float stretch = mix(1.0, 0.18, clamp(uFlow, 0.0, 1.0));
-          float dropA = smoothstep(0.18, 0.02, length((fA - jA) * vec2(1.8, stretch))) * step(0.76, hA);
-          vec2 pB = vec2(gUv.x * 1.65 + 7.3, gUv.y * 1.35 + uTime * speed * 1.32);
-          vec2 cellB = floor(pB);
-          vec2 fB = fract(pB);
-          vec2 jB = vec2(0.25 + 0.5 * rHash(cellB + 5.4), 0.25 + 0.5 * rHash(cellB + 11.2));
-          float dropB = smoothstep(0.15, 0.02, length((fB - jB) * vec2(2.0, stretch * 0.9))) * step(0.80, rHash(cellB));
-          float rainMask = clamp((dropA + dropB * 0.75) * uRain, 0.0, 1.0);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.84, 0.90, 0.96), rainMask * 0.58);
-          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.20, 0.0, 0.44);
-        }`,
-      );
-  };
-  M.glass.customProgramCacheKey = () => 'sf2-f4j-canopy-rain';
+  const glassUniforms = canopyGlass.uniforms;
 
   const PM: PanelMaterials = { knob: M.knob, metal: M.metal, white: M.white, red: M.red, stripe: M.stripe };
 

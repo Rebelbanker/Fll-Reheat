@@ -33,12 +33,14 @@ function crewItemsForProfile(p: WsoProfile, wingmanCallsign?: string): WsoMenuIt
         { key: '7', label: `${wm}: Fly briefed route / Strike`, wingmanOrder: 'fly-route', badge: (s) => (s.wingmanOrder === 'fly-route' ? 'ROUTE' : null) },
         { key: '8', label: `${wm}: Engage air threats`, wingmanOrder: 'engage-air', badge: (s) => (s.wingmanOrder === 'engage-air' ? 'CAP' : null) },
         { key: '9', label: `${wm}: Cover me / Rejoin`, wingmanOrder: 'cover-me', badge: (s) => (s.wingmanOrder === 'cover-me' || s.wingmanOrder === 'rejoin' ? 'FORM' : null) },
+        { key: 'R', label: `${wm}: RTB & Land at base`, wingmanOrder: 'rtb', badge: (s) => (s.wingmanOrder === 'rtb' ? 'RTB' : null) },
         { key: '0', label: 'AWACS / GCI Radio (MAGIC 01 / LOKI) ▸', switchPage: 'awacs', badge: (s) => s.awacsController ?? 'LOKI' },
       ]
     : [
         { key: '7', label: `${wm}: Fly briefed route & strike`, wingmanOrder: 'fly-route', badge: (s) => (s.wingmanOrder === 'fly-route' ? 'ROUTE' : null) },
         { key: '8', label: `${wm}: Attack my target`, wingmanOrder: 'attack-target', badge: (s) => (s.wingmanOrder === 'attack-target' ? 'ENGAGE' : null) },
         { key: '9', label: `${wm}: Cover me / Rejoin`, wingmanOrder: 'cover-me', badge: (s) => (s.wingmanOrder === 'cover-me' || s.wingmanOrder === 'rejoin' ? 'FORM' : null) },
+        { key: 'R', label: `${wm}: RTB & Land at base`, wingmanOrder: 'rtb', badge: (s) => (s.wingmanOrder === 'rtb' ? 'RTB' : null) },
         { key: '0', label: 'AWACS / GCI Radio (MAGIC 01 / LOKI) ▸', switchPage: 'awacs', badge: (s) => s.awacsController ?? 'LOKI' },
       ];
   if (p.primaryRole === 'intercept') {
@@ -233,12 +235,16 @@ export class WsoMenu {
         badgeEl.style.display = 'inline-block';
         badgeEl.style.color = txt === 'MAGIC 01' || txt === 'LOKI' || txt === 'JUDY'
           ? '#8ee0ff'
-          : txt === 'STT' || txt === 'TWS'
-            ? '#7dff8e'
-            : '#b7d4be';
+          : txt === 'RTB'
+            ? '#ffd24a'
+            : txt === 'STT' || txt === 'TWS'
+              ? '#7dff8e'
+              : '#b7d4be';
         badgeEl.style.background = txt === 'MAGIC 01' || txt === 'LOKI' || txt === 'JUDY'
           ? 'rgba(102,204,255,0.18)'
-          : 'rgba(125,255,142,0.16)';
+          : txt === 'RTB'
+            ? 'rgba(255,210,74,0.18)'
+            : 'rgba(125,255,142,0.16)';
       } else {
         badgeEl.style.display = 'none';
       }
@@ -260,7 +266,7 @@ export class WsoMenu {
     this.root.style.display = 'none';
   }
 
-  /** Handle number keys 0-9 while the radio menu is open. Returns true if consumed. */
+  /** Handle keys 0-9 and R while the radio menu is open. Returns true if consumed. */
   handleKey(code: string): boolean {
     if (!this.visible) return false;
     if (code === 'Escape' || code === 'Tab') {
@@ -268,8 +274,8 @@ export class WsoMenu {
       return true;
     }
     const m = /^Digit([0-9])$/.exec(code);
-    if (!m) return false;
-    const keyChar = m[1]!;
+    const keyChar = m ? m[1]! : code === 'KeyR' ? 'R' : null;
+    if (!keyChar) return false;
     const activeList = this.page === 'crew' ? this.crewItems : AWACS_ITEMS;
     const item = activeList.find((x) => x.key === keyChar);
     if (!item) return false;

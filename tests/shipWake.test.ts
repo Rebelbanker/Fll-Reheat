@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Box3, Mesh, ShaderMaterial } from 'three';
+import { Box3, Mesh } from 'three';
 import { groundContent } from '../src/data/ground';
 import { makeDetailedShipMesh } from '../src/render/models/shipMeshes';
 import {
@@ -88,15 +88,18 @@ describe('ship underway water interaction (Kelvin V-wake + 3D bow waves)', () =>
     expect(wakeBox.min.x).toBeLessThan(-KELVIN_TAN * L * 5.5);
   });
 
-  it('shares live time uniform across wake & bow shaders so updateShipWakes() drives animation', () => {
+  it('shares live time uniform across wake & bow TSL shaders so updateShipWakes() drives animation', async () => {
+    const { uWakeTime } = await import('../src/render/shipWake');
     const w1 = buildShipWaterInteraction('ship-kirov', 252, 28.5, 8.5);
     const w2 = buildShipWaterInteraction('ship-krivak', 123, 14.2, 7.0);
     updateShipWakes(42.5);
+    expect(uWakeTime.value).toBeCloseTo(42.5, 5);
     for (const group of [w1, w2]) {
       group.traverse((o) => {
         if ((o as Mesh).isMesh) {
-          const mat = (o as Mesh).material as ShaderMaterial;
-          expect(mat.uniforms.uTime?.value).toBeCloseTo(42.5, 5);
+          const mat = (o as Mesh).material as { colorNode?: unknown; opacityNode?: unknown };
+          expect(mat.colorNode).toBeDefined();
+          expect(mat.opacityNode).toBeDefined();
         }
       });
     }

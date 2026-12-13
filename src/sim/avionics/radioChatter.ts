@@ -1,12 +1,30 @@
 import type { Vec3 } from '../vec';
+import { ICELAND_BULLSEYE, bearingDegFrom, cardinalTrack, natoReportingName } from './awacs';
 import type { WsoCallout } from './wso';
 
-// Pure-sim 1986 Iceland Cold War ATC & Ambient NATO Tactical Radio Director (zero DOM / Three.js).
+// Pure-sim 1986 Iceland Cold War ATC & Live Event-Driven NATO Tactical Radio Director (zero DOM / Three.js).
 // Generates:
-//  - Keflavík Tower / Approach ATC (departure clearance, GCA straight-in recovery, touchdown welcome) -> category: 'atc'
-//  - Live event-driven NATO I-HAWK SAM & RAF Lightning F.6 escort tactical calls -> category: 'tactical'
-//  - Occasional distant ambient GIUK/Keflavík background chatter (when not in immediate combat) -> category: 'chatter'
+//  - Keflavík / regional Tower & Approach ATC (departure, runway conflict, straight-in recovery, live AI ops) -> category: 'atc'
+//  - Live event-driven NATO I-HAWK SAM, QRA scramble, VTA track & RAF escort calls -> category: 'tactical'
+//  - Truthful theater radio traffic computed from live airborne ATO flights & Bullseye geometry -> category: 'chatter'
 // All 'atc' and 'chatter' transmissions are cleanly suppressed when the pilot switches Voice Traffic to "Essential Only".
+
+export interface LiveRadioFlightSnapshot {
+  id: string;
+  callsign: string;
+  aircraftId: string;
+  team: 'blue' | 'red';
+  pos: Vec3;
+  vel: Vec3;
+  baseOpsPhase?: string;
+  rtb?: boolean;
+}
+
+export interface LiveAtcRunwayStatus {
+  airfieldId: string;
+  occupantCallsign: string | null;
+  phase: 'final' | 'runway' | null;
+}
 
 export interface RadioChatterStepInput {
   timeS: number;
@@ -29,13 +47,34 @@ export interface RadioChatterStepInput {
   friendlyAirfields: ReadonlyArray<{ id: string; name: string; x: number; y: number }>;
   /** Live friendly NATO aircraft callsigns currently airborne in the theater. */
   friendlyCallsigns: ReadonlyArray<string>;
+  /** Optional live flights (friendly + hostile) for truthful telemetry-driven radio transmissions. */
+  liveFlights?: ReadonlyArray<LiveRadioFlightSnapshot>;
+  /** Optional live runway occupancy at the player's home airfield for Approach conflict calls. */
+  homeRunwayStatus?: LiveAtcRunwayStatus | null;
+  /** True when E-3A MAGIC 01 is airborne; false falls back to LOKI ground GCI. */
+  awacsActive?: boolean;
+  /** Optional live QRA alert board states. */
+  activeQraAlerts?: ReadonlyArray<{
+    airfieldId: string;
+    team: 'blue' | 'red';
+    callsignPrefix: string;
+    state: string;
+    remainingS: number | null;
+  }>;
 }
 
 const NM_M = 1852;
+const FT_M = 0.3048;
 
 function speakDigits(s: string): string {
   const w = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
   return s.split('').map((ch) => (ch >= '0' && ch <= '9' ? w[Number(ch)]! : ch)).join(' ');
+}
+
+function compassFromTo(from: { x: number; y: number }, to: { x: number; y: number }): string {
+  const dirs = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+  const deg = bearingDegFrom(from, to);
+  return dirs[Math.round(deg / 45) % 8]!;
 }
 
 const AMBIENT_LINES: ReadonlyArray<{ callsign: string; matchPrefix?: string; text: string; spoken: string; hotOnly?: boolean }> = [
@@ -72,6 +111,104 @@ const AMBIENT_LINES: ReadonlyArray<{ callsign: string; matchPrefix?: string; tex
   },
 ];
 
+function angelsOf(zM: number): number {
+  return Math.max(1, Math.round((Math.max(0, zM) * (1 / FT_M)) / 1000));
+}
+
+function buildLiveChatterCandidates(
+  inp: RadioChatterStepInput,
+  awacsCtrl: 'MAGIC 01' | 'LOKI',
+): WsoCallout[] {
+  const out: WsoCallout[] = [];
+  const playerCsUpper = inp.playerCallsign.trim().toUpperCase();
+  const flights = inp.liveFlights ?? [];
+  const blueFlights = flights.filter((f) => f.team === 'blue');
+  const redFlights = flights.filter((f) => f.team === 'red');
+
+  for (const f of blueFlights) {
+    const cs = f.callsign.split(' (')[0] ?? f.callsign;
+    if (cs.trim().toUpperCase() === playerCsUpper) continue;
+    const distHomeNm = Math.max(1, Math.round(Math.hypot(f.pos.x - inp.homeAirfield.x, f.pos.y - inp.homeAirfield.y) / NM_M));
+    const dir = compassFromTo(inp.homeAirfield, f.pos);
+    const altFt = Math.max(1000, Math.round((Math.max(0, f.pos.z) / FT_M) / 500) * 500);
+    const ang = angelsOf(f.pos.z);
+
+    if (f.aircraftId === 'c-141b' || f.aircraftId === 'c-130h' || f.aircraftId === 'vc10-c1') {
+      if (f.baseOpsPhase === 'hold-short' || f.baseOpsPhase === 'turnaround') continue;
+      const stage = f.baseOpsPhase === 'approach' || f.baseOpsPhase === 'final'
+        ? `on approach ${inp.homeAirfield.name}`
+        : f.baseOpsPhase === 'climbout'
+          ? `climbing out of ${inp.homeAirfield.name} passing ${altFt} ft`
+          : `${distHomeNm} NM ${dir} of ${inp.homeAirfield.name} at ${altFt} ft`;
+      out.push({
+        callsign: cs,
+        text: `${inp.homeAirfield.id} Approach, ${cs} ${stage}.`,
+        spoken: `${inp.homeAirfield.name} Approach, ${cs}, ${stage}.`,
+        priority: 'normal',
+        category: 'chatter',
+      });
+    } else if (f.aircraftId === 'f-15c' || f.aircraftId === 'lightning-f6') {
+      let nearestRed: LiveRadioFlightSnapshot | null = null;
+      let nearestM = 80 * NM_M;
+      for (const r of redFlights) {
+        const d = Math.hypot(r.pos.x - f.pos.x, r.pos.y - f.pos.y);
+        if (d < nearestM) {
+          nearestM = d;
+          nearestRed = r;
+        }
+      }
+      const pic = nearestRed
+        ? `contact ${natoReportingName(nearestRed.aircraftId, nearestRed.callsign)} ${Math.max(1, Math.round(nearestM / NM_M))} NM ${compassFromTo(f.pos, nearestRed.pos)}, angels ${angelsOf(nearestRed.pos.z)}`
+        : 'picture clean';
+      out.push({
+        callsign: cs,
+        text: `${awacsCtrl}, ${cs} on station angels ${ang}, ${pic}.`,
+        spoken: `${awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}, ${cs} on station angels ${ang}, ${pic}.`,
+        priority: 'normal',
+        category: 'chatter',
+      });
+    } else if (f.aircraftId === 'p-3c') {
+      out.push({
+        callsign: cs,
+        text: `${awacsCtrl}, ${cs} Orion patrol ${distHomeNm} NM ${dir} angels ${ang}, sonobuoy screen active.`,
+        spoken: `${awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}, ${cs} on maritime patrol ${distHomeNm} miles ${dir} angels ${ang}.`,
+        priority: 'normal',
+        category: 'chatter',
+      });
+    }
+  }
+
+  for (const r of redFlights) {
+    if (r.aircraftId !== 'il-76md' && r.aircraftId !== 'an-22' && r.aircraftId !== 'an-12' && r.aircraftId !== 'tu-22m3' && r.aircraftId !== 'tu-95') continue;
+    const brg = String(Math.round(bearingDegFrom(ICELAND_BULLSEYE, r.pos))).padStart(3, '0');
+    const rng = Math.max(1, Math.round(Math.hypot(r.pos.x - ICELAND_BULLSEYE.x, r.pos.y - ICELAND_BULLSEYE.y) / NM_M));
+    const ang = angelsOf(r.pos.z);
+    const label = natoReportingName(r.aircraftId, r.callsign);
+    const trk = cardinalTrack(r.vel.x, r.vel.y);
+    out.push({
+      callsign: awacsCtrl,
+      text: `All players, ${awacsCtrl} track hostile ${label}, Bullseye ${brg} at ${rng} NM, angels ${ang}, tracking ${trk}.`,
+      spoken: `${awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}, hostile ${label}, Bullseye ${speakDigits(brg)} at ${rng} miles, angels ${ang}, tracking ${trk}.`,
+      priority: 'normal',
+      category: 'chatter',
+    });
+  }
+
+  for (const q of inp.activeQraAlerts ?? []) {
+    if (q.team === 'blue' && q.state === 'scrambling' && q.remainingS !== null) {
+      out.push({
+        callsign: `${q.airfieldId} TWR`,
+        text: `${q.callsignPrefix} scrambling on alert — liftoff in ${Math.max(5, q.remainingS)} seconds.`,
+        spoken: `${q.callsignPrefix} scrambling, liftoff in ${Math.max(5, q.remainingS)} seconds.`,
+        priority: 'normal',
+        category: 'chatter',
+      });
+    }
+  }
+
+  return out;
+}
+
 export class RadioChatterDirector {
   private readonly queue: WsoCallout[] = [];
   private departureCleared = false;
@@ -82,6 +219,9 @@ export class RadioChatterDirector {
   private nextAmbientAtS = 52;
   private ambientCursor = 0;
   private lastSamCallAtS = -30;
+  private lastTrafficAtcS = -30;
+  private readonly lastCallsignAtS = new Map<string, number>();
+  private awacsCtrl: 'MAGIC 01' | 'LOKI' = 'MAGIC 01';
 
   reset(): void {
     this.queue.length = 0;
@@ -92,6 +232,18 @@ export class RadioChatterDirector {
     this.maxDistFromHomeNm = 0;
     this.nextAmbientAtS = 52;
     this.lastSamCallAtS = -30;
+    this.lastTrafficAtcS = -30;
+    this.lastCallsignAtS.clear();
+    this.awacsCtrl = 'MAGIC 01';
+  }
+
+  private canEmitTraffic(callsign: string, timeS: number, urgent = false): boolean {
+    if (!urgent && timeS - this.lastTrafficAtcS < 9) return false;
+    const prev = this.lastCallsignAtS.get(callsign);
+    if (prev !== undefined && timeS - prev < 16) return false;
+    if (!urgent) this.lastTrafficAtcS = timeS;
+    this.lastCallsignAtS.set(callsign, timeS);
+    return true;
   }
 
   /** Called when a live Western NATO MIM-23 I-HAWK or Rapier battery engages a Soviet raider. */
@@ -133,8 +285,110 @@ export class RadioChatterDirector {
     });
   }
 
+  /** Called when an AI flight receives takeoff clearance / begins its runway roll. */
+  notifyAiTakeoff(
+    timeS: number,
+    ev: { name: string; team: 'blue' | 'red'; airfieldId: string; airfieldName: string; runwayId: string; isQra?: boolean; distToPlayerM?: number },
+  ): void {
+    const cs = ev.name.split(' (')[0] ?? ev.name;
+    if (ev.team === 'blue') {
+      if ((ev.distToPlayerM ?? 0) > 55 * NM_M) return;
+      if (!this.canEmitTraffic(cs, timeS, Boolean(ev.isQra))) return;
+      const note = ev.isQra ? 'scramble clearance approved, good hunting.' : 'winds steady, fly heading runway.';
+      this.queue.push({
+        callsign: `${ev.airfieldId} TWR`,
+        text: `${cs}, cleared for takeoff Runway ${ev.runwayId}, ${note}`,
+        spoken: `${cs}, ${ev.airfieldName} Tower, cleared for takeoff runway ${speakDigits(ev.runwayId)}, ${note}`,
+        priority: 'normal',
+        category: 'atc',
+      });
+      return;
+    }
+    if ((ev.distToPlayerM ?? Infinity) >= 30_000 && !ev.isQra) return;
+    if (!this.canEmitTraffic(cs, timeS, Boolean(ev.isQra))) return;
+    const ctrl = this.awacsCtrl;
+    this.queue.push({
+      callsign: ctrl,
+      text: `${ev.isQra ? 'Bandit QRA scramble' : 'Bandit liftoff'} off ${ev.airfieldId}: ${cs} airborne climbing!`,
+      spoken: `${ctrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}, bandit liftoff off ${ev.airfieldId}, ${cs} airborne climbing.`,
+      priority: 'normal',
+      category: 'tactical',
+    });
+  }
+
+  /** Called when an AI flight enters straight-in final, holds short, or executes a runway go-around. */
+  notifyAiApproach(
+    timeS: number,
+    ev: { name: string; team: 'blue' | 'red'; airfieldId: string; airfieldName: string; runwayId: string; phase: 'final' | 'go-around' | 'hold-short'; distToPlayerM?: number },
+  ): void {
+    const cs = ev.name.split(' (')[0] ?? ev.name;
+    if (ev.team === 'blue') {
+      const limit = ev.phase === 'hold-short' ? 18 * NM_M : 40 * NM_M;
+      if ((ev.distToPlayerM ?? 0) > limit) return;
+      if (!this.canEmitTraffic(cs, timeS, ev.phase === 'go-around')) return;
+      if (ev.phase === 'final') {
+        this.queue.push({
+          callsign: `${ev.airfieldId} APP`,
+          text: `${cs}, cleared straight-in Runway ${ev.runwayId}.`,
+          spoken: `${cs}, ${ev.airfieldName} Approach, cleared straight in runway ${speakDigits(ev.runwayId)}.`,
+          priority: 'normal',
+          category: 'atc',
+        });
+      } else if (ev.phase === 'go-around') {
+        this.queue.push({
+          callsign: `${ev.airfieldId} TWR`,
+          text: `${cs}, go around — active Runway ${ev.runwayId} occupied, climb runway heading.`,
+          spoken: `${cs}, go around, active runway ${speakDigits(ev.runwayId)} occupied.`,
+          priority: 'normal',
+          category: 'atc',
+        });
+      } else {
+        this.queue.push({
+          callsign: `${ev.airfieldId} TWR`,
+          text: `${cs}, hold short Runway ${ev.runwayId}, traffic on the active.`,
+          spoken: `${cs}, hold short runway ${speakDigits(ev.runwayId)}, traffic on the active.`,
+          priority: 'normal',
+          category: 'atc',
+        });
+      }
+      return;
+    }
+    if (ev.phase === 'final' && (ev.distToPlayerM ?? Infinity) < 35_000) {
+      if (!this.canEmitTraffic(cs, timeS, false)) return;
+      const ctrl = this.awacsCtrl;
+      this.queue.push({
+        callsign: ctrl,
+        text: `VTA contact ${cs} on final approach into ${ev.airfieldId}.`,
+        spoken: `${ctrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}, V T A contact ${cs} on final into ${ev.airfieldId}.`,
+        priority: 'normal',
+        category: 'tactical',
+      });
+    }
+  }
+
+  /** Called when an AI aircraft clears the runway safely after touchdown. */
+  notifyAiLanded(
+    timeS: number,
+    ev: { name: string; team: 'blue' | 'red'; airfieldId: string; distToPlayerM?: number },
+  ): void {
+    if (ev.team !== 'blue' || (ev.distToPlayerM ?? 0) > 35 * NM_M) return;
+    const cs = ev.name.split(' (')[0] ?? ev.name;
+    if (!this.canEmitTraffic(cs, timeS, false)) return;
+    this.queue.push({
+      callsign: `${ev.airfieldId} TWR`,
+      text: `${cs}, clear of the active at ${ev.airfieldId}, safe on deck.`,
+      spoken: `${cs}, clear of the active at ${ev.airfieldId}, safe on deck.`,
+      priority: 'normal',
+      category: 'atc',
+    });
+  }
+
   step(inp: RadioChatterStepInput): void {
     if (inp.playerCrashed) return;
+
+    this.awacsCtrl = (inp.awacsActive ?? inp.friendlyCallsigns.some((cs) => cs.toUpperCase().startsWith('MAGIC')))
+      ? 'MAGIC 01'
+      : 'LOKI';
 
     const windDir = String(Math.round(((inp.windFromDeg % 360) + 360) % 360 / 10) * 10 || 360).padStart(3, '0');
     const windKt = Math.max(4, Math.round(inp.windKt));
@@ -173,10 +427,13 @@ export class RadioChatterDirector {
           continue;
         }
         this.approachCleared = true;
+        const occ = inp.homeRunwayStatus && inp.homeRunwayStatus.airfieldId === af.id && inp.homeRunwayStatus.occupantCallsign
+          ? ` Traffic ${inp.homeRunwayStatus.occupantCallsign.split(' (')[0]} on ${inp.homeRunwayStatus.phase === 'final' ? 'short final' : 'the active runway'}.`
+          : '';
         this.queue.push({
           callsign: `${af.id} APP`,
-          text: `${inp.playerCallsign}, radar contact ${Math.round(dNm)} NM — cleared straight-in ${af.name}, wind ${windDir} at ${windKt} kt, check gear down.`,
-          spoken: `${inp.playerCallsign}, ${af.name} Approach, radar contact ${Math.round(dNm)} miles, cleared straight in, wind ${speakDigits(windDir)} at ${windKt}, check gear.`,
+          text: `${inp.playerCallsign}, radar contact ${Math.round(dNm)} NM — cleared straight-in ${af.name}, wind ${windDir} at ${windKt} kt, check gear down.${occ}`,
+          spoken: `${inp.playerCallsign}, ${af.name} Approach, radar contact ${Math.round(dNm)} miles, cleared straight in, wind ${speakDigits(windDir)} at ${windKt}, check gear.${occ}`,
           priority: 'normal',
           category: 'atc',
         });
@@ -197,31 +454,40 @@ export class RadioChatterDirector {
     }
     this.prevAirborne = !inp.playerWeightOnWheels;
 
-    // 4. Occasional Distant Ambient NATO Radio Chatter (only when airborne & not under combat stress!)
+    // 4. Live Theater Radio Traffic (truthful live-flight chatter when `liveFlights` is provided; legacy fallback otherwise)
     if (!inp.playerWeightOnWheels && !inp.inCombat && inp.timeS >= this.nextAmbientAtS) {
       this.nextAmbientAtS = inp.timeS + 68 + (this.ambientCursor % 3) * 14;
-      const playerCsUpper = inp.playerCallsign.trim().toUpperCase();
-      for (let tries = 0; tries < AMBIENT_LINES.length; tries++) {
-        const cand = AMBIENT_LINES[(this.ambientCursor + tries) % AMBIENT_LINES.length]!;
-        if (cand.hotOnly && !inp.hostilitiesOpen) continue;
-        // Never transmit ambient chatter using the player's own callsign (e.g. DEVIL 1 when player is flying F-4J!)
-        if (cand.callsign.toUpperCase() === playerCsUpper) continue;
-        // Require a real live friendly flight matching this callsign prefix to actually be airborne in the theater
-        if (cand.matchPrefix) {
-          const present = inp.friendlyCallsigns.some((cs) => cs.toUpperCase().startsWith(cand.matchPrefix!));
-          if (!present) continue;
+      if (inp.liveFlights && inp.liveFlights.length > 0) {
+        const liveCands = buildLiveChatterCandidates(inp, this.awacsCtrl);
+        if (liveCands.length > 0) {
+          const picked = liveCands[this.ambientCursor % liveCands.length]!;
+          this.ambientCursor += 1;
+          this.queue.push(picked);
         }
-        this.ambientCursor = (this.ambientCursor + tries + 1) % AMBIENT_LINES.length;
-        // With no AWACS up, the same calls go to the ground controller.
-        const awacs = inp.friendlyCallsigns.some((cs) => cs.toUpperCase().startsWith('MAGIC'));
-        this.queue.push({
-          callsign: cand.callsign,
-          text: awacs ? cand.text : cand.text.replace('MAGIC 01', 'LOKI'),
-          spoken: awacs ? cand.spoken : cand.spoken.replace('Magic zero one', 'Loki'),
-          priority: 'normal',
-          category: 'chatter',
-        });
-        break;
+      } else {
+        const playerCsUpper = inp.playerCallsign.trim().toUpperCase();
+        for (let tries = 0; tries < AMBIENT_LINES.length; tries++) {
+          const cand = AMBIENT_LINES[(this.ambientCursor + tries) % AMBIENT_LINES.length]!;
+          if (cand.hotOnly && !inp.hostilitiesOpen) continue;
+          // Never transmit ambient chatter using the player's own callsign
+          if (cand.callsign.toUpperCase() === playerCsUpper) continue;
+          // Require a real live friendly flight matching this callsign prefix to actually be airborne in the theater
+          if (cand.matchPrefix) {
+            const present = inp.friendlyCallsigns.some((cs) => cs.toUpperCase().startsWith(cand.matchPrefix!));
+            if (!present) continue;
+          }
+          this.ambientCursor = (this.ambientCursor + tries + 1) % AMBIENT_LINES.length;
+          // With no AWACS up, the same calls go to the ground controller.
+          const awacs = this.awacsCtrl === 'MAGIC 01';
+          this.queue.push({
+            callsign: cand.callsign,
+            text: awacs ? cand.text : cand.text.replace('MAGIC 01', 'LOKI'),
+            spoken: awacs ? cand.spoken : cand.spoken.replace('Magic zero one', 'Loki'),
+            priority: 'normal',
+            category: 'chatter',
+          });
+          break;
+        }
       }
     }
   }

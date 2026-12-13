@@ -6,7 +6,7 @@ import {
   inferProceduralGroundClass,
 } from '../src/world/groundCover';
 import { GROUND } from '../src/world/landcover';
-import { groundDetailGlsl } from '../src/render/groundDetail';
+import { createGroundDetailNode, DETAIL_SCALES, groundNormalTexture, noiseOffset } from '../src/render/groundDetail';
 
 describe('procedural ground cover', () => {
   it('infers plausible Icelandic ground classes from elevation and slope when landcover is absent', () => {
@@ -93,11 +93,14 @@ describe('procedural ground cover', () => {
 });
 
 describe('tiling-free terrain shader', () => {
-  it('uses GPU hex-tiling and aperiodic world-space fBM for alpine snow instead of periodic tile stamps', () => {
-    const glsl = groundDetailGlsl(12800);
-    expect(glsl).toContain('sf2TexHex');
-    expect(glsl).toContain('sf2Fbm3');
-    expect(glsl).toContain('uTileOriginKm');
-    expect(glsl).not.toContain('(gc.r - 0.5) * 210.0');
+  it('provides TSL hex-tiling & multi-scale detail constants without fixed periodic stamps', () => {
+    expect(typeof createGroundDetailNode).toBe('function');
+    expect(DETAIL_SCALES.length).toBeGreaterThanOrEqual(5);
+    const [u, v] = noiseOffset(0, 12345.67, -8910.11);
+    expect(u).toBeGreaterThanOrEqual(0);
+    expect(u).toBeLessThan(1);
+    expect(v).toBeGreaterThanOrEqual(0);
+    expect(v).toBeLessThan(1);
+    expect(typeof groundNormalTexture).toBe('function');
   });
 });

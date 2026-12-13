@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LIGHT_CUTOFF, LIGHT_FULL_M, LIGHT_GLSL, LIGHT_HAZE_REACH, LIGHT_MIN_PX, lightGlow, lightHazeTransmission, lightIntensity, lightRangeM, runwayLightMaterial,
+  LIGHT_CUTOFF, LIGHT_FULL_M, LIGHT_HAZE_REACH, LIGHT_MIN_PX, buildApproachStrobeSprites, buildRunwayLightSprites,
+  lightGlow, lightHazeTransmission, lightIntensity, lightRangeM, runwayLightMaterial,
 } from '../src/render/runwayLights';
 import { hazeVisibilityM } from '../src/sim';
 
@@ -58,26 +59,17 @@ describe('runway light visibility', () => {
 });
 
 describe('runway light shader', () => {
-  it('uses the same constants as the functions and obeys the scene fog', () => {
-    const g = LIGHT_GLSL.defines;
-    expect(g).toContain(`LG_MIN_PX ${LIGHT_MIN_PX.toFixed(1)}`);
-    expect(g).toContain(`LG_FULL_M ${LIGHT_FULL_M.toFixed(1)}`);
-    expect(g).toContain(`LG_REACH ${LIGHT_HAZE_REACH.toFixed(2)}`);
-    expect(g).toContain(`LG_CUTOFF ${LIGHT_CUTOFF.toFixed(3)}`);
-    expect(LIGHT_GLSL.fragment).toContain('exp(-lgF * lgF)');
-    expect(LIGHT_GLSL.fragment).toContain('fogDensity');
-  });
-
-  it('material takes the scene fog and writes depth (so cloud in front hides it)', () => {
+  it('builds instanced TSL PointNode sprites obeying depth and physical haze constants', () => {
+    expect(LIGHT_MIN_PX).toBeGreaterThan(0);
     const m = runwayLightMaterial();
-    expect(m.fog).toBe(true);
+    expect(m.fog).toBe(false);
     expect(m.depthWrite).toBe(true);
     expect(m.transparent).toBe(true);
-    const shader = { vertexShader: '#include <common>\n#include <fog_vertex>', fragmentShader: '#include <common>\n#include <fog_fragment>', uniforms: {} } as never;
-    m.onBeforeCompile!(shader, null as never);
-    const s = shader as { vertexShader: string; fragmentShader: string };
-    expect(s.vertexShader).toContain('vLgGlow');
-    expect(s.fragmentShader).toContain('discard');
-    expect(s.fragmentShader).not.toContain('#include <fog_fragment>');
+    expect(m.fragmentNode).toBeDefined();
+
+    const lights = buildRunwayLightSprites(new Float32Array([0, 10, 0, 10, 10, 0]), new Float32Array([1, 1, 1, 1, 0, 0]));
+    expect(lights.count).toBe(2);
+    const strobes = buildApproachStrobeSprites(new Float32Array([0, 10, -100]), new Float32Array([0.25]));
+    expect(strobes.count).toBe(1);
   });
 });

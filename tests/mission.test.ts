@@ -16,20 +16,20 @@ describe('defaults and clean-up', () => {
     const c = defaultChoice();
     expect(sanitizeChoice(c)).toEqual(c);
     expect(c.start).toBe('auto');
-    expect(c.graphics).toBe('balanced');
+    expect(c.graphics).toBe('medium');
     expect(WEATHER_PRESETS.some((w) => w.id === c.weather)).toBe(true);
     expect(AIRCRAFT_CHOICES.some((a) => a.id === c.aircraft)).toBe(true);
   });
 
   it('sanitizeChoice replaces anything wrong with the default and keeps what is right', () => {
-    const c = sanitizeChoice({ aircraft: 'nope', weather: 'storm', start: 'sideways', place: 'atlantis', altitudeFt: 777, fuel: 'full', graphics: 'ultra' });
+    const c = sanitizeChoice({ aircraft: 'nope', weather: 'storm', start: 'sideways', place: 'atlantis', altitudeFt: 777, fuel: 'full', graphics: 'bogus-tier' });
     expect(c.weather).toBe('storm');
     expect(c.fuel).toBe('full');
     expect(c.aircraft).toBe(defaultChoice().aircraft);
     expect(c.start).toBe('auto');
     expect(c.place).toBe('keflavik');
     expect(c.altitudeFt).toBe(defaultChoice().altitudeFt);
-    expect(c.graphics).toBe('balanced');
+    expect(c.graphics).toBe('medium');
   });
 
   it('survives junk that is not even an object', () => {
@@ -87,20 +87,22 @@ describe('turning choices into game options', () => {
     expect(o.get('world')).toBe('./w/');
   });
   it('a graphics level fills in only what the address did not name', () => {
-    const fast = applyChoice(q('clouds=high'), { ...defaultChoice(), graphics: 'fast' });
-    expect(fast.get('clouds')).toBe('high');
-    expect(fast.get('oceanq')).toBe(GRAPHICS_PRESETS.fast.oceanq);
-    expect(applyChoice(q(''), defaultChoice()).has('clouds')).toBe(false);
+    const low = applyChoice(q('clouds=high'), { ...defaultChoice(), graphics: 'low' });
+    expect(low.get('clouds')).toBe('high');
+    expect(low.get('oceanq')).toBe(GRAPHICS_PRESETS.low.oceanq);
+    expect(applyChoice(q(''), defaultChoice()).get('clouds')).toBe('medium');
   });
   it('writes the graphics level down so the game knows it', () => {
-    expect(applyChoice(q(''), { ...defaultChoice(), graphics: 'fast' }).get('gfx')).toBe('fast');
-    expect(choiceFromParams(applyChoice(q(''), { ...defaultChoice(), graphics: 'best' })).graphics).toBe('best');
+    expect(applyChoice(q(''), { ...defaultChoice(), graphics: 'low' }).get('gfx')).toBe('low');
+    expect(choiceFromParams(applyChoice(q(''), { ...defaultChoice(), graphics: 'high' })).graphics).toBe('high');
+    expect(choiceFromParams(applyChoice(q(''), { ...defaultChoice(), graphics: 'ultra' })).graphics).toBe('ultra');
   });
-  it('a bare gfx= option works without the screen', () => {
+  it('a bare gfx= option works cleanly (including legacy fast/balanced/best aliases)', () => {
     expect(applyGraphicsParam(q('gfx=fast&scenery=high')).get('scenery')).toBe('high');
     expect(applyGraphicsParam(q('gfx=fast')).get('scenery')).toBe('low');
     expect(applyGraphicsParam(q('gfx=best')).get('scenery')).toBe('high');
-    expect(applyGraphicsParam(q('gfx=balanced')).get('scenery')).toBeNull();
+    expect(applyGraphicsParam(q('gfx=balanced')).get('scenery')).toBe('medium');
+    expect(applyGraphicsParam(q('gfx=ultra')).get('shadows')).toBe('ultra');
     expect(applyGraphicsParam(q('gfx=weird')).toString()).toBe('gfx=weird');
   });
   it('round-trips: a choice written as options and read back is the same choice', () => {
@@ -110,16 +112,17 @@ describe('turning choices into game options', () => {
       expect(back.start).toBe(start);
       expect(back.weather).toBe('overcast');
       expect(back.fuel).toBe('light');
-      expect(back.graphics).toBe('balanced');
+      expect(back.graphics).toBe('medium');
       if (start === 'air') {
         expect(back.place).toBe('thingvellir');
         expect(back.altitudeFt).toBe(15000);
       }
     }
   });
-  it('reads an address that asks for things the old way', () => {
+  it('reads an address that asks for things including legacy gfx aliases', () => {
     const c = choiceFromParams(q('weather=storm&at=akureyri&alt=30000&fuel=full&gfx=best'));
-    expect(c).toMatchObject({ weather: 'storm', start: 'air', place: 'akureyri', altitudeFt: 30000, fuel: 'full', graphics: 'best' });
+    expect(c).toMatchObject({ weather: 'storm', start: 'air', place: 'akureyri', altitudeFt: 30000, fuel: 'full', graphics: 'high' });
+    expect(choiceFromParams(q('gfx=fast')).graphics).toBe('low');
     expect(choiceFromParams(q('end=28')).start).toBe('28');
     expect(choiceFromParams(q('at=nowhere&alt=abc')).start).toBe('auto');
   });
@@ -313,15 +316,17 @@ describe('time of day', () => {
 });
 
 describe('graphics levels and the newer effects', () => {
-  it('Fast leaves out the costly extras and Best sharpens the shadows', () => {
-    expect(GRAPHICS_PRESETS.fast.post).toBe('0');
-    expect(GRAPHICS_PRESETS.fast.shadows).toBe('off');
-    expect(GRAPHICS_PRESETS.fast.airfx).toBe('low');
-    expect(GRAPHICS_PRESETS.best.shadows).toBe('high');
-    expect(GRAPHICS_PRESETS.balanced.shadows).toBeUndefined();
-    expect(GRAPHICS_PRESETS.fast.trees).toBeUndefined(); // Fast keeps (thinner) forests: its tier is scenery=low, not no trees
-    expect(GRAPHICS_PRESETS.fast.scenery).toBe('low');
-    expect(GRAPHICS_PRESETS.balanced.scenery).toBeUndefined();
-    expect(GRAPHICS_PRESETS.best.scenery).toBe('high');
+  it('scales clouds, shadows, ocean, scenery, and resolution cleanly from low to ultra', () => {
+    expect(GRAPHICS_PRESETS.low.bloom).toBe('0');
+    expect(GRAPHICS_PRESETS.low.shadows).toBe('low');
+    expect(GRAPHICS_PRESETS.low.airfx).toBe('low');
+    expect(GRAPHICS_PRESETS.low.resscale).toBe('0.75');
+    expect(GRAPHICS_PRESETS.medium.shadows).toBe('medium');
+    expect(GRAPHICS_PRESETS.high.shadows).toBe('high');
+    expect(GRAPHICS_PRESETS.ultra.shadows).toBe('ultra');
+    expect(GRAPHICS_PRESETS.ultra.clouds).toBe('ultra');
+    expect(GRAPHICS_PRESETS.low.trees).toBeUndefined();
+    expect(GRAPHICS_PRESETS.low.scenery).toBe('low');
+    expect(GRAPHICS_PRESETS.high.scenery).toBe('high');
   });
 });

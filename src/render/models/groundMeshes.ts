@@ -3,6 +3,7 @@ import {
   SphereGeometry, type Material,
 } from 'three';
 import type { GroundTargetType } from '../../sim';
+import { buildSimpleAircraftMesh } from './aircraftMeshes';
 import { armorMaps } from '../pbrTextures';
 
 // PBR procedural Three.js models for NATO & Soviet Cold War ground vehicles, SAM systems, radars and structures,
@@ -401,6 +402,42 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       g.add(box(W, H * 0.7, L, M.grey, 0, H * 0.45, 0));
       for (let z = -L * 0.42; z <= L * 0.42 + 0.1; z += L * 0.14) {
         g.add(box(W * 1.12, H * 0.5, L * 0.08, M.sovietDark, 0, H * 0.25, z));
+      }
+      return g;
+    }
+    case 'qra-lightning':
+    case 'qra-f15c':
+    case 'qra-mig23':
+    case 'qra-mig29':
+    case 'qra-su27':
+    case 'qra-mig31':
+    case 'parked-su25':
+    case 'parked-mi24v':
+    case 'parked-il76md':
+    case 'parked-an22':
+    case 'parked-an12':
+    case 'parked-mi8': {
+      const acMap: Record<string, { id: string; lift: number }> = {
+        'qra-lightning': { id: 'lightning-f6', lift: 1.55 },
+        'qra-f15c': { id: 'f-15c', lift: 1.7 },
+        'qra-mig23': { id: 'mig-23mld', lift: 1.55 },
+        'qra-mig29': { id: 'mig-29', lift: 1.55 },
+        'qra-su27': { id: 'su-27s', lift: 1.75 },
+        'qra-mig31': { id: 'mig-31', lift: 1.85 },
+        'parked-su25': { id: 'su-25', lift: 1.55 },
+        'parked-mi24v': { id: 'mi-24v', lift: 1.45 },
+        'parked-il76md': { id: 'il-76md', lift: 3.2 },
+        'parked-an22': { id: 'an-22', lift: 3.2 },
+        'parked-an12': { id: 'an-12', lift: 2.5 },
+        'parked-mi8': { id: 'mi-8', lift: 1.45 },
+      };
+      const entry = acMap[t.id] ?? { id: 'mig-29', lift: 1.55 };
+      const built = buildSimpleAircraftMesh(entry.id);
+      if (built) {
+        built.group.position.y = entry.lift;
+        g.add(built.group);
+      } else {
+        g.add(box(W * 0.3, H * 0.5, L * 0.9, M.grey, 0, 1.4, 0));
       }
       return g;
     }

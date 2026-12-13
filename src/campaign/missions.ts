@@ -1,6 +1,9 @@
-import type { GroundTarget, GroundTargetType } from '../sim';
-import { routeAdvanceBearing } from '../sim';
+import type { GroundTarget, GroundTargetType, RunwaySpec } from '../sim';
+import { routeAdvanceBearing, runwayFrame } from '../sim';
+import type { TheaterAtoPlan } from './ato';
+import { isClearOfAirfieldRunways } from './atmospherePlan';
 import { computeSovietCapZones } from './capZones';
+import { ensureDryLandPosition, ensureOpenWaterPosition, isFlatTestTerrain } from './placement';
 import {
   activeSovietAirhead, ensureCampaignAccounting, frontDistanceToReykjavikKm, frontPosition, isKievAlive, liveCount,
 } from './state';
@@ -109,6 +112,19 @@ export function selectSecondaryMissionTarget(
           y: fm.y,
           focusId: fm.id,
           detail: `Secondary interdiction column (${liveCount(fm.units)} vehicles/troops)`,
+        },
+      });
+    } else if (fm.kind === 'logistics') {
+      const synergy = primaryKind === 'GROUND-ATTACK' ? 32 : 24;
+      candidates.push({
+        score: synergy + scoreProximity(fm.x, fm.y),
+        target: {
+          kind: 'GROUND-ATTACK',
+          name: fm.name,
+          x: fm.x,
+          y: fm.y,
+          focusId: fm.id,
+          detail: `Secondary Route 1 supply shuttle interdiction (${liveCount(fm.units)} vehicles)`,
         },
       });
     }
@@ -406,6 +422,7 @@ export function spawnCampaignWorldTargets(
   const byId = new Map(types.map((t) => [t.id, t]));
   const out: GroundTarget[] = [];
 
+  let shuttleLaneIdx = 0;
   for (const tf of c.taskForces) {
     for (const s of tf.ships) {
       if (s.destroyed) continue;
@@ -421,12 +438,59 @@ export function spawnCampaignWorldTargets(
         : statusSuffix
           ? { ...baseType, name: `${baseType.name}${statusSuffix}` }
           : baseType;
-      const sx = s.worldX ?? (tf.x + s.dx);
-      const sy = s.worldY ?? (tf.y + s.dy);
+      const rawX = s.worldX ?? (tf.x + s.dx);
+      const rawY = s.worldY ?? (tf.y + s.dy);
+      const safePos = ensureOpenWaterPosition(rawX, rawY, groundAt);
+
+      const isShuttleCraft = tf.id === 'tf-deso'
+        && tf.anchored
+        && c.hostilitiesOpen
+        && (s.typeId === 'ship-aist' || s.typeId === 'ship-ondatra')
+        && !s.burning
+        && !s.withdrawing;
+
+      if (isShuttleCraft) {
+        const lane = shuttleLaneIdx++;
+        const beachPt = ensureOpenWaterPosition(357_200 + lane * 240, 50_200 + (lane % 2) * 320, groundAt, {
+          maxElevationM: 0.1,
+          maxRadiusM: 9_000,
+        });
+        const fracs = [0.22, 0.50, 0.72, 0.86];
+        const f = fracs[lane % fracs.length]!;
+        const craftRawX = safePos.x + (beachPt.x - safePos.x) * f;
+        const craftRawY = safePos.y + (beachPt.y - safePos.y) * f;
+        const craftPos = ensureOpenWaterPosition(craftRawX, craftRawY, groundAt);
+        const toBeach = lane % 2 === 0;
+        const dx = (toBeach ? beachPt.x : safePos.x) - craftPos.x;
+        const dy = (toBeach ? beachPt.y : safePos.y) - craftPos.y;
+        const hdg = Math.hypot(dx, dy) > 1 ? Math.atan2(dx, dy) : (s.headingDeg * Math.PI) / 180;
+        out.push({
+          uid: s.uid,
+          type,
+          pos: { x: craftPos.x, y: craftPos.y, z: 0 },
+          headingRad: hdg,
+          destroyed: false,
+          damage: s.damage ?? 0,
+          anchored: false,
+          burning: false,
+          withdrawing: false,
+          amphibShuttle: {
+            shipX: safePos.x,
+            shipY: safePos.y,
+            beachX: beachPt.x,
+            beachY: beachPt.y,
+            speedMs: s.typeId === 'ship-aist' ? 22 : 7.5,
+            leg: toBeach ? 'to-beach' : 'to-ship',
+            waitRemainingS: 0,
+          },
+        });
+        continue;
+      }
+
       out.push({
         uid: s.uid,
         type,
-        pos: { x: sx, y: sy, z: 0 },
+        pos: { x: safePos.x, y: safePos.y, z: 0 },
         headingRad: (s.headingDeg * Math.PI) / 180,
         destroyed: false,
         damage: s.damage ?? 0,
@@ -438,8 +502,11 @@ export function spawnCampaignWorldTargets(
   }
 
   for (const fm of c.formations) {
-    const isMobileColumn = fm.kind === 'armour-column';
-    const colDir = isMobileColumn
+    const isSovietMobile = fm.faction === 'soviet' && (fm.kind === 'armour-column' || fm.kind === 'logistics');
+    const isSupplyShuttle = fm.faction === 'soviet' && fm.kind === 'logistics';
+    const isNatoBlocking = fm.faction === 'nato' && fm.kind === 'armour-column';
+    const frontObj = c.fronts.find((fr) => fr.id === fm.frontId);
+    const colDir = isSovietMobile || isNatoBlocking
       ? routeAdvanceBearing(fm.x, fm.y, fm.frontId === 'north' ? NORTH_ROUTE : SOUTH_ROUTE)
       : null;
     for (const u of fm.units) {
@@ -447,20 +514,120 @@ export function spawnCampaignWorldTargets(
       const baseType = byId.get(u.typeId);
       if (!baseType) continue;
       const type = u.hullName ? { ...baseType, name: u.hullName } : baseType;
-      const x = fm.x + u.dx;
-      const y = fm.y + u.dy;
-      const z = Math.max(0, groundAt(x, y));
+      const rawX = fm.x + u.dx;
+      const rawY = fm.y + u.dy;
+      const safe = baseType.kind === 'runway'
+        ? { x: rawX, y: rawY, z: Math.max(0, groundAt(rawX, rawY)) }
+        : ensureDryLandPosition(rawX, rawY, groundAt, {
+            minElevationM: 0.6,
+            maxSpreadM: baseType.kind === 'radar' || baseType.kind === 'sam' ? 18 : 26,
+          });
+      const hdg = isNatoBlocking && colDir
+        ? (colDir.headingRad + Math.PI) % (Math.PI * 2)
+        : colDir
+          ? colDir.headingRad
+          : (u.headingDeg * Math.PI) / 180;
       out.push({
         uid: u.uid,
         type,
-        pos: { x, y, z },
-        headingRad: colDir ? colDir.headingRad : (u.headingDeg * Math.PI) / 180,
+        pos: { x: safe.x, y: safe.y, z: safe.z },
+        headingRad: hdg,
         destroyed: false,
         damage: u.damage ?? 0,
-        ...(isMobileColumn ? { mobile: true, frontId: fm.frontId } : {}),
+        ...(isSovietMobile ? { mobile: true, frontId: fm.frontId } : {}),
+        ...(isSupplyShuttle
+          ? {
+              supplyShuttle: {
+                convoyId: fm.id,
+                minPct: 2,
+                maxPct: Math.max(6, (frontObj?.progressPct ?? 15) - 2),
+                direction: 1 as const,
+                waitRemainingS: 0,
+              },
+            }
+          : {}),
       });
     }
   }
 
+  return out;
+}
+
+export const PARKED_AIRCRAFT_GROUND_TYPE: Record<string, string> = {
+  'mig-23mld': 'qra-mig23',
+  'mig-29': 'qra-mig29',
+  'su-27s': 'qra-su27',
+  'mig-31': 'qra-mig31',
+  'su-25': 'parked-su25',
+  'mi-24v': 'parked-mi24v',
+  'il-76md': 'parked-il76md',
+  'an-22': 'parked-an22',
+  'an-12': 'parked-an12',
+  'mi-8': 'parked-mi8',
+};
+
+/**
+ * Spawn grounded non-QRA Soviet aircraft from the 3-hour Theater ATO as destructible GroundTargets
+ * along each operational Soviet airhead's dispersal apron/revetment line (opposite side from QraDirector).
+ */
+export function spawnCampaignRampAircraft(
+  ato: TheaterAtoPlan,
+  airfieldGeoms: ReadonlyArray<{ id: string; runways: readonly RunwaySpec[] }>,
+  types: ReadonlyArray<GroundTargetType>,
+  groundAt: (x: number, y: number) => number,
+): GroundTarget[] {
+  if (ato.sovietRampAircraft.length === 0) return [];
+  const byType = new Map(types.map((t) => [t.id, t]));
+  const byAf = new Map<string, typeof ato.sovietRampAircraft>();
+  for (const r of ato.sovietRampAircraft) {
+    const arr = byAf.get(r.airfieldId) ?? [];
+    arr.push(r);
+    byAf.set(r.airfieldId, arr);
+  }
+  const out: GroundTarget[] = [];
+  for (const [afId, list] of byAf) {
+    const geom = airfieldGeoms.find((a) => a.id === afId);
+    const primary = geom?.runways[0];
+    if (!geom || !primary) continue;
+    const rw = runwayFrame(primary);
+    const lx = -rw.uy;
+    const ly = rw.ux;
+    // Place on the opposite side of the runway from QraDirector (+115 m) so shelters & ramp jets never overlap
+    const acrossBase = -158;
+    const headingRad = Math.atan2(lx, ly);
+    const flatTest = isFlatTestTerrain(groundAt);
+    list.forEach((entry, idx) => {
+      const gtId = PARKED_AIRCRAFT_GROUND_TYPE[entry.aircraftId];
+      const baseType = gtId ? byType.get(gtId) : undefined;
+      if (!baseType) return;
+      const along = rw.length * 0.22 + idx * 62;
+      const c1X = rw.x0 + rw.ux * along + lx * -158;
+      const c1Y = rw.y0 + rw.uy * along + ly * -158;
+      const c2X = rw.x0 + rw.ux * along + lx * 165;
+      const c2Y = rw.y0 + rw.uy * along + ly * 165;
+      const isOk = (px: number, py: number) =>
+        isClearOfAirfieldRunways(geom.runways, px, py, 95) && (flatTest || groundAt(px, py) >= 0.6);
+      let safe: { x: number; y: number; z: number };
+      let hdg = headingRad;
+      if (isOk(c1X, c1Y)) {
+        safe = { x: c1X, y: c1Y, z: Math.max(0, groundAt(c1X, c1Y)) };
+      } else if (isOk(c2X, c2Y)) {
+        safe = { x: c2X, y: c2Y, z: Math.max(0, groundAt(c2X, c2Y)) };
+        hdg = Math.atan2(-lx, -ly);
+      } else {
+        safe = ensureDryLandPosition(c1X, c1Y, groundAt, { minElevationM: 0.6, maxSpreadM: 12 });
+      }
+      out.push({
+        uid: entry.uid,
+        type: { ...baseType, name: `${entry.aircraftLabel} (${entry.status})` },
+        pos: { x: safe.x, y: safe.y, z: safe.z },
+        headingRad: hdg,
+        damage: 0,
+        destroyed: false,
+        qraAircraftId: entry.aircraftId,
+        qraAirfieldId: entry.airfieldId,
+      });
+    });
+  }
   return out;
 }

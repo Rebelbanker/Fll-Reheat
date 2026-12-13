@@ -288,6 +288,7 @@ function buildSecondaryAirfieldAtmosphere(
   geom: AirfieldGeometryRef,
   status: AirfieldStatus | undefined,
   c: CampaignState | null,
+  skipSovietRampAircraft = false,
 ): AirbaseAtmosphere {
   const primary = geom.runways[0]!;
   const rw = runwayFrame(primary);
@@ -370,7 +371,7 @@ function buildSecondaryAirfieldAtmosphere(
     };
   }
 
-  // Operational Soviet airhead (seized -> supplying -> fighter-ops): earthen revetments, VTA airlifters & staged fighters!
+  // Operational Soviet airhead (seized -> supplying -> fighter-ops): earthen revetments, radar & support vehicles
   for (let k = 0; k < 3; k++) {
     addClearedProp(props, geom.runways, primary, mid - 180 + k * 110, 165, 180, 'revetment');
   }
@@ -379,23 +380,23 @@ function buildSecondaryAirfieldAtmosphere(
   addClearedProp(props, geom.runways, primary, mid + 240, -165, 0, 'ammo-stack');
   addClearedProp(props, geom.runways, primary, mid - 290, 145, 270, 'soviet-vehicle');
 
-  if (stage === 'seized') {
-    // Fresh VDV seizure: An-12 & Il-76MD unloading + Mi-8 assault helo
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 60, -155, 250, 'il-76md', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid + 95, -150, 240, 'an-12', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 270, 'mi-8', 'soviet');
-  } else if (stage === 'supplying') {
-    // Staging airhead: An-22/Il-76MD supply + Su-25 Frogfoots, Mi-24V Hind & ferried MiG-23MLDs
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 70, -165, 260, 'an-22', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-25', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, 'mig-23mld', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'mi-24v', 'soviet');
-  } else {
-    // Full fighter-ops: Su-27S Flanker, MiG-29 Fulcrum (+ MiG-31 Foxhound at BIAR), Su-25 & Il-76MD
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 90, -165, 260, 'il-76md', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-27s', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, geom.id === 'BIAR' ? 'mig-31' : 'mig-29', 'soviet');
-    addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'su-25', 'soviet');
+  // When live destructible ATO ramp aircraft are spawned as GroundTargets, skip cosmetic duplicates here
+  if (!skipSovietRampAircraft) {
+    if (stage === 'seized') {
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 60, -155, 250, 'il-76md', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid + 95, -150, 240, 'an-12', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 270, 'mi-8', 'soviet');
+    } else if (stage === 'supplying') {
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, -165, 260, 'an-22', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-25', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, 'mig-23mld', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'mi-24v', 'soviet');
+    } else {
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 90, -165, 260, 'il-76md', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-27s', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, geom.id === 'BIAR' ? 'mig-31' : 'mig-29', 'soviet');
+      addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'su-25', 'soviet');
+    }
   }
 
   return {
@@ -568,8 +569,8 @@ function buildCampaignBattleZones(c: CampaignState): BattleZone[] {
       zones.push({
         id: 'murmansk-shore-bombardment',
         kind: 'shore-bombardment',
-        x: bihn.x + 1400,
-        y: bihn.y - 1200,
+        x: 358_000,
+        y: 52_000,
         radiusM: 950,
         smokeIntensity: 0.5,
         fireIntensity: 0.4,
@@ -587,8 +588,8 @@ function buildCampaignBattleZones(c: CampaignState): BattleZone[] {
       zones.push({
         id: 'bihn-beachhead',
         kind: 'beachhead',
-        x: bihn.x + 400,
-        y: bihn.y - 600,
+        x: 355_904,
+        y: 55_834,
         radiusM: 850,
         smokeIntensity: 0.6,
         fireIntensity: 0.35,
@@ -639,8 +640,8 @@ function buildCampaignBattleZones(c: CampaignState): BattleZone[] {
     zones.push({
       id: 'nato-hellisheidi-line',
       kind: 'nato-defense-line',
-      x: 52_000,
-      y: 8_500,
+      x: 51_000,
+      y: 9_500,
       radiusM: 650,
       smokeIntensity: 0.25,
       fireIntensity: 0.12,
@@ -665,6 +666,7 @@ const MAJOR_AIRFIELD_IDS = new Set(['BIKF', 'BIRK', 'BIAR', 'BIIS', 'BIEG', 'BIH
 export function buildCampaignAtmospherePlan(
   c: CampaignState,
   airfieldGeoms: ReadonlyArray<AirfieldGeometryRef>,
+  opts?: { skipSovietRampAircraft?: boolean },
 ): CampaignAtmospherePlan {
   const airbases: AirbaseAtmosphere[] = [];
   for (const geom of airfieldGeoms) {
@@ -673,7 +675,7 @@ export function buildCampaignAtmospherePlan(
       airbases.push(buildKeflavikAtmosphere(geom, c));
     } else {
       const status = c.airfields.find((a) => a.id === geom.id);
-      airbases.push(buildSecondaryAirfieldAtmosphere(geom, status, c));
+      airbases.push(buildSecondaryAirfieldAtmosphere(geom, status, c, opts?.skipSovietRampAircraft));
     }
   }
   return {

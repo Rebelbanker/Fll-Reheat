@@ -1,4 +1,5 @@
-import { Group, Mesh, Points, type Material, type MeshStandardMaterial, type WebGLRenderer } from 'three';
+import { Group, Mesh, Points, Sprite, type Material, type MeshStandardMaterial } from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
 import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
@@ -47,7 +48,7 @@ interface Entry {
 
 function disposeAirfieldGroup(group: Group): void {
   group.traverse((obj) => {
-    if (obj instanceof Mesh || obj instanceof Points) {
+    if (obj instanceof Mesh || obj instanceof Points || obj instanceof Sprite) {
       obj.geometry.dispose();
       const mats: Material[] = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
@@ -63,7 +64,7 @@ export class AirfieldField {
   readonly group = new Group();
   private entries: Entry[];
 
-  constructor(airfields: readonly Airfield[], private world: World, private renderer: WebGLRenderer, private opts: AirfieldFieldOptions = {}) {
+  constructor(airfields: readonly Airfield[], private world: World, private renderer: WebGPURenderer, private opts: AirfieldFieldOptions = {}) {
     this.entries = airfields.map((airfield) => ({
       airfield,
       radius: Math.max(...airfield.runways.flatMap((rw) => rw.ends.map((e) => Math.hypot(e.xM - airfield.x, e.yM - airfield.y)))),

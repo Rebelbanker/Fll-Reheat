@@ -35,6 +35,11 @@ const CAMPAIGN_GROUND_IDS = [
   'fuel-tank', 'ammo-dump', 'has-shelter', 'farp-pad', 'pontoon-bridge',
 ] as const;
 
+const QRA_GROUND_IDS = [
+  'qra-lightning', 'qra-f15c', 'qra-mig23', 'qra-mig29', 'qra-su27', 'qra-mig31',
+  'parked-su25', 'parked-mi24v', 'parked-il76md', 'parked-an22', 'parked-an12', 'parked-mi8',
+] as const;
+
 const HELI_IDS = new Set(['hh-3e', 'mi-24v', 'mi-8', 'ka-27']);
 const FOUR_ENGINE_IDS = new Set(['c-130h', 'c-141b', 'vc10-c1', 'e-3a', 'p-3c', 'tu-95', 'il-76md', 'an-12', 'an-22', 'a-50']);
 
@@ -184,12 +189,12 @@ describe('procedural 3D aircraft models', () => {
 describe('campaign ground vehicles, SAMs, radars and structures', () => {
   const types = new Map(groundContent().types.map((t) => [t.id, t]));
 
-  it('parses all 8 original range types, 38 campaign ground types, and 16 strictly-1986 Northern Fleet warships (62 total)', () => {
-    expect(types.size).toBe(8 + CAMPAIGN_GROUND_IDS.length + 16);
+  it('parses all 8 original range types, 38 campaign ground types, 16 Northern Fleet warships, and 12 parked QRA/ramp aircraft (74 total)', () => {
+    expect(types.size).toBe(8 + CAMPAIGN_GROUND_IDS.length + 16 + QRA_GROUND_IDS.length);
     for (const id of ['circle', 'truck', 'tank', 'radar-van', 'sam-launcher', 'bunker', 'hangar', 'runway']) {
       expect(types.has(id), `missing original range target ${id}`).toBe(true);
     }
-    for (const id of CAMPAIGN_GROUND_IDS) {
+    for (const id of [...CAMPAIGN_GROUND_IDS, ...QRA_GROUND_IDS]) {
       const t = types.get(id);
       expect(t, `missing campaign ground type ${id}`).toBeDefined();
       expect(t!.sizeM[0]).toBeGreaterThan(0);
@@ -197,8 +202,8 @@ describe('campaign ground vehicles, SAMs, radars and structures', () => {
     }
   });
 
-  it('builds detailed 3D meshes for all 34 campaign ground targets and generic meshes for all 42', () => {
-    for (const id of CAMPAIGN_GROUND_IDS) {
+  it('builds detailed 3D meshes for all campaign ground targets & parked QRA/ramp aircraft and generic meshes for all 74', () => {
+    for (const id of [...CAMPAIGN_GROUND_IDS, ...QRA_GROUND_IDS]) {
       const t = types.get(id)!;
       const detailed = makeDetailedGroundMesh(t);
       expect(detailed, `no detailed mesh for ${id}`).not.toBeNull();

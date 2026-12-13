@@ -453,14 +453,25 @@ export class TheaterAtmosphereView {
       }
     }
 
-    // 4. Artillery & Murmansk naval shore-bombardment ground bursts
+    // 4. Artillery, naval shore-bombardment, muzzle flashes & secondary battleground bursts
     for (const b of bursts) {
       if (this.seenBursts.has(b.id)) continue;
       this.seenBursts.add(b.id);
       toThree(b.pos, this.tmp);
       const sc = b.scale;
+      if (b.kind === 'muzzle-flash') {
+        this.fx.glow(this.tmp, nowS, 0.22, 8 * sc, 1.0);
+        this.fx.smoke(
+          new Vector3(this.tmp.x, this.tmp.y + 1.5, this.tmp.z),
+          nowS,
+          2.2,
+          3.8 * sc,
+          0.62,
+        );
+        continue;
+      }
       this.fx.glow(this.tmp, nowS, 0.65, 22 * sc, 1.15);
-      const puffs = b.kind === 'naval-shell' ? 6 : 4;
+      const puffs = b.kind === 'naval-shell' ? 6 : b.kind === 'secondary' ? 3 : 4;
       for (let k = 0; k < puffs; k++) {
         this.fx.smoke(
           new Vector3(

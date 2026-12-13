@@ -1,5 +1,5 @@
-import { Color, Group, InstancedBufferAttribute, InstancedMesh, Vector4 } from 'three';
-import type { MeshLambertMaterial } from 'three';
+import { BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Vector4 } from 'three';
+import type { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { World } from '../sim';
 import { LC_CELLS, LC_CELL_M, type LandCoverField } from '../world/landcover';
 import type { LoadedWorld } from '../world/loadWorld';
@@ -23,6 +23,39 @@ export const TREE_BATCH_CELLS = 80;
 const BATCH_M = TREE_BATCH_CELLS * LC_CELL_M;
 const PER_SIDE = LC_CELLS / TREE_BATCH_CELLS;
 
+interface SpeciesBatchData {
+  species: Species;
+  count: number;
+  /** Local matrices whose `[12..14]` hold world `(x, ground - 0.4, -y)`. */
+  matrices: Float32Array;
+  colors: Float32Array;
+}
+
+interface TreeBatchLevelData {
+  bySpecies: SpeciesBatchData[];
+  totalCount: number;
+  /** `pose` holds world `(x, ground - 0.4, -y, h)` and `slope` holds `(sx, sy, w)`. */
+  shadowPose: Float32Array;
+  shadowSlope: Float32Array;
+}
+
+interface TreePool {
+  level: 0 | 1;
+  species: Species;
+  mesh: InstancedMesh;
+  tris: number;
+  cap: number;
+}
+
+interface TreeShadowPool {
+  level: 0 | 1;
+  mesh: InstancedMesh;
+  geo: BufferGeometry;
+  poseAttr: InstancedBufferAttribute;
+  slopeAttr: InstancedBufferAttribute;
+  cap: number;
+}
+
 interface Batch {
   tx: number;
   ty: number;
@@ -32,7 +65,7 @@ interface Batch {
   /** Centre of the batch, world axes (x east, y north). */
   cx: number;
   cy: number;
-  meshes: [InstancedMesh[] | null, InstancedMesh[] | null];
+  data: [TreeBatchLevelData | null, TreeBatchLevelData | null];
   visible: [boolean, boolean];
   empty: [boolean, boolean];
 }
@@ -51,11 +84,15 @@ export class WorldTrees {
   /** The distances the two levels fade at, shared by the tree and shadow shaders. */
   private range;
   /** Per level: the tree material (the near one sways and dissolves out, the far one dissolves in and out). */
-  private materials: [MeshLambertMaterial, MeshLambertMaterial];
+  private materials: [MeshStandardNodeMaterial, MeshStandardNodeMaterial];
   /** Per level: the material for every tree's ground shadow (see treeShadow.ts); both read one sun, set each frame by `setSun`. */
   private sunUniform = { value: new Vector4(0, 1, 1, 0) };
   private shadowMaterials: [ReturnType<typeof treeShadowMaterial>, ReturnType<typeof treeShadowMaterial>];
   private batches = new Map<string, Batch>();
+  private treePools = new Map<string, TreePool>();
+  private shadowPools: [TreeShadowPool | null, TreeShadowPool | null] = [null, null];
+  private poolOriginX = Number.NaN;
+  private poolOriginY = Number.NaN;
   /** Per species: the foliage colour at a tint of 0 and of 1 (linear). */
   private tint = new Map<Species, [Color, Color]>(
     ([SPECIES.spruce, SPECIES.pine, SPECIES.larch, SPECIES.birch] as const).map((sp) => [sp, [new Color(FOLIAGE_TINT[sp][0]), new Color(FOLIAGE_TINT[sp][1])]]),
@@ -69,27 +106,76 @@ export class WorldTrees {
     this.shadowMaterials = [treeShadowMaterial(0, this.sunUniform, this.range), treeShadowMaterial(1, this.sunUniform, this.range)];
   }
 
-  private fill(batch: Batch, level: 0 | 1, field: LandCoverField): InstancedMesh[] {
+  private ensureTreePool(level: 0 | 1, species: Species, needed: number): TreePool {
+    const key = `${level}:${species}`;
+    const cur = this.treePools.get(key);
+    if (cur && needed <= cur.cap) return cur;
+    if (cur) {
+      this.group.remove(cur.mesh);
+      cur.mesh.dispose();
+    }
+    const cap = Math.max(cur ? cur.cap * 2 : 8192, needed);
+    const geometry = treeGeometry(species, level, this.profile.treeRich);
+    const mesh = new InstancedMesh(geometry, this.materials[level], cap);
+    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    this.group.add(mesh);
+    const pool: TreePool = { level, species, mesh, tris: geometry.getAttribute('position').count / 3, cap };
+    this.treePools.set(key, pool);
+    return pool;
+  }
+
+  private ensureShadowPool(level: 0 | 1, needed: number): TreeShadowPool {
+    const cur = this.shadowPools[level];
+    if (cur && needed <= cur.cap) return cur;
+    if (cur) {
+      this.group.remove(cur.mesh);
+      cur.geo.dispose();
+      cur.mesh.dispose();
+    }
+    const cap = Math.max(cur ? cur.cap * 2 : 16384, needed);
+    const geo = shadowQuad();
+    const poseAttr = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    const slopeAttr = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    geo.setAttribute('aTreePose', poseAttr);
+    geo.setAttribute('aSlope', slopeAttr);
+    const mesh = new InstancedMesh(geo, this.shadowMaterials[level], cap);
+    mesh.userData.shadow = true;
+    mesh.userData.tris = 0;
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    mesh.renderOrder = 3;
+    this.group.add(mesh);
+    const pool: TreeShadowPool = { level, mesh, geo, poseAttr, slopeAttr, cap };
+    this.shadowPools[level] = pool;
+    return pool;
+  }
+
+  private fillData(batch: Batch, level: 0 | 1, field: LandCoverField): TreeBatchLevelData {
     const g = this.data.grid;
     const { tx, ty } = batch;
     const west = g.west(tx);
     const north = g.north(ty);
     const plan: TreePlan = plantTrees(field, tx, ty, batch.c0, batch.r0, TREE_BATCH_CELLS, level, this.profile.treeDensity);
     const smooth = (x: number, y: number) => this.sim.groundHeight(x, y);
-    const out: InstancedMesh[] = [];
-    /** One mesh for the trees of one species out of a plan's buffer (`index` lists the trees of that species). */
-    const make = (species: Species, buf: Float32Array, index: number[]) => {
+    const bySpeciesOut: SpeciesBatchData[] = [];
+    const poseParts: Float32Array[] = [];
+    const slopeParts: Float32Array[] = [];
+    let totalCount = 0;
+
+    const buildSpecies = (species: Species, buf: Float32Array, index: number[]) => {
       const n = index.length;
       if (n === 0) return;
-      const geometry = treeGeometry(species, level, this.profile.treeRich);
-      const mesh = new InstancedMesh(geometry, this.materials[level], n);
-      mesh.userData.tris = geometry.getAttribute('position').count / 3;
-      const m = mesh.instanceMatrix.array as Float32Array;
-      const colours = new Float32Array(n * 3);
-      // The slope of the ground at each tree's foot, for its shadow: rise per metre towards east and towards south.
-      const slope = new Float32Array(n * 2);
+      const matrices = new Float32Array(n * 16);
+      const colors = new Float32Array(n * 3);
+      const pose = new Float32Array(n * 4);
+      const slope = new Float32Array(n * 3);
       const c = new Color();
       const [dark, light] = this.tint.get(species)!;
+      const SLOPE_STEP_M = 6;
       for (let i = 0; i < n; i++) {
         const o = index[i]! * TREE_STRIDE;
         const x = west + buf[o]!;
@@ -100,44 +186,29 @@ export class WorldTrees {
         const cs = Math.cos(yaw);
         const sn = Math.sin(yaw);
         const ground = meshHeightAt(g, smooth, x, y);
-        const SLOPE_STEP_M = 6;
-        slope[i * 2] = (meshHeightAt(g, smooth, x + SLOPE_STEP_M, y) - meshHeightAt(g, smooth, x - SLOPE_STEP_M, y)) / (2 * SLOPE_STEP_M);
-        slope[i * 2 + 1] = -(meshHeightAt(g, smooth, x, y + SLOPE_STEP_M) - meshHeightAt(g, smooth, x, y - SLOPE_STEP_M)) / (2 * SLOPE_STEP_M);
+        slope[i * 3] = (meshHeightAt(g, smooth, x + SLOPE_STEP_M, y) - meshHeightAt(g, smooth, x - SLOPE_STEP_M, y)) / (2 * SLOPE_STEP_M);
+        slope[i * 3 + 1] = -(meshHeightAt(g, smooth, x, y + SLOPE_STEP_M) - meshHeightAt(g, smooth, x, y - SLOPE_STEP_M)) / (2 * SLOPE_STEP_M);
+        slope[i * 3 + 2] = w;
+        pose[i * 4] = x;
+        pose[i * 4 + 1] = ground - 0.4;
+        pose[i * 4 + 2] = -y;
+        pose[i * 4 + 3] = h;
         const k = i * 16;
-        m[k] = cs * w; m[k + 1] = 0; m[k + 2] = -sn * w; m[k + 3] = 0;
-        m[k + 4] = 0; m[k + 5] = h; m[k + 6] = 0; m[k + 7] = 0;
-        m[k + 8] = sn * w; m[k + 9] = 0; m[k + 10] = cs * w; m[k + 11] = 0;
-        m[k + 12] = x - batch.cx; m[k + 13] = ground - 0.4; m[k + 14] = -(y - batch.cy); m[k + 15] = 1;
+        matrices[k] = cs * w; matrices[k + 1] = 0; matrices[k + 2] = -sn * w; matrices[k + 3] = 0;
+        matrices[k + 4] = 0; matrices[k + 5] = h; matrices[k + 6] = 0; matrices[k + 7] = 0;
+        matrices[k + 8] = sn * w; matrices[k + 9] = 0; matrices[k + 10] = cs * w; matrices[k + 11] = 0;
+        matrices[k + 12] = x; matrices[k + 13] = ground - 0.4; matrices[k + 14] = -y; matrices[k + 15] = 1;
         c.copy(dark).lerp(light, buf[o + 5]!);
-        colours[i * 3] = c.r; colours[i * 3 + 1] = c.g; colours[i * 3 + 2] = c.b;
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
       }
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor = new InstancedBufferAttribute(colours, 3);
-      mesh.position.set(batch.cx, 0, -batch.cy);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      mesh.computeBoundingSphere();
-      mesh.visible = false;
-      this.group.add(mesh);
-      out.push(mesh);
-      if (!this.profile.treeShadows) return;
-      // Its shadow on the ground: a quad per tree that reads the tree's own matrix (shared with the tree mesh) and the slope above.
-      const quad = shadowQuad();
-      quad.setAttribute('aSlope', new InstancedBufferAttribute(slope, 2));
-      const shade = new InstancedMesh(quad, this.shadowMaterials[level], n);
-      shade.instanceMatrix = mesh.instanceMatrix;
-      shade.userData.shadow = true;
-      shade.userData.tris = 0;
-      shade.position.copy(mesh.position);
-      shade.matrixAutoUpdate = false;
-      shade.updateMatrix();
-      shade.frustumCulled = false;
-      shade.visible = false;
-      shade.renderOrder = 3;
-      this.group.add(shade);
-      out.push(shade);
+      bySpeciesOut.push({ species, count: n, matrices, colors });
+      if (this.profile.treeShadows) {
+        poseParts.push(pose);
+        slopeParts.push(slope);
+      }
+      totalCount += n;
     };
-    // Sort each plan's trees into the species' own meshes.
+
     const bySpecies = new Map<Species, number[]>();
     const sort = (buf: Float32Array, count: number) => {
       for (let i = 0; i < count; i++) {
@@ -146,25 +217,127 @@ export class WorldTrees {
         if (!list) bySpecies.set(sp, (list = []));
         list.push(i);
       }
-      for (const [sp, list] of bySpecies) make(sp, buf, list);
+      for (const [sp, list] of bySpecies) buildSpecies(sp, buf, list);
       bySpecies.clear();
     };
     sort(plan.conifer, plan.nConifer);
     sort(plan.broad, plan.nBroad);
-    return out;
+
+    const shadowPose = this.profile.treeShadows ? new Float32Array(totalCount * 4) : new Float32Array(0);
+    const shadowSlope = this.profile.treeShadows ? new Float32Array(totalCount * 3) : new Float32Array(0);
+    if (this.profile.treeShadows && totalCount > 0) {
+      let off = 0;
+      for (let p = 0; p < poseParts.length; p++) {
+        const ps = poseParts[p]!;
+        const sl = slopeParts[p]!;
+        shadowPose.set(ps, off * 4);
+        shadowSlope.set(sl, off * 3);
+        off += ps.length / 4;
+      }
+    }
+    return { bySpecies: bySpeciesOut, totalCount, shadowPose, shadowSlope };
   }
 
   private drop(batch: Batch, level: 0 | 1): void {
-    const list = batch.meshes[level];
-    if (!list) return;
-    for (const m of list) {
-      this.group.remove(m);
-      m.dispose();
-      if (m.userData.shadow) m.geometry.dispose();
-    }
-    batch.meshes[level] = null;
+    batch.data[level] = null;
     batch.visible[level] = false;
     batch.empty[level] = false;
+  }
+
+  private rebuildPools(ox: number, oy: number): void {
+    const speciesTotals = new Map<string, { level: 0 | 1; species: Species; total: number }>();
+    const shadowTotals: [number, number] = [0, 0];
+
+    for (const batch of this.batches.values()) {
+      for (const level of [0, 1] as const) {
+        const d = batch.data[level];
+        if (!batch.visible[level] || !d || d.totalCount === 0) continue;
+        shadowTotals[level] += d.totalCount;
+        for (const sp of d.bySpecies) {
+          const key = `${level}:${sp.species}`;
+          const prev = speciesTotals.get(key);
+          if (prev) prev.total += sp.count;
+          else speciesTotals.set(key, { level, species: sp.species, total: sp.count });
+        }
+      }
+    }
+
+    // Reset existing pools first so emptied species/levels hide cleanly.
+    for (const pool of this.treePools.values()) {
+      pool.mesh.count = 0;
+      pool.mesh.visible = false;
+    }
+
+    const activePools = new Map<string, { pool: TreePool; off: number }>();
+    for (const [key, info] of speciesTotals) {
+      const pool = this.ensureTreePool(info.level, info.species, info.total);
+      activePools.set(key, { pool, off: 0 });
+    }
+
+    for (const batch of this.batches.values()) {
+      for (const level of [0, 1] as const) {
+        const d = batch.data[level];
+        if (!batch.visible[level] || !d || d.totalCount === 0) continue;
+        for (const sp of d.bySpecies) {
+          const entry = activePools.get(`${level}:${sp.species}`)!;
+          const dstMat = entry.pool.mesh.instanceMatrix.array as Float32Array;
+          const dstCol = entry.pool.mesh.instanceColor!.array as Float32Array;
+          dstMat.set(sp.matrices, entry.off * 16);
+          for (let i = 0; i < sp.count; i++) {
+            const base = (entry.off + i) * 16;
+            dstMat[base + 12]! -= ox;
+            dstMat[base + 14]! += oy;
+          }
+          dstCol.set(sp.colors, entry.off * 3);
+          entry.off += sp.count;
+        }
+      }
+    }
+
+    for (const { pool, off } of activePools.values()) {
+      pool.mesh.position.set(ox, 0, -oy);
+      pool.mesh.count = off;
+      pool.mesh.visible = off > 0;
+      if (off > 0) {
+        pool.mesh.instanceMatrix.needsUpdate = true;
+        pool.mesh.instanceColor!.needsUpdate = true;
+      }
+    }
+
+    if (this.profile.treeShadows) {
+      for (const level of [0, 1] as const) {
+        const total = shadowTotals[level];
+        if (total === 0) {
+          const cur = this.shadowPools[level];
+          if (cur) {
+            cur.mesh.count = 0;
+            cur.mesh.visible = false;
+          }
+          continue;
+        }
+        const sp = this.ensureShadowPool(level, total);
+        const dstPose = sp.poseAttr.array as Float32Array;
+        const dstSlope = sp.slopeAttr.array as Float32Array;
+        let off = 0;
+        for (const batch of this.batches.values()) {
+          const d = batch.data[level];
+          if (!batch.visible[level] || !d || d.totalCount === 0) continue;
+          dstPose.set(d.shadowPose, off * 4);
+          for (let i = 0; i < d.totalCount; i++) {
+            const base = (off + i) * 4;
+            dstPose[base]! -= ox;
+            dstPose[base + 2]! += oy;
+          }
+          dstSlope.set(d.shadowSlope, off * 3);
+          off += d.totalCount;
+        }
+        sp.mesh.position.set(ox, 0, -oy);
+        sp.mesh.count = total;
+        sp.mesh.visible = true;
+        sp.poseAttr.needsUpdate = true;
+        sp.slopeAttr.needsUpdate = true;
+      }
+    }
   }
 
   /** Call every frame with the camera position (three axes). At most `maxNew` batch levels are built per call. */
@@ -176,6 +349,13 @@ export class WorldTrees {
     const farM = this.profile.treeFarM;
     const reach = farM + BATCH_M;
     const wanted: Array<{ batch: Batch; level: 0 | 1; d: number; field: LandCoverField }> = [];
+    let dirty = false;
+    if (!Number.isFinite(this.poolOriginX) || Math.abs(cx - this.poolOriginX) > 10000 || Math.abs(cy - this.poolOriginY) > 10000) {
+      this.poolOriginX = Math.round(cx / 10000) * 10000;
+      this.poolOriginY = Math.round(cy / 10000) * 10000;
+      dirty = true;
+    }
+
     let drawn = 0;
     let trees = 0;
     let triangles = 0;
@@ -196,34 +376,33 @@ export class WorldTrees {
           const id = `${key}:${i}:${j}`;
           let batch = this.batches.get(id);
           if (!batch) {
-            batch = { tx, ty, c0: i * TREE_BATCH_CELLS, r0: j * TREE_BATCH_CELLS, cx: bx, cy: by, meshes: [null, null], visible: [false, false], empty: [false, false] };
+            batch = { tx, ty, c0: i * TREE_BATCH_CELLS, r0: j * TREE_BATCH_CELLS, cx: bx, cy: by, data: [null, null], visible: [false, false], empty: [false, false] };
             this.batches.set(id, batch);
           }
           for (const level of [0, 1] as const) {
-            // No dense level at all on the low tier: the sparse trees start at the aircraft.
             if (level === 0 && nearM <= 0) continue;
-            // Dense level only close. The sparse level is built for every batch that has any tree beyond a little inside the near range (judged by
-            // the batch's far corner, not its near edge: the shader fades each tree by its own distance, so a batch that straddles the near range
-            // needs both levels or the trees past the dense fade are simply missing).
             const show = level === 0 ? d < nearM * (batch.visible[0] ? 1.1 : 1) : treeFarLevelWanted(d, dFar, nearM, farM, batch.visible[1]);
-            const list = batch.meshes[level];
+            const lvlData = batch.data[level];
             if (!show) {
-              if (list) for (const m of list) m.visible = false;
+              if (batch.visible[level] && !batch.empty[level]) dirty = true;
               batch.visible[level] = false;
               continue;
             }
             if (batch.empty[level]) continue;
-            if (!list) {
+            if (!lvlData) {
               wanted.push({ batch, level, d, field });
               continue;
             }
-            for (const m of list) m.visible = true;
-            batch.visible[level] = true;
-            drawn += list.filter((m) => !m.userData.shadow).length;
-            for (const m of list) {
-              if (m.userData.shadow) continue;
-              trees += m.count;
-              triangles += m.count * (m.userData.tris as number);
+            if (!batch.visible[level]) {
+              batch.visible[level] = true;
+              dirty = true;
+            }
+            drawn += lvlData.bySpecies.length;
+            trees += lvlData.totalCount;
+            for (const sp of lvlData.bySpecies) {
+              const pool = this.treePools.get(`${level}:${sp.species}`);
+              const tris = pool ? pool.tris : treeGeometry(sp.species, level, this.profile.treeRich).getAttribute('position').count / 3;
+              triangles += sp.count * tris;
             }
           }
         }
@@ -232,16 +411,16 @@ export class WorldTrees {
     wanted.sort((a, b) => a.d - b.d);
     for (let k = 0; k < wanted.length && k < maxNew; k++) {
       const { batch, level, field } = wanted[k]!;
-      const list = this.fill(batch, level, field);
-      batch.meshes[level] = list;
-      batch.empty[level] = list.length === 0;
-      batch.visible[level] = list.length > 0;
-      for (const m of list) {
-        m.visible = true;
-        if (m.userData.shadow) continue;
-        drawn++;
-        trees += m.count;
-        triangles += m.count * (m.userData.tris as number);
+      const lvlData = this.fillData(batch, level, field);
+      batch.data[level] = lvlData;
+      batch.empty[level] = lvlData.totalCount === 0;
+      batch.visible[level] = lvlData.totalCount > 0;
+      if (lvlData.totalCount > 0) dirty = true;
+      drawn += lvlData.bySpecies.length;
+      trees += lvlData.totalCount;
+      for (const sp of lvlData.bySpecies) {
+        const pool = this.ensureTreePool(level, sp.species, sp.count);
+        triangles += sp.count * pool.tris;
       }
     }
 
@@ -249,11 +428,13 @@ export class WorldTrees {
     for (const [id, batch] of this.batches) {
       const d = Math.hypot(cx - batch.cx, cy - batch.cy);
       if (d > farM * 1.8 + BATCH_M || !this.fields.has(batch.ty * g.nx + batch.tx)) {
+        if ((batch.visible[0] && !batch.empty[0]) || (batch.visible[1] && !batch.empty[1])) dirty = true;
         this.drop(batch, 0);
         this.drop(batch, 1);
         this.batches.delete(id);
       }
     }
+    if (dirty) this.rebuildPools(this.poolOriginX, this.poolOriginY);
     this.stat = { batches: this.batches.size, drawn, trees, triangles };
   }
 

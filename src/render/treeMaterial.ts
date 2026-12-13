@@ -1,27 +1,18 @@
-import { MeshLambertMaterial, Vector4 } from 'three';
-import type { IUniform } from 'three';
+import { DoubleSide, FrontSide, Vector4, type IUniform } from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import {
+  cameraPosition, clamp, Discard, distance, dot, float, Fn, max, mix, modelWorldMatrix, normalize, positionGeometry,
+  positionLocal, positionWorld, pow, sin, smoothstep, sqrt, texture, uniform, uv, varyingProperty, vec3, vec4,
+  vertexColor, viewportCoordinate,
+} from 'three/tsl';
 import { treeFadeRange } from '../world/scenery';
+import { getFloraAtlas } from './floraAtlas';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { coverageAlpha, ignNode, type TslVal } from './tsl/noiseNodes';
+import { wxCloudShadowTintNode, wxCloudShadowVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
-// How a tree is shaded, faded in and out with distance, and blown by the wind. The tree models (treeModels.ts) carry baked shading in their vertex
-// colour; the per-tree colour comes from the instance colour, applied to foliage only (a birch's white bark must not go green).
-//
-// Distance fade. The forest is drawn at two levels, dense and detailed near the aircraft and sparse with bigger crowns farther out. Swapping them at a
-// line would show a ring that moves with the aircraft, so each tree instead dissolves: a screen-door pattern throws away a growing share of its pixels
-// over a band of distance, the near level going out as the far level comes in, with the dither of one the opposite of the other's, so between them the
-// ground is covered about evenly and nothing needs sorting or blending. The last stretch of the far level dissolves the same way into the bare forest
-// colour of the ground.
-//
-// Wind. A tree bends about its foot: the crown sways far more than the trunk (the movement grows with the square of the height up the tree). There is
-// a steady lean downwind, and an oscillation that swells and fades as gusts pass over, each tree a little out of step with its neighbours. Only the near
-// level sways (the far trees are too small on the screen for it to show).
-
-/**
- * The standard (medium scenery) distances: near trees dissolve out between 700 and 800 m as far trees dissolve in, and the far trees dissolve out again between
- * 2700 and 3000 m. The scenery tier sets its own (see `treeFadeRange`); the shaders read them from a shared uniform (`newTreeRange`).
- */
 export const [TREE_FADE_FROM_M, TREE_FADE_TO_M, TREE_END_FROM_M, TREE_END_TO_M] = treeFadeRange(800, 3000);
 
-/** What the shaders read: x, y = where the near level dissolves out (and the far level in); z, w = where the far level dissolves out. */
 export type TreeRange = IUniform<Vector4>;
 export const newTreeRange = (nearM = 800, farM = 3000): TreeRange => ({ value: new Vector4(...treeFadeRange(nearM, farM)) });
 
@@ -30,116 +21,128 @@ const smooth = (a: number, b: number, x: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** The share (0..1) of a tree's pixels that are drawn at this distance from the camera. Level 0 is the near, detailed set and level 1 the far, sparse set. */
 export function treePresence(level: 0 | 1, distM: number, range: readonly [number, number, number, number] = [TREE_FADE_FROM_M, TREE_FADE_TO_M, TREE_END_FROM_M, TREE_END_TO_M]): number {
   const s = smooth(range[0], range[1], distM);
   if (level === 0) return 1 - s;
   return s * (1 - smooth(range[2], range[3], distM));
 }
 
-/** How hard the wind works the trees, 0 (still) to 1 (a gale: about 18 m/s and up). */
 export function swayStrength(windMs: number): number {
   return Math.min(1, Math.max(0, windMs / 18));
 }
 
-/** Peak sideways movement in metres of the top of a tree of this height in this wind: the steady lean plus the swing on top of it. */
 export function swayMetres(heightM: number, strength: number): { lean: number; swing: number } {
   return { lean: 0.045 * heightM * strength, swing: 0.03 * heightM * strength };
 }
 
-/** What the wind shader reads: x, y = unit direction the wind blows towards (three x east, z south), z = strength 0..1, w = time in seconds. */
 export type TreeSway = IUniform<Vector4>;
 export const newTreeSway = (): TreeSway => ({ value: new Vector4(0, 1, 0, 0) });
 
-export const TREE_VERTEX_GLSL = /* glsl */ `
-uniform vec4 uSway;
-uniform vec4 uTreeRange;
-varying float vPresence;
-varying float vTreeUp;
-varying float vTreeFoliage;
-#ifdef TREE_SWAY
-  // Offset in metres of a point at height 0..1 up a tree of height treeH, standing at origin org (world metres).
-  vec3 treeSway(float up, float treeH, vec3 org) {
-    float strength = uSway.z;
-    float t = uSway.w;
-    // Gust fronts roll across the ground: a slow wave in the tree's position.
-    float gust = 0.5 + 0.5 * sin(t * 0.45 - dot(org.xz, uSway.xy) * 0.012 + org.x * 0.002);
-    float swell = 0.35 + 0.65 * gust;
-    // Taller trees swing slower.
-    float freq = 6.2 / sqrt(max(treeH, 2.0));
-    float phase = org.x * 0.37 + org.z * 0.53;
-    float swing = sin(t * freq + phase) * 0.6 + sin(t * freq * 2.3 + phase * 1.7) * 0.25;
-    float bend = up * up;
-    float along = (0.045 * strength * swell + 0.03 * strength * swell * swing) * treeH * bend;
-    float across = 0.012 * strength * swell * sin(t * freq * 1.4 + phase * 2.1) * treeH * bend;
-    return vec3(uSway.x * along - uSway.y * across, 0.0, uSway.y * along + uSway.x * across);
-  }
-#endif
-`;
-
-/** The vertex shader's replacement for the colour and projection chunks. */
-const VERTEX_COLOUR = /* glsl */ `
-  // Foliage (colour alpha 1) takes the tree's tint; bark (alpha 0) keeps its own colour.
-  vColor = vec4(color.rgb * mix(vec3(1.0), instanceColor, color.a), color.a);
-  vTreeUp = clamp(position.y, 0.0, 1.0);
-  vTreeFoliage = color.a;
-`;
-
-const VERTEX_PROJECT = /* glsl */ `
-  vec4 mvPosition = instanceMatrix * vec4(transformed, 1.0);
-  #ifdef TREE_SWAY
-    // After the instance matrix the point is in world axes (the batch mesh is only moved, never turned), so the sway is plain metres.
-    vec3 treeOrg = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
-    mvPosition.xyz += treeSway(position.y, instanceMatrix[1][1], treeOrg);
-  #endif
-  {
-    vec3 worldOrg = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
-    float dd = distance(worldOrg.xz, cameraPosition.xz);
-    float s = smoothstep(uTreeRange.x, uTreeRange.y, dd);
-    #ifdef TREE_FAR
-      vPresence = s * (1.0 - smoothstep(uTreeRange.z, uTreeRange.w, dd));
-    #else
-      vPresence = 1.0 - s;
-    #endif
-  }
-  mvPosition = modelViewMatrix * mvPosition;
-  gl_Position = projectionMatrix * mvPosition;
-`;
-
-const FRAGMENT_DITHER = /* glsl */ `
-  // Screen-door dissolve + vertical crown AO & warm sunlit foliage crown highlights.
-  {
-    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    #ifdef TREE_FAR
-      ign = 1.0 - ign;
-    #endif
-    if (vPresence <= ign) discard;
-    float crownAo = mix(0.62, 1.14, smoothstep(0.08, 0.92, vTreeUp));
-    diffuseColor.rgb *= mix(1.0, crownAo, vTreeFoliage);
-    // Subtle translucent warm green-gold tip highlight on sunlit birch/spruce foliage
-    diffuseColor.rgb += diffuseColor.rgb * vec3(0.22, 0.28, 0.06) * smoothstep(0.55, 1.0, vTreeUp) * vTreeFoliage;
-  }
-`;
-
 /**
- * The material for a tree level. `sway` is the shared wind uniform (see `newTreeSway`) and `range` the shared fade distances (see `newTreeRange`). With
- * `windy` false the near trees stand still (a cheaper shader for the low scenery tier). The vertex colour must be four numbers per vertex (shade
- * 0..1, or bark colour times shade, and the foliage flag); the mesh's instance colour is each tree's foliage colour.
+ * TSL PBR material for instanced trees (MeshStandardNodeMaterial) with wind sway,
+ * screen-door distance dissolution, crown AO, and sunlit foliage tip highlights.
  */
-export function treeMaterial(level: 0 | 1, sway: TreeSway, range: TreeRange = newTreeRange(), windy = true): MeshLambertMaterial {
-  const m = new MeshLambertMaterial({ vertexColors: true });
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.uSway = sway;
-    shader.uniforms.uTreeRange = range;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${TREE_VERTEX_GLSL}`)
-      .replace('#include <color_vertex>', VERTEX_COLOUR)
-      .replace('#include <project_vertex>', VERTEX_PROJECT);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vPresence;\nvarying float vTreeUp;\nvarying float vTreeFoliage;')
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAGMENT_DITHER}`);
+export function treeMaterial(level: 0 | 1, sway: TreeSway, range: TreeRange = newTreeRange(), windy = true): MeshStandardNodeMaterial {
+  const uSway = uniform(sway.value);
+  const uTreeRange = uniform(range.value);
+
+  const m = new MeshStandardNodeMaterial({
+    roughness: 0.86,
+    metalness: 0.02,
+    envMapIntensity: 0.45,
+    side: level === 0 ? DoubleSide : FrontSide,
+  });
+  m.userData.uSway = uSway;
+  m.userData.uTreeRange = uTreeRange;
+
+  // Keep external mutations to sway.value / range.value synced automatically on render
+  m.onBeforeRender = () => {
+    uSway.value.copy(sway.value);
+    uTreeRange.value.copy(range.value);
   };
-  (m as unknown as { defines: Record<string, string> }).defines = level === 0 ? (windy ? { TREE_SWAY: '' } : {}) : { TREE_FAR: '' };
-  m.customProgramCacheKey = () => `sf2-tree-${level}${level === 0 && !windy ? '-still' : ''}`;
+
+  const vColor = vertexColor();
+  const vTreeUp = clamp(positionGeometry.y, 0.0, 1.0).toVarying('vTreeUp');
+  const vTreeFoliage = vColor.a.toVarying('vTreeFoliage');
+  const vTreeUv = uv().toVarying('vTreeUv');
+  const atlas = level === 0 ? getFloraAtlas() : null;
+
+  if (level === 0 && windy) {
+    m.positionNode = Fn(() => {
+      const p = positionLocal.toVar();
+      const up = clamp(positionGeometry.y, 0.0, 1.0);
+      const strength = uSway.z;
+      const t = uSway.w;
+      const org = modelWorldMatrix.mul(vec4(p, 1.0)).xyz;
+      const gust = float(0.5).add(sin(t.mul(0.45).sub(dot(org.xz, uSway.xy).mul(0.012)).add(org.x.mul(0.002))).mul(0.5));
+      const swell = float(0.35).add(gust.mul(0.65));
+      const treeH = float(8.0);
+      const freq = float(6.2).div(sqrt(max(treeH, 2.0)));
+      const phase = org.x.mul(0.37).add(org.z.mul(0.53));
+      const swing = sin(t.mul(freq).add(phase)).mul(0.6).add(sin(t.mul(freq.mul(2.3)).add(phase.mul(1.7))).mul(0.25));
+      const bend = up.mul(up);
+      const along = strength.mul(0.045).mul(swell).add(strength.mul(0.03).mul(swell).mul(swing)).mul(treeH).mul(bend);
+      const across = strength.mul(0.012).mul(swell).mul(sin(t.mul(freq.mul(1.4)).add(phase.mul(2.1)))).mul(treeH).mul(bend);
+      p.x.addAssign(uSway.x.mul(along).sub(uSway.y.mul(across)));
+      p.z.addAssign(uSway.y.mul(along).add(uSway.x.mul(across)));
+      return p;
+    })();
+  }
+
+  const cloudVis = wxCloudShadowVisNode(positionWorld).toVar();
+  m.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, cloudVis))) as never;
+
+  m.colorNode = Fn(() => {
+    const leafCover = float(1.0).toVar();
+    // NodeMaterial multiplies colorNode by vInstanceColor when InstancedMesh has instanceColor;
+    // divide out vInstanceColor on bark (vTreeFoliage == 0) so birch/pine bark keeps its natural colour.
+    const instCol = varyingProperty('vec3', 'vInstanceColor');
+    const barkUndo = mix(vec3(1.0).div(max(instCol, vec3(0.01))), vec3(1.0), vTreeFoliage).toVar();
+    const baseRgb = vColor.rgb.mul(barkUndo).mul(wxCloudShadowTintNode(cloudVis)).toVar();
+    const crownAo = mix(0.62, 1.14, smoothstep(0.08, 0.92, vTreeUp)).toVar();
+    baseRgb.mulAssign(mix(1.0, crownAo, vTreeFoliage));
+
+    if (atlas) {
+      const leafTex = texture(atlas.colorTex, vTreeUv).toVar();
+      const foliageAlpha = mix(float(1.0), leafTex.a, stepFoliage(vTreeFoliage));
+      leafCover.assign(coverageAlpha(foliageAlpha, 0.28));
+      Discard(leafCover.lessThan(0.004));
+      const leafDetail = texture(atlas.detailTex, vTreeUv).toVar();
+      // Preserve bark colour cleanly while multiplying foliage fronds by high-detail needle/leaf shading
+      baseRgb.mulAssign(mix(vec3(1.0), leafTex.rgb.mul(leafDetail.b).mul(1.22), vTreeFoliage));
+
+      // Backlit sun translucency through outer pine/birch foliage tips
+      const viewDir = normalize(cameraPosition.sub(positionWorld)).toVar();
+      const sssAmt = pow(clamp(dot(viewDir.negate(), atmoUniforms.sunDir), 0.0, 1.0), 3.0)
+        .mul(leafDetail.a)
+        .mul(clamp(wxTslUniforms.light.y, 0.0, 1.0))
+        .mul(cloudVis)
+        .mul(vTreeFoliage)
+        .mul(0.55);
+      baseRgb.addAssign(baseRgb.mul(vec3(0.75, 0.95, 0.25)).mul(sssAmt));
+    }
+
+    baseRgb.addAssign(baseRgb.mul(vec3(0.22, 0.28, 0.06)).mul(smoothstep(0.55, 1.0, vTreeUp)).mul(vTreeFoliage));
+    return vec4(baseRgb, leafCover);
+  })();
+  // Soft leaf edges: the 4x MSAA turns the coverage ramp into a smooth edge instead of a crawling hard cut.
+  m.alphaToCoverage = Boolean(atlas);
+
+  m.opacityNode = Fn(() => {
+    const dd = distance(cameraPosition.xz, modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xz);
+    const s = smoothstep(uTreeRange.x, uTreeRange.y, dd);
+    const pres = level === 1
+      ? s.mul(float(1.0).sub(smoothstep(uTreeRange.z, uTreeRange.w, dd)))
+      : float(1.0).sub(s);
+    const ignRaw = ignNode(viewportCoordinate.xy);
+    const ign = level === 1 ? float(1.0).sub(ignRaw) : ignRaw;
+    Discard(pres.lessThanEqual(ign));
+    return float(1.0);
+  })();
+
   return m;
+}
+
+function stepFoliage(v: ReturnType<typeof float>) {
+  return smoothstep(0.25, 0.75, v);
 }

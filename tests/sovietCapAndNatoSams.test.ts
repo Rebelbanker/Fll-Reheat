@@ -176,7 +176,7 @@ describe('Progressive Soviet CAP Ring & Western NATO Airfield SAM Defences', () 
     // Add a Soviet Tu-22M3 Backfire bomber intruding 14 km east of Keflavík at 3,500 m (well inside 40 km I-HAWK ring!)
     const backfire = eng.addTarget(
       targetDataFromAircraft(aircraftById('tu-22m3'), 340, 'BACKFIRE 1'),
-      { px: 19_000, py: 2_600, headingRad: -Math.PI / 2, legM: 40_000, turnRadiusM: 5_000, z: 3_500, right: true },
+      { px: 19_000, py: -5_500, headingRad: -Math.PI / 2, legM: 40_000, turnRadiusM: 5_000, z: 3_500, right: true },
       18_000,
       'red',
     );

@@ -1,6 +1,7 @@
 import { atmosphere } from '../atmosphere';
+import type { AircraftSpec } from '../aircraft';
 import type { SimState } from '../sim';
-import { DEG, G0, add, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
+import { DEG, G0, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import type { CarriedStore, WeaponSpec } from '../weapons';
 import { Battlespace, blankObject, type BattleEntity, type SensorUnit } from '../battle/battlespace';
 import { engineHeat } from '../battle/sensorCheck';
@@ -9,7 +10,7 @@ import { observeHeat, observeSun, sunInCone, type SensedObject } from '../sensor
 import { angleBetween, rotateTowards } from '../sensors/seeker';
 import { Rng } from '../battle/rng';
 import { transmission } from '../sensors/transmission';
-import type { DecoyKind } from '../countermeasures';
+import type { CountermeasureFit, DecoyKind } from '../countermeasures';
 import { applyBurst, applyDirectHit, boxDistance, extinguishFires, nearestPart, newDamageState, recordBurstSurfaceMarks, recordSurfaceMark, stepFires, type DamageSpec, type DamageState, type PartHit, type SurfaceMarkKind, type WarheadSpec } from './damage';
 import { computeAirframeFx, liftFraction, noFx, type AirframeFx } from './airframeFx';
 import { needsLimp, startLimp, stepLimp } from './limpFlight';
@@ -18,12 +19,20 @@ import { aiWeaponAvailability, evaluateWeaponDamage, isStationOperable } from '.
 import { closestApproach, flightSpecOf, newMissileFlight, stepMissileFlight } from './missileFlight';
 import { racetrackState, stepFall, tasFromKias, trackLength, type Racetrack } from './targetFlight';
 import { Strike, type StrikePlayer } from './strike';
-import { insideFootprint, type GroundTarget } from './groundTargets';
+import { insideFootprint, type GroundTarget, type GroundTargetType } from './groundTargets';
 import { AirborneRadar } from '../avionics/radar';
 import { RwrSystem } from '../avionics/rwr';
 import { WsoDirector } from '../avionics/wso';
 import { avoidSamThreatRings, samWarhead, SamDefenseDirector, type HostileSamMissile, type NatoSamIadsContext, type SamIadsContext } from './samSite';
-import { missileLoadEffect, setAirframeStores } from '../ai/airframe';
+import { flyAiAirframeWithController, createRunwayAiAirframe, missileLoadEffect, setAirframeStores } from '../ai/airframe';
+import { stallSpeedMs } from '../ai/hands';
+import {
+  AtcTrafficBoard, baseTrafficInitialPose, createAiBaseTrafficState, createAiLandingState, createAiTakeoffState,
+  stepAiBaseTraffic, stepAiLanding, type AiRunwayRef,
+} from '../ai/runwayOps';
+import type { RunwaySpec } from '../world';
+import { QraDirector, type QraBaseConfig } from './qraDirector';
+import { createAiCasState, stepAiCas, type AiCasRole } from './aiCas';
 import { createFighterAi, fighterAiSpecFor, selectFighterTarget, stepFighterAi, type FighterAiState, type FighterTargetCandidate } from './fighterAi';
 import { NAVAL_RADAR_SPECS, NavalRadarNetwork, type NavalTrackedAircraft } from './navalRadar';
 import { SovietIads, sovietBranchForFighterId } from './sovietIads';
@@ -118,6 +127,16 @@ export class Engagement {
   readonly iads = new SovietIads();
   /** 1986 NATO Iceland IADS + E-3A AWACS + I-HAWK + M163 VADS sensor network. */
   readonly natoIads = new NatoIads();
+  /** Operational airfields available for 6-DOF AI RTB landings. */
+  readonly runways: readonly AiRunwayRef[];
+  /** Shared ATC runway occupancy board preventing double landings & player conflicts. */
+  readonly atc = new AtcTrafficBoard();
+  /** Live IADS-driven QRA apron & scramble director. */
+  readonly qra = new QraDirector();
+  private qraLookups: {
+    aircraftLookup: (id: string) => AircraftSpec | undefined;
+    countermeasureLookup?: (spec: AircraftSpec) => CountermeasureFit | undefined;
+  } | null = null;
   /** Enemy aircrew & defensive gunner skill multiplier (0.65 Cadet .. 1.45 Ace, 1.0 Normal). */
   enemySkill = 1.0;
   /** Built-in/pod player cannon capacity (1200× 20mm Vulcan on F-4J; 240× twin 30mm ADEN on Lightning F.6; 0 on TSR-2). */
@@ -177,6 +196,7 @@ export class Engagement {
 
   constructor(o: CombatSetup) {
     this.b = new Battlespace(o.env, o.seed ?? 7);
+    this.runways = o.runways ? [...o.runways] : [];
     this.shotRng = new Rng((o.seed ?? 7) ^ 0x51a7);
     this.perfectShots = o.perfectShots ?? false;
     this.stores = [...o.stores];
@@ -665,6 +685,44 @@ export class Engagement {
     return c;
   }
 
+  /** Initialize physical parked QRA apron aircraft and wire live scramble spawns. */
+  initQra(
+    configs: ReadonlyArray<QraBaseConfig>,
+    groundTypes: ReadonlyArray<GroundTargetType>,
+    lookups: {
+      aircraftLookup: (id: string) => AircraftSpec | undefined;
+      countermeasureLookup?: (spec: AircraftSpec) => CountermeasureFit | undefined;
+    },
+  ): GroundTarget[] {
+    this.qraLookups = lookups;
+    const parked = this.qra.spawnParkedQra(configs, groundTypes, this.groundAt);
+    if (parked.length > 0) this.strike.addGround(parked);
+    return parked;
+  }
+
+  private pickRtbRunway(t: CombatTarget): AiRunwayRef | null {
+    const faction: 'nato' | 'soviet' = t.team === 'blue' ? 'nato' : 'soviet';
+    const ops = this.runways.filter((r) => r.operational && r.faction === faction);
+    if (ops.length === 0) return null;
+    if (t.rtbAirfieldId) {
+      const pref = ops.find((r) => r.airfieldId === t.rtbAirfieldId);
+      if (pref) return pref;
+    }
+    let best: AiRunwayRef | null = null;
+    let bestD = Infinity;
+    for (const r of ops) {
+      const [e0, e1] = r.runway.ends;
+      const mx = 0.5 * (e0.xM + e1.xM);
+      const my = 0.5 * (e0.yM + e1.yM);
+      const d = Math.hypot(mx - t.entity.pos.x, my - t.entity.pos.y);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
   // ---- Targets ----
 
   addTarget(
@@ -672,7 +730,24 @@ export class Engagement {
     track: Racetrack,
     s0: number,
     team: 'blue' | 'red' = 'red',
-    opts?: { escortPlayer?: boolean; weaponIdOverride?: string; elementLeadId?: string },
+    opts?: {
+      escortPlayer?: boolean;
+      weaponIdOverride?: string;
+      elementLeadId?: string;
+      initialFuelFrac?: number;
+      rtbAirfieldId?: string;
+      runwayLaunch?: {
+        runway: RunwaySpec;
+        airfieldId: string;
+        reverse?: boolean;
+        releaseDelayS?: number;
+        alongM?: number;
+        offsetM?: number;
+        isQra?: boolean;
+      };
+      baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
+      casRole?: AiCasRole;
+    },
   ): CombatTarget {
     const id = `${data.id}-${this.targets.length + 1}`;
     const kias = data.speedKias ?? data.cruiseMs / 0.514444;
@@ -683,8 +758,11 @@ export class Engagement {
       name: data.name, team, kind: 'target', hotSpotsBody: hotSpots(data, []),
     });
     let fighterAi: FighterAiState | null = null;
-    let elementLeadId = opts?.elementLeadId;
+    let takeoff: CombatTarget['takeoff'] = null;
+    let baseTraffic: CombatTarget['baseTraffic'] = null;
     const baseSpec = fighterAiSpecFor(data.id);
+    const cas = !baseSpec && opts?.casRole ? createAiCasState(opts.casRole, data.id) : null;
+    let elementLeadId = opts?.elementLeadId;
     // Soviet fighters always fly themselves; so does a friendly fighter type that comes with its aircraft data.
     if (baseSpec && (team === 'red' || data.id === 'lightning-f6' || data.airframe)) {
       if (!data.airframe) throw new Error(`${data.name}: a fighter needs its aircraft data (TargetData.airframe) to fly.`);
@@ -701,24 +779,95 @@ export class Engagement {
         isCarrierCap && Boolean(kiev),
         fSpec,
         data.airframe,
+        this.runways.map((r) => r.runway),
       );
+      if (opts?.initialFuelFrac !== undefined && Number.isFinite(opts.initialFuelFrac)) {
+        const minFuel = Math.min(fighterAi.spec.startFuelKg, fighterAi.spec.bingoFuelKg * 1.15);
+        fighterAi.fuelKg = clamp(fighterAi.spec.startFuelKg * opts.initialFuelFrac, minFuel, fighterAi.airframe.maxFuelKg);
+      }
       if (team === 'blue' && opts?.escortPlayer) {
         fighterAi.escortPlayer = true;
         fighterAi.rtbPos = { x: 0, y: 0, z: 2200 }; // Keflavik recovery
+      } else if (opts?.rtbAirfieldId) {
+        const rtbRw = this.runways.find((r) => r.airfieldId === opts.rtbAirfieldId && r.operational);
+        if (rtbRw) {
+          const [e0, e1] = rtbRw.runway.ends;
+          fighterAi.rtbPos = {
+            x: 0.5 * (e0.xM + e1.xM),
+            y: 0.5 * (e0.yM + e1.yM),
+            z: Math.max(e0.elevationM, e1.elevationM) + 1800,
+          };
+        }
+      }
+      // Visual-range 6-DOF runway launch (e.g., QRA scrambling within visual range of player).
+      // Set fuelKg BEFORE createRunwayAiAirframe and NEVER mutate fighterAi pos/vel/heading/speed afterward!
+      if (opts?.runwayLaunch) {
+        const rl = opts.runwayLaunch;
+        const rwList = this.runways.length > 0 ? this.runways.map((r) => r.runway) : [rl.runway];
+        const rwRef: AiRunwayRef = this.runways.find((r) => r.airfieldId === rl.airfieldId) ?? {
+          airfieldId: rl.airfieldId,
+          name: rl.airfieldId,
+          faction: team === 'blue' ? 'nato' : 'soviet',
+          operational: true,
+          runway: rl.runway,
+        };
+        const storesFx = missileLoadEffect([
+          { weapon: this.hostileWeapons.get(fighterAi.spec.missileWeaponId), count: fighterAi.missilesLeft },
+          { weapon: fighterAi.spec.bvrWeaponId ? this.hostileWeapons.get(fighterAi.spec.bvrWeaponId) : undefined, count: fighterAi.bvrMissilesLeft },
+        ]);
+        fighterAi.airframe = createRunwayAiAirframe(data.airframe, fighterAi, rl.runway, this.groundAt, {
+          reverse: rl.reverse,
+          alongM: rl.alongM,
+          offsetM: rl.offsetM,
+          runways: rwList,
+          stores: storesFx,
+        });
+        entity.pos = { ...fighterAi.pos };
+        entity.vel = { ...fighterAi.vel };
+        entity.q = { ...fighterAi.q };
+        entity.mach = 0;
+        entity.engine = { power: 0.2, reheat: 0 };
+        const vs = stallSpeedMs(data.airframe, fighterAi.airframe.sim.state.data.massKg, Math.max(0, entity.pos.z));
+        const rotateSpeedMs = clamp(vs * 1.18, 62, 88);
+        takeoff = createAiTakeoffState(rwRef, {
+          reverse: rl.reverse,
+          rotateSpeedMs,
+          releaseAtS: this.time + (rl.releaseDelayS ?? 0),
+          startedAtS: this.time,
+          isQra: rl.isQra,
+        });
       }
       // Auto-link welded-wing Soviet pairs (same aircraft type spawned within 6 km of an existing unlinked lead)
       if (team === 'red' && !elementLeadId) {
         const nearbyLead = this.targets.find(
           (other) => other.team === 'red' && other.data.id === data.id && !other.elementLeadId && this.alive(other)
-            && length(sub(other.entity.pos, st.pos)) < 6_000,
+            && length(sub(other.entity.pos, entity.pos)) < 6_000,
         );
         if (nearbyLead) elementLeadId = nearbyLead.id;
+      }
+    } else if (opts?.baseOps) {
+      const rwRef = this.runways.find((r) => r.airfieldId === opts.baseOps!.airfieldId && r.operational);
+      if (rwRef) {
+        baseTraffic = createAiBaseTrafficState(rwRef, data.id, {
+          mode: opts.baseOps.mode,
+          startDelayS: opts.baseOps.startDelayS,
+        });
+        if (baseTraffic.phase === 'hold-short') {
+          const p0 = baseTrafficInitialPose(baseTraffic, this.groundAt);
+          entity.pos = p0.pos;
+          entity.vel = p0.vel;
+          entity.q = p0.q;
+          entity.mach = 0;
+          entity.engine = { power: p0.power, reheat: 0 };
+        }
       }
     }
     const t: CombatTarget = {
       id, team, data, entity, track, s: s0, kias,
       damage: data.damage ? newDamageState(data.damage) : null, fx: null, limp: null,
       gun: data.gun ? newGunState(data.gun) : null, fighterAi, elementLeadId, fall: null, down: false,
+      takeoff, baseTraffic, cas,
+      rtbAirfieldId: opts?.rtbAirfieldId,
     };
     this.targets.push(t);
     if (data.countermeasures) this.cm.set(id, newCmState(data.countermeasures));
@@ -762,11 +911,15 @@ export class Engagement {
     s: {
       pos: Vec3; vel: Vec3; q: Quat; mach: number; power: number; reheat: number; illuminatingId?: string | null; attackingId?: string | null;
       /** Radar return of what hangs outside him (m²), and how hard his jamming pod is transmitting (dB, 0 when off). */
-      storesRcsM2?: number; ecmDb?: number;
+      storesRcsM2?: number; ecmDb?: number; landed?: boolean;
     },
   ): void {
     const t = this.target(id);
     if (!t || !t.externalPilot || !this.alive(t) || t.limp) return;
+    if (s.landed) {
+      t.landed = true;
+      return;
+    }
     const e = t.entity;
     e.pos = { ...s.pos };
     e.vel = { ...s.vel };
@@ -876,7 +1029,7 @@ export class Engagement {
   }
 
   private alive(t: CombatTarget): boolean {
-    return !t.fall && !t.down && !(t.damage?.destroyed ?? false);
+    return !t.fall && !t.down && !t.landed && !(t.damage?.destroyed ?? false);
   }
 
   private stepTargets(dt: number): void {
@@ -884,7 +1037,7 @@ export class Engagement {
       .filter((o) => o.team === 'red' && o.data.id === 'tu-16k' && this.alive(o))
       .map((o) => ({ id: o.id, pos: o.entity.pos, powerDb: 7 }));
     for (const t of this.targets) {
-      if (t.down) continue;
+      if (t.down || t.landed) continue;
       const e = t.entity;
       if (t.fall) {
         const r = stepFall(t.fall, e.pos, dt);
@@ -945,6 +1098,120 @@ export class Engagement {
       //  - Blue RAF BAC Lightning F.6 escorts & QRA: high-cover hit-and-run bounces against Soviet aircraft!
       if (t.fighterAi) {
         const isBlue = t.team === 'blue';
+        // Real 6-DOF visual-range runway takeoff roll (QRA scramble within visual range or staggered departure).
+        if (t.takeoff) {
+          const to = t.takeoff;
+          const rwMidX = to.rw.x0 + to.rw.ux * (to.rw.length * 0.5);
+          const rwMidY = to.rw.y0 + to.rw.uy * (to.rw.length * 0.5);
+          const rwCratered = this.strike.ground.some(
+            (g) => g.destroyed && g.type.kind === 'runway' && Math.hypot(g.pos.x - rwMidX, g.pos.y - rwMidY) <= 2_500,
+          );
+          if (
+            !to.cleared
+            && !rwCratered
+            && this.time >= to.releaseAtS
+            && this.atc.isRunwayClear(to.ref.airfieldId, t.id, this.time, this.player.pos, to.rw)
+          ) {
+            this.atc.claim(to.ref.airfieldId, t.id, 'runway', this.time);
+            to.ctrl.releaseNow();
+            to.cleared = true;
+            this.events.push({
+              kind: 'aiTakeoff',
+              time: this.time,
+              targetId: t.id,
+              name: t.data.name,
+              team: t.team,
+              airfieldId: to.ref.airfieldId,
+              airfieldName: to.ref.name,
+              runwayId: to.runwayId,
+              isQra: to.isQra,
+            });
+          }
+          t.fighterAi.radarLocked = false;
+          t.fighterAi.radarEmitting = false;
+          t.fighterAi.illuminating = false;
+          flyAiAirframeWithController(
+            t.fighterAi.airframe,
+            t.fighterAi,
+            (sim) => to.ctrl.step(sim),
+            t.fx,
+            this.groundAt,
+            dt,
+          );
+          t.fighterAi.crashed = t.fighterAi.airframe.crashed;
+          e.pos = { ...t.fighterAi.pos };
+          e.vel = { ...t.fighterAi.vel };
+          e.q = { ...t.fighterAi.q };
+          e.mach = t.fighterAi.speedMs / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
+          e.engine = { power: t.fighterAi.airframe.power, reheat: t.fighterAi.airframe.reheat };
+          const dSim = t.fighterAi.airframe.sim.state.data;
+          if (to.cleared && (dSim.weightOnWheels || dSim.altitudeAgl < 90)) {
+            this.atc.claim(to.ref.airfieldId, t.id, 'runway', this.time);
+          }
+          if (t.fighterAi.crashed) {
+            t.takeoff = null;
+            this.atc.release(t.id);
+            this.recordLoss(t, 'it crashed during takeoff');
+            this.crashTarget(t);
+          } else if (
+            to.cleared
+            && (to.ctrl.isHandoverReady(t.fighterAi.airframe.sim)
+              || (!dSim.weightOnWheels && dSim.altitudeAgl > 85 && this.time - to.startedAtS > 55))
+          ) {
+            this.atc.release(t.id);
+            t.takeoff = null;
+          }
+          continue;
+        }
+        // Real 6-DOF approach, flare, touchdown, and rollout when an AI fighter returns to an operational runway.
+        if (t.fighterAi.mode === 'rtb' && !t.fighterAi.carrierTethered) {
+          const rtbRw = t.landing?.ref ?? this.pickRtbRunway(t);
+          if (rtbRw) {
+            const [e0, e1] = rtbRw.runway.ends;
+            const rwMidX = 0.5 * (e0.xM + e1.xM);
+            const rwMidY = 0.5 * (e0.yM + e1.yM);
+            t.fighterAi.rtbPos = { x: rwMidX, y: rwMidY, z: Math.max(e0.elevationM, e1.elevationM) + 1800 };
+            const dRwy = Math.hypot(e.pos.x - rwMidX, e.pos.y - rwMidY);
+            if (t.landing || dRwy <= 22_000) {
+              t.landing ??= createAiLandingState(rtbRw);
+              t.fighterAi.radarLocked = false;
+              t.fighterAi.radarEmitting = false;
+              t.fighterAi.illuminating = false;
+              flyAiAirframeWithController(
+                t.fighterAi.airframe,
+                t.fighterAi,
+                (sim, lDt) => stepAiLanding(sim, t.landing!, this.atc, t.id, this.time, this.groundAt, lDt, this.player.pos),
+                t.fx,
+                this.groundAt,
+                dt,
+              );
+              t.fighterAi.crashed = t.fighterAi.airframe.crashed;
+              e.pos = { ...t.fighterAi.pos };
+              e.vel = { ...t.fighterAi.vel };
+              e.q = { ...t.fighterAi.q };
+              e.mach = t.fighterAi.speedMs / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
+              e.engine = { power: t.fighterAi.airframe.power, reheat: t.fighterAi.airframe.reheat };
+              if (t.fighterAi.crashed) {
+                this.atc.release(t.id);
+                this.recordLoss(t, 'it crashed during approach or landing');
+                this.crashTarget(t);
+              } else if (t.landing.phase === 'parked') {
+                t.landed = true;
+                this.atc.release(t.id);
+                this.events.push({
+                  kind: 'aiLanded',
+                  time: this.time,
+                  targetId: t.id,
+                  name: t.data.name,
+                  team: t.team,
+                  airfieldId: rtbRw.airfieldId,
+                  airfieldName: rtbRw.name,
+                });
+              }
+              continue;
+            }
+          }
+        }
         const kiev = !isBlue
           ? this.strike.ground.find((g) => !g.destroyed && !g.burning && !g.withdrawing && g.type.id === 'ship-kiev')
           : undefined;
@@ -1398,6 +1665,7 @@ export class Engagement {
         e.mach = t.fighterAi.speedMs / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
         if (t.fighterAi.crashed) {
           // The aeroplane met the ground or the sea (or broke up) on its own flight model.
+          this.atc.release(t.id);
           this.recordLoss(t, 'it flew into the ground or the sea');
           this.crashTarget(t);
           continue;
@@ -1446,17 +1714,29 @@ export class Engagement {
         continue;
       }
       // Active SAM & CW BVR A/A missile threat check against non-fighter NATO/Soviet AI (BANSHEE SEAD / Backfire / Badger / Bear)
+      const onGroundBaseOps = Boolean(
+        t.baseTraffic && (
+          t.baseTraffic.phase === 'hold-short'
+          || t.baseTraffic.phase === 'lineup'
+          || t.baseTraffic.phase === 'takeoff-roll'
+          || t.baseTraffic.phase === 'rollout'
+          || t.baseTraffic.phase === 'turnaround'
+          || t.baseTraffic.phase === 'flare'
+        ),
+      );
       let activeSamHitThreat: HostileSamMissile | null = null;
       const enemySamPool = t.team === 'blue' ? this.samDefense.missiles : this.samDefense.friendlyMissiles;
-      for (const sm of enemySamPool) {
-        if (sm.done || sm.targetId !== t.id) continue;
-        if (length(sub(sm.st.pos, e.pos)) < 28_000) {
-          activeSamHitThreat = sm;
-          break;
+      if (!onGroundBaseOps) {
+        for (const sm of enemySamPool) {
+          if (sm.done || sm.targetId !== t.id) continue;
+          if (length(sub(sm.st.pos, e.pos)) < 28_000) {
+            activeSamHitThreat = sm;
+            break;
+          }
         }
       }
       let activeRadarAaThreat: MissileInFlight | null = null;
-      if (!activeSamHitThreat && this.hostilitiesOpen) {
+      if (!onGroundBaseOps && !activeSamHitThreat && this.hostilitiesOpen) {
         for (const m of this.missiles) {
           if (m.done || (m.team ?? 'blue') === t.team || m.seeker.targetId !== t.id) continue;
           const d = length(sub(m.st.pos, e.pos));
@@ -1583,6 +1863,10 @@ export class Engagement {
         }
 
         if (forceAbortDir !== null) {
+          if (t.baseTraffic) {
+            this.atc.release(t.id);
+            t.baseTraffic = null;
+          }
           const curHdg = Math.atan2(e.vel.x, e.vel.y);
           const hdgDiff = Math.atan2(Math.sin(forceAbortDir - curHdg), Math.cos(forceAbortDir - curHdg));
           const maxTurn = 10 * DEG * dt;
@@ -1599,57 +1883,172 @@ export class Engagement {
           e.mach = spd / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
           e.engine = { power: Math.min(1, t.data.power.power * meanThrust * 1.1), reheat: 0 };
         } else {
-          const zones = t.team === 'blue'
-            ? this.samDefense.liveThreatZones(this.strike.ground, this.time)
-            : this.samDefense.liveFriendlyThreatZones(this.strike.ground, this.time);
-          const lookAheadGoal = zones.length > 0 && trackDisplacement <= 200
-            ? racetrackState(t.track, (t.s + 18_000) % trackLength(t.track), tas).pos
-            : st.pos;
-          const goal = zones.length > 0
-            ? avoidSamThreatRings(e.pos, lookAheadGoal, zones, this.groundAt, { bufferM: 3_500, headingRad: Math.atan2(e.vel.x, e.vel.y) })
-            : { ...st.pos };
-          const peakGnd = sampleAheadTerrain(this.groundAt, e.pos, e.vel);
-          const trackGnd = Math.max(0, this.groundAt(st.pos.x, st.pos.y));
-          const terrainNeedZ = Math.max(trackGnd, peakGnd) + 180;
-          const terrainClimbNeeded = st.pos.z < terrainNeedZ || e.pos.z < terrainNeedZ;
-          if (terrainClimbNeeded) {
-            goal.z = Math.max(goal.z, Math.max(trackGnd, peakGnd) + 220);
+          let handledByBaseOps = false;
+          if (t.baseTraffic) {
+            const bt = t.baseTraffic;
+            const rwMidX = bt.rw.x0 + bt.rw.ux * (bt.rw.length * 0.5);
+            const rwMidY = bt.rw.y0 + bt.rw.uy * (bt.rw.length * 0.5);
+            const runwayCratered = this.strike.ground.some(
+              (g) => g.destroyed && g.type.kind === 'runway' && Math.hypot(g.pos.x - rwMidX, g.pos.y - rwMidY) <= 2_500,
+            );
+            const res = stepAiBaseTraffic(bt, { pos: e.pos, vel: e.vel }, {
+              atc: this.atc,
+              actorId: t.id,
+              timeS: this.time,
+              dt,
+              groundAt: this.groundAt,
+              viewerPos: this.player.pos,
+              extraTrafficPos: this.player.pos,
+              runwayCratered,
+            });
+            if (res.active) {
+              handledByBaseOps = true;
+              e.pos = res.pos;
+              e.vel = res.vel;
+              e.q = res.q;
+              e.mach = length(res.vel) / atmosphere(Math.max(0, res.pos.z)).soundSpeed;
+              e.engine = { power: res.power * meanThrust, reheat: res.reheat };
+              if (res.atcNotice) {
+                this.events.push({
+                  kind: 'aiApproach',
+                  time: this.time,
+                  targetId: t.id,
+                  name: t.data.name,
+                  team: t.team,
+                  airfieldId: bt.ref.airfieldId,
+                  airfieldName: bt.ref.name,
+                  runwayId: bt.runwayId,
+                  phase: res.atcNotice,
+                });
+              }
+              if (res.takeoffNow) {
+                this.events.push({
+                  kind: 'aiTakeoff',
+                  time: this.time,
+                  targetId: t.id,
+                  name: t.data.name,
+                  team: t.team,
+                  airfieldId: bt.ref.airfieldId,
+                  airfieldName: bt.ref.name,
+                  runwayId: bt.runwayId,
+                  isQra: false,
+                });
+              }
+              if (res.landedNow) {
+                this.events.push({
+                  kind: 'aiLanded',
+                  time: this.time,
+                  targetId: t.id,
+                  name: t.data.name,
+                  team: t.team,
+                  airfieldId: bt.ref.airfieldId,
+                  airfieldName: bt.ref.name,
+                });
+              }
+            }
           }
-          const deflected = (zones.length > 0 && (
-            Math.hypot(goal.x - lookAheadGoal.x, goal.y - lookAheadGoal.y) > 50
-            || Math.abs(goal.z - lookAheadGoal.z) > 25
-          )) || terrainClimbNeeded;
-          if (deflected || trackDisplacement > 200) {
-            const toGoal = sub(goal, e.pos);
-            const distGoal = length(toGoal);
-            if (distGoal <= tas * dt * 1.5 && !deflected) {
+          let handledCas = false;
+          if (!handledByBaseOps && t.cas && this.hostilitiesOpen) {
+            const casRes = stepAiCas(t.cas, { pos: e.pos, vel: e.vel }, {
+              team: t.team,
+              anchorPos: { x: t.track.px, y: t.track.py },
+              ground: this.strike.ground,
+              dt,
+              groundAt: this.groundAt,
+              rng: this.b.rng,
+              hostilitiesOpen: this.hostilitiesOpen,
+            });
+            if (casRes.active) {
+              handledCas = true;
+              e.pos = casRes.pos;
+              e.vel = casRes.vel;
+              e.q = casRes.q;
+              e.mach = length(casRes.vel) / atmosphere(Math.max(0, casRes.pos.z)).soundSpeed;
+              e.engine = { power: casRes.power * meanThrust, reheat: casRes.reheat };
+              if (casRes.attack) {
+                const att = casRes.attack;
+                this.events.push({
+                  kind: 'aiCasAttack',
+                  time: this.time,
+                  attackerId: t.id,
+                  attackerName: t.data.name,
+                  team: t.team,
+                  targetUid: att.targetUid,
+                  targetName: att.targetName,
+                  weaponLabel: att.weaponLabel,
+                  originPos: att.originPos,
+                  impactPos: att.impactPos,
+                  damageAdded: att.damageAdded,
+                  destroyedNow: att.destroyedNow,
+                });
+                if (att.destroyedNow) {
+                  const victim = this.strike.ground.find((g) => g.uid === att.targetUid);
+                  this.events.push({
+                    kind: 'groundKill',
+                    time: this.time,
+                    uid: att.targetUid,
+                    name: att.targetName,
+                    pos: { ...att.impactPos },
+                    burns: Boolean(victim?.type.burns),
+                    byId: t.id,
+                  });
+                }
+              }
+            }
+          }
+          if (!handledByBaseOps && !handledCas) {
+            const zones = t.team === 'blue'
+              ? this.samDefense.liveThreatZones(this.strike.ground, this.time)
+              : this.samDefense.liveFriendlyThreatZones(this.strike.ground, this.time);
+            const lookAheadGoal = zones.length > 0 && trackDisplacement <= 200
+              ? racetrackState(t.track, (t.s + 18_000) % trackLength(t.track), tas).pos
+              : st.pos;
+            const goal = zones.length > 0
+              ? avoidSamThreatRings(e.pos, lookAheadGoal, zones, this.groundAt, { bufferM: 3_500, headingRad: Math.atan2(e.vel.x, e.vel.y) })
+              : { ...st.pos };
+            const peakGnd = sampleAheadTerrain(this.groundAt, e.pos, e.vel);
+            const trackGnd = Math.max(0, this.groundAt(st.pos.x, st.pos.y));
+            const terrainNeedZ = Math.max(trackGnd, peakGnd) + 180;
+            const terrainClimbNeeded = st.pos.z < terrainNeedZ || e.pos.z < terrainNeedZ;
+            if (terrainClimbNeeded) {
+              goal.z = Math.max(goal.z, Math.max(trackGnd, peakGnd) + 220);
+            }
+            const deflected = (zones.length > 0 && (
+              Math.hypot(goal.x - lookAheadGoal.x, goal.y - lookAheadGoal.y) > 50
+              || Math.abs(goal.z - lookAheadGoal.z) > 25
+            )) || terrainClimbNeeded;
+            if (deflected || trackDisplacement > 200) {
+              const toGoal = sub(goal, e.pos);
+              const distGoal = length(toGoal);
+              if (distGoal <= tas * dt * 1.5 && !deflected) {
+                e.pos = st.pos;
+                e.vel = st.vel;
+                e.q = st.q;
+                e.mach = tas / atmosphere(t.track.z).soundSpeed;
+                e.engine = { power: t.data.power.power * meanThrust, reheat: 0 };
+              } else {
+                const wantHdg = Math.atan2(toGoal.x, toGoal.y);
+                const curHdg = Math.atan2(e.vel.x, e.vel.y);
+                const hdgDiff = Math.atan2(Math.sin(wantHdg - curHdg), Math.cos(wantHdg - curHdg));
+                const maxTurn = 12 * DEG * dt;
+                const newHdg = curHdg + Math.max(-maxTurn, Math.min(maxTurn, hdgDiff));
+                const dz = Math.max(-28, Math.min(34, (goal.z - e.pos.z) * 0.55));
+                const horizSpd = Math.sqrt(Math.max(400, tas * tas - dz * dz));
+                e.vel = { x: Math.sin(newHdg) * horizSpd, y: Math.cos(newHdg) * horizSpd, z: dz };
+                e.pos = add(e.pos, scale(e.vel, dt));
+                if (meanThrust > 0) e.pos.z = Math.max(Math.max(0, this.groundAt(e.pos.x, e.pos.y)) + 65, e.pos.z);
+                e.q = velocityAttitude(e.vel);
+                e.mach = tas / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
+                e.engine = { power: t.data.power.power * meanThrust, reheat: 0 };
+              }
+            } else {
               e.pos = st.pos;
+              if (meanThrust > 0) e.pos.z = Math.max(trackGnd + 65, e.pos.z);
               e.vel = st.vel;
               e.q = st.q;
               e.mach = tas / atmosphere(t.track.z).soundSpeed;
               e.engine = { power: t.data.power.power * meanThrust, reheat: 0 };
-            } else {
-              const wantHdg = Math.atan2(toGoal.x, toGoal.y);
-              const curHdg = Math.atan2(e.vel.x, e.vel.y);
-              const hdgDiff = Math.atan2(Math.sin(wantHdg - curHdg), Math.cos(wantHdg - curHdg));
-              const maxTurn = 12 * DEG * dt;
-              const newHdg = curHdg + Math.max(-maxTurn, Math.min(maxTurn, hdgDiff));
-              const dz = Math.max(-28, Math.min(34, (goal.z - e.pos.z) * 0.55));
-              const horizSpd = Math.sqrt(Math.max(400, tas * tas - dz * dz));
-              e.vel = { x: Math.sin(newHdg) * horizSpd, y: Math.cos(newHdg) * horizSpd, z: dz };
-              e.pos = add(e.pos, scale(e.vel, dt));
-              if (meanThrust > 0) e.pos.z = Math.max(Math.max(0, this.groundAt(e.pos.x, e.pos.y)) + 65, e.pos.z);
-              e.q = velocityAttitude(e.vel);
-              e.mach = tas / atmosphere(Math.max(0, e.pos.z)).soundSpeed;
-              e.engine = { power: t.data.power.power * meanThrust, reheat: 0 };
             }
-          } else {
-            e.pos = st.pos;
-            if (meanThrust > 0) e.pos.z = Math.max(trackGnd + 65, e.pos.z);
-            e.vel = st.vel;
-            e.q = st.q;
-            e.mach = tas / atmosphere(t.track.z).soundSpeed;
-            e.engine = { power: t.data.power.power * meanThrust, reheat: 0 };
           }
         }
       }
@@ -1663,6 +2062,10 @@ export class Engagement {
   private crashTarget(t: CombatTarget): void {
     const e = t.entity;
     t.down = true;
+    t.takeoff = null;
+    t.baseTraffic = null;
+    t.cas = null;
+    this.atc.release(t.id);
     e.pos.z = Math.max(this.groundAt(e.pos.x, e.pos.y), 0);
     this.events.push({ kind: 'crash', time: this.time, targetId: t.id, targetName: t.data.name, pos: { ...e.pos } });
     this.b.remove(t.id);
@@ -1671,6 +2074,10 @@ export class Engagement {
 
   private startFall(t: CombatTarget): void {
     if (t.fall) return;
+    t.takeoff = null;
+    t.baseTraffic = null;
+    t.cas = null;
+    this.atc.release(t.id);
     t.fall = { vel: { ...t.entity.vel }, rollRad: 0, rollRateRadS: (this.b.rng.chance(0.5) ? 1 : -1) * (0.15 + 0.5 * this.b.rng.next()), timeS: 0 };
     this.recordLoss(t, t.damage?.cause ?? 'destroyed');
     if (this.designatedId === t.id) this.designatedId = null;
@@ -2643,6 +3050,34 @@ export class Engagement {
       this.natoIads.pruneDeadNodes(liveNatoUids, this.time);
       this.natoIads.step(dt, this.time, this.strike.ground, redAir, this.b.env, this.groundAt, natoAwacs, false, redJammers);
       this.iads.stepAwacs(dt, this.time, redAwacs, natoAir, this.b.env, this.groundAt);
+      if (this.qraLookups) {
+        const natoPos = this.natoIads.tracks(this.time).map((tr) => tr.pos);
+        const sovietPos = [
+          ...this.iads.tracksForBranch('pvo', this.time).map((tr) => tr.pos),
+          ...this.iads.tracksForBranch('vmf', this.time).map((tr) => tr.pos),
+          ...this.iads.tracksForBranch('army', this.time).map((tr) => tr.pos),
+        ];
+        const notices = this.qra.step(dt, this.time, {
+          ground: this.strike.ground,
+          natoTrackPositions: natoPos,
+          sovietTrackPositions: sovietPos,
+          groundAt: this.groundAt,
+          rng: this.b.rng,
+          aircraftLookup: this.qraLookups.aircraftLookup,
+          countermeasureLookup: this.qraLookups.countermeasureLookup,
+          viewerPos: this.player.pos,
+          onSpawn: (sp) => {
+            this.addTarget(sp.data, sp.track, 0, sp.team, {
+              weaponIdOverride: sp.weaponIdOverride,
+              rtbAirfieldId: sp.rtbAirfieldId,
+              runwayLaunch: sp.runwayLaunch ? { ...sp.runwayLaunch, isQra: true } : undefined,
+            });
+          },
+        });
+        for (const n of notices) {
+          this.events.push({ kind: 'qraScramble', time: this.time, ...n });
+        }
+      }
       // MiG-31 Foxhound APD-518 Airborne Mini-GCI Relay: feeds PVO/VVS channel directly (slow HQ voice across branches!)
       for (const t of this.targets) {
         if (t.team !== 'red' || t.data.id !== 'mig-31' || !this.alive(t) || !t.fighterAi?.radarLocked || !t.fighterAi.targetId) continue;

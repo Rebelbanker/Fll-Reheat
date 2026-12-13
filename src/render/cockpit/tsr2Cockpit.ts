@@ -10,6 +10,7 @@ import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveKnob, liveToggle, type LiveKnob, type LiveToggle } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
+import { createCanopyGlassMaterial } from './canopyGlass';
 import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
 
 // The front cockpit of a "what if" TSR-2 GR.2: the aircraft as it might have looked after a mid-1980s update, had it
@@ -68,6 +69,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   const stripeTex = stripeTexture();
   const CRINKLE = cockpitCrinkleMaps();
   const PANEL_TEX = cockpitPanelMaps();
+  const canopyGlass = createCanopyGlassMaterial('#ffffff');
   const M = {
     // 1986 RAF Dark Admiralty Grey (BS381C 632) tub & frames paired with Matte Black (RAL 9005) bezels
     tub: new MeshStandardMaterial({ color: isPhantom ? '#52585e' : '#4a5258', roughness: 0.80, metalness: 0.08, bumpMap: PANEL_TEX.bumpMap, bumpScale: 0.004, roughnessMap: PANEL_TEX.roughnessMap, side: DoubleSide }),
@@ -88,64 +90,11 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     visor: new MeshStandardMaterial({ color: '#0d151b', roughness: 0.08, metalness: 0.45 }),
     helmet: new MeshStandardMaterial({ color: '#cfd6d9', roughness: 0.36, metalness: 0.12 }),
     crtGlass: new MeshStandardMaterial({ color: '#b8e8cf', transparent: true, opacity: 0.07, roughness: 0.06, metalness: 0.12, depthWrite: false, envMapIntensity: 0.9 }),
-    glass: new MeshStandardMaterial({
-      color: '#cfe3ea', transparent: true, opacity: 0.08, roughness: 0.04, metalness: 0.05, depthWrite: false, side: DoubleSide,
-      envMapIntensity: 0.85,
-    }),
-    combiner: new MeshStandardMaterial({ color: '#9effc4', transparent: true, opacity: 0.1, roughness: 0.05, depthWrite: false, side: DoubleSide, envMapIntensity: 0.4 }),
+    glass: canopyGlass.material,
+    combiner: new MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.015, roughness: 0.04, depthWrite: false, side: DoubleSide, envMapIntensity: 0.15 }),
     screen: new MeshStandardMaterial({ color: '#030608', roughness: 0.18, metalness: 0.2 }),
   };
-  // Procedural canopy Fresnel tint & animated airspeed-swept windshield rain streaks in wet weather!
-  const glassUniforms = { uRain: { value: 0 }, uTime: { value: 0 }, uFlow: { value: 1 } };
-  M.glass.onBeforeCompile = (shader) => {
-    shader.uniforms.uRain = glassUniforms.uRain;
-    shader.uniforms.uTime = glassUniforms.uTime;
-    shader.uniforms.uFlow = glassUniforms.uFlow;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCanopyPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCanopyPos = position;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uRain;
-        uniform float uTime;
-        uniform float uFlow;
-        varying vec3 vCanopyPos;
-        float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `#include <dithering_fragment>
-        // Grazing Fresnel polycarbonate sheen & subtle anti-reflective tint along canopy curves (keeps forward HUD glass crystal-clear)
-        float canFresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 3.2);
-        vec3 arTint = mix(vec3(0.42, 0.64, 0.78), vec3(0.76, 0.68, 0.52), smoothstep(0.35, 0.9, canFresnel));
-        gl_FragColor.rgb += arTint * canFresnel * 0.15;
-        gl_FragColor.a = clamp(gl_FragColor.a + canFresnel * 0.11, 0.0, 0.42);
-        // Animated rain beads & airspeed-swept streaks rushing UP & AFT over the curved windscreen
-        if (uRain > 0.01) {
-          float speed = mix(0.55, 4.4, clamp(uFlow, 0.0, 1.0));
-          vec2 gUv = vec2(atan(vCanopyPos.x, max(vCanopyPos.y + 0.45, 0.05)) * 22.0, -vCanopyPos.z * 16.0);
-          // Positive +uTime*speed moves droplets toward smaller -z (aft over the canopy!)
-          vec2 pA = vec2(gUv.x, gUv.y + uTime * speed);
-          vec2 cellA = floor(pA);
-          vec2 fA = fract(pA);
-          float hA = rHash(cellA);
-          vec2 jA = vec2(0.25 + 0.5 * rHash(cellA + 3.1), 0.25 + 0.5 * rHash(cellA + 7.9));
-          float stretch = mix(1.0, 0.18, clamp(uFlow, 0.0, 1.0));
-          float dropA = smoothstep(0.18, 0.02, length((fA - jA) * vec2(1.8, stretch))) * step(0.76, hA);
-          vec2 pB = vec2(gUv.x * 1.65 + 7.3, gUv.y * 1.35 + uTime * speed * 1.32);
-          vec2 cellB = floor(pB);
-          vec2 fB = fract(pB);
-          vec2 jB = vec2(0.25 + 0.5 * rHash(cellB + 5.4), 0.25 + 0.5 * rHash(cellB + 11.2));
-          float dropB = smoothstep(0.15, 0.02, length((fB - jB) * vec2(2.0, stretch * 0.9))) * step(0.80, rHash(cellB));
-          float rainMask = clamp((dropA + dropB * 0.75) * uRain, 0.0, 1.0);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.84, 0.90, 0.96), rainMask * 0.58);
-          gl_FragColor.a = clamp(gl_FragColor.a + rainMask * 0.20, 0.0, 0.44);
-        }`,
-      );
-  };
-  M.glass.customProgramCacheKey = () => 'sf2-tsr2-canopy-rain';
+  const glassUniforms = canopyGlass.uniforms;
 
   const PM: PanelMaterials = { knob: M.knob, metal: M.metal, white: M.white, red: M.red, stripe: M.stripe };
 

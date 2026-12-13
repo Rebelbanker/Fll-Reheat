@@ -1,7 +1,9 @@
 import type { AircraftSpec } from '../aircraft';
+import { Rng } from '../battle/rng';
 import type { CountermeasureFit, CrewSpec } from '../countermeasures';
+import type { AiCasRole } from './aiCas';
 import type { TargetData } from './engagement';
-import { turnRadius, type Racetrack } from './targetFlight';
+import { trackLength, turnRadius, type Racetrack } from './targetFlight';
 
 // Dynamic AI air traffic generator for Operation Northern Watch (pure sim, deterministic).
 // Strictly enforces 1986 Kola-to-Iceland (~1,100 NM) combat radius reality:
@@ -25,6 +27,22 @@ export interface AiFlightSpawn {
   escortPlayer?: boolean;
   /** Optional A/A missile override (e.g. 'aim-9l' war-mod for Lightning F.6 TSR-2 strike escorts). */
   weaponIdOverride?: string;
+  /** Optional initial fuel fraction (0.55..0.95) for mid-sortie CAP randomization (Stage 2a). */
+  initialFuelFrac?: number;
+  /** Optional home airfield ID for 6-DOF RTB landing. */
+  rtbAirfieldId?: string;
+  /** Optional visual-range base operations (arrival/departure runway traffic at airfield). */
+  baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
+  /** Optional Close Air Support role for Su-25 / Mi-24V / post-relief Tornado GR.1 flights. */
+  casRole?: AiCasRole;
+}
+
+export interface CampaignAwacsOrbitSpec {
+  x: number;
+  y: number;
+  headingDeg: number;
+  legM: number;
+  altM: number;
 }
 
 const KT = 0.514444;
@@ -130,11 +148,20 @@ export function buildCampaignAirTraffic(opts: {
     count: number;
     weaponIdOverride?: string;
   }>;
+  /** Optional seeded patrol randomization (Stage 2a): randomizes racetrack phase and mid-mission CAP fuel (55–95%). */
+  seed?: number;
+  /** When true, QRA Lightnings are owned physically on the apron by QraDirector (reserve budget without spawning airborne). */
+  externalQra?: boolean;
+  /** Optional campaign-computed AWACS orbits (`E-3A` & `A-50`) replacing fixed station coords. */
+  awacsOrbits?: { nato?: CampaignAwacsOrbitSpec | null; soviet?: CampaignAwacsOrbitSpec | null };
+  /** Optional home airfield IDs for returning Soviet tactical fighters (e.g., BIEG / BIHN / BIAR). */
+  sovietHomeAirfieldId?: string;
   aircraftLookup: (id: string) => AircraftSpec | undefined;
   /** Optional resolver turning an aircraft's CountermeasureFitSpec into a live CountermeasureFit (undefined if aircraft has no dispensers). */
   countermeasureLookup?: (spec: AircraftSpec) => CountermeasureFit | undefined;
 }): AiFlightSpawn[] {
   const flights: AiFlightSpawn[] = [];
+  const rng = opts.seed !== undefined ? new Rng(opts.seed) : null;
   const sovietRemaining = new Map<string, number>();
   if (opts.sovietAir) {
     for (const [k, v] of Object.entries(opts.sovietAir)) sovietRemaining.set(k, Math.max(0, Math.floor(v)));
@@ -158,7 +185,14 @@ export function buildCampaignAirTraffic(opts: {
   const add = (
     acId: string, team: 'blue' | 'red', role: string, callsign: string,
     cruiseKt: number, px: number, py: number, headingDeg: number, legM: number, altM: number, s0: number,
-    extra?: { escortPlayer?: boolean; weaponIdOverride?: string },
+    extra?: {
+      escortPlayer?: boolean;
+      weaponIdOverride?: string;
+      initialFuelFrac?: number;
+      rtbAirfieldId?: string;
+      baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
+      casRole?: AiCasRole;
+    },
   ) => {
     if (team === 'red' && !hasSoviet(acId)) return;
     // Lightnings are shared out below, so that the escort gets them before anyone else.
@@ -167,24 +201,42 @@ export function buildCampaignAirTraffic(opts: {
     if (!spec) return;
     const tas = cruiseKt * KT * 1.12;
     const cm = opts.countermeasureLookup ? opts.countermeasureLookup(spec) : undefined;
+    const track: Racetrack = {
+      px, py, headingRad: (headingDeg * Math.PI) / 180, legM, turnRadiusM: Math.max(2200, turnRadius(tas)), z: altM, right: true,
+    };
+    let finalS0 = s0;
+    let initialFuelFrac = extra?.initialFuelFrac;
+    const isCapRole = role.includes('CAP') || role.includes('Interceptor') || role.includes('QRA');
+    if (rng && isCapRole) {
+      finalS0 = rng.next() * Math.max(1, trackLength(track));
+      if (initialFuelFrac === undefined) initialFuelFrac = 0.55 + rng.next() * 0.40;
+    }
+    const defaultRtb = extra?.rtbAirfieldId ?? (team === 'blue' ? 'BIKF' : opts.sovietHomeAirfieldId);
     flights.push({
       team,
       role,
       data: targetDataFromAircraft(spec, cruiseKt, callsign, cm),
-      track: {
-        px, py, headingRad: (headingDeg * Math.PI) / 180, legM, turnRadiusM: Math.max(2200, turnRadius(tas)), z: altM, right: true,
-      },
-      s0,
+      track,
+      s0: finalS0,
       ...(extra ?? {}),
+      ...(initialFuelFrac !== undefined ? { initialFuelFrac } : {}),
+      ...(defaultRtb ? { rtbAirfieldId: defaultRtb } : {}),
     });
   };
   // Soviet fighters go about in pairs: the second sits off the leader's quarter, and the engagement links them as a section.
   const addPair = (
     acId: string, role: string, family: string, cruiseKt: number, px: number, py: number, headingDeg: number,
-    legM: number, altM: number, s0: number,
+    legM: number, altM: number, s0: number, rtbAirfieldId?: string,
   ) => {
-    add(acId, 'red', role, `${family} 1`, cruiseKt, px, py, headingDeg, legM, altM, s0);
-    add(acId, 'red', `${role} Wing`, `${family} 2`, cruiseKt, px - 900, py - 700, headingDeg, legM, altM + 120, s0 - 600);
+    const fuelFrac = rng ? 0.55 + rng.next() * 0.40 : undefined;
+    add(acId, 'red', role, `${family} 1`, cruiseKt, px, py, headingDeg, legM, altM, s0, {
+      initialFuelFrac: fuelFrac,
+      rtbAirfieldId,
+    });
+    add(acId, 'red', `${role} Wing`, `${family} 2`, cruiseKt, px - 900, py - 700, headingDeg, legM, altM + 120, s0 - 600, {
+      initialFuelFrac: fuelFrac !== undefined ? Math.max(0.52, fuelFrac - 0.02) : undefined,
+      rtbAirfieldId,
+    });
   };
 
   // Who gets the Lightnings there are: the strike escort first, then the Bear alert pair, then the standing patrol.
@@ -205,15 +257,23 @@ export function buildCampaignAirTraffic(opts: {
   const patrolCount = relief ? 0 : share(2);
 
   // ---- NATO Living Airspace ----
-  // 1. West-arriving transatlantic cargo flights approaching Keflavik from the West
-  add('c-141b', 'blue', 'Atlantic Heavy Airlift', 'REACH 41', 260, -65_000, -4000, 88, 65_000, 1800, 5000);
-  add('c-130h', 'blue', 'Tactical Resupply', 'HERKY 12', 220, -28_000, 6000, 95, 55_000, 1200, 8000);
-  add('vc10-c1', 'blue', 'RAF Strategic Transport', 'ASCOT 07', 270, -95_000, -14_000, 80, 90_000, 3200, 12_000);
+  // 1. West-arriving transatlantic cargo flights approaching Keflavik from the West (with visual-range base ops at BIKF)
+  add('c-141b', 'blue', 'Atlantic Heavy Airlift', 'REACH 41', 260, -24_000, -1_500, 90, 55_000, 1400, 14_000, {
+    baseOps: { airfieldId: 'BIKF', mode: 'arrival', startDelayS: 8 },
+  });
+  add('c-130h', 'blue', 'Tactical Resupply', 'HERKY 12', 220, -28_000, 6000, 95, 55_000, 1200, 8000, {
+    baseOps: { airfieldId: 'BIKF', mode: 'departure', startDelayS: 32 },
+  });
+  add('vc10-c1', 'blue', 'RAF Strategic Transport', 'ASCOT 07', 270, -95_000, -14_000, 80, 90_000, 3200, 12_000, {
+    baseOps: { airfieldId: 'BIKF', mode: 'arrival', startDelayS: 140 },
+  });
 
   // 2. RAF BAC Lightning F.6 QRA intercepting probing Soviet Tu-95RTs Bears
   // Every campaign Lightning carries the all-aspect AIM-9L (a what-if: the period Red Top could rarely shoot a fighter head-on).
-  if (qraCount >= 1) add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000, { weaponIdOverride: 'aim-9l' });
-  if (qraCount >= 2) add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200, { weaponIdOverride: 'aim-9l' });
+  if (!opts.externalQra) {
+    if (qraCount >= 1) add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000, { weaponIdOverride: 'aim-9l' });
+    if (qraCount >= 2) add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200, { weaponIdOverride: 'aim-9l' });
+  }
 
   // 2b. Coordinated Strike Package Support Flights (pluggable by scenario doctrine:
   //     in Operation Northern Watch 1986, RAF TSR-2 ALARM SEAD + RAF Lightning F.6 High-Cover Escort!).
@@ -311,14 +371,24 @@ export function buildCampaignAirTraffic(opts: {
   if (relief) {
     add('f-15c', 'blue', '57th FIS CAP', 'EAGLE 1', 390, 95_000, 80_000, 45, 90_000, 7600, 20_000);
     add('f-15c', 'blue', '57th FIS CAP Wing', 'EAGLE 2', 390, 94_100, 79_300, 45, 90_000, 7720, 19_400);
+    if (opts.hostilitiesOpen && opts.eastContested) {
+      add('tornado-gr1', 'blue', 'Allied CAS Strike Lead', 'DAGGER 1', 360, opts.objectivePos.x - 14_000, opts.objectivePos.y + 4_000, 85, 42_000, 950, 4_000, { casRole: 'fixed-wing' });
+      add('tornado-gr1', 'blue', 'Allied CAS Strike Wing', 'DAGGER 2', 360, opts.objectivePos.x - 15_200, opts.objectivePos.y + 2_200, 85, 42_000, 1020, 3_200, { casRole: 'fixed-wing' });
+    }
   } else {
     // Short-legged, so they stay nearer home than the Eagles will.
     if (patrolCount >= 1) add('lightning-f6', 'blue', 'Standing CAP', 'LIGHTNING 5', 420, 45_000, 55_000, 45, 50_000, 6800, 12_000, { weaponIdOverride: 'aim-9l' });
     if (patrolCount >= 2) add('lightning-f6', 'blue', 'Standing CAP Wing', 'LIGHTNING 6', 420, 44_100, 54_300, 45, 50_000, 6920, 11_400, { weaponIdOverride: 'aim-9l' });
   }
 
-  // The E-3A, and a P-3C from Greenland that stays well to the west and out of the war.
-  add('e-3a', 'blue', 'NATO AWACS', 'MAGIC 01', 290, 60_000, 110_000, 15, 70_000, 9200, 0);
+  // The E-3A (campaign-placed orbit), and a P-3C from Greenland that stays well to the west and out of the war.
+  const e3Orbit = opts.awacsOrbits?.nato;
+  if (e3Orbit !== null) {
+    add(
+      'e-3a', 'blue', 'NATO AWACS', 'MAGIC 01', 290,
+      e3Orbit?.x ?? 60_000, e3Orbit?.y ?? 110_000, e3Orbit?.headingDeg ?? 15, e3Orbit?.legM ?? 70_000, e3Orbit?.altM ?? 9200, 0,
+    );
+  }
   add('p-3c', 'blue', 'Maritime Patrol', 'TRIDENT 4', 240, -230_000, 60_000, 270, 120_000, 2800, 25_000);
 
   // ---- Soviet Dynamic Air Operations (Strictly 1986 Range- & Airfield-Gated!) ----
@@ -340,17 +410,26 @@ export function buildCampaignAirTraffic(opts: {
   if (opts.hostilitiesOpen && opts.fleetPos) {
     add('tu-22m3', 'red', '57th MRAD Maritime Strike', 'BACKFIRE 1', 380, opts.fleetPos.x - 50_000, opts.fleetPos.y - 25_000, 265, 110_000, 7400, 15_000);
     add('tu-16k', 'red', '987th MRAP Standoff EW', 'BADGER-H 1', 280, opts.fleetPos.x - 32_000, opts.fleetPos.y + 28_000, 250, 80_000, 6800, 10_000);
-    if (opts.phase >= 2 || opts.biarSovietFighterOps) {
-      add('a-50', 'red', '144th ODRLO AEW', 'MAINSTAY 1', 300, opts.fleetPos.x + 65_000, opts.fleetPos.y + 55_000, 225, 95_000, 9400, 12_000);
+    const a50Orbit = opts.awacsOrbits?.soviet;
+    if ((opts.phase >= 2 || opts.biarSovietFighterOps) && a50Orbit !== null) {
+      add(
+        'a-50', 'red', '144th ODRLO AEW', 'MAINSTAY 1', 300,
+        a50Orbit?.x ?? (opts.fleetPos.x + 65_000), a50Orbit?.y ?? (opts.fleetPos.y + 55_000),
+        a50Orbit?.headingDeg ?? 225, a50Orbit?.legM ?? 95_000, a50Orbit?.altM ?? 9400, 12_000,
+      );
     }
   }
 
   // 7. VTA Heavy Airlift (Il-76MD / An-22 / An-12) supplying operational Soviet-held airheads only
   if (opts.hostilitiesOpen && opts.sovietAirheadPos) {
     const ah = opts.sovietAirheadPos;
-    add('il-76md', 'red', 'VTA VDV Heavy Airlift', 'CANDID 21', 250, ah.x + 55_000, ah.y - 18_000, 260, 85_000, 2600, 12_000);
-    add('an-22', 'red', 'VTA Oversize Airhead Supply', 'COCK 09', 235, ah.x + 70_000, ah.y + 15_000, 265, 90_000, 3100, 10_000);
-    add('an-12', 'red', 'Tactical Airlift', 'CUB 04', 215, ah.x + 25_000, ah.y - 30_000, 270, 65_000, 2100, 8000);
+    const redBase = opts.sovietHomeAirfieldId;
+    add('il-76md', 'red', 'VTA VDV Heavy Airlift', 'CANDID 21', 250, ah.x + 55_000, ah.y - 18_000, 260, 85_000, 2600, 12_000,
+      redBase ? { baseOps: { airfieldId: redBase, mode: 'arrival', startDelayS: 5 } } : undefined);
+    add('an-22', 'red', 'VTA Oversize Airhead Supply', 'COCK 09', 235, ah.x + 70_000, ah.y + 15_000, 265, 90_000, 3100, 10_000,
+      redBase ? { baseOps: { airfieldId: redBase, mode: 'arrival', startDelayS: 95 } } : undefined);
+    add('an-12', 'red', 'Tactical Airlift', 'CUB 04', 215, ah.x + 25_000, ah.y - 30_000, 270, 65_000, 2100, 8000,
+      redBase ? { baseOps: { airfieldId: redBase, mode: 'departure', startDelayS: 20 } } : undefined);
   } else if (opts.hostilitiesOpen && !opts.sovietAir && (opts.eastContested || opts.phase >= 2)) {
     add('il-76md', 'red', 'VTA VDV Heavy Airlift', 'CANDID 21', 250, 440_000, 115_000, 260, 85_000, 2600, 12_000);
   }
@@ -365,8 +444,8 @@ export function buildCampaignAirTraffic(opts: {
   const barrierCap = opts.sovietCapZones?.find((z) => z.tier === 'barrier');
   if (opts.hostilitiesOpen && opts.sovietAirheadPos && (stage === 'supplying' || stage === 'fighter-ops')) {
     const ah = opts.sovietAirheadPos;
-    add('su-25', 'red', 'Forward Ground Attack', 'FROGFOOT 1', 300, opts.objectivePos.x - 8000, opts.objectivePos.y, 265, 38_000, 1200, 5000);
-    add('mi-24v', 'red', 'Airhead Assault Gunship', 'HIND 1', 120, opts.objectivePos.x - 6000, opts.objectivePos.y - 4000, 270, 22_000, 450, 2000);
+    add('su-25', 'red', 'Forward Ground Attack', 'FROGFOOT 1', 300, opts.objectivePos.x - 8000, opts.objectivePos.y, 265, 38_000, 1200, 5000, { casRole: 'fixed-wing' });
+    add('mi-24v', 'red', 'Airhead Assault Gunship', 'HIND 1', 120, opts.objectivePos.x - 6000, opts.objectivePos.y - 4000, 270, 22_000, 450, 2000, { casRole: 'gunship' });
     if (stage === 'supplying') {
       const fx = ferryCap ? ferryCap.x : ah.x - 18_000;
       const fy = ferryCap ? ferryCap.y : ah.y + 10_000;
@@ -379,7 +458,7 @@ export function buildCampaignAirTraffic(opts: {
       if (opts.biarSovietFighterOps) {
         const bx = barrierCap ? barrierCap.x : 185_000;
         const by = barrierCap ? barrierCap.y : 175_000;
-        addPair('mig-31', 'BIAR High-Alt Interceptor', 'FOXHOUND', 440, bx, by, 240, 92_000, 8800, 12_000);
+        addPair('mig-31', 'BIAR High-Alt Interceptor', 'FOXHOUND', 440, bx, by, 240, 92_000, 8800, 12_000, 'BIAR');
       }
     }
   }

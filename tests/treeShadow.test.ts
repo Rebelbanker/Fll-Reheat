@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SHADOW_FULL_SUN, SHADOW_MAX_LENGTH, SHADOW_NO_SUN, SHADOW_FRAG, SHADOW_VERT, shadowQuad, treeShadowLength, treeShadowMaterial, treeShadowSun, setTreeShadowSun } from '../src/render/treeShadow';
+import { SHADOW_FULL_SUN, SHADOW_MAX_LENGTH, SHADOW_NO_SUN, shadowQuad, treeShadowLength, treeShadowMaterial, treeShadowSun, setTreeShadowSun } from '../src/render/treeShadow';
 
 // Tree shadows: a streak on the ground away from the sun, as long as the tree is tall over the tangent of the sun's height, faint when the sun is low
 // or behind cloud, and gone at night.
@@ -68,11 +68,11 @@ describe('tree shadow drawing', () => {
     expect(u.w).toBeCloseTo(0.8, 6);
   });
 
-  it('reads the tree matrix, the slope and the sun in the shader', () => {
-    expect(SHADOW_VERT).toContain('instanceMatrix');
-    expect(SHADOW_VERT).toContain('aSlope');
-    expect(SHADOW_VERT).toContain('uTS');
-    expect(SHADOW_FRAG).toContain('discard');
+  it('configures TSL vertexNode and fragmentNode on the tree shadow NodeMaterial', () => {
+    const m = treeShadowMaterial();
+    expect(m.vertexNode).toBeDefined();
+    expect(m.fragmentNode).toBeDefined();
+    expect(m.uniforms.uTS).toBeDefined();
   });
 
   it('is one quad', () => {

@@ -1,7 +1,8 @@
 import {
-  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PCFSoftShadowMap, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
-  type Texture, type WebGLRenderer,
+  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
+  type Texture,
 } from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
 import { bodyToModel } from '../frames';
 import { buildF4jCockpit } from './f4jCockpit';
 import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
@@ -248,11 +249,7 @@ export class CockpitView {
   }
 
   /** Draw the cockpit over whatever the renderer has just drawn. */
-  render(renderer: WebGLRenderer): void {
-    if (!renderer.shadowMap.enabled) {
-      renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = PCFSoftShadowMap;
-    }
+  render(renderer: WebGPURenderer): void {
     const auto = renderer.autoClear;
     renderer.autoClear = false;
     renderer.clearDepth();

@@ -383,6 +383,13 @@ export class StrikeView {
     const st = this.strike;
     if (!st) return;
     updateShipWakes(nowS);
+    // Prune any ground objects removed dynamically (e.g., scrambled QRA aircraft vacating the apron)
+    const liveGround = new Set<string>(st.ground.map((g) => g.uid));
+    for (const [uid, d] of this.targets) {
+      if (liveGround.has(uid)) continue;
+      this.group.remove(d.group);
+      this.targets.delete(uid);
+    }
     // Targets: any that fell since the last frame turn black; burning ones smoke.
     for (const gt of st.ground) {
       const d = this.targets.get(gt.uid);

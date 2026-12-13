@@ -1,222 +1,18 @@
 import {
-  AdditiveBlending, BufferGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, NormalBlending, PlaneGeometry, ShaderMaterial,
+  AdditiveBlending, BufferGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, NormalBlending, PlaneGeometry,
   Vector3,
 } from 'three';
+import { NodeMaterial } from 'three/webgpu';
+import {
+  abs, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix, clamp, cos, Discard, dot, exp, float, Fn, If,
+  instancedBufferAttribute, int, length, max, mix, normalize, positionGeometry, pow, sin, smoothstep, sqrt, uniform, uv, varying, vec2,
+  vec3, vec4,
+} from 'three/tsl';
 import type { VelocityPuffEmitter } from './explosionFx';
-import { HDR_GAIN } from './postfx';
-import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
+import { atmoUniforms } from './tsl/atmosphereNodes';
+import { fbm2Node, srgbToLinearNode, type TslVal } from './tsl/noiseNodes';
 
-// Documentary / DCS-style instanced volumetric pyroclastic billows, 3D-sunlit smoke clouds, and ballistic spark streaks.
-// Zero external textures: procedural multi-octave cauliflower fBM + finite-difference 3D normals + black-body cooling.
-
-const PUFF_VERT = /* glsl */ `
-attribute vec3 aPos;
-attribute vec3 aVel;
-attribute vec4 aTiming; // x: birthS, y: lifeS, z: size0M, w: growRate
-attribute vec4 aVisual; // x: shade (0=soot..1=white), y: temp0, z: coolRate, w: seed
-
-uniform float uNow;
-
-varying float vAlpha;
-varying float vShade;
-varying float vTemp;
-varying float vAge;
-varying float vRot;
-varying float vSeed;
-varying float vDist;
-varying float vWaterFade;
-varying vec2 vUv;
-varying vec3 vCamRight;
-varying vec3 vCamUp;
-varying vec3 vCamFwd;
-varying vec3 vViewDir;
-
-void main() {
-  float birth = aTiming.x;
-  float life = aTiming.y;
-  float size0 = aTiming.z;
-  float age = uNow - birth;
-  if (age < 0.0 || age > life || size0 <= 0.0) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vAlpha = 0.0;
-    return;
-  }
-
-  float k = clamp(age / life, 0.0, 1.0);
-  float fadeIn = smoothstep(0.0, 0.06, k + 0.015);
-  float fadeOut = pow(1.0 - k, 1.65);
-  vAlpha = fadeIn * fadeOut;
-  vShade = aVisual.x;
-  vTemp = aVisual.y * exp(-k * aVisual.z);
-  vAge = k;
-  vRot = aVisual.w * 6.2831853 + k * 0.95;
-  vSeed = aVisual.w * 53.7;
-  vUv = uv;
-
-  // Buoyancy & drag deceleration
-  float driftT = age * (1.0 - 0.42 * k);
-  vec3 center = aPos + aVel * driftT;
-  float size = size0 * (1.0 + aTiming.w * pow(k, 0.72));
-
-  // Extract world-space camera basis from viewMatrix (columns are world basis of camera)
-  vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
-  vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  vec3 camFwd = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-
-  float cr = cos(vRot);
-  float sr = sin(vRot);
-  vec2 corner = position.xy; // [-0.5 .. 0.5]
-  vec2 rotCorner = vec2(corner.x * cr - corner.y * sr, corner.x * sr + corner.y * cr);
-  vec3 worldPos = center + (camRight * rotCorner.x + camUp * rotCorner.y) * size;
-
-  vec4 mv = viewMatrix * vec4(worldPos, 1.0);
-  float dist = max(-mv.z, 0.1);
-  // Soft fade near camera & soft ocean contact above sea level (no hard flat plane cut!)
-  float nearFade = smoothstep(2.5, 13.0, dist);
-  vWaterFade = smoothstep(-1.8, 1.4, worldPos.y);
-  vAlpha *= nearFade;
-  vDist = dist;
-
-  vCamRight = camRight;
-  vCamUp = camUp;
-  vCamFwd = camFwd;
-  vViewDir = normalize(worldPos - cameraPosition);
-
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const PUFF_FRAG = /* glsl */ `
-uniform float uFlashOnly;
-uniform float uHdrGain;
-uniform vec3 uSunDir;
-uniform vec3 uSunTint;
-uniform vec3 uHorizon;
-uniform vec3 uZenith;
-
-varying float vAlpha;
-varying float vShade;
-varying float vTemp;
-varying float vAge;
-varying float vRot;
-varying float vSeed;
-varying float vDist;
-varying float vWaterFade;
-varying vec2 vUv;
-varying vec3 vCamRight;
-varying vec3 vCamUp;
-varying vec3 vCamFwd;
-varying vec3 vViewDir;
-
-float h21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.23);
-  return fract(p.x * p.y);
-}
-float n2(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
-    mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-float fbm(vec2 p) {
-  float v = 0.0, a = 0.54;
-  for (int i = 0; i < 3; i++) {
-    v += a * n2(p);
-    p = p * 2.06 + vec2(4.1, 2.3);
-    a *= 0.48;
-  }
-  return v;
-}
-
-float billowDensity(vec2 c, out float ridgeOut) {
-  float r = length(c) * 2.0;
-  if (r >= 1.0) { ridgeOut = 0.0; return 0.0; }
-  vec2 p = c * 3.8 + vec2(vSeed, vSeed * 0.61 + vAge * 1.15);
-  float n = fbm(p);
-  float ridge = 1.0 - abs(2.0 * n - 1.0);
-  ridgeOut = ridge;
-  float mask = 1.0 - smoothstep(0.14, 0.98, r + (0.50 - n) * 0.44);
-  return clamp(mask * (0.68 + 0.48 * ridge), 0.0, 1.0);
-}
-
-void main() {
-  if (vAlpha <= 0.002) discard;
-  vec2 c = vUv - 0.5;
-  float r2 = dot(c, c) * 4.0;
-  if (r2 > 1.0) discard;
-
-  if (uFlashOnly > 0.5) {
-    // Crisp brief optical detonation flash / ember glow
-    float r = sqrt(r2);
-    float core = exp(-r2 * 5.2);
-    float halo = exp(-r2 * 1.8) * 0.42;
-    float a = vAlpha * (core + halo) * vWaterFade;
-    if (a < 0.003) discard;
-    vec3 col = mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.97, 0.86), clamp(core * 1.25 + vShade * 0.25, 0.0, 1.0));
-    gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
-    gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
-    gl_FragColor.rgb *= mix(1.0, uHdrGain * 1.45, clamp(core, 0.0, 1.0));
-    gl_FragColor = linearToOutputTexel(gl_FragColor);
-    return;
-  }
-
-  float ridge = 0.0;
-  float dens = billowDensity(c, ridge);
-  if (dens <= 0.004) discard;
-
-  // Finite-difference billow gradient -> genuine 3D world-space normal aligned with uSunDir
-  float eps = 0.045;
-  float rTmp = 0.0;
-  float dx = billowDensity(c + vec2(eps, 0.0), rTmp) - dens;
-  float dy = billowDensity(c + vec2(0.0, eps), rTmp) - dens;
-  float cr = cos(vRot), sr = sin(vRot);
-  vec2 gradLocal = vec2(-dx, -dy) * 7.5;
-  vec2 gradWorld2 = vec2(gradLocal.x * cr - gradLocal.y * sr, gradLocal.x * sr + gradLocal.y * cr);
-  vec3 N = normalize(vCamRight * gradWorld2.x + vCamUp * gradWorld2.y + vCamFwd * 0.72);
-
-  float sunFacing = clamp(dot(N, uSunDir) * 0.55 + 0.45, 0.0, 1.0);
-  float sunElev = clamp(uSunDir.y * 2.2 + 0.28, 0.08, 1.0);
-  // Forward-scattered backlit silver lining when sun is behind the smoke
-  float cosSunView = clamp(dot(vViewDir, uSunDir), 0.0, 1.0);
-  float silverLining = pow(cosSunView, 4.0) * (1.0 - dens * 0.55) * 0.52 * sunElev;
-
-  // Darken outer smoke shell into hydrocarbon soot when hot fireball is burning inside
-  float sootMix = clamp(vTemp * 1.65, 0.0, 1.0);
-  float effShade = mix(vShade, vShade * 0.16, sootMix);
-
-  vec3 shadowCol = mix(uZenith * 0.42, uHorizon * 0.66, 0.55) * (0.10 + 0.58 * effShade);
-  vec3 litCol = mix(uHorizon * 0.96, uSunTint * 1.12, 0.62) * (0.18 + 0.80 * effShade);
-  vec3 smokeCol = mix(shadowCol, litCol, sunFacing * sunElev) + uSunTint * silverLining * (0.25 + 0.75 * effShade);
-
-  // Documentary black-body pyroclastic core fissures burning inside dark soot shell
-  vec3 fireEmit = vec3(0.0);
-  if (vTemp > 0.015) {
-    float r = sqrt(r2);
-    float fissure = smoothstep(0.18, 0.82, (1.0 - r * 0.75) * 0.58 + ridge * 0.62 - (1.0 - clamp(vTemp, 0.0, 1.0)) * 0.48);
-    float heat = clamp(vTemp * (0.62 + 0.58 * fissure), 0.0, 1.25);
-    vec3 ember = vec3(0.55, 0.04, 0.005);
-    vec3 orange = vec3(1.0, 0.24, 0.02);
-    vec3 whiteHot = vec3(1.0, 0.90, 0.58);
-    vec3 bb = mix(ember, orange, smoothstep(0.08, 0.52, heat));
-    bb = mix(bb, whiteHot, smoothstep(0.58, 1.05, heat));
-    bb = sRGBTransferEOTF(vec4(bb, 1.0)).rgb;
-    float hdr = mix(1.0, uHdrGain * 1.25, smoothstep(0.50, 1.02, heat));
-    fireEmit = bb * fissure * hdr * smoothstep(0.02, 0.25, vTemp);
-  }
-
-  vec3 col = mix(smokeCol, smokeCol * 0.45 + fireEmit, clamp(vTemp * 1.25, 0.0, 1.0));
-
-  // Soft North Atlantic aerial perspective haze
-  float haze = 1.0 - exp(-vDist * 0.000042);
-  col = mix(col, uHorizon, haze * 0.76 * (1.0 - clamp(vTemp * 0.9, 0.0, 0.85)));
-
-  float alpha = vAlpha * vWaterFade * dens * mix(0.68, 0.92, sootMix);
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
-  gl_FragColor = linearToOutputTexel(gl_FragColor);
-}`;
+// Documentary / DCS-style instanced volumetric pyroclastic billows, 3D-sunlit smoke clouds, and ballistic spark streaks (TSL).
 
 export class VolumetricPuffPool implements VelocityPuffEmitter {
   readonly mesh: InstancedMesh;
@@ -228,63 +24,197 @@ export class VolumetricPuffPool implements VelocityPuffEmitter {
   private readonly velAttr: InstancedBufferAttribute;
   private readonly timingAttr: InstancedBufferAttribute;
   private readonly visualAttr: InstancedBufferAttribute;
-  private readonly mat: ShaderMaterial;
+  private readonly mat: NodeMaterial;
+  private readonly uNow = uniform(0);
   private next = 0;
   private dirty = false;
 
-  constructor(private readonly max: number, flashOnly = false, renderOrder = 11) {
+  constructor(private readonly maxCount: number, flashOnly = false, renderOrder = 11) {
     const geo: BufferGeometry = new PlaneGeometry(1, 1);
-    this.pos = new Float32Array(max * 3);
-    this.vel = new Float32Array(max * 3);
-    this.timing = new Float32Array(max * 4);
-    this.visual = new Float32Array(max * 4);
-    for (let i = 0; i < max; i++) {
+    this.pos = new Float32Array(maxCount * 3);
+    this.vel = new Float32Array(maxCount * 3);
+    this.timing = new Float32Array(maxCount * 4);
+    this.visual = new Float32Array(maxCount * 4);
+    for (let i = 0; i < maxCount; i++) {
       this.timing[i * 4] = -1e9;
       this.timing[i * 4 + 1] = 1;
     }
-    this.posAttr = new InstancedBufferAttribute(this.pos, 3);
-    this.velAttr = new InstancedBufferAttribute(this.vel, 3);
-    this.timingAttr = new InstancedBufferAttribute(this.timing, 4);
-    this.visualAttr = new InstancedBufferAttribute(this.visual, 4);
-    this.posAttr.setUsage(DynamicDrawUsage);
-    this.velAttr.setUsage(DynamicDrawUsage);
-    this.timingAttr.setUsage(DynamicDrawUsage);
-    this.visualAttr.setUsage(DynamicDrawUsage);
-    geo.setAttribute('aPos', this.posAttr);
-    geo.setAttribute('aVel', this.velAttr);
-    geo.setAttribute('aTiming', this.timingAttr);
-    geo.setAttribute('aVisual', this.visualAttr);
+    this.posAttr = new InstancedBufferAttribute(this.pos, 3).setUsage(DynamicDrawUsage);
+    this.velAttr = new InstancedBufferAttribute(this.vel, 3).setUsage(DynamicDrawUsage);
+    this.timingAttr = new InstancedBufferAttribute(this.timing, 4).setUsage(DynamicDrawUsage);
+    this.visualAttr = new InstancedBufferAttribute(this.visual, 4).setUsage(DynamicDrawUsage);
 
-    this.mat = new ShaderMaterial({
-      vertexShader: PUFF_VERT,
-      fragmentShader: PUFF_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: flashOnly ? AdditiveBlending : NormalBlending,
-      uniforms: {
-        uNow: { value: 0 },
-        uFlashOnly: { value: flashOnly ? 1 : 0 },
-        uHdrGain: HDR_GAIN,
-        uSunDir: { value: SUN_DIRECTION },
-        uSunTint: { value: SUN_TINT },
-        uHorizon: { value: HORIZON },
-        uZenith: { value: ZENITH },
-      },
+    const aPos = instancedBufferAttribute(this.posAttr);
+    const aVel = instancedBufferAttribute(this.velAttr);
+    const aTiming = instancedBufferAttribute(this.timingAttr);
+    const aVisual = instancedBufferAttribute(this.visualAttr);
+
+    const vAlpha = varying(float(0), 'vPuffAlpha');
+    const vShade = varying(float(0), 'vPuffShade');
+    const vTemp = varying(float(0), 'vPuffTemp');
+    const vAge = varying(float(0), 'vPuffAge');
+    const vRot = varying(float(0), 'vPuffRot');
+    const vSeed = varying(float(0), 'vPuffSeed');
+    const vDist = varying(float(0), 'vPuffDist');
+    const vWaterFade = varying(float(1), 'vPuffWater');
+    const vUv = varying(vec2(0, 0), 'vPuffUv');
+    const vCamRight = varying(vec3(1, 0, 0), 'vPuffCR');
+    const vCamUp = varying(vec3(0, 1, 0), 'vPuffCU');
+    const vCamFwd = varying(vec3(0, 0, -1), 'vPuffCF');
+    const vViewDir = varying(vec3(0, 0, -1), 'vPuffVD');
+
+    const vertNode = Fn(() => {
+      const birth = aTiming.x;
+      const life = aTiming.y;
+      const size0 = aTiming.z;
+      const age = this.uNow.sub(birth);
+      const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar();
+      const alphaOut = float(0.0).toVar();
+
+      const dead = age.lessThan(0.0).or(age.greaterThan(life)).or(size0.lessThanEqual(0.0));
+      If(dead.not(), () => {
+        const k = clamp(age.div(life), 0.0, 1.0);
+        const fadeIn = smoothstep(0.0, 0.06, k.add(0.015));
+        const fadeOut = pow(float(1.0).sub(k), 1.65);
+        vShade.assign(aVisual.x);
+        vTemp.assign(aVisual.y.mul(exp(k.mul(aVisual.z).negate())));
+        vAge.assign(k);
+        const rot = aVisual.w.mul(6.2831853).add(k.mul(0.95));
+        vRot.assign(rot);
+        vSeed.assign(aVisual.w.mul(53.7));
+        vUv.assign(uv());
+
+        const driftT = age.mul(float(1.0).sub(k.mul(0.42)));
+        const center = aPos.add(aVel.mul(driftT));
+        const size = size0.mul(float(1.0).add(aTiming.w.mul(pow(k, 0.72))));
+
+        const camRight = cameraWorldMatrix.element(int(0)).xyz;
+        const camUp = cameraWorldMatrix.element(int(1)).xyz;
+        const camFwd = cameraWorldMatrix.element(int(2)).xyz.negate();
+
+        const cr = cos(rot);
+        const sr = sin(rot);
+        const corner = positionGeometry.xy;
+        const rotCorner = vec2(corner.x.mul(cr).sub(corner.y.mul(sr)), corner.x.mul(sr).add(corner.y.mul(cr)));
+        const worldPos = center.add(camRight.mul(rotCorner.x).add(camUp.mul(rotCorner.y)).mul(size));
+
+        const mv = cameraViewMatrix.mul(vec4(worldPos, 1.0));
+        const dist = max(mv.z.negate(), 0.1);
+        const nearFade = smoothstep(2.5, 13.0, dist);
+        vWaterFade.assign(smoothstep(-1.8, 1.4, worldPos.y));
+        alphaOut.assign(fadeIn.mul(fadeOut).mul(nearFade));
+        vDist.assign(dist);
+        vCamRight.assign(camRight);
+        vCamUp.assign(camUp);
+        vCamFwd.assign(camFwd);
+        vViewDir.assign(normalize(worldPos.sub(cameraPosition)));
+        clipOut.assign(cameraProjectionMatrix.mul(mv));
+      });
+      vAlpha.assign(alphaOut);
+      return clipOut;
+    })();
+
+    const billowEval = Fn(([c]: [TslVal]) => {
+      const r = length(c).mul(2.0);
+      const p = c.mul(3.8).add(vec2(vSeed, vSeed.mul(0.61).add(vAge.mul(1.15))));
+      const n = fbm2Node(p);
+      const ridge = float(1.0).sub(abs(n.mul(2.0).sub(1.0)));
+      const mask = float(1.0).sub(smoothstep(0.14, 0.98, r.add(float(0.50).sub(n).mul(0.44))));
+      const dens = clamp(mask.mul(float(0.68).add(ridge.mul(0.48))), 0.0, 1.0).mul(smoothstep(1.02, 0.92, r));
+      return vec2(dens, ridge);
     });
-    this.mesh = new InstancedMesh(geo, this.mat, max);
+
+    const fragNode = Fn(() => {
+      Discard(vAlpha.lessThanEqual(0.002));
+      const c = vUv.sub(0.5);
+      const r2 = dot(c, c).mul(4.0);
+      Discard(r2.greaterThan(1.0));
+
+      const outCol = vec4(0.0).toVar();
+      if (flashOnly) {
+        const core = exp(r2.mul(-5.2));
+        const halo = exp(r2.mul(-1.8)).mul(0.42);
+        const a = vAlpha.mul(core.add(halo)).mul(vWaterFade);
+        Discard(a.lessThan(0.003));
+        const col = mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.97, 0.86), clamp(core.mul(1.25).add(vShade.mul(0.25)), 0.0, 1.0));
+        const lin = srgbToLinearNode(col).mul(mix(1.0, atmoUniforms.hdrGain.mul(1.45), clamp(core, 0.0, 1.0)));
+        outCol.assign(vec4(lin, clamp(a, 0.0, 1.0)));
+      } else {
+        const bd = billowEval(c);
+        const dens = bd.x;
+        const ridge = bd.y;
+        Discard(dens.lessThanEqual(0.004));
+
+        const eps = float(0.045);
+        const dx = billowEval(c.add(vec2(eps, 0.0))).x.sub(dens);
+        const dy = billowEval(c.add(vec2(0.0, eps))).x.sub(dens);
+        const cr = cos(vRot);
+        const sr = sin(vRot);
+        const gLocal = vec2(dx.negate(), dy.negate()).mul(7.5);
+        const gW = vec2(gLocal.x.mul(cr).sub(gLocal.y.mul(sr)), gLocal.x.mul(sr).add(gLocal.y.mul(cr)));
+        const N = normalize(vCamRight.mul(gW.x).add(vCamUp.mul(gW.y)).add(vCamFwd.mul(0.72)));
+
+        const sunFacing = clamp(dot(N, atmoUniforms.sunDir).mul(0.55).add(0.45), 0.0, 1.0);
+        const sunElev = clamp(atmoUniforms.sunDir.y.mul(2.2).add(0.28), 0.08, 1.0);
+        const cosSunView = clamp(dot(vViewDir, atmoUniforms.sunDir), 0.0, 1.0);
+        const silverLining = pow(cosSunView, 4.0).mul(float(1.0).sub(dens.mul(0.55))).mul(0.52).mul(sunElev);
+
+        const sootMix = clamp(vTemp.mul(1.65), 0.0, 1.0);
+        const effShade = mix(vShade, vShade.mul(0.16), sootMix);
+
+        const shadowCol = mix(atmoUniforms.zenith.mul(0.42), atmoUniforms.horizon.mul(0.66), 0.55).mul(float(0.10).add(effShade.mul(0.58)));
+        const litCol = mix(atmoUniforms.horizon.mul(0.96), atmoUniforms.sunTint.mul(1.12), 0.62).mul(float(0.18).add(effShade.mul(0.80)));
+        const smokeCol = mix(shadowCol, litCol, sunFacing.mul(sunElev))
+          .add(atmoUniforms.sunTint.mul(silverLining).mul(float(0.25).add(effShade.mul(0.75))));
+
+        const fireEmit = vec3(0.0).toVar();
+        If(vTemp.greaterThan(0.015), () => {
+          const r = sqrt(r2);
+          const fissure = smoothstep(
+            0.18,
+            0.82,
+            float(1.0).sub(r.mul(0.75)).mul(0.58).add(ridge.mul(0.62)).sub(float(1.0).sub(clamp(vTemp, 0.0, 1.0)).mul(0.48)),
+          );
+          const heat = clamp(vTemp.mul(float(0.62).add(fissure.mul(0.58))), 0.0, 1.25);
+          const ember = vec3(0.55, 0.04, 0.005);
+          const orange = vec3(1.0, 0.24, 0.02);
+          const whiteHot = vec3(1.0, 0.90, 0.58);
+          const bb = mix(mix(ember, orange, smoothstep(0.08, 0.52, heat)), whiteHot, smoothstep(0.58, 1.05, heat));
+          const bbLin = srgbToLinearNode(bb);
+          const hdr = mix(1.0, atmoUniforms.hdrGain.mul(1.25), smoothstep(0.50, 1.02, heat));
+          fireEmit.assign(bbLin.mul(fissure).mul(hdr).mul(smoothstep(0.02, 0.25, vTemp)));
+        });
+
+        const col = mix(smokeCol, smokeCol.mul(0.45).add(fireEmit), clamp(vTemp.mul(1.25), 0.0, 1.0)).toVar();
+        const haze = float(1.0).sub(exp(vDist.mul(-0.000042)));
+        col.assign(mix(col, atmoUniforms.horizon, haze.mul(0.76).mul(float(1.0).sub(clamp(vTemp.mul(0.9), 0.0, 0.85)))));
+
+        const alpha = vAlpha.mul(vWaterFade).mul(dens).mul(mix(0.68, 0.92, sootMix));
+        outCol.assign(vec4(col, clamp(alpha, 0.0, 0.94)));
+      }
+      return outCol;
+    })();
+
+    this.mat = new NodeMaterial();
+    this.mat.transparent = true;
+    this.mat.depthWrite = false;
+    this.mat.fog = false;
+    this.mat.blending = flashOnly ? AdditiveBlending : NormalBlending;
+    this.mat.vertexNode = vertNode;
+    this.mat.fragmentNode = fragNode;
+
+    this.mesh = new InstancedMesh(geo, this.mat, maxCount);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = renderOrder;
     const identity = new Matrix4();
-    for (let i = 0; i < max; i++) this.mesh.setMatrixAt(i, identity);
+    for (let i = 0; i < maxCount; i++) this.mesh.setMatrixAt(i, identity);
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
-  /** Add a standard 3D-sunlit smoke or vapour billow (compatible with VelocityPuffEmitter). */
   add(p: Vector3, now: number, life: number, size: number, shade: number, vx = 0, vy = 0, vz = 0): void {
     this.addPyro(p, now, life, size, shade, 0, 1, 2.5, vx, vy, vz);
   }
 
-  /** Add a cooling pyroclastic soot-and-fire billow with physical black-body temperature decay. */
   addPyro(
     p: Vector3,
     now: number,
@@ -299,7 +229,7 @@ export class VolumetricPuffPool implements VelocityPuffEmitter {
     vz = 0,
   ): void {
     const i = this.next;
-    this.next = (this.next + 1) % this.max;
+    this.next = (this.next + 1) % this.maxCount;
     this.pos[i * 3] = p.x;
     this.pos[i * 3 + 1] = p.y;
     this.pos[i * 3 + 2] = p.z;
@@ -313,12 +243,12 @@ export class VolumetricPuffPool implements VelocityPuffEmitter {
     this.visual[i * 4] = shade;
     this.visual[i * 4 + 1] = temp0;
     this.visual[i * 4 + 2] = coolRate;
-    this.visual[i * 4 + 3] = (i * 0.61803398875 + Math.abs(now * 0.173)) % 1;
+    this.visual[i * 4 + 3] = ((i * 0.61803398875 + now * 0.13) % 1 + 1) % 1;
     this.dirty = true;
   }
 
   update(now: number): void {
-    this.mat.uniforms.uNow!.value = now;
+    this.uNow.value = now;
     if (!this.dirty) return;
     this.posAttr.needsUpdate = true;
     this.velAttr.needsUpdate = true;
@@ -326,72 +256,7 @@ export class VolumetricPuffPool implements VelocityPuffEmitter {
     this.visualAttr.needsUpdate = true;
     this.dirty = false;
   }
-
-  get shaderSource(): string {
-    return PUFF_FRAG;
-  }
 }
-
-// ---- Velocity-Stretched Ballistic Shrapnel / Incandescent Spark Streaks ----
-
-const SPARK_VERT = /* glsl */ `
-attribute vec3 aPos;
-attribute vec3 aVel;
-attribute vec4 aTiming; // x: birthS, y: lifeS, z: widthM, w: lengthScale
-
-uniform float uNow;
-
-varying float vAlpha;
-varying float vAge;
-varying vec2 vUv;
-
-void main() {
-  float age = uNow - aTiming.x;
-  float life = aTiming.y;
-  if (age < 0.0 || age > life || aTiming.z <= 0.0) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vAlpha = 0.0;
-    return;
-  }
-  float k = clamp(age / life, 0.0, 1.0);
-  vAge = k;
-  vAlpha = (1.0 - k) * (1.0 - k);
-  vUv = uv;
-
-  // Ballistic arc with air drag + gravity
-  float dragT = age * (1.0 - 0.35 * k);
-  vec3 pos = aPos + aVel * dragT + vec3(0.0, -4.9 * age * age, 0.0);
-  vec3 curVel = aVel * (1.0 - 0.7 * k) + vec3(0.0, -9.81 * age, 0.0);
-  float spd = max(length(curVel), 1.0);
-  vec3 dir = curVel / spd;
-
-  vec3 toCam = normalize(cameraPosition - pos);
-  vec3 side = normalize(cross(dir, toCam));
-  if (length(side) < 0.001) side = vec3(1.0, 0.0, 0.0);
-
-  float streakLen = max(aTiming.z * 2.5, spd * 0.032 * aTiming.w * (1.0 - 0.45 * k));
-  vec3 worldPos = pos + side * (position.x * aTiming.z) + dir * (position.y * streakLen);
-  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
-}`;
-
-const SPARK_FRAG = /* glsl */ `
-uniform float uHdrGain;
-varying float vAlpha;
-varying float vAge;
-varying vec2 vUv;
-
-void main() {
-  if (vAlpha <= 0.003) discard;
-  float across = abs(vUv.x - 0.5) * 2.0;
-  float along = vUv.y; // 0 tail -> 1 hot head
-  float mask = exp(-across * across * 6.0) * smoothstep(0.0, 0.85, along) * (1.0 - smoothstep(0.88, 1.0, along));
-  if (mask <= 0.004) discard;
-  vec3 col = mix(vec3(1.0, 0.25, 0.03), vec3(1.0, 0.94, 0.72), clamp((1.0 - vAge) * 0.8 + along * 0.35, 0.0, 1.0));
-  gl_FragColor = vec4(col, clamp(vAlpha * mask, 0.0, 1.0));
-  gl_FragColor.rgb = sRGBTransferEOTF(vec4(gl_FragColor.rgb, 1.0)).rgb;
-  gl_FragColor.rgb *= mix(1.0, uHdrGain * 1.4, (1.0 - vAge) * along);
-  gl_FragColor = linearToOutputTexel(gl_FragColor);
-}`;
 
 export class SparkStreakPool {
   readonly mesh: InstancedMesh;
@@ -401,48 +266,90 @@ export class SparkStreakPool {
   private readonly posAttr: InstancedBufferAttribute;
   private readonly velAttr: InstancedBufferAttribute;
   private readonly timingAttr: InstancedBufferAttribute;
-  private readonly mat: ShaderMaterial;
+  private readonly mat: NodeMaterial;
+  private readonly uNow = uniform(0);
   private next = 0;
   private dirty = false;
 
-  constructor(private readonly max = 720, renderOrder = 13) {
+  constructor(private readonly maxCount = 720, renderOrder = 13) {
     const geo = new PlaneGeometry(1, 1);
-    this.pos = new Float32Array(max * 3);
-    this.vel = new Float32Array(max * 3);
-    this.timing = new Float32Array(max * 4);
-    for (let i = 0; i < max; i++) this.timing[i * 4] = -1e9;
-    this.posAttr = new InstancedBufferAttribute(this.pos, 3);
-    this.velAttr = new InstancedBufferAttribute(this.vel, 3);
-    this.timingAttr = new InstancedBufferAttribute(this.timing, 4);
-    this.posAttr.setUsage(DynamicDrawUsage);
-    this.velAttr.setUsage(DynamicDrawUsage);
-    this.timingAttr.setUsage(DynamicDrawUsage);
-    geo.setAttribute('aPos', this.posAttr);
-    geo.setAttribute('aVel', this.velAttr);
-    geo.setAttribute('aTiming', this.timingAttr);
+    this.pos = new Float32Array(maxCount * 3);
+    this.vel = new Float32Array(maxCount * 3);
+    this.timing = new Float32Array(maxCount * 4);
+    for (let i = 0; i < maxCount; i++) this.timing[i * 4] = -1e9;
+    this.posAttr = new InstancedBufferAttribute(this.pos, 3).setUsage(DynamicDrawUsage);
+    this.velAttr = new InstancedBufferAttribute(this.vel, 3).setUsage(DynamicDrawUsage);
+    this.timingAttr = new InstancedBufferAttribute(this.timing, 4).setUsage(DynamicDrawUsage);
 
-    this.mat = new ShaderMaterial({
-      vertexShader: SPARK_VERT,
-      fragmentShader: SPARK_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: AdditiveBlending,
-      uniforms: {
-        uNow: { value: 0 },
-        uHdrGain: HDR_GAIN,
-      },
-    });
-    this.mesh = new InstancedMesh(geo, this.mat, max);
+    const aPos = instancedBufferAttribute(this.posAttr);
+    const aVel = instancedBufferAttribute(this.velAttr);
+    const aTiming = instancedBufferAttribute(this.timingAttr);
+
+    const vAlpha = varying(float(0), 'vSparkAlpha');
+    const vAge = varying(float(0), 'vSparkAge');
+    const vUv = varying(vec2(0, 0), 'vSparkUv');
+
+    const vertNode = Fn(() => {
+      const age = this.uNow.sub(aTiming.x);
+      const life = aTiming.y;
+      const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar();
+      const alphaOut = float(0.0).toVar();
+      const dead = age.lessThan(0.0).or(age.greaterThan(life)).or(aTiming.z.lessThanEqual(0.0));
+      If(dead.not(), () => {
+        const k = clamp(age.div(life), 0.0, 1.0);
+        vAge.assign(k);
+        alphaOut.assign(float(1.0).sub(k).mul(float(1.0).sub(k)));
+        vUv.assign(uv());
+
+        const dragT = age.mul(float(1.0).sub(k.mul(0.35)));
+        const pos = aPos.add(aVel.mul(dragT)).add(vec3(0.0, age.mul(age).mul(-4.9), 0.0));
+        const curVel = aVel.mul(float(1.0).sub(k.mul(0.7))).add(vec3(0.0, age.mul(-9.81), 0.0));
+        const spd = max(length(curVel), 1.0);
+        const dir = curVel.div(spd);
+        const toCam = normalize(cameraPosition.sub(pos));
+        const rawSide = vec3(dir.y.mul(toCam.z).sub(dir.z.mul(toCam.y)), dir.z.mul(toCam.x).sub(dir.x.mul(toCam.z)), dir.x.mul(toCam.y).sub(dir.y.mul(toCam.x)));
+        const sideLen = length(rawSide);
+        const side = mix(vec3(1.0, 0.0, 0.0), rawSide.div(max(sideLen, 1e-4)), smoothstep(0.0, 0.002, sideLen));
+        const streakLen = max(aTiming.z.mul(2.5), spd.mul(0.032).mul(aTiming.w).mul(float(1.0).sub(k.mul(0.45))));
+        const worldPos = pos.add(side.mul(positionGeometry.x.mul(aTiming.z))).add(dir.mul(positionGeometry.y.mul(streakLen)));
+        clipOut.assign(cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(worldPos, 1.0)));
+      });
+      vAlpha.assign(alphaOut);
+      return clipOut;
+    })();
+
+    const fragNode = Fn(() => {
+      Discard(vAlpha.lessThanEqual(0.003));
+      const across = abs(vUv.x.sub(0.5)).mul(2.0);
+      const along = vUv.y;
+      const mask = exp(across.mul(across).mul(-6.0))
+        .mul(smoothstep(0.0, 0.85, along))
+        .mul(float(1.0).sub(smoothstep(0.88, 1.0, along)));
+      Discard(mask.lessThanEqual(0.004));
+      const col = mix(vec3(1.0, 0.25, 0.03), vec3(1.0, 0.94, 0.72), clamp(float(1.0).sub(vAge).mul(0.8).add(along.mul(0.35)), 0.0, 1.0));
+      const lin = srgbToLinearNode(col).mul(mix(1.0, atmoUniforms.hdrGain.mul(1.4), float(1.0).sub(vAge).mul(along)));
+      return vec4(lin, clamp(vAlpha.mul(mask), 0.0, 1.0));
+    })();
+
+    this.mat = new NodeMaterial();
+    this.mat.transparent = true;
+    this.mat.depthWrite = false;
+    this.mat.fog = false;
+    this.mat.blending = AdditiveBlending;
+    this.mat.vertexNode = vertNode;
+    this.mat.fragmentNode = fragNode;
+
+    this.mesh = new InstancedMesh(geo, this.mat, maxCount);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = renderOrder;
     const identity = new Matrix4();
-    for (let i = 0; i < max; i++) this.mesh.setMatrixAt(i, identity);
+    for (let i = 0; i < maxCount; i++) this.mesh.setMatrixAt(i, identity);
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 
   add(p: Vector3, now: number, life: number, widthM: number, lenScale: number, vx: number, vy: number, vz: number): void {
     const i = this.next;
-    this.next = (this.next + 1) % this.max;
+    this.next = (this.next + 1) % this.maxCount;
     this.pos[i * 3] = p.x;
     this.pos[i * 3 + 1] = p.y;
     this.pos[i * 3 + 2] = p.z;
@@ -457,7 +364,7 @@ export class SparkStreakPool {
   }
 
   update(now: number): void {
-    this.mat.uniforms.uNow!.value = now;
+    this.uNow.value = now;
     if (!this.dirty) return;
     this.posAttr.needsUpdate = true;
     this.velAttr.needsUpdate = true;

@@ -1,0 +1,324 @@
+import {
+  DataTexture, HalfFloatType, Matrix4, NearestFilter, NoBlending, RGBAFormat, UnsignedByteType, Vector2, Vector3, type PerspectiveCamera,
+  type Texture,
+} from 'three';
+import { NodeMaterial, RenderTarget } from 'three/webgpu';
+import {
+  Break, clamp, floor, float, Fn, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, texture, uniform, vec2, vec3, vec4, viewportUV,
+} from 'three/tsl';
+import { texSampleLod, type TslVal } from './tsl/noiseNodes';
+
+// Sea reflections (Build G2).
+//
+// The sea used to reflect only a painted sky: no clouds, no ships, no coast, no aircraft. Here the sea looks the reflected ray up in the
+// PREVIOUS frame's picture instead. After each frame is drawn, a half-size copy of it is kept (colour, and in the alpha channel how far
+// from the camera each pixel was). While the next frame's sea is shaded, each water pixel sends its reflected ray (bent by the waves)
+// through that old picture, stepping out from the water in growing strides until it passes behind something that was drawn there: that
+// colour is what the sea shows. A ray that never meets anything is looking at the sky, and takes the colour of the sky pixel in the old
+// picture in that direction (so the sea shows the real clouds, the sun's haze and the horizon band, not a clear-sky guess). A ray that
+// leaves the picture falls back to the painted sky, fading over the last few percent of the screen edge.
+//
+// The camera has only moved a little between two frames, and the reprojection uses both cameras exactly, so one frame of lag is not
+// visible. (After a cut, or when the picture changes size, the copy is switched off for a frame.)
+
+/** Steps of the ray (growing strides: the first is 6 m, the last about 17 km). */
+const STEPS = 22;
+const FIRST_STEP_M = 6;
+const GROWTH = 1.42;
+const GROUND_STEPS = 20;
+const GROUND_FIRST_STEP_M = 1.2;
+const GROUND_GROWTH = 1.5;
+/** A surface must stand this much above the wet plane (plus a share of the distance, for the half-size copy's depth error) to be mirrored. */
+const GROUND_RISE_M = 0.3;
+const GROUND_RISE_SLOPE = 0.003;
+/** A camera that has jumped further than this in one frame (metres) makes the old picture useless. */
+const CUT_M = 600;
+
+const DUMMY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+DUMMY.needsUpdate = true;
+
+/** Shared with the ocean shader: the old picture and the camera it was drawn from. */
+export const seaReflUniforms = {
+  tex: texture(DUMMY),
+  /** 1 when the old picture is good to use. */
+  on: uniform(0),
+  /** The old camera's projection (view to clip), its world-to-view rotation, and where the current camera is relative to it. */
+  proj: uniform(new Matrix4()),
+  rotT: uniform(new Matrix4()),
+  /** The old camera's view-to-world rotation (the transpose of `rotT`). */
+  rot: uniform(new Matrix4()),
+  delta: uniform(new Vector3()),
+  /** Size of the old picture in pixels (for the smooth colour read at the hit). */
+  res: uniform(new Vector2(2, 2)),
+  /** 0 off; 1 shows what each water pixel found (red = hit something, green = the sky in the old picture, blue = nothing: painted sky). */
+  debug: uniform(0),
+};
+
+/** A smooth (bilinear) colour read from the old picture. The picture itself is read texel by texel, because its alpha is a distance and must never be blended. */
+const smoothColour = Fn(([uv]: [TslVal]) => {
+  const f = uv.mul(seaReflUniforms.res).sub(0.5);
+  const i0 = floor(f);
+  const fr = f.sub(i0);
+  const px = (dx: number, dy: number) => texSampleLod(seaReflUniforms.tex, i0.add(vec2(dx + 0.5, dy + 0.5)).div(seaReflUniforms.res), 0.0).rgb;
+  const top = px(0, 0).mix(px(1, 0), fr.x);
+  const bottom = px(0, 1).mix(px(1, 1), fr.x);
+  return top.mix(bottom, fr.y);
+});
+
+/**
+ * What a ray from a point `p` on the sea (metres, relative to the current camera) in unit direction `r` sees in the old picture.
+ * Returns vec4(colour, weight): weight 0 means "use the painted sky", 1 means "use this colour".
+ */
+/**
+ * `riseM`/`riseSlope` (0 = off): a hit only counts when the surface found stands at least `riseM + riseSlope * t` metres above the mirror's own plane (the point `p`).
+ * Flat wet ground seen at a low angle has a depth that one texel of the half-size copy cannot resolve far away, so without this the mirror would find the
+ * far ground itself and smear it over the sky; real mirror images are of things that stand up (aircraft, buildings, hills, lights close by).
+ */
+const makeReflectionNode = (steps: number, firstStepM: number, growth: number, riseM = 0, riseSlope = 0) => Fn(([p, r]: [TslVal, TslVal]) => {
+  const out = vec4(0.0).toVar();
+  If(seaReflUniforms.on.greaterThan(0.5), () => {
+    const pd = p.add(seaReflUniforms.delta).toVar();
+    const hit = float(0.0).toVar();
+    const hitUv = vec2(0.0).toVar();
+    const hitFade = float(1.0).toVar();
+    Loop(steps, ({ i }) => {
+      If(hit.greaterThan(0.5), () => {
+        Break();
+      });
+      const t = float(firstStepM).mul(pow(float(growth), float(i)));
+      const q = pd.add(r.mul(t));
+      const v = seaReflUniforms.rotT.mul(vec4(q, 0.0)).xyz;
+      If(v.z.lessThan(-1.0), () => {
+        const uv = getScreenPosition(v, seaReflUniforms.proj);
+        const edge = min(min(uv.x, uv.y), min(float(1.0).sub(uv.x), float(1.0).sub(uv.y)));
+        If(edge.greaterThan(0.004), () => {
+          const s = texSampleLod(seaReflUniforms.tex, uv, 0.0);
+          const behind = v.z.negate().sub(s.a);
+          // The ray has just gone behind something that was drawn here (and is not so far behind that it is only passing through the gap).
+          If(s.a.greaterThan(0.5).and(behind.greaterThan(0.0)).and(behind.lessThan(t.mul(0.42).add(5.0))), () => {
+            const standsUp = riseM > 0
+              ? seaReflUniforms.rot.mul(vec4(v.mul(s.a.div(v.z.negate())), 0.0)).y.sub(pd.y).greaterThan(t.mul(riseSlope).add(riseM))
+              : float(1.0).greaterThan(0.5);
+            If(standsUp, () => {
+              hit.assign(1.0);
+              hitUv.assign(uv);
+              hitFade.assign(smoothstep(0.004, 0.07, edge));
+            });
+          });
+        });
+      });
+    });
+
+    If(hit.greaterThan(0.5), () => {
+      out.assign(vec4(smoothColour(hitUv), hit.mul(hitFade)));
+    });
+
+    // No hit: the ray is looking at the sky, at cloud, or at something too far to step to. Take the pixel that lies in that direction in the old picture;
+    // when that direction is off the edge of the picture, take the nearest edge pixel and fade towards the painted sky the further out it is.
+    const why = float(0.0).toVar();
+    If(hit.lessThan(0.5), () => {
+      // Rays skimming the horizon are lifted to about 3.5 degrees up, so they read the sky and not the old picture of the far sea itself (which would feed
+      // the sea back into the sea and grow grain); the direction is then blurred by a 4-tap box in the old picture, as waves send neighbouring pixels to
+      // neighbouring directions and a hard texel lookup of a cloud picture is grainy.
+      const rl = normalize(vec3(r.x, max(r.y, 0.06), r.z));
+      const vs = seaReflUniforms.rotT.mul(vec4(rl, 0.0)).xyz;
+      If(vs.z.lessThan(-0.02), () => {
+        const uv0 = getScreenPosition(vs.mul(100000.0), seaReflUniforms.proj);
+        const over = max(max(uv0.x.negate(), uv0.x.sub(1.0)), max(uv0.y.negate(), uv0.y.sub(1.0)));
+        const uv = clamp(uv0, vec2(0.012), vec2(0.988));
+        const s = texSampleLod(seaReflUniforms.tex, uv, 0.0);
+        // Sky (no distance recorded), cloud and rain (the cloud pass records a distance too, usually 500 m to several km), and anything far away. Only a near
+        // solid thing (under 250 m: the aircraft itself, a ship alongside) is refused, because seen from the sea the ray would not pass through it.
+        If(s.a.lessThan(0.5).or(s.a.greaterThan(250.0)), () => {
+          const bx = float(1.25).div(seaReflUniforms.res.x);
+          const by = float(1.25).div(seaReflUniforms.res.y);
+          const blur = smoothColour(uv.add(vec2(bx, by)))
+            .add(smoothColour(uv.add(vec2(bx.negate(), by))))
+            .add(smoothColour(uv.add(vec2(bx, by.negate()))))
+            .add(smoothColour(uv.add(vec2(bx.negate(), by.negate()))))
+            .mul(0.25);
+          out.assign(vec4(blur, float(1.0).sub(smoothstep(0.0, 0.55, over))));
+          why.assign(over.greaterThan(0.55).select(float(2.0), float(0.0)));
+        }).Else(() => {
+          why.assign(3.0);
+        });
+      }).Else(() => {
+        why.assign(1.0);
+      });
+    });
+    // The sun itself and very bright glare are left to the sea's own sun glitter.
+    out.assign(vec4(min(out.rgb, vec3(3.0)), out.a));
+    If(seaReflUniforms.debug.greaterThan(0.5), () => {
+      // Red: found something by stepping. Green: read the sky in the old picture. Magenta: that direction is behind the camera. Yellow: far off the picture's edge.
+      // Cyan: something nearer stands there in the old picture. Blue: nothing else applied.
+      out.assign(vec4(0.0, 0.0, 1.0, 1.0));
+      If(why.equal(1.0), () => {
+        out.assign(vec4(1.0, 0.0, 1.0, 1.0));
+      });
+      If(why.equal(2.0), () => {
+        out.assign(vec4(1.0, 1.0, 0.0, 1.0));
+      });
+      If(why.equal(3.0), () => {
+        out.assign(vec4(0.0, 1.0, 1.0, 1.0));
+      });
+      If(hit.lessThan(0.5).and(why.equal(0.0)).and(out.a.greaterThan(0.001)), () => {
+        out.assign(vec4(0.0, 1.0, 0.0, 1.0));
+      });
+      If(hit.greaterThan(0.5), () => {
+        out.assign(vec4(1.0, 0.0, 0.0, 1.0));
+      });
+    });
+  });
+  return out;
+});
+
+/** The sea's lookup: long reach, coarse start (the sea has no small things standing on it). */
+export const seaReflectionNode = makeReflectionNode(STEPS, FIRST_STEP_M, GROWTH);
+/** Wet ground's lookup (Build G3): the same march from a finer first stride (1.2 m) so aircraft, lights and buildings close to the wet surface are found; 20 strides reach about 4 km, further things read as sky. */
+export const groundReflectionNode = makeReflectionNode(GROUND_STEPS, GROUND_FIRST_STEP_M, GROUND_GROWTH, GROUND_RISE_M, GROUND_RISE_SLOPE);
+
+export class SeaReflection {
+  private target: RenderTarget | null = null;
+  private valid = false;
+  private enabled = true;
+  private readonly captured = new Vector3();
+  private readonly rot = new Matrix4();
+  private readonly size = new Vector2(2, 2);
+  private readonly tColour = texture(DUMMY);
+  private readonly tDepth = texture(DUMMY);
+  private readonly uProjInv = uniform(new Matrix4());
+  private readonly material: NodeMaterial;
+
+  /** Draws a full-screen pass with `material` into `target`. */
+  constructor(private readonly draw: (material: NodeMaterial, target: RenderTarget | null) => void) {
+    this.material = this.makeCapture();
+  }
+
+  get isOn(): boolean {
+    return this.enabled && this.valid;
+  }
+
+  /** For the check tools: show what each water pixel found instead of the reflection. */
+  setDebug(on: boolean): void {
+    seaReflUniforms.debug.value = on ? 1 : 0;
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (!on) {
+      this.valid = false;
+      seaReflUniforms.on.value = 0;
+    }
+  }
+
+  /** Match the size of the main picture: the copy is half as wide and half as tall. */
+  resize(w: number, h: number): void {
+    this.target?.dispose();
+    const cw = Math.max(Math.round(w / 2), 16);
+    const ch = Math.max(Math.round(h / 2), 16);
+    this.size.set(cw, ch);
+    this.target = new RenderTarget(cw, ch, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false, generateMipmaps: false });
+    this.target.texture.minFilter = NearestFilter;
+    this.target.texture.magFilter = NearestFilter;
+    seaReflUniforms.res.value.set(cw, ch);
+    this.valid = false;
+    seaReflUniforms.on.value = 0;
+  }
+
+  /** Call before the world is drawn: tells the sea shader how far the camera has moved since the copy was made. */
+  beginFrame(camera: PerspectiveCamera): void {
+    if (!this.enabled || !this.valid || !this.target) {
+      seaReflUniforms.on.value = 0;
+      return;
+    }
+    const delta = seaReflUniforms.delta.value as Vector3;
+    camera.getWorldPosition(delta).sub(this.captured);
+    if (delta.lengthSq() > CUT_M * CUT_M) {
+      this.valid = false;
+      seaReflUniforms.on.value = 0;
+      return;
+    }
+    seaReflUniforms.tex.value = this.target.texture;
+    seaReflUniforms.on.value = 1;
+  }
+
+  /** Call straight after the world has been drawn (and anti-aliased) into the scene target: keeps a copy for the next frame. */
+  capture(camera: PerspectiveCamera, scene: Texture, depth: Texture | null): void {
+    if (!this.enabled || !this.target || !depth) return;
+    camera.getWorldPosition(this.captured);
+    this.rot.extractRotation(camera.matrixWorld);
+    (seaReflUniforms.proj.value as Matrix4).copy(camera.projectionMatrix);
+    (seaReflUniforms.rot.value as Matrix4).copy(this.rot);
+    (seaReflUniforms.rotT.value as Matrix4).copy(this.rot).transpose();
+    this.uProjInv.value.copy(camera.projectionMatrixInverse);
+    this.tColour.value = scene;
+    this.tDepth.value = depth;
+    this.draw(this.material, this.target);
+    this.valid = true;
+  }
+
+  /** For the check tools: what the old picture holds. Counts of pixels with no distance (sky), a distance under 9 km, over 9 km, and not-a-number, plus the distances down the middle column. */
+  async debugStats(read: (rt: RenderTarget, w: number, h: number) => Promise<ArrayBufferView>): Promise<unknown> {
+    if (!this.target) return null;
+    const w = this.target.width;
+    const h = this.target.height;
+    const d = (await read(this.target, w, h)) as Uint16Array | Float32Array;
+    const val = (i: number): number => (d instanceof Uint16Array ? halfToFloat(d[i] ?? 0) : (d[i] ?? 0));
+    let zero = 0, mid = 0, far = 0, nan = 0;
+    const column: number[] = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = val((y * w + x) * 4 + 3);
+        if (Number.isNaN(a)) nan++;
+        else if (a < 0.5) zero++;
+        else if (a <= 9000) mid++;
+        else far++;
+        if (x === Math.floor(w * 0.75) && y % Math.floor(h / 18) === 0) column.push(Math.round(a));
+      }
+    }
+    return { w, h, zero, mid, far, nan, columnAt75pct: column };
+  }
+
+  /** Forget the copy (after a cut). */
+  reset(): void {
+    this.valid = false;
+    seaReflUniforms.on.value = 0;
+  }
+
+  private makeCapture(): NodeMaterial {
+    const frag = Fn(() => {
+      const uv = viewportUV.toVar();
+      const col = texSampleLod(this.tColour, uv, 0.0).rgb;
+      const depth = this.tDepth.sample(uv).r;
+      const posV = getViewPosition(uv, depth, this.uProjInv);
+      // Distance in front of the camera (metres); 0 means sky, the far sea sheet or nothing drawn.
+      const dist = depth.greaterThan(0.99999).select(float(0.0), posV.z.negate());
+      return vec4(clamp(col, vec3(0.0), vec3(16.0)), dist);
+    });
+    const mat = new NodeMaterial();
+    mat.depthTest = false;
+    mat.depthWrite = false;
+    mat.fog = false;
+    mat.toneMapped = false;
+    mat.blending = NoBlending;
+    mat.fragmentNode = frag();
+    return mat;
+  }
+
+  dispose(): void {
+    this.target?.dispose();
+    this.target = null;
+    this.material.dispose();
+  }
+}
+
+
+/** Half-precision float to number. */
+function halfToFloat(h: number): number {
+  const e = (h >> 10) & 0x1f;
+  const f = h & 0x3ff;
+  const sign = h & 0x8000 ? -1 : 1;
+  if (e === 0) return sign * 5.960464477539063e-8 * f;
+  if (e === 31) return f ? Number.NaN : sign * Number.POSITIVE_INFINITY;
+  return sign * 2 ** (e - 15) * (1 + f / 1024);
+}

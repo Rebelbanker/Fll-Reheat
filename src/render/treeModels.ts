@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { SPECIES, type Species } from '../world/trees';
+import { ATLAS_UV } from './floraAtlas';
 
 // The tree models. Each is built from a few dozen triangles, but shaped the way the real tree is, because from a jet the outline and the light-and-dark
 // layering are what you read:
@@ -38,17 +39,20 @@ function rng(seed: number): () => number {
 }
 
 type V3 = [number, number, number];
+type V2 = [number, number];
 
 class Builder {
   pos: number[] = [];
   nrm: number[] = [];
   col: number[] = [];
+  uv: number[] = [];
 
-  /** One vertex: position, normal (normalised here), shade 0..1 and the foliage flag. `bark` is a colour for bark vertices (the shade scales it). */
-  vert(p: V3, n: V3, shade: number, leaf: 0 | 1, bark: V3 = [0.4, 0.3, 0.22]): void {
+  /** One vertex: position, normal (normalised here), shade 0..1, foliage flag, and atlas UV. */
+  vert(p: V3, n: V3, shade: number, leaf: 0 | 1, bark: V3 = [0.4, 0.3, 0.22], texUv: V2 = [0.75, 0.25]): void {
     const l = Math.hypot(n[0], n[1], n[2]) || 1;
     this.pos.push(p[0], p[1], p[2]);
     this.nrm.push(n[0] / l, n[1] / l, n[2] / l);
+    this.uv.push(texUv[0], texUv[1]);
     if (leaf) this.col.push(shade, shade, shade, 1);
     else this.col.push(bark[0] * shade, bark[1] * shade, bark[2] * shade, 0);
   }
@@ -58,12 +62,14 @@ class Builder {
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
     g.setAttribute('normal', new BufferAttribute(new Float32Array(this.nrm), 3));
     g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 4));
+    g.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2));
     g.computeBoundingSphere();
     return g;
   }
 }
 
 const TAU = Math.PI * 2;
+const BARK_UV: V2 = [ATLAS_UV.basaltMoss.u0 + 0.1, ATLAS_UV.basaltMoss.v0 + 0.1];
 
 /** A thin tapering prism for a trunk or a stem. Leans from (x0, 0, z0) to (x1, y1, z1). */
 function stem(b: Builder, from: V3, to: V3, r0: number, r1: number, sides: number, bark: V3): void {
@@ -76,12 +82,12 @@ function stem(b: Builder, from: V3, to: V3, r0: number, r1: number, sides: numbe
     const na: V3 = [Math.cos((k / sides) * TAU), 0.1, Math.sin((k / sides) * TAU)];
     const nb: V3 = [Math.cos(((k + 1) / sides) * TAU), 0.1, Math.sin(((k + 1) / sides) * TAU)];
     // Outward-facing (counter-clockwise seen from outside).
-    b.vert(a, na, 0.55, 0, bark); b.vert(c2, nb, 1, 0, bark); b.vert(a2, nb, 0.55, 0, bark);
-    b.vert(a, na, 0.55, 0, bark); b.vert(c, na, 1, 0, bark); b.vert(c2, nb, 1, 0, bark);
+    b.vert(a, na, 0.55, 0, bark, BARK_UV); b.vert(c2, nb, 1, 0, bark, BARK_UV); b.vert(a2, nb, 0.55, 0, bark, BARK_UV);
+    b.vert(a, na, 0.55, 0, bark, BARK_UV); b.vert(c, na, 1, 0, bark, BARK_UV); b.vert(c2, nb, 1, 0, bark, BARK_UV);
   }
 }
 
-/** A whorl of branches: a jagged ring of `sides` points at height `yRim`, rising to a point (the leader or the next whorl's base) at `yTop`. */
+/** A whorl of branches: a jagged ring of `sides` points at height `yRim`, rising to a point at `yTop`, UV-mapped onto conifer boughs. */
 function whorl(b: Builder, rand: () => number, yRim: number, yTop: number, radius: number, sides: number, twist: number, jag: number, rimShade: number, topShade: number, up: number): void {
   const rim: V3[] = [];
   for (let i = 0; i < sides; i++) {
@@ -90,20 +96,33 @@ function whorl(b: Builder, rand: () => number, yRim: number, yTop: number, radiu
     rim.push([Math.cos(a) * rr, yRim - 0.012 * rand(), Math.sin(a) * rr]);
   }
   const apex: V3 = [0, yTop, 0];
+  const { u0, v0, u1, v1 } = ATLAS_UV.conifer;
+  const uMid = (u0 + u1) * 0.5;
   for (let i = 0; i < sides; i++) {
     const p = rim[i]!;
     const q = rim[(i + 1) % sides]!;
     // Normals lean up as well as out: the branches hold their needles on top, so the sky lights them.
     const n1: V3 = [p[0], up * radius + 0.001, p[2]];
     const n2: V3 = [q[0], up * radius + 0.001, q[2]];
-    b.vert(p, n1, rimShade, 1);
-    b.vert(apex, [0, 1, 0], topShade, 1);
-    b.vert(q, n2, rimShade, 1);
+    b.vert(p, n1, rimShade, 1, undefined, [u0 + 0.06, v1 - 0.06]);
+    b.vert(apex, [0, 1, 0], topShade, 1, undefined, [uMid, v0 + 0.04]);
+    b.vert(q, n2, rimShade, 1, undefined, [u1 - 0.06, v1 - 0.06]);
   }
 }
 
-/** A flattened lump of foliage: a ring of points round a centre, a point above and a point below. */
-function lump(b: Builder, rand: () => number, c: V3, rx: number, ry: number, sides: number, topShade: number, rimShade: number, botShade: number): void {
+/** A flattened lump of foliage UV-mapped onto a botanical atlas quadrant (birch leaves or conifer tufts). */
+function lump(
+  b: Builder,
+  rand: () => number,
+  c: V3,
+  rx: number,
+  ry: number,
+  sides: number,
+  topShade: number,
+  rimShade: number,
+  botShade: number,
+  quad: 'birch' | 'conifer' = 'birch',
+): void {
   const rimY = c[1];
   const rim: V3[] = [];
   for (let i = 0; i < sides; i++) {
@@ -114,11 +133,21 @@ function lump(b: Builder, rand: () => number, c: V3, rx: number, ry: number, sid
   const top: V3 = [c[0], c[1] + ry, c[2]];
   const bot: V3 = [c[0], c[1] - ry * 0.7, c[2]];
   const nrm = (p: V3): V3 => [(p[0] - c[0]) / rx, (p[1] - c[1]) / ry * 0.9 + 0.25, (p[2] - c[2]) / rx];
+  const { u0, v0, u1, v1 } = ATLAS_UV[quad];
+  const uMid = (u0 + u1) * 0.5;
   for (let i = 0; i < sides; i++) {
     const p = rim[i]!;
     const q = rim[(i + 1) % sides]!;
-    b.vert(p, nrm(p), rimShade, 1); b.vert(top, [0, 1, 0], topShade, 1); b.vert(q, nrm(q), rimShade, 1);
-    b.vert(q, nrm(q), rimShade * 0.8, 1); b.vert(bot, [0, -0.4, 0], botShade, 1); b.vert(p, nrm(p), rimShade * 0.8, 1);
+    const uvRimL: V2 = [u0 + 0.05, v0 + 0.08];
+    const uvRimR: V2 = [u1 - 0.05, v0 + 0.08];
+    const uvApex: V2 = [uMid, v1 - 0.05];
+    const uvBot: V2 = [uMid, v0 + 0.05];
+    b.vert(p, nrm(p), rimShade, 1, undefined, uvRimL);
+    b.vert(top, [0, 1, 0], topShade, 1, undefined, uvApex);
+    b.vert(q, nrm(q), rimShade, 1, undefined, uvRimR);
+    b.vert(q, nrm(q), rimShade * 0.8, 1, undefined, uvRimR);
+    b.vert(bot, [0, -0.4, 0], botShade, 1, undefined, uvBot);
+    b.vert(p, nrm(p), rimShade * 0.8, 1, undefined, uvRimL);
   }
 }
 
@@ -178,7 +207,7 @@ function pine(level: TreeLevel, rich: boolean): BufferGeometry {
     stem(b, [0.01, 0.3, 0], [-0.2, 0.42, -0.1], 0.01, 0.005, 3, bark);
     tufts.push([-0.2, 0.42, -0.1, 0.26, 0.09], [0.1, 0.78, -0.12, 0.24, 0.08]);
   }
-  for (const [x, y, z, rx, ry] of tufts) lump(b, rand, [x, y, z], rx, ry, near ? (rich ? 7 : 6) : 5, 1, 0.58, 0.32);
+  for (const [x, y, z, rx, ry] of tufts) lump(b, rand, [x, y, z], rx, ry, near ? (rich ? 7 : 6) : 5, 1, 0.58, 0.32, 'conifer');
   return b.geometry();
 }
 
@@ -202,7 +231,7 @@ function birch(level: TreeLevel, rich: boolean): BufferGeometry {
     : [[0, 0.58, 0, 0.5, 0.28], [0.02, 0.84, 0, 0.3, 0.16]];
   // The rich birch has three more lumps round the edge of the crown, so its outline is knobbly instead of a heap of five.
   if (near && rich) lumps.push([-0.3, 0.5, -0.1, 0.2, 0.13], [0.3, 0.46, 0.08, 0.2, 0.12], [-0.08, 0.42, -0.22, 0.18, 0.12]);
-  for (const [x, y, z, rx, ry] of lumps) lump(b, rand, [x, y, z], rx, ry, near ? (rich ? 7 : 6) : 5, 1, 0.62, 0.36);
+  for (const [x, y, z, rx, ry] of lumps) lump(b, rand, [x, y, z], rx, ry, near ? (rich ? 7 : 6) : 5, 1, 0.62, 0.36, 'birch');
   return b.geometry();
 }
 

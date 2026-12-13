@@ -593,6 +593,7 @@ export class Strike {
     if (!t) return false;
     t.damage = 1;
     t.destroyed = true;
+    t.killedBy = 'player';
     this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
     return true;
   }
@@ -612,7 +613,10 @@ export class Strike {
       const r = burstOnGround(t, pos, w, rho, this.h.rng, buried);
       if (!r) continue;
       if (r.damageAdded > 0.01) hits.push({ uid: t.uid, name: r.name, destroyedNow: r.destroyedNow, damage: t.damage });
-      if (r.destroyedNow) this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, byId });
+      if (r.destroyedNow) {
+        t.killedBy = !byId ? 'player' : byId === 'wingman' ? 'wingman' : 'allied';
+        this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, byId });
+      }
     }
     // Where it fell, if there is a bombing circle near.
     let score: { distM: number; bearingDeg: number; targetName: string } | null = null;

@@ -59,7 +59,7 @@ describe('scenery tiers', () => {
     expect(sceneryFromParams(applyGraphicsParam(q('gfx=best')))).toBe(high);
     expect(sceneryFromParams(applyGraphicsParam(q('gfx=best&scenery=low')))).toBe(low);
     expect(sceneryFromParams(applyGraphicsParam(q('gfx=fast&scenery=high')))).toBe(high);
-    for (const g of ['fast', 'best'] as const) expect(isSceneryLevel(GRAPHICS_PRESETS[g].scenery)).toBe(true);
+    for (const g of ['low', 'medium', 'high', 'ultra'] as const) expect(isSceneryLevel(GRAPHICS_PRESETS[g].scenery)).toBe(true);
   });
 });
 
@@ -84,27 +84,22 @@ describe('fade distances', () => {
     }
   });
 
-  it('hands the tier\'s range to the tree and shadow shaders through one shared uniform', () => {
+  it('hands the tier\'s range to the tree and shadow TSL materials through one shared uniform', () => {
     const range = newTreeRange(1000, 4500);
     expect(range.value.toArray()).toEqual([875, 1000, 4050, 4500]);
     const m = treeMaterial(0, newTreeSway(), range);
-    const shader = { uniforms: {} as Record<string, unknown>, vertexShader: '#include <common>\n#include <color_vertex>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>' };
-    m.onBeforeCompile(shader as never, null as never);
-    expect(shader.uniforms.uTreeRange).toBe(range);
-    expect(shader.vertexShader).toContain('uniform vec4 uTreeRange');
-    expect(shader.vertexShader).not.toContain('700.0'); // no distance is baked into the shader any more
+    expect(m.userData.uTreeRange).toBeDefined();
+    expect(m.opacityNode).toBeDefined();
     const shadow = treeShadowMaterial(1, undefined, range);
     expect(shadow.uniforms.uTreeRange).toBe(range);
-    expect(shadow.vertexShader).toContain('uTreeRange');
-    expect(shadow.vertexShader).not.toContain('2700.0');
+    expect(shadow.vertexNode).toBeDefined();
   });
 
-  it('builds a still near material (no sway) for the low tier, with its own shader key', () => {
+  it('builds a still near material (no sway) for the low tier without vertex wind displacement', () => {
     const windy = treeMaterial(0, newTreeSway(), newTreeRange(), true);
     const still = treeMaterial(0, newTreeSway(), newTreeRange(), false);
-    expect((still as unknown as { defines: Record<string, string> }).defines).not.toHaveProperty('TREE_SWAY');
-    expect((windy as unknown as { defines: Record<string, string> }).defines).toHaveProperty('TREE_SWAY');
-    expect(still.customProgramCacheKey()).not.toBe(windy.customProgramCacheKey());
+    expect(windy.positionNode).toBeDefined();
+    expect(still.positionNode).toBeNull();
   });
 });
 

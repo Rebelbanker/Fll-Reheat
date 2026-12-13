@@ -44,6 +44,13 @@ export interface SovietAirWingEntry {
 
 export type SovietAirInventory = Record<SovietAirTypeId, SovietAirWingEntry>;
 
+export interface EmbarkedCargoUnit {
+  uid: string;
+  typeId: string;
+  label?: string;
+  wave: 1 | 2 | 3;
+}
+
 export interface PersistentUnit {
   uid: string;
   typeId: string;
@@ -64,6 +71,10 @@ export interface PersistentUnit {
   /** Detached world map coordinates (m) while steaming away from its parent task force. */
   worldX?: number;
   worldY?: number;
+  /** Manifested ground/airlift units currently embarked aboard this landing ship or Ro-Ro transport. */
+  embarkedUnits?: EmbarkedCargoUnit[];
+  /** Number of manifested units already offloaded ashore from this vessel. */
+  offloadedUnitsCount?: number;
 }
 
 export interface NavalTaskForce {
@@ -74,6 +85,8 @@ export interface NavalTaskForce {
   y: number;
   destX: number;
   destY: number;
+  /** Steaming speed in knots when underway (m/s = speedKt * 1852 / 3600). */
+  speedKt?: number;
   spotted: boolean;
   /** True once the task force has anchored inside Icelandic waters (provides stationary air cover / beachhead offload; suppresses moving wake). */
   anchored: boolean;
@@ -106,6 +119,8 @@ export interface GroundFormation {
   airfieldId?: string;
   x: number;
   y: number;
+  /** Optional campaign clock hour at which a wiped logistics convoy reconstitutes (+6h delay). */
+  reconstituteAtHour?: number | null;
   units: PersistentUnit[];
 }
 
@@ -123,6 +138,10 @@ export interface AirfieldStatus {
   stageNextHour: number | null;
   /** Campaign clock hour when Soviet engineers finish patching a cratered runway back to supplying. */
   repairCompleteHour: number | null;
+  /** Hours remaining before Soviet attackers clear NATO defenders and secure this contested airfield. */
+  siegeHoursLeft?: number | null;
+  /** Attacking Soviet front axis during a contested airfield siege. */
+  siegeAttackerFront?: 'north' | 'south' | null;
 }
 
 export interface PilotRecord {
@@ -172,6 +191,10 @@ export interface SquadronState {
   maintenanceQueue?: MaintenanceAirframe[];
   /** Campaign hour at which the next replacement crew arrives, while the squadron is short of crews. */
   nextCrewHour?: number | null;
+  /** Player crew fatigue percentage (0 = fresh, 100 = exhausted). */
+  fatiguePct?: number;
+  /** Consecutive 3h surge sorties flown without Crew Rest / Sleep. */
+  consecutiveSorties?: number;
 }
 
 /** NATO aircraft in or supplying Iceland that the campaign counts. What is lost is not replaced. */
@@ -249,6 +272,8 @@ export interface SortieReport {
   wingmanLost?: boolean;
   /** Campaign focusId of the mission's secondary target for BDA credit. */
   secondaryTargetFocusId?: string | null;
+  /** Subset of destroyedUids killed by non-player/non-wingman AI (NATO ground combat, Allied CAS, SEAD package, or Soviet ground/CAS) — persists without crediting player score/outcome. */
+  aiDestroyedUids?: string[];
 }
 
 export interface OrdnanceDepot {
@@ -343,28 +368,7 @@ export interface CampaignClockInfo {
 
 export const LANDING_SHIP_IDS = new Set(['ship-alligator', 'ship-ropucha', 'ship-aist', 'ship-ondatra']);
 
-// Both Soviet invasion corridors converge on capturing REYKJAVÍK (BIRK, 100% = DEFEAT)!
-export const NORTH_ROUTE: Array<{ name: string; x: number; y: number }> = [
-  { name: 'Egilsstaðir Airhead (BIEG)', x: 381_899, y: 169_465 },
-  { name: 'Mývatn Highlands', x: 285_000, y: 192_000 },
-  { name: 'Akureyri (BIAR)', x: 208_464, y: 193_814 },
-  { name: 'Blönduós Pass', x: 110_000, y: 185_000 },
-  { name: 'Borgarnes Approach', x: 52_000, y: 68_000 },
-  { name: 'Mosfellsbær Outskirts', x: 40_000, y: 20_000 },
-  { name: 'Reykjavík City (BIRK)', x: 32_536, y: 16_257 },
-];
-
-export const SOUTH_ROUTE: Array<{ name: string; x: number; y: number }> = [
-  { name: 'Hornafjörður / Höfn Beachhead (BIHN)', x: 356_404, y: 55_334 },
-  { name: 'Jökulsárlón Coastal Narrows', x: 313_369, y: 22_880 },
-  { name: 'Skeiðarársandur Flats', x: 278_000, y: 3_000 },
-  { name: 'Kirkjubæjarklaustur', x: 255_000, y: 6_000 },
-  { name: 'Vík í Mýrdal / Mýrdalssandur', x: 208_000, y: -42_000 },
-  { name: 'Hella / Rangá Crossing', x: 108_008, y: -16_746 },
-  { name: 'Selfoss / Ölfusá Bridge', x: 78_448, y: -5_771 },
-  { name: 'Hellisheiði Mountain Pass', x: 58_798, y: 4_114 },
-  { name: 'Reykjavík City (BIRK)', x: 32_536, y: 16_257 },
-];
+export { NORTH_ROUTE, SOUTH_ROUTE, routeLengthKm } from './routes';
 
 
 /** Progressive Soviet CAP ring descriptor (single source of truth for map overlays, briefing threats & AI CAP spawning). */

@@ -1,15 +1,40 @@
-import { DirectionalLight, PCFSoftShadowMap, type Material, type Mesh, type Object3D, type Vector3, type WebGLRenderer } from 'three';
+import {
+  DirectionalLight, PCFSoftShadowMap, type DirectionalLightShadow, type Material, type Mesh, type Object3D, type Vector3,
+} from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
+import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 
 /**
- * Real shadows from the sun, in a small box that follows the aircraft: the aircraft shades itself (the fin across the fuselage, the wing over the
- * intake) and throws its shape onto the runway and buildings near it. The ground photo is an unlit picture and cannot take a shadow, so away from the
- * airfield the soft dark patch under the aircraft (`BlobShadow`) stays as the ground shadow.
+ * Cascaded shadow maps (CSMShadowNode) driven from the scene sun:
+ * cascade 0 gives razor-sharp self-shadowing on the aircraft and cockpit frame,
+ * while cascades 1 & 2 project onto Keflavik HAS, tower, parked jets, buildings, and nearby mountains.
  */
-export type ShadowQuality = 'off' | 'normal' | 'high';
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'normal' | 'high' | 'ultra';
 
-export const SHADOW_MAP_SIZE: Record<Exclude<ShadowQuality, 'off'>, number> = { normal: 2048, high: 4096 };
+export const SHADOW_MAP_SIZE: Record<Exclude<ShadowQuality, 'off'>, number> = {
+  low: 1024,
+  medium: 1024,
+  normal: 2048,
+  high: 2048,
+  ultra: 2048,
+};
 
-/** Half the width of the box that follows the aircraft, metres (the TSR-2 is 27 m long, so a corner is about 15 m out). */
+interface CsmCfg {
+  cascades: number;
+  maxFar: number;
+  mapSize: number;
+  fade: boolean;
+}
+
+const CSM_CONFIG: Record<Exclude<ShadowQuality, 'off'>, CsmCfg> = {
+  low: { cascades: 1, maxFar: 450, mapSize: 1024, fade: false },
+  medium: { cascades: 2, maxFar: 900, mapSize: 1024, fade: false },
+  normal: { cascades: 2, maxFar: 1200, mapSize: 2048, fade: true },
+  high: { cascades: 3, maxFar: 2500, mapSize: 2048, fade: true },
+  ultra: { cascades: 3, maxFar: 4000, mapSize: 2048, fade: true },
+};
+
+/** Half the width of the fallback inner shadow box, metres (retained for pure helpers/tests). */
 export const SHADOW_HALF_M = 21;
 /** How far from the aircraft towards the sun the shadow camera stands. */
 export const SHADOW_STANDOFF_M = 150;
@@ -17,8 +42,7 @@ export const SHADOW_STANDOFF_M = 150;
 export const SHADOW_MIN_SUN = 0.03;
 
 /**
- * The depth range of the shadow camera for an aircraft `agl` metres above the ground with the sun at height `sunY` (sine of elevation): from just in
- * front of the aircraft's box to a little past the ground point the aircraft's shadow lands on, if that is near enough to be worth covering.
+ * The depth range of the shadow camera for an aircraft `agl` metres above the ground with the sun at height `sunY` (sine of elevation).
  */
 export function shadowDepthRange(agl: number, sunY: number): { near: number; far: number } {
   const toGround = Math.min(Math.max(agl, 0) / Math.max(sunY, SHADOW_MIN_SUN), 300);
@@ -30,35 +54,106 @@ export const sunCastsShadow = (sunY: number): boolean => sunY > SHADOW_MIN_SUN;
 
 const lit = (m: Material | Material[]): boolean => {
   const one = Array.isArray(m) ? m[0] : m;
-  return !!one && ((one as { isMeshLambertMaterial?: boolean }).isMeshLambertMaterial === true || (one as { isMeshPhongMaterial?: boolean }).isMeshPhongMaterial === true || (one as { isMeshStandardMaterial?: boolean }).isMeshStandardMaterial === true);
+  if (!one) return false;
+  const x = one as {
+    isMeshLambertMaterial?: boolean;
+    isMeshPhongMaterial?: boolean;
+    isMeshStandardMaterial?: boolean;
+    isMeshStandardNodeMaterial?: boolean;
+    isMeshPhysicalNodeMaterial?: boolean;
+    isMeshLambertNodeMaterial?: boolean;
+  };
+  return !!(
+    x.isMeshLambertMaterial ||
+    x.isMeshPhongMaterial ||
+    x.isMeshStandardMaterial ||
+    x.isMeshStandardNodeMaterial ||
+    x.isMeshPhysicalNodeMaterial ||
+    x.isMeshLambertNodeMaterial
+  );
 };
 
+type ShadowWithNode = DirectionalLightShadow & { shadowNode?: CSMShadowNode | null };
+
 export class SunShadow {
-  readonly quality: ShadowQuality;
+  quality: ShadowQuality;
+  private csm: CSMShadowNode | null = null;
   private lastFar = 0;
 
-  constructor(renderer: WebGLRenderer, private readonly sun: DirectionalLight, quality: ShadowQuality) {
+  constructor(private readonly renderer: WebGPURenderer, private readonly sun: DirectionalLight, quality: ShadowQuality) {
     this.quality = quality;
+    this.applyQuality(quality);
+  }
+
+  private applyQuality(quality: ShadowQuality): void {
+    this.quality = quality;
+    const sh = this.sun.shadow as ShadowWithNode;
+    if (this.csm) {
+      this.csm.dispose();
+      this.csm = null;
+    }
+    sh.shadowNode = undefined;
+
     if (quality === 'off') {
-      sun.castShadow = false;
+      this.sun.castShadow = false;
       return;
     }
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = PCFSoftShadowMap;
-    const maxTex = renderer.capabilities?.maxTextureSize ?? 2048;
-    const size = Math.min(SHADOW_MAP_SIZE[quality], maxTex);
-    sun.shadow.mapSize.set(size, size);
-    const c = sun.shadow.camera;
-    c.left = -SHADOW_HALF_M; c.right = SHADOW_HALF_M; c.top = SHADOW_HALF_M; c.bottom = -SHADOW_HALF_M;
-    c.near = SHADOW_STANDOFF_M - 40; c.far = SHADOW_STANDOFF_M + 80;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
-    sun.shadow.radius = quality === 'high' ? 2.5 : 2;
-    sun.castShadow = true;
+
+    const cfg = CSM_CONFIG[quality];
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.sun.shadow.mapSize.set(cfg.mapSize, cfg.mapSize);
+    const c = this.sun.shadow.camera;
+    c.left = -SHADOW_HALF_M;
+    c.right = SHADOW_HALF_M;
+    c.top = SHADOW_HALF_M;
+    c.bottom = -SHADOW_HALF_M;
+    c.near = SHADOW_STANDOFF_M - 40;
+    c.far = cfg.maxFar + SHADOW_STANDOFF_M;
+    this.sun.shadow.bias = -0.00035;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = quality === 'high' || quality === 'ultra' ? 2.2 : 1.5;
+
+    const csm = new CSMShadowNode(this.sun, {
+      cascades: cfg.cascades,
+      maxFar: cfg.maxFar,
+      mode: 'practical',
+      lightMargin: 120,
+    });
+    csm.fade = cfg.fade;
+    sh.shadowNode = csm;
+    this.csm = csm;
+    this.sun.castShadow = true;
   }
 
   get on(): boolean {
     return this.quality !== 'off';
+  }
+
+  /** Switch cascade shadow quality live without disposing active WebGPU shadow textures. */
+  setQuality(quality: ShadowQuality): void {
+    if (this.quality === quality) return;
+    this.quality = quality;
+    if (quality === 'off') {
+      this.sun.castShadow = false;
+      return;
+    }
+    if (!this.csm) {
+      this.applyQuality(quality);
+      return;
+    }
+    const cfg = CSM_CONFIG[quality];
+    this.sun.castShadow = true;
+    this.sun.shadow.radius = quality === 'high' || quality === 'ultra' ? 2.2 : 1.5;
+    this.sun.shadow.camera.far = cfg.maxFar + SHADOW_STANDOFF_M;
+    this.csm.maxFar = cfg.maxFar;
+    this.csm.fade = cfg.fade;
+    this.csm.updateFrustums();
+  }
+
+  /** Notify CSM when camera projection/FOV changes so splits stay crisp. */
+  updateFrustums(): void {
+    this.csm?.updateFrustums();
   }
 
   /** The things that throw shadows and take them: every lit mesh of the aircraft (not the see-through vapour, flame and glow). */
@@ -82,7 +177,7 @@ export class SunShadow {
     });
   }
 
-  /** Move the shadow box to the aircraft. `sunDir` is the unit vector towards the sun (three.js axes). Call after the weather has placed the sun, before drawing. */
+  /** Move the shadow focus to the aircraft / target. `sunDir` is unit vector toward the sun (three.js axes). */
   update(pos: Vector3, agl: number, sunDir: Vector3): void {
     if (!this.on) return;
     const on = sunCastsShadow(sunDir.y);
@@ -93,8 +188,8 @@ export class SunShadow {
     this.sun.position.copy(pos).addScaledVector(sunDir, SHADOW_STANDOFF_M);
     this.sun.updateMatrixWorld();
     const { near, far } = shadowDepthRange(agl, sunDir.y);
-    const c = this.sun.shadow.camera;
-    if (Math.abs(far - this.lastFar) > 4) {
+    if (!this.csm && Math.abs(far - this.lastFar) > 4) {
+      const c = this.sun.shadow.camera;
       c.near = near;
       c.far = far;
       c.updateProjectionMatrix();

@@ -39,6 +39,7 @@ const MATRIX = [
   { name: '03-cockpit-rain', query: 'menu=0&world=0&demo=takeoff&skip=22&paused=1&cam=cockpit&wx=storm&tod=afternoon' },
   { name: '04-flight-exterior', query: 'menu=0&world=0&demo=takeoff&skip=36&paused=1&cam=orbit&yaw=-55&pitch=10&dist=50&wx=showers&tod=dusk' },
   { name: '05-tower-view', query: 'menu=0&world=0&demo=takeoff&skip=14&paused=1&cam=tower&wx=fair&tod=morning' },
+  { name: '06-clouds-high', query: 'menu=0&world=0&at=keflavik&alt=6500&paused=1&cam=orbit&yaw=28&pitch=6&dist=54&weather=showers&tod=morning&gfx=high' },
 ];
 
 function waitForServer(url, ms = 20000) {
