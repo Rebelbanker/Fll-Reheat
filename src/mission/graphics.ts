@@ -7,6 +7,10 @@ export type ShadowTier = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 export type OceanTier = 'low' | 'medium' | 'high';
 export type SceneryTier = 'low' | 'medium' | 'high';
 export type FoliageTier = 'off' | 'low' | 'medium' | 'high' | 'ultra';
+/** Ambient occlusion and contact shadows (GTAO). */
+export type AoTier = 'off' | 'medium' | 'high' | 'ultra';
+/** Contrails, wingtip vapour, vapour cones, heat haze. */
+export type AirFxTier = 'off' | 'low' | 'high';
 
 export const GRAPHICS_TIERS: readonly GraphicsTier[] = ['low', 'medium', 'high', 'ultra'] as const;
 
@@ -31,6 +35,19 @@ export interface GraphicsOverrides {
   scenery?: SceneryTier;
   foliage?: FoliageTier;
   resolutionScale?: number;
+  /** Highest screen pixel ratio used (Retina screens are 2): 1, 1.5 or 2. The main 4K/Retina speed lever with resolutionScale. */
+  maxDpr?: number;
+  taa?: boolean;
+  autoExposure?: boolean;
+  bloom?: boolean;
+  ao?: AoTier;
+  mountainShadows?: boolean;
+  fineTerrain?: boolean;
+  groundMaterials?: boolean;
+  physicalSky?: boolean;
+  seaReflections?: boolean;
+  wetReflections?: boolean;
+  airfx?: AirFxTier;
 }
 
 export interface GraphicsProfile {
@@ -44,11 +61,39 @@ export interface GraphicsProfile {
   post: boolean;
   bloom: boolean;
   detail: number;
-  airfx: 'low' | 'high';
+  airfx: AirFxTier;
   maxDpr: number;
+  /** Temporal anti-aliasing (Build G1). */
+  taa: boolean;
+  /** Eye adaptation (Build G1). */
+  autoExposure: boolean;
+  ao: AoTier;
+  /** Shadows of mountains from the low sun (Build G1). */
+  mountainShadows: boolean;
+  /** Ground lit and shaped from the 20 m height data near the aircraft (Build C2). */
+  fineTerrain: boolean;
+  /** Real ground material layers (rock, moss, sand, grass...) under the photo near the aircraft (Build C3). */
+  groundMaterials: boolean;
+  /** Clear-sky and sun colours that follow the sun's height by a physical atmosphere, not a table of colours (Build C5a). */
+  physicalSky: boolean;
+  /** The sea reflecting the real sky, coast and aircraft (Build G2). */
+  seaReflections: boolean;
+  /** Wet runways, roads and puddles reflecting (Build G3; needs sea reflections' picture copy). */
+  wetReflections: boolean;
 }
 
-const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier'>> = {
+/** Pixel-ratio caps offered in the settings. */
+export const MAX_DPR_CHOICES = [1, 1.5, 2] as const;
+
+/** The ambient occlusion each shadow level brings with it, unless chosen separately. */
+export function aoForShadows(sh: ShadowTier): AoTier {
+  if (sh === 'off' || sh === 'low') return 'off';
+  if (sh === 'medium') return 'medium';
+  if (sh === 'ultra') return 'ultra';
+  return 'high';
+}
+
+const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier' | 'ao'>> = {
   low: {
     clouds: 'low',
     shadows: 'low',
@@ -61,6 +106,14 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier'>> = {
     detail: 1,
     airfx: 'low',
     maxDpr: 1.5,
+    taa: false,
+    autoExposure: true,
+    mountainShadows: false,
+    fineTerrain: false,
+    groundMaterials: false,
+    physicalSky: true,
+    seaReflections: false,
+    wetReflections: false,
   },
   medium: {
     clouds: 'medium',
@@ -74,6 +127,14 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier'>> = {
     detail: 1,
     airfx: 'high',
     maxDpr: 2.0,
+    taa: true,
+    autoExposure: true,
+    mountainShadows: true,
+    fineTerrain: true,
+    groundMaterials: true,
+    physicalSky: true,
+    seaReflections: true,
+    wetReflections: true,
   },
   high: {
     clouds: 'high',
@@ -87,6 +148,14 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier'>> = {
     detail: 1,
     airfx: 'high',
     maxDpr: 2.0,
+    taa: true,
+    autoExposure: true,
+    mountainShadows: true,
+    fineTerrain: true,
+    groundMaterials: true,
+    physicalSky: true,
+    seaReflections: true,
+    wetReflections: true,
   },
   ultra: {
     clouds: 'ultra',
@@ -100,6 +169,14 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier'>> = {
     detail: 1,
     airfx: 'high',
     maxDpr: 2.0,
+    taa: true,
+    autoExposure: true,
+    mountainShadows: true,
+    fineTerrain: true,
+    groundMaterials: true,
+    physicalSky: true,
+    seaReflections: true,
+    wetReflections: true,
   },
 };
 
@@ -129,6 +206,9 @@ const isShadowTier = (v: unknown): v is ShadowTier => v === 'off' || v === 'low'
 const isOceanTier = (v: unknown): v is OceanTier => v === 'low' || v === 'medium' || v === 'high';
 const isSceneryTier = (v: unknown): v is SceneryTier => v === 'low' || v === 'medium' || v === 'high';
 export const isFoliageTier = (v: unknown): v is FoliageTier => v === 'off' || v === 'low' || v === 'medium' || v === 'high' || v === 'ultra';
+const isAoTier = (v: unknown): v is AoTier => v === 'off' || v === 'medium' || v === 'high' || v === 'ultra';
+const isAirFxTier = (v: unknown): v is AirFxTier => v === 'off' || v === 'low' || v === 'high';
+const BOOL_KEYS = ['taa', 'autoExposure', 'bloom', 'mountainShadows', 'fineTerrain', 'groundMaterials', 'physicalSky', 'seaReflections', 'wetReflections'] as const;
 
 export function sanitizeGraphicsOverrides(raw: unknown): GraphicsOverrides | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -142,25 +222,41 @@ export function sanitizeGraphicsOverrides(raw: unknown): GraphicsOverrides | und
   if (typeof r.resolutionScale === 'number' && Number.isFinite(r.resolutionScale)) {
     out.resolutionScale = Math.min(1.0, Math.max(0.5, Math.round(r.resolutionScale * 100) / 100));
   }
+  if (typeof r.maxDpr === 'number' && (MAX_DPR_CHOICES as readonly number[]).includes(r.maxDpr)) out.maxDpr = r.maxDpr;
+  for (const k of BOOL_KEYS) if (typeof r[k] === 'boolean') out[k] = r[k];
+  if (isAoTier(r.ao)) out.ao = r.ao;
+  if (isAirFxTier(r.airfx)) out.airfx = r.airfx;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function resolveGraphicsProfile(tier: GraphicsTier, overrides?: GraphicsOverrides): GraphicsProfile {
   const base = TIER_BASE[tier];
   const ov = sanitizeGraphicsOverrides(overrides);
+  const shadows = ov?.shadows ?? base.shadows;
+  const seaReflections = ov?.seaReflections ?? base.seaReflections;
   return {
     tier,
     clouds: ov?.clouds ?? base.clouds,
-    shadows: ov?.shadows ?? base.shadows,
+    shadows,
     ocean: ov?.ocean ?? base.ocean,
     scenery: ov?.scenery ?? base.scenery,
     foliage: ov?.foliage ?? base.foliage,
     resolutionScale: ov?.resolutionScale ?? base.resolutionScale,
     post: base.post,
-    bloom: base.bloom,
+    bloom: ov?.bloom ?? base.bloom,
     detail: base.detail,
-    airfx: base.airfx,
-    maxDpr: base.maxDpr,
+    airfx: ov?.airfx ?? base.airfx,
+    maxDpr: ov?.maxDpr ?? base.maxDpr,
+    taa: ov?.taa ?? base.taa,
+    autoExposure: ov?.autoExposure ?? base.autoExposure,
+    ao: ov?.ao ?? aoForShadows(shadows),
+    mountainShadows: ov?.mountainShadows ?? base.mountainShadows,
+    fineTerrain: ov?.fineTerrain ?? base.fineTerrain,
+    groundMaterials: ov?.groundMaterials ?? base.groundMaterials,
+    physicalSky: ov?.physicalSky ?? base.physicalSky,
+    seaReflections,
+    // Wet ground reads the sea reflections' copy of the last frame, so it cannot be on without it.
+    wetReflections: seaReflections && (ov?.wetReflections ?? base.wetReflections),
   };
 }
 
@@ -175,7 +271,16 @@ export function graphicsProfileToParams(tier: GraphicsTier, overrides?: Graphics
     resscale: String(p.resolutionScale),
     bloom: p.bloom ? '1' : '0',
     pr: String(p.maxDpr),
-    airfx: p.airfx,
+    airfx: p.airfx === 'off' ? '0' : p.airfx,
+    taa: p.taa ? '1' : '0',
+    autoexp: p.autoExposure ? '1' : '0',
+    ao: p.ao === 'off' ? '0' : p.ao,
+    mtnshadow: p.mountainShadows ? '1' : '0',
+    fineterrain: p.fineTerrain ? '1' : '0',
+    gmat: p.groundMaterials ? '1' : '0',
+    atmo: p.physicalSky ? 'physical' : 'painted',
+    searefl: p.seaReflections ? '1' : '0',
+    wetrefl: p.wetReflections ? '1' : '0',
   };
 }
 

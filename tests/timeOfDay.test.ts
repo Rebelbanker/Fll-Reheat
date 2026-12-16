@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { TIME_OF_DAY_PRESETS, clockText, hourAfter, parseHour, skyLight, sunPosition, timeOfDayPreset, wrapHour } from '../src/sim/timeOfDay';
 
-describe('sun position at Keflavik in early September', () => {
-  it('is due south and highest at solar noon, about 30° up', () => {
+describe('sun position at Keflavik in mid-March 1986', () => {
+  it('is due south and highest at solar noon, about 23.5° up', () => {
     const s = sunPosition(12);
     expect(s.azimuthDeg).toBeCloseTo(180, 3);
-    expect(s.elevationDeg).toBeCloseTo(90 - 64 + 4, 2);
+    expect(s.elevationDeg).toBeCloseTo(90 - 64 - 2.5, 2);
   });
   it('is east in the morning and west in the afternoon', () => {
     expect(sunPosition(8).east).toBeGreaterThan(0.3);
@@ -24,17 +24,17 @@ describe('sun position at Keflavik in early September', () => {
     expect(a.east).toBeCloseTo(-b.east, 9);
     expect(a.north).toBeCloseTo(b.north, 9);
   });
-  it('the afternoon preset is the low south-west sun the game always had', () => {
+  it('the afternoon preset is a low March south-west sun', () => {
     const s = sunPosition(timeOfDayPreset('afternoon')!.hour);
-    expect(s.elevationDeg).toBeGreaterThan(22);
-    expect(s.elevationDeg).toBeLessThan(27);
+    expect(s.elevationDeg).toBeGreaterThan(16);
+    expect(s.elevationDeg).toBeLessThan(21);
     expect(s.azimuthDeg).toBeGreaterThan(212);
     expect(s.azimuthDeg).toBeLessThan(230);
   });
-  it('rises about half past five and sets about half past six, and is well below the horizon at night', () => {
-    expect(sunPosition(5.2).elevationDeg).toBeLessThan(0);
-    expect(sunPosition(5.9).elevationDeg).toBeGreaterThan(1);
-    expect(sunPosition(18.9).elevationDeg).toBeLessThan(0);
+  it('rises around 06:20 and sets around 17:40, and is well below the horizon at night', () => {
+    expect(sunPosition(6.0).elevationDeg).toBeLessThan(0);
+    expect(sunPosition(6.6).elevationDeg).toBeGreaterThan(1);
+    expect(sunPosition(18.0).elevationDeg).toBeLessThan(0);
     expect(sunPosition(0).elevationDeg).toBeLessThan(-15);
   });
 });
@@ -49,7 +49,7 @@ describe('the clock', () => {
   });
   it('prints as hours and minutes', () => {
     expect(clockText(14.5)).toBe('14:30');
-    expect(clockText(5.9)).toBe('05:54');
+    expect(clockText(6.6)).toBe('06:36');
     expect(clockText(24)).toBe('00:00');
   });
   it('reads names, numbers and clock times, and refuses anything else', () => {

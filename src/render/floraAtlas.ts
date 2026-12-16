@@ -50,55 +50,86 @@ function makeFallbackAtlas(): FloraAtlas {
   return { colorTex, detailTex };
 }
 
-/** Paint Quadrant (0,0): fanned sub-arctic Sitka spruce / conifer needle boughs onto [0..half, 0..half]. */
+/** Paint Quadrant (0,0): dense layered sub-arctic Sitka spruce / conifer needle boughs onto [0..half, 0..half]. */
 function drawConiferQuadrant(ctx: CanvasRenderingContext2D, half: number): void {
   const cx = half * 0.5;
   const baseY = half * 0.95;
 
-  // Woody central twig stem & 5 radiating secondary branchlets (kept subtle dark grey-brown so foliage tint carries hue)
   ctx.lineCap = 'round';
   const branches: Array<[number, number, number]> = [
-    [-0.58, 0.86, 4.2],
-    [0.58, 0.86, 4.2],
-    [-0.36, 0.90, 5.0],
-    [0.36, 0.90, 5.0],
-    [0.0, 0.92, 6.2],
+    [-0.96, 0.72, 3.4],
+    [0.96, 0.72, 3.4],
+    [-0.72, 0.82, 4.0],
+    [0.72, 0.82, 4.0],
+    [-0.48, 0.88, 4.6],
+    [0.48, 0.88, 4.6],
+    [-0.24, 0.93, 5.2],
+    [0.24, 0.93, 5.2],
+    [0.0, 0.95, 6.4],
   ];
 
-  // Draw dense neutral-white/light-sage needles (multiplied in shader by species FOLIAGE_TINT)
+  // Pass 1: Dense shaded interior needle underlayer so mipmaps stay lush from 200-800 m
+  for (let b = 0; b < branches.length; b++) {
+    const [ang, lenScale] = branches[b]!;
+    const dx = Math.sin(ang);
+    const dy = -Math.cos(ang);
+    const len = half * 0.84 * lenScale;
+    const steps = 48;
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const bx = cx + dx * len * t;
+      const by = baseY + dy * len * t;
+      const taper = (1 - t * 0.48) * (0.76 + 0.24 * Math.sin(t * Math.PI));
+      const nx = -dy;
+      const ny = dx;
+      for (const side of [-1, 1]) {
+        const needleLen = half * 0.20 * taper * (0.80 + 0.35 * hash(b * 701 + s * 17 + (side > 0 ? 1 : 0)));
+        const fwd = 0.52 + 0.36 * hash(b * 211 + s * 23);
+        const ex = bx + (nx * side * 0.90 + dx * fwd) * needleLen;
+        const ey = by + (ny * side * 0.90 + dy * fwd) * needleLen;
+        const shade = Math.round(148 + 46 * t);
+        ctx.strokeStyle = `rgba(${shade}, ${Math.min(255, Math.round(shade * 1.06))}, ${Math.round(shade * 0.92)}, 0.97)`;
+        ctx.lineWidth = 4.8 + 2.2 * (1 - t * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Pass 2: Twig stems & crisp outer sunlit needle shoots
   for (let b = 0; b < branches.length; b++) {
     const [ang, lenScale, thick] = branches[b]!;
     const dx = Math.sin(ang);
     const dy = -Math.cos(ang);
-    const len = half * 0.78 * lenScale;
+    const len = half * 0.82 * lenScale;
 
-    // Twig core
-    ctx.strokeStyle = 'rgba(130, 118, 102, 0.98)';
+    ctx.strokeStyle = 'rgba(136, 122, 106, 0.98)';
     ctx.lineWidth = thick;
     ctx.beginPath();
     ctx.moveTo(cx, baseY);
     ctx.lineTo(cx + dx * len * 0.92, baseY + dy * len * 0.92);
     ctx.stroke();
 
-    // Paired conifer needle whorls along branchlet
-    const steps = 46;
+    const steps = 50;
     for (let s = 2; s < steps; s++) {
       const t = s / steps;
       const bx = cx + dx * len * t;
       const by = baseY + dy * len * t;
-      const taper = (1 - t * 0.62) * (0.65 + 0.35 * Math.sin(t * Math.PI));
+      const taper = (1 - t * 0.54) * (0.72 + 0.28 * Math.sin(t * Math.PI));
       const nx = -dy;
       const ny = dx;
 
       for (const side of [-1, 1]) {
-        const needleLen = half * 0.14 * taper * (0.72 + 0.45 * hash(b * 997 + s * 13 + (side > 0 ? 1 : 0)));
-        const fwd = 0.65 + 0.35 * hash(b * 313 + s * 29);
-        const ex = bx + (nx * side * 0.86 + dx * fwd) * needleLen;
-        const ey = by + (ny * side * 0.86 + dy * fwd) * needleLen;
-        const shade = Math.round(168 + 68 * t + 18 * (hash(s * 71 + b) - 0.5));
+        const needleLen = half * 0.175 * taper * (0.78 + 0.40 * hash(b * 997 + s * 13 + (side > 0 ? 1 : 0)));
+        const fwd = 0.60 + 0.35 * hash(b * 313 + s * 29);
+        const ex = bx + (nx * side * 0.88 + dx * fwd) * needleLen;
+        const ey = by + (ny * side * 0.88 + dy * fwd) * needleLen;
+        const shade = Math.min(255, Math.round(188 + 62 * t + 18 * (hash(s * 71 + b) - 0.5)));
         const gBoost = Math.min(255, Math.round(shade * 1.05));
-        ctx.strokeStyle = `rgba(${shade}, ${gBoost}, ${Math.round(shade * 0.92)}, 0.98)`;
-        ctx.lineWidth = 2.6 + 1.6 * (1 - t * 0.4);
+        ctx.strokeStyle = `rgba(${shade}, ${gBoost}, ${Math.round(shade * 0.94)}, 0.99)`;
+        ctx.lineWidth = 3.2 + 1.6 * (1 - t * 0.4);
         ctx.beginPath();
         ctx.moveTo(bx, by);
         ctx.lineTo(ex, ey);
@@ -108,62 +139,63 @@ function drawConiferQuadrant(ctx: CanvasRenderingContext2D, half: number): void 
   }
 }
 
-/** Paint Quadrant (1,0): downy birch / dwarf birch serrated leaf sprig onto [half..size, 0..half]. */
+/** Paint Quadrant (1,0): lush downy birch / dwarf birch serrated leaf cluster onto [half..size, 0..half]. */
 function drawBirchQuadrant(ctx: CanvasRenderingContext2D, half: number): void {
   const ox = half;
   const cx = ox + half * 0.5;
   const baseY = half * 0.95;
 
   const twigs: Array<[number, number, number]> = [
-    [-0.48, 0.82, 0.32],
-    [0.48, 0.82, 0.32],
-    [-0.24, 0.90, 0.56],
-    [0.24, 0.90, 0.56],
-    [0.0, 0.94, 0.0],
+    [-0.64, 0.78, 0.22],
+    [0.64, 0.78, 0.22],
+    [-0.44, 0.86, 0.38],
+    [0.44, 0.86, 0.38],
+    [-0.22, 0.92, 0.58],
+    [0.22, 0.92, 0.58],
+    [0.0, 0.95, 0.0],
   ];
 
   ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(176, 166, 152, 0.96)';
+  ctx.strokeStyle = 'rgba(164, 154, 140, 0.96)';
   ctx.lineWidth = 4.5;
   ctx.beginPath();
   ctx.moveTo(cx, baseY);
-  ctx.lineTo(cx, baseY - half * 0.82);
+  ctx.lineTo(cx, baseY - half * 0.84);
   ctx.stroke();
 
   for (let tIdx = 0; tIdx < twigs.length; tIdx++) {
     const [ang, lenScale, startT] = twigs[tIdx]!;
     const sx = cx;
     const sy = baseY - half * 0.78 * startT;
-    const ex = sx + Math.sin(ang) * half * 0.44 * lenScale;
-    const ey = sy - Math.cos(ang) * half * 0.56 * lenScale;
+    const ex = sx + Math.sin(ang) * half * 0.48 * lenScale;
+    const ey = sy - Math.cos(ang) * half * 0.58 * lenScale;
 
-    ctx.strokeStyle = 'rgba(172, 162, 148, 0.95)';
+    ctx.strokeStyle = 'rgba(160, 150, 138, 0.95)';
     ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    const leaves = 12;
+    const leaves = 18;
     for (let k = 0; k < leaves; k++) {
-      const f = (k + 0.5) / leaves;
+      const f = (k + 0.4) / leaves;
       const lx = sx + (ex - sx) * f;
       const ly = sy + (ey - sy) * f;
       for (const side of [-1, 1]) {
-        if (hash(tIdx * 101 + k * 19 + (side > 0 ? 3 : 7)) < 0.16) continue;
-        const leafAng = ang + side * (0.68 + 0.35 * hash(k * 43 + tIdx)) + (hash(k * 73) - 0.5) * 0.25;
-        const r = half * (0.048 + 0.026 * (1 - f * 0.45)) * (0.8 + 0.35 * hash(tIdx * 67 + k * 11));
-        const shade = Math.round(192 + 54 * f + (hash(k * 31 + side) - 0.5) * 28);
+        if (hash(tIdx * 101 + k * 19 + (side > 0 ? 3 : 7)) < 0.08) continue;
+        const leafAng = ang + side * (0.62 + 0.42 * hash(k * 43 + tIdx)) + (hash(k * 73) - 0.5) * 0.3;
+        const r = half * (0.056 + 0.032 * (1 - f * 0.35)) * (0.82 + 0.36 * hash(tIdx * 67 + k * 11));
+        const shade = Math.round(138 + 102 * (f * 0.65 + 0.35 * hash(tIdx * 37 + k)) + (hash(k * 31 + side) - 0.5) * 24);
         ctx.save();
-        ctx.translate(lx + Math.sin(leafAng) * r * 0.75, ly - Math.cos(leafAng) * r * 0.75);
+        ctx.translate(lx + Math.sin(leafAng) * r * 0.78, ly - Math.cos(leafAng) * r * 0.78);
         ctx.rotate(leafAng);
-        ctx.fillStyle = `rgba(${Math.round(shade * 0.95)}, ${Math.min(255, shade)}, ${Math.round(shade * 0.86)}, 0.99)`;
+        ctx.fillStyle = `rgba(${Math.round(shade * 0.94)}, ${Math.min(255, shade)}, ${Math.round(shade * 0.84)}, 0.99)`;
         ctx.beginPath();
-        // Pointed birch leaf silhouette
         ctx.moveTo(0, -r * 1.15);
-        ctx.quadraticCurveTo(r * 0.92, -r * 0.2, r * 0.55, r * 0.65);
-        ctx.quadraticCurveTo(0, r * 0.95, -r * 0.55, r * 0.65);
-        ctx.quadraticCurveTo(-r * 0.92, -r * 0.2, 0, -r * 1.15);
+        ctx.quadraticCurveTo(r * 0.95, -r * 0.2, r * 0.58, r * 0.65);
+        ctx.quadraticCurveTo(0, r * 0.95, -r * 0.58, r * 0.65);
+        ctx.quadraticCurveTo(-r * 0.95, -r * 0.2, 0, -r * 1.15);
         ctx.fill();
         ctx.restore();
       }

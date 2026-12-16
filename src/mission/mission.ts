@@ -6,6 +6,7 @@
 import { airfieldById } from '../data/airfields';
 import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
+import { DEFAULT_SEASON_ID } from '../sim/season';
 import { WEATHER_PRESETS, DEFAULT_WEATHER_ID, type WeatherState } from '../sim';
 import {
   DEFAULT_REALISM, applyRealismParams, realismFromParams, sanitizeRealism,
@@ -74,6 +75,8 @@ export interface MissionChoice {
   graphics: GraphicsChoice;
   /** When the flight starts: a `TIME_OF_DAY_PRESETS` id. The sun moves on from there as the flight goes. */
   timeOfDay: string;
+  /** Locked to March 1986 (`DEFAULT_SEASON_ID`); retained optional for backward compatibility with older saved choices. */
+  season?: string;
   /** What the aircraft carries: a loadout id from the aircraft's data file (W0). Unknown or not-yet-flyable ids fall back to its first loadout. */
   loadout: string;
   /** Something to shoot at (W3): 'none', or a target id and its height in feet, 'tu-95@10000'. */
@@ -100,7 +103,7 @@ export function realismForChoice(choice: MissionChoice): RealismSettings {
 export const DEFAULT_LOADOUT = 'sidewinders';
 
 export function defaultChoice(): MissionChoice {
-  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', airfield: DEFAULT_AIRFIELD, place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'medium', timeOfDay: DEFAULT_TIME_OF_DAY_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
+  return { aircraft: AIRCRAFT_CHOICES[0]!.id, weather: DEFAULT_WEATHER_ID, start: 'auto', airfield: DEFAULT_AIRFIELD, place: 'keflavik', altitudeFt: 1500, fuel: 'standard', graphics: 'medium', timeOfDay: DEFAULT_TIME_OF_DAY_ID, season: DEFAULT_SEASON_ID, loadout: DEFAULT_LOADOUT, target: 'none' };
 }
 
 /** A loadout as the screen shows it (built by main.ts from the aircraft file and the weapon files). */
@@ -293,7 +296,7 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'clouds', 'shadows', 'oceanq', 'scenery', 'resscale', 'bloom', 'pr', 'airfx', 'tod', 'load', 'target', 'skin'] as const;
+export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'clouds', 'shadows', 'oceanq', 'scenery', 'resscale', 'bloom', 'pr', 'airfx', 'taa', 'autoexp', 'ao', 'mtnshadow', 'fineterrain', 'gmat', 'searefl', 'wetrefl', 'tod', 'load', 'target', 'skin'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
@@ -318,6 +321,7 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (ov) out.graphicsOverrides = ov;
   else delete out.graphicsOverrides;
   if (typeof r.timeOfDay === 'string' && timeOfDayPreset(r.timeOfDay)) out.timeOfDay = r.timeOfDay;
+  out.season = DEFAULT_SEASON_ID;
   if (typeof r.loadout === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.loadout)) out.loadout = r.loadout;
   if (typeof r.target === 'string' && (r.target === 'none' || parseTargetChoice(r.target))) out.target = r.target;
   if (typeof r.campaign === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.campaign)) out.campaign = r.campaign;
@@ -370,6 +374,31 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   if (params.has('resscale') && Number(params.get('resscale')) !== baseProf.resolutionScale) {
     ovRaw.resolutionScale = Number(params.get('resscale'));
   }
+  // H-menu effect settings, written to the address by graphicsProfileToParams ('0' off, '1' on).
+  const flag = (key: string, field: 'taa' | 'autoExposure' | 'bloom' | 'mountainShadows' | 'fineTerrain' | 'groundMaterials' | 'seaReflections' | 'wetReflections') => {
+    const v = params.get(key);
+    if (v !== '0' && v !== '1') return;
+    const on = v === '1';
+    if (on !== baseProf[field]) ovRaw[field] = on;
+  };
+  flag('taa', 'taa');
+  flag('autoexp', 'autoExposure');
+  flag('bloom', 'bloom');
+  flag('mtnshadow', 'mountainShadows');
+  flag('fineterrain', 'fineTerrain');
+  flag('gmat', 'groundMaterials');
+  // `?atmo=painted|physical` (Build C5a).
+  const atmo = params.get('atmo');
+  if ((atmo === 'painted' || atmo === 'physical') && (atmo === 'physical') !== baseProf.physicalSky) ovRaw.physicalSky = atmo === 'physical';
+  flag('searefl', 'seaReflections');
+  flag('wetrefl', 'wetReflections');
+  if (params.has('pr') && Number(params.get('pr')) !== baseProf.maxDpr) ovRaw.maxDpr = Number(params.get('pr'));
+  const aoP = params.get('ao');
+  const aoV = aoP === '0' ? 'off' : aoP;
+  if (aoV && aoV !== baseProf.ao) ovRaw.ao = aoV;
+  const fxP = params.get('airfx');
+  const fxV = fxP === '0' ? 'off' : fxP === 'low' ? 'low' : fxP ? 'high' : null;
+  if (fxV && fxV !== baseProf.airfx) ovRaw.airfx = fxV;
   if (Object.keys(ovRaw).length > 0) {
     const ov = sanitizeGraphicsOverrides(ovRaw);
     if (ov) raw.graphicsOverrides = ov;
@@ -428,6 +457,7 @@ export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): 
   out.set('fuel', choice.fuel);
   out.set('gfx', choice.graphics);
   out.set('tod', choice.timeOfDay);
+  out.delete('season');
   out.set('load', choice.loadout);
   if (choice.target === 'none') out.delete('target');
   else out.set('target', choice.target);

@@ -54,6 +54,11 @@ export const wxTslUniforms = {
   rainK: uniform(0),
   /** For the check tools: 1 pretends the sun reaches the rain everywhere (to look at a rainbow without waiting for a sunny shower). */
   bowForce: uniform(0),
+  /** Radiance / position uniforms for thunderstorm sheet scatter and night urban skyglow on low clouds (zero extra samplers). */
+  lightningPos: uniform(new Vector4(0, 0, 0, 0)),
+  lightningColor: uniform(new Color('#cce2ff')),
+  townGlow0: uniform(new Vector4(0, 0, 4500, 0)),
+  townGlow1: uniform(new Vector4(0, 0, 2500, 0)),
   time: uniform(0),
   frame: uniform(0),
 };
@@ -184,7 +189,7 @@ export const wxCloudShadowVisNode = Fn(([worldPos]: [TslVal]) =>
 );
 
 /** Cool sky-bounce tint applied to cloud-shaded surfaces so shadow patches carry atmospheric contrast. */
-export const wxCloudShadowTintNode = Fn(([vis]: [TslVal]) => mix(vec3(0.86, 0.92, 1.04), vec3(1.0), vis));
+export const wxCloudShadowTintNode = Fn(([vis]: [TslVal]) => mix(vec3(0.76, 0.86, 1.08), vec3(1.0), vis));
 
 /** Applies cloud-shadow darkening, shade desaturation, and sunlight color grade to `col`. */
 export const wxLightNode = Fn(([col, vis]: [TslVal, TslVal]) => {

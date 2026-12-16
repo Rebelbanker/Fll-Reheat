@@ -666,6 +666,50 @@ export class Sound {
     osc.stop(t + 0.105);
   }
 
+  /** Distance-delayed thunderstorm crack & deep rolling rumble (343 m/s propagation). */
+  thunder(distanceM: number, strength = 1): void {
+    if (!this.ctx || !this.master || !this.noise) return;
+    const delay = Math.max(0.05, Math.min(18, Math.max(0, distanceM) / 343));
+    const t = this.ctx.currentTime + delay;
+    const distAtt = Math.max(0.18, Math.min(1.0, 4200 / Math.max(distanceM, 1800)));
+    const amp = Math.min(0.85, 0.55 * strength * distAtt);
+
+    // Sharp initial thunderclap crack (brighter when close)
+    if (distanceM < 9000) {
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.noise;
+      const cf = this.ctx.createBiquadFilter();
+      cf.type = 'bandpass';
+      cf.frequency.setValueAtTime(190, t);
+      cf.Q.value = 0.7;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.001, t);
+      cg.gain.linearRampToValueAtTime(amp * 0.75, t + 0.03);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      crack.connect(cf).connect(cg).connect(this.master);
+      crack.start(t);
+      crack.stop(t + 0.60);
+    }
+
+    // Deep sub-bass rolling echo (multiple reflections through mountain valleys & clouds)
+    const roll = this.ctx.createBufferSource();
+    roll.buffer = this.noise;
+    roll.loop = true;
+    const rf = this.ctx.createBiquadFilter();
+    rf.type = 'lowpass';
+    rf.frequency.setValueAtTime(145 * distAtt + 55, t);
+    rf.frequency.exponentialRampToValueAtTime(38, t + 3.8);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.001, t);
+    rg.gain.linearRampToValueAtTime(amp, t + 0.14);
+    rg.gain.setValueAtTime(amp * 0.62, t + 0.85);
+    rg.gain.linearRampToValueAtTime(amp * 0.72, t + 1.15);
+    rg.gain.exponentialRampToValueAtTime(0.0008, t + 4.1);
+    roll.connect(rf).connect(rg).connect(this.master);
+    roll.start(t);
+    roll.stop(t + 4.2);
+  }
+
   pause(paused: boolean): void {
     if (!this.ctx) return;
     if (paused && this.ctx.state === 'running') void this.ctx.suspend();

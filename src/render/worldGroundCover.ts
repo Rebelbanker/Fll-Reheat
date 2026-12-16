@@ -54,9 +54,10 @@ import { SCENERY_PROFILES, type SceneryProfile } from '../world/scenery';
 import { meshHeightAt } from '../world/tileMesh';
 import { ATLAS_UV, getFloraAtlas } from './floraAtlas';
 import { travelDirection } from './oceanSpectrum';
-import { atmoUniforms } from './tsl/atmosphereNodes';
-import { coverageAlpha, ignNode, type TslVal } from './tsl/noiseNodes';
-import { wxCloudShadowTintNode, wxCloudShadowVisNode, wxTslUniforms } from './tsl/weatherNodes';
+import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
+import { applyPlanetCurvatureInstancedNode, atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { coverageAlpha, coverageCutoffThreshold, ignNode, type TslVal } from './tsl/noiseNodes';
+import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import { newTreeSway, swayStrength } from './treeMaterial';
 import type { WeatherUniforms } from './weatherUniforms';
 
@@ -273,12 +274,12 @@ function buildScrubGeometry(): BufferGeometry {
     for (let v = 0; v < 6; v++) nrm.push(nx, ny, nz);
     uvs.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
     col.push(
-      0.46, 0.46, 0.42, 0.0,
-      0.46, 0.46, 0.42, 0.0,
-      1.08, 1.08, 0.96, 0.45,
-      0.46, 0.46, 0.42, 0.0,
-      1.08, 1.08, 0.96, 0.45,
-      1.08, 1.08, 0.96, 0.45,
+      0.34, 0.35, 0.32, 0.0,
+      0.34, 0.35, 0.32, 0.0,
+      1.04, 1.04, 0.94, 0.45,
+      0.34, 0.35, 0.32, 0.0,
+      1.04, 1.04, 0.94, 0.45,
+      1.04, 1.04, 0.94, 0.45,
     );
   }
   const g = new BufferGeometry();
@@ -319,11 +320,11 @@ function buildTussockGeometry(): BufferGeometry {
     pos.push(x0, -0.06, z0, x1, -0.06, z1, xt, hTop, zt);
     nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
     uvs.push(u0, v0, u1, v0, uMid, v1);
-    col.push(0.64, 0.64, 0.56, 0, 0.64, 0.64, 0.56, 0, 1.14, 1.12, 0.96, 0.6);
+    col.push(0.38, 0.38, 0.34, 0, 0.38, 0.38, 0.34, 0, 1.08, 1.06, 0.94, 0.6);
     pos.push(x1, -0.06, z1, x0, -0.06, z0, xt, hTop, zt);
     nrm.push(-nx, ny, -nz, -nx, ny, -nz, -nx, ny, -nz);
     uvs.push(u1, v0, u0, v0, uMid, v1);
-    col.push(0.64, 0.64, 0.56, 0, 0.64, 0.64, 0.56, 0, 1.14, 1.12, 0.96, 0.6);
+    col.push(0.38, 0.38, 0.34, 0, 0.38, 0.38, 0.34, 0, 1.08, 1.06, 0.94, 0.6);
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
@@ -334,10 +335,10 @@ function buildTussockGeometry(): BufferGeometry {
 }
 
 const COVER_PALETTE = {
-  rock: [new Color('#34373c'), new Color('#5e6167')] as const,
-  lavaMound: [new Color('#464e30'), new Color('#6d7446')] as const,
-  scrub: [new Color('#45582f'), new Color('#748046')] as const,
-  tussock: [new Color('#616239'), new Color('#877e4c')] as const,
+  rock: [new Color('#26292e'), new Color('#474a4f')] as const,
+  lavaMound: [new Color('#2a311e'), new Color('#42482c')] as const,
+  scrub: [new Color('#27351b'), new Color('#444f29')] as const,
+  tussock: [new Color('#3c3e24'), new Color('#554f30')] as const,
 };
 
 function makeCoverMaterial(
@@ -374,8 +375,10 @@ function makeCoverMaterial(
       const swayAmp = float(0.06).add(sin(t.mul(4.2).add(ph)).mul(0.05)).mul(sw).mul(float(0.4).add(gust.mul(0.6))).mul(aCoverH.z).mul(b2);
       p.x.addAssign(uSway.x.mul(swayAmp));
       p.z.addAssign(uSway.y.mul(swayAmp));
-      return p;
+      return applyPlanetCurvatureInstancedNode(p, coverOrgXZ, aCoverH.z);
     })();
+  } else {
+    mat.positionNode = applyPlanetCurvatureInstancedNode(positionLocal, coverOrgXZ, aCoverH.z);
   }
 
   const vCoverPres = float(1.0).sub(smoothstep(uCoverFade.x, uCoverFade.y, distance(coverOrgXZ, cameraPosition.xz))).toVarying('vCoverPres');
@@ -383,14 +386,16 @@ function makeCoverMaterial(
   const vCovUv = uv().toVarying('vCoverUv');
   const vCol = vertexColor();
   const atlas = getFloraAtlas();
-  const cloudVis = wxCloudShadowVisNode(positionWorld).toVar();
+  const cOcRel = positionWorld.sub(cameraPosition);
+  const cTrueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+  const cloudVis = wxGroundSunVisNode(vec2(cOcRel.x, cOcRel.z.negate()), cTrueY).toVar();
   mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, cloudVis))) as never;
 
   mat.colorNode = Fn(() => {
     const texSample = texture(atlas.colorTex, vCovUv).toVar();
     const cardCover = (alphaTestCards ? coverageAlpha(texSample.a, 0.32) : float(1.0)).toVar();
     if (alphaTestCards) {
-      Discard(cardCover.lessThan(0.004));
+      Discard(cardCover.lessThan(coverageCutoffThreshold(viewportCoordinate.xy)));
     }
     const detailSample = texture(atlas.detailTex, vCovUv).toVar();
 
@@ -659,12 +664,13 @@ export class WorldGroundCover {
   }
 
   /** Stream ground cover patches around the camera. At most `maxNew` patches are built per frame to prevent hitches. */
-  update(camera: { x: number; y?: number; z: number }, maxNew = 2, vel?: { vx: number; vy: number }): void {
+  update(camera: { x: number; y?: number; z: number }, maxNew = 2, vel?: { vx: number; vy: number }, camFwd?: { x: number; z: number }): void {
     // High-altitude fast-skip: above 2,200 m AGL ground cover props have completely dissolved out.
     const cx = camera.x;
     const cy = -camera.z;
     const leadX = (vel?.vx ?? 0) * 1.1;
     const leadY = (vel?.vy ?? 0) * 1.1;
+    const sector = camFwd ? quantizeHeadingSector(camFwd.x, -camFwd.z) : null;
     const altAgl = (camera.y ?? 0) - this.sim.groundHeight(cx, cy);
     if (altAgl > this.rangeFar + 400) {
       for (const patch of this.patches.values()) patch.visible = false;
@@ -700,8 +706,16 @@ export class WorldGroundCover {
           Math.max(Math.abs(cy - bcy) - COVER_PATCH_M * 0.5, 0),
         );
         if (d > this.rangeFar) continue;
+        const inView = sector ? isBatchInViewSector(bcx - cx, bcy - cy, COVER_PATCH_M * 0.71, sector.fwdE, sector.fwdN, 300) : true;
         const id = `${px}:${py}`;
         const existing = this.patches.get(id);
+        if (!inView) {
+          if (existing?.visible) {
+            existing.visible = false;
+            if (!existing.empty) dirty = true;
+          }
+          continue;
+        }
         if (!existing) {
           // Prioritize patches in front of a fast-moving jet
           const dSort = Math.hypot(bcx - (cx + leadX), bcy - (cy + leadY));

@@ -1,0 +1,281 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "acg-rock059",
+      "name": "Rock 059",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Rock059",
+      "assetId": "Rock059",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Rock059_1K-PNG.zip",
+        "file": "Rock059_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "moss-lava",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Grey-green mossy rock with a lumpy, billowing height map; the site's moss materials are saturated forest green. Moss shows mostly as tone and in the cracks.",
+      "sha256": {
+        "Rock059_1K-PNG.zip": "82e37975999f6e818747b952c9b9dc65393541b885da989febaed491e4b20b5e"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-rock014",
+      "name": "Rock 014",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Rock014",
+      "assetId": "Rock014",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Rock014_1K-PNG.zip",
+        "file": "Rock014_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "basalt",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Dark grey ropey rock, lumpy height, like weathered lava.",
+      "sha256": {
+        "Rock014_1K-PNG.zip": "5001a59962b959b00a1df10626ca56093dc77fc8faae36a23945015db84a8521"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-asphalt010",
+      "name": "Asphalt 010",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Asphalt010",
+      "assetId": "Asphalt010",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Asphalt010_1K-PNG.zip",
+        "file": "Asphalt010_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "black-sand",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Stand-in: the site has no black or volcanic sand. Fine dark grey grain, no road markings or patches; faint cracks in the height map.",
+      "sha256": {
+        "Asphalt010_1K-PNG.zip": "92a0043aedf8f60f36d8724a375bb3e20536138a297645b37f8d8c759ceb948e"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-gravel033",
+      "name": "Gravel 033",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Gravel033",
+      "assetId": "Gravel033",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Gravel033_1K-PNG.zip",
+        "file": "Gravel033_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "gravel",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Mixed grey-brown angular gravel, even, no large repeating stones.",
+      "sha256": {
+        "Gravel033_1K-PNG.zip": "70f2742fc761dbfe49f22bd5f7ce2d35faca20b99c8971e9f1c4cd870572b612"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-rock022",
+      "name": "Rock 022",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Rock022",
+      "assetId": "Rock022",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Rock022_1K-PNG.zip",
+        "file": "Rock022_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "cliff",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Dark grey rock in horizontal strata, the closest to layered basalt.",
+      "sha256": {
+        "Rock022_1K-PNG.zip": "19c1c9f1326aee8c255a145bf9c7e57db3ac40c58870143c4a6200606f569f3f"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-grass003",
+      "name": "Grass 003",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Grass003",
+      "assetId": "Grass003",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Grass003_1K-PNG.zip",
+        "file": "Grass003_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "grass",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "The most olive and muted of the site's grasses; fairly dark, fine-grained height.",
+      "sha256": {
+        "Grass003_1K-PNG.zip": "a04f5f2a7271b49123ac9a9758da96e937675aad60461625daae14f334bbdcb9"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-ground068",
+      "name": "Ground 068",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Ground068",
+      "assetId": "Ground068",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Ground068_1K-PNG.zip",
+        "file": "Ground068_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "heath",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Olive moss and russet litter on lumpy ground. Large patches may show repeats.",
+      "sha256": {
+        "Ground068_1K-PNG.zip": "4d99a250785ddf896d9ec686eeef3042577c3a0b502e774a1c70e541adb5ff8b"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-snow010a",
+      "name": "Snow 010 A",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Snow010A",
+      "assetId": "Snow010A",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Snow010A_1K-PNG.zip",
+        "file": "Snow010A_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "snow",
+      "usedBy": "C3",
+      "status": "downloaded",
+      "notes": "Clean untrodden snow with soft wind-shaped height; slight blue tint.",
+      "sha256": {
+        "Snow010A_1K-PNG.zip": "6f45a48be0603c80634b041c2a96db3f336f11ca27d609c2f9f85492b81c9d37"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-snow006",
+      "name": "Snow 006",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Snow006",
+      "assetId": "Snow006",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Snow006_1K-PNG.zip",
+        "file": "Snow006_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "ice",
+      "usedBy": "C4",
+      "status": "in repo",
+      "notes": "Stand-in: the site has no glacier ice. Dull off-white compacted icy snow with a dimpled height map; almost no cracks and no blue tint.",
+      "sha256": {
+        "Snow006_1K-PNG.zip": "f993019a7e2a59bfdf3ddeb9b4e692bc2a734a5fb71f17581234f24065dbdac5"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-ground083",
+      "name": "Ground 083",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Ground083",
+      "assetId": "Ground083",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Ground083_1K-PNG.zip",
+        "file": "Ground083_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "wetland",
+      "usedBy": "C4c",
+      "status": "downloaded",
+      "notes": "Mustard-olive mossy earth with small dark cracks, close to the colour of an Icelandic mire; the shader takes its pattern and the photo supplies the colour. Soft repeats.",
+      "sha256": {
+        "Ground083_1K-PNG.zip": "95f003c841eae0f26c4ca7fdb11ff562456cb8b54f70186f4886d1bd9f17cc77"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-grass005",
+      "name": "Grass 005",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Grass005",
+      "assetId": "Grass005",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Grass005_1K-PNG.zip",
+        "file": "Grass005_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "farmland",
+      "usedBy": "C4c",
+      "status": "downloaded",
+      "notes": "Clean, very even, repeat-free short grass for hayfields and pasture (the shader desaturates it through the photo).",
+      "sha256": {
+        "Grass005_1K-PNG.zip": "2f9a3bea61f8d7740311b73aa166dd592247296ffda949ee469ae68dc1dec59b"
+      },
+      "downloaded": "2026-12-13"
+    },
+    {
+      "id": "acg-rock062",
+      "name": "Rock 062",
+      "kind": "material",
+      "source": "ambientCG",
+      "page": "https://ambientcg.com/view?id=Rock062",
+      "assetId": "Rock062",
+      "licence": "CC0-1.0",
+      "author": "ambientCG (Lennart Demes)",
+      "download": {
+        "url": "https://ambientcg.com/get?file=Rock062_1K-PNG.zip",
+        "file": "Rock062_1K-PNG.zip",
+        "unzip": true
+      },
+      "layer": "pahoehoe",
+      "usedBy": "C4c",
+      "status": "downloaded",
+      "notes": "Lumpy, cracked pillow-like relief, the closest ambientCG shape to weathered pahoehoe lava; olive-grey with tan cracks, so the shader takes its relief and the photo and biome supply the colour.",
+      "sha256": {
+        "Rock062_1K-PNG.zip": "16a2a9c2e536a6242e254bcbb7b55521aa66fd42f5a1244fd57cffdb28dea815"
+      },
+      "downloaded": "2026-12-13"
+    }
+  ]
+}

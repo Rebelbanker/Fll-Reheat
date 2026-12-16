@@ -1,4 +1,5 @@
 import { DataTexture, HalfFloatType, LinearFilter, Matrix4, NoBlending, RGBAFormat, UnsignedByteType, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
+import { retireTarget } from './retireTargets';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
 import { clamp, dot, float, Fn, getScreenPosition, getViewPosition, max, min, mix, sqrt, texture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
@@ -83,7 +84,7 @@ export class TemporalAA {
   resize(w: number, h: number): void {
     this.size.set(w, h);
     this.uRes.value.set(w, h);
-    for (const t of this.histories) t.dispose();
+    for (const t of this.histories) retireTarget(t);
     this.histories = [0, 1].map(() => {
       const rt = new RenderTarget(w, h, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false, generateMipmaps: false });
       rt.texture.minFilter = LinearFilter;

@@ -1,14 +1,18 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, RepeatWrapping,
-  ClampToEdgeWrapping, SRGBColorSpace, Texture,
+  BufferAttribute, BufferGeometry, CanvasTexture, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh,
+  RepeatWrapping, RGBAFormat, SRGBColorSpace, Texture, UnsignedByteType, Vector2,
 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
-import { cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, positionWorld, texture, uv, vec2, vertexColor } from 'three/tsl';
+import {
+  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, positionLocal, positionWorld, smoothstep, texture, uv, vec2, vertexColor,
+} from 'three/tsl';
 import type { World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
+import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
 import { buildRoadMesh, decodeRoads, isMajorRoad, ROAD, type RoadLine } from '../world/roads';
 import { meshHeightAt } from '../world/tileMesh';
-import type { TslVal } from './tsl/noiseNodes';
+import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
@@ -27,57 +31,187 @@ const NEAR_BLOCK_M = 1600;
 
 type Kind = 'marked' | 'plain' | 'gravel';
 
-function roadTexture(kind: Kind): CanvasTexture {
-  const w = 64;
-  const h = 64;
+interface RoadTextures {
+  map: Texture;
+  normalMap: DataTexture;
+  roughnessMap: DataTexture;
+}
+
+function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
+  const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  // Across: 0-16 verge, 16-48 road, 48-64 verge. Along: one repeat holds one centre dash (the first third) and its gap.
-  ctx.fillStyle = kind === 'gravel' ? '#5e5648' : '#4a463e';
-  ctx.fillRect(0, 0, w, h);
-  const road = kind === 'gravel' ? '#6e6553' : '#34353a';
-  ctx.fillStyle = road;
-  ctx.fillRect(16, 0, 32, h);
-  // Speckle, so it does not look like paint.
-  const img = ctx.getImageData(0, 0, w, h);
-  let seed = 12345;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  const height = new Float32Array(size * size);
+  const roughBytes = new Uint8Array(size * size * 4);
+
+  let seed = kind === 'marked' ? 12345 : kind === 'plain' ? 54321 : 98765;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const k = (rnd() - 0.5) * (kind === 'gravel' ? 34 : 16);
-    img.data[i] = Math.min(255, Math.max(0, img.data[i]! + k));
-    img.data[i + 1] = Math.min(255, Math.max(0, img.data[i + 1]! + k));
-    img.data[i + 2] = Math.min(255, Math.max(0, img.data[i + 2]! + k));
+
+  const smooth01 = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const seamWave = Math.sin(v * Math.PI * 2);
+    for (let x = 0; x < size; x++) {
+      const idx = y * size + x;
+      const o = idx * 4;
+      const grain = (rnd() - 0.5) * 2 + (Math.sin(x * 0.43 + y * 0.37) + Math.cos(x * 0.21 - y * 0.59)) * 0.35;
+      const coarse = Math.sin(x * 0.08 + y * 0.05) * Math.cos(x * 0.04 - y * 0.09);
+
+      let r = 46;
+      let g = 45;
+      let b = 42;
+      let hVal = 0.5 + grain * 0.06;
+      let rough = 225;
+
+      const onRoad = x >= 128 && x < 384;
+      // Tire track Gaussian profiles in left & right lanes
+      const trackL = Math.exp(-Math.pow((x - 192) / 22, 2));
+      const trackR = Math.exp(-Math.pow((x - 320) / 22, 2));
+      const tracks = Math.max(trackL, trackR);
+
+      if (kind === 'gravel') {
+        if (onRoad) {
+          const rutFactor = tracks;
+          const crown = Math.exp(-Math.pow((x - 256) / 26, 2));
+          const speckle = (rnd() - 0.5) * 28 + coarse * 8;
+          const base = 76 + crown * 12 - rutFactor * 16 + speckle;
+          r = base * 1.05;
+          g = base * 0.96;
+          b = base * 0.84;
+          hVal = 0.55 - rutFactor * 0.24 + grain * 0.14 + crown * 0.10;
+          rough = 242 - rutFactor * 20;
+        } else {
+          // Dusty basalt-earth verge transitioning outward
+          const distEdge = x < 128 ? 128 - x : x - 384;
+          const edgeBlend = smooth01(0, 64, distEdge);
+          const speckle = (rnd() - 0.5) * 20;
+          r = 62 - edgeBlend * 10 + speckle;
+          g = 60 - edgeBlend * 8 + speckle;
+          b = 49 - edgeBlend * 8 + speckle;
+          hVal = 0.48 - edgeBlend * 0.08 + grain * 0.10;
+          rough = 246;
+        }
+      } else if (kind === 'plain') {
+        if (onRoad) {
+          const speckle = (rnd() - 0.5) * 12 + coarse * 4;
+          const base = 42 + tracks * 8 + speckle;
+          r = base * 0.98;
+          g = base * 1.00;
+          b = base * 1.04;
+          hVal = 0.46 - tracks * 0.05 + grain * 0.05;
+          rough = Math.round(218 - tracks * 32);
+        } else if ((x >= 88 && x < 128) || (x >= 384 && x < 424)) {
+          // Urban concrete curb (120..128 & 384..392) + concrete sidewalk (88..120 & 392..424)
+          const isCurb = (x >= 119 && x < 128) || (x >= 384 && x < 393);
+          const slabJoint = y % 64 < 2 ? -14 : 0;
+          const speckle = (rnd() - 0.5) * 10;
+          const base = (isCurb ? 114 : 92) + slabJoint + speckle;
+          r = base * 1.01;
+          g = base * 1.00;
+          b = base * 0.97;
+          hVal = isCurb ? 0.85 : 0.78 + (y % 64 < 2 ? -0.15 : 0) + grain * 0.03;
+          rough = 228;
+        } else {
+          const speckle = (rnd() - 0.5) * 14;
+          r = 52 + speckle;
+          g = 56 + speckle;
+          b = 44 + speckle;
+          hVal = 0.50 + grain * 0.07;
+          rough = 242;
+        }
+      } else {
+        // Marked Route 1 / arterial Icelandic basalt-aggregate asphalt
+        if (onRoad) {
+          const speckle = (rnd() - 0.5) * 14 + coarse * 5;
+          // Subtle longitudinal dark bitumen tar crack seams
+          const crackPos = 224 + seamWave * 4;
+          const onCrack = Math.abs(x - crackPos) < 1.3 ? 1 : 0;
+          const base = (38 + tracks * 9 + speckle) * (onCrack ? 0.68 : 1);
+          r = base * 0.97;
+          g = base * 0.99;
+          b = base * 1.04;
+          hVal = 0.48 - tracks * 0.04 + grain * 0.06 - onCrack * 0.08;
+          rough = Math.round(218 - tracks * 38);
+
+          // Narrow crisp weathered white edge lines (5 px) & dashed centerline (5 px, ~38% duty)
+          const edgeLine = (x >= 137 && x <= 141) || (x >= 371 && x <= 375);
+          const centerDash = x >= 254 && x <= 258 && v >= 0.06 && v <= 0.42;
+          if (edgeLine || centerDash) {
+            const paintWear = 0.80 + 0.20 * Math.max(-1, Math.min(1, coarse + (rnd() - 0.5) * 0.4));
+            r = r + (214 - r) * paintWear;
+            g = g + (212 - g) * paintWear;
+            b = b + (205 - b) * paintWear;
+            rough = Math.round(205);
+          }
+        } else {
+          // Crushed-basalt gravel shoulder fading into dark volcanic verge
+          const distEdge = x < 128 ? 128 - x : x - 384;
+          const sh = 1 - smooth01(10, 56, distEdge);
+          const speckle = (rnd() - 0.5) * 22;
+          r = 52 + sh * 18 + speckle;
+          g = 51 + sh * 14 + speckle;
+          b = 43 + sh * 12 + speckle;
+          hVal = 0.45 + sh * 0.05 + grain * 0.11;
+          rough = 244;
+        }
+      }
+
+      d[o] = Math.min(255, Math.max(0, Math.round(r)));
+      d[o + 1] = Math.min(255, Math.max(0, Math.round(g)));
+      d[o + 2] = Math.min(255, Math.max(0, Math.round(b)));
+      d[o + 3] = 255;
+      height[idx] = hVal;
+      roughBytes[o] = rough;
+      roughBytes[o + 1] = rough;
+      roughBytes[o + 2] = rough;
+      roughBytes[o + 3] = 255;
+    }
   }
   ctx.putImageData(img, 0, 0);
-  if (kind === 'gravel') {
-    // Two darker wheel tracks.
-    ctx.fillStyle = 'rgba(40,34,26,0.32)';
-    ctx.fillRect(21, 0, 5, h);
-    ctx.fillRect(38, 0, 5, h);
-  } else {
-    // Worn lighter band between the wheel paths on a road with no markings.
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
-    ctx.fillRect(22, 0, 5, h);
-    ctx.fillRect(37, 0, 5, h);
+
+  // Tangent-space normal map derived from road aggregate & curbs/ruts heightfield
+  const nrmBytes = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = Math.max(0, x - 1);
+      const xp = Math.min(size - 1, x + 1);
+      const dhdx = (height[y * size + xp]! - height[y * size + xm]!) * 2.2;
+      const dhdy = (height[yp * size + x]! - height[ym * size + x]!) * 2.2;
+      const len = Math.hypot(dhdx, dhdy, 1);
+      const o = (y * size + x) * 4;
+      nrmBytes[o] = Math.round((-dhdx / len * 0.5 + 0.5) * 255);
+      nrmBytes[o + 1] = Math.round((-dhdy / len * 0.5 + 0.5) * 255);
+      nrmBytes[o + 2] = Math.round((1 / len * 0.5 + 0.5) * 255);
+      nrmBytes[o + 3] = 255;
+    }
   }
-  if (kind === 'marked') {
-    ctx.fillStyle = '#d9d9d2';
-    ctx.fillRect(18, 0, 2, h);
-    ctx.fillRect(44, 0, 2, h);
-    ctx.fillRect(31, 0, 2, Math.round(h / 3));
-  }
-  const tex = new CanvasTexture(canvas);
-  tex.colorSpace = SRGBColorSpace;
-  tex.wrapS = ClampToEdgeWrapping;
-  tex.wrapT = RepeatWrapping;
-  tex.minFilter = LinearMipmapLinearFilter;
-  tex.magFilter = LinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 8;
-  tex.needsUpdate = true;
-  return tex;
+
+  const configure = <T extends Texture>(t: T, isColor: boolean): T => {
+    if (isColor) t.colorSpace = SRGBColorSpace;
+    t.wrapS = ClampToEdgeWrapping;
+    t.wrapT = RepeatWrapping;
+    t.minFilter = LinearMipmapLinearFilter;
+    t.magFilter = LinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = anisotropy;
+    t.needsUpdate = true;
+    return t;
+  };
+
+  const map = configure(new CanvasTexture(canvas), true);
+  const normalMap = configure(new DataTexture(nrmBytes, size, size, RGBAFormat, UnsignedByteType), false);
+  const roughnessMap = configure(new DataTexture(roughBytes, size, size, RGBAFormat, UnsignedByteType), false);
+  return { map, normalMap, roughnessMap };
 }
 
 function lineLength(l: RoadLine): number {
@@ -113,29 +247,46 @@ export class WorldRoads {
 
   constructor(private data: LoadedWorld, private sim: World, anisotropy = 8, private reach = 1, _weatherUniforms?: WeatherUniforms) {
     void _weatherUniforms;
+    const allTextures: Texture[] = [];
     const make = (kind: Kind): MeshPhysicalNodeMaterial => {
-      const map = roadTexture(kind);
-      map.anisotropy = anisotropy;
+      const texSet = makeRoadTextures(kind, Math.min(anisotropy, 8));
+      allTextures.push(texSet.map, texSet.normalMap, texSet.roughnessMap);
       const paved = kind !== 'gravel';
       const mat = new MeshPhysicalNodeMaterial({
-        map,
+        map: texSet.map,
+        normalMap: texSet.normalMap,
+        normalScale: new Vector2(0.55, 0.55),
         transparent: true,
         depthWrite: false,
         roughness: paved ? 0.84 : 0.94,
-        metalness: paved ? 0.04 : 0.0,
-        envMapIntensity: paved ? 1.15 : 0.35,
+        metalness: paved ? 0.03 : 0.0,
+        envMapIntensity: paved ? 1.05 : 0.35,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
       });
-      const mapNode = texture(map);
+      const mapNode = texture(texSet.map);
+      const roughTex = texture(texSet.roughnessMap).sample(uv()).r;
       const rdWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
       const vCol = vertexColor();
-      mat.colorNode = mapNode.sample(uv()).rgb.mul(vCol.rgb).mul(mix(1.0, 0.58, rdWet.mul(paved ? 0.85 : 0.45)));
-      mat.opacityNode = vCol.a;
-      mat.roughnessNode = mix(float(paved ? 0.84 : 0.94), float(paved ? 0.16 : 0.50), rdWet.mul(0.85));
+      const roadMacro = gnoise2Node(positionWorld.xz.div(22.0)).mul(0.65).add(gnoise2Node(positionWorld.xz.div(85.0)).mul(0.35));
+      mat.colorNode = mapNode.sample(uv()).rgb
+        .mul(vCol.rgb)
+        .mul(mix(0.86, 1.14, roadMacro))
+        .mul(mix(1.0, 0.56, rdWet.mul(paved ? 0.85 : 0.45)));
+      if (kind === 'plain') {
+        mat.opacityNode = vCol.a;
+      } else {
+        // Organic noise-feathered rural road shoulder dissolve (keeps carriageway opaque while breaking straight tape edges)
+        const vergeNoise = gnoise2Node(positionWorld.xz.div(1.9));
+        const inVerge = float(1.0).sub(smoothstep(0.85, 0.99, vCol.a));
+        mat.opacityNode = smoothstep(float(0.05), float(0.95), vCol.a.add(vergeNoise.sub(0.5).mul(0.45).mul(inVerge)));
+      }
+      mat.roughnessNode = mix(roughTex, float(paved ? 0.16 : 0.50), rdWet.mul(0.85));
       const vOcRel = positionWorld.sub(cameraPosition);
-      const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), positionWorld.y);
+      const trueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+      const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueY);
+      mat.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
       mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, groundSun))) as never;
       // Build G3: wet paved roads mirror last frame's picture (as a sheen: it is the Fresnel term that makes it strong at low angles).
       if (paved) {
@@ -146,7 +297,7 @@ export class WorldRoads {
       return mat;
     };
     this.materials = { marked: make('marked'), plain: make('plain'), gravel: make('gravel') };
-    this.textures = Object.values(this.materials).map((m) => m.map!);
+    this.textures = allTextures;
     this.group.renderOrder = 2;
   }
 
@@ -208,10 +359,12 @@ export class WorldRoads {
   }
 
   /** Call every frame with the camera position (three axes). `maxBuild` caps how many tiles are turned into meshes per call. */
-  update(camera: { x: number; z: number }, maxBuild = 1): void {
+  update(camera: { x: number; z: number }, maxBuild = 1, camFwd?: { x: number; z: number }): void {
     const g = this.data.grid;
     const cx = camera.x;
     const cy = -camera.z;
+    const sector = camFwd ? quantizeHeadingSector(camFwd.x, -camFwd.z) : null;
+    const tileRadiusM = g.tileM * 0.72;
     const ready: Array<{ t: RoadTile; d: number }> = [];
     for (const [key] of this.data.roads) {
       const tx = key % g.nx;
@@ -248,19 +401,27 @@ export class WorldRoads {
       }
       if (t.state === 'ready' && this.data.heights.has(tx, ty)) ready.push({ t, d });
       if (t.state === 'built') {
-        t.group.visible = true;
-        const sx = t.group.position.x;
-        const sz = t.group.position.z;
-        for (const m of t.nearOnly) {
-          const sphere = m.geometry.boundingSphere!;
-          m.visible = Math.hypot(sx + sphere.center.x - camera.x, sz + sphere.center.z - camera.z) - sphere.radius < ROAD_NEAR_RANGE_M * this.reach;
+        const tileVis = sector
+          ? isBatchInViewSector(g.centreX(tx) - cx, g.centreY(ty) - cy, tileRadiusM, sector.fwdE, sector.fwdN, 1600)
+          : true;
+        t.group.visible = tileVis;
+        if (tileVis) {
+          const sx = t.group.position.x;
+          const sz = t.group.position.z;
+          for (const m of t.nearOnly) {
+            const sphere = m.geometry.boundingSphere!;
+            m.visible = Math.hypot(sx + sphere.center.x - camera.x, sz + sphere.center.z - camera.z) - sphere.radius < ROAD_NEAR_RANGE_M * this.reach;
+          }
         }
       }
     }
     ready.sort((a, b) => a.d - b.d);
     for (let i = 0; i < ready.length && i < maxBuild; i++) {
-      this.build(ready[i]!.t);
-      ready[i]!.t.group.visible = true;
+      const tile = ready[i]!.t;
+      this.build(tile);
+      tile.group.visible = sector
+        ? isBatchInViewSector(g.centreX(tile.tx) - cx, g.centreY(tile.ty) - cy, tileRadiusM, sector.fwdE, sector.fwdN, 1600)
+        : true;
     }
   }
 

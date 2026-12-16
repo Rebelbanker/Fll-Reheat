@@ -336,7 +336,7 @@ describe('building batches', () => {
 
   it('draws a big building from far away and a small one only close up', () => {
     const big = oneBuilding(0b000); // class A, 36 km
-    const small = oneBuilding(0b011); // class D, 6 km
+    const small = oneBuilding(0b011); // class D, 8 km
     const farFromBig = { x: big.x + 30000, y: big.y };
     const b1 = new WorldBuildings(big.world, flat);
     b1.update({ x: farFromBig.x, z: -farFromBig.y }, 100);
@@ -344,7 +344,7 @@ describe('building batches', () => {
     const b2 = new WorldBuildings(small.world, flat);
     b2.update({ x: small.x + 3000, z: -small.y }, 100);
     expect(b2.stats().instancesVisible).toBe(1);
-    b2.update({ x: small.x + 9000, z: -small.y }, 100);
+    b2.update({ x: small.x + 11000, z: -small.y }, 100);
     expect(b2.stats().instancesVisible).toBe(0);
   });
 
@@ -355,8 +355,8 @@ describe('building batches', () => {
     box.prime(o.x, o.y);
     house.prime(o.x, o.y);
     const tris = (b: WorldBuildings) => (b.group.children[0] as import('three').InstancedMesh).geometry.getAttribute('position').count / 3;
-    expect(tris(box)).toBe(10);
-    expect(tris(house)).toBe(14);
+    expect(tris(box)).toBe(26);
+    expect(tris(house)).toBe(20);
   });
 
   it('takes building height from the sim near the airfield, so it stands on the levelled ground', () => {

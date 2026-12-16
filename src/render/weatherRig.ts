@@ -1,19 +1,19 @@
 import {
   Color, DataTexture, DirectionalLight, FogExp2, HalfFloatType, HemisphereLight, LinearFilter, Matrix4, Mesh, NearestFilter,
-  RGBAFormat, Scene, SphereGeometry, UnsignedByteType, Vector2, Vector3, Vector4, type PerspectiveCamera,
+  RGBAFormat, SphereGeometry, UnsignedByteType, Vector2, Vector3, Vector4, type PerspectiveCamera, type Scene,
 } from 'three';
 import { QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import { uniform } from 'three/tsl';
 import { BASE_HAZE_FOG, DEFAULT_WEATHER_ID, WeatherSystem, cloudThickness, cloudTop, layerNoise, nextWeatherId, smoothstep, weatherPreset, type WeatherMap, type WeatherState } from '../sim';
 import {
   createCloudCompositeMaterial, createCloudDenoiseMaterial, createCloudMarchMaterial,
-  type CloudCompositeNodes, type CloudDenoiseNodes,
+  type CloudCompositeNodes, type CloudDenoiseNodes, type CloudMarchNodes,
 } from './cloudShader';
 import { getCloudVolumeTextures, sampleShapeVolume3D, upgradeCloudVolumesWebGPU, type CloudVolumeTextures } from './cloudVolumes';
 import type { Ocean } from './ocean';
 import type { SeaState } from './oceanSpectrum';
 import { Rain } from './rain';
-import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, updateSkySunStrength } from './sky';
+import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
 import { makeWeatherUniforms, setCloudLayers, weatherMapTexture, type WeatherUniforms } from './weatherUniforms';
@@ -23,10 +23,11 @@ const SUN_LIGHT_LOW = new Color('#ff9a55');
 const HEMI_SKY_DAY = new Color('#c3d6ee');
 const HEMI_SKY_NIGHT = new Color('#27385a');
 const HEMI_SKY_DUSK = new Color('#e8b48e');
-const HEMI_GROUND_DAY = new Color('#5d594b');
+const HEMI_GROUND_DAY = new Color('#2a2e32');
 const HEMI_GROUND_NIGHT = new Color('#14161c');
 const GRADE_LOW_SUN = new Color(1.0, 0.7, 0.48);
 const GRADE_NIGHT = new Color(0.55, 0.7, 1.0);
+const FLASH_COLOR = new Color('#cfe4ff');
 
 // The weather as the player sees it. The simulation owns the weather itself (src/sim/weather.ts: wind, cloud layers, rain); this module is the
 // bridge to the picture. Every frame it hands the cloud layers to the TSL nodes, tints the sky, haze and sea for the weather, dims the sun when
@@ -158,6 +159,8 @@ export class WeatherRig {
   /** Test switch (Build G3): 0 to 1, makes the ground and air wet whatever the weather (for looking at wet-ground reflections without waiting for a shower). */
   wetForce = 0;
   private inCloud = 0;
+  private lightningFlash = 0;
+  private cloudVeilCol = new Color('#dce4ee');
   private localHaze = 1;
   private localLabel = '';
   private seaSwapInS: number | null = null;
@@ -166,9 +169,9 @@ export class WeatherRig {
   private steps: number;
   private readonly uCloudCfg = uniform(new Vector4(44, 4, 0.35, 1.0));
 
-  // Volumetric cloud pipeline (Pass 1 MRT raymarch -> Pass 2 MRT denoise + TAA -> Pass 3 composite).
-  private readonly cloudMarchScene = new Scene();
-  private readonly cloudMarchMesh: Mesh;
+  // Volumetric cloud pipeline (Pass 1 checkerboard MRT raymarch -> Pass 2 MRT temporal denoise + TAA -> Pass 3 composite).
+  private readonly cloudMarch: CloudMarchNodes;
+  private readonly cloudMarchQuad: QuadMesh;
   private readonly cloudDenoiseQuad: QuadMesh;
   private readonly cloudDenoise: CloudDenoiseNodes;
   private readonly cloudComposite: CloudCompositeNodes;
@@ -202,11 +205,9 @@ export class WeatherRig {
 
     const sphereGeo = new SphereGeometry(CLOUD_RADIUS_M, 48, 24);
 
-    // Pass 1: volumetric TSL MRT raymarch
-    const marchMat = createCloudMarchMaterial(this.uCloudCfg);
-    this.cloudMarchMesh = new Mesh(sphereGeo, marchMat);
-    this.cloudMarchMesh.frustumCulled = false;
-    this.cloudMarchScene.add(this.cloudMarchMesh);
+    // Pass 1: half-width checkerboard volumetric TSL MRT raymarch
+    this.cloudMarch = createCloudMarchMaterial(this.uCloudCfg);
+    this.cloudMarchQuad = new QuadMesh(this.cloudMarch.material);
 
     // Pass 2: MRT spatial 3x3 bilateral denoise + variance-bounded camera-reprojected TAA
     this.cloudDenoise = createCloudDenoiseMaterial(DUMMY_BLACK);
@@ -268,32 +269,35 @@ export class WeatherRig {
     const fullW = Math.max(this.vpSize.x, 2);
     const fullH = Math.max(this.vpSize.y, 2);
     const scale = Math.min(tier.scale, tier.maxW / fullW, tier.maxH / fullH);
-    const cw = Math.max(Math.round(fullW * scale), 120);
+    const cw = Math.max(Math.round(fullW * scale) & ~1, 120);
+    const rawW = cw >> 1;
     const ch = Math.max(Math.round(fullH * scale), 68);
 
-    if (!this.cloudRawRT || !this.cloudHistRT || this.cloudRawRT.width !== cw || this.cloudRawRT.height !== ch) {
+    if (!this.cloudRawRT || !this.cloudHistRT || this.cloudRawRT.width !== rawW || this.cloudRawRT.height !== ch) {
       this.cloudRawRT?.dispose();
       this.cloudHistRT?.[0].dispose();
       this.cloudHistRT?.[1].dispose();
-      const makeMrt = (depthFilter: typeof NearestFilter | typeof LinearFilter) => {
-        const rt = new RenderTarget(cw, ch, {
+      const makeMrt = (w: number, h: number, colFilter: typeof NearestFilter | typeof LinearFilter, depthFilter: typeof NearestFilter | typeof LinearFilter) => {
+        const rt = new RenderTarget(w, h, {
           count: 2,
           type: HalfFloatType,
           format: RGBAFormat,
           depthBuffer: false,
           stencilBuffer: false,
-          minFilter: LinearFilter,
-          magFilter: LinearFilter,
+          minFilter: colFilter,
+          magFilter: colFilter,
           generateMipmaps: false,
         });
         rt.textures[0]!.name = 'output';
         rt.textures[1]!.name = 'dist';
+        rt.textures[0]!.minFilter = colFilter;
+        rt.textures[0]!.magFilter = colFilter;
         rt.textures[1]!.minFilter = depthFilter;
         rt.textures[1]!.magFilter = depthFilter;
         return rt;
       };
-      this.cloudRawRT = makeMrt(NearestFilter);
-      this.cloudHistRT = [makeMrt(LinearFilter), makeMrt(LinearFilter)];
+      this.cloudRawRT = makeMrt(rawW, ch, NearestFilter, NearestFilter);
+      this.cloudHistRT = [makeMrt(cw, ch, LinearFilter, LinearFilter), makeMrt(cw, ch, LinearFilter, LinearFilter)];
       this.cloudHistIdx = 0;
       this.cloudHasHistory = false;
       this.cloudDenoise.uCloudRaw.value = this.cloudRawRT.textures[0]!;
@@ -306,7 +310,8 @@ export class WeatherRig {
     this.tmpCurrViewRot.elements[13] = 0;
     this.tmpCurrViewRot.elements[14] = 0;
     this.tmpCurrVP.multiplyMatrices(camera.projectionMatrix, this.tmpCurrViewRot);
-    this.cloudDenoise.uInvCurrVP.value.copy(this.tmpCurrVP).invert();
+    const invCurr = this.cloudDenoise.uInvCurrVP.value.copy(this.tmpCurrVP).invert();
+    this.cloudMarch.uInvCurrVP.value.copy(invCurr);
 
     this.tmpCamDelta.subVectors(camera.position, this.prevCamPos);
     const validHist = this.cloudHasHistory && this.tmpCamDelta.lengthSq() < 2500 * 2500;
@@ -322,22 +327,27 @@ export class WeatherRig {
     const readRT = this.cloudHistRT[this.cloudHistIdx]!;
     const writeIdx = this.cloudHistIdx ^ 1;
     const writeRT = this.cloudHistRT[writeIdx]!;
+    const parity = this.cloudFrame & 1;
 
     this.uniforms.uWxFrame.value = this.cloudFrame;
     syncWeatherTslNodes(this.uniforms);
+    this.cloudMarch.uFullSize.value.set(cw, ch);
+    this.cloudMarch.uCloudParity.value = parity;
+    this.cloudMarch.uCamAlt.value = camera.position.y;
     this.cloudDenoise.uCloudHist.value = readRT.textures[0]!;
     this.cloudDenoise.uCloudHistDepth.value = readRT.textures[1]!;
     this.cloudDenoise.uHasHistory.value = validHist ? 1 : 0;
     this.cloudDenoise.uCloudTexel.value.set(1 / cw, 1 / ch);
+    this.cloudDenoise.uFullSize.value.set(cw, ch);
+    this.cloudDenoise.uCloudParity.value = parity;
     this.cloudComposite.uCloudSmooth.value = writeRT.textures[0]!;
     this.cloudComposite.uCloudDepth.value = writeRT.textures[1]!;
-    this.cloudMarchMesh.position.copy(camera.position);
 
     const prevRT = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = true;
     renderer.setRenderTarget(this.cloudRawRT);
-    renderer.render(this.cloudMarchScene, camera);
+    this.cloudMarchQuad.render(renderer);
     renderer.setRenderTarget(writeRT);
     this.cloudDenoiseQuad.render(renderer);
     renderer.setRenderTarget(prevRT);
@@ -385,6 +395,24 @@ export class WeatherRig {
 
   get changing(): boolean {
     return this.system.changing;
+  }
+
+  /** Set transient lightning sky/sun ambient flash (0..1) from LightningSystem. */
+  setLightningFlash(flash: number): void {
+    this.lightningFlash = Math.max(0, Math.min(1, flash));
+  }
+
+  /** Normalized cloud-interior milk-out factor (0 in clear air .. 1 deep in dense cloud core). */
+  get cloudInterior(): number {
+    return smoothstep(0.38, 0.94, this.inCloud);
+  }
+
+  /** Sun/lightning-aware tint for the camera cloud-interior veil. */
+  get cloudVeilColor(): Color {
+    const dayScale = (0.14 + 0.86 * SKY_LIGHT.day) * (0.68 + 0.32 * this.sunVisCam);
+    this.cloudVeilCol.copy(CLOUD_FOG_COLOUR).multiplyScalar(dayScale);
+    if (this.lightningFlash > 0.01) this.cloudVeilCol.lerp(FLASH_COLOR, Math.min(0.75, this.lightningFlash * 0.75));
+    return this.cloudVeilCol;
   }
 
   /** Move to another weather: the sky, wind and rain blend over about eight seconds; the sea changes in the middle of that. */
@@ -533,10 +561,12 @@ export class WeatherRig {
     // Colours of the sky, the haze, the sea's reflection and the sun's light (these shared colours drive the sky, the sea and the fog together).
     // Broken cloud leaves crisp blue between the clouds, so the sky only greys as the deck closes nearly solid.
     applySkyWeather(Math.pow(this.overcast, 2.7), this.wet, this.sunVisCam);
+    updateSkyViewLut(camUp, Math.max(0.6, Math.min(2.2, this.localHaze)));
 
     // Fog: crisp outside clouds; thin wispy cloud edges stay transparent; only deep inside a dense cloud core does IMC mist build.
+    const base = BASE_FOG * this.localHaze * (1 + 3.2 * this.rainNow);
+    atmoUniforms.hazeDensity.value = base;
     if (this.fog) {
-      const base = BASE_FOG * this.localHaze * (1 + 3.2 * this.rainNow);
       const core = smoothstep(0.24, 0.90, this.inCloud);
       this.fog.density = base + CLOUD_FOG * core * core * core;
       this.fog.color.copy(HORIZON);
@@ -547,16 +577,31 @@ export class WeatherRig {
       }
     }
 
-    // Light on the aircraft and the things around it: the sun is dimmed by cloud in front of it, the sky lights what the sun does not.
+    // Light on the aircraft and the things around it: cinematic high-contrast sun-to-sky ratio so ridges and cloud-gap pools pop.
     const light = SKY_LIGHT;
+    const flashBoost = this.lightningFlash;
     if (this.sunLight) {
-      this.sunLight.intensity = 3.1 * this.sunVis * (1 - 0.15 * this.wet) * light.beam;
-      this.sunLight.color.copy(SUN_LIGHT_DAY).lerp(SUN_LIGHT_LOW, light.warmth * 0.9);
+      this.sunLight.intensity = 4.25 * this.sunVis * (1 - 0.16 * this.wet) * light.beam + flashBoost * 1.6;
+      const phys = physicalSkyRatio();
+      if (phys) {
+        // Build C5a: the daylight colour scaled by how the physical atmosphere reddens the sun (1 at the default afternoon).
+        this.sunLight.color.setRGB(SUN_LIGHT_DAY.r * phys.sunTintRatio[0], SUN_LIGHT_DAY.g * phys.sunTintRatio[1], SUN_LIGHT_DAY.b * phys.sunTintRatio[2]);
+      } else {
+        this.sunLight.color.copy(SUN_LIGHT_DAY).lerp(SUN_LIGHT_LOW, light.warmth * 0.9);
+      }
+      if (flashBoost > 0.01) this.sunLight.color.lerp(FLASH_COLOR, Math.min(0.7, flashBoost));
     }
     if (this.hemi) {
       // The sky keeps lighting things for a while after sunset, then only a little moon- and starlight is left.
-      this.hemi.intensity = 1.5 * lerp(0.82, 1, this.sunVis) * (1 - 0.18 * this.wet) * (0.11 + 0.89 * light.day);
-      this.hemi.color.copy(HEMI_SKY_DAY).lerp(HEMI_SKY_NIGHT, 1 - light.day).lerp(HEMI_SKY_DUSK, light.twilight * 0.35);
+      this.hemi.intensity = 1.05 * lerp(0.76, 1, this.sunVis) * (1 - 0.16 * this.wet) * (0.11 + 0.89 * light.day) + flashBoost * 1.1;
+      this.hemi.color.copy(HEMI_SKY_DAY);
+      const physHemi = physicalSkyRatio();
+      if (physHemi) {
+        // The sky's mean colour follows the sun's height too (bluer at noon, warmer near the horizon).
+        this.hemi.color.setRGB(HEMI_SKY_DAY.r * physHemi.ambient[0], HEMI_SKY_DAY.g * physHemi.ambient[1], HEMI_SKY_DAY.b * physHemi.ambient[2]);
+      }
+      this.hemi.color.lerp(HEMI_SKY_NIGHT, 1 - light.day).lerp(HEMI_SKY_DUSK, light.twilight * (physHemi ? 0.2 : 0.35));
+      if (flashBoost > 0.01) this.hemi.color.lerp(FLASH_COLOR, Math.min(0.65, flashBoost * 0.65));
       this.hemi.groundColor.copy(HEMI_GROUND_DAY).lerp(HEMI_GROUND_NIGHT, 1 - light.day);
     }
     updateSkySunStrength(1 - 0.5 * this.wet);
@@ -565,7 +610,7 @@ export class WeatherRig {
     f.camera.getWorldDirection(this.forward);
     const u = this.uniforms;
     setCloudLayers(u, sys, this.sunEnu, camE, camN);
-    u.uWxLight.value.set(0.52, (1 - 0.14 * this.overcast - 0.1 * this.wet) * lerp(0.13, 1, light.day), 0.4, this.wet);
+    u.uWxLight.value.set(0.36, (1 - 0.14 * this.overcast - 0.1 * this.wet) * lerp(0.13, 1, light.day), 0.4, this.wet);
     // The ground and sea go orange as the sun gets low, and blue-grey at night (the photo of the ground is a sunlit picture, so it is only tinted).
     u.uWxGrade.value.setRGB(1, 1, 1).lerp(GRADE_LOW_SUN, light.warmth * 0.75).lerp(GRADE_NIGHT, light.night * 0.9);
     u.uWxTint.value.copy(SUN_TINT);
@@ -583,11 +628,26 @@ export class WeatherRig {
     wxTslUniforms.bowForce.value = this.bowForce;
     this.clouds.position.copy(cam);
 
-    // Rain.
-    if (this.opts.rain) {
+    // Rain & cloud-interior condensation wisps.
+    const wisp = this.cloudInterior * 0.78;
+    if (this.opts.rain || wisp > 0.05) {
       const w = sys.meanWind(Math.max(camUp, 10));
       this.windVec.set(w.east, 0, -w.north);
-      this.rain.update(cam, this.windVec, this.camVel, this.clock, this.rainNow, this.forward, (2 * Math.tan(fov / 2)) / Math.max(f.viewportPx, 1), 0.45 + 0.55 * this.sunVisCam);
+      const rainAmt = this.opts.rain ? this.rainNow : 0;
+      const rainLight = Math.max(0.14, (0.45 + 0.55 * this.sunVisCam) * (0.16 + 0.84 * light.day) + flashBoost * 0.6);
+      this.rain.update(
+        cam,
+        this.windVec,
+        this.camVel,
+        this.clock,
+        rainAmt,
+        this.forward,
+        (2 * Math.tan(fov / 2)) / Math.max(f.viewportPx, 1),
+        rainLight,
+        wisp,
+      );
+    } else {
+      this.rain.mesh.visible = false;
     }
   }
 }

@@ -1,16 +1,18 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh, PlaneGeometry,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh,
   RepeatWrapping, SRGBColorSpace,
 } from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  cameraPosition, clamp, float, Fn, length, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture,
+  cameraPosition, clamp, float, Fn, length, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
   transformNormalToView, uv, vec2, vec3, vertexColor,
 } from 'three/tsl';
 import { clamp as mathClamp, smoothstep as mathSmoothstep, type World } from '../sim';
 import { groundNoiseTexture, groundNormalTexture } from './groundDetail';
 import { fbm } from './noise';
+import { buildOceanDiscGeometry } from './ocean';
 import type { WeatherUniforms } from './weatherUniforms';
+import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import type { TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
@@ -235,7 +237,9 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   const cliffTint = mix(baseCol, baseCol.mul(basaltTex), slopeBasalt.mul(0.70)).toVar();
 
   const vOcRel = positionWorld.sub(cameraPosition);
-  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), positionWorld.y);
+  const trueAlt = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueAlt);
+  material.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
   material.colorNode = cliffTint
     .mul(wxCloudShadowTintNode(groundSun))
     .mul(mix(1.0, 0.70, sf2Wet.mul(0.55).add(sf2Puddle.mul(0.35))));
@@ -261,9 +265,11 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   group.add(buildSkirt(world, half));
 
   // Sea: drawn first and kept out of the depth buffer (see the note at the top of this file).
+  const seaMat = new MeshBasicNodeMaterial({ color: new Color(SEA_COLOUR), depthTest: false, depthWrite: false, fog: true });
+  seaMat.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
   const sea = new Mesh(
-    new PlaneGeometry(400000, 400000).rotateX(-Math.PI / 2),
-    new MeshBasicNodeMaterial({ color: new Color(SEA_COLOUR), depthTest: false, depthWrite: false, fog: true }),
+    buildOceanDiscGeometry(240000, 48, 36),
+    seaMat,
   );
   sea.position.y = 0;
   sea.renderOrder = -500; // after the sky (-1000), before everything else
@@ -329,7 +335,9 @@ function buildSkirt(world: World, half: number): Mesh {
   g.computeVertexNormals();
   const skirtNormals = g.getAttribute('normal');
   for (let i = 0; i < n * n; i++) if (wetVertex[i]) skirtNormals.setXYZ(vi[i]!, 0, 1, 0);
-  const mesh = new Mesh(g, new MeshStandardNodeMaterial({ vertexColors: true }));
+  const skirtMat = new MeshStandardNodeMaterial({ vertexColors: true });
+  skirtMat.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
+  const mesh = new Mesh(g, skirtMat);
   mesh.frustumCulled = false;
   return mesh;
 }

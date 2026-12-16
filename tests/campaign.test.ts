@@ -232,8 +232,8 @@ describe('Operation Northern Watch — 200 NM -> 12 NM & Egilsstaðir HOT -> Rey
   });
 
   it('builds all 7 Developer Stage-Jump presets cleanly and formats the Zulu campaign clock', () => {
-    expect(formatCampaignClock(0).full).toBe('14 MAY 1986 · 06:00Z (T+0h)');
-    expect(formatCampaignClock(12).full).toBe('14 MAY 1986 · 18:00Z (T+12h)');
+    expect(formatCampaignClock(0).full).toBe('14 MAR 1986 · 06:00Z (T+0h)');
+    expect(formatCampaignClock(12).full).toBe('14 MAR 1986 · 18:00Z (T+12h)');
     for (const st of DEV_CAMPAIGN_STAGES) {
       const c = createCampaignAtStage(st.id, 'normal', 1986);
       expect(c.version).toBe(4);

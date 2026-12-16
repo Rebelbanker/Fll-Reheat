@@ -7,5 +7,6 @@ shots/
 __pycache__/
 preview/
 Play-SF2-Modern.html
-world/
+/world/
 world-preview/
+assets/src/

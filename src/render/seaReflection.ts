@@ -4,9 +4,10 @@ import {
 } from 'three';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
 import {
-  Break, clamp, floor, float, Fn, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, texture, uniform, vec2, vec3, vec4, viewportUV,
+  Break, clamp, floor, float, Fn, mix, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, texture, uniform, vec2, vec3, vec4, viewportUV,
 } from 'three/tsl';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { retireTarget } from './retireTargets';
 
 // Sea reflections (Build G2).
 //
@@ -21,13 +22,13 @@ import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 // The camera has only moved a little between two frames, and the reprojection uses both cameras exactly, so one frame of lag is not
 // visible. (After a cut, or when the picture changes size, the copy is switched off for a frame.)
 
-/** Steps of the ray (growing strides: the first is 6 m, the last about 17 km). */
-const STEPS = 22;
-const FIRST_STEP_M = 6;
-const GROWTH = 1.42;
-const GROUND_STEPS = 20;
-const GROUND_FIRST_STEP_M = 1.2;
-const GROUND_GROWTH = 1.5;
+/** Steps of the ray (growing strides: 7.5 m out to ~9.5 km). */
+const STEPS = 16;
+const FIRST_STEP_M = 7.5;
+const GROWTH = 1.61;
+const GROUND_STEPS = 15;
+const GROUND_FIRST_STEP_M = 1.4;
+const GROUND_GROWTH = 1.74;
 /** A surface must stand this much above the wet plane (plus a share of the distance, for the half-size copy's depth error) to be mirrored. */
 const GROUND_RISE_M = 0.3;
 const GROUND_RISE_SLOPE = 0.003;
@@ -54,15 +55,24 @@ export const seaReflUniforms = {
   debug: uniform(0),
 };
 
-/** A smooth (bilinear) colour read from the old picture. The picture itself is read texel by texel, because its alpha is a distance and must never be blended. */
+/**
+ * A smooth (bilinear) colour read from the old picture. The picture itself is read texel by texel, because its alpha is a distance and must never be
+ * blended. The position, the texel it falls in and the four reads are each computed once (`toVar`): written as one nested expression, the shader compiler
+ * repeats the position arithmetic at every use, the texel number and the blend weight then disagree a little at some positions, and the far sea showed
+ * evenly spaced bands of a different brightness just below the horizon (found in Build C5-sea; the mean of the read also came out 3 to 6 levels too bright).
+ */
 const smoothColour = Fn(([uv]: [TslVal]) => {
-  const f = uv.mul(seaReflUniforms.res).sub(0.5);
-  const i0 = floor(f);
-  const fr = f.sub(i0);
-  const px = (dx: number, dy: number) => texSampleLod(seaReflUniforms.tex, i0.add(vec2(dx + 0.5, dy + 0.5)).div(seaReflUniforms.res), 0.0).rgb;
-  const top = px(0, 0).mix(px(1, 0), fr.x);
-  const bottom = px(0, 1).mix(px(1, 1), fr.x);
-  return top.mix(bottom, fr.y);
+  const last = seaReflUniforms.res.sub(1.0);
+  const pos = clamp(uv.mul(seaReflUniforms.res).sub(0.5), vec2(0.0), last).toVar();
+  const base = floor(pos).toVar();
+  const fr = pos.sub(base).toVar();
+  const at = (dx: number, dy: number): TslVal =>
+    texSampleLod(seaReflUniforms.tex, min(base.add(vec2(dx, dy)), last).add(0.5).div(seaReflUniforms.res), 0.0).rgb.toVar();
+  const a0 = at(0, 0);
+  const a1 = at(1, 0);
+  const b0 = at(0, 1);
+  const b1 = at(1, 1);
+  return mix(mix(a0, a1, fr.x), mix(b0, b1, fr.x), fr.y);
 });
 
 /**
@@ -78,16 +88,20 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
   const out = vec4(0.0).toVar();
   If(seaReflUniforms.on.greaterThan(0.5), () => {
     const pd = p.add(seaReflUniforms.delta).toVar();
+    const pdView = seaReflUniforms.rotT.mul(vec4(pd, 0.0)).xyz.toVar();
+    const rView = seaReflUniforms.rotT.mul(vec4(r, 0.0)).xyz.toVar();
     const hit = float(0.0).toVar();
     const hitUv = vec2(0.0).toVar();
     const hitFade = float(1.0).toVar();
-    Loop(steps, ({ i }) => {
+    const t = float(firstStepM).toVar();
+    Loop(steps, () => {
       If(hit.greaterThan(0.5), () => {
         Break();
       });
-      const t = float(firstStepM).mul(pow(float(growth), float(i)));
-      const q = pd.add(r.mul(t));
-      const v = seaReflUniforms.rotT.mul(vec4(q, 0.0)).xyz;
+      const v = pdView.add(rView.mul(t)).toVar();
+      If(v.z.greaterThanEqual(-1.0).and(rView.z.greaterThanEqual(0.0)), () => {
+        Break();
+      });
       If(v.z.lessThan(-1.0), () => {
         const uv = getScreenPosition(v, seaReflUniforms.proj);
         const edge = min(min(uv.x, uv.y), min(float(1.0).sub(uv.x), float(1.0).sub(uv.y)));
@@ -107,6 +121,7 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
           });
         });
       });
+      t.mulAssign(growth);
     });
 
     If(hit.greaterThan(0.5), () => {
@@ -133,10 +148,8 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
           const bx = float(1.25).div(seaReflUniforms.res.x);
           const by = float(1.25).div(seaReflUniforms.res.y);
           const blur = smoothColour(uv.add(vec2(bx, by)))
-            .add(smoothColour(uv.add(vec2(bx.negate(), by))))
-            .add(smoothColour(uv.add(vec2(bx, by.negate()))))
-            .add(smoothColour(uv.add(vec2(bx.negate(), by.negate()))))
-            .mul(0.25);
+            .add(smoothColour(uv.sub(vec2(bx, by))))
+            .mul(0.5);
           out.assign(vec4(blur, float(1.0).sub(smoothstep(0.0, 0.55, over))));
           why.assign(over.greaterThan(0.55).select(float(2.0), float(0.0)));
         }).Else(() => {
@@ -213,7 +226,7 @@ export class SeaReflection {
 
   /** Match the size of the main picture: the copy is half as wide and half as tall. */
   resize(w: number, h: number): void {
-    this.target?.dispose();
+    retireTarget(this.target);
     const cw = Math.max(Math.round(w / 2), 16);
     const ch = Math.max(Math.round(h / 2), 16);
     this.size.set(cw, ch);

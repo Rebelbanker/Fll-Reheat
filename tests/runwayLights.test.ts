@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LIGHT_CUTOFF, LIGHT_FULL_M, LIGHT_HAZE_REACH, LIGHT_MIN_PX, buildApproachStrobeSprites, buildRunwayLightSprites,
-  lightGlow, lightHazeTransmission, lightIntensity, lightRangeM, runwayLightMaterial,
+  LIGHT_CUTOFF, LIGHT_FULL_M, LIGHT_HAZE_REACH, LIGHT_MIN_PX, approachStrobeMaterial, buildApproachStrobeSprites,
+  buildRunwayLightSprites, lightGlow, lightHazeTransmission, lightIntensity, lightRangeM, runwayLightMaterial,
 } from '../src/render/runwayLights';
 import { hazeVisibilityM } from '../src/sim';
 
@@ -63,9 +63,13 @@ describe('runway light shader', () => {
     expect(LIGHT_MIN_PX).toBeGreaterThan(0);
     const m = runwayLightMaterial();
     expect(m.fog).toBe(false);
-    expect(m.depthWrite).toBe(true);
+    expect(m.depthWrite).toBe(false);
     expect(m.transparent).toBe(true);
     expect(m.fragmentNode).toBeDefined();
+
+    const s = approachStrobeMaterial();
+    expect(s.depthWrite).toBe(false);
+    expect(s.fragmentNode).toBeDefined();
 
     const lights = buildRunwayLightSprites(new Float32Array([0, 10, 0, 10, 10, 0]), new Float32Array([1, 1, 1, 1, 0, 0]));
     expect(lights.count).toBe(2);

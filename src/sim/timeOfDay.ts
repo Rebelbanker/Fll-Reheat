@@ -1,12 +1,14 @@
+import { MARCH_1986_SEASON } from './season';
+
 // Time of day: where the sun is, and how much light, sky colour and warmth that means. Pure maths (no drawing), so it is tested on its own.
-// The place is Iceland (the first theatre) at the start of September, which is what gives a low sun and long evenings.
+// The place is Iceland (the first theatre) in mid-March 1986, giving a low Arctic sun (~11.3 h daylight).
 
 const DEG = Math.PI / 180;
 
 /** Latitude of the theatre (Keflavik is 64°N). */
 export const LATITUDE_DEG = 64;
-/** Where the sun stands north or south of the equator at the date the game is set (early September). */
-export const DECLINATION_DEG = 4;
+/** Where the sun stands north or south of the equator in mid-March 1986. */
+export const DECLINATION_DEG = MARCH_1986_SEASON.declinationDeg;
 
 export interface SunPosition {
   /** Compass bearing of the sun, degrees clockwise from north. */
@@ -65,13 +67,13 @@ export interface TimeOfDayPreset {
   blurb: string;
 }
 
-/** The choices on the quick-start screen. The afternoon is the sun the game always had (about 24° up in the south-west). */
+/** The choices on the quick-start screen for mid-March 1986 Iceland daylight. */
 export const TIME_OF_DAY_PRESETS: readonly TimeOfDayPreset[] = [
-  { id: 'dawn', label: 'Dawn', hour: 5.9, blurb: 'Sun just up in the east, long shadows, a pale orange horizon.' },
-  { id: 'morning', label: 'Morning', hour: 8.5, blurb: 'Clean, bright light from the south-east.' },
-  { id: 'midday', label: 'Midday', hour: 12.5, blurb: 'Sun at its highest, due south, about 30° up.' },
-  { id: 'afternoon', label: 'Afternoon', hour: 14.5, blurb: 'The usual low sun in the south-west.' },
-  { id: 'dusk', label: 'Dusk', hour: 18.2, blurb: 'Sun on the horizon in the west, a red sky and long evening light.' },
+  { id: 'dawn', label: 'Dawn', hour: 6.6, blurb: 'March sunrise in the east, long shadows, pale orange horizon.' },
+  { id: 'morning', label: 'Morning', hour: 9.0, blurb: 'Clean, low Arctic light from the south-east.' },
+  { id: 'midday', label: 'Midday', hour: 12.5, blurb: 'March sun at its highest, due south, about 23° up.' },
+  { id: 'afternoon', label: 'Afternoon', hour: 14.5, blurb: 'Low March sun in the south-west, about 18° up.' },
+  { id: 'dusk', label: 'Dusk', hour: 17.3, blurb: 'Sun on the western horizon, red late-winter twilight.' },
 ];
 
 export const DEFAULT_TIME_OF_DAY_ID = 'afternoon';

@@ -6,7 +6,7 @@ import type { CarriedStore, WeaponSpec } from '../weapons';
 import { Battlespace, blankObject, type BattleEntity, type SensorUnit } from '../battle/battlespace';
 import { engineHeat } from '../battle/sensorCheck';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
-import { observeHeat, observeSun, sunInCone, type SensedObject } from '../sensors/observe';
+import { observeHeat, observeSun, sunInCone } from '../sensors/observe';
 import { angleBetween, rotateTowards } from '../sensors/seeker';
 import { Rng } from '../battle/rng';
 import { transmission } from '../sensors/transmission';
@@ -34,9 +34,9 @@ import type { RunwaySpec } from '../world';
 import { QraDirector, type QraBaseConfig } from './qraDirector';
 import { createAiCasState, stepAiCas, type AiCasRole } from './aiCas';
 import { createFighterAi, fighterAiSpecFor, selectFighterTarget, stepFighterAi, type FighterAiState, type FighterTargetCandidate } from './fighterAi';
-import { NAVAL_RADAR_SPECS, NavalRadarNetwork, type NavalTrackedAircraft } from './navalRadar';
+import { NAVAL_RADAR_SPECS, NavalRadarNetwork } from './navalRadar';
 import { SovietIads, sovietBranchForFighterId } from './sovietIads';
-import { NATO_RADAR_SPECS, NatoIads, type NatoAwacsUnit } from './natoIads';
+import { NATO_RADAR_SPECS, NatoIads } from './natoIads';
 import type { AaaSpotReport } from './navalGuns';
 import { SOVIET_VESSEL_SPECS } from './navalSpecs';
 import {
@@ -51,6 +51,10 @@ import { addBlow, cameFrom, clockAndHeight, type BlowKind, type PlayerBlow } fro
 import { aircraftHasRwr, carriesDecoy, countermeasuresLeftOf, dispenseDecoy, stepAiCrews } from './aiCrewCm';
 import { aiIlluminating, checkMissileFuzeAgainstAirframe, computeGuidanceCommand, firedByAi, updateAgMissileTarget } from './combatGuidance';
 import { stepCombatGuns, type PlayerGunRuntime } from './combatGuns';
+import { resolveAircraftGun } from '../avionics/aircraftTraits';
+import { listAgMissilesOnBoard, listAirToAirStores, pickBalancedAgMissileStore, selectNextAgWeaponSlot } from './engagementWeapons';
+import { stepEngagementIads } from './engagementIadsStep';
+import { computeSamBurstGeometry } from './engagementDamage';
 
 export type MasterMode = 'nav' | 'aa' | 'ag';
 
@@ -173,6 +177,8 @@ export class Engagement {
   private readonly windAt: (p: Vec3, t: number) => Vec3;
   private readonly hostileWeapons: ReadonlyMap<string, WeaponSpec>;
   private readonly playerAircraftId: string;
+  /** Pilot id for the local player in the battlespace (defaults to `'me'`, parameterizable for multiplayer). */
+  readonly localPilotId: string;
   /** Whether Soviet AI fighters may engage and fire missiles/guns (false during peacetime Turn 1). */
   hostilitiesOpen: boolean;
   /** Live radar-guided AAA UIDs currently tracking the player (from NavalGunSystem). */
@@ -209,25 +215,18 @@ export class Engagement {
     this.playerSpec = o.playerDamage ?? null;
     this.playerDamage = this.playerSpec ? newDamageState(this.playerSpec) : null;
     this.playerAircraftId = o.playerAircraftId ?? 'tsr2';
+    this.localPilotId = o.localPilotId ?? PLAYER;
     this.playerEngines = o.playerEngineCount ?? 2;
     this.playerFuelCapKg = o.playerFuelCapacityKg ?? 0;
-    if (o.playerAircraftId === 'f-4j') {
-      this.playerGunMaxRounds = 1200;
-      this.playerGunCaliberMm = 20;
-      this.playerGunName = '20mm Vulcan';
-      this.playerGunMuzzleMs = 1030;
-      this.playerGunStepS = 0.04;
-      this.playerGunRoundsPerBurst = 4;
-      this.playerGunDamage = 28;
-    } else if (o.playerAircraftId === 'lightning-f6') {
-      // Twin 30mm ADEN Mk.4 revolver cannons in F.6 ventral pack (2 × 120 = 240 rounds, 790 m/s, heavy 30mm HEI shells)
-      this.playerGunMaxRounds = 240;
-      this.playerGunCaliberMm = 30;
-      this.playerGunName = '30mm ADEN';
-      this.playerGunMuzzleMs = 790;
-      this.playerGunStepS = 0.05;
-      this.playerGunRoundsPerBurst = 2;
-      this.playerGunDamage = 68;
+    const resolvedGun = resolveAircraftGun(this.playerAircraftId, o.playerAircraftSpec);
+    if (resolvedGun) {
+      this.playerGunMaxRounds = resolvedGun.maxRounds;
+      this.playerGunCaliberMm = resolvedGun.caliberMm;
+      this.playerGunName = resolvedGun.name;
+      this.playerGunMuzzleMs = resolvedGun.muzzleMs;
+      this.playerGunStepS = resolvedGun.stepS;
+      this.playerGunRoundsPerBurst = resolvedGun.roundsPerBurst;
+      this.playerGunDamage = resolvedGun.damage;
     } else {
       this.playerGunMaxRounds = 0;
       this.playerGunCaliberMm = 0;
@@ -238,7 +237,7 @@ export class Engagement {
       this.playerGunDamage = 0;
     }
     this.playerGunRounds = this.playerGunMaxRounds;
-    this.radar = new AirborneRadar(o.playerAircraftId);
+    this.radar = new AirborneRadar(o.playerAircraftId, o.playerAircraftSpec);
     this.wso = new WsoDirector(o.playerAircraftId);
     this.playerFx = noFx(this.playerEngines);
     this.strike = new Strike({
@@ -2140,31 +2139,28 @@ export class Engagement {
 
   // ---- Choosing a weapon and a target ----
 
+  /** Whether `id` matches the local player pilot id. */
+  isLocalPilot(id: string | null | undefined): boolean {
+    return id === this.localPilotId;
+  }
+
+  /** All live piloted entity IDs in the engagement (local player + externally piloted wingmen/remote peers). */
+  pilotedIds(): string[] {
+    const out = [this.localPilotId];
+    for (const t of this.targets) {
+      if (t.externalPilot && !t.down) out.push(t.id);
+    }
+    return out;
+  }
+
   /** Air-to-air missiles still on the jet (IR Sidewinders and SARH Sky Flash), excluding damaged stations. */
   airToAir(): Array<{ id: string; name: string; count: number }> {
-    const out = new Map<string, { id: string; name: string; count: number }>();
-    for (const c of this.stores) {
-      if ((c.weapon.class !== 'aam-ir' && c.weapon.class !== 'aam-sarh') || !c.weapon.motor) continue;
-      if (!isStationOperable(this.playerDamage, c.station.id)) continue;
-      const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0 };
-      e.count++;
-      out.set(c.weapon.id, e);
-    }
-    return [...out.values()];
+    return listAirToAirStores(this.stores, this.playerDamage);
   }
 
   /** Standoff air-to-surface missiles still on the jet (AGM-65D Maverick, BAe ALARM, BAe Sea Eagle), excluding damaged stations. */
   agMissilesOnBoard(): Array<{ id: string; name: string; count: number; inBay: number; weapon: WeaponSpec }> {
-    const out = new Map<string, { id: string; name: string; count: number; inBay: number; weapon: WeaponSpec }>();
-    for (const c of this.stores) {
-      if (c.weapon.class !== 'agm-tv' && c.weapon.class !== 'agm-arm' && c.weapon.class !== 'ashm') continue;
-      if (!isStationOperable(this.playerDamage, c.station.id)) continue;
-      const e = out.get(c.weapon.id) ?? { id: c.weapon.id, name: c.weapon.name, count: 0, inBay: 0, weapon: c.weapon };
-      e.count++;
-      if (c.station.kind === 'bay') e.inBay++;
-      out.set(c.weapon.id, e);
-    }
-    return [...out.values()].sort((a, b) => a.id.localeCompare(b.id));
+    return listAgMissilesOnBoard(this.stores, this.playerDamage);
   }
 
   /** Number of internal bay A/G missiles currently queued while the bomb bay doors open. */
@@ -2172,44 +2168,20 @@ export class Engagement {
     return this.pendingAgLaunches.length;
   }
 
-  /**
-   * Balanced firing order for standoff A/G missiles (e.g. BAe Sea Eagle):
-   * 1. Wing pylons first (shedding external drag/weight), innermost-to-outermost, port before starboard at each pair:
-   *    port inner -> starboard inner -> port outer -> starboard outer.
-   * 2. Internal bomb-bay stations last (port bay -> starboard bay), skipping any bay station already queued for release or inoperable.
-   */
   private pickAgMissileStore(weaponId: string): CarriedStore | null {
     const queuedStations = new Set(this.pendingAgLaunches.map((p) => p.stationId));
-    const candidates = this.stores.filter(
-      (c) => c.weapon.id === weaponId && !queuedStations.has(c.station.id) && isStationOperable(this.playerDamage, c.station.id),
-    );
-    if (candidates.length === 0) return null;
-    candidates.sort((a, b) => {
-      const aBay = a.station.kind === 'bay' ? 1 : 0;
-      const bBay = b.station.kind === 'bay' ? 1 : 0;
-      if (aBay !== bBay) return aBay - bBay;
-      const aSpan = Math.abs(a.station.posM[1]);
-      const bSpan = Math.abs(b.station.posM[1]);
-      if (Math.abs(aSpan - bSpan) > 0.05) return aSpan - bSpan; // innermost first
-      if (Math.abs(a.station.posM[1] - b.station.posM[1]) > 0.05) return a.station.posM[1] - b.station.posM[1]; // port (-y) before starboard (+y)
-      return b.station.posM[0] - a.station.posM[0]; // forward before aft
-    });
-    return candidates[0] ?? null;
+    return pickBalancedAgMissileStore(this.stores, queuedStations, this.playerDamage, weaponId);
   }
 
   /** Cycle across all A/G weapons on board (bombs + LGBs + cluster + Maverick/ALARM/Sea Eagle) plus none. */
   selectAgNext(dir: 1 | -1 = 1): { kind: 'bomb' | 'agm' | 'none'; id: string | null; name: string | null } {
-    const slots: Array<{ kind: 'bomb' | 'agm' | 'none'; id: string | null; name: string | null }> = [
-      { kind: 'none', id: null, name: null },
-      ...this.strike.bombsOnBoard().map((b) => ({ kind: 'bomb' as const, id: b.id, name: b.name })),
-      ...this.agMissilesOnBoard().map((m) => ({ kind: 'agm' as const, id: m.id, name: m.name })),
-    ];
-    const curIdx = this.strike.selectedId
-      ? slots.findIndex((s) => s.kind === 'bomb' && s.id === this.strike.selectedId)
-      : this.selectedAgMissile
-        ? slots.findIndex((s) => s.kind === 'agm' && s.id === this.selectedAgMissile)
-        : 0;
-    const next = slots[(Math.max(0, curIdx) + dir + slots.length) % slots.length]!;
+    const next = selectNextAgWeaponSlot({
+      bombs: this.strike.bombsOnBoard(),
+      agMissiles: this.agMissilesOnBoard(),
+      currentBombId: this.strike.selectedId,
+      currentAgMissileId: this.selectedAgMissile,
+      dir,
+    });
     if (next.kind === 'bomb') {
       this.strike.selectedId = next.id;
       this.selectedAgMissile = null;
@@ -2742,16 +2714,8 @@ export class Engagement {
     targetPos: Vec3,
     targetVel: Vec3,
     e: { pos: Vec3; vel?: Vec3; rel?: Vec3 },
-  ): { burstBody: Vec3; axisBody: Vec3; relSpeed: number } {
-    const burstBody = qRotateInv(q, e.rel ?? sub(e.pos, targetPos));
-    const lenB = length(burstBody);
-    const relVel = e.vel ? sub(e.vel, targetVel) : null;
-    // Warhead fragments fly square to the missile's axis; without a velocity, use a vector square to the line to the burst.
-    const ortho = lenB > 1e-4
-      ? normalize(Math.abs(burstBody.x) < 0.85 * lenB ? { x: -burstBody.z, y: 0, z: burstBody.x } : { x: 0, y: -burstBody.z, z: burstBody.y })
-      : { x: 1, y: 0, z: 0 };
-    const moving = relVel && length(relVel) > 1e-4;
-    return { burstBody, axisBody: moving ? qRotateInv(q, normalize(relVel)) : ortho, relSpeed: moving ? length(relVel) : 600 };
+  ) {
+    return computeSamBurstGeometry(q, targetPos, targetVel, e);
   }
 
   private applySamBurstToAiTarget(idx: number, e: { pos: Vec3; vel?: Vec3; rel?: Vec3; damage: number; warhead?: WarheadSpec; contactFuzed?: boolean }): void {
@@ -3002,114 +2966,37 @@ export class Engagement {
 
   step(dt: number): void {
     this.stepPlayerDamage(dt);
-    // Step Soviet shipborne air-search radars & Naval GCI track table BEFORE fighters choose vectors!
+    // Step Soviet shipborne air-search radars, IADS, NATO IADS, AWACS, QRA, and MiG-31 relays BEFORE fighters choose vectors!
     const playerEnt = this.b.entity(PLAYER);
     if (playerEnt) {
-      const natoAir: NavalTrackedAircraft[] = [{
-        id: PLAYER,
-        name: playerEnt.name,
-        isPlayer: true,
-        obj: playerEnt,
-        alive: !this.player.crashed && !(this.playerDamage?.destroyed ?? false),
-      }];
-      for (const t of this.targets) {
-        if (t.team === 'blue' && this.alive(t)) {
-          natoAir.push({ id: t.id, name: t.data.name, isPlayer: false, obj: t.entity, alive: true });
-        }
-      }
-      this.navalRadar.step(dt, this.time, this.strike.ground, natoAir, this.b.env, this.groundAt);
-      const liveNodeUids = new Set<string>();
-      for (const g of this.strike.ground) {
-        if (!g.destroyed && !g.burning && !g.withdrawing) liveNodeUids.add(g.uid);
-      }
-      for (const t of this.targets) {
-        if (t.team === 'red' && this.alive(t)) liveNodeUids.add(t.id);
-      }
-      this.iads.pruneDeadNodes(liveNodeUids, this.time);
-      this.iads.ingestReports(this.navalRadar.lastConfirmedReports, this.time);
-
-      const redAir: NavalTrackedAircraft[] = [];
-      const natoAwacs: NatoAwacsUnit[] = [];
-      const redJammers: Array<{ id: string; pos: Vec3; powerDb: number }> = [];
-      const redAwacs: Array<{ id: string; name: string; obj: SensedObject; alive: boolean }> = [];
-      for (const t of this.targets) {
-        if (!this.alive(t)) continue;
-        if (t.team === 'red') {
-          redAir.push({ id: t.id, name: t.data.name, isPlayer: false, obj: t.entity, alive: true });
-          if (t.data.id === 'tu-16k') {
-            redJammers.push({ id: t.id, pos: t.entity.pos, powerDb: 7 });
-          } else if (t.data.id === 'a-50') {
-            redAwacs.push({ id: t.id, name: t.data.name, obj: t.entity, alive: true });
-          }
-        } else if (t.team === 'blue' && t.data.id === 'e-3a') {
-          natoAwacs.push({ id: t.id, name: t.data.name, obj: t.entity, alive: true });
-        }
-      }
-      const liveNatoUids = new Set<string>(liveNodeUids);
-      for (const aw of natoAwacs) liveNatoUids.add(aw.id);
-      this.natoIads.pruneDeadNodes(liveNatoUids, this.time);
-      this.natoIads.step(dt, this.time, this.strike.ground, redAir, this.b.env, this.groundAt, natoAwacs, false, redJammers);
-      this.iads.stepAwacs(dt, this.time, redAwacs, natoAir, this.b.env, this.groundAt);
-      if (this.qraLookups) {
-        const natoPos = this.natoIads.tracks(this.time).map((tr) => tr.pos);
-        const sovietPos = [
-          ...this.iads.tracksForBranch('pvo', this.time).map((tr) => tr.pos),
-          ...this.iads.tracksForBranch('vmf', this.time).map((tr) => tr.pos),
-          ...this.iads.tracksForBranch('army', this.time).map((tr) => tr.pos),
-        ];
-        const notices = this.qra.step(dt, this.time, {
-          ground: this.strike.ground,
-          natoTrackPositions: natoPos,
-          sovietTrackPositions: sovietPos,
-          groundAt: this.groundAt,
-          rng: this.b.rng,
-          aircraftLookup: this.qraLookups.aircraftLookup,
-          countermeasureLookup: this.qraLookups.countermeasureLookup,
-          viewerPos: this.player.pos,
-          onSpawn: (sp) => {
-            this.addTarget(sp.data, sp.track, 0, sp.team, {
-              weaponIdOverride: sp.weaponIdOverride,
-              rtbAirfieldId: sp.rtbAirfieldId,
-              runwayLaunch: sp.runwayLaunch ? { ...sp.runwayLaunch, isQra: true } : undefined,
-            });
-          },
-        });
-        for (const n of notices) {
-          this.events.push({ kind: 'qraScramble', time: this.time, ...n });
-        }
-      }
-      // MiG-31 Foxhound APD-518 Airborne Mini-GCI Relay: feeds PVO/VVS channel directly (slow HQ voice across branches!)
-      for (const t of this.targets) {
-        if (t.team !== 'red' || t.data.id !== 'mig-31' || !this.alive(t) || !t.fighterAi?.radarLocked || !t.fighterAi.targetId) continue;
-        const trackedEnt = this.b.entity(t.fighterAi.targetId);
-        if (!trackedEnt) continue;
-        this.iads.ingestAirborneTrack({
-          sourceId: t.id,
-          sourceName: t.data.name,
-          radarName: `${t.fighterAi.spec.radar?.name ?? 'RP-31 Zaslon PESA'} (APD-518)`,
-          sourcePos: t.entity.pos,
-          sourceBranch: 'pvo',
-          targetId: t.fighterAi.targetId,
-          targetName: trackedEnt.name,
-          isPlayer: t.fighterAi.targetId === PLAYER,
-          targetPos: trackedEnt.pos,
-          targetVel: trackedEnt.vel,
-          timeS: this.time,
-        });
-        this.navalRadar.injectAirborneGciTrack({
-          sourceId: t.id,
-          sourceName: t.data.name,
-          radarName: t.fighterAi.spec.radar?.name ?? 'RP-31 Zaslon PESA',
-          sourcePos: t.entity.pos,
-          sourceBranch: 'pvo',
-          targetId: t.fighterAi.targetId,
-          targetName: trackedEnt.name,
-          isPlayer: t.fighterAi.targetId === PLAYER,
-          targetPos: trackedEnt.pos,
-          targetVel: trackedEnt.vel,
-          timeS: this.time,
-        });
-      }
+      stepEngagementIads({
+        dt,
+        time: this.time,
+        localPilotId: this.localPilotId,
+        playerEnt,
+        playerAlive: !this.player.crashed && !(this.playerDamage?.destroyed ?? false),
+        playerPos: this.player.pos,
+        targets: this.targets,
+        ground: this.strike.ground,
+        env: this.b.env,
+        groundAt: this.groundAt,
+        rng: this.b.rng,
+        navalRadar: this.navalRadar,
+        iads: this.iads,
+        natoIads: this.natoIads,
+        qra: this.qra,
+        qraLookups: this.qraLookups,
+        isAlive: (t) => this.alive(t),
+        entityOf: (id) => this.b.entity(id),
+        onQraSpawn: (sp) => {
+          this.addTarget(sp.data, sp.track, 0, sp.team, {
+            weaponIdOverride: sp.weaponIdOverride,
+            rtbAirfieldId: sp.rtbAirfieldId,
+            runwayLaunch: sp.runwayLaunch ? { ...sp.runwayLaunch, isQra: true } : undefined,
+          });
+        },
+        events: this.events,
+      });
     }
     this.trackEngagements();
     this.stepTargets(dt);

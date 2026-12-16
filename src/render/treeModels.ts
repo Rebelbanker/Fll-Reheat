@@ -155,18 +155,18 @@ function spruce(level: TreeLevel, rich: boolean): BufferGeometry {
   const b = new Builder();
   const rand = rng(11);
   const near = level === 0;
-  const whorls = near ? (rich ? 8 : 6) : 4;
-  const sides = near ? (rich ? 8 : 6) : 5;
-  if (near) stem(b, [0, 0, 0], [0, 0.5, 0], 0.03, 0.012, 3, [0.33, 0.25, 0.19]);
+  const whorls = near ? (rich ? 10 : 8) : 4;
+  const sides = near ? (rich ? 8 : 7) : 5;
+  if (near) stem(b, [0, 0, 0], [0.015, 0.52, -0.01], 0.032, 0.012, 3, [0.30, 0.22, 0.17]);
   for (let k = 0; k < whorls; k++) {
     const t = k / (whorls - 1); // 0 lowest, 1 top
-    const yRim = 0.1 + 0.72 * t * (near ? 1 : 0.95);
-    const yTop = Math.min(1, yRim + (near ? 0.26 : 0.4) * (1 - 0.35 * t));
-    const radius = 0.5 * Math.pow(1 - t, 0.9) * (near ? 1 : 0.95) + 0.02;
-    whorl(b, rand, yRim, yTop, radius, sides, k * 0.9, near ? (rich ? 0.26 : 0.2) : 0.1, 0.34 + 0.12 * t, 0.9 + 0.1 * t, 0.7);
+    const yRim = 0.08 + 0.74 * t * (near ? 1 : 0.95);
+    const yTop = Math.min(1, yRim + (near ? 0.24 : 0.4) * (1 - 0.35 * t));
+    const radius = 0.52 * Math.pow(1 - t, 0.86) * (near ? 1 : 0.95) + 0.025;
+    whorl(b, rand, yRim, yTop, radius, sides, k * 0.95, near ? (rich ? 0.30 : 0.24) : 0.12, 0.64 + 0.18 * t, 0.94 + 0.06 * t, 0.72);
   }
-  // The leader: a small bright spike.
-  if (near) whorl(b, rand, 0.9, 1, 0.045, 4, 0, 0.1, 0.8, 1, 0.8);
+  // The leader: a narrow top crown spike.
+  if (near) whorl(b, rand, 0.88, 1, 0.055, 4, 0.3, 0.12, 0.76, 1, 0.82);
   return b.geometry();
 }
 
@@ -174,15 +174,15 @@ function larch(level: TreeLevel, rich: boolean): BufferGeometry {
   const b = new Builder();
   const rand = rng(23);
   const near = level === 0;
-  const whorls = near ? (rich ? 6 : 5) : 3;
-  const sides = near ? (rich ? 8 : 6) : 5;
-  if (near) stem(b, [0, 0, 0], [0, 0.55, 0], 0.03, 0.012, 3, [0.42, 0.31, 0.24]);
+  const whorls = near ? (rich ? 8 : 6) : 3;
+  const sides = near ? (rich ? 8 : 7) : 5;
+  if (near) stem(b, [0, 0, 0], [-0.015, 0.56, 0.015], 0.03, 0.012, 3, [0.38, 0.28, 0.22]);
   for (let k = 0; k < whorls; k++) {
     const t = k / (whorls - 1);
-    const yRim = 0.12 + 0.7 * t;
-    const yTop = Math.min(1, yRim + (near ? 0.3 : 0.45));
-    const radius = 0.48 * Math.pow(1 - t, 0.75) + 0.03;
-    whorl(b, rand, yRim, yTop, radius, sides, k * 1.1, near ? (rich ? 0.34 : 0.28) : 0.14, 0.4 + 0.12 * t, 0.92 + 0.08 * t, 0.55);
+    const yRim = 0.10 + 0.72 * t;
+    const yTop = Math.min(1, yRim + (near ? 0.28 : 0.45));
+    const radius = 0.50 * Math.pow(1 - t, 0.72) + 0.035;
+    whorl(b, rand, yRim, yTop, radius, sides, k * 1.15, near ? (rich ? 0.36 : 0.30) : 0.16, 0.66 + 0.16 * t, 0.94 + 0.06 * t, 0.58);
   }
   return b.geometry();
 }
@@ -249,10 +249,10 @@ export function treeGeometry(species: Species, level: TreeLevel, rich = false): 
   return g;
 }
 
-/** The tint range of each species' foliage, light and dark end (sRGB hex), mixed by the tree's own random tint. Larch is the fresh yellow-green, spruce the dark blue-green. */
+/** The tint range of each species' foliage, calibrated to sub-arctic Iceland tones. */
 export const FOLIAGE_TINT: Record<Species, readonly [string, string]> = {
-  0: ['#143a26', '#27562f'],
-  1: ['#2c4a24', '#46692f'],
-  2: ['#3d6a2a', '#6f9034'],
-  3: ['#3c6a28', '#6fa03a'],
+  0: ['#1d3b22', '#2f532d'],
+  1: ['#28411f', '#3f5b2b'],
+  2: ['#3c5323', '#5f722d'],
+  3: ['#334e21', '#546b2b'],
 };

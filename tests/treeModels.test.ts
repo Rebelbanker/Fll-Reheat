@@ -154,7 +154,8 @@ describe('tree fade and sway', () => {
     const far = treeMaterial(1, sway);
     expect(near.userData.uSway).toBeDefined();
     expect(near.positionNode).toBeDefined();
-    expect(far.positionNode).toBeNull();
+    expect(far.positionNode).toBeDefined();
+    expect(far.positionNode).not.toBe(near.positionNode);
     expect(near.colorNode).toBeDefined();
     expect(near.opacityNode).toBeDefined();
     expect(far.opacityNode).toBeDefined();

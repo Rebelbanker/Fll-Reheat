@@ -95,11 +95,12 @@ describe('fade distances', () => {
     expect(shadow.vertexNode).toBeDefined();
   });
 
-  it('builds a still near material (no sway) for the low tier without vertex wind displacement', () => {
+  it('builds a still near material (no sway, curvature only) for the low tier without vertex wind displacement', () => {
     const windy = treeMaterial(0, newTreeSway(), newTreeRange(), true);
     const still = treeMaterial(0, newTreeSway(), newTreeRange(), false);
     expect(windy.positionNode).toBeDefined();
-    expect(still.positionNode).toBeNull();
+    expect(still.positionNode).toBeDefined();
+    expect(still.positionNode).not.toBe(windy.positionNode);
   });
 });
 

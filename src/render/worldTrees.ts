@@ -1,6 +1,7 @@
 import { BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh, Vector4 } from 'three';
 import type { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { World } from '../sim';
+import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
 import { LC_CELLS, LC_CELL_M, type LandCoverField } from '../world/landcover';
 import type { LoadedWorld } from '../world/loadWorld';
 import { meshHeightAt } from '../world/tileMesh';
@@ -29,6 +30,8 @@ interface SpeciesBatchData {
   /** Local matrices whose `[12..14]` hold world `(x, ground - 0.4, -y)`. */
   matrices: Float32Array;
   colors: Float32Array;
+  /** `(worldX, -worldY, heightScale)` per tree for exact instanced curvature and wind gusts. */
+  inst: Float32Array;
 }
 
 interface TreeBatchLevelData {
@@ -43,6 +46,8 @@ interface TreePool {
   level: 0 | 1;
   species: Species;
   mesh: InstancedMesh;
+  geo: BufferGeometry;
+  instAttr: InstancedBufferAttribute;
   tris: number;
   cap: number;
 }
@@ -112,17 +117,24 @@ export class WorldTrees {
     if (cur && needed <= cur.cap) return cur;
     if (cur) {
       this.group.remove(cur.mesh);
+      cur.geo.dispose();
       cur.mesh.dispose();
     }
     const cap = Math.max(cur ? cur.cap * 2 : 8192, needed);
-    const geometry = treeGeometry(species, level, this.profile.treeRich);
+    const srcGeo = treeGeometry(species, level, this.profile.treeRich);
+    const geometry = new BufferGeometry();
+    for (const [attrName, attr] of Object.entries(srcGeo.attributes)) geometry.setAttribute(attrName, attr);
+    if (srcGeo.index) geometry.setIndex(srcGeo.index);
+    if (srcGeo.boundingSphere) geometry.boundingSphere = srcGeo.boundingSphere.clone();
+    const instAttr = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    geometry.setAttribute('aTreeInst', instAttr);
     const mesh = new InstancedMesh(geometry, this.materials[level], cap);
     mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     mesh.count = 0;
     mesh.frustumCulled = false;
     mesh.visible = false;
     this.group.add(mesh);
-    const pool: TreePool = { level, species, mesh, tris: geometry.getAttribute('position').count / 3, cap };
+    const pool: TreePool = { level, species, mesh, geo: geometry, instAttr, tris: geometry.getAttribute('position').count / 3, cap };
     this.treePools.set(key, pool);
     return pool;
   }
@@ -171,6 +183,7 @@ export class WorldTrees {
       if (n === 0) return;
       const matrices = new Float32Array(n * 16);
       const colors = new Float32Array(n * 3);
+      const inst = new Float32Array(n * 3);
       const pose = new Float32Array(n * 4);
       const slope = new Float32Array(n * 3);
       const c = new Color();
@@ -200,8 +213,9 @@ export class WorldTrees {
         matrices[k + 12] = x; matrices[k + 13] = ground - 0.4; matrices[k + 14] = -y; matrices[k + 15] = 1;
         c.copy(dark).lerp(light, buf[o + 5]!);
         colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+        inst[i * 3] = x; inst[i * 3 + 1] = -y; inst[i * 3 + 2] = h;
       }
-      bySpeciesOut.push({ species, count: n, matrices, colors });
+      bySpeciesOut.push({ species, count: n, matrices, colors, inst });
       if (this.profile.treeShadows) {
         poseParts.push(pose);
         slopeParts.push(slope);
@@ -244,7 +258,7 @@ export class WorldTrees {
     batch.empty[level] = false;
   }
 
-  private rebuildPools(ox: number, oy: number): void {
+  private rebuildPools(ox: number, oy: number, dirtyTrees: Set<string> | null, dirtyShadowMask: number): void {
     const speciesTotals = new Map<string, { level: 0 | 1; species: Species; total: number }>();
     const shadowTotals: [number, number] = [0, 0];
 
@@ -255,6 +269,7 @@ export class WorldTrees {
         shadowTotals[level] += d.totalCount;
         for (const sp of d.bySpecies) {
           const key = `${level}:${sp.species}`;
+          if (dirtyTrees && !dirtyTrees.has(key)) continue;
           const prev = speciesTotals.get(key);
           if (prev) prev.total += sp.count;
           else speciesTotals.set(key, { level, species: sp.species, total: sp.count });
@@ -262,10 +277,12 @@ export class WorldTrees {
       }
     }
 
-    // Reset existing pools first so emptied species/levels hide cleanly.
-    for (const pool of this.treePools.values()) {
-      pool.mesh.count = 0;
-      pool.mesh.visible = false;
+    for (const [key, pool] of this.treePools) {
+      if (dirtyTrees && !dirtyTrees.has(key)) continue;
+      if (!speciesTotals.has(key)) {
+        pool.mesh.count = 0;
+        pool.mesh.visible = false;
+      }
     }
 
     const activePools = new Map<string, { pool: TreePool; off: number }>();
@@ -274,38 +291,45 @@ export class WorldTrees {
       activePools.set(key, { pool, off: 0 });
     }
 
-    for (const batch of this.batches.values()) {
-      for (const level of [0, 1] as const) {
-        const d = batch.data[level];
-        if (!batch.visible[level] || !d || d.totalCount === 0) continue;
-        for (const sp of d.bySpecies) {
-          const entry = activePools.get(`${level}:${sp.species}`)!;
-          const dstMat = entry.pool.mesh.instanceMatrix.array as Float32Array;
-          const dstCol = entry.pool.mesh.instanceColor!.array as Float32Array;
-          dstMat.set(sp.matrices, entry.off * 16);
-          for (let i = 0; i < sp.count; i++) {
-            const base = (entry.off + i) * 16;
-            dstMat[base + 12]! -= ox;
-            dstMat[base + 14]! += oy;
+    if (activePools.size > 0) {
+      for (const batch of this.batches.values()) {
+        for (const level of [0, 1] as const) {
+          const d = batch.data[level];
+          if (!batch.visible[level] || !d || d.totalCount === 0) continue;
+          for (const sp of d.bySpecies) {
+            const entry = activePools.get(`${level}:${sp.species}`);
+            if (!entry) continue;
+            const dstMat = entry.pool.mesh.instanceMatrix.array as Float32Array;
+            const dstCol = entry.pool.mesh.instanceColor!.array as Float32Array;
+            const dstInst = entry.pool.instAttr.array as Float32Array;
+            dstMat.set(sp.matrices, entry.off * 16);
+            for (let i = 0; i < sp.count; i++) {
+              const base = (entry.off + i) * 16;
+              dstMat[base + 12]! -= ox;
+              dstMat[base + 14]! += oy;
+            }
+            dstCol.set(sp.colors, entry.off * 3);
+            dstInst.set(sp.inst, entry.off * 3);
+            entry.off += sp.count;
           }
-          dstCol.set(sp.colors, entry.off * 3);
-          entry.off += sp.count;
         }
       }
-    }
 
-    for (const { pool, off } of activePools.values()) {
-      pool.mesh.position.set(ox, 0, -oy);
-      pool.mesh.count = off;
-      pool.mesh.visible = off > 0;
-      if (off > 0) {
-        pool.mesh.instanceMatrix.needsUpdate = true;
-        pool.mesh.instanceColor!.needsUpdate = true;
+      for (const { pool, off } of activePools.values()) {
+        pool.mesh.position.set(ox, 0, -oy);
+        pool.mesh.count = off;
+        pool.mesh.visible = off > 0;
+        if (off > 0) {
+          pool.mesh.instanceMatrix.needsUpdate = true;
+          pool.mesh.instanceColor!.needsUpdate = true;
+          pool.instAttr.needsUpdate = true;
+        }
       }
     }
 
     if (this.profile.treeShadows) {
       for (const level of [0, 1] as const) {
+        if ((dirtyShadowMask & (1 << level)) === 0) continue;
         const total = shadowTotals[level];
         if (total === 0) {
           const cur = this.shadowPools[level];
@@ -340,21 +364,31 @@ export class WorldTrees {
     }
   }
 
-  /** Call every frame with the camera position (three axes). At most `maxNew` batch levels are built per call. */
-  update(camera: { x: number; z: number }, maxNew = 2): void {
+  /** Call every frame with the camera position (three axes). At most `maxNew` batch levels are built per call within `budgetMs` ms. */
+  update(camera: { x: number; z: number }, maxNew = 2, camFwd?: { x: number; z: number }, budgetMs = 2.0): void {
+    const tStart = maxNew < 500 && typeof performance !== 'undefined' ? performance.now() : 0;
     const cx = camera.x;
     const cy = -camera.z;
     const g = this.data.grid;
     const nearM = this.profile.treeNearM;
     const farM = this.profile.treeFarM;
     const reach = farM + BATCH_M;
+    const sector = camFwd ? quantizeHeadingSector(camFwd.x, -camFwd.z) : null;
     const wanted: Array<{ batch: Batch; level: 0 | 1; d: number; field: LandCoverField }> = [];
-    let dirty = false;
+    let rebuildAll = false;
+    const dirtyTrees = new Set<string>();
+    let dirtyShadowMask = 0;
     if (!Number.isFinite(this.poolOriginX) || Math.abs(cx - this.poolOriginX) > 10000 || Math.abs(cy - this.poolOriginY) > 10000) {
       this.poolOriginX = Math.round(cx / 10000) * 10000;
       this.poolOriginY = Math.round(cy / 10000) * 10000;
-      dirty = true;
+      rebuildAll = true;
+      dirtyShadowMask = 0b11;
     }
+
+    const markBatchDirty = (_batch: Batch, level: 0 | 1, lvlData: TreeBatchLevelData) => {
+      dirtyShadowMask |= 1 << level;
+      for (const sp of lvlData.bySpecies) dirtyTrees.add(`${level}:${sp.species}`);
+    };
 
     let drawn = 0;
     let trees = 0;
@@ -370,9 +404,12 @@ export class WorldTrees {
         for (let i = 0; i < PER_SIDE; i++) {
           const bx = west + (i + 0.5) * BATCH_M;
           const by = north - (j + 0.5) * BATCH_M;
-          const d = Math.hypot(Math.max(Math.abs(cx - bx) - BATCH_M / 2, 0), Math.max(Math.abs(cy - by) - BATCH_M / 2, 0));
+          const dxRaw = bx - cx;
+          const dyRaw = by - cy;
+          const d = Math.hypot(Math.max(Math.abs(dxRaw) - BATCH_M / 2, 0), Math.max(Math.abs(dyRaw) - BATCH_M / 2, 0));
           if (d > farM * 1.1) continue;
-          const dFar = Math.hypot(Math.abs(cx - bx) + BATCH_M / 2, Math.abs(cy - by) + BATCH_M / 2);
+          const inView = sector ? isBatchInViewSector(dxRaw, dyRaw, BATCH_M * 0.72, sector.fwdE, sector.fwdN, 550) : true;
+          const dFar = Math.hypot(Math.abs(dxRaw) + BATCH_M / 2, Math.abs(dyRaw) + BATCH_M / 2);
           const id = `${key}:${i}:${j}`;
           let batch = this.batches.get(id);
           if (!batch) {
@@ -381,10 +418,10 @@ export class WorldTrees {
           }
           for (const level of [0, 1] as const) {
             if (level === 0 && nearM <= 0) continue;
-            const show = level === 0 ? d < nearM * (batch.visible[0] ? 1.1 : 1) : treeFarLevelWanted(d, dFar, nearM, farM, batch.visible[1]);
+            const show = inView && (level === 0 ? d < nearM * (batch.visible[0] ? 1.1 : 1) : treeFarLevelWanted(d, dFar, nearM, farM, batch.visible[1]));
             const lvlData = batch.data[level];
             if (!show) {
-              if (batch.visible[level] && !batch.empty[level]) dirty = true;
+              if (batch.visible[level] && !batch.empty[level] && lvlData) markBatchDirty(batch, level, lvlData);
               batch.visible[level] = false;
               continue;
             }
@@ -395,7 +432,7 @@ export class WorldTrees {
             }
             if (!batch.visible[level]) {
               batch.visible[level] = true;
-              dirty = true;
+              markBatchDirty(batch, level, lvlData);
             }
             drawn += lvlData.bySpecies.length;
             trees += lvlData.totalCount;
@@ -410,12 +447,13 @@ export class WorldTrees {
     }
     wanted.sort((a, b) => a.d - b.d);
     for (let k = 0; k < wanted.length && k < maxNew; k++) {
+      if (tStart > 0 && k > 0 && performance.now() - tStart > budgetMs) break;
       const { batch, level, field } = wanted[k]!;
       const lvlData = this.fillData(batch, level, field);
       batch.data[level] = lvlData;
       batch.empty[level] = lvlData.totalCount === 0;
       batch.visible[level] = lvlData.totalCount > 0;
-      if (lvlData.totalCount > 0) dirty = true;
+      if (lvlData.totalCount > 0) markBatchDirty(batch, level, lvlData);
       drawn += lvlData.bySpecies.length;
       trees += lvlData.totalCount;
       for (const sp of lvlData.bySpecies) {
@@ -428,13 +466,18 @@ export class WorldTrees {
     for (const [id, batch] of this.batches) {
       const d = Math.hypot(cx - batch.cx, cy - batch.cy);
       if (d > farM * 1.8 + BATCH_M || !this.fields.has(batch.ty * g.nx + batch.tx)) {
-        if ((batch.visible[0] && !batch.empty[0]) || (batch.visible[1] && !batch.empty[1])) dirty = true;
+        for (const level of [0, 1] as const) {
+          const lvlData = batch.data[level];
+          if (batch.visible[level] && !batch.empty[level] && lvlData) markBatchDirty(batch, level, lvlData);
+        }
         this.drop(batch, 0);
         this.drop(batch, 1);
         this.batches.delete(id);
       }
     }
-    if (dirty) this.rebuildPools(this.poolOriginX, this.poolOriginY);
+    if (rebuildAll || dirtyTrees.size > 0 || dirtyShadowMask !== 0) {
+      this.rebuildPools(this.poolOriginX, this.poolOriginY, rebuildAll ? null : dirtyTrees, dirtyShadowMask);
+    }
     this.stat = { batches: this.batches.size, drawn, trees, triangles };
   }
 

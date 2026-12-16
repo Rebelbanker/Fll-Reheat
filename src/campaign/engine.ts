@@ -1,4 +1,4 @@
-// Operation Northern Watch (May 1986) — Dynamic Iceland Invasion Campaign Engine facade.
+// Operation Northern Watch (March 1986) — Dynamic Iceland Invasion Campaign Engine facade.
 // Decomposed into focused, single-responsibility modules while preserving 100% of existing public exports:
 //   - types.ts        : Core campaign state types, interfaces, and Iceland theater constants
 //   - oob.ts          : Initial OOBs, clock/weather helpers, accounting, airhead staging & amphibious offloads
@@ -16,6 +16,7 @@ export * from './capZones';
 export * from './missions';
 export * from './packages';
 export * from './forecast';
+export * from './storyEvents';
 export * from './turnResolver';
 export * from './presets';
 export * from './quickCombat';

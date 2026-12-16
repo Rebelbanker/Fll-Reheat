@@ -6,6 +6,7 @@ import type { LoadedWorld } from '../world/loadWorld';
 import { buildAirfield } from './airfield';
 import { buildKeflavikBase, type KeflavikBaseRig, type KeflavikForce } from './keflavikBase';
 import { updateApproachStrobes } from './runwayLights';
+import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import type { WeatherUniforms } from './weatherUniforms';
 import { Windsock } from './windsock';
 
@@ -49,7 +50,9 @@ interface Entry {
 function disposeAirfieldGroup(group: Group): void {
   group.traverse((obj) => {
     if (obj instanceof Mesh || obj instanceof Points || obj instanceof Sprite) {
-      obj.geometry.dispose();
+      // Every Sprite in three.js shares ONE geometry object. Disposing it destroys the GPU buffer all the light sprites in the game draw from,
+      // after which the whole 3D picture stopped updating for good (seen when the airfield near Eyjafjallajokull was rebuilt).
+      if (!(obj instanceof Sprite)) obj.geometry.dispose();
       const mats: Material[] = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         const std = m as MeshStandardMaterial;
@@ -172,8 +175,13 @@ export class AirfieldField {
           k.sock.update(w.east, w.north, dt, t);
         }
       }
-      if (e.group.visible && e.baseRig && d < 28000) {
-        e.baseRig.update(t);
+      if (e.group.visible && e.baseRig) {
+        const showBase = d < 18000;
+        e.baseRig.group.visible = showBase;
+        if (showBase) {
+          e.baseRig.group.position.y = -planetCurvatureDropM(e.airfield.x - x, -(e.airfield.y - y), atmoUniforms.curvature.value > 0.5);
+          e.baseRig.update(t);
+        }
       }
     }
     if (toBuild) this.build(toBuild);

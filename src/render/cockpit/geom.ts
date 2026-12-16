@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, Quaternion, Vector3, BoxGeometry,
+  BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3, BoxGeometry,
   type Material,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -133,4 +133,36 @@ export function interp(table: ReadonlyArray<readonly [number, number]>, x: numbe
     }
   }
   return table[table.length - 1]![1];
+}
+
+export interface OcclusionBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
+}
+
+/**
+ * Merges conservative inset axis-aligned boxes into a single-draw-call cockpit Early-Z occlusion hull
+ * in the cockpit eye frame.
+ */
+export function buildInsetOcclusionHull(boxes: readonly OcclusionBox[]): Group {
+  const hull = new Group();
+  hull.name = 'cockpit-occlusion-hull';
+  const placeholderMat = new MeshBasicMaterial({ colorWrite: false });
+  const c = new Collector();
+  for (const b of boxes) {
+    const geo = new BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
+    const m = new Matrix4().makeTranslation((b.x0 + b.x1) * 0.5, (b.y0 + b.y1) * 0.5, (b.z0 + b.z1) * 0.5);
+    c.add(geo, placeholderMat, m);
+  }
+  const built = c.build(false, false);
+  for (const child of built.children) {
+    child.frustumCulled = false;
+    hull.add(child);
+  }
+  placeholderMat.dispose();
+  return hull;
 }

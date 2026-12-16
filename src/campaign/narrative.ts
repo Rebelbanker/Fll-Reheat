@@ -8,7 +8,7 @@ import {
 } from './engine';
 import { isQuickCombatMissionId } from './quickCombat';
 
-// Dynamic Cold War narrative & SF2 tactical briefing builder for Operation Northern Watch (May 1986).
+// Dynamic Cold War narrative & SF2 tactical briefing builder for Operation Northern Watch (March 1986).
 // Pure TypeScript (zero DOM/Three.js).
 
 export interface BriefingWaypoint {
@@ -432,7 +432,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
   }
 
   return {
-    classification: quick ? 'NATO SECRET // ICELAND · MAY 1986 · SINGLE SORTIE' : 'NATO SECRET // OPERATION NORTHERN WATCH · MAY 1986',
+    classification: quick ? 'NATO SECRET // ICELAND · MAR 1986 · SINGLE SORTIE' : 'NATO SECRET // OPERATION NORTHERN WATCH · MAR 1986',
     dateLabel: clk.dateLabel,
     zuluClock: clk.zuluTime,
     roeBadge,

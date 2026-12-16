@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
-  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, texture,
+  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
   transformNormalToView, uv, vec2, vec3,
 } from 'three/tsl';
 import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type RunwaySurface, type World } from '../sim';
@@ -12,6 +12,7 @@ import type { WorldGrid } from '../world/grid';
 import { meshHeightAt } from '../world/tileMesh';
 import { fbm } from './noise';
 import { LIGHT_COLOURS, buildApproachStrobeSprites, buildRunwayLightSprites } from './runwayLights';
+import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import type { TslVal } from './tsl/noiseNodes';
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
@@ -500,7 +501,9 @@ function runwaySurface(
     .mul(float(1.0).sub(rwPuddle.mul(0.92)));
   mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(rwSlope.x, 0.0, rwSlope.y))));
   const vOcRel = positionWorld.sub(cameraPosition);
-  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), positionWorld.y);
+  const trueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+  const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueY);
+  mat.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
   mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, groundSun))) as never;
   // Build G3: a wet paved runway mirrors last frame's picture (sky, lights, aircraft, buildings): fully in puddles, as a sheen on the wet film.
   const rwMirror = clamp(rwPuddle.add(rwWet.mul(0.45).mul(pavedVal)), 0.0, 1.0);
@@ -622,6 +625,10 @@ function placeholderBuildings(spec: RunwaySpec, world: World): Group {
   const concrete = new MeshStandardNodeMaterial({ color: '#8d8f90', roughness: 0.88, metalness: 0.04 });
   const roof = new MeshStandardNodeMaterial({ color: '#5f6b73', roughness: 0.55, metalness: 0.35 });
   const glass = new MeshStandardNodeMaterial({ color: '#2b3d4a', roughness: 0.14, metalness: 0.82 });
+  const curvedPos = applyPlanetCurvatureLocalNode(positionLocal);
+  concrete.positionNode = curvedPos;
+  roof.positionNode = curvedPos;
+  glass.positionNode = curvedPos;
   const place = (along: number, across: number, len: number, wid: number, hei: number, mat = concrete, yaw = 0) => {
     const x = rw.x0 + rw.ux * along + -rw.uy * across;
     const y = rw.y0 + rw.uy * along + rw.ux * across;

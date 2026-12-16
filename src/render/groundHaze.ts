@@ -1,5 +1,5 @@
 import { cameraPosition, Fn, length, output, positionWorld, vec4 } from 'three/tsl';
-import { atmoUniforms, evalAerialPerspectiveNode, evalValleyMistNode } from './tsl/atmosphereNodes';
+import { applyPhysicalAerialNode, atmoUniforms, evalValleyMistNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 
 // Ground haze & physical aerial perspective.
 //
@@ -41,16 +41,16 @@ export function installGroundHaze(strength = HAZE_STRENGTH, scaleM = HAZE_SCALE_
 }
 
 /**
- * TSL `Scene.fogNode` applying drifting low-level Icelandic valley mist and altitude-stratified Rayleigh/Mie aerial perspective
+ * TSL `Scene.fogNode` applying drifting low-level Icelandic valley mist and Hillaire Rayleigh/Mie aerial perspective
  * cleanly to every `NodeMaterial` / `MeshStandardNodeMaterial` in the scene.
  */
 export function createGroundHazeFogNode() {
   return Fn(() => {
     const rel = positionWorld.sub(cameraPosition);
     const dist = length(rel);
-    const mist = evalValleyMistNode(positionWorld.xz, rel, dist, cameraPosition.y, positionWorld.y);
-    const aerial = evalAerialPerspectiveNode(rel, dist, cameraPosition.y, positionWorld.y);
+    const trueTargetY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+    const mist = evalValleyMistNode(positionWorld.xz, rel, dist, cameraPosition.y, trueTargetY);
     const afterMist = mist.w.mix(output.rgb, mist.rgb);
-    return vec4(aerial.w.mix(afterMist, aerial.rgb), output.a);
+    return vec4(applyPhysicalAerialNode(afterMist, rel, dist, cameraPosition.y, trueTargetY), output.a);
   })();
 }

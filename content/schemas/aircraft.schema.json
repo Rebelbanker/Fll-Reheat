@@ -1023,6 +1023,45 @@
     },
     "damage": {
       "$ref": "https://sf2-modern.example/schemas/damage.schema.json"
+    },
+    "avionics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hasRwr": {
+          "type": "boolean"
+        },
+        "crewCount": {
+          "enum": [1, 2]
+        },
+        "radarProfileId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cockpitId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gun": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "caliberMm", "maxRounds", "muzzleMs", "stepS", "roundsPerBurst", "damage"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "caliberMm": { "$ref": "#/$defs/pos" },
+                "maxRounds": { "type": "integer", "minimum": 1 },
+                "muzzleMs": { "$ref": "#/$defs/pos" },
+                "stepS": { "$ref": "#/$defs/pos" },
+                "roundsPerBurst": { "type": "integer", "minimum": 1 },
+                "damage": { "$ref": "#/$defs/pos" }
+              }
+            }
+          ]
+        }
+      }
     }
   }
 }

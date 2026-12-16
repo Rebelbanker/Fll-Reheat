@@ -1,6 +1,7 @@
 import {
   CLOUD_LAYERS, cloudDensity, cloudThickness, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
 } from './clouds';
+import { marchAirTemperatureC } from './season';
 import { describeLocalWeather, sampleWeatherMap, type WeatherMap, type WeatherMapSample } from './weatherMap';
 import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
 
@@ -40,6 +41,17 @@ export interface WeatherState {
   /** Where on the cloud picture the layers sit at the start (metres), so the airfield starts in a chosen part of the pattern. */
   originEastM: number;
   originNorthM: number;
+}
+
+/** Unified pure-sim point weather query consumed by flight physics, icing, sensors, and renderers. */
+export interface WeatherSample {
+  wind: Vec3;
+  cloudDensity: number;
+  rainRate: number;
+  turbulence: number;
+  temperatureC: number;
+  liquidWaterGPerM3: number;
+  convectiveIntensity: number;
 }
 
 const layer = (l: Partial<CloudLayer>): CloudLayer => ({ ...emptyLayer(), ...l });
@@ -547,6 +559,28 @@ export class WeatherSystem {
   localLabelAt(x: number, y: number): string {
     const m = this.sampleMapAt(x, y);
     return m ? describeLocalWeather(m) : this.state.label;
+  }
+
+  /** Unified 3D weather query at (x, y, z) and simulation time `timeS`. */
+  sampleAt(x: number, y: number, z: number, timeS: number, ground?: GroundContext): WeatherSample {
+    const wind = this.windAt(x, y, z, timeS, ground);
+    const cloudDensity = this.cloudDensityAt(x, y, z);
+    const rainRate = this.rainAt(x, y, z);
+    const temperatureC = marchAirTemperatureC(Math.max(0, z));
+    const localMap = this.sampleMapAt(x, y);
+    const baseTurb = localMap ? clamp(this.state.turbulence * (0.75 + 0.35 * localMap.windFactor), 0.25, 1.4) : this.state.turbulence;
+    const turbulence = clamp(baseTurb * (0.85 + 0.35 * cloudDensity + 0.3 * rainRate), 0, 2);
+    const liquidWaterGPerM3 = clamp(cloudDensity * 0.65 + rainRate * 0.55, 0, 1.5);
+    const convectiveIntensity = clamp((rainRate - 0.65) / 0.35, 0, 1) * clamp(turbulence - 0.8, 0, 1);
+    return {
+      wind,
+      cloudDensity,
+      rainRate,
+      turbulence,
+      temperatureC,
+      liquidWaterGPerM3,
+      convectiveIntensity,
+    };
   }
 }
 

@@ -1,8 +1,9 @@
 import {
-  BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, Vector3,
+  AdditiveBlending, BoxGeometry, CircleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, Vector3,
 } from 'three';
 import { runwayFrame, type RunwaySpec, type World } from '../sim';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
+import { SKY_LIGHT } from './sky';
 
 // Living 1986 NAS Keflavik Cold War NATO Air Base Scenery & Ambient Pattern Traffic.
 // Populates Keflavik (BIKF) with:
@@ -222,6 +223,23 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const beaconRedMat = new MeshBasicMaterial({ color: '#ff2b22', toneMapped: false });
   const crashRedMat = new MeshBasicMaterial({ color: '#ff3428', toneMapped: false });
   const crashAmberMat = new MeshBasicMaterial({ color: '#ffb82e', toneMapped: false });
+  const floodBulbMat = new MeshBasicMaterial({ color: '#ffb85c', toneMapped: false });
+  const floodPoolMat = new MeshBasicMaterial({
+    color: '#ff9e38',
+    transparent: true,
+    opacity: 0,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    toneMapped: false,
+  });
+  const nightGroup = new Group();
+  nightGroup.visible = false;
+  group.add(nightGroup);
+  const floodPoolGeo = new CircleGeometry(22, 18);
+  floodPoolGeo.rotateX(-Math.PI / 2);
 
   const placeAt = (obj: Group | Mesh, along: number, across: number, yawRel = 0, yOffset = 0): void => {
     const x = rw.x0 + rw.ux * along + lx * across;
@@ -244,6 +262,19 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
     // Face shelter doors toward the runway (-across side)
     placeAt(has, along, across, Math.PI, -0.15);
 
+    // Night HAS overhead sodium flood fixture & soft apron light pool
+    const bulb = new Mesh(new BoxGeometry(1.6, 0.35, 0.45), floodBulbMat);
+    const pool = new Mesh(floodPoolGeo, floodPoolMat);
+    const fx = rw.x0 + rw.ux * along + lx * (across - 20);
+    const fy = rw.y0 + rw.uy * along + ly * (across - 20);
+    const fz = world.groundHeight(fx, fy);
+    if (fz >= 1) {
+      bulb.position.set(fx, fz + 10.6, -fy);
+      bulb.rotation.y = rwYaw + Math.PI;
+      pool.position.set(fx - lx * 6, fz + 0.32, -(fy - ly * 6));
+      nightGroup.add(bulb, pool);
+    }
+
     // Park 4 alert QRA jets ready on the dispersal aprons right outside open HAS doors!
     const jetId = qraJetIds[i];
     if (jetId) {
@@ -261,6 +292,19 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   for (const r of rampSpecs) {
     const ac = buildStaticAircraft(r.id, r.lift);
     if (ac) placeAt(ac, r.along, r.across, r.yaw, 0.05);
+  }
+
+  // 2b. Night apron floodlight pools around NATO ramp & ATC tower
+  for (const [along, across, sc] of [[1040, -195, 1.35], [1180, -215, 1.25]] as const) {
+    const px = rw.x0 + rw.ux * along + lx * across;
+    const py = rw.y0 + rw.uy * along + ly * across;
+    const pz = world.groundHeight(px, py);
+    if (pz >= 1) {
+      const pool = new Mesh(floodPoolGeo, floodPoolMat);
+      pool.scale.set(sc, 1, sc);
+      pool.position.set(px, pz + 0.32, -py);
+      nightGroup.add(pool);
+    }
   }
 
   // 3. Dedicated Cold War ATC Radar Tower + Spinning ASR-8 Surveillance Dish + Obstruction Beacons
@@ -351,6 +395,15 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const tmpPos = new Vector3();
 
   const update = (nowS: number): void => {
+    const rawNight = SKY_LIGHT.night + SKY_LIGHT.twilight * 0.4;
+    const nightK = Math.max(0, Math.min(1, (rawNight - 0.08) / 0.57));
+    nightGroup.visible = nightK > 0.01;
+    if (nightGroup.visible) {
+      floodPoolMat.opacity = 0.34 * nightK;
+      floodBulbMat.color.setRGB(1.4 * nightK, 0.92 * nightK, 0.42 * nightK);
+    }
+    towerGlass.emissiveIntensity = 0.15 + nightK * 1.45;
+
     // Rotate ATC surveillance radar dishes
     radarSpin.rotation.y = nowS * 0.92;
     qraSpin.rotation.y = -nowS * 1.28;

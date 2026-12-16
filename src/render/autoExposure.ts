@@ -1,6 +1,6 @@
 import { DataTexture, HalfFloatType, LinearFilter, NoBlending, RGBAFormat, UnsignedByteType, Vector2, type Texture } from 'three';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
-import { clamp, dot, exp, exp2, float, Fn, log2, max, min, mix, pow, texture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
+import { clamp, dot, exp, exp2, float, Fn, log2, max, min, mix, pow, select, step, texture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 
 // Eye adaptation (Build G1, "smaller items").
@@ -113,35 +113,45 @@ export class AutoExposure {
     return { gain: f(d[0] ?? 0), avgLum: f(d[1] ?? 0) };
   }
 
-  /** Pass 1: the picture shrunk to 32x18 blocks; each block holds the average of log2(brightness) over a handful of taps. */
+  /** Pass 1: the picture shrunk to 32x18 blocks; each block stores (sum(w * log2(lum)), sum(w)) excluding unshaded black mask pixels. */
   private makeGridMaterial(): NodeMaterial {
     const frag = Fn(() => {
       const acc = float(0.0).toVar();
+      const wSum = float(0.0).toVar();
       for (let j = 0; j < TAPS; j++) {
         for (let i = 0; i < TAPS; i++) {
           const off = vec2(((i + 0.5) / TAPS - 0.5) / GRID_X, ((j + 0.5) / TAPS - 0.5) / GRID_Y);
           const c = texSampleLod(this.tScene, clamp(viewportUV.add(off), 0.001, 0.999), 0.0).rgb;
+          const w = step(1e-5, c.r.add(c.g).add(c.b));
           const l = min(dot(c, vec3(0.2126, 0.7152, 0.0722)), 16.0);
-          acc.addAssign(log2(l.add(0.001)));
+          acc.addAssign(log2(l.add(0.001)).mul(w));
+          wSum.addAssign(w);
         }
       }
-      return vec4(acc.div(TAPS * TAPS), 0.0, 0.0, 1.0);
+      return vec4(acc, wSum, 0.0, 1.0);
     });
     return this.pass(frag());
   }
 
-  /** Pass 2: one pixel. The average of the blocks gives the scene's brightness; the gain follows it with a delay. */
+  /** Pass 2: one pixel. Weighted average of lit blocks gives the scene's brightness; the gain follows it with a delay. */
   private makeAdaptMaterial(): NodeMaterial {
     const frag = Fn(() => {
       const acc = float(0.0).toVar();
+      const wAcc = float(0.0).toVar();
       const nx = 16;
       const ny = 9;
       for (let j = 0; j < ny; j++) {
         for (let i = 0; i < nx; i++) {
-          acc.addAssign(texSampleLod(this.tGrid, vec2((i + 0.5) / nx, (j + 0.5) / ny), 0.0).r);
+          const g = texSampleLod(this.tGrid, vec2((i + 0.5) / nx, (j + 0.5) / ny), 0.0);
+          acc.addAssign(g.r);
+          wAcc.addAssign(g.g);
         }
       }
-      const avgLum = exp2(acc.div(nx * ny)).toVar();
+      const avgLum = select(
+        wAcc.greaterThan(1e-4),
+        exp2(acc.div(max(wAcc, 1e-4))),
+        this.uTarget.div(max(this.uBase, 1e-4)),
+      ).toVar();
       // What the picture would look like at the time-of-day exposure, against what a well-lit scene looks like.
       const wanted = pow(this.uTarget.div(max(avgLum.mul(this.uBase), 1e-4)), this.uStrength);
       const target = clamp(wanted, this.uGainRange.x, this.uGainRange.y).toVar();

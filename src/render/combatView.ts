@@ -7,7 +7,7 @@ import {
   abs, cameraViewMatrix, clamp, Discard, dot, exp, float, Fn, instancedBufferAttribute, length, max, mix,
   select, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
-import { atmoUniforms } from './tsl/atmosphereNodes';
+import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { srgbToLinearNode } from './tsl/noiseNodes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
@@ -136,6 +136,15 @@ export class CombatView {
   private readonly tmp2 = new Vector3();
   private readonly tmpVel = new Vector3();
   private lastEmit = 0;
+  private lastCamX = 0;
+  private lastCamZ = 0;
+
+  private curvePos(p: Vector3): Vector3 {
+    if (atmoUniforms.curvature.value > 0.5) {
+      p.y -= planetCurvatureDropM(p.x - this.lastCamX, p.z - this.lastCamZ, true);
+    }
+    return p;
+  }
   /** The weapons range, bombs in flight and craters (build W1). */
   private readonly strikeView: StrikeView;
   private readonly ejectionView: EjectionView;
@@ -309,7 +318,8 @@ export class CombatView {
   private bodyPoint(t: CombatTarget, p: readonly [number, number, number], ahead: number, out: Vector3): Vector3 {
     const e = t.entity;
     const w = qRotate(e.q, { x: p[0], y: p[1], z: p[2] });
-    return toThree({ x: e.pos.x + w.x + e.vel.x * ahead, y: e.pos.y + w.y + e.vel.y * ahead, z: e.pos.z + w.z + e.vel.z * ahead }, out);
+    toThree({ x: e.pos.x + w.x + e.vel.x * ahead, y: e.pos.y + w.y + e.vel.y * ahead, z: e.pos.z + w.z + e.vel.z * ahead }, out);
+    return this.curvePos(out);
   }
 
   /**
@@ -317,6 +327,8 @@ export class CombatView {
    * drawn, the same way the player's jet is drawn between two simulation steps.
    */
   update(eng: Engagement, camera: PerspectiveCamera, viewportPx: number, ahead: number, nowS: number): void {
+    this.lastCamX = camera.position.x;
+    this.lastCamZ = camera.position.z;
     const pxScale = viewportPx / (2 * Math.tan((camera.fov * Math.PI) / 360));
     const emit = nowS - this.lastEmit > 0.05;
     if (emit) this.lastEmit = nowS;
@@ -334,6 +346,7 @@ export class CombatView {
       d.root.visible = true;
       const e = t.entity;
       toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
+      this.curvePos(d.root.position);
       modelOrientation(e.q, d.root.quaternion);
 
       // Supersonic volumetric Mach-diamond afterburner reheat plumes & smoky 1980s Soviet turbofan exhaust!
@@ -462,6 +475,7 @@ export class CombatView {
       const p = m.st.pos;
       const v = m.st.vel;
       toThree({ x: p.x + v.x * ahead, y: p.y + v.y * ahead, z: p.z + v.z * ahead }, d.root.position);
+      this.curvePos(d.root.position);
       modelOrientation(velocityAttitude(v), d.root.quaternion);
       d.motor.update(nowS, m.st.motorOn);
 
@@ -546,7 +560,7 @@ export class CombatView {
     for (const id of this.chaffSeen.keys()) if (!liveChaff.has(id)) this.chaffSeen.delete(id);
     this.flares.set(cores, pxScale);
     this.explosions.update(nowS);
-    this.strikeView.update(nowS, ahead);
+    this.strikeView.update(nowS, ahead, this.lastCamX, this.lastCamZ);
     this.missileTrails.update(nowS);
     this.smoke.update(nowS);
     this.vapour.update(nowS);
@@ -557,7 +571,7 @@ export class CombatView {
   /** Bursts, misses and crashes: documentary DCS shock-rings, dynamic blast flashes, black-body pyroclastic clouds & spark streaks. */
   onEvent(e: CombatEvent, nowS: number): void {
     this.strikeView.onEvent(e, nowS);
-    const at = (p: Vec3) => toThree(p, new Vector3());
+    const at = (p: Vec3) => this.curvePos(toThree(p, new Vector3()));
     if (e.kind === 'miss' && e.reason === 'lost its target') return; // it flies on out of sight; nothing to draw
     if (e.kind === 'burst') {
       const p = at(e.pos);

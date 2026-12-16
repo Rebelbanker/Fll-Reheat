@@ -1,6 +1,7 @@
 import { Rng } from '../sim';
 import { difficultyById } from './theater';
 import { buildTheaterAto, resolveOffscreenAtoTurn } from './ato';
+import { evaluateStoryEvents } from './storyEvents';
 import {
   activeSovietAirhead, activeSovietFighterAirhead, computeFrontAdvanceRate, computeNatoAirSuperiorityPct,
   createInitialPilotRoster, deductSovietAircraft, ensureCampaignAccounting, ensureSovietSupplyConvoys, formatCampaignClock,
@@ -950,8 +951,12 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
     c.consecutiveFailures = outcome === 'FAILED' ? (c.consecutiveFailures ?? 0) + 1 : 0;
   }
 
+  const storyRes = evaluateStoryEvents(c, report, outcome, rng);
+  if (storyRes.theaterEvents.length > 0) events.push(...storyRes.theaterEvents);
+  if (storyRes.strategicImpacts.length > 0) strategicImpacts.push(...storyRes.strategicImpacts);
+
   const maxFront = Math.max(...c.fronts.map((f) => f.progressPct));
-  const narrativeDispatch = c.status === 'victory'
+  const defaultNarrativeDispatch = c.status === 'victory'
     ? 'REYKJAVÍK SAVED — THE GIUK LINE HELD. With Soviet landing craft sunk and every mechanized column broken from the air, Moscow called off the invasion and recalled the Northern Fleet.'
     : c.status === 'defeat'
       ? 'REYKJAVÍK HAS FALLEN — EVACUATE WEST TO GREENLAND. Soviet tanks have entered Reykjavík. Operation Last Watch is in effect: launch from Keflavík runway and head West out to sea toward Greenland.'
@@ -966,6 +971,9 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
               : airfieldsDisabledNow > 0
                 ? 'SOVIET AIRHEAD CRATERED. VTA supply airlifts are halted and forward-staged MiGs/Su-27s are grounded for hours while Soviet engineers scramble to patch the runway.'
                 : 'HIGH-TEMPO DEFENSE HOLDING. Every sunken landing craft and shattered armoured vehicle buys Reykjavík precious hours.';
+  const narrativeDispatch = c.status === 'active' && storyRes.narrativeOverride
+    ? storyRes.narrativeOverride
+    : defaultNarrativeDispatch;
 
   const debrief: TurnDebrief = {
     turnCompleted: completedTurn,
@@ -987,6 +995,7 @@ function resolveCampaignInternal(prev: CampaignState, report: SortieReport, stan
     destroyedCount: totalDestroyed,
     theaterEvents: events,
     strategicImpacts,
+    ...(storyRes.triggered.length > 0 ? { storyEventsTriggered: storyRes.triggered } : {}),
   };
   c.lastDebrief = debrief;
   const histEntries = standDown

@@ -16,7 +16,7 @@ The terrain in `content/terrain/keflavik/height.f32` is a modified (resampled) v
 
 | What | Where it is used | Source and licence |
 | --- | --- | --- |
-| IslandsDEM v1.0 at 20 m, whole country (EPSG:3057 / ISN93 grid) | `world/h/`, `world/coarse.js`: averaged down to 64 m posts per 12.8 km tile and to a 256 m country-wide grid by `tools/world/build_terrain.py` | National Land Survey of Iceland (Landmælingar Íslands), CC BY 4.0. Same dataset family and licence as the 10 m model above. Derived from ArcticDEM. The exact download address of the 20 m file was not written down when it was fetched; it comes from the survey's open raster downloads at https://ftp.lmi.is/gisdata/raster/ . |
+| IslandsDEM v1.0 at 20 m, whole country (EPSG:3057 / ISN93 grid) | `world/h/`, `world/coarse.js`: averaged down to 64 m posts per 12.8 km tile and to a 256 m country-wide grid by `tools/world/build_terrain.py`; also `world/d/` (20 m detail tiles) and `world/d10/` (10 m pack) by `tools/world/build_detail.py` | National Land Survey of Iceland (Landmælingar Íslands), CC BY 4.0. Same dataset family and licence as the 10 m model above. Derived from ArcticDEM. https://ftp.lmi.is/gisdata/raster/IslandsDEMv1.0_20x20m_isn93_zmasl.tif . |
 
 | Shoreline distance map (801 x 801 signed distances per coastal tile, 16 m grid) | `world/shore.js`, made by `tools/world/build_shore.py` | Derived from the same IslandsDEM 20 m model: its no-data cells that connect to the open ocean are the sea, and the map is the distance to that edge. Same licence (CC BY 4.0, National Land Survey of Iceland). |
 
@@ -161,3 +161,24 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 ## Trademarks
 
 "Strike Fighters" is a product line of Third Wire Productions. This is an independent, non-commercial fan project and is not affiliated with or endorsed by them. The public title is still to be chosen.
+
+<!-- assets:begin (written by tools/assets/attribution.ts from tools/assets/register.json; do not edit by hand) -->
+## Outside textures and models
+
+| What | Where it is used | Source and licence |
+| --- | --- | --- |
+| Rock 059 (Rock059) | Terrain material layer `moss-lava` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock059 . CC0 1.0 (public domain dedication). |
+| Rock 014 (Rock014) | Terrain material layer `basalt` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock014 . CC0 1.0 (public domain dedication). |
+| Asphalt 010 (Asphalt010) | Terrain material layer `black-sand` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Asphalt010 . CC0 1.0 (public domain dedication). |
+| Gravel 033 (Gravel033) | Terrain material layer `gravel` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Gravel033 . CC0 1.0 (public domain dedication). |
+| Rock 022 (Rock022) | Terrain material layer `cliff` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock022 . CC0 1.0 (public domain dedication). |
+| Grass 003 (Grass003) | Terrain material layer `grass` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Grass003 . CC0 1.0 (public domain dedication). |
+| Ground 068 (Ground068) | Terrain material layer `heath` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Ground068 . CC0 1.0 (public domain dedication). |
+| Snow 010 A (Snow010A) | Terrain material layer `snow` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Snow010A . CC0 1.0 (public domain dedication). |
+| Snow 006 (Snow006) | Terrain material layer `ice` (`world/mat/`), C4 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Snow006 . CC0 1.0 (public domain dedication). |
+| Ground 083 (Ground083) | Terrain material layer `wetland` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Ground083 . CC0 1.0 (public domain dedication). |
+| Grass 005 (Grass005) | Terrain material layer `farmland` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Grass005 . CC0 1.0 (public domain dedication). |
+| Rock 062 (Rock062) | Terrain material layer `pahoehoe` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock062 . CC0 1.0 (public domain dedication). |
+
+Textures are converted to KTX2 with the Basis Universal encoder (Apache 2.0, Binomial LLC) through the `ktx2-encoder` package (MIT).
+<!-- assets:end -->

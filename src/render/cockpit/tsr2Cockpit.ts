@@ -4,7 +4,7 @@ import {
   type Object3D, type Texture,
 } from 'three';
 import { hullHalfWidth, hullTop } from './canopy';
-import { Collector, P, alongMatrix, beam, beamPath, cylinderAlong, fan, grid, quad } from './geom';
+import { Collector, P, alongMatrix, beam, beamPath, buildInsetOcclusionHull, cylinderAlong, fan, grid, quad } from './geom';
 import { HeadUpDisplay, HUD_DISTANCE_M, HUD_FIELD } from './headUp';
 import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveKnob, liveToggle, type LiveKnob, type LiveToggle } from './liveControls';
@@ -12,6 +12,7 @@ import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
 import { createCanopyGlassMaterial } from './canopyGlass';
 import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
+import { SKY_LIGHT } from '../sky';
 
 // The front cockpit of a "what if" TSR-2 GR.2: the aircraft as it might have looked after a mid-1980s update, had it
 // gone into RAF service and the Cold War turned hot. Built in code from simple shapes and painted canvas panels.
@@ -45,6 +46,8 @@ export interface CockpitBuild {
   atlas: InstrumentAtlas;
   /** Invisible click targets; `userData.click` is called with the hit point in the target's own frame. */
   pickables: Object3D[];
+  /** Conservative inset opaque lower-tub hull for Early-Z world occlusion. */
+  occlusionHull?: Group;
   /** Move the stick, throttles, pedals and levers, and redraw what is due. */
   update(c: CockpitContext): void;
 }
@@ -61,6 +64,17 @@ const REAR_D = -0.56;
 const FWD_D = 1.2;
 const ARCH_D = 0.82;
 const HOOP_D = -0.22;
+
+export const TSR2_OCCLUSION_BOXES = [
+  // Main instrument panel wall & forward nose belly, inset safely below coaming lip (LIP_Y = -0.255, postBase = -0.33).
+  { x0: -0.39, x1: 0.39, y0: -1.08, y1: -0.31, z0: -0.82, z1: -0.73 },
+  { x0: -0.36, x1: 0.36, y0: -1.08, y1: -0.38, z0: -1.10, z1: -0.80 },
+  // Left & right lower consoles/sidewalls inset strictly below CONSOLE_Y (-0.60).
+  { x0: -0.54, x1: -0.30, y0: -1.10, y1: -0.63, z0: -0.78, z1: 0.44 },
+  { x0: 0.30, x1: 0.54, y0: -1.10, y1: -0.63, z0: -0.78, z1: 0.44 },
+  // Cockpit floor slab.
+  { x0: -0.54, x1: 0.54, y0: -1.14, y1: -1.04, z0: -1.08, z1: 0.48 },
+] as const;
 
 export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string } = {}): CockpitBuild {
   const aniso = opts.maxAnisotropy ?? 4;
@@ -91,10 +105,11 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     helmet: new MeshStandardMaterial({ color: '#cfd6d9', roughness: 0.36, metalness: 0.12 }),
     crtGlass: new MeshStandardMaterial({ color: '#b8e8cf', transparent: true, opacity: 0.07, roughness: 0.06, metalness: 0.12, depthWrite: false, envMapIntensity: 0.9 }),
     glass: canopyGlass.material,
-    combiner: new MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.015, roughness: 0.04, depthWrite: false, side: DoubleSide, envMapIntensity: 0.15 }),
+    combiner: new MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.01, roughness: 0.38, metalness: 0.0, depthWrite: false, side: DoubleSide, envMapIntensity: 0.01 }),
     screen: new MeshStandardMaterial({ color: '#030608', roughness: 0.18, metalness: 0.2 }),
   };
   const glassUniforms = canopyGlass.uniforms;
+  const backlitMats: MeshStandardMaterial[] = [];
 
   const PM: PanelMaterials = { knob: M.knob, metal: M.metal, white: M.white, red: M.red, stripe: M.stripe };
 
@@ -280,7 +295,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     hp.rect(0.005, -0.006, 0.044, 0.020, '#070c08', 'rgba(125,255,154,0.35)');
     hp.text('NVIS', 0.066, 0.018, 0.0042, { color: '#7dff9a' });
     hp.rect(0.066, -0.006, 0.038, 0.020, '#070c08', 'rgba(125,255,154,0.35)');
-    hp.finish(C, PM, aniso);
+    backlitMats.push(hp.finish(C, PM, aniso));
     hudFlirLamp = new LiveText(hp, 0.005, -0.006, 0.044, 0.020, 1800, '#0a120c');
     nvisLamp = new LiveText(hp, 0.066, -0.006, 0.038, 0.020, 1800, '#0a120c');
     hudFlirLamp.set([{ t: 'FLIR', c: '#6c8c75' }], 'center', '#111914');
@@ -482,7 +497,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   wingR.push(-0.048, -0.146, 0.076, 0.022, 'JETTISON', { sizeM: 0.0042 });
   wingR.rect(0.052, -0.146, 0.082, 0.024, '#0a0f0c', 'rgba(125,255,154,0.35)');
 
-  for (const p of [centre, wingL, wingR]) p.finish(C, PM, aniso);
+  for (const p of [centre, wingL, wingR]) backlitMats.push(p.finish(C, PM, aniso));
   // Back faces and edges of the panel block (the panel is a slab, not a sheet), and the knee-well undersides.
   {
     const bl = centre.at(-0.3, -0.18);
@@ -639,7 +654,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   conR.text('EMERG', 0.04, -0.44, 0.0042);
   conR.toggle(0.04, -0.46, -1, 'red');
   conR.cornerScrews(0.008);
-  for (const p of [conL, conR]) p.finish(C, PM, aniso);
+  for (const p of [conL, conR]) backlitMats.push(p.finish(C, PM, aniso));
 
   // ---- Live controls (W1): the terrain-following and armament switches turn with the real state, and clicking them does what the keys do. ----
   const live = {
@@ -767,7 +782,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     tp.text('FRICTION', -0.043, -0.16, 0.0036);
     tp.knob(-0.043, -0.14, 0.006, 0.01, 0);
     tp.cornerScrews(0.007);
-    tp.finish(C, PM, aniso);
+    backlitMats.push(tp.finish(C, PM, aniso));
   }
   const throttle = new Group();
   {
@@ -915,7 +930,7 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
   wallR.stripes(-0.39, -0.05, 0.06, 0.03);
   wallR.text('CANOPY JETT', -0.39, -0.08, 0.0042);
   wallR.addLocal(new BoxGeometry(0.05, 0.014, 0.014), 'stripe', -0.39, -0.05, 0.012);
-  for (const w of [wallL, wallR]) w.finish(C, PM, aniso);
+  for (const w of [wallL, wallR]) backlitMats.push(w.finish(C, PM, aniso));
 
   // AOA indexer standing beside the HUD.
   {
@@ -993,6 +1008,15 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     glassUniforms.uRain.value = c.rain ?? 0;
     glassUniforms.uTime.value = c.now * 0.001;
     glassUniforms.uFlow.value = Math.min(1, s.data.cas / 180);
+    const nightK = Math.max(SKY_LIGHT.night, SKY_LIGHT.twilight * 0.55);
+    glassUniforms.uNightGlow.value = nightK;
+    glassUniforms.uNvis.value = c.cockpitNvis ? 1 : 0;
+    const panelGlow = c.cockpitNvis ? Math.max(0.85, nightK * 1.15) : nightK * 0.95;
+    const panelColor = c.cockpitNvis ? '#38ff86' : '#ffad58';
+    for (const bm of backlitMats) {
+      bm.emissive.set(panelColor);
+      bm.emissiveIntensity = panelGlow;
+    }
     stick.rotation.set(Math.max(-1, Math.min(1, inp.pitch / 0.72)) * 0.26, 0, -inp.roll * 0.22);
     // Throttle travel: idle at the back, the reheat gate at the front.
     throttle.rotation.x = -(-0.42 + inp.throttle * 0.84) * 1.0;
@@ -1032,7 +1056,9 @@ export function buildTsr2Cockpit(eye: CockpitEye, opts: { envMap?: Texture; maxA
     }
   };
 
-  return { root, art, hud, mfds, atlas, pickables, update };
+  const occlusionHull = buildInsetOcclusionHull(TSR2_OCCLUSION_BOXES);
+
+  return { root, art, hud, mfds, atlas, pickables, occlusionHull, update };
 }
 
 /** Olive seat padding with stitched quilting. */

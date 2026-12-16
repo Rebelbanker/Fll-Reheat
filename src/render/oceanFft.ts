@@ -2,10 +2,10 @@ import {
   DataTexture, FloatType, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RenderTarget,
   RGBAFormat, RepeatWrapping, type Texture,
 } from 'three';
-import { NodeMaterial, QuadMesh, type WebGPURenderer } from 'three/webgpu';
+import { NodeMaterial, QuadMesh, StorageBufferAttribute, type WebGPURenderer } from 'three/webgpu';
 import {
-  cos, float, Fn, If, int, ivec2, length, max, outputStruct, round, select, sin, smoothstep, sqrt, struct, texture,
-  uniform, vec2, vec4, viewportCoordinate,
+  cos, float, Fn, If, int, ivec2, length, localId, max, outputStruct, round, select, sin, smoothstep, sqrt, storage, struct, texture,
+  uniform, vec2, vec4, viewportCoordinate, workgroupArray, workgroupBarrier, workgroupId,
 } from 'three/tsl';
 import {
   FOAM_DECAY_S, FOAM_PERSIST_GAIN, LOOP_S, LOOP_W0, SeaSpectrum, buildCascade, calibrateFftFoam, cascadeLayouts, slopeTailTable,
@@ -14,7 +14,7 @@ import {
 import { FOAM_SOFT, type SeaState } from './oceanSpectrum';
 import type { TslVal } from './tsl/noiseNodes';
 
-const REDRAW_S = [1 / 30, 1 / 45, 1 / 60];
+const REDRAW_S = [1 / 24, 1 / 36, 1 / 50];
 const PRIME_S = 8;
 const PRIME_STEP_S = 0.5;
 
@@ -47,7 +47,19 @@ export class OceanFft {
   private quad: QuadMesh;
   private spectrumMat: NodeMaterial;
   private stageMat: NodeMaterial;
+  private stage4Mat: NodeMaterial;
   private assembleMat: NodeMaterial;
+
+  private useCompute = false;
+  private uCascadeBase = uniform(0);
+  private h0Attr: StorageBufferAttribute | null = null;
+  private mid0Attr: StorageBufferAttribute | null = null;
+  private mid1Attr: StorageBufferAttribute | null = null;
+  private out0Attr: StorageBufferAttribute | null = null;
+  private out1Attr: StorageBufferAttribute | null = null;
+  private horizCompute: Parameters<WebGPURenderer['compute']>[0] | null = null;
+  private vertCompute: Parameters<WebGPURenderer['compute']>[0] | null = null;
+  private assembleComputeMat: NodeMaterial | null = null;
 
   private uH0 = texture(dummyFloatTex);
   private uTile = uniform(1.0);
@@ -178,6 +190,61 @@ export class OceanFft {
     const stageFields = stageRes as unknown as { get(k: string): TslVal };
     this.stageMat.fragmentNode = outputStruct(stageFields.get('o0'), stageFields.get('o1'));
 
+    // Pass 2b: Radix-4 Stockham inverse FFT butterfly stage (cuts N=256 from 16 passes to 8 with identical output)
+    const quartN = int(n / 4);
+    const stage4Fn = Fn(() => {
+      const p = ivec2(viewportCoordinate.xy);
+      const x = select(this.uHoriz.equal(1), p.x, p.y);
+      const fourNs = this.uNs.mul(4);
+      const g = x.div(fourNs);
+      const r = x.sub(g.mul(fourNs));
+      const q = r.div(this.uNs);
+      const k = r.sub(q.mul(this.uNs));
+      const j = g.mul(this.uNs).add(k);
+      const coord = (off: TslVal) => select(this.uHoriz.equal(1), ivec2(j.add(off), p.y), ivec2(p.x, j.add(off)));
+      const i0 = coord(int(0));
+      const i1 = coord(quartN);
+      const i2 = coord(quartN.mul(2));
+      const i3 = coord(quartN.mul(3));
+      const ang = float(6.28318530718).mul(float(k)).div(float(fourNs));
+      const w1 = vec2(cos(ang), sin(ang));
+      const w2 = cmulNode(w1, w1);
+      const w3 = cmulNode(w2, w1);
+
+      const bfly4 = (v0: TslVal, v1: TslVal, v2: TslVal, v3: TslVal): TslVal => {
+        const x1 = cmulNode(v1, w1);
+        const x2 = cmulNode(v2, w2);
+        const x3 = cmulNode(v3, w3);
+        const t0 = v0.add(x2);
+        const t1 = v0.sub(x2);
+        const t2 = x1.add(x3);
+        const d13 = x1.sub(x3);
+        const t3 = vec2(d13.y.negate(), d13.x);
+        return select(q.equal(0), t0.add(t2), select(q.equal(1), t1.add(t3), select(q.equal(2), t0.sub(t2), t1.sub(t3))));
+      };
+
+      const a0 = this.uIn0.load(i0);
+      const a1 = this.uIn0.load(i1);
+      const a2 = this.uIn0.load(i2);
+      const a3 = this.uIn0.load(i3);
+      const b0 = this.uIn1.load(i0);
+      const b1 = this.uIn1.load(i1);
+      const b2 = this.uIn1.load(i2);
+      const b3 = this.uIn1.load(i3);
+
+      return FftMrt(
+        vec4(bfly4(a0.xy, a1.xy, a2.xy, a3.xy), bfly4(a0.zw, a1.zw, a2.zw, a3.zw)),
+        vec4(bfly4(b0.xy, b1.xy, b2.xy, b3.xy), vec2(0.0, 0.0)),
+      );
+    });
+    this.stage4Mat = new NodeMaterial();
+    this.stage4Mat.depthTest = false;
+    this.stage4Mat.depthWrite = false;
+    this.stage4Mat.fog = false;
+    const stage4Res = (stage4Fn() as unknown as ReturnType<typeof vec4>).toVar();
+    const stage4Fields = stage4Res as unknown as { get(k: string): TslVal };
+    this.stage4Mat.fragmentNode = outputStruct(stage4Fields.get('o0'), stage4Fields.get('o1'));
+
     // Pass 3: Assemble height, slope, and persistent Jacobian foam
     this.assembleMat = new NodeMaterial();
     this.assembleMat.depthTest = false;
@@ -195,7 +262,154 @@ export class OceanFft {
     })();
 
     this.quad = new QuadMesh(this.spectrumMat);
+    const isWebGPU = (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
+    const isPow2 = n > 0 && (n & (n - 1)) === 0;
+    if (isWebGPU && isPow2 && n <= 256) {
+      this.initWebGpuCompute(n);
+    }
     this.setSeaState(state);
+  }
+
+  private initWebGpuCompute(n: number): void {
+    try {
+      const stages = Math.round(Math.log2(n));
+      const halfN = int(n / 2);
+      const uN = int(n);
+      const totalCells = n * n;
+      const cascadeCount = this.layouts.length;
+
+      this.h0Attr = new StorageBufferAttribute(new Float32Array(cascadeCount * totalCells * 4), 4);
+      this.mid0Attr = new StorageBufferAttribute(new Float32Array(totalCells * 4), 4);
+      this.mid1Attr = new StorageBufferAttribute(new Float32Array(totalCells * 4), 4);
+      this.out0Attr = new StorageBufferAttribute(new Float32Array(totalCells * 4), 4);
+      this.out1Attr = new StorageBufferAttribute(new Float32Array(totalCells * 4), 4);
+
+      const h0Read = storage(this.h0Attr, 'vec4', cascadeCount * totalCells).toReadOnly();
+      const mid0RW = storage(this.mid0Attr, 'vec4', totalCells);
+      const mid1RW = storage(this.mid1Attr, 'vec4', totalCells);
+      const mid0Read = storage(this.mid0Attr, 'vec4', totalCells).toReadOnly();
+      const mid1Read = storage(this.mid1Attr, 'vec4', totalCells).toReadOnly();
+      const out0RW = storage(this.out0Attr, 'vec4', totalCells);
+      const out1RW = storage(this.out1Attr, 'vec4', totalCells);
+      const out0Read = storage(this.out0Attr, 'vec4', totalCells).toReadOnly();
+      const out1Read = storage(this.out1Attr, 'vec4', totalCells).toReadOnly();
+
+      const runSharedFftStages = (
+        idx: TslVal,
+        smA0: ReturnType<typeof workgroupArray>,
+        smA1: ReturnType<typeof workgroupArray>,
+        smB0: ReturnType<typeof workgroupArray>,
+        smB1: ReturnType<typeof workgroupArray>,
+      ): [ReturnType<typeof workgroupArray>, ReturnType<typeof workgroupArray>] => {
+        for (let s = 0; s < stages; s++) {
+          const ns = 1 << s;
+          const twoNs = ns * 2;
+          const src0 = s % 2 === 0 ? smA0 : smB0;
+          const src1 = s % 2 === 0 ? smA1 : smB1;
+          const dst0 = s % 2 === 0 ? smB0 : smA0;
+          const dst1 = s % 2 === 0 ? smB1 : smA1;
+          const g = idx.div(twoNs);
+          const r = idx.sub(g.mul(twoNs));
+          const k = r.sub(r.div(ns).mul(ns));
+          const j = g.mul(ns).add(k);
+          const ang = float(6.28318530718).mul(float(k)).div(float(twoNs));
+          const w = vec2(cos(ang), sin(ang));
+          const bflySign = select(r.greaterThanEqual(ns), float(-1.0), float(1.0));
+          const a0 = src0.element(j);
+          const b0 = src0.element(j.add(halfN));
+          const a1 = src1.element(j);
+          const b1 = src1.element(j.add(halfN));
+          dst0.element(idx).assign(vec4(a0.xy.add(cmulNode(b0.xy, w).mul(bflySign)), a0.zw.add(cmulNode(b0.zw, w).mul(bflySign))));
+          dst1.element(idx).assign(a1.add(cmulNode(b1, w).mul(bflySign)));
+          workgroupBarrier();
+        }
+        return stages % 2 === 0 ? [smA0, smA1] : [smB0, smB1];
+      };
+
+      // Compute pass 1: spectrum synthesis + all horizontal Stockham radix-2 FFT stages in workgroup shared memory.
+      this.horizCompute = Fn(() => {
+        const smA0 = workgroupArray('vec4', n);
+        const smA1 = workgroupArray('vec2', n);
+        const smB0 = workgroupArray('vec4', n);
+        const smB1 = workgroupArray('vec2', n);
+        const x = int(localId.x);
+        const y = int(workgroupId.x);
+        const cell = y.mul(uN).add(x);
+
+        const spec0 = vec4(0.0).toVar();
+        const spec1 = vec2(0.0).toVar();
+        const onAxis = x.equal(halfN).or(y.equal(halfN));
+        If(onAxis.not(), () => {
+          const kx = select(x.lessThan(halfN), float(x), float(x.sub(uN))).mul(float(6.28318530718).div(this.uTile));
+          const kz = select(y.lessThan(halfN), float(y), float(y.sub(uN))).mul(float(6.28318530718).div(this.uTile));
+          const kl = length(vec2(kx, kz));
+          If(kl.greaterThanEqual(1e-6), () => {
+            const h0 = h0Read.element(this.uCascadeBase.add(cell));
+            const w = max(1.0, round(sqrt(kl.mul(9.81)).div(LOOP_W0))).mul(LOOP_W0);
+            const ph = w.mul(this.uTime);
+            const e = vec2(cos(ph), sin(ph));
+            const h = cmulNode(h0.xy, vec2(e.x, e.y.negate())).add(cmulNode(h0.zw, e));
+            const z0 = float(1.0).sub(kx).mul(h);
+            const m1 = kz.sub(kx.mul(kx).div(kl));
+            const z1 = vec2(h.y.negate(), h.x).mul(m1);
+            const z2 = cmulNode(vec2(kz.mul(kz).negate().div(kl), kx.mul(kz).negate().div(kl)), h);
+            spec0.assign(vec4(z0, z1));
+            spec1.assign(z2);
+          });
+        });
+
+        smA0.element(x).assign(spec0);
+        smA1.element(x).assign(spec1);
+        workgroupBarrier();
+
+        const [fin0, fin1] = runSharedFftStages(x, smA0, smA1, smB0, smB1);
+        mid0RW.element(cell).assign(fin0.element(x));
+        mid1RW.element(cell).assign(vec4(fin1.element(x), 0.0, 0.0));
+      })().compute(totalCells, [n]);
+
+      // Compute pass 2: all vertical Stockham radix-2 FFT stages in workgroup shared memory.
+      this.vertCompute = Fn(() => {
+        const smA0 = workgroupArray('vec4', n);
+        const smA1 = workgroupArray('vec2', n);
+        const smB0 = workgroupArray('vec4', n);
+        const smB1 = workgroupArray('vec2', n);
+        const y = int(localId.x);
+        const x = int(workgroupId.x);
+        const cell = y.mul(uN).add(x);
+
+        smA0.element(y).assign(mid0Read.element(cell));
+        smA1.element(y).assign(mid1Read.element(cell).xy);
+        workgroupBarrier();
+
+        const [fin0, fin1] = runSharedFftStages(y, smA0, smA1, smB0, smB1);
+        out0RW.element(cell).assign(fin0.element(y));
+        out1RW.element(cell).assign(vec4(fin1.element(y), 0.0, 0.0));
+      })().compute(totalCells, [n]);
+
+      this.assembleComputeMat = new NodeMaterial();
+      this.assembleComputeMat.depthTest = false;
+      this.assembleComputeMat.depthWrite = false;
+      this.assembleComputeMat.fog = false;
+      this.assembleComputeMat.fragmentNode = Fn(() => {
+        const p = ivec2(viewportCoordinate.xy);
+        const cell = p.y.mul(uN).add(p.x);
+        const a = out0Read.element(cell);
+        const b = out1Read.element(cell);
+        const jac = float(1.0).add(this.uChop.mul(a.w)).mul(float(1.0).add(this.uChop.mul(b.x)))
+          .sub(this.uChop.mul(this.uChop).mul(b.y).mul(b.y));
+        const fresh = float(1.0).sub(smoothstep(this.uThr.sub(FOAM_SOFT), this.uThr.add(FOAM_SOFT), jac));
+        const prev = this.uPrev.load(p).w.mul(this.uDecay);
+        return vec4(a.xyz, max(prev, fresh));
+      })();
+
+      this.useCompute = true;
+    } catch {
+      this.useCompute = false;
+    }
+  }
+
+  get isComputePath(): boolean {
+    return this.useCompute;
   }
 
   get cascadeCount(): number {
@@ -221,13 +435,17 @@ export class OceanFft {
     this.spectrum = new SeaSpectrum(state);
     this.cascades = this.layouts.map((l) => buildCascade(this.spectrum, l));
     for (const t of this.h0) t.dispose();
-    this.h0 = this.cascades.map((c) => {
+    this.h0 = this.cascades.map((c, idx) => {
+      if (this.h0Attr) {
+        (this.h0Attr.array as Float32Array).set(c.h0, idx * this.n * this.n * 4);
+      }
       const t = new DataTexture(c.h0, c.layout.n, c.layout.n, RGBAFormat, FloatType);
       t.minFilter = NearestFilter;
       t.magFilter = NearestFilter;
       t.needsUpdate = true;
       return t;
     });
+    if (this.h0Attr) this.h0Attr.needsUpdate = true;
     this.tail = slopeTailTable(this.spectrum);
     const cal = calibrateFftFoam(this.cascades, 1, state.windMs);
     this.foamThreshold = cal.threshold;
@@ -244,15 +462,42 @@ export class OceanFft {
   private drawCascade(c: number, timeS: number, foamKeep: number): void {
     const n = this.n;
     const layout = this.layouts[c]!;
+    const wrappedTime = ((timeS % LOOP_S) + LOOP_S) % LOOP_S;
+    if (this.useCompute && this.horizCompute && this.vertCompute && this.assembleComputeMat) {
+      this.uCascadeBase.value = c * n * n;
+      this.uTile.value = layout.tileM;
+      this.uTime.value = wrappedTime;
+      this.renderer.compute(this.horizCompute);
+      this.renderer.compute(this.vertCompute);
+
+      const next = 1 - this.cur[c]!;
+      this.uPrev.value = this.out[c]![this.cur[c]!]!.texture;
+      this.uThr.value = layout.foam ? this.foamThreshold : -100;
+      this.uDecay.value = foamKeep;
+      this.draw(this.out[c]![next]!, this.assembleComputeMat);
+      this.cur[c] = next;
+      return;
+    }
+
     this.uH0.value = this.h0[c]!;
     this.uTile.value = layout.tileM;
-    this.uTime.value = ((timeS % LOOP_S) + LOOP_S) % LOOP_S;
+    this.uTime.value = wrappedTime;
     this.draw(this.fftA, this.spectrumMat);
 
     let src = this.fftA;
     let dst = this.fftB;
     for (const horizontal of [1, 0]) {
-      for (let ns = 1; ns < n; ns *= 2) {
+      let ns = 1;
+      while (ns * 4 <= n) {
+        this.uIn0.value = src.textures[0]!;
+        this.uIn1.value = src.textures[1]!;
+        this.uNs.value = ns;
+        this.uHoriz.value = horizontal;
+        this.draw(dst, this.stage4Mat);
+        [src, dst] = [dst, src];
+        ns *= 4;
+      }
+      if (ns < n) {
         this.uIn0.value = src.textures[0]!;
         this.uIn1.value = src.textures[1]!;
         this.uNs.value = ns;
@@ -293,12 +538,25 @@ export class OceanFft {
       }
       if (timeS === this.lastTime) return;
       this.lastTime = timeS;
+      // Stagger updates strictly to at most 1 cascade per frame (most overdue first) so low FPS never compounds into a 3-cascade spike
+      let bestC = -1;
+      let bestRatio = 0;
+      let bestSince = 0;
       for (let c = 0; c < this.cascadeCount; c++) {
         const since = timeS - this.lastDraw[c]!;
-        if (since >= REDRAW_S[c]! || since < 0) {
-          this.drawCascade(c, timeS, since > 0 ? Math.pow(decayPerS, since) : 1);
-          this.lastDraw[c] = timeS;
+        const period = REDRAW_S[c]!;
+        if (since >= period || since < 0) {
+          const ratio = since < 0 ? 10 : since / period;
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestC = c;
+            bestSince = since;
+          }
         }
+      }
+      if (bestC >= 0) {
+        this.drawCascade(bestC, timeS, bestSince > 0 ? Math.pow(decayPerS, bestSince) : 1);
+        this.lastDraw[bestC] = timeS;
       }
     } finally {
       r.setRenderTarget(prevTarget);
@@ -314,6 +572,8 @@ export class OceanFft {
     this.quad.geometry.dispose();
     this.spectrumMat.dispose();
     this.stageMat.dispose();
+    this.stage4Mat.dispose();
     this.assembleMat.dispose();
+    this.assembleComputeMat?.dispose();
   }
 }

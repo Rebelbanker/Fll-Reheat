@@ -4,16 +4,26 @@ import {
 import { NodeMaterial } from 'three/webgpu';
 import {
   Break, Discard, Fn, If, Loop, abs, acos, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, clamp, dot, exp, float, floor,
-  fract, int, length, log2, max, min, mix, normalize, outputStruct, positionLocal, pow, smoothstep, sqrt, step, struct, texture,
+  fract, int, length, log2, max, min, mix, mod, normalize, outputStruct, positionLocal, pow, smoothstep, sqrt, step, struct, texture,
   uniform, vec2, vec3, vec4, viewZToPerspectiveDepth, viewportCoordinate, viewportUV,
 } from 'three/tsl';
 import { CLOUD_LAYERS, CLOUD_SIGMA } from '../sim';
-import { atmoUniforms, evalAerialPerspectiveNode } from './tsl/atmosphereNodes';
+import { atmoUniforms, evalAerialPerspectiveNode, evalSkyRadianceNode } from './tsl/atmosphereNodes';
 import { tex3DSampleLod, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { wxLocalLayerNode, wxNoisePuffNode, wxSunVisNode, wxThickCovNode, wxTopPuffNode, wxTslUniforms } from './tsl/weatherNodes';
 
 export const CLOUD_DEPTH_SCALE = 150000;
 export const CLOUD_MAX_STEPS = 92;
+
+/** Full-res X coordinate sampled at Pass 1 raw pixel `(rawX, y)` for checkerboard `parity` (0 or 1). */
+export function checkerboardFullX(rawX: number, y: number, parity: number): number {
+  return rawX * 2 + ((y + parity) & 1);
+}
+
+/** True when full-res pixel `(fullX, y)` receives a fresh Pass 1 sample on checkerboard `parity` (0 or 1). */
+export function checkerboardIsFresh(fullX: number, y: number, parity: number): boolean {
+  return ((fullX + y + parity) & 1) === 0;
+}
 
 const WX_R_EARTH = 6371000.0;
 const WX_NEAR = 85.0;
@@ -103,19 +113,51 @@ const wxShapeScaleNode = (i: TslVal): TslVal =>
 
 const CloudMrt = struct({ col: 'vec4', dist: 'vec4' }, 'CloudMrt');
 
+export interface CloudMarchNodes {
+  material: NodeMaterial;
+  uInvCurrVP: ReturnType<typeof uniform<Matrix4>>;
+  uFullSize: ReturnType<typeof uniform<Vector2>>;
+  uCloudParity: ReturnType<typeof uniform<number>>;
+  uCamAlt: ReturnType<typeof uniform<number>>;
+}
+
 /**
- * Pass 1 Material: volumetric TSL cloud marcher outputting MRT `output` (premultiplied HDR RGBA)
+ * Pass 1 Material: half-width checkerboard volumetric TSL cloud marcher outputting MRT `output` (premultiplied HDR RGBA)
  * and `dist` (transmittance-weighted distance normalised by CLOUD_DEPTH_SCALE).
  */
-export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Vector4>>): NodeMaterial {
-  const marchFn = Fn(() => {
-    const dir = normalize(positionLocal);
-    const d = vec3(dir.x, dir.z.negate(), dir.y);
-    const camAlt = max(cameraPosition.y, 1.0);
-    const cosS = dot(d, wxTslUniforms.sun);
+export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Vector4>>): CloudMarchNodes {
+  const uInvCurrVP = uniform(new Matrix4());
+  const uFullSize = uniform(new Vector2(1280, 720));
+  const uCloudParity = uniform(0);
+  const uCamAlt = uniform(100);
 
-    const bnRaw = texSampleLod(wxTslUniforms.blueNoiseTex, viewportCoordinate.xy.div(64.0), 0.0).r;
+  const marchFn = Fn(() => {
+    const rawPx = floor(viewportCoordinate.xy).toVar();
+    const rowParity = mod(rawPx.y.add(uCloudParity), 2.0).toVar();
+    const fullX = rawPx.x.mul(2.0).add(rowParity).toVar();
+    const fullPx = vec2(fullX, rawPx.y).toVar();
+    const fullUv = fullPx.add(0.5).div(max(uFullSize, vec2(2.0))).toVar();
+    // viewportUV.y is 0 at top -> NDC y is +1 at top, -1 at bottom
+    const ndc = vec2(fullUv.x.mul(2.0).sub(1.0), float(1.0).sub(fullUv.y.mul(2.0)));
+    const relFar = uInvCurrVP.mul(vec4(ndc, 1.0, 1.0));
+    const signW = relFar.w.greaterThanEqual(0.0).select(float(1.0), float(-1.0));
+    const dir = normalize(relFar.xyz.div(max(abs(relFar.w), 1e-5)).mul(signW)).toVar();
+    const d = vec3(dir.x, dir.z.negate(), dir.y).toVar();
+    const camAlt = max(uCamAlt, 1.0);
+    const cosS = dot(d, wxTslUniforms.sun).toVar();
+
+    const bnRaw = texSampleLod(wxTslUniforms.blueNoiseTex, fullPx.div(64.0), 0.0).r;
     const bn = fract(bnRaw.add(wxTslUniforms.frame.mul(0.61803398875)));
+
+    // Ray-invariant scattering terms hoisted once per pixel out of the 68-step march loop.
+    const phOct0 = mix(wxHGNode(cosS, float(-0.26)), wxHGNode(cosS, float(0.76)), 0.64).toVar();
+    const phOct1 = mix(wxHGNode(cosS, float(-0.26 * 0.52)), wxHGNode(cosS, float(0.76 * 0.52)), 0.64).toVar();
+    const phOct2 = mix(wxHGNode(cosS, float(-0.26 * 0.52 * 0.52)), wxHGNode(cosS, float(0.76 * 0.52 * 0.52)), 0.64).toVar();
+    const silverCos = pow(max(cosS, 0.0), 12.0).mul(0.72).toVar();
+    const powderCosMix = smoothstep(-0.25, 0.72, cosS).toVar();
+    const skyTopCol = mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.28).mul(1.14).toVar();
+    const skyBotCol = mix(wxTslUniforms.amb.mul(vec3(0.72, 0.80, 0.92)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45).toVar();
+    const raySunAlign5 = pow(max(dot(dir, normalize(atmoUniforms.sunDir)), 0.0), 5.0).toVar();
 
     const ta = Array.from({ length: CLOUD_LAYERS }, () => float(1e9).toVar());
     const tb = Array.from({ length: CLOUD_LAYERS }, () => float(1e9).toVar());
@@ -153,6 +195,35 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const wSum = float(0.0).toVar();
 
     const sunDir3 = normalize(vec3(wxTslUniforms.sun.xy, max(wxTslUniforms.sun.z, 0.08)));
+
+    // Precompute distant horizon LUT blend once per ray when any layer extends past 45 km.
+    const raySkyHorizon = atmoUniforms.horizon.toVar();
+    const hasFarHit = ta[0]!.lessThan(1e8).and(tb[0]!.greaterThan(45000.0))
+      .or(ta[1]!.lessThan(1e8).and(tb[1]!.greaterThan(45000.0)))
+      .or(ta[2]!.lessThan(1e8).and(tb[2]!.greaterThan(45000.0)));
+    If(atmoUniforms.skyMatch.greaterThan(0.5).and(hasFarHit), () => {
+      raySkyHorizon.assign(evalSkyRadianceNode(vec3(dir.x, 0.0, dir.z), camAlt, float(0.0)));
+    });
+
+    const evalStepAerial = (distM: TslVal, targetAltM: TslVal): TslVal => {
+      const k = float(1.0).div(max(atmoUniforms.hazeScaleM, float(1.0)));
+      const aH = max(camAlt, 0.0);
+      const bH = max(targetAltM, 0.0);
+      const dH = bH.sub(aH).mul(k);
+      const midH = exp(aH.add(bH).mul(-0.5).mul(k));
+      const exactH = exp(aH.negate().mul(k)).sub(exp(bH.negate().mul(k))).div(max(abs(dH), 0.01).mul(step(0.0, dH).mul(2.0).sub(1.0)));
+      const hMean = mix(midH, exactH, smoothstep(0.008, 0.02, abs(dH)));
+      const hFactor = float(1.0).add(atmoUniforms.hazeStrength.mul(hMean));
+      const dHaze = atmoUniforms.hazeDensity;
+      const fogFactor = float(1.0).sub(exp(dHaze.mul(dHaze).mul(distM).mul(distM).mul(hFactor).negate()));
+
+      const altBlue = smoothstep(120.0, 1100.0, bH).mul(smoothstep(3000.0, 26000.0, distM));
+      const baseAerial = mix(atmoUniforms.horizon, atmoUniforms.horizon.mul(vec3(0.86, 0.94, 1.11)), altBlue.mul(0.65));
+      const mieIn = atmoUniforms.sunTint.mul(smoothstep(4000.0, 48000.0, distM).mul(raySunAlign5).mul(0.24).mul(atmoUniforms.sunStrength));
+      const farMatch = smoothstep(45000.0, 210000.0, distM).mul(atmoUniforms.skyMatch);
+      const aerialCol = mix(baseAerial.add(mieIn), raySkyHorizon, farMatch);
+      return vec4(aerialCol, clamp(fogFactor, 0.0, 1.0));
+    };
 
     const evalCirrus = (i: TslVal) => {
       const l = wxTslUniforms.L.element(i);
@@ -219,12 +290,12 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
       const invN = float(1.0).div(float(nSteps));
 
       Loop(CLOUD_MAX_STEPS, ({ i: k }) => {
-        const kNode = int(k);
-        If(kNode.greaterThanEqual(nSteps), () => {
+        const stepIdx = int(k);
+        If(stepIdx.greaterThanEqual(nSteps).or(T.lessThan(0.025)), () => {
           Break();
         });
-        const f0 = pow(float(kNode).mul(invN), stepPow);
-        const f1 = pow(float(kNode.add(1)).mul(invN), stepPow);
+        const f0 = pow(float(stepIdx).mul(invN), stepPow);
+        const f1 = pow(float(stepIdx.add(1)).mul(invN), stepPow);
         const segA = t0.add(L.mul(f0));
         const segB = t0.add(L.mul(f1));
         const dt = segB.sub(segA);
@@ -295,14 +366,14 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                       const a = float(1.0).sub(exp(sigma.negate().mul(localDens).mul(dte))).mul(distFade);
 
                       If(a.greaterThanEqual(0.002), () => {
-                        // Variable 2..6-tap directional sun self-shadow march
+                        // Variable 2..6-tap directional sun self-shadow march (early break once optically opaque)
                         const sunReach = clamp(H.mul(0.48), 280.0, 1100.0);
                         const sunTau = float(0.0).toVar();
                         const prevDist = float(0.0).toVar();
                         const maxSunTaps = int(clamp(uCloudCfg.y, 1.0, 6.0));
                         Loop(6, ({ i: stIdx }) => {
                           const stNode = int(stIdx);
-                          If(stNode.greaterThanEqual(maxSunTaps), () => {
+                          If(stNode.greaterThanEqual(maxSunTaps).or(sunTau.greaterThan(4.2)), () => {
                             Break();
                           });
                           const fracS = float(stNode.add(1)).div(float(maxSunTaps));
@@ -325,35 +396,40 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                         const crownDepth = max(topMod.sub(h01), 0.0).mul(H).mul(smoothstep(0.0, 0.30, th)).mul(sigma).mul(0.38).div(clamp(sunDir3.z, 0.22, 1.0));
                         sunTau.addAssign(crownDepth);
 
-                        // 3-octave energy-conserving Beer-Powder multi-scattering
-                        const scatter = float(0.0).toVar();
-                        let octA = 1.0;
-                        let octB = 1.0;
-                        let octC = 1.0;
-                        for (let oct = 0; oct < 3; oct++) {
-                          const ph = mix(wxHGNode(cosS, float(-0.26 * octC)), wxHGNode(cosS, float(0.76 * octC)), 0.64);
-                          scatter.addAssign(ph.mul(octB).mul(exp(sunTau.negate().mul(1.15 * octA))));
-                          octA *= 0.42;
-                          octB *= 0.50;
-                          octC *= 0.52;
-                        }
+                        // 3-octave energy-conserving Beer-Powder multi-scattering using ray-hoisted HG phases
+                        const tauBase = sunTau.negate().mul(1.15);
+                        const scatter = phOct0.mul(exp(tauBase))
+                          .add(phOct1.mul(0.50).mul(exp(tauBase.mul(0.42))))
+                          .add(phOct2.mul(0.25).mul(exp(tauBase.mul(0.42 * 0.42))));
                         const powder = float(1.0).sub(exp(sunTau.negate().mul(1.8).sub(localDens.mul(0.45))).mul(0.54));
-                        const powderMix = mix(powder, float(1.0), smoothstep(-0.25, 0.72, cosS));
+                        const powderMix = mix(powder, float(1.0), powderCosMix);
                         const sunEnergy = scatter.mul(mix(1.0, powderMix, float(0.52).mul(mix(0.4, 1.0, puff))));
-                        const silver = pow(max(cosS, 0.0), 12.0).mul(exp(sunTau.negate().mul(0.35))).mul(float(1.0).sub(smoothstep(0.25, 0.85, localDens))).mul(0.72);
+                        const silver = silverCos.mul(exp(sunTau.negate().mul(0.35))).mul(float(1.0).sub(smoothstep(0.25, 0.85, localDens)));
                         const stormBase = mix(1.0, 0.64, rainShare.mul(float(1.0).sub(smoothstep(0.02, 0.58, h01))));
 
                         const directCol = wxTslUniforms.tint
                           .mul(wxTslUniforms.view.w.mul(1.42))
                           .mul(sunEnergy.mul(0.88).add(silver))
                           .mul(mix(1.0, 0.54, rainShare.mul(float(1.0).sub(smoothstep(0.05, 0.55, h01)))));
-                        const skyTop = mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.28).mul(1.14);
-                        const skyBot = mix(wxTslUniforms.amb.mul(vec3(0.72, 0.80, 0.92)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45);
-                        const ambCol = mix(skyBot, skyTop, smoothstep(0.04, 0.78, h01));
+                        const ambCol = mix(skyBotCol, skyTopCol, smoothstep(0.04, 0.78, h01));
                         const ambAO = mix(0.62, 1.05, exp(sunTau.negate().mul(0.15))).mul(mix(0.76, 1.10, smoothstep(0.0, 0.85, h01)));
-                        const rawLit = directCol.add(ambCol.mul(ambAO).mul(0.96).mul(stormBase));
+                        const rawLit = directCol.add(ambCol.mul(ambAO).mul(0.96).mul(stormBase)).toVar();
 
-                        const aer = evalAerialPerspectiveNode(dir, tm, camAlt, alt);
+                        If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
+                          const dLt = length(vec3(relEn.sub(wxTslUniforms.lightningPos.xy), alt.sub(wxTslUniforms.lightningPos.z)));
+                          rawLit.addAssign(wxTslUniforms.lightningColor.mul(exp(dLt.div(4800.0).negate()).mul(wxTslUniforms.lightningPos.w).mul(2.4)));
+                        });
+
+                        If(wxTslUniforms.townGlow0.w.greaterThan(0.005).and(alt.lessThan(2200.0)), () => {
+                          const dG0 = length(relEn.sub(wxTslUniforms.townGlow0.xy)).div(max(wxTslUniforms.townGlow0.z, 100.0));
+                          const dG1 = length(relEn.sub(wxTslUniforms.townGlow1.xy)).div(max(wxTslUniforms.townGlow1.z, 100.0));
+                          const baseFade = float(1.0).sub(smoothstep(0.0, 0.45, h01));
+                          const townK = exp(dG0.mul(dG0).negate()).mul(wxTslUniforms.townGlow0.w)
+                            .add(exp(dG1.mul(dG1).negate()).mul(wxTslUniforms.townGlow1.w));
+                          rawLit.addAssign(vec3(1.0, 0.50, 0.16).mul(townK.mul(baseFade).mul(0.048)));
+                        });
+
+                        const aer = evalStepAerial(tm, alt);
                         const lightCol = mix(rawLit, aer.rgb, clamp(aer.a.mul(0.84), 0.0, 0.90));
 
                         const w = T.mul(a);
@@ -361,9 +437,6 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                         tWeighted.addAssign(w.mul(tm));
                         wSum.addAssign(w);
                         T.mulAssign(float(1.0).sub(a));
-                        If(T.lessThan(0.025), () => {
-                          Break();
-                        });
                       });
                     });
                   });
@@ -436,7 +509,11 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                     const fwd = min(wxHGNode(cosS, float(0.5)), 6.0).mul(0.12);
                     const direct = wxTslUniforms.tint.mul(wxTslUniforms.view.w).mul(fwd).mul(0.35);
                     const ambient = wxTslUniforms.amb.mul(mix(0.86, 0.55, hUp));
-                    const rawLit = ambient.add(direct);
+                    const rawLit = ambient.add(direct).toVar();
+                    If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
+                      const dLt = length(vec3(relEn.sub(wxTslUniforms.lightningPos.xy), alt.sub(wxTslUniforms.lightningPos.z)));
+                      rawLit.addAssign(wxTslUniforms.lightningColor.mul(exp(dLt.div(4800.0).negate()).mul(wxTslUniforms.lightningPos.w).mul(1.4)));
+                    });
                     const aer = evalAerialPerspectiveNode(dir, tm, camAlt, alt);
                     const lightCol = mix(rawLit, aer.rgb, clamp(aer.a.mul(0.55), 0.0, 0.6));
                     const w = T.mul(a);
@@ -545,14 +622,14 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     );
     If(
       crepWeight.greaterThan(0.02)
-        .and(cosS.greaterThan(0.74))
+        .and(cosS.greaterThan(0.66))
         .and(wxTslUniforms.sun.z.greaterThan(0.03))
         .and(wxTslUniforms.view.w.greaterThan(0.12))
         .and(localCov.greaterThan(0.08))
         .and(d.z.greaterThan(-0.22))
         .and(d.z.lessThan(0.65)),
       () => {
-        const shaftJit = texSampleLod(wxTslUniforms.blueNoiseTex, viewportCoordinate.xy.add(vec2(17.0, 31.0)).div(64.0), 0.0).r;
+        const shaftJit = texSampleLod(wxTslUniforms.blueNoiseTex, fullPx.add(vec2(17.0, 31.0)).div(64.0), 0.0).r;
         const meanT = wSum.greaterThan(0.01).select(tWeighted.div(wSum), float(12000.0));
         const maxShaftT = min(meanT, 11000.0);
         const shaftSum = float(0.0).toVar();
@@ -563,14 +640,14 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
             shaftSum.addAssign(wxSunVisNode(d.xy.mul(ts), spAlt));
           });
         });
-        const beam = pow(clamp(cosS.sub(0.74).div(0.26), 0.0, 1.0), 2.5)
+        const beam = pow(clamp(cosS.sub(0.66).div(0.34), 0.0, 1.0), 2.2)
           .mul(shaftSum.mul(0.3333))
           .mul(localCov)
           .mul(wxTslUniforms.view.w)
           .mul(crepWeight);
-        const shaftA = clamp(beam.mul(0.17).mul(T), 0.0, 0.19);
+        const shaftA = clamp(beam.mul(0.24).mul(T), 0.0, 0.26);
         If(shaftA.greaterThan(0.002), () => {
-          col.addAssign(wxTslUniforms.tint.mul(shaftA).mul(1.32));
+          col.addAssign(wxTslUniforms.tint.mul(shaftA).mul(1.48));
           tWeighted.addAssign(shaftA.mul(4500.0));
           wSum.addAssign(shaftA);
           T.mulAssign(float(1.0).sub(shaftA.mul(0.45)));
@@ -587,7 +664,6 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
   });
 
   const mat = new NodeMaterial();
-  mat.side = BackSide;
   mat.transparent = false;
   mat.blending = NoBlending;
   mat.depthWrite = false;
@@ -596,7 +672,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
   const marchRes = (marchFn() as unknown as ReturnType<typeof vec4>).toVar();
   const marchFields = marchRes as unknown as { get(k: string): TslVal };
   mat.fragmentNode = outputStruct(marchFields.get('col'), marchFields.get('dist'));
-  return mat;
+  return { material: mat, uInvCurrVP, uFullSize, uCloudParity, uCamAlt };
 }
 
 export interface CloudDenoiseNodes {
@@ -606,28 +682,41 @@ export interface CloudDenoiseNodes {
   uCloudHist: ReturnType<typeof texture>;
   uCloudHistDepth: ReturnType<typeof texture>;
   uCloudTexel: ReturnType<typeof uniform<Vector2>>;
+  uFullSize: ReturnType<typeof uniform<Vector2>>;
+  uCloudParity: ReturnType<typeof uniform<number>>;
   uInvCurrVP: ReturnType<typeof uniform<Matrix4>>;
   uPrevVP: ReturnType<typeof uniform<Matrix4>>;
   uHasHistory: ReturnType<typeof uniform<number>>;
 }
 
 /**
- * Pass 2 Material: 3x3 bilateral denoise + variance-bounded camera-reprojected temporal accumulation.
+ * Pass 2 Material: full-res checkerboard reconstruction + bilateral denoise + variance-bounded camera-reprojected TAA.
  */
 export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenoiseNodes {
   const uCloudRaw = texture(placeholderTex);
   const uCloudDepth = texture(placeholderTex);
   const uCloudHist = texture(placeholderTex);
   const uCloudHistDepth = texture(placeholderTex);
-  const uCloudTexel = uniform(new Vector2(1 / 640, 1 / 360));
+  const uCloudTexel = uniform(new Vector2(1 / 1280, 1 / 720));
+  const uFullSize = uniform(new Vector2(1280, 720));
+  const uCloudParity = uniform(0);
   const uInvCurrVP = uniform(new Matrix4());
   const uPrevVP = uniform(new Matrix4());
   const uHasHistory = uniform(0);
 
   const denoiseFn = Fn(() => {
     const vUv = viewportUV;
-    const c0 = texSampleLod(uCloudRaw, vUv, 0.0);
-    const d0 = texSampleLod(uCloudDepth, vUv, 0.0).r;
+    const fullPx = floor(viewportCoordinate.xy).toVar();
+    const rawSize = vec2(max(uFullSize.x.mul(0.5), 1.0), max(uFullSize.y, 1.0)).toVar();
+    const rowParity = mod(fullPx.y.add(uCloudParity), 2.0).toVar();
+    const isFresh = abs(mod(fullPx.x, 2.0).sub(rowParity)).lessThan(0.5).toVar();
+
+    const sampleFreshUv = (fx: TslVal, fy: TslVal): TslVal => {
+      const cx = clamp(fx, 0.0, uFullSize.x.sub(1.0));
+      const cy = clamp(fy, 0.0, uFullSize.y.sub(1.0));
+      const rx = clamp(floor(cx.mul(0.5)), 0.0, rawSize.x.sub(1.0));
+      return vec2(rx.add(0.5), cy.add(0.5)).div(rawSize);
+    };
 
     const acc = vec4(0.0).toVar();
     const wSum = float(0.0).toVar();
@@ -637,29 +726,53 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
     const m2 = vec4(0.0).toVar();
     const bMin = vec4(1e6).toVar();
     const bMax = vec4(-1e6).toVar();
+    const sampleCount = float(4.0).toVar();
 
-    for (let j = -1; j <= 1; j++) {
-      for (let i = -1; i <= 1; i++) {
-        const sampUv = clamp(vUv.add(vec2(i, j).mul(uCloudTexel)), 0.001, 0.999);
-        const cs = texSampleLod(uCloudRaw, sampUv, 0.0);
-        const ds = texSampleLod(uCloudDepth, sampUv, 0.0).r;
+    const addTap = (fx: TslVal, fy: TslVal, kW: number, refCol: TslVal, refDepth: TslVal) => {
+      const suv = sampleFreshUv(fx, fy);
+      const cs = texSampleLod(uCloudRaw, suv, 0.0);
+      const ds = texSampleLod(uCloudDepth, suv, 0.0).r;
+      const bilat = refCol.a.lessThan(0.01).or(cs.a.lessThan(0.01)).select(float(1.0), exp(abs(ds.sub(refDepth)).negate().mul(14.0)));
+      const w = float(kW).mul(bilat);
+      acc.addAssign(cs.mul(w));
+      wSum.addAssign(w);
+      const dw = cs.a.mul(float(kW));
+      dAcc.addAssign(ds.mul(dw));
+      dWSum.addAssign(dw);
+      m1.addAssign(cs);
+      m2.addAssign(cs.mul(cs));
+      bMin.assign(min(bMin, cs));
+      bMax.assign(max(bMax, cs));
+    };
 
-        const kW = float(i === 0 && j === 0 ? 4.0 : i === 0 || j === 0 ? 2.0 : 1.0);
-        const bilat = c0.a.lessThan(0.01).or(cs.a.lessThan(0.01)).select(float(1.0), exp(abs(ds.sub(d0)).negate().mul(14.0)));
-        const w = kW.mul(bilat);
-        acc.addAssign(cs.mul(w));
-        wSum.addAssign(w);
-
-        const dw = cs.a.mul(kW);
-        dAcc.addAssign(ds.mul(dw));
-        dWSum.addAssign(dw);
-
-        m1.addAssign(cs);
-        m2.addAssign(cs.mul(cs));
-        bMin.assign(min(bMin, cs));
-        bMax.assign(max(bMax, cs));
-      }
-    }
+    If(isFresh, () => {
+      sampleCount.assign(5.0);
+      const uvC = sampleFreshUv(fullPx.x, fullPx.y);
+      const c0 = texSampleLod(uCloudRaw, uvC, 0.0).toVar();
+      const d0 = texSampleLod(uCloudDepth, uvC, 0.0).r.toVar();
+      acc.assign(c0.mul(4.0));
+      wSum.assign(4.0);
+      const dw0 = c0.a.mul(4.0);
+      dAcc.assign(d0.mul(dw0));
+      dWSum.assign(dw0);
+      m1.assign(c0);
+      m2.assign(c0.mul(c0));
+      bMin.assign(c0);
+      bMax.assign(c0);
+      addTap(fullPx.x.sub(1.0), fullPx.y.sub(1.0), 1.5, c0, d0);
+      addTap(fullPx.x.add(1.0), fullPx.y.sub(1.0), 1.5, c0, d0);
+      addTap(fullPx.x.sub(1.0), fullPx.y.add(1.0), 1.5, c0, d0);
+      addTap(fullPx.x.add(1.0), fullPx.y.add(1.0), 1.5, c0, d0);
+    }).Else(() => {
+      sampleCount.assign(4.0);
+      const uvRef = sampleFreshUv(fullPx.x.add(1.0), fullPx.y);
+      const cRef = texSampleLod(uCloudRaw, uvRef, 0.0).toVar();
+      const dRef = texSampleLod(uCloudDepth, uvRef, 0.0).r.toVar();
+      addTap(fullPx.x.sub(1.0), fullPx.y, 1.0, cRef, dRef);
+      addTap(fullPx.x.add(1.0), fullPx.y, 1.0, cRef, dRef);
+      addTap(fullPx.x, fullPx.y.sub(1.0), 1.0, cRef, dRef);
+      addTap(fullPx.x, fullPx.y.add(1.0), 1.0, cRef, dRef);
+    });
 
     const spatCol = acc.div(max(wSum, 1e-4));
     const smoothDepth = dWSum.greaterThan(0.0005).select(dAcc.div(dWSum), float(1.0));
@@ -686,17 +799,22 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
             const histCol0 = texSampleLod(uCloudHist, prevUv, 0.0);
             const histDepth = texSampleLod(uCloudHistDepth, prevUv, 0.0).r;
 
-            const mean = m1.mul(1.0 / 9.0);
-            const sigma = sqrt(max(m2.mul(1.0 / 9.0).sub(mean.mul(mean)), vec4(0.0)));
-            const clipMin = max(bMin, mean.sub(sigma.mul(1.45)));
-            const clipMax = min(bMax, mean.add(sigma.mul(1.45)));
+            const mean = m1.div(sampleCount);
+            const sigma = sqrt(max(m2.div(sampleCount).sub(mean.mul(mean)), vec4(0.0)));
+            const clipSigma = isFresh.select(float(1.45), float(1.55));
+            const clipMin = max(bMin, mean.sub(sigma.mul(clipSigma)));
+            const clipMax = min(bMax, mean.add(sigma.mul(clipSigma)));
             const histCol = clamp(histCol0, clipMin, clipMax);
 
             const pixVel = length(prevUv.sub(vUv).div(max(uCloudTexel, vec2(1e-5))));
-            const baseBlend = mix(0.18, 0.30, smoothstep(1.0, 14.0, pixVel));
+            const baseBlend = isFresh.select(
+              mix(0.22, 0.36, smoothstep(1.0, 14.0, pixVel)),
+              mix(0.10, 0.24, smoothstep(1.0, 14.0, pixVel)),
+            );
             const bothCloud = smoothstep(0.01, 0.06, spatCol.a).mul(smoothstep(0.01, 0.06, histCol.a));
+            const jumpCap = isFresh.select(float(0.85), float(0.88));
             const depthJump = smoothstep(0.05, 0.16, abs(histDepth.sub(smoothDepth))).mul(bothCloud);
-            const blend = mix(baseBlend, 0.85, depthJump);
+            const blend = mix(baseBlend, jumpCap, depthJump);
 
             finalCol.assign(mix(histCol, spatCol, blend));
             finalDepth.assign(mix(histDepth, smoothDepth, max(blend, 0.32)));
@@ -727,6 +845,8 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
     uCloudHist,
     uCloudHistDepth,
     uCloudTexel,
+    uFullSize,
+    uCloudParity,
     uInvCurrVP,
     uPrevVP,
     uHasHistory,

@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, CanvasTexture, Float32BufferAttribute, LinearMipmapLinearFilter, Matrix4, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LinearMipmapLinearFilter, Matrix4, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace,
   Vector3, BoxGeometry, CylinderGeometry, SphereGeometry, type Material,
 } from 'three';
 import { Collector, alongMatrix } from './geom';
@@ -269,12 +269,55 @@ export class Panel {
     tex.colorSpace = SRGBColorSpace;
     tex.anisotropy = maxAnisotropy;
     tex.minFilter = LinearMipmapLinearFilter;
-    const mat = new MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0.05 });
+    const emissiveMap = buildBacklitLegendTexture(this.canvas, maxAnisotropy);
+    const mat = new MeshStandardMaterial({
+      map: tex,
+      roughness: 0.82,
+      metalness: 0.05,
+      ...(emissiveMap ? { emissiveMap, emissive: new Color('#ffad58'), emissiveIntensity: 0 } : {}),
+    });
     const face = new PlaneGeometry(this.w, this.h);
     c.add(face, mat, this.matrix);
     for (const g of this.raised) c.add(g, mat, this.matrix);
     for (const e of this.extras) c.add(e.geo, mats[e.mat], e.matrix);
     return mat;
+  }
+}
+
+/** Extract high-luminance painted panel labels/scales/outlines into a companion night-backlighting emissive mask texture. */
+function buildBacklitLegendTexture(src: HTMLCanvasElement, maxAnisotropy: number): CanvasTexture | null {
+  try {
+    const ctx = src.getContext('2d');
+    if (!ctx || typeof ctx.getImageData !== 'function') return null;
+    const img = ctx.getImageData(0, 0, src.width, src.height);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = src.width;
+    outCanvas.height = src.height;
+    const octx = outCanvas.getContext('2d');
+    if (!octx) return null;
+    const dst = octx.createImageData(src.width, src.height);
+    const s = img.data;
+    const d = dst.data;
+    for (let i = 0; i < s.length; i += 4) {
+      const r = s[i]!;
+      const g = s[i + 1]!;
+      const b = s[i + 2]!;
+      const peak = Math.max(r, g, b);
+      const t = Math.max(0, Math.min(1, (peak - 128) / 88));
+      const w = t * t * (3 - 2 * t);
+      d[i] = Math.round(r * w);
+      d[i + 1] = Math.round(g * w);
+      d[i + 2] = Math.round(b * w);
+      d[i + 3] = 255;
+    }
+    octx.putImageData(dst, 0, 0);
+    const tex = new CanvasTexture(outCanvas);
+    tex.colorSpace = SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    tex.minFilter = LinearMipmapLinearFilter;
+    return tex;
+  } catch {
+    return null;
   }
 }
 

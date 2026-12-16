@@ -24,6 +24,7 @@ export class Rain {
   private uShift = uniform(new Vector3());
   private uVel = uniform(new Vector3());
   private uParam = uniform(new Vector4(0, 0.001, 0, 0));
+  private uWisp = uniform(0);
   private uColour = uniform(new Color(0.78, 0.82, 0.9));
 
   constructor() {
@@ -66,14 +67,14 @@ export class Rain {
         const head = rel;
         const tail = rel.sub(dir.mul(len));
         const side = normalize(cross(dir, rel).add(vec3(0.0001)));
-        const width = dist.mul(this.uParam.y).mul(1.1).max(0.018);
+        const width = dist.mul(this.uParam.y).mul(float(1.1).add(this.uWisp.mul(0.85))).max(0.018);
         const p = mix(head, tail, corner.x).add(side.mul(corner.y).mul(width).mul(0.5));
         const mv = modelViewMatrix.mul(vec4(cameraPosition.add(p), 1.0));
         clipOut.assign(cameraProjectionMatrix.mul(mv));
         const thin = clamp(float(0.018).div(width.max(0.018)), 0.35, 1.0);
         alphaOut.assign(
           float(1.0).sub(corner.x.mul(0.8))
-            .mul(thin)
+            .mul(mix(thin, float(0.65), this.uWisp))
             .mul(float(1.0).sub(smoothstep(25.0, 48.0, dist)))
             .mul(float(0.35).add(this.uParam.x.mul(0.65))),
         );
@@ -88,7 +89,7 @@ export class Rain {
       fog: false,
       vertexNode: vertNode,
       colorNode: this.uColour,
-      opacityNode: vAlpha.mul(0.55),
+      opacityNode: vAlpha.mul(mix(float(0.55), float(0.20), this.uWisp)),
       alphaTest: 0.005,
     });
     // Keep corner/positionGeometry referenced cleanly
@@ -100,16 +101,19 @@ export class Rain {
     this.mesh.visible = false;
   }
 
-  update(camera: Vector3, wind: Vector3, camVel: Vector3, time: number, intensity: number, forward: Vector3, pixelRad: number, light: number): void {
-    this.mesh.visible = intensity > 0.01;
+  update(camera: Vector3, wind: Vector3, camVel: Vector3, time: number, intensity: number, forward: Vector3, pixelRad: number, light: number, wisp = 0): void {
+    const active = Math.min(1, Math.max(intensity, wisp * 0.68));
+    this.mesh.visible = active > 0.01;
     if (!this.mesh.visible) return;
     const fall = RAIN_FALL_MS * (0.7 + 0.3 * Math.min(intensity * 1.5, 1));
-    const rv = new Vector3(wind.x, wind.y - fall, wind.z);
+    const rv = new Vector3(wind.x, wind.y - fall * (1 - Math.min(1, wisp) * 0.75), wind.z);
     const wrap = (v: number, b: number) => ((v % b) + b) % b;
     this.frac.set(wrap(camera.x - rv.x * time, RAIN_BOX.x), wrap(camera.y - rv.y * time, RAIN_BOX.y), wrap(camera.z - rv.z * time, RAIN_BOX.z));
     this.uShift.value.copy(forward).multiplyScalar(RAIN_BOX.x * 0.3);
     this.uVel.value.set(rv.x - camVel.x, rv.y - camVel.y, rv.z - camVel.z);
-    this.uParam.value.set(Math.min(intensity, 1), pixelRad, EXPOSURE_S, MAX_STREAK_M);
-    this.uColour.value.setRGB(0.78 * light, 0.82 * light, 0.9 * light);
+    this.uParam.value.set(active, pixelRad, EXPOSURE_S, MAX_STREAK_M);
+    this.uWisp.value = Math.max(0, Math.min(1, wisp));
+    const bright = Math.min(1.15, light * (1 + wisp * 0.25));
+    this.uColour.value.setRGB(0.78 * bright, 0.82 * bright, 0.9 * bright);
   }
 }

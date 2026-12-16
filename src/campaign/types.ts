@@ -1,6 +1,6 @@
 import type { DifficultyId } from './theater';
 
-// Core types, interfaces, and theater constants for Operation Northern Watch (May 1986).
+// Core types, interfaces, and theater constants for Operation Northern Watch (March 1986).
 
 export const CAMPAIGN_STORAGE_KEY = 'sf2.campaign.v4';
 export const EAST_COAST_X_M = 435_200;
@@ -289,6 +289,14 @@ export interface OrdnanceDepot {
 }
 
 
+export interface StoryEventOutcome {
+  id: string;
+  title: string;
+  theaterEvent?: string;
+  strategicImpact?: string;
+  narrativeDispatch?: string;
+}
+
 export interface TurnDebrief {
   turnCompleted: number;
   day: number;
@@ -302,6 +310,7 @@ export interface TurnDebrief {
   theaterEvents: string[];
   /** Explicit strategic consequences of the player's kills/actions on Soviet forces & NATO's ability to fight back. */
   strategicImpacts?: string[];
+  storyEventsTriggered?: StoryEventOutcome[];
 }
 
 export interface CampaignState {
@@ -310,7 +319,7 @@ export interface CampaignState {
   difficulty: DifficultyId;
   turn: number;
   day: number;
-  /** Continuous campaign clock in hours since 14 MAY 1986 06:00Z. */
+  /** Continuous campaign clock in hours since 14 MAR 1986 06:00Z. */
   elapsedHours: number;
   phase: 1 | 2 | 3 | 4;
   /** False on Turn 1 peacetime 200 NM shadowing; flips true once the fleet crosses 12 NM & Soviets seize Egilsstaðir (BIEG)! */
@@ -354,6 +363,8 @@ export interface CampaignState {
   };
   history: string[];
   lastDebrief: TurnDebrief | null;
+  storyFlags?: Record<string, boolean | number | string>;
+  triggeredEventIds?: string[];
 }
 
 export interface CampaignClockInfo {

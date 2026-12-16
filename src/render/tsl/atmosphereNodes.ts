@@ -1,8 +1,10 @@
-import { Color, Vector3, Vector4 } from 'three';
+import { Color, DataTexture, DataUtils, HalfFloatType, NearestFilter, RGBAFormat, Vector3, Vector4 } from 'three';
 import {
-  abs, clamp, dot, exp, float, floor, Fn, If, length, max, min, mix, normalize, pow, smoothstep, step, uniform, vec2, vec3, vec4,
+  abs, acos, asin, cameraPosition, clamp, dot, exp, float, floor, Fn, If, int, length, max, min, mix, modelWorldMatrix, normalize, pow,
+  smoothstep, sqrt, step, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
-import { hash13Node, vnoise2Node, type TslVal } from './noiseNodes';
+import { ANCHOR_SUN_ELEVATION_DEG, fillSkyViewLut, SKY_LUT_H, SKY_LUT_W } from '../skyModel';
+import { hash13Node, texBilinearLod0Rect, vnoise2Node, type TslVal } from './noiseNodes';
 
 // Physical Hillaire (2020) Rayleigh/Mie + Ozone Atmospheric Scattering & Aerial Perspective Registry (TSL).
 //
@@ -12,12 +14,33 @@ import { hash13Node, vnoise2Node, type TslVal } from './noiseNodes';
 //     low-sun scattering, Belt of Venus anti-solar twilight arch, and seamless horizon blending
 //   - Altitude-stratified aerial perspective shared uniformly by sky, volumetric clouds, terrain, ocean, and airframes.
 
+export const PLANET_RADIUS_M = 6371000;
+
 export const ATMO_HORIZON = new Color('#b8c6d6');
 export const ATMO_ZENITH = new Color('#4d7cb8');
 export const ATMO_BELOW = new Color('#8f9eae');
 export const ATMO_SUN_TINT = new Color(1.0, 0.86, 0.62);
 export const ATMO_SUN_DIR = new Vector3(-0.55, 0.42, 0.72).normalize();
 export const ATMO_SKY_LIGHT = new Vector4(1, 0, 0, 1);
+
+export const SKY_VIEW_LUT_DATA = new Float32Array(SKY_LUT_W * SKY_LUT_H * 4);
+export const SKY_VIEW_LUT_HALF = new Uint16Array(SKY_LUT_W * SKY_LUT_H * 4);
+
+/** Packs CPU float32 Sky-View LUT radiances into the 16-bit half-float texture buffer for fast GPU reads. */
+export function syncSkyViewLutHalf(): void {
+  for (let i = 0; i < SKY_VIEW_LUT_DATA.length; i++) {
+    SKY_VIEW_LUT_HALF[i] = DataUtils.toHalfFloat(SKY_VIEW_LUT_DATA[i]!);
+  }
+}
+
+fillSkyViewLut(SKY_VIEW_LUT_DATA, ANCHOR_SUN_ELEVATION_DEG, 0, 1);
+syncSkyViewLutHalf();
+export const SKY_VIEW_LUT_TEX = new DataTexture(SKY_VIEW_LUT_HALF, SKY_LUT_W, SKY_LUT_H, RGBAFormat, HalfFloatType);
+// Nearest: read with texBilinearLod0Rect so the Sky-View LUT costs 0 sampler slots in terrain/ground shaders.
+SKY_VIEW_LUT_TEX.minFilter = NearestFilter;
+SKY_VIEW_LUT_TEX.magFilter = NearestFilter;
+SKY_VIEW_LUT_TEX.generateMipmaps = false;
+SKY_VIEW_LUT_TEX.needsUpdate = true;
 
 export const atmoUniforms = {
   sunDir: uniform(ATMO_SUN_DIR),
@@ -33,8 +56,42 @@ export const atmoUniforms = {
   hazeDensity: uniform(0.000048),
   hazeStrength: uniform(2.2),
   hazeScaleM: uniform(320.0),
+  /** 1 enables physical C5b LUT/aerial perspective & seamless horizon match; 0 uses legacy painted tables (`?atmo=painted`). */
+  skyMatch: uniform(1.0),
+  /** 1 applies visual Earth curvature drop (-d² / 2R) on terrain, ocean, scenery & distant entities; 0 disables (`?curve=0`). */
+  curvature: uniform(1.0),
+  skyLutTex: texture(SKY_VIEW_LUT_TEX),
   time: uniform(0.0),
 };
+
+/** Pure CPU Earth curvature vertical drop in metres at horizontal offset `(dxM, dzM)` from the camera. */
+export function planetCurvatureDropM(dxM: number, dzM: number, enabled = true): number {
+  return enabled ? (dxM * dxM + dzM * dzM) / (2 * PLANET_RADIUS_M) : 0;
+}
+
+/** TSL Earth curvature vertical drop in metres for a world XZ coordinate relative to camera XZ. */
+export const planetCurvatureDropNode = Fn(([worldXZ]: [TslVal]) => {
+  const dXZ = worldXZ.sub(cameraPosition.xz);
+  return dot(dXZ, dXZ).div(2.0 * PLANET_RADIUS_M).mul(atmoUniforms.curvature);
+});
+
+/** Drops a local vertex downward in world Y by -d²/(2R), compensating cleanly for upright Y scale on InstancedMeshes. */
+export const applyPlanetCurvatureLocalNode = Fn(([localPos]: [TslVal]) => {
+  const worldPos = modelWorldMatrix.mul(vec4(localPos, 1.0)).xyz;
+  const drop = planetCurvatureDropNode(worldPos.xz);
+  const scaleY = max(length(modelWorldMatrix.element(int(1)).xyz), 0.001);
+  return vec3(localPos.x, localPos.y.sub(drop.div(scaleY)), localPos.z);
+});
+
+/**
+ * Drops a pre-instanceMatrix unit-space vertex downward in world Y by -d²/(2R) using the instance's true
+ * world XZ (`instWorldXZ`, Three.js x east / z south) and vertical scale (`instScaleY`), so subsequent
+ * `instanceMatrix` scaling produces the exact world-space curvature drop at every distance and in shadow passes.
+ */
+export const applyPlanetCurvatureInstancedNode = Fn(([localPos, instWorldXZ, instScaleY]: [TslVal, TslVal, TslVal]) => {
+  const drop = planetCurvatureDropNode(instWorldXZ);
+  return vec3(localPos.x, localPos.y.sub(drop.div(max(instScaleY, 0.001))), localPos.z);
+});
 
 // Hillaire (2020) sea-level scattering/absorption coefficients (per metre) scaled for artistic Cold War North Atlantic fidelity
 const RAYLEIGH_BETA = vec3(5.8e-6, 13.5e-6, 33.1e-6);
@@ -118,44 +175,60 @@ export const evalSkyRadianceNode = Fn(([dirIn, camAltM, withExtras]: [TslVal, Ts
   const day = atmoUniforms.skyLight.x;
   const twilight = atmoUniforms.skyLight.y;
   const night = atmoUniforms.skyLight.z;
-
-  // Base Hillaire Rayleigh + Multi-Scattering curve calibrated to North Atlantic palette
-  const altThin = exp(max(camAltM, 0.0).negate().div(14000.0));
-  const zenCol = mix(atmoUniforms.zenith.mul(0.52), atmoUniforms.zenith, altThin);
-  const horizCol = mix(atmoUniforms.horizon.mul(0.86), atmoUniforms.horizon, altThin);
-  const skyGrad = mix(horizCol, zenCol, pow(clamp(h.mul(1.18), 0.0, 1.0), 0.48)).toVar();
-
-  // Physical single-scatter Rayleigh directional lift & luminous horizon airglow
-  const rayPh = rayleighPhaseNode(cosS);
-  const horizonBand = exp(abs(h).negate().mul(12.5)).mul(0.18).mul(day).mul(altThin);
-  skyGrad.addAssign(horizCol.mul(horizonBand).mul(float(0.82).add(rayPh.mul(2.2))));
-  skyGrad.assign(mix(skyGrad, atmoUniforms.below, smoothstep(0.0, -0.14, h)));
-
-  // Hillaire transmittance-weighted sunrise/sunset Mie horizon scatter + Belt of Venus twilight arch
   const hv = d.xz.div(max(length(d.xz), 1e-4));
   const sv = sunDir.xz.div(max(length(sunDir.xz), 1e-4));
-  const sunAz = dot(hv, sv);
-  const toSun = pow(max(sunAz, 0.0), 2.1);
-  const antiSun = pow(max(sunAz.negate(), 0.0), 1.6);
-  const transSun = hillaireTransmittanceNode(max(camAltM, 0.0), max(sunDir.y, 0.02));
-  const warmScatter = mix(vec3(1.0, 0.44, 0.17), transSun.mul(vec3(1.15, 0.56, 0.24)), 0.45);
-  skyGrad.addAssign(
-    warmScatter.mul(twilight).mul(toSun).mul(exp(max(h, 0.0).negate().mul(5.2))).mul(0.72).mul(smoothstep(-0.1, 0.0, h)),
-  );
-  const venusBand = exp(pow(h.sub(0.085).mul(14.0), 2.0).negate()).mul(antiSun).mul(twilight).mul(0.24);
-  skyGrad.addAssign(vec3(0.86, 0.48, 0.56).mul(venusBand));
+  const skyGrad = vec3(0.0).toVar();
 
-  // Dual-lobe Mie solar aureole (always present on reflections and sky)
-  const mieBroad = mieHGNode(cosS, float(0.62)).mul(0.45).mul(exp(max(h, 0.0).negate().mul(2.2)));
-  const mieTight = pow(s, 28.0).mul(0.28);
-  skyGrad.addAssign(atmoUniforms.sunTint.mul(mieBroad.add(mieTight)).mul(atmoUniforms.sunStrength));
+  // Samplerless 128x64 Hillaire Sky-View LUT in physical mode; legacy analytic curve only when ?atmo=painted.
+  If(atmoUniforms.skyMatch.greaterThan(0.5), () => {
+    const cosAz = clamp(dot(hv, sv), -0.99995, 0.99995);
+    const uAz = acos(cosAz).div(Math.PI);
+    const el = asin(clamp(h, -0.99995, 0.99995));
+    const elSign = step(0.0, el).mul(2.0).sub(1.0);
+    const vEl = float(0.5).add(float(0.5).mul(elSign).mul(max(sqrt(abs(el).div(Math.PI * 0.5).add(1e-8)).sub(1e-4), 0.0)));
+    const lutRgb = texBilinearLod0Rect(atmoUniforms.skyLutTex, vec2(uAz, vEl), SKY_LUT_W, SKY_LUT_H).rgb;
+    const clearLut = mix(lutRgb, atmoUniforms.below, smoothstep(-0.02, -0.18, h));
+    const weatherGrad = mix(
+      mix(atmoUniforms.horizon, atmoUniforms.zenith, pow(clamp(h, 0.0, 1.0), 0.5)),
+      atmoUniforms.below,
+      smoothstep(0.0, -0.14, h),
+    );
+    const ovMix = clamp(atmoUniforms.overcast.mul(0.85).add(atmoUniforms.wet.mul(0.35)), 0.0, 0.92);
+    const dayVis = smoothstep(0.0, 0.22, day.add(twilight.mul(0.75)));
+    const tightCorona = atmoUniforms.sunTint.mul(pow(s, 32.0).mul(0.20)).mul(atmoUniforms.sunStrength).mul(float(1.0).sub(ovMix));
+    skyGrad.assign(mix(clearLut, weatherGrad, max(ovMix, float(1.0).sub(dayVis))).add(tightCorona));
+  }).Else(() => {
+    const altThin = exp(max(camAltM, 0.0).negate().div(14000.0));
+    const zenCol = mix(atmoUniforms.zenith.mul(0.52), atmoUniforms.zenith, altThin);
+    const horizCol = mix(atmoUniforms.horizon.mul(0.86), atmoUniforms.horizon, altThin);
+    const baseGrad = mix(horizCol, zenCol, pow(clamp(h.mul(1.18), 0.0, 1.0), 0.48)).toVar();
+    const rayPh = rayleighPhaseNode(cosS);
+    const horizonBand = exp(abs(h).negate().mul(12.5)).mul(0.18).mul(day).mul(altThin);
+    baseGrad.addAssign(horizCol.mul(horizonBand).mul(float(0.82).add(rayPh.mul(2.2))));
+    baseGrad.assign(mix(baseGrad, atmoUniforms.below, smoothstep(0.0, -0.14, h)));
+
+    const sunAz = dot(hv, sv);
+    const toSun = pow(max(sunAz, 0.0), 2.1);
+    const antiSun = pow(max(sunAz.negate(), 0.0), 1.6);
+    const transSun = hillaireTransmittanceNode(max(camAltM, 0.0), max(sunDir.y, 0.02));
+    const warmScatter = mix(vec3(1.0, 0.44, 0.17), transSun.mul(vec3(1.15, 0.56, 0.24)), 0.45);
+    baseGrad.addAssign(
+      warmScatter.mul(twilight).mul(toSun).mul(exp(max(h, 0.0).negate().mul(5.2))).mul(0.72).mul(smoothstep(-0.1, 0.0, h)),
+    );
+    const venusBand = exp(pow(h.sub(0.085).mul(14.0), 2.0).negate()).mul(antiSun).mul(twilight).mul(0.24);
+    baseGrad.addAssign(vec3(0.86, 0.48, 0.56).mul(venusBand));
+
+    const mieBroad = mieHGNode(cosS, float(0.62)).mul(0.45).mul(exp(max(h, 0.0).negate().mul(2.2)));
+    const mieTight = pow(s, 28.0).mul(0.28);
+    skyGrad.assign(baseGrad.add(atmoUniforms.sunTint.mul(mieBroad.add(mieTight)).mul(atmoUniforms.sunStrength)));
+  });
 
   If(withExtras.greaterThan(0.5), () => {
     // High-altitude Arctic cirrus filaments
     const cir = arcticCirrusNode(d).mul(float(0.35).add(atmoUniforms.sunStrength.mul(0.65))).mul(float(0.25).add(day.mul(0.75)));
     If(cir.greaterThan(0.002), () => {
       const cirCol = mix(
-        horizCol.mul(1.12),
+        atmoUniforms.horizon.mul(1.12),
         vec3(1.0, 0.95, 0.88).mul(float(0.72).add(atmoUniforms.sunTint.mul(0.45))),
         float(0.55).add(pow(s, 3.0).mul(0.35)),
       );
@@ -232,6 +305,54 @@ export const evalAerialPerspectiveNode = Fn(([viewDir, distM, camAltM, targetAlt
   const baseAerial = mix(atmoUniforms.horizon, atmoUniforms.horizon.mul(vec3(0.86, 0.94, 1.11)), altBlue.mul(0.65));
   const sunAlign = pow(max(dot(normalize(viewDir), normalize(atmoUniforms.sunDir)), 0.0), 5.0);
   const mieIn = atmoUniforms.sunTint.mul(smoothstep(4000.0, 48000.0, distM).mul(sunAlign).mul(0.24).mul(atmoUniforms.sunStrength));
-  const aerialCol = baseAerial.add(mieIn);
+  const aerialCol = baseAerial.add(mieIn).toVar();
+  // Far away the haze IS the sky's horizon band: the sea (flat, so every pixel within a few rows of the horizon is hundreds of km off) and distant ridges
+  // meet the sky dome with no step. The plain horizon colour above lacks the band's airglow and aureole and sat 5 to 6 percent darker than the sky.
+  const farMatch = smoothstep(45000.0, 210000.0, distM).mul(atmoUniforms.skyMatch);
+  If(farMatch.greaterThan(0.001), () => {
+    const skyAtHorizon = evalSkyRadianceNode(vec3(viewDir.x, 0.0, viewDir.z), camAltM, float(0.0));
+    aerialCol.assign(mix(aerialCol, skyAtHorizon, farMatch));
+  });
   return vec4(aerialCol, clamp(fogFactor, 0.0, 1.0));
+});
+
+/**
+ * Physical per-channel Hillaire (2020) Rayleigh + Mie aerial perspective integrated along the camera-to-surface segment.
+ * Preserves legacy `evalAerialPerspectiveNode` mix when `?atmo=painted` (`skyMatch <= 0.5`).
+ */
+export const applyPhysicalAerialNode = Fn(([baseColor, viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+  const outCol = vec3(baseColor).toVar();
+  If(atmoUniforms.skyMatch.greaterThan(0.5), () => {
+    const d = normalize(viewDir);
+    const cosS = dot(d, normalize(atmoUniforms.sunDir));
+    const meanR = hazeMeanScaleNode(camAltM, targetAltM, float(8000.0));
+    const meanM = hazeMeanScaleNode(camAltM, targetAltM, float(1200.0));
+    const hazeRatio = clamp(atmoUniforms.hazeDensity.div(0.000048), 0.35, 6.0);
+    const strengthGain = mix(0.45, 1.0, clamp(atmoUniforms.hazeStrength.div(2.2), 0.0, 2.0));
+    const mieWeather = hazeRatio.mul(strengthGain).mul(float(1.0).add(atmoUniforms.overcast.mul(4.0)).add(atmoUniforms.wet.mul(42.0)));
+    const optR = distM.mul(meanR).mul(mix(1.0, 1.35, atmoUniforms.overcast.mul(0.5)));
+    const optM = distM.mul(meanM).mul(mieWeather);
+    const tau = RAYLEIGH_BETA.mul(optR).add(vec3(MIE_BETA.mul(1.11).mul(optM))).toVar();
+    const T = exp(tau.negate()).toVar();
+
+    const sunFwd = pow(max(cosS, 0.0), 4.0);
+    const baseHoriz = atmoUniforms.horizon;
+    const rayCool = baseHoriz.mul(vec3(0.88, 0.96, 1.10));
+    const scatterCol = mix(rayCool, baseHoriz.add(atmoUniforms.sunTint.mul(0.24).mul(atmoUniforms.sunStrength)), sunFwd.mul(0.85)).toVar();
+
+    // Only sample the Sky-View LUT past 25 km where ridges and the far ocean merge into the physical horizon band.
+    const farMatch = smoothstep(25000.0, 180000.0, distM).toVar();
+    If(farMatch.greaterThan(0.001), () => {
+      const skyAtHorizon = evalSkyRadianceNode(vec3(d.x, 0.0, d.z), camAltM, float(0.0));
+      scatterCol.assign(mix(scatterCol, skyAtHorizon, farMatch));
+    });
+
+    const opacity = clamp(vec3(1.0).sub(T), vec3(0.0), vec3(1.0));
+    const effOpacity = mix(opacity, vec3(1.0), farMatch).toVar();
+    outCol.assign(baseColor.mul(vec3(1.0).sub(effOpacity)).add(scatterCol.mul(effOpacity)));
+  }).Else(() => {
+    const aerial = evalAerialPerspectiveNode(viewDir, distM, camAltM, targetAltM);
+    outCol.assign(aerial.w.mix(baseColor, aerial.rgb));
+  });
+  return outCol;
 });

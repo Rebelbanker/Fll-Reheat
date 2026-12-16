@@ -1,6 +1,6 @@
 import type { GroundTarget, GroundTargetType } from '../sim';
 
-// Operation Northern Watch (May 1986) — Campaign difficulty presets & opening theater sorties (pure TypeScript).
+// Operation Northern Watch (March 1986) — Campaign difficulty presets & opening theater sorties (pure TypeScript).
 // Plugs directly into the home screen Campaign tab now, and serves as the foundation for Phase C/D dynamic turns.
 
 export type DifficultyId = 'cadet' | 'normal' | 'veteran' | 'ace';

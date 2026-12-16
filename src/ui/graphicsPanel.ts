@@ -1,6 +1,6 @@
 import {
-  GRAPHICS_TIERS, GRAPHICS_TIER_HINTS, GRAPHICS_TIER_LABELS, RESOLUTION_SCALES, resolveGraphicsProfile,
-  type CloudTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier, type OceanTier, type SceneryTier, type ShadowTier,
+  GRAPHICS_TIERS, GRAPHICS_TIER_HINTS, GRAPHICS_TIER_LABELS, MAX_DPR_CHOICES, RESOLUTION_SCALES, resolveGraphicsProfile,
+  type AirFxTier, type AoTier, type CloudTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier, type OceanTier, type SceneryTier, type ShadowTier,
 } from '../mission/graphics';
 import type { GpuBenchmarkResult } from '../render/hardwareBenchmark';
 
@@ -17,6 +17,12 @@ export interface GraphicsPanelOptions {
   compact?: boolean;
   onChange: (tier: GraphicsTier, overrides?: GraphicsOverrides) => void;
   onRerunBenchmark: () => void;
+  /** In flight: a line saying what the picture is drawn at now (e.g. "Drawing 2560 x 1440"). */
+  describeResolution?: () => string;
+  /** In flight: the frame-rate box (Build C0). Omit to hide the switch. */
+  perfOverlay?: { get: () => boolean; set: (on: boolean) => void; note?: string };
+  /** In flight: settings that only take effect on the next flight are marked so. */
+  live?: boolean;
 }
 
 export interface GraphicsPanelController {
@@ -37,7 +43,7 @@ const mkEl = <K extends keyof HTMLElementTagNameMap>(
 
 export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelController {
   let state: GraphicsPanelState = { ...opts.initial };
-  let advOpen = false;
+  let advOpen = opts.live === true;
 
   const root = mkEl('div', { class: opts.compact ? 'gfx-panel compact' : 'gfx-panel' });
 
@@ -66,10 +72,12 @@ export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelCo
   }
 
   // Collapsible Advanced drawer
-  const advToggle = mkEl('button', { type: 'button', class: 'gfx-adv-toggle' }, 'Advanced ▾');
+  const advToggle = mkEl('button', { type: 'button', class: 'gfx-adv-toggle' }, advOpen ? 'Advanced ▴' : 'Advanced ▾');
   const resetOvBtn = mkEl('button', { type: 'button', class: 'gfx-mini-btn', hidden: '' }, 'Reset Overrides');
   const advHead = mkEl('div', { class: 'gfx-adv-head' }, advToggle, resetOvBtn);
-  const advDrawer = mkEl('div', { class: 'gfx-adv-drawer', hidden: '' });
+  const advDrawer = mkEl('div', { class: 'gfx-adv-drawer' });
+  advDrawer.hidden = !advOpen;
+  const resLine = mkEl('div', { class: 'gfx-res-line' });
 
   const mkSelect = <T extends string>(
     label: string,
@@ -149,7 +157,59 @@ export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelCo
     (v) => setOverride('resolutionScale', Number(v)),
   );
 
-  advDrawer.append(cloudCtrl.row, shadowCtrl.row, oceanCtrl.row, sceneryCtrl.row, foliageCtrl.row, resCtrl.row);
+  const onOff = [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] as const;
+  const mkToggle = (label: string, key: 'taa' | 'autoExposure' | 'bloom' | 'mountainShadows' | 'fineTerrain' | 'groundMaterials' | 'physicalSky' | 'seaReflections' | 'wetReflections') =>
+    mkSelect<'on' | 'off'>(label, onOff, (v) => setOverride(key, v === 'on'));
+  const dprCtrl = mkSelect<string>(
+    'Pixel Density Cap',
+    MAX_DPR_CHOICES.map((d) => ({ value: String(d), label: d === 1 ? '1x (fastest on Retina / 4K)' : d === 2 ? '2x (full Retina)' : `${d}x` })),
+    (v) => setOverride('maxDpr', Number(v)),
+  );
+  const taaCtrl = mkToggle('Temporal Anti-Aliasing', 'taa');
+  const aoCtrl = mkSelect<AoTier>(
+    'Ambient Occlusion',
+    [
+      { value: 'off', label: 'Off' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+      { value: 'ultra', label: 'Ultra' },
+    ],
+    (v) => setOverride('ao', v),
+  );
+  const bloomCtrl = mkToggle('Glow (Bloom)', 'bloom');
+  const expCtrl = mkToggle('Eye Adaptation', 'autoExposure');
+  const mtnCtrl = mkToggle('Mountain Shadows', 'mountainShadows');
+  const fineTerrainCtrl = mkToggle('Fine Terrain Relief (20 m)', 'fineTerrain');
+  const groundMatCtrl = mkToggle('Ground Materials', 'groundMaterials');
+  const physSkyCtrl = mkToggle('Physical Sky Colours', 'physicalSky');
+  const seaReflCtrl = mkToggle('Sea Reflections', 'seaReflections');
+  const wetReflCtrl = mkToggle('Wet-Ground Reflections', 'wetReflections');
+  const airfxCtrl = mkSelect<AirFxTier>(
+    opts.live ? 'Contrails & Vapour (next flight)' : 'Contrails & Vapour',
+    [
+      { value: 'off', label: 'Off' },
+      { value: 'low', label: 'Low (no vapour cone)' },
+      { value: 'high', label: 'Full' },
+    ],
+    (v) => setOverride('airfx', v),
+  );
+  const group = (title: string) => mkEl('div', { class: 'gfx-adv-group' }, title);
+  advDrawer.append(
+    group('Detail'), cloudCtrl.row, shadowCtrl.row, oceanCtrl.row, sceneryCtrl.row, foliageCtrl.row,
+    group('Image'), resCtrl.row, dprCtrl.row, taaCtrl.row, aoCtrl.row, bloomCtrl.row, expCtrl.row,
+    group('Light & Reflections'), mtnCtrl.row, fineTerrainCtrl.row, groundMatCtrl.row, physSkyCtrl.row, seaReflCtrl.row, wetReflCtrl.row,
+    group('Effects'), airfxCtrl.row,
+  );
+  let perfBox: HTMLInputElement | null = null;
+  if (opts.perfOverlay) {
+    perfBox = mkEl('input', { type: 'checkbox' });
+    const pc = opts.perfOverlay;
+    perfBox.addEventListener('change', () => pc.set(perfBox!.checked));
+    advDrawer.append(
+      group('Diagnostics'),
+      mkEl('label', { class: 'gfx-adv-row gfx-check-row' }, perfBox, mkEl('span', {}, 'Show frame rate and timings'), pc.note ? mkEl('span', { class: 'gfx-note' }, pc.note) : null),
+    );
+  }
   advToggle.addEventListener('click', () => {
     advOpen = !advOpen;
     advDrawer.hidden = !advOpen;
@@ -164,7 +224,7 @@ export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelCo
     opts.onRerunBenchmark();
   });
 
-  root.append(benchBar, tierWrap, advHead, advDrawer);
+  root.append(benchBar, tierWrap, resLine, advHead, advDrawer);
 
   const render = (): void => {
     const b = state.benchmark;
@@ -202,6 +262,25 @@ export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelCo
     sceneryCtrl.sel.value = prof.scenery;
     foliageCtrl.sel.value = prof.foliage;
     resCtrl.sel.value = String(prof.resolutionScale);
+    dprCtrl.sel.value = String(prof.maxDpr);
+    const oo = (b: boolean) => (b ? 'on' : 'off');
+    taaCtrl.sel.value = oo(prof.taa);
+    aoCtrl.sel.value = prof.ao;
+    bloomCtrl.sel.value = oo(prof.bloom);
+    expCtrl.sel.value = oo(prof.autoExposure);
+    mtnCtrl.sel.value = oo(prof.mountainShadows);
+    fineTerrainCtrl.sel.value = oo(prof.fineTerrain);
+    groundMatCtrl.sel.value = oo(prof.groundMaterials);
+    physSkyCtrl.sel.value = oo(prof.physicalSky);
+    seaReflCtrl.sel.value = oo(prof.seaReflections);
+    wetReflCtrl.sel.value = oo(prof.wetReflections);
+    wetReflCtrl.sel.disabled = !prof.seaReflections;
+    wetReflCtrl.sel.title = prof.seaReflections ? '' : 'Needs sea reflections on';
+    airfxCtrl.sel.value = prof.airfx;
+    if (perfBox && opts.perfOverlay) perfBox.checked = opts.perfOverlay.get();
+    const res = opts.describeResolution?.() ?? '';
+    resLine.textContent = res;
+    resLine.hidden = res === '';
     resetOvBtn.hidden = !state.overrides || Object.keys(state.overrides).length === 0;
   };
 

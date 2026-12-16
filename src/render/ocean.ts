@@ -1,11 +1,11 @@
 import {
-  Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, UnsignedByteType,
+  BufferAttribute, BufferGeometry, Color, DataTexture, LessEqualDepth, LinearFilter, LinearMipmapLinearFilter, Mesh, RedFormat, RepeatWrapping, UnsignedByteType,
   Vector2, Vector3, Vector4, type IUniform, type Texture,
 } from 'three';
 import { MeshBasicNodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
   abs, Break, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, Fn, fract, If, int, length, log2, Loop, max, min, mix,
-  floor, normalize, positionLocal, pow, reflect, sin, smoothstep, sqrt, texture, uniform, uniformArray, vec2, vec3, vec4,
+  floor, modelViewProjection, normalize, positionLocal, pow, reflect, sin, smoothstep, sqrt, texture, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { spindrift } from '../sim/airEffects';
 import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
@@ -16,8 +16,8 @@ import {
 } from './oceanSpectrum';
 import { OceanFft } from './oceanFft';
 import { FOAM_FFT_BOOST } from './oceanFftMath';
-import { atmoUniforms, evalSkyRadianceNode } from './tsl/atmosphereNodes';
-import { texSampleGrad, type TslVal } from './tsl/noiseNodes';
+import { PLANET_RADIUS_M, atmoUniforms, evalSkyRadianceNode } from './tsl/atmosphereNodes';
+import { gnoise2Node, texSampleGrad, type TslVal } from './tsl/noiseNodes';
 import { seaReflectionNode } from './seaReflection';
 import { wxTslUniforms, wxSunVisNode } from './tsl/weatherNodes';
 
@@ -157,8 +157,8 @@ export class Ocean {
       uOcSunPower: { value: 3.0 },
       uOcHorizon: { value: HORIZON },
       uOcZenith: { value: ZENITH },
-      uOcDeep: { value: new Color().setRGB(0.009, 0.040, 0.068) },
-      uOcSss: { value: new Color().setRGB(0.024, 0.115, 0.125) },
+      uOcDeep: { value: new Color().setRGB(0.004, 0.019, 0.040) },
+      uOcSss: { value: new Color().setRGB(0.016, 0.105, 0.102) },
       uOcHdrGain: HDR_GAIN,
       uOcFoamTex: { value: foamTex },
       uOcLake: { value: new Vector4(state.windMs, 0, 0, 0) },
@@ -341,26 +341,57 @@ export class Ocean {
 
       slope.addAssign(ocRainRipples(rel, fp));
 
+      // Aperiodic multi-scale wind-gust "cat's paws" + cross-swell chop to break FFT periodicity & calm/gust variation (0 new samplers).
+      const pWorld = rel.add(cameraPosition.xz);
+      const wAcross = vec2(uWind.y.negate(), uWind.x);
+      const windAlong = dot(pWorld, uWind);
+      const windCross = dot(pWorld, wAcross);
+      const gustA = gnoise2Node(vec2(windAlong.div(210.0).sub(wxTslUniforms.time.mul(0.018)), windCross.div(95.0)).add(vec2(3.1, 7.4)));
+      const gustB = gnoise2Node(vec2(windAlong.div(980.0).sub(wxTslUniforms.time.mul(0.006)), windCross.div(380.0)).add(vec2(19.3, 41.7)));
+      const gustC = gnoise2Node(vec2(windAlong.div(2600.0), windCross.div(1450.0)).add(vec2(53.2, 11.9)));
+      const catPaw = clamp(gustA.mul(0.45).add(gustB.mul(0.35)).add(gustC.mul(0.20)), 0.0, 1.0).toVar();
+
       const resolved = float(1.0).sub(smoothstep(cascades > 0 ? 1.1 : 1.5, cascades > 0 ? 6.0 : 12.0, fp));
+      const swellK = uParam2.y;
+      const crossChop = vec2(0.0).toVar();
+      If(resolved.greaterThan(0.01), () => {
+        const c1 = vec2(pWorld.x.mul(0.8387).sub(pWorld.y.mul(0.5446)), pWorld.x.mul(0.5446).add(pWorld.y.mul(0.8387))).div(21.0);
+        const c2 = vec2(pWorld.x.mul(0.6157).add(pWorld.y.mul(0.7880)), pWorld.x.mul(-0.7880).add(pWorld.y.mul(0.6157))).div(53.0);
+        const chopPhase = vec2(wxTslUniforms.time.mul(0.38), wxTslUniforms.time.mul(-0.24));
+        const ch0 = gnoise2Node(c1.add(chopPhase)).mul(0.58).add(gnoise2Node(c2.sub(chopPhase.mul(0.6))).mul(0.42));
+        const chx = gnoise2Node(c1.add(chopPhase).add(vec2(0.14, 0.0))).mul(0.58).add(gnoise2Node(c2.sub(chopPhase.mul(0.6)).add(vec2(0.11, -0.08))).mul(0.42));
+        const chy = gnoise2Node(c1.add(chopPhase).add(vec2(0.0, 0.14))).mul(0.58).add(gnoise2Node(c2.sub(chopPhase.mul(0.6)).add(vec2(0.08, 0.11))).mul(0.42));
+        crossChop.assign(vec2(ch0.sub(chx), ch0.sub(chy)).mul(0.32).mul(resolved).mul(mix(float(0.60), float(1.25), swellK)));
+      });
+      slope.assign(slope.mul(mix(float(0.74), float(1.32), catPaw)).add(crossChop));
+
       const rawFoam = smoothstep(FOAM_GATE_LO, FOAM_GATE_HI, clamp(foam.mul(float(FOAM_TEX_BASE).add(tex.mul(FOAM_TEX_GAIN))), 0.0, 1.3));
       const foamAmt = mix(uParam.w.mul(float(0.5).add(tex)).mul(0.9), rawFoam, resolved).toVar();
 
-      const sd = max(shoreD, 0.0);
-      const swellK = uParam2.y;
-      const wb = ocSwashWidthNode(fp, t1);
-      const amp = float(0.8).add(swellK.mul(0.2));
-      const swash = float(1.0).sub(smoothstep(wb.mul(0.12), wb, sd)).mul(clamp(float(0.55).add(t2.mul(0.9)), 0.0, 1.0)).mul(amp);
-      const sdw = sd.add(t1.sub(0.5).mul(18.0));
-      const ph = fract(sdw.div(SURF_SPACING_M).add(uParam2.w));
-      const front = pow(float(1.0).sub(ph), 2.5).mul(smoothstep(0.0, 0.08, ph));
-      const lineVis = float(1.0).sub(smoothstep(SURF_SPACING_M * 0.15, SURF_SPACING_M * 0.35, fp));
-      const gate = smoothstep(0.35, 0.6, t1.mul(0.55).add(t2.mul(0.45)).add(float(1.0).sub(ph).mul(0.1)));
-      const surfMask = float(1.0).sub(smoothstep(25.0, 140.0, sd));
-      const lineFoam = front.mul(surfMask).mul(lineVis).mul(float(0.35).add(swellK.mul(0.65))).mul(gate);
-      const zone = float(1.0).sub(smoothstep(0.0, float(110.0).add(fp.mul(2.0)), sd)).mul(float(0.16).add(swellK.mul(0.3)));
-      const zoneFoam = clamp(zone.mul(float(0.5).add(tex.mul(1.1))), 0.0, 1.0);
-      foamAmt.assign(max(foamAmt, max(max(swash, lineFoam.mul(0.85)), zoneFoam)));
-      const shallowW = float(1.0).sub(smoothstep(20.0, 110.0, sd)).mul(0.7);
+      const langmuirWarp = gnoise2Node(vec2(windAlong.div(340.0), windCross.div(180.0))).sub(0.5).mul(26.0);
+      const langmuirN = gnoise2Node(vec2(windAlong.div(360.0).sub(wxTslUniforms.time.mul(0.012)), windCross.add(langmuirWarp).div(28.0)).add(vec2(8.3, 29.1)));
+      const langmuir = smoothstep(0.66, 0.92, langmuirN).mul(smoothstep(0.25, 0.85, swellK)).mul(float(0.22).add(tex.mul(0.30))).mul(0.24);
+      foamAmt.assign(max(foamAmt, langmuir));
+
+      const shallowW = float(0.0).toVar();
+      If(shoreD.lessThan(120.0), () => {
+        const sd = max(shoreD, 0.0);
+        const wb = ocSwashWidthNode(fp, t1);
+        const amp = float(0.8).add(swellK.mul(0.2));
+        const swash = float(1.0).sub(smoothstep(wb.mul(0.12), wb, sd)).mul(clamp(float(0.55).add(t2.mul(0.9)), 0.0, 1.0)).mul(amp);
+        const sdw = sd.add(t1.sub(0.5).mul(18.0));
+        const ph = fract(sdw.div(SURF_SPACING_M).add(uParam2.w));
+        const front = pow(float(1.0).sub(ph), 2.5).mul(smoothstep(0.0, 0.08, ph));
+        const lineVis = float(1.0).sub(smoothstep(SURF_SPACING_M * 0.15, SURF_SPACING_M * 0.35, fp));
+        const gate = smoothstep(0.35, 0.6, t1.mul(0.55).add(t2.mul(0.45)).add(float(1.0).sub(ph).mul(0.1)));
+        const surfMask = float(1.0).sub(smoothstep(12.0, 72.0, sd));
+        const lineFoam = front.mul(surfMask).mul(lineVis).mul(float(0.35).add(swellK.mul(0.65))).mul(gate);
+        const zone = float(1.0).sub(smoothstep(0.0, float(34.0).add(fp.mul(1.4)), sd)).mul(float(0.14).add(swellK.mul(0.26)));
+        const lacy = smoothstep(0.32, 0.78, t2.mul(0.65).add(t1.mul(0.35)));
+        const zoneFoam = clamp(zone.mul(float(0.18).add(lacy.mul(0.95))), 0.0, 1.0);
+        foamAmt.assign(max(foamAmt, max(max(swash, lineFoam.mul(0.90)), zoneFoam)));
+        shallowW.assign(float(1.0).sub(smoothstep(10.0, 62.0, sd)).mul(0.55));
+      });
 
       const sunVis = wxSunVisNode(vec2(rel.x, rel.y.negate()), float(0.0));
 
@@ -381,17 +412,18 @@ export class Ocean {
       const L = normalize(atmoUniforms.sunDir);
       const sunUp = max(atmoUniforms.sunDir.y, 0.0);
       const crest = smoothstep(-1.4, 2.0, hgt.div(max(uParam.z.mul(0.5), 0.3)));
-      const backLight = pow(max(dot(toCam, L.negate()), 0.0), 3.0).mul(sunVis);
-      const sssGlow = uSss.mul(crest).mul(float(0.20).add(sunUp.mul(0.42)).add(backLight.mul(float(1.0).sub(NV.mul(0.55))).mul(0.85)));
-      const body = mix(uDeep.mul(float(0.52).add(sunUp.mul(0.48))).add(sssGlow), shallow.mul(0.9), shallowW)
-        .mul(mix(0.48, 1.0, sunVis))
+      const backLight = pow(max(dot(toCam, L.negate()), 0.0), 3.0).mul(sunVis).mul(1.15);
+      const sssGlow = uSss.mul(crest).mul(float(0.22).add(sunUp.mul(0.44)).add(backLight.mul(float(1.0).sub(NV.mul(0.55))).mul(0.90)));
+      const shallowCol = shallow.mul(vec3(0.58, 0.84, 0.80));
+      const body = mix(uDeep.mul(float(0.52).add(sunUp.mul(0.48))).add(sssGlow), shallowCol, shallowW)
+        .mul(mix(0.24, 1.0, sunVis))
         .mul(wxTslUniforms.light.y)
         .mul(wxTslUniforms.grade);
       const col = body.mul(float(1.0).sub(F)).add(sky.mul(F)).toVar();
 
       const H = normalize(L.add(toCam));
       const NH = max(dot(N, H), 0.0);
-      const a2 = tail.add(0.00018 + 0.0032);
+      const a2 = tail.add(0.00018 + 0.0026).mul(mix(0.45, 2.20, catPaw));
       const dd = NH.mul(NH).mul(a2.sub(1.0)).add(1.0);
       const D = a2.div(dd.mul(dd).mul(3.14159265));
       const VH = max(dot(toCam, H), 0.0);
@@ -404,7 +436,7 @@ export class Ocean {
         .mul(sunVis);
 
       const foamShade = vec3(0.8, 0.85, 0.88).mul(float(0.55).add(clamp(NL.mul(0.8).add(0.4), 0.0, 1.0).mul(0.45)));
-      const foamCol = foamShade.mul(mix(0.62, 1.0, sunVis)).mul(wxTslUniforms.light.y).mul(wxTslUniforms.grade);
+      const foamCol = foamShade.mul(mix(0.38, 1.0, sunVis)).mul(wxTslUniforms.light.y).mul(wxTslUniforms.grade);
       col.assign(mix(col, foamCol, foamAmt.mul(0.92)));
       const spray = uSpray.mul(float(0.16).add(smoothstep(0.3, 0.85, tex).mul(0.55)))
         .mul(float(0.3).add(clamp(foam, 0.0, 1.0).mul(0.7)))
@@ -501,19 +533,59 @@ export class Ocean {
   }
 
   sheet(): Mesh {
-    const vOcRel = vec3(positionLocal.x, cameraPosition.y.negate(), positionLocal.z).toVarying('vOcSheetRel');
+    const drop = dot(positionLocal.xz, positionLocal.xz).div(2.0 * PLANET_RADIUS_M).mul(atmoUniforms.curvature);
+    const vOcRel = vec3(positionLocal.x, drop.negate().sub(cameraPosition.y), positionLocal.z).toVarying('vOcSheetRel');
     const mat = new MeshBasicNodeMaterial({
       fog: true,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
+      depthFunc: LessEqualDepth,
     });
+    mat.positionNode = vec3(positionLocal.x, positionLocal.y.sub(drop), positionLocal.z);
+    mat.vertexNode = Fn(() => {
+      const clip = modelViewProjection;
+      return vec4(clip.xy, clip.w.mul(0.99999950), clip.w);
+    })();
     mat.colorNode = Fn(() => {
       const rel = vOcRel.xz;
       return this.tsl.oceanColor(rel, dFdx(rel), dFdy(rel), normalize(vOcRel.negate()), float(1000.0), vec3(0.0));
     })();
-    const mesh = new Mesh(new PlaneGeometry(600000, 600000).rotateX(-Math.PI / 2), mat);
-    mesh.renderOrder = -500;
+    const mesh = new Mesh(buildOceanDiscGeometry(320000, 64, 48), mat);
+    mesh.renderOrder = 910;
     mesh.frustumCulled = false;
     return mesh;
   }
+}
+
+/** Concentric polar disc geometry (XZ plane, +Y upward CCW) so visual Earth curvature bends cleanly to the horizon. */
+export function buildOceanDiscGeometry(radiusM: number, sectors = 64, rings = 48): BufferGeometry {
+  const pos: number[] = [0, 0, 0];
+  const idx: number[] = [];
+  for (let r = 1; r <= rings; r++) {
+    const rad = radiusM * Math.pow(r / rings, 2.6);
+    for (let s = 0; s <= sectors; s++) {
+      const th = (s / sectors) * Math.PI * 2;
+      pos.push(rad * Math.cos(th), 0, rad * Math.sin(th));
+    }
+  }
+  const stride = sectors + 1;
+  // Center fan: (0, nextSector, thisSector) gives South x East = +Y upward normal.
+  for (let s = 0; s < sectors; s++) {
+    idx.push(0, 1 + s + 1, 1 + s);
+  }
+  for (let r = 1; r < rings; r++) {
+    const r0 = 1 + (r - 1) * stride;
+    const r1 = 1 + r * stride;
+    for (let s = 0; s < sectors; s++) {
+      const a = r0 + s;
+      const b = r0 + s + 1;
+      const c = r1 + s;
+      const d = r1 + s + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setIndex(idx);
+  return geo;
 }

@@ -1,4 +1,4 @@
-import { Rng } from '../sim';
+import { MARCH_1986_SEASON, Rng } from '../sim';
 import { difficultyById, type DifficultyId } from './theater';
 import { createWesternNatoSamFormations, ensureWesternNatoSamDefenses } from './capZones';
 import {
@@ -48,22 +48,24 @@ export function createInitialOrdnanceDepot(): OrdnanceDepot {
   };
 }
 
-/** Convert continuous `elapsedHours` (from 14 MAY 1986 06:00Z) into date, Zulu clock, day, and Icelandic May lighting. */
+/** Convert continuous `elapsedHours` (from 14 MAR 1986 06:00Z) into date, Zulu clock, day, and Icelandic March lighting. */
 export function formatCampaignClock(elapsedHours: number): CampaignClockInfo {
   const hTotal = Math.max(0, Math.round(elapsedHours));
-  const startHour = 6; // 06:00Z on 14 May 1986
+  const startHour = 6; // 06:00Z on 14 Mar 1986
   const absHours = startHour + hTotal;
   const dayOffset = Math.floor(absHours / 24);
   const hourOfDay = absHours % 24;
   const day = dayOffset + 1;
-  const calDay = 14 + dayOffset;
-  const dateLabel = `${calDay} MAY 1986`;
+  const calDay = MARCH_1986_SEASON.startDayOfMonth + dayOffset;
+  const dateLabel = calDay <= 31
+    ? `${calDay} ${MARCH_1986_SEASON.monthLabel} ${MARCH_1986_SEASON.year}`
+    : `${calDay - 31} APR ${MARCH_1986_SEASON.year}`;
   const zuluTime = `${String(hourOfDay).padStart(2, '0')}:00Z`;
-  // Authentic May high-latitude Icelandic light (very long days, brief twilight midnight)
+  // Authentic mid-March high-latitude Icelandic light (~11.3 h daylight)
   const timeOfDay: CampaignState['timeOfDay'] =
-    hourOfDay >= 4 && hourOfDay < 8 ? 'dawn'
-      : hourOfDay >= 8 && hourOfDay < 14 ? 'morning'
-        : hourOfDay >= 14 && hourOfDay < 20 ? 'afternoon'
+    hourOfDay >= 6 && hourOfDay < 8 ? 'dawn'
+      : hourOfDay >= 8 && hourOfDay < 13 ? 'morning'
+        : hourOfDay >= 13 && hourOfDay < 17 ? 'afternoon'
           : 'dusk';
   return {
     day,
@@ -83,7 +85,7 @@ const ICELAND_WEATHER_WEIGHTS: ReadonlyArray<{ id: string; weight: number }> = [
   { id: 'storm', weight: 8 },
 ];
 
-/** Roll realistic random May North Atlantic / Icelandic weather from the campaign RNG. */
+/** Roll realistic random March North Atlantic / Icelandic weather from the campaign RNG. */
 export function rollIcelandWeather(rng: Rng): string {
   const total = ICELAND_WEATHER_WEIGHTS.reduce((s, w) => s + w.weight, 0);
   let r = rng.next() * total;

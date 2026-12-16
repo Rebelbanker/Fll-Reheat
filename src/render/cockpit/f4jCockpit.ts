@@ -3,7 +3,7 @@ import {
   MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, RingGeometry, SRGBColorSpace, TorusGeometry, Vector3,
   type Object3D, type Texture,
 } from 'three';
-import { Collector, P, beam, cylinderAlong, quad } from './geom';
+import { Collector, P, beam, buildInsetOcclusionHull, cylinderAlong, quad } from './geom';
 import { HeadUpDisplay } from './headUp';
 import { InstrumentAtlas, type AtlasName } from './instruments';
 import { LiveText, clickPad, liveToggle, type LiveToggle } from './liveControls';
@@ -11,6 +11,7 @@ import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import { Panel, type PanelMaterials } from './panel';
 import { createCanopyGlassMaterial } from './canopyGlass';
 import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
+import { SKY_LIGHT } from '../sky';
 import type { CockpitBuild, CockpitEye } from './tsr2Cockpit';
 
 // Dedicated McDonnell Douglas F-4J Phantom II front cockpit (1969 USMC VMFA-232 Red Devils layout).
@@ -33,6 +34,17 @@ const CONSOLE_D1 = 0.62;
 const REAR_D = -0.54;
 const ARCH_D = 0.76;
 const FWD_D = 1.18;
+
+export const F4J_OCCLUSION_BOXES = [
+  // Main instrument panel wall & forward nose belly, inset safely below Phantom coaming (-0.22..-0.145).
+  { x0: -0.36, x1: 0.36, y0: -1.08, y1: -0.32, z0: -0.79, z1: -0.71 },
+  { x0: -0.34, x1: 0.34, y0: -1.08, y1: -0.35, z0: -1.06, z1: -0.78 },
+  // Left & right lower consoles inset strictly below CONSOLE_Y (-0.58).
+  { x0: -0.48, x1: -0.28, y0: -1.08, y1: -0.61, z0: -0.76, z1: 0.44 },
+  { x0: 0.28, x1: 0.48, y0: -1.08, y1: -0.61, z0: -0.76, z1: 0.44 },
+  // Cockpit floor slab.
+  { x0: -0.48, x1: 0.48, y0: -1.11, y1: -1.02, z0: -1.05, z1: 0.48 },
+] as const;
 
 export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number } = {}): CockpitBuild {
   const aniso = opts.maxAnisotropy ?? 4;
@@ -61,12 +73,13 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
     rubber: new MeshStandardMaterial({ color: '#141517', roughness: 0.95 }),
     glass: canopyGlass.material,
     combiner: new MeshStandardMaterial({
-      color: '#ffffff', transparent: true, opacity: 0.015, roughness: 0.04, depthWrite: false, side: DoubleSide, envMapIntensity: 0.15,
+      color: '#ffffff', transparent: true, opacity: 0.01, roughness: 0.38, metalness: 0.0, depthWrite: false, side: DoubleSide, envMapIntensity: 0.01,
     }),
     screen: new MeshStandardMaterial({ color: '#040806', roughness: 0.14, metalness: 0.18 }),
   };
 
   const glassUniforms = canopyGlass.uniforms;
+  const backlitMats: MeshStandardMaterial[] = [];
 
   const PM: PanelMaterials = { knob: M.knob, metal: M.metal, white: M.white, red: M.red, stripe: M.stripe };
 
@@ -361,7 +374,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   atlasQuad(mainPanel, 'gear', -0.268, -0.096, 0.082, 0.056, true);
   atlasQuad(mainPanel, 'flap', -0.268, -0.152, 0.082, 0.032, true);
 
-  mainPanel.finish(C, PM, aniso);
+  backlitMats.push(mainPanel.finish(C, PM, aniso));
 
   // ---------------- Glareshield Brow Warning Lamps & Left-Pillar AoA Indexer ----------------
   const browPanel = new Panel(0.56, 0.044, {
@@ -373,7 +386,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   atlasQuad(browPanel, 'mcaution', -0.125, 0, 0.064, 0.028, true);
   atlasQuad(browPanel, 'mwarn', 0.125, 0, 0.064, 0.028, true);
   atlasQuad(browPanel, 'firer', 0.21, 0, 0.068, 0.028, true);
-  browPanel.finish(C, PM, aniso);
+  backlitMats.push(browPanel.finish(C, PM, aniso));
   // Click Master Caution lamp on brow to reset
   {
     const mcPick = new Mesh(new PlaneGeometry(0.070, 0.036), new MeshBasicMaterial({ visible: false }));
@@ -414,7 +427,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   leftCon.text('ARREST HOOK', -0.02, -0.225, 0.0040);
   leftCon.stripes(-0.02, -0.265, 0.08, 0.024);
   leftCon.text('DO NOT EXCEED 750 KIAS', 0, -0.32, 0.0040, { color: '#e2b425' });
-  leftCon.finish(C, PM, aniso);
+  backlitMats.push(leftCon.finish(C, PM, aniso));
 
   const rightCon = new Panel(conW, conL, { center: P(conMidX, CONSOLE_Y + 0.004, conMidD), right: new Vector3(1, 0, 0), up: new Vector3(0, 0, -1) }, 1100, '#2c3035');
   rightCon.cornerScrews(0.01);
@@ -433,7 +446,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   rightCon.rect(0, -0.27, conW - 0.05, 0.16, '#23272b', 'rgba(255,255,255,0.22)');
   rightCon.text('RED DEVILS · F-4J', 0, -0.23, 0.0048, { color: '#e2b425' });
   rightCon.text('J79-GE-10B · M 2.23', 0, -0.27, 0.0042, { color: '#c4ccd2' });
-  rightCon.finish(C, PM, aniso);
+  backlitMats.push(rightCon.finish(C, PM, aniso));
 
   // Live clickable armament & exterior lights switches on Consoles
   const live: { master: LiveToggle; trigger: LiveToggle; fuze: LiveToggle; armLamp: LiveText; navSwitch: LiveToggle; navLamp: LiveText } = {
@@ -540,6 +553,15 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
     glassUniforms.uRain.value = c.rain ?? 0;
     glassUniforms.uTime.value = c.now * 0.001;
     glassUniforms.uFlow.value = Math.min(1, s.data.cas / 180);
+    const nightK = Math.max(SKY_LIGHT.night, SKY_LIGHT.twilight * 0.55);
+    glassUniforms.uNightGlow.value = nightK;
+    glassUniforms.uNvis.value = c.cockpitNvis ? 1 : 0;
+    const panelGlow = c.cockpitNvis ? Math.max(0.85, nightK * 1.15) : nightK * 0.95;
+    const panelColor = c.cockpitNvis ? '#38ff86' : '#ffad58';
+    for (const bm of backlitMats) {
+      bm.emissive.set(panelColor);
+      bm.emissiveIntensity = panelGlow;
+    }
 
     stick.rotation.set(Math.max(-1, Math.min(1, inp.pitch / 0.72)) * 0.25, 0, -inp.roll * 0.22);
     throttle.rotation.x = -(-0.42 + inp.throttle * 0.84);
@@ -575,7 +597,9 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
     }
   };
 
-  return { root, art, hud, mfds, atlas, pickables, update };
+  const occlusionHull = buildInsetOcclusionHull(F4J_OCCLUSION_BOXES);
+
+  return { root, art, hud, mfds, atlas, pickables, occlusionHull, update };
 }
 
 function cushionTexture(): Texture {

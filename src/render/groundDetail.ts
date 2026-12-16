@@ -1,11 +1,25 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import {
-  clamp, dFdx, dFdy, dot, float, floor, Fn, fract, If, max, mix, mod, normalize, pow, sin, smoothstep, struct, texture, vec2, vec3, vec4,
+  abs, clamp, dFdx, dFdy, dot, float, floor, Fn, fract, If, int, max, min, mix, mod, normalize, pow, sin, smoothstep, step, struct, texture, vec2, vec3, vec4,
 } from 'three/tsl';
 import { LC_CELLS } from '../world/landcover';
+import { MATERIAL_LAYERS, MATERIAL_LAYER_COUNT } from './materialArray';
 import { atmoUniforms } from './tsl/atmosphereNodes';
-import { gfbm3Node, gnoise2Node, hash22Node, ridged2Node, texSampleGrad, texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { gnoise2Node, hash22Node, texArrayGrad, texArrayLevel, texSampleGrad, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
+
+// Build C4c: `?gdbg=layer` paints each pixel with the colour of the ground material layer that wins there (magenta: no material), `?gdbg=weights`
+// with the land-cover weights (red rock, green grass and fields, blue wetland) and `?gdbg=photo` with the plain photo, so the ground weights can be
+// looked at from a picture. Read once when the shader is built; without it nothing is added to the shader.
+const GROUND_DEBUG: string | null = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('gdbg') : null;
+const DEBUG_LAYER_COLOURS: Record<(typeof MATERIAL_LAYERS)[number], [number, number, number]> = {
+  basalt: [0.12, 0.12, 0.16], 'black-sand': [0.0, 0.0, 0.5], cliff: [0.5, 0.3, 0.1], grass: [0.1, 0.5, 0.1], gravel: [0.7, 0.7, 0.7], heath: [0.5, 0.5, 0.1],
+  'moss-lava': [0.1, 0.5, 0.5], snow: [1.0, 1.0, 1.0], ice: [0.5, 0.8, 1.0], wetland: [0.9, 0.5, 0.0], farmland: [0.6, 1.0, 0.2], pahoehoe: [0.6, 0.1, 0.6],
+};
+
+/** Array layers of the two materials the shader reads outside the biome picker (their normals are MATERIAL_LAYER_COUNT layers further on). */
+const SNOW_LAYER = MATERIAL_LAYERS.indexOf('snow');
+const ICE_LAYER = MATERIAL_LAYERS.indexOf('ice');
 
 // High-resolution tiling-free ground material synthesis for Iceland (worldTerrain.ts).
 //
@@ -33,6 +47,9 @@ export const DETAIL_SCALES = [
   { metres: 18.0, angle: 0.83 },
   { metres: 76.0, angle: 1.94 },
   { metres: 0.85, angle: 0.52 },
+  // Build C3: base layer (2.6 m) stays unrotated so normal maps align with world axes; blend octave (23.7 m) rotates 37° to break orthogonal grid beating.
+  { metres: 2.6, angle: 0.0 },
+  { metres: 23.7, angle: 0.6457718 },
 ] as const;
 
 /** Where on the base lattice (0..1 each way) a point east / south of the origin falls for scale `k`, in double precision. */
@@ -300,6 +317,21 @@ export interface GroundDetailBindings {
   uRelief: TslVal;
   uDetail: TslVal;
   vNrm: TslVal;
+  /** The smooth 64 m mesh normal, when vNrm carries finer detail (Build C2). The snow line follows mostly this one: a sharp slope cut-off on the
+   * 20 m normal turns the snow edge along a crest into steps the size of the 20 m grid. Defaults to vNrm. */
+  vNrmBroad?: TslVal;
+  /** Build C3: the ground material array (materialArray.ts) and whether it is loaded and switched on (0 or 1). Omitted: no material layer. */
+  uMatTex?: TslTexNode;
+  uMatOn?: TslVal;
+  /** Build C4: the altitude in metres where snow half covers the ground (the season sets it). Omitted: 715, early autumn. */
+  uSnowline?: TslVal;
+  /** Build C4: how drab snow-free ground looks, 0 = the summer photo .. 1 = deep winter. Omitted: 0. */
+  uDrab?: TslVal;
+  /** Signed geomorphology & D8 hydraulic erosion index (-1 sharp ridge .. +1 concave gully/talus). Omitted: 0. */
+  vErosion?: TslVal;
+  /** Uniform-control-flow tile coordinate screen derivatives so callers can invoke ground detail inside `If(needLand)`. */
+  tileDx?: TslVal;
+  tileDy?: TslVal;
 }
 
 export interface GroundDetailResult {
@@ -405,6 +437,11 @@ export function createGroundDetailNode(
       })
       .ElseIf(cls.lessThan(9.5), () => {
         wBuilt.addAssign(wt);
+      })
+      .ElseIf(cls.lessThan(10.5), () => {
+        // Build C4c: water cells that are not drawn as a lake (braided river beds, ponds) used to get no weight at all, so no material, and showed
+        // as dark 20 m blocks with hard edges; they now count as wet ground.
+        wWet.addAssign(wt.mul(0.7));
       });
   };
 
@@ -414,30 +451,64 @@ export function createGroundDetailNode(
     const slope = float(1.0).sub(N.y).toVar();
     const steep = smoothstep(0.07, 0.30, slope).toVar();
     const cliff = smoothstep(0.18, 0.44, slope).toVar();
+    // Snow and ice edges follow the smooth slope (see vNrmBroad); rock and lighting use the full detail.
+    const slopeBroad = (b.vNrmBroad ? float(1.0).sub(normalize(mix(b.vNrmBroad, N, 0.3)).y) : slope).toVar();
+    const steepBroad = smoothstep(0.07, 0.30, slopeBroad).toVar();
 
     const near = float(1.0).sub(smoothstep(220.0, 1800.0, depth)).toVar();
     const mid = float(1.0).sub(smoothstep(1400.0, 9500.0, depth)).toVar();
     const micro = float(1.0).sub(smoothstep(26.0, 240.0, depth)).toVar();
 
-    // Screen-space UV derivatives evaluated in uniform control flow for WGSL safety.
+    // Screen-space UV derivatives (precomputed by caller in uniform control flow when inside a branch).
+    const tileDx = (b.tileDx ? b.tileDx : dFdx(tile)).toVar();
+    const tileDy = (b.tileDy ? b.tileDy : dFdy(tile)).toVar();
+    const tileDxKm = tileDx.mul(0.001).toVar();
+    const tileDyKm = tileDy.mul(0.001).toVar();
     const uvBaseFine = scaleTileUv(tile, 0).toVar();
     const uvBaseMeso = scaleTileUv(tile, 2).toVar();
     const uvBaseMicro = scaleTileUv(tile, 4).toVar();
-    const ddxFine = dFdx(uvBaseFine).toVar();
-    const ddyFine = dFdy(uvBaseFine).toVar();
-    const ddxMeso = dFdx(uvBaseMeso).toVar();
-    const ddyMeso = dFdy(uvBaseMeso).toVar();
-    const ddxMicro = dFdx(uvBaseMicro).toVar();
-    const ddyMicro = dFdy(uvBaseMicro).toVar();
+    const ddxFine = scaleTileUv(tileDx, 0).toVar();
+    const ddyFine = scaleTileUv(tileDy, 0).toVar();
+    const ddxMeso = scaleTileUv(tileDx, 2).toVar();
+    const ddyMeso = scaleTileUv(tileDy, 2).toVar();
+    const ddxMicro = scaleTileUv(tileDx, 4).toVar();
+    const ddyMicro = scaleTileUv(tileDy, 4).toVar();
+
+    const uvBaseMatA = b.uMatTex ? scaleTileUv(tile, 5).toVar() : null;
+    const uvBaseMatB = b.uMatTex ? scaleTileUv(tile, 6).toVar() : null;
+    const ddxMatA = uvBaseMatA ? scaleTileUv(tileDx, 5).toVar() : null;
+    const ddyMatA = uvBaseMatA ? scaleTileUv(tileDy, 5).toVar() : null;
+    const ddxMatB = uvBaseMatB ? scaleTileUv(tileDx, 6).toVar() : null;
+    const ddyMatB = uvBaseMatB ? scaleTileUv(tileDy, 6).toVar() : null;
+    // Material layer results, filled in below once the biome weights are known (stay neutral when the layer is off).
+    const matSlope = vec2(0.0).toVar();
 
     const wKm = b.uTileOriginKm.add(tile.mul(0.001)).toVar();
-    const macroA = gfbm3Node(wKm.mul(0.62)).toVar();
-    const macroB = gfbm3Node(wKm.mul(2.45).add(vec2(macroA.mul(0.9), macroA.mul(-0.7)))).toVar();
-    const macroR = ridged2Node(wKm.mul(4.8).add(vec2(3.1, 11.4))).toVar();
-    const mesoW = gnoise2Node(wKm.mul(18.5).add(vec2(macroB.mul(1.4), macroA.mul(1.1)))).toVar();
+    const rotB = (v: TslVal): TslVal => vec2(v.x.mul(0.273).sub(v.y.mul(0.169)), v.x.mul(0.169).add(v.y.mul(0.273)));
+    const mSampA = texSampleGrad(b.uNoiseTex, wKm.mul(0.115), tileDxKm.mul(0.115), tileDyKm.mul(0.115)).toVar();
+    const mSampB = texSampleGrad(
+      b.uNoiseTex,
+      rotB(wKm).add(mSampA.rg.sub(0.5).mul(0.18)),
+      rotB(tileDxKm),
+      rotB(tileDyKm),
+    ).toVar();
+    const macroA = mSampA.r.mul(0.68).add(mSampB.r.mul(0.32)).toVar();
+    const macroB = mSampB.g.mul(0.65).add(mSampA.a.mul(0.35)).toVar();
+    const macroR = mSampB.b.toVar();
+    const mesoW = texSampleGrad(
+      b.uNoiseTex,
+      wKm.mul(1.85).add(vec2(macroB.mul(0.24), macroA.mul(0.19))),
+      tileDxKm.mul(1.85),
+      tileDyKm.mul(1.85),
+    ).r.toVar();
 
     const uvMeso = uvBaseMeso.add(b.uNoiseOff[2]!).add(vec2(macroB.sub(0.5), macroA.sub(0.5)).mul(0.45)).toVar();
-    const gb = texHexNode(b.uNoiseTex, uvMeso, ddxMeso, ddyMeso).toVar();
+    const gb = vec4(0.5).toVar();
+    If(mid.greaterThan(0.005), () => {
+      gb.assign(texHexNode(b.uNoiseTex, uvMeso, ddxMeso, ddyMeso));
+    }).Else(() => {
+      gb.assign(texSampleGrad(b.uNoiseTex, uvMeso, ddxMeso, ddyMeso));
+    });
     const ga = vec4(0.5).toVar();
     const nMid = vec4(0.5, 0.5, 0.88, 0.5).toVar();
     If(near.greaterThan(0.005).and(b.uDetail.greaterThan(0.0)), () => {
@@ -445,7 +516,10 @@ export function createGroundDetailNode(
       ga.assign(texHexNode(b.uNoiseTex, uvFine, ddxFine, ddyFine));
       nMid.assign(texHexNode(b.uGroundNrmTex, uvFine.mul(0.78).add(vec2(0.19, 0.37)), ddxFine.mul(0.78), ddyFine.mul(0.78)));
     });
-    const nBroad = texHexNode(b.uGroundNrmTex, uvMeso.mul(0.85), ddxMeso.mul(0.85), ddyMeso.mul(0.85)).toVar();
+    const nBroad = vec4(0.5, 0.5, 0.88, 0.5).toVar();
+    If(mid.greaterThan(0.005).or(steep.greaterThan(0.02)), () => {
+      nBroad.assign(texHexNode(b.uGroundNrmTex, uvMeso.mul(0.85), ddxMeso.mul(0.85), ddyMeso.mul(0.85)));
+    });
     const nSub = vec4(0.5, 0.5, 0.88, 0.5).toVar();
     If(micro.greaterThan(0.005).and(b.uDetail.greaterThan(0.0)), () => {
       const uvSub = uvBaseMicro.add(b.uNoiseOff[4]!).add(ga.rg.sub(0.5).mul(0.16));
@@ -461,7 +535,7 @@ export function createGroundDetailNode(
     const wBuilt = float(0.0).toVar();
 
     If(b.uHasLand.greaterThan(0.5), () => {
-      const lcWarp = vec2(mesoW.sub(0.5), macroR.sub(0.5)).mul(26.0).add(gb.rg.sub(0.5).mul(10.0));
+      const lcWarp = vec2(mesoW.sub(0.5), macroR.sub(0.5)).mul(36.0).add(gb.rg.sub(0.5).mul(16.0));
       const q = tile.add(lcWarp).add(tileM / 2).div(cellM).sub(0.5);
       const c0 = floor(q);
       const frRaw = q.sub(c0);
@@ -477,7 +551,7 @@ export function createGroundDetailNode(
       accumClass(texSampleLod(b.uLandTex, uv11, float(0.0)).r, fr.x.mul(fr.y), wGrass, wMoss, wRock, wSnow, wWet, wField, wBuilt);
     }).Else(() => {
       const hi = smoothstep(140.0, 460.0, worldY.add(macroA.sub(0.5).mul(140.0)));
-      const glacier = smoothstep(760.0, 1080.0, worldY.add(macroA.sub(0.5).mul(160.0))).mul(float(1.0).sub(steep));
+      const glacier = smoothstep(760.0, 1080.0, worldY.add(macroA.sub(0.5).mul(160.0))).mul(float(1.0).sub(steepBroad));
       const lowland = float(1.0).sub(hi);
       wSnow.assign(glacier);
       wRock.assign(clamp(hi.mul(0.85).add(steep.mul(0.90)), 0.0, 1.0).mul(float(1.0).sub(glacier)));
@@ -498,6 +572,13 @@ export function createGroundDetailNode(
     const wetWeight = wWet.div(wSum).mul(float(1.0).sub(steep)).toVar();
     const glacierWeight = wSnow.div(wSum).toVar();
     const builtWeight = wBuilt.div(wSum).toVar();
+
+    // Remove Sentinel-2 Rayleigh blue haze baked into very dark lava/black-sand pixels before biome grading.
+    const rawPhotoLum = dot(photo, vec3(0.299, 0.587, 0.114));
+    const maxPhotoRG = max(photo.r, photo.g);
+    const blueExcess = max(photo.b.sub(maxPhotoRG.mul(1.02)), 0.0);
+    const darkVolcanic = float(1.0).sub(smoothstep(0.03, 0.135, rawPhotoLum)).mul(float(1.0).sub(glacierWeight));
+    const photoClean = vec3(photo.r, photo.g, photo.b.sub(blueExcess.mul(darkVolcanic).mul(0.85))).toVar();
 
     const amp = grassWeight.mul(1.05)
       .add(mossWeight.mul(1.38))
@@ -564,7 +645,144 @@ export function createGroundDetailNode(
       float(0.82).add(cavity.mul(0.18)),
       clamp(grassWeight.add(mossWeight.mul(0.85)), 0.0, 1.0).mul(near.mul(0.55).add(mid.mul(0.25))).mul(detClamp),
     ).toVar();
-    const colour = photo.mul(biomeTint).mul(clamp(float(1.0).add(detailVal.mul(amp).mul(0.60)), 0.42, 1.62)).mul(cavity).mul(rootContactAo).toVar();
+    const colour = photoClean.mul(biomeTint).mul(clamp(float(1.0).add(detailVal.mul(amp).mul(0.60)), 0.42, 1.62)).mul(cavity).mul(rootContactAo).toVar();
+
+    // Build C3: real material layers (materialArray.ts) under the photo. Each pixel's biome weights (land cover, slope, shore) are turned into
+    // weights for 7 material layers, the two strongest are read and blended by their height maps (so rock pokes through moss), and the result
+    // is tinted by the photo's own colour so a mossy flow stays the photo's green. Fully on up to 1.8 km, gone by 7 km (the photo takes over).
+    const matGloss = float(0.0).toVar();
+    const matGlossAmt = float(0.0).toVar();
+    const dbgLayer = float(-1.0).toVar();
+    const dbgAmt = float(0.0).toVar();
+    if (b.uMatTex && b.uMatOn && uvBaseMatA && uvBaseMatB && ddxMatA && ddyMatA && ddxMatB && ddyMatB) {
+      // Worked out here, before the If: three.js writes a node where it is first used, so inside the branch the shore values (shared with the
+      // water in worldTerrain.ts) would stay 0 wherever the branch is skipped: materials off, or ground beyond 7 km.
+      const wetEdge = coastalWet.toVar();
+      const matTex = b.uMatTex;
+      const matBlend = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).mul(float(1.0).sub(glacierWeight)).toVar();
+      If(matBlend.greaterThan(0.01), () => {
+        const gravelPatch = smoothstep(0.50, 0.72, mesoW).toVar();
+        const heathMix = smoothstep(0.35, 0.75, macroR).toVar();
+        const rockLow = rockWeight.mul(float(1.0).sub(cliff)).toVar();
+        const sandW = clamp(wetEdge.mul(1.2).add(wetWeight.mul(0.2)), 0.0, 1.0).mul(float(1.0).sub(steep)).toVar();
+        // Each biome layer gets a weight; the two strongest are read. Snow and ice come with the alpine snow and the glacier below. Build C4c:
+        // wet ground has its own layer (it used to be gravel), fields theirs (they used to be grass), and young smooth lava on low ground
+        // (a patchy share of the rock) the pahoehoe layer instead of the rougher basalt.
+        const grassOnly = max(grassWeight.sub(fieldWeight), 0.0);
+        const lowRockBase = rockLow.mul(float(1.0).sub(gravelPatch.mul(0.9))).mul(float(1.0).sub(sandW));
+        const smoothLava = smoothstep(0.42, 0.62, macroB).mul(float(1.0).sub(smoothstep(140.0, 460.0, worldY)));
+        const weightOf: Array<[string, TslVal]> = [
+          ['basalt', lowRockBase.mul(float(1.0).sub(smoothLava))],
+          ['black-sand', sandW],
+          ['cliff', cliff],
+          ['grass', grassOnly.mul(float(1.0).sub(heathMix))],
+          ['gravel', rockLow.mul(gravelPatch).mul(0.9).mul(float(1.0).sub(sandW.mul(0.5)))],
+          ['heath', grassOnly.mul(heathMix).add(mossWeight.mul(0.25))],
+          ['moss-lava', mossWeight.mul(0.75)],
+          ['wetland', wetWeight.mul(0.9).mul(float(1.0).sub(sandW.mul(0.5)))],
+          ['farmland', fieldWeight.mul(0.9)],
+          ['pahoehoe', lowRockBase.mul(smoothLava)],
+        ];
+        const weights = weightOf.map(([name, w]) => ({ layer: MATERIAL_LAYERS.indexOf(name as (typeof MATERIAL_LAYERS)[number]), w: clamp(w, 0.0, 1.0).toVar() }));
+        const w1 = float(0.0).toVar();
+        const i1 = float(0.0).toVar();
+        const w2 = float(0.0).toVar();
+        const i2 = float(0.0).toVar();
+        weights.forEach(({ layer: k, w }) => {
+          If(w.greaterThan(w1), () => {
+            w2.assign(w1);
+            i2.assign(i1);
+            w1.assign(w);
+            i1.assign(float(k));
+          }).ElseIf(w.greaterThan(w2), () => {
+            w2.assign(w);
+            i2.assign(float(k));
+          });
+        });
+        const half = vec2(0.5);
+        const decode = (v: TslVal): TslVal => pow(v, vec3(2.2));
+        // One layer: [linear albedo, height centred on the layer's own average, normal east, normal south, roughness, occlusion, average colour].
+        const layer = (idx: TslVal) => {
+          const iA = int(idx);
+          const iB = int(idx.add(float(MATERIAL_LAYER_COUNT)));
+          const a1 = texArrayGrad(matTex, uvBaseMatA.add(b.uNoiseOff[5]!), iA, ddxMatA, ddyMatA);
+          const a2 = texArrayGrad(matTex, uvBaseMatB.add(b.uNoiseOff[6]!), iA, ddxMatB, ddyMatB);
+          const nb = texArrayGrad(matTex, uvBaseMatA.add(b.uNoiseOff[5]!), iB, ddxMatA, ddyMatA);
+          const avg = texArrayLevel(matTex, half, iA, 9.0);
+          const albedo = decode(a1.rgb.mul(0.68).add(a2.rgb.mul(0.32)));
+          const h = a1.a.mul(0.68).add(a2.a.mul(0.32)).sub(avg.a);
+          const avgLin = decode(avg.rgb);
+          const nxy = nb.rg.mul(2.0).sub(1.0);
+          return { albedo, h, avgLin, nx: nxy.x, nz: nxy.y.negate(), rough: nb.b, ao: nb.a };
+        };
+        const L1 = layer(i1);
+        const L2 = layer(i2);
+        const s1 = w1.add(L1.h.mul(0.6));
+        const s2 = w2.add(L2.h.mul(0.6));
+        const t1 = max(smoothstep(-0.14, 0.14, s1.sub(s2)), float(1.0).sub(smoothstep(0.0, 0.08, w2))).toVar();
+        const mixv = <T extends TslVal>(x: T, y: T): TslVal => mix(y, x, t1);
+        const albedo = mixv(L1.albedo, L2.albedo);
+        const avgLin = mixv(L1.avgLin, L2.avgLin);
+        const rawRough = mixv(L1.rough, L2.rough);
+        // Grass and moss-lava come with a low roughness that would look wet: floor it.
+        // Dry ground is never glossy: a low roughness there showed as a pinkish wet sheen towards a low sun, so every layer is floored. Build C4c,
+        // real GPU: the old floors (0.62, black sand 0.5) were far glossier than the 0.81 to 0.94 that the same ground has without the material
+        // layers, and at a low viewing angle the sky's reflection showed as pale blue-grey patches on every rocky or sandy layer (grey patches in
+        // the fields, a navy black-sand plain). So rock, sand and cliff now match the old rock (0.82), plants 0.94 and the bog 0.90 (it was 0.70 and left flat
+        // blue-grey sheen patches on every bog); the shore's own wetness (totalWet) still makes the wet beach glossy.
+        const isLayer = (i: TslVal, name: (typeof MATERIAL_LAYERS)[number]) => {
+          const k = MATERIAL_LAYERS.indexOf(name);
+          return step(k - 0.5, i).mul(step(i, k + 0.5));
+        };
+        const minRough = (i: TslVal) =>
+          float(0.82)
+            .add(isLayer(i, 'grass').add(isLayer(i, 'moss-lava')).add(isLayer(i, 'farmland')).add(isLayer(i, 'heath')).mul(0.12))
+            .add(isLayer(i, 'wetland').mul(0.08));
+        // How much of the result is the layer's own colour (the rest is the photo's colour with the layer's detail on it): a third, but less on
+        // the bog, fields and gravel, whose own colours (mustard, bright green, pale grey) pulled the green photo to grey; and less wherever the
+        // photo itself is clearly green (the land cover says bare in places where the photo shows plants).
+        const ownShareOf = (i: TslVal) =>
+          float(0.35)
+            .sub(isLayer(i, 'wetland').mul(0.15))
+            .sub(isLayer(i, 'farmland').mul(0.15))
+            .sub(isLayer(i, 'gravel').mul(0.10));
+        const rough = max(rawRough, mixv(minRough(i1), minRough(i2)));
+        const lumW = vec3(0.299, 0.587, 0.114);
+        const lumPhoto = max(dot(colour, lumW), 0.02);
+        const lumMat = max(dot(avgLin, lumW), 0.02);
+        // Detail transfer: the material's own variation around its average, painted onto the photo's colour; a third of its own colour on top.
+        const detailOnPhoto = colour.mul(clamp(albedo.div(max(avgLin, vec3(0.01))), vec3(0.3), vec3(3.0)));
+        // Warm dark volcanic stand-ins slightly toward neutral charcoal so basalt/pahoehoe/black-sand never read navy-blue.
+        const sandTint = mix(
+          vec3(1.0),
+          vec3(1.18, 1.03, 0.80),
+          mixv(isLayer(i1, 'black-sand'), isLayer(i2, 'black-sand')),
+        ).mul(
+          mix(
+            vec3(1.0),
+            vec3(1.05, 1.01, 0.91),
+            clamp(mixv(isLayer(i1, 'basalt').add(isLayer(i1, 'pahoehoe')), isLayer(i2, 'basalt').add(isLayer(i2, 'pahoehoe'))), 0.0, 1.0)
+              .mul(float(1.0).sub(smoothstep(0.04, 0.14, lumPhoto))),
+          ),
+        );
+        const ownColour = albedo.mul(sandTint).mul(lumPhoto.div(lumMat));
+        // The satellite photo has a blue cast over very dark ground (atmosphere), which made the black beaches navy: on sand the material's own
+        // neutral dark colour counts for most of the result, elsewhere a third.
+        const greenDom = clamp(colour.y.sub(max(colour.x, colour.z)).div(lumPhoto), 0.0, 1.0);
+        const vegGreen = smoothstep(0.12, 0.5, greenDom);
+        const ownShare = mixv(ownShareOf(i1), ownShareOf(i2)).mul(float(1.0).sub(vegGreen.mul(0.55)));
+        const matColour = mix(detailOnPhoto, ownColour, mix(ownShare, float(0.85), sandW));
+        const coverage = smoothstep(0.08, 0.45, w1.add(w2)).toVar();
+        const amt = matBlend.mul(coverage).toVar();
+        colour.assign(mix(colour, matColour, amt.mul(0.92)));
+        colour.mulAssign(mix(float(1.0), mixv(L1.ao, L2.ao), amt.mul(0.6)));
+        matSlope.assign(vec2(mixv(L1.nx, L2.nx), mixv(L1.nz, L2.nz)).mul(amt));
+        matGloss.assign(float(1.0).sub(rough));
+        matGlossAmt.assign(amt);
+        dbgLayer.assign(i1);
+        dbgAmt.assign(amt);
+      });
+    }
 
     If(near.greaterThan(0.005).and(b.uDetail.greaterThan(0.0)), () => {
       const crest = smoothstep(0.56, 0.90, float(1.0).sub(ga.a).mul(0.65).add(ga.g.mul(0.35))).mul(smoothstep(0.76, 0.98, cavity));
@@ -576,19 +794,28 @@ export function createGroundDetailNode(
 
     If(steep.greaterThan(0.02).or(rockWeight.greaterThan(0.25)), () => {
       const strataWarp = macroB.sub(0.5).mul(24.0).add(macroR.sub(0.5).mul(10.0)).add(gb.r.sub(0.5).mul(3.5)).toVar();
-      const strataBroad = sin(worldY.add(strataWarp).mul(0.14)).mul(0.5).add(0.5).toVar();
-      const strataFine = sin(worldY.add(strataWarp.mul(0.45)).mul(0.68).add(gb.g.mul(2.2))).mul(0.5).add(0.5).toVar();
-      const strataBand = strataBroad.mul(0.60).add(strataFine.mul(0.40)).toVar();
+      const phBroad = worldY.add(strataWarp).mul(0.14);
+      const phFine = worldY.add(strataWarp.mul(0.45)).mul(0.68).add(gb.g.mul(2.2));
+      const strataBroad = sin(phBroad).mul(0.5).add(0.5).toVar();
+      const strataFine = sin(phFine).mul(0.5).add(0.5).toVar();
+      // The fine bands are about 9 m apart: seen from a few km they are smaller than a pixel and turn into moire stripes across whole cliffs, so
+      // they fade to their average between 1.2 and 3.5 km and only the broad 45 m bands remain.
+      const fineFade = float(1.0).sub(smoothstep(1200.0, 3500.0, depth));
+      const strataBand = strataBroad.mul(0.58).add(mix(float(0.5), strataFine, fineFade).mul(0.42)).toVar();
+      // Sharpen horizontal flood-basalt trap benches (dark columnar walls + muted volcanic shelves, broken laterally by macroR)
+      const benchBreak = mix(float(0.35), float(1.0), macroR).toVar();
+      const benchStep = mix(float(0.5), smoothstep(0.28, 0.72, strataBand), benchBreak).toVar();
       const photoLum = clamp(dot(colour, vec3(0.299, 0.587, 0.114)), 0.08, 0.65).toVar();
-      const basaltBase = mix(vec3(0.095, 0.10, 0.112), vec3(0.28, 0.27, 0.25), strataBand)
-        .mul(float(0.72).add(photoLum.mul(0.95)))
-        .mul(mix(0.72, 1.20, clamp(ga.g.mul(0.65).add(gb.g.mul(0.35)), 0.0, 1.0)))
+      const basaltBase = mix(vec3(0.085, 0.088, 0.096), vec3(0.165, 0.158, 0.148), benchStep)
+        .mul(float(0.76).add(photoLum.mul(0.85)))
+        .mul(mix(0.76, 1.16, clamp(ga.g.mul(0.65).add(gb.g.mul(0.35)), 0.0, 1.0)))
         .mul(cavity)
         .toVar();
-      colour.assign(mix(colour, basaltBase, cliff.mul(0.78).mul(detClamp)));
+      // Where the real cliff material is drawn (close up), the painted strata only add to it; far away they still stand in for it.
+      colour.assign(mix(colour, basaltBase, cliff.mul(0.58).mul(detClamp).mul(float(1.0).sub(matGlossAmt.mul(0.72)))));
       const rockCrevice = smoothstep(0.92, 0.50, cavity).toVar();
-      colour.mulAssign(mix(float(1.0), float(0.84).add(strataBand.mul(0.26)), steep.mul(0.58).mul(float(0.35).add(mid.mul(0.65)))));
-      colour.assign(mix(colour, colour.mul(vec3(0.66, 0.70, 0.76)), rockCrevice.mul(max(rockWeight, steep)).mul(0.56)));
+      colour.mulAssign(mix(float(1.0), float(0.86).add(benchStep.mul(0.18)), steep.mul(0.65).mul(float(0.35).add(mid.mul(0.65)))));
+      colour.assign(mix(colour, colour.mul(vec3(0.62, 0.66, 0.74)), rockCrevice.mul(max(rockWeight, steep)).mul(0.60)));
     });
 
     If(glacierWeight.greaterThan(0.02), () => {
@@ -598,29 +825,185 @@ export function createGroundDetailNode(
         1.0,
       );
       const glacialIce = vec3(0.56, 0.82, 0.98);
-      colour.assign(mix(colour, colour.mul(mix(vec3(1.02, 1.02, 1.0), glacialIce.mul(1.08), crevasse.mul(0.72))), glacierWeight));
-      gloss.assign(max(gloss, float(0.52).add(crevasse.mul(0.22)).mul(glacierWeight)));
+      // Build C4b: close up, the real ice layer gives the surface grain (its own variation around its average, so the glacier keeps the colour
+      // above) and its normal tilts the lit normal. Same 2.6 m scale and 1.8 to 7 km fade as the other layers.
+      const iceGrain = vec3(1.0).toVar();
+      if (b.uMatTex && b.uMatOn && uvBaseMatA && ddxMatA && ddyMatA) {
+        const matTex = b.uMatTex;
+        const iceMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).toVar();
+        If(iceMat.greaterThan(0.01), () => {
+          const uvI = uvBaseMatA.add(b.uNoiseOff[5]!);
+          const iA = texArrayGrad(matTex, uvI, int(ICE_LAYER), ddxMatA, ddyMatA);
+          const iN = texArrayGrad(matTex, uvI, int(MATERIAL_LAYER_COUNT + ICE_LAYER), ddxMatA, ddyMatA);
+          const iAvg = texArrayLevel(matTex, vec2(0.5), int(ICE_LAYER), 9.0);
+          const ratio = clamp(pow(iA.rgb, vec3(2.2)).div(max(pow(iAvg.rgb, vec3(2.2)), vec3(0.01))), vec3(0.55), vec3(1.6));
+          // The layer is a low-contrast stand-in, so its variation is stretched (squared) to show from the air.
+          iceGrain.assign(mix(vec3(1.0), clamp(ratio.mul(ratio), vec3(0.4), vec3(1.8)), iceMat.mul(0.9)));
+          const ixy = iN.rg.mul(2.0).sub(1.0);
+          matSlope.addAssign(vec2(ixy.x, ixy.y.negate()).mul(glacierWeight).mul(iceMat).mul(1.4));
+        });
+      }
+      // From a kilometre or more a glacier must not be one white sheet: slow mottling, blue hollows, and a dirty grey ablation zone near its
+      // edge (low ice is bare and dusty; the high ice is clean snow). All from noise already computed, so no new texture reads.
+      const iceMottle = mix(float(0.88), float(1.05), macroB).mul(mix(float(0.95), float(1.04), mesoW));
+      const hollow = smoothstep(0.55, 0.28, mesoW);
+      const ablation = float(1.0).sub(smoothstep(930.0, 1190.0, worldY.add(macroA.sub(0.5).mul(150.0))));
+      const iceDirt = mix(vec3(1.0), vec3(0.72, 0.75, 0.80), ablation.mul(float(0.45).add(macroB.mul(0.5))).mul(0.8));
+      const iceBlue = mix(vec3(1.0), vec3(0.84, 0.93, 1.07), hollow.mul(0.6));
+      iceGrain.mulAssign(iceBlue.mul(iceDirt).mul(iceMottle));
+      // Build C4c: crevasses and meltwater streams, drawn from noise (the ice cap's height data is far too coarse to carry either), colour only.
+      // Round 1 (one noise stretched along one world axis) read as wood grain; round 2 (three overlapping line sets) as pen hatching and wide pale
+      // bands close up, and cost 2 ms. Now one line set at a time: a slow noise picks one of three directions 60 degrees apart (fixed rotations,
+      // so no phase seams; cracks fade out at the border between two regions, which stops herringbone joins). Across the crack is one-dimensional
+      // ridged noise (about 38 per km, 26 m apart), bent a little by a slow noise along it (contour lines of a 2D noise closed into scribbles).
+      // Each crack is a short, thin, dark piece (a length noise stretched along it, tapered ends, wandering width and strength), in clusters, on
+      // sloping or melting ice, thicker beyond 300 m so it still shows from the air, only half as strong within 100 m, gone beyond 5 km.
+      const zeroLine = (q: TslVal): TslVal => float(1.0).sub(abs(gnoise2Node(q).mul(2.0).sub(1.0)));
+      const dirN = gnoise2Node(wKm.mul(1.9).add(vec2(7.0, 19.0)));
+      const sel1 = step(0.40, dirN).mul(step(dirN, 0.60));
+      const sel2 = step(0.60, dirN);
+      const dirCos = float(1.0).sub(sel1.add(sel2).mul(0.5));
+      const dirSin = sel1.sub(sel2).mul(0.8660254);
+      const dirEdge = smoothstep(0.0, 0.035, min(abs(dirN.sub(0.40)), abs(dirN.sub(0.60))));
+      const cq = vec2(wKm.x.mul(dirCos).add(wKm.y.mul(dirSin)), wKm.y.mul(dirCos).sub(wKm.x.mul(dirSin)));
+      const bend = gnoise2Node(vec2(cq.x.mul(3.0), float(0.3))).sub(0.5).mul(2.5);
+      const ridge = zeroLine(vec2(cq.y.mul(38.0).add(bend), float(0.5)));
+      const far = smoothstep(300.0, 3000.0, depth);
+      const seen = float(1.0).sub(smoothstep(1500.0, 5000.0, depth));
+      const swath = smoothstep(0.42, 0.58, gnoise2Node(wKm.mul(2.9).add(vec2(31.0, 8.0))));
+      const lenVal = gnoise2Node(cq.mul(vec2(22.0, 64.0)).add(vec2(2.0, 47.0)));
+      const lengths = smoothstep(0.40, 0.58, lenVal).mul(mix(float(0.75), float(1.0), smoothstep(0.30, 0.60, gnoise2Node(wKm.mul(53.0).add(vec2(23.0, 9.0))))));
+      const widthVar = gnoise2Node(wKm.mul(47.0).add(vec2(5.0, 71.0))).sub(0.5).mul(0.03);
+      const strength = mix(float(0.6), float(1.0), gnoise2Node(wKm.mul(31.0).add(vec2(13.0, 61.0))));
+      const crackLine = smoothstep(mix(float(0.945), float(0.84), far).sub(widthVar), mix(float(0.978), float(0.94), far), ridge).mul(swath).mul(lengths).mul(strength).mul(dirEdge);
+      const crevZone = smoothstep(0.0005, 0.004, slopeBroad).mul(float(1.0).sub(smoothstep(0.05, 0.16, slopeBroad)));
+      // Round 5: the dark smudges on the ice (photo-derived dirt and rock) are still glacier in the mask, and cracks ran straight across them:
+      // cracks only on bright ice.
+      const iceLum = dot(colour, vec3(0.299, 0.587, 0.114));
+      const crevMask = crackLine.mul(clamp(crevZone.add(ablation.mul(0.55)), 0.0, 1.0)).mul(seen).mul(smoothstep(0.5, 0.9, glacierWeight)).mul(smoothstep(0.16, 0.34, iceLum));
+      iceGrain.mulAssign(mix(vec3(1.0), vec3(0.07, 0.15, 0.34), crevMask.mul(mix(float(0.45), float(1.0), smoothstep(100.0, 900.0, depth)))));
+      // Meltwater streams in the lower, melting ice: winding glacial turquoise channels on ablation ice, catching specular sun glint.
+      const meander = gnoise2Node(vec2(wKm.x.mul(2.2), float(0.7))).sub(0.5).mul(3.0).add(gnoise2Node(vec2(wKm.x.mul(9.0), float(0.2))).sub(0.5).mul(0.7));
+      const streamRidge = zeroLine(vec2(wKm.y.mul(9.0).add(meander), float(0.9)));
+      const streamLine = smoothstep(mix(float(0.89), float(0.81), far), float(0.96), streamRidge);
+      const streamCore = smoothstep(float(0.935), float(0.985), streamRidge);
+      const streamPick = smoothstep(0.36, 0.50, gnoise2Node(wKm.mul(vec2(1.4, 13.0)).add(vec2(4.0, 22.0))));
+      const streamMask = streamLine.mul(streamPick).mul(smoothstep(0.30, 0.78, ablation)).mul(seen).mul(float(1.0).sub(crevZone));
+      const glacBase = colour.mul(mix(vec3(1.02, 1.02, 1.0), glacialIce.mul(1.08), crevasse.mul(0.72))).mul(iceGrain);
+      const streamCol = mix(vec3(0.09, 0.48, 0.72), vec3(0.16, 0.72, 0.94), streamCore);
+      const glacFinal = mix(glacBase, streamCol, streamMask.mul(0.85));
+      colour.assign(mix(colour, glacFinal, glacierWeight));
+      gloss.assign(max(gloss, max(float(0.52).add(crevasse.mul(0.22)), streamMask.mul(0.82)).mul(glacierWeight)));
     });
 
-    // Aperiodic alpine snow & mountain frost
+    // Build C4: out of season the satellite photo's summer greens are dulled to dry grey-brown (snow, painted next, covers them where it lies).
+    if (b.uDrab) {
+      const drabAmt = float(b.uDrab).mul(float(1.0).sub(glacierWeight)).toVar();
+      If(drabAmt.greaterThan(0.01), () => {
+        const lum = dot(colour, vec3(0.299, 0.587, 0.114));
+        colour.assign(mix(colour, vec3(lum).mul(vec3(1.06, 0.98, 0.84)), drabAmt.mul(0.62)));
+      });
+    }
+
+    // Geomorphology-driven snow & dark volcanic basalt rib contrast (gullies trap wind-packed snow, convex ribs shed snow to bare rock)
+    const erosion = (b.vErosion ?? float(0.0)).toVar();
     const northBias = clamp(N.z.mul(-115.0), -75.0, 95.0).toVar();
-    const gullyDrift = macroR.sub(0.5).mul(145.0).toVar();
+    // Flat low ground (only a thin or winter snow cover reaches it): the ridged gully term made the patches a web of veins, so it fades out
+    // there and the patches get firmer edges. Above ~500 m and on slopes nothing changes, so the default season looks as it did.
+    const lowFlat = float(1.0).sub(smoothstep(0.02, 0.12, slopeBroad)).mul(float(1.0).sub(smoothstep(250.0, 500.0, worldY))).toVar();
+    const gullyDrift = macroR.sub(0.5).mul(145.0).mul(float(1.0).sub(lowFlat.mul(0.85))).toVar();
+    const gullySnowShift = erosion.mul(-165.0).mul(float(1.0).sub(lowFlat));
     const snowElev = worldY
       .add(northBias)
       .add(macroA.sub(0.5).mul(260.0))
       .add(macroB.sub(0.5).mul(125.0))
       .add(gullyDrift)
+      .add(gullySnowShift)
       .add(mesoW.sub(0.5).mul(42.0))
       .toVar();
-    const cliffShed = float(1.0).sub(smoothstep(0.14, 0.38, slope.sub(macroR.sub(0.5).mul(0.08)))).toVar();
-    const alpineBase = smoothstep(540.0, 890.0, snowElev).mul(cliffShed).mul(float(1.0).sub(glacierWeight)).toVar();
-    const alpineSnow = smoothstep(0.14, 0.84, alpineBase.add(gb.r.sub(0.5).mul(0.16).mul(alpineBase)).add(ga.r.sub(0.5).mul(0.10).mul(near).mul(alpineBase))).toVar();
+    const ribShed = clamp(erosion.mul(0.10), -0.14, 0.14);
+    const cliffShed = float(1.0).sub(smoothstep(0.14, 0.38, slopeBroad.sub(macroR.sub(0.5).mul(0.08)).sub(ribShed))).toVar();
+    // The season moves the whole snow edge up or down (it is 350 m wide, centred on the snowline).
+    const snowLine = b.uSnowline ? float(b.uSnowline) : float(715.0);
+    const alpineBase = smoothstep(snowLine.sub(175.0), snowLine.add(175.0), snowElev).mul(cliffShed).mul(float(1.0).sub(glacierWeight)).toVar();
+    const alpineSnow = smoothstep(mix(float(0.14), float(0.16), lowFlat), mix(float(0.84), float(0.36), lowFlat), alpineBase.add(gb.r.sub(0.5).mul(0.16).mul(alpineBase)).add(ga.r.sub(0.5).mul(0.10).mul(near).mul(alpineBase))).toVar();
     If(alpineSnow.greaterThan(0.005), () => {
       const sastrugi = gb.b.sub(0.5).mul(0.14).mul(mid).add(ga.b.sub(0.5).mul(0.10).mul(near));
-      const snowCol = mix(vec3(0.76, 0.83, 0.92), vec3(0.93, 0.95, 0.97), clamp(cavity.mul(0.75).add(0.25).add(sastrugi), 0.0, 1.0));
+      // Build C4: close up, the real snow layer (array layer SNOW_LAYER, its normal MATERIAL_LAYER_COUNT layers further on) gives the grain: its own variation around its average,
+      // so the colour stays the snow colour below, and its normal is added to the slope. Same 2.6 m scale and fade as the other layers.
+      const snowGrain = vec3(1.0).toVar();
+      if (b.uMatTex && b.uMatOn && uvBaseMatA && ddxMatA && ddyMatA) {
+        const matTex = b.uMatTex;
+        const snowMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).toVar();
+        If(snowMat.greaterThan(0.01), () => {
+          const uvS = uvBaseMatA.add(b.uNoiseOff[5]!);
+          const sA = texArrayGrad(matTex, uvS, int(SNOW_LAYER), ddxMatA, ddyMatA);
+          const sN = texArrayGrad(matTex, uvS, int(MATERIAL_LAYER_COUNT + SNOW_LAYER), ddxMatA, ddyMatA);
+          const sAvg = texArrayLevel(matTex, vec2(0.5), int(SNOW_LAYER), 9.0);
+          const ratio = clamp(pow(sA.rgb, vec3(2.2)).div(max(pow(sAvg.rgb, vec3(2.2)), vec3(0.01))), vec3(0.7), vec3(1.35));
+          snowGrain.assign(mix(vec3(1.0), ratio, snowMat.mul(0.85)));
+          const sxy = sN.rg.mul(2.0).sub(1.0);
+          matSlope.addAssign(vec2(sxy.x, sxy.y.negate()).mul(alpineSnow).mul(snowMat).mul(0.9));
+        });
+      }
+      const snowCol = mix(vec3(0.76, 0.83, 0.92), vec3(0.93, 0.95, 0.97), clamp(cavity.mul(0.75).add(0.25).add(sastrugi), 0.0, 1.0)).mul(snowGrain);
       colour.assign(mix(colour, snowCol, alpineSnow.mul(0.86)));
       bump.assign(mix(bump, float(0.22).mul(b.uDetail), alpineSnow.mul(0.72)));
       gloss.assign(mix(gloss, float(0.46), alpineSnow.mul(0.78)));
+    });
+
+    // Mid-altitude geological fracture/scree normal & slope-aligned anisotropic erosion rills (0 extra samplers!)
+    const nonSnowSlope = clamp(rockWeight.add(steep.mul(0.70)), 0.0, 1.0)
+      .mul(float(1.0).sub(clamp(max(glacierWeight, alpineSnow), 0.0, 1.0)))
+      .toVar();
+    const midRockVis = smoothstep(80.0, 350.0, depth)
+      .mul(float(1.0).sub(smoothstep(2800.0, 9500.0, depth)))
+      .mul(nonSnowSlope)
+      .toVar();
+    const fracSlope = vec2(0.0).toVar();
+    If(midRockVis.greaterThan(0.01), () => {
+      const wM = wKm.mul(1000.0);
+      const q1 = wM.div(260.0);
+      const rotQ2 = (v: TslVal): TslVal => vec2(v.x.mul(0.7986).sub(v.y.mul(0.6018)), v.x.mul(0.6018).add(v.y.mul(0.7986))).div(610.0);
+      const q2 = rotQ2(wM);
+      const nr1 = texSampleGrad(b.uGroundNrmTex, q1, tileDx.div(260.0), tileDy.div(260.0)).toVar();
+      const nr2 = texSampleGrad(b.uGroundNrmTex, q2, rotQ2(tileDx), rotQ2(tileDy)).toVar();
+      const s1 = nr1.rg.mul(2.0).sub(1.0);
+      const s2r = nr2.rg.mul(2.0).sub(1.0);
+      const s2 = vec2(s2r.x.mul(0.7986).add(s2r.y.mul(0.6018)), s2r.x.mul(-0.6018).add(s2r.y.mul(0.7986)));
+      fracSlope.assign(s1.mul(0.62).add(s2.mul(0.38)).mul(1.35).mul(midRockVis));
+      const f0 = nr1.b.mul(0.62).add(nr2.b.mul(0.38));
+      colour.mulAssign(mix(float(1.0), mix(float(0.84), float(1.14), f0), midRockVis.mul(0.45)));
+    });
+
+    // Slope-aligned anisotropic downhill rain rills & scree chutes + stepped basalt bench micro-normals + concave talus toning
+    const mtnPerturbW = vec3(0.0).toVar();
+    const rillVis = smoothstep(0.07, 0.24, slopeBroad)
+      .mul(float(1.0).sub(smoothstep(3200.0, 9500.0, depth)))
+      .mul(float(1.0).sub(clamp(max(glacierWeight, alpineSnow.mul(0.75)), 0.0, 1.0)))
+      .toVar();
+    If(rillVis.greaterThan(0.01), () => {
+      const wM = wKm.mul(1000.0);
+      const rillLod = clamp(smoothstep(120.0, 3200.0, depth).mul(3.5), 0.0, 4.0);
+      const downSlope = normalize(vec2(N.x, N.z).add(vec2(1e-4, 0.0)));
+      const acrossSlope = vec2(downSlope.y.negate(), downSlope.x);
+      const along = dot(wM, downSlope);
+      const across = dot(wM, acrossSlope);
+      const warpR = texSampleLod(b.uNoiseTex, vec2(along.div(450.0), across.div(450.0)), rillLod).r.sub(0.5).mul(14.0);
+      const rUv = vec2(along.div(260.0), across.add(warpR).div(68.0));
+      const rNrm = texSampleLod(b.uGroundNrmTex, rUv, rillLod);
+      const rSlope = rNrm.rg.mul(2.0).sub(1.0);
+      const dAc = rSlope.y.mul(1.25).mul(rillVis);
+      const dAl = rSlope.x.mul(0.45).mul(rillVis);
+      // Horizontal flood-basalt trap bench normal ledge tilt on steep cliffs
+      const strataTilt = sin(worldY.add(macroB.sub(0.5).mul(24.0)).mul(0.42)).mul(0.38).mul(cliff).mul(rillVis);
+      const pXZ = acrossSlope.mul(dAc).add(downSlope.mul(dAl));
+      mtnPerturbW.assign(vec3(pXZ.x, strataTilt, pXZ.y));
+      // Incise dark micro-rills & concave hydraulic scree/talus cones on mid-altitude slope toes
+      const r0 = texSampleLod(b.uNoiseTex, rUv.mul(1.15), rillLod).b;
+      const gullyDark = smoothstep(0.52, 0.92, r0).mul(rillVis);
+      const talusConcave = smoothstep(0.15, 0.72, erosion).mul(smoothstep(90.0, 260.0, worldY)).mul(rillVis);
+      colour.mulAssign(float(1.0).sub(gullyDark.mul(0.24)).sub(talusConcave.mul(0.22)));
     });
 
     // World-aligned tangent frame on terrain normal N with hex-tiled analytic micro-normals.
@@ -628,17 +1011,19 @@ export function createGroundDetailNode(
     const B = T.cross(N).toVar();
     const nSlope = nMid.rg.mul(2.0).sub(1.0).mul(near.mul(1.08))
       .add(nSub.rg.mul(2.0).sub(1.0).mul(micro.mul(0.64)))
-      .add(nBroad.rg.mul(2.0).sub(1.0).mul(mid.mul(0.54).add(steep.mul(0.44))))
+      .add(nBroad.rg.mul(2.0).sub(1.0).mul(mid.mul(0.58).add(steep.mul(0.48))))
+      .add(matSlope.mul(1.45))
+      .add(fracSlope)
       .toVar();
-    const nWeight = clamp(bump.mul(0.78).mul(mix(0.25, 1.35, clamp(b.uRelief, 0.0, 1.5))), 0.0, 1.55).toVar();
-    const Nb = normalize(N.add(T.mul(nSlope.x).add(B.mul(nSlope.y)).mul(nWeight))).toVar();
+    const nWeight = clamp(bump.mul(0.82).mul(mix(0.25, 1.35, clamp(b.uRelief, 0.0, 1.5))), 0.0, 1.75).toVar();
+    const Nb = normalize(N.add(T.mul(nSlope.x).add(B.mul(nSlope.y)).mul(nWeight)).add(mtnPerturbW.mul(0.75))).toVar();
 
     // Live rain wetness + organic non-repeating puddles
     const snowMask = clamp(max(glacierWeight, alpineSnow), 0.0, 1.0).toVar();
     const rainWet = clamp(wxTslUniforms.light.w, 0.0, 1.0).mul(mix(1.0, 0.14, snowMask)).toVar();
     const flatMask = smoothstep(0.88, 0.99, N.y).toVar();
     const puddleField = nBroad.a.mul(0.55).add(nMid.a.mul(0.25)).add(mesoW.mul(0.20)).toVar();
-    const puddle = smoothstep(0.55, 0.79, puddleField)
+    const puddle = smoothstep(0.62, 0.84, puddleField)
       .mul(rainWet)
       .mul(flatMask)
       .mul(float(1.0).sub(smoothstep(280.0, 2600.0, depth)))
@@ -647,13 +1032,57 @@ export function createGroundDetailNode(
     const totalWet = clamp(max(max(rainWet.mul(0.78), coastalWet.mul(float(1.0).sub(snowMask.mul(0.8)))), puddle), 0.0, 1.0).toVar();
 
     colour.mulAssign(mix(float(1.0), float(0.74), rainWet.mul(0.52).add(puddle.mul(0.48)).add(coastalWet.mul(0.28))));
-    // Subtle sun-lit calibration gain for PBR / PI energy conservation on satellite terrain photos
-    const calibratedAlbedo = clamp(colour.mul(mix(2.25, 1.06, snowMask)), vec3(0.0), vec3(0.95)).toVar();
+    if (GROUND_DEBUG === 'layer') {
+      const dbg = vec3(0.0).toVar();
+      MATERIAL_LAYERS.forEach((name, k) => {
+        const c = DEBUG_LAYER_COLOURS[name];
+        dbg.addAssign(vec3(c[0], c[1], c[2]).mul(step(k - 0.5, dbgLayer)).mul(step(dbgLayer, k + 0.5)));
+      });
+      colour.assign(mix(vec3(1.0, 0.0, 1.0).mul(0.5), dbg.mul(0.5), smoothstep(0.3, 0.6, dbgAmt)));
+    }
+    if (GROUND_DEBUG === 'weights') {
+      // red: rock/bare, green: grass and fields, blue: wetland (the land-cover weights before the layers are chosen)
+      colour.assign(vec3(rockWeight, grassWeight, wetWeight).mul(0.5));
+    }
+    if (GROUND_DEBUG === 'photo') {
+      colour.assign(photoClean.mul(0.5));
+    }
+    // Ground urban aerial photography: damp blown-out white Sentinel-2 roof blobs and add realistic Nordic suburban lawns, dark asphalt driveways, and weathered concrete pads.
+    If(builtWeight.greaterThan(0.05).and(snowMask.lessThan(0.85)), () => {
+      const wM = wKm.mul(1000.0);
+      const lumBuilt = dot(colour, vec3(0.299, 0.587, 0.114));
+      const excess = smoothstep(0.085, 0.26, lumBuilt);
+      const damped = mix(colour, colour.mul(float(0.068).div(max(lumBuilt, float(0.068)))), excess.mul(0.88));
+      const lotNoise = gnoise2Node(wM.div(24.0));
+      const yardNoise = gnoise2Node(wM.div(10.0).add(vec2(7.3, 19.1)));
+      const paveGrain = mix(0.82, 1.18, gb.g.mul(0.65).add(ga.r.mul(0.35)));
+      const urbanSurface = mix(
+        mix(vec3(0.036, 0.039, 0.043), vec3(0.072, 0.074, 0.076), smoothstep(0.42, 0.78, yardNoise)),
+        vec3(0.038, 0.052, 0.024),
+        smoothstep(0.46, 0.74, lotNoise),
+      ).mul(paveGrain);
+      const urbanMix = builtWeight.mul(float(1.0).sub(snowMask));
+      colour.assign(mix(damped, urbanSurface, urbanMix.mul(0.76)));
+      gloss.assign(mix(gloss, float(0.14), urbanMix.mul(0.75)));
+    });
+
+    // Compress blown-out low-altitude Sentinel-2 highlights (white roofs, aprons, parking lots) outside snow/glacier zones
+    const lowNonSnow = float(1.0).sub(smoothstep(180.0, 320.0, worldY)).mul(float(1.0).sub(snowMask)).toVar();
+    const lowLum = dot(colour, vec3(0.299, 0.587, 0.114)).toVar();
+    const hiCompress = smoothstep(0.075, 0.24, lowLum).mul(lowNonSnow).mul(0.92).toVar();
+    const targetLowLum = float(0.076).add(max(lowLum.sub(0.076), float(0.0)).mul(0.14));
+    colour.assign(mix(colour, colour.mul(targetLowLum.div(max(lowLum, float(0.076)))).mul(vec3(0.97, 0.98, 1.00)), hiCompress));
+
+    // Volcanic contrast-preserving calibration with soft highlight shoulder so concrete/roofs never clip to snow-white
+    const rawBoost = pow(max(colour, vec3(0.001)), vec3(mix(1.13, 1.0, snowMask))).mul(mix(1.75, 1.08, snowMask));
+    const shouldered = rawBoost.div(rawBoost.mul(0.82).add(1.0)).mul(1.24);
+    const calibratedAlbedo = clamp(mix(shouldered, rawBoost, snowMask), vec3(0.0), vec3(0.95)).toVar();
     const normalW = normalize(mix(Nb, N, puddle.mul(0.88))).toVar();
 
+    gloss.assign(mix(gloss, matGloss, matGlossAmt.mul(0.85)));
     const effGloss = clamp(max(gloss, totalWet.mul(0.74).add(puddle.mul(0.24))), 0.0, 0.96).toVar();
-    const roughness = clamp(float(1.0).sub(effGloss).mul(mix(1.0, 0.25, puddle)), 0.08, 0.95).toVar();
-    const specWeight = clamp(float(0.22).add(effGloss.mul(0.55)).add(puddle.mul(0.45)).add(snowMask.mul(0.18)), 0.0, 1.0).toVar();
+    const roughness = clamp(float(1.0).sub(effGloss).mul(mix(1.0, 0.16, puddle)), 0.06, 0.95).toVar();
+    const specWeight = clamp(float(0.04).add(effGloss.mul(0.68)).add(puddle.mul(0.50)).add(snowMask.mul(0.22)), 0.0, 1.0).toVar();
 
     // Build G3: how much of the pixel mirrors the sky (standing water, and a faint sheen on flat wet ground), for wetReflection.ts.
     const wetMirror = clamp(puddle.add(rainWet.mul(flatMask).mul(0.1).mul(float(1.0).sub(smoothstep(280.0, 2600.0, depth)))), 0.0, 1.0).toVar();

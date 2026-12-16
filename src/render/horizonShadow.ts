@@ -1,9 +1,9 @@
 import {
-  BufferGeometry, Color, DataTexture, DoubleSide, FloatType, HalfFloatType, LinearFilter, Mesh, OrthographicCamera, RGBAFormat, Scene, Vector2, Vector3,
+  BufferGeometry, Color, DataTexture, DoubleSide, FloatType, HalfFloatType, NearestFilter, Mesh, OrthographicCamera, RGBAFormat, Scene, Vector2, Vector3,
 } from 'three';
 import { MeshBasicNodeMaterial, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import { abs, float, Fn, If, Loop, max, min, mix, positionWorld, pow, smoothstep, texture, uniform, vec4, length } from 'three/tsl';
-import { texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { texBilinearLod0, type TslVal } from './tsl/noiseNodes';
 
 // Mountain shadows (Build G1).
 //
@@ -68,7 +68,7 @@ export const horizonVisNode = Fn(([relEn, worldY]: [TslVal, TslVal]) => {
       Loop(STEPS, () => {
         const p = relEn.add(s.xy.mul(t));
         const uv = p.add(horizonUniforms.camOff).div(EXTENT_M).add(0.5);
-        const h = texSampleLod(horizonUniforms.map, uv, 0).x;
+        const h = texBilinearLod0(horizonUniforms.map, uv, RASTER).x;
         const hd = t.mul(hLen);
         const ray = worldY.add(sunUp.mul(t)).add(2.0).add(hd.mul(0.004));
         const w = hd.mul(0.03).add(10.0);
@@ -106,8 +106,9 @@ export class HorizonShadow {
 
   constructor(private renderer: WebGPURenderer, private terrain: TerrainMeshSource) {
     this.rt = new RenderTarget(RASTER, RASTER, { type: HalfFloatType, format: RGBAFormat, depthBuffer: true, generateMipmaps: false });
-    this.rt.texture.minFilter = LinearFilter;
-    this.rt.texture.magFilter = LinearFilter;
+    // Nearest: read with texBilinearLod0 (four texel reads blended by hand) so this map costs no sampler slot in the ground shader.
+    this.rt.texture.minFilter = NearestFilter;
+    this.rt.texture.magFilter = NearestFilter;
     this.material = new MeshBasicNodeMaterial({ side: DoubleSide });
     this.material.colorNode = vec4(positionWorld.y, 0.0, 0.0, 1.0);
     this.material.fog = false;

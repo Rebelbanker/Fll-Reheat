@@ -10,14 +10,18 @@ export interface CanopyGlassUniforms {
   uRain: ReturnType<typeof uniform<number>>;
   uTime: ReturnType<typeof uniform<number>>;
   uFlow: ReturnType<typeof uniform<number>>;
+  uNightGlow: ReturnType<typeof uniform<number>>;
+  uNvis: ReturnType<typeof uniform<number>>;
 }
 
-/** Shared clear optical TSL PBR canopy glass with subtle neutral grazing Fresnel sheen and airspeed-swept rain streaks. */
+/** Shared clear optical TSL PBR canopy glass with subtle neutral grazing Fresnel sheen, night-only CRT bounce, and airspeed-swept rain streaks. */
 export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: MeshStandardNodeMaterial; uniforms: CanopyGlassUniforms } {
   void baseColor;
   const uRain = uniform(0);
   const uTime = uniform(0);
   const uFlow = uniform(1);
+  const uNightGlow = uniform(0);
+  const uNvis = uniform(0);
 
   const vCanopyPos = positionLocal.toVarying('vCanopyPos');
   const mat = new MeshStandardNodeMaterial({
@@ -55,13 +59,16 @@ export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: Me
     const dropB = rainLayer(gUv, float(1.65), float(1.35), speed.mul(1.32), float(7.3), float(0.80), stretch.mul(0.9));
     const rainMask = clamp(dropA.add(dropB.mul(0.75)).mul(uRain), 0.0, 1.0);
 
-    const rgb = mix(neutralTint.mul(canFresnel).mul(0.08), vec3(0.92, 0.95, 0.98), rainMask.mul(0.55));
-    const alpha = clamp(canFresnel.mul(0.035).add(rainMask.mul(0.22)), 0.0, 0.36);
+    const crtArc = smoothstep(0.45, -0.25, vCanopyPos.y).mul(smoothstep(-0.2, 0.75, vCanopyPos.z.negate())).mul(canFresnel).mul(uNightGlow);
+    const crtCol = mix(vec3(0.95, 0.62, 0.28), vec3(0.26, 0.95, 0.52), uNvis);
+    const rgb = mix(neutralTint.mul(canFresnel).mul(0.08), vec3(0.92, 0.95, 0.98), rainMask.mul(0.55))
+      .add(crtCol.mul(crtArc.mul(0.16)));
+    const alpha = clamp(canFresnel.mul(0.035).add(rainMask.mul(0.22)).add(crtArc.mul(0.06)), 0.0, 0.36);
     return vec4(rgb, alpha);
   });
 
   mat.emissiveNode = evalGlass().rgb;
   mat.opacityNode = evalGlass().a;
 
-  return { material: mat, uniforms: { uRain, uTime, uFlow } };
+  return { material: mat, uniforms: { uRain, uTime, uFlow, uNightGlow, uNvis } };
 }

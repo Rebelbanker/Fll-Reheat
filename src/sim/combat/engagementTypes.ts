@@ -214,6 +214,10 @@ export interface CombatSetup {
   playerEngineCount?: number;
   /** Aircraft spec id (e.g. 'tsr2', 'f-4j') to configure authentic WSO / RIO backseat profile. */
   playerAircraftId?: string;
+  /** Optional full AircraftSpec for data-driven gun/radar/avionics overrides. */
+  playerAircraftSpec?: AircraftSpec;
+  /** Optional pilot identifier for multiplayer sessions (defaults to `PLAYER` `'me'`). */
+  localPilotId?: string;
   /** Internal fuel capacity (kg) for WSO/RIO Bingo fuel warnings. */
   playerFuelCapacityKg?: number;
   /** Weapon specs available to hostile AI fighters (e.g. 'r-60m' for Yak-38M Forger). */

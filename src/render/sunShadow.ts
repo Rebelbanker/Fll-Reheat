@@ -130,6 +130,11 @@ export class SunShadow {
     return this.quality !== 'off';
   }
 
+  /** Maximum shadow cascade reach in metres (`0` when shadows are off). */
+  get maxFarM(): number {
+    return this.quality === 'off' ? 0 : CSM_CONFIG[this.quality].maxFar;
+  }
+
   /** Switch cascade shadow quality live without disposing active WebGPU shadow textures. */
   setQuality(quality: ShadowQuality): void {
     if (this.quality === quality) return;

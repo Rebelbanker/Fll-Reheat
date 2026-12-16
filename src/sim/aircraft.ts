@@ -217,9 +217,29 @@ export interface AircraftSpec {
   damage?: DamageSpec;
   /** Flare and chaff dispensers (build CM1). */
   countermeasures?: CountermeasureFitSpec;
+  /** Optional data-driven avionics, crew, RWR, radar, cockpit, and integral gun metadata. */
+  avionics?: AircraftAvionicsSpec;
   /** How to draw it. Only the renderer reads this; the flight model ignores it. */
   visual?: VisualSpec;
   provenance: ProvenanceEntry[];
+}
+
+export interface AircraftGunSpec {
+  name: string;
+  caliberMm: number;
+  maxRounds: number;
+  muzzleMs: number;
+  stepS: number;
+  roundsPerBurst: number;
+  damage: number;
+}
+
+export interface AircraftAvionicsSpec {
+  hasRwr?: boolean;
+  crewCount?: 1 | 2;
+  radarProfileId?: string;
+  cockpitId?: string;
+  gun?: AircraftGunSpec | null;
 }
 
 export interface VisualSpec {

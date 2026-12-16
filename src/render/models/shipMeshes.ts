@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, SphereGeometry, type Material,
+  BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, type Material,
 } from 'three';
 import type { GroundTargetType } from '../../sim';
 import { navalHullMaps } from '../pbrTextures';
@@ -36,6 +36,37 @@ const S = {
   cargoOlive: pbr('#4a5539', 0.70, 0.18),
   skirtRubber: pbr('#1c2024', 0.88, 0.08, false),
 };
+
+const SN = {
+  bridgeGlow: new MeshBasicMaterial({ color: '#ff5a2a', toneMapped: false }),
+  portRed: new MeshBasicMaterial({ color: '#ff2420', toneMapped: false }),
+  stbdGreen: new MeshBasicMaterial({ color: '#24ff66', toneMapped: false }),
+  mastWhite: new MeshBasicMaterial({ color: '#fff2d6', toneMapped: false }),
+  deckAmber: new MeshBasicMaterial({ color: '#ffaa38', toneMapped: false }),
+};
+
+function addShipNightLights(g: Group, L: number, W: number, H: number, fb: number, isCarrier: boolean): void {
+  const nl = new Group();
+  nl.name = 'ship-night-lights';
+  nl.visible = false;
+  const tag = (m: Mesh): Mesh => {
+    m.userData.isNightLight = true;
+    return m;
+  };
+  nl.add(tag(box(W * 0.36, 0.45, 0.25, SN.bridgeGlow, 0, fb + 4.4, -L * 0.15 - 0.18)));
+  nl.add(tag(sphere(0.65, SN.portRed, -W * 0.46, fb + 3.2, -L * 0.14)));
+  nl.add(tag(sphere(0.65, SN.stbdGreen, W * 0.46, fb + 3.2, -L * 0.14)));
+  nl.add(tag(sphere(0.75, SN.mastWhite, 0, fb + H * 0.65, -L * 0.08)));
+  nl.add(tag(sphere(0.65, SN.mastWhite, 0, fb + 3.0, L * 0.48)));
+  if (isCarrier) {
+    for (const frac of [-0.14, 0.0, 0.14, 0.28, 0.40]) {
+      nl.add(tag(sphere(0.55, SN.deckAmber, -W * 0.42, fb + 0.8, L * frac)));
+      nl.add(tag(sphere(0.55, SN.deckAmber, W * 0.08, fb + 0.8, L * frac)));
+    }
+    nl.add(tag(sphere(0.70, SN.stbdGreen, -W * 0.17, fb + 0.85, L * 0.44)));
+  }
+  g.add(nl);
+}
 
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
   const m = new Mesh(new BoxGeometry(w, h, l), material);
@@ -107,6 +138,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
   const hull = new Group();
   hull.name = 'ship-hull';
   populateShipHull(hull, t, L, W, H, fb);
+  addShipNightLights(hull, L, W, H, fb, t.id === 'ship-kiev');
   root.add(hull);
   root.add(buildShipWaterInteraction(t.id, L, W, fb));
   return root;

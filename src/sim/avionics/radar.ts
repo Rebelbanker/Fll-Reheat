@@ -1,4 +1,5 @@
 import { DEG, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
+import type { AircraftSpec } from '../aircraft';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import type { SeekerSpec } from '../sensors/seeker';
@@ -119,9 +120,25 @@ export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>>
   },
 };
 
-/** Return authentic 1986 player airborne radar profile (defaults to TSR-2 Blue Vixen). */
-export function playerRadarProfileFor(aircraftId?: string | null): PlayerRadarProfile {
-  return (aircraftId ? PLAYER_RADAR_PROFILES[aircraftId] : undefined) ?? PLAYER_RADAR_PROFILES.tsr2!;
+const radarProfileRegistry = new Map<string, PlayerRadarProfile>(Object.entries(PLAYER_RADAR_PROFILES));
+
+/** Register a custom airborne radar profile for new aircraft or expansion packs. */
+export function registerPlayerRadarProfile(profile: PlayerRadarProfile): void {
+  radarProfileRegistry.set(profile.aircraftId, profile);
+}
+
+/** Return authentic 1986 player airborne radar profile (checks `spec.avionics.radarProfileId` first, defaults to TSR-2 Blue Vixen). */
+export function playerRadarProfileFor(aircraftId?: string | null, spec?: AircraftSpec): PlayerRadarProfile {
+  const overrideId = spec?.avionics?.radarProfileId;
+  if (overrideId) {
+    const byOverride = radarProfileRegistry.get(overrideId);
+    if (byOverride) return byOverride;
+  }
+  if (aircraftId) {
+    const byId = radarProfileRegistry.get(aircraftId);
+    if (byId) return byId;
+  }
+  return radarProfileRegistry.get('tsr2') ?? PLAYER_RADAR_PROFILES.tsr2!;
 }
 
 export interface RadarContact {
@@ -169,8 +186,8 @@ export class AirborneRadar {
   private scanDir = 1;
   private accumS = 0;
 
-  constructor(aircraftId?: string | null) {
-    this.profile = playerRadarProfileFor(aircraftId);
+  constructor(aircraftId?: string | null, spec?: AircraftSpec) {
+    this.profile = playerRadarProfileFor(aircraftId, spec);
     this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
     this._rangeIndex = Math.min(2, this.profile.maxRangeIndex);
   }

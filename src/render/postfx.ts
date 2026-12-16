@@ -13,6 +13,8 @@ import { AutoExposure } from './autoExposure';
 import { TemporalAA } from './taa';
 import { SeaReflection } from './seaReflection';
 import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { gpuSection } from './gpuTimer';
+import { flushRetired, retireTarget } from './retireTargets';
 
 export type AoQuality = 'off' | 'medium' | 'high' | 'ultra';
 
@@ -55,6 +57,14 @@ export interface PostOptions {
 }
 
 export const DEFAULT_POST: PostOptions = { samples: 4, bloom: true, bloomStrength: 0.35, bloomLevels: 6, haze: true, aoQuality: 'high', taa: true, autoExposure: true, seaReflections: true };
+
+/**
+ * Picks main HDR render-target MSAA count: `1` on HiDPI/Retina/4K (`>= 3M` pixels) when 8-sample Halton TAA
+ * is active (eliminating 4x MSAA TBDR tile spill with indistinguishable sharpness), or `4` at 1080p / TAA off.
+ */
+export function recommendedMsaaSamples(taaEnabled: boolean, drawWidth: number, drawHeight: number): 1 | 4 {
+  return taaEnabled && drawWidth * drawHeight >= 3_000_000 ? 1 : 4;
+}
 
 /**
  * How much brighter than the screen's white the hottest things (the sun, reheat flame, flares, fire) are drawn when HDR postfx is active.
@@ -283,7 +293,7 @@ function makeDownMaterial(first: boolean): {
       const softSq = soft.mul(soft).div(uKnee.mul(4.0).add(1e-4));
       c.mulAssign(max(softSq, b.sub(uThreshold)).div(max(b, 1e-4)));
     }
-    return min(c, vec3(64.0));
+    return min(c, vec3(first ? 12.0 : 64.0));
   };
 
   const fragFn = Fn(() => {
@@ -369,6 +379,9 @@ export class PostFx {
   private readonly renderer: WebGPURenderer;
   private readonly sceneTarget: RenderTarget;
   private levels: RenderTarget[] = [];
+  /** The drawing size the size-dependent targets were last built for. */
+  private builtW = 0;
+  private builtH = 0;
   private aoRawRT: RenderTarget | null = null;
   private aoBlurHRT: RenderTarget | null = null;
   private aoBlurRT: RenderTarget | null = null;
@@ -396,6 +409,7 @@ export class PostFx {
   private readonly uTime = uniform(0);
   private readonly uSunGlare = uniform(new Vector4(0.5, 0.5, 0, 1.77));
   private readonly uSunColor = uniform(new Color(1, 0.88, 0.65));
+  private readonly uCloudVeil = uniform(new Vector4(0.8, 0.84, 0.9, 0.0));
   private readonly uHazeOn = uniform(1);
   private readonly uHazeCount = uniform(0);
   private readonly hazeVecA = Array.from({ length: HAZE_MAX }, () => new Vector4());
@@ -522,7 +536,7 @@ export class PostFx {
         const mn = min(c, min(min(nN, nS), min(nE, nW)));
         const mx = max(c, max(max(nN, nS), max(nE, nW)));
         const amp = clamp(min(mn, vec3(2.0).sub(mx)).div(max(mx, vec3(1e-4))), 0.0, 1.0);
-        const w = float(-0.14).mul(sqrt(max(amp.r, max(amp.g, amp.b))));
+        const w = float(-0.18).mul(sqrt(max(amp.r, max(amp.g, amp.b))));
         c.assign(max(c.add(nN.add(nS).add(nE).add(nW).mul(w)).div(float(1.0).add(w.mul(4.0))), vec3(0.0)));
       });
 
@@ -552,17 +566,21 @@ export class PostFx {
         c.addAssign(vec3(this.uSunColor).mul(corona.add(streak).add(ghost)).mul(this.uSunGlare.z).mul(gate));
       });
 
-      // Khronos AgX filmic tone mapping blended lightly with soft highlight shoulder so night gauges & sky gradients shine
+      // Soft cloud-interior milk-out veil (gated so cockpit instruments stay sharp inside dense cloud)
+      c.assign(mix(c, this.uCloudVeil.xyz, this.uCloudVeil.w.mul(gate)));
+
+      // Khronos AgX filmic tone mapping with restrained soft highlight shoulder
       const room = float(1.0).sub(this.uShoulder);
       const over = max(c.sub(this.uShoulder), 0.0);
       const shouldered = min(c, vec3(this.uShoulder)).add(room.mul(float(1.0).sub(exp(over.negate().div(room)))));
       const agx = agxToneMapping(c, float(1.0));
-      c.assign(mix(shouldered, agx, 0.80));
+      c.assign(mix(shouldered, agx, 0.92));
 
-      // Cold War North Atlantic subtle contrast & temperature grade
+      // Restrained filmic S-curve contrast + Cold War North Atlantic temperature grade
+      c.assign(mix(c, c.mul(c).mul(float(3.0).sub(c.mul(2.0))), 0.08));
       const luma = lumNode(c);
-      c.assign(mix(vec3(luma), c, 1.08));
-      c.mulAssign(mix(vec3(0.96, 0.985, 1.03), vec3(1.025, 1.005, 0.975), smoothstep(0.15, 0.75, luma)));
+      c.assign(mix(vec3(luma), c, 1.13));
+      c.mulAssign(mix(vec3(0.935, 0.975, 1.045), vec3(1.035, 1.005, 0.965), smoothstep(0.12, 0.72, luma)));
 
       // Soft optical vignette + 1/255 dithering
       const centered = viewportUV.mul(2.0).sub(1.0);
@@ -600,13 +618,18 @@ export class PostFx {
     }
   }
 
+  /** Set camera cloud-interior veil colour and density (0 in clear air .. ~0.84 inside dense cloud core). */
+  setCloudVeil(color: Color, strength: number): void {
+    this.uCloudVeil.value.set(color.r, color.g, color.b, Math.max(0, Math.min(0.86, strength)));
+  }
+
   /** Toggle selective bloom live without recreating the post pipeline. */
   setBloom(enabled: boolean, strength = this.options.bloomStrength): void {
     this.options.bloom = enabled;
     this.options.bloomStrength = strength;
     this.uBloomOn.value = enabled ? 1 : 0;
     this.uBloom.value = strength;
-    if (enabled && this.levels.length === 0) this.resize();
+    if (enabled !== (this.levels.length > 0)) this.resize();
   }
 
   /** Update half-res GTAO and screen-space contact shadow tier live without shader recompile. */
@@ -616,7 +639,7 @@ export class PostFx {
     this.uAoOn.value = cfg.enabled ? 1 : 0;
     this.aoContact.uAoParams.value.x = cfg.aoStrength;
     this.aoContact.uAoParams.value.y = cfg.contactStrength;
-    if (cfg.enabled && !this.aoRawRT) this.resize();
+    if (cfg.enabled !== (this.aoRawRT !== null)) this.resize();
   }
 
   /** Provide current camera projection & view-space sun vector for GTAO & contact shadows. */
@@ -630,51 +653,74 @@ export class PostFx {
     this.aoContact.uAoParams.value.w = aspect;
   }
 
-  /** Match the screen's drawing size (call after renderer resize or resolution-scale change). */
+  /**
+   * Match the screen's drawing size and the on/off state of the bloom and ambient-occlusion pictures (call after a renderer resize, a
+   * resolution-scale change or a graphics setting). Only what actually changed is rebuilt: rebuilding everything on every call destroyed
+   * pictures the GPU was still using, which froze the game when a setting was changed in flight. Replaced targets are retired, not destroyed.
+   */
   resize(): void {
     this.renderer.getDrawingBufferSize(this.size);
     const w = Math.max(this.size.x, 2);
     const h = Math.max(this.size.y, 2);
-    this.sceneTarget.setSize(w, h);
-    this.taa.resize(w, h);
-    this.seaRefl.resize(w, h);
+    const sizeChanged = w !== this.builtW || h !== this.builtH;
+    if (sizeChanged) {
+      this.builtW = w;
+      this.builtH = h;
+      this.sceneTarget.setSize(w, h);
+      this.taa.resize(w, h);
+      this.seaRefl.resize(w, h);
+    }
     this.tScene.value = this.sceneTarget.texture;
     if (this.sceneTarget.depthTexture) this.tDepth.value = this.sceneTarget.depthTexture;
     this.aoContact.uFullRes.value.set(w, h);
+    this.ensureAo(w, h, sizeChanged);
+    this.ensureBloom(w, h, sizeChanged);
+  }
 
+  /** Make the half-size occlusion pictures exist exactly when the quality asks for them, at the current size. */
+  private ensureAo(w: number, h: number, sizeChanged: boolean): void {
+    const want = aoSettingsForQuality(this.options.aoQuality).enabled;
+    const have = this.aoRawRT !== null;
+    if (have && want && !sizeChanged) return;
+    if (!have && !want) return;
     this.tAo.value = DUMMY_WHITE;
     this.aoBlur.tSrc.value = DUMMY_WHITE;
-    this.aoRawRT?.dispose();
-    this.aoBlurHRT?.dispose();
-    this.aoBlurRT?.dispose();
+    retireTarget(this.aoRawRT);
+    retireTarget(this.aoBlurHRT);
+    retireTarget(this.aoBlurRT);
     this.aoRawRT = null;
     this.aoBlurHRT = null;
     this.aoBlurRT = null;
+    if (!want) return;
+    const aw = Math.max(Math.floor(w / 2), 2);
+    const ah = Math.max(Math.floor(h / 2), 2);
+    const aoOpts = {
+      type: UnsignedByteType,
+      format: RGBAFormat,
+      depthBuffer: false,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      generateMipmaps: false,
+    };
+    this.aoRawRT = new RenderTarget(aw, ah, aoOpts);
+    this.aoBlurHRT = new RenderTarget(aw, ah, aoOpts);
+    this.aoBlurRT = new RenderTarget(aw, ah, aoOpts);
+    this.tAo.value = this.aoBlurRT.texture;
+  }
 
-    if (aoSettingsForQuality(this.options.aoQuality).enabled) {
-      const aw = Math.max(Math.floor(w / 2), 2);
-      const ah = Math.max(Math.floor(h / 2), 2);
-      const aoOpts = {
-        type: UnsignedByteType,
-        format: RGBAFormat,
-        depthBuffer: false,
-        minFilter: LinearFilter,
-        magFilter: LinearFilter,
-        generateMipmaps: false,
-      };
-      this.aoRawRT = new RenderTarget(aw, ah, aoOpts);
-      this.aoBlurHRT = new RenderTarget(aw, ah, aoOpts);
-      this.aoBlurRT = new RenderTarget(aw, ah, aoOpts);
-      this.tAo.value = this.aoBlurRT.texture;
-    }
-
+  /** Make the bloom chain exist exactly when bloom is on, at the current size. */
+  private ensureBloom(w: number, h: number, sizeChanged: boolean): void {
+    const want = this.options.bloom;
+    const have = this.levels.length > 0;
+    if (have && want && !sizeChanged) return;
+    if (!have && !want) return;
     this.tBloom.value = DUMMY_BLACK;
     this.downFirst.tSrc.value = DUMMY_BLACK;
     this.down.tSrc.value = DUMMY_BLACK;
     this.up.tSrc.value = DUMMY_BLACK;
-    for (const l of this.levels) l.dispose();
+    for (const l of this.levels) retireTarget(l);
     this.levels = [];
-    if (!this.options.bloom) return;
+    if (!want) return;
     let lw = w;
     let lh = h;
     for (let i = 0; i < this.options.bloomLevels; i++) {
@@ -715,12 +761,14 @@ export class PostFx {
 
   /** Turn temporal anti-aliasing on or off while running. */
   setTaa(on: boolean): void {
+    if (this.options.taa === on) return;
     this.options.taa = on;
     this.taa.reset();
   }
 
   /** The camera is nudged a fraction of a pixel for the world draw that follows (then `endWorld` puts it right and blends the frames). */
   beginWorld(camera: PerspectiveCamera): void {
+    flushRetired();
     this.seaRefl.beginFrame(camera);
     if (this.options.taa) this.taa.jitter(camera);
   }
@@ -729,8 +777,11 @@ export class PostFx {
   endWorld(camera: PerspectiveCamera): void {
     const auto = this.renderer.autoClear;
     this.renderer.autoClear = false;
+    gpuSection('taa');
     if (this.options.taa) this.taa.resolve(camera, this.sceneTarget);
+    gpuSection('sea-refl');
     this.seaRefl.capture(camera, this.sceneTarget.texture, this.sceneTarget.depthTexture);
+    gpuSection('exposure');
     if (this.options.autoExposure) {
       this.autoExp.meter(this.sceneTarget.texture, this.exposure, this.frameDt);
       this.tGain.value = this.autoExp.gainTexture;
@@ -756,6 +807,7 @@ export class PostFx {
 
   /** Eye adaptation on or off while running. */
   setAutoExposure(on: boolean): void {
+    if (this.options.autoExposure === on) return;
     this.options.autoExposure = on;
     this.uAutoOn.value = on ? 1 : 0;
     this.autoExp.reset();
@@ -825,12 +877,14 @@ export class PostFx {
     this.uRes.value.set(this.sceneTarget.width, this.sceneTarget.height);
     this.uExposure.value = this.exposure;
     this.uBloom.value = this.options.bloomStrength;
+    gpuSection('composite');
     this.draw(this.compositeMat, null);
     r.autoClear = auto;
   }
 
   private computeAoContact(): void {
     if (!aoSettingsForQuality(this.options.aoQuality).enabled || !this.aoRawRT || !this.aoBlurHRT || !this.aoBlurRT) return;
+    gpuSection('ao');
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
@@ -848,6 +902,7 @@ export class PostFx {
 
   private makeGlow(): void {
     if (!this.options.bloom || !this.levels.length) return;
+    gpuSection('bloom');
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;

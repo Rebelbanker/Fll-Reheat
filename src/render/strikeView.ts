@@ -9,6 +9,8 @@ import type { ExplosionPreset } from './explosionFx';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
 import { makeDetailedShipMesh } from './models/shipMeshes';
 import { updateShipWakes } from './shipWake';
+import { SKY_LIGHT } from './sky';
+import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 
 // What the bombing looks like (build W1): the things on the weapons range, bombs in flight, craters, and the fireballs and smoke. Everything here
 // only draws what src/sim/combat/strike.ts decides. Ground targets are boxes and a few simple shapes (they are not supposed to be pretty; they
@@ -151,6 +153,7 @@ interface TargetDraw {
   group: Group;
   hull: Object3D | null;
   wake: Object3D | null;
+  nightLights: Object3D | null;
   spinners: Object3D[];
   dead: boolean;
   deadAt: number;
@@ -177,6 +180,15 @@ export class StrikeView {
   private readonly dir = new Vector3();
   private readonly q = new Quaternion();
   private readonly fwd = new Vector3(0, 0, -1);
+  private lastCamX = 0;
+  private lastCamZ = 0;
+
+  private curvePos(p: Vector3): Vector3 {
+    if (atmoUniforms.curvature.value > 0.5) {
+      p.y -= planetCurvatureDropM(p.x - this.lastCamX, p.z - this.lastCamZ, true);
+    }
+    return p;
+  }
 
   /** Fireballs, debris and smoke columns for what is destroyed (build D1); the same shapes as an aircraft blowing up. */
   private readonly boom: DamageView;
@@ -237,6 +249,7 @@ export class StrikeView {
       group,
       hull: group.getObjectByName('ship-hull') ?? null,
       wake,
+      nightLights: group.getObjectByName('ship-night-lights') ?? null,
       spinners,
       dead: false,
       deadAt: 0,
@@ -254,8 +267,9 @@ export class StrikeView {
     d.dead = true;
     d.deadAt = nowS;
     if (d.wake) d.wake.visible = false;
+    if (d.nightLights) d.nightLights.visible = false;
     d.group.traverse((o) => {
-      if ((o as Mesh).isMesh && !o.userData?.isWake && type.kind !== 'runway') (o as Mesh).material = CHAR;
+      if ((o as Mesh).isMesh && !o.userData?.isWake && !o.userData?.isNightLight && type.kind !== 'runway') (o as Mesh).material = CHAR;
     });
     if (type.kind === 'hangar') d.group.scale.set(1.05, 0.28, 1.05);
     else if (type.kind === 'bunker') d.group.scale.set(1, 0.7, 1);
@@ -311,7 +325,7 @@ export class StrikeView {
       polygonOffsetUnits: -2,
     });
     const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
-    mesh.position.set(p.x, 0.28, p.z);
+    mesh.position.set(p.x, p.y + 0.28, p.z);
     mesh.renderOrder = 3;
     this.group.add(mesh);
     this.splashes.push({ mesh, mat, bornAt: nowS, lifeS: 7.5 });
@@ -372,14 +386,16 @@ export class StrikeView {
       polygonOffsetUnits: -2,
     });
     const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
-    mesh.position.set(p.x, 0.28, p.z);
+    mesh.position.set(p.x, p.y + 0.28, p.z);
     mesh.renderOrder = 3;
     this.group.add(mesh);
     this.splashes.push({ mesh, mat, bornAt: nowS, lifeS: 7.5 });
   }
 
   /** `ahead` moves bombs along their velocity to the moment being drawn (seconds, usually a little negative). */
-  update(nowS: number, ahead: number): void {
+  update(nowS: number, ahead: number, camX = this.lastCamX, camZ = this.lastCamZ): void {
+    this.lastCamX = camX;
+    this.lastCamZ = camZ;
     const st = this.strike;
     if (!st) return;
     updateShipWakes(nowS);
@@ -391,16 +407,20 @@ export class StrikeView {
       this.targets.delete(uid);
     }
     // Targets: any that fell since the last frame turn black; burning ones smoke.
+    const nightOn = SKY_LIGHT.night + SKY_LIGHT.twilight * 0.4 > 0.14;
     for (const gt of st.ground) {
       const d = this.targets.get(gt.uid);
       if (!d) continue;
+      if (d.nightLights) d.nightLights.visible = nightOn && !d.dead;
       if (gt.destroyed && !d.dead) {
         this.kill(d, gt.type, nowS);
         d.nextPop = nowS + 2 + Math.random() * 3;
       }
+      // Keep every target (ships, moving convoys, static SAMs, buildings, parked QRA) anchored onto the curved surface.
+      toThree(gt.pos, d.group.position);
+      this.curvePos(d.group.position);
       // Live advancing Route 1 convoys & slowly scooting mobile SAMs: sync pose & road dust while moving (stops when halted).
       if (!d.dead && gt.type.kind !== 'ship' && (gt.mobile || gt.scoot?.active)) {
-        toThree(gt.pos, d.group.position);
         d.group.rotation.y = -gt.headingRad;
         if ((gt.haltedRemainingS ?? 0) <= 0 && nowS >= d.nextSpray) {
           d.nextSpray = nowS + 0.9 + Math.random() * 0.9;
@@ -433,8 +453,6 @@ export class StrikeView {
       // Subtle North Atlantic swell pitch/roll/heave on live ships + progressive battle-damage list & deeper draft.
       if (!d.dead && gt.type.kind === 'ship' && d.hull) {
         if (d.wake) d.wake.visible = !gt.anchored;
-        // Sync underway ship position as the Soviet Northern Fleet steams across the North Atlantic
-        toThree(gt.pos, d.group.position);
         d.group.rotation.y = -gt.headingRad;
         const L = gt.type.sizeM[0];
         const scale = Math.min(1.0, 140 / Math.max(L, 70));
@@ -477,7 +495,7 @@ export class StrikeView {
           const spread = Math.min(34, gt.type.sizeM[0] * 0.24);
           const bx = pos.x + (Math.random() - 0.5) * spread;
           const bz = pos.z + (Math.random() - 0.5) * spread;
-          this.fx.smoke(this.tmp.set(bx, 1.4 + Math.random() * 2.2, bz), nowS, 4.8 + Math.random() * 2.5, 9 + Math.random() * 6, 0.86 + Math.random() * 0.1);
+          this.fx.smoke(this.tmp.set(bx, pos.y + 1.4 + Math.random() * 2.2, bz), nowS, 4.8 + Math.random() * 2.5, 9 + Math.random() * 6, 0.86 + Math.random() * 0.1);
         }
       }
       // Animate live rotating ground, SAM, and shipboard Top Pair/Top Steer radar dishes (stops immediately when destroyed!)
@@ -599,6 +617,7 @@ export class StrikeView {
       const disc = new Mesh(new CircleGeometry(c.r, 20), new MeshBasicMaterial({ color: '#2a251d', transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
       disc.rotation.x = -Math.PI / 2;
       toThree(c.pos, disc.position);
+      this.curvePos(disc.position);
       disc.position.y += 0.12;
       this.craterGroup.add(disc);
     }
@@ -635,7 +654,7 @@ export class StrikeView {
       let entry = this.navalTracers.get(p.id);
       if (!entry) {
         const root = this.makeNavalTracer(p.kind);
-        toThree(p.pos, root.position);
+        this.curvePos(toThree(p.pos, root.position));
         this.group.add(root);
         entry = { root, kind: p.kind, lastPos: root.position.clone(), nextTrail: nowS + 0.08 };
         this.navalTracers.set(p.id, entry);
@@ -648,7 +667,7 @@ export class StrikeView {
           this.fx.smoke(root.position, nowS, p.kind === 'dp-flak' ? 3.8 : 1.8, p.kind === 'dp-flak' ? 6.5 : 3.2, 0.72);
         }
       }
-      toThree(p.pos, entry.root.position);
+      this.curvePos(toThree(p.pos, entry.root.position));
       entry.lastPos.copy(entry.root.position);
       const sp = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
       if (sp > 1) {
@@ -679,7 +698,7 @@ export class StrikeView {
     for (const b of bursts) {
       if (this.seenFlakBursts.has(b.id)) continue;
       this.seenFlakBursts.add(b.id);
-      toThree(b.pos, this.tmp);
+      this.curvePos(toThree(b.pos, this.tmp));
       const scale = b.caliberMm >= 100 ? 1.35 : b.caliberMm >= 76 ? 1.05 : 0.75;
       this.fx.glow(this.tmp, nowS, 0.35, 14 * scale, 1.35);
       for (let k = 0; k < 4; k++) {
@@ -705,7 +724,7 @@ export class StrikeView {
   private place(b: BombInFlight, d: BombDraw, ahead: number): void {
     const v = b.st.vel;
     const pos: Vec3 = { x: b.st.pos.x + v.x * ahead, y: b.st.pos.y + v.y * ahead, z: b.st.pos.z + v.z * ahead };
-    toThree(pos, d.group.position);
+    this.curvePos(toThree(pos, d.group.position));
     const sp = Math.hypot(v.x, v.y, v.z);
     if (sp > 1) {
       this.dir.set(v.x / sp, v.z / sp, -v.y / sp);

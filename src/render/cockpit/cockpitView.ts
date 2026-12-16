@@ -1,8 +1,9 @@
 import {
-  DirectionalLight, Euler, HemisphereLight, MathUtils, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
+  DirectionalLight, DoubleSide, Euler, HemisphereLight, MathUtils, Mesh, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
   type Texture,
 } from 'three';
-import type { WebGPURenderer } from 'three/webgpu';
+import { NodeMaterial, type WebGPURenderer } from 'three/webgpu';
+import { Fn, modelViewProjection, uniform, vec4 } from 'three/tsl';
 import { bodyToModel } from '../frames';
 import { buildF4jCockpit } from './f4jCockpit';
 import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
@@ -46,10 +47,16 @@ export class CockpitView {
   readonly scene = new Scene();
   readonly camera: PerspectiveCamera;
   readonly build: CockpitBuild;
+  private readonly occlusionScene = new Scene();
+  private readonly occlusionMat: NodeMaterial;
+  private readonly uMaskClipZ = uniform(0.0001);
+  private readonly hasMask: boolean;
   private sun: DirectionalLight;
   private hemi: HemisphereLight;
   private floodLight: PointLight;
   private rearWsoLight: PointLight;
+  private lightningLight: PointLight;
+  private lightningFlash = 0;
   /** Eye point in the aircraft model's axes (x right, y up, -z forward, metres from the centre of gravity). */
   readonly eyeModel: Vector3;
   preset: CockpitPreset = 'front';
@@ -91,13 +98,48 @@ export class CockpitView {
     this.sun.shadow.radius = 3;
     this.sun.target = new Object3D();
     this.sun.target.position.set(0, -0.45, -0.35);
-    // Soft NVG-compatible green RAF cockpit instrument floodlight (auto at dusk/night, or forced ON via DAY/NVIS switch)
-    this.floodLight = new PointLight('#48ff8c', 0, 2.4, 1.4);
+    // Soft warm-amber night / NVG-green instrument floodlight (strictly 0 in daylight when NVIS is off)
+    this.floodLight = new PointLight('#ffaa55', 0, 2.4, 1.4);
     this.floodLight.position.set(0, -0.14, -0.38);
     // Subtle green CRT bounce light from the automated AI Navigator/WSO station behind the rear bulkhead
     this.rearWsoLight = new PointLight('#3cff92', 0.28, 1.2, 1.8);
     this.rearWsoLight.position.set(0, -0.12, 0.50);
-    this.scene.add(this.sun, this.sun.target, this.floodLight, this.rearWsoLight);
+    // Permanently mounted storm-lightning canopy/tub bounce light (intensity 0 outside lightning flashes)
+    this.lightningLight = new PointLight('#cfe4ff', 0, 5, 1.2);
+    this.lightningLight.position.set(0, 0.35, -0.45);
+    this.scene.add(this.sun, this.sun.target, this.floodLight, this.rearWsoLight, this.lightningLight);
+
+    this.occlusionMat = new NodeMaterial();
+    this.occlusionMat.colorWrite = false;
+    this.occlusionMat.depthWrite = true;
+    this.occlusionMat.depthTest = true;
+    this.occlusionMat.side = DoubleSide;
+    this.occlusionMat.fog = false;
+    this.occlusionMat.toneMapped = false;
+    this.occlusionMat.vertexNode = Fn(() => {
+      const clip = modelViewProjection;
+      return vec4(clip.xy, clip.w.mul(this.uMaskClipZ), clip.w);
+    })();
+    this.occlusionMat.fragmentNode = vec4(0.0, 0.0, 0.0, 0.0);
+
+    if (this.build.occlusionHull) {
+      let meshCount = 0;
+      this.build.occlusionHull.traverse((o) => {
+        if ((o as Mesh).isMesh) {
+          (o as Mesh).material = this.occlusionMat;
+          meshCount++;
+        }
+      });
+      if (meshCount > 0) this.occlusionScene.add(this.build.occlusionHull);
+      this.hasMask = meshCount > 0;
+    } else {
+      this.hasMask = false;
+    }
+  }
+
+  /** Set transient lightning canopy/panel illumination (0..1) from LightningSystem. */
+  setLightningFlash(strength: number): void {
+    this.lightningFlash = Math.max(0, Math.min(1, strength));
   }
 
   /** Trigger a brief cockpit shockwave jolt (flak burst, weapon release, gunfire impact, or touchdown). */
@@ -139,6 +181,24 @@ export class CockpitView {
   /** Show or hide the cockpit itself (the HUD stays), SF2's Numpad "." key. */
   get artVisible(): boolean { return this.build.art.visible; }
   set artVisible(v: boolean) { this.build.art.visible = v; }
+
+  get hasOcclusionMask(): boolean {
+    return this.hasMask && this.artVisible;
+  }
+
+  /**
+   * Depth-only pre-pass of the inset opaque cockpit tub into the active world depth buffer
+   * so world terrain, grass, trees, and ocean hidden behind solid panels fail Early-Z cleanly.
+   */
+  renderOcclusionMask(renderer: WebGPURenderer): void {
+    if (!this.hasOcclusionMask) return;
+    const isWebGPU = (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
+    this.uMaskClipZ.value = isWebGPU ? 0.0001 : -0.9998;
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.render(this.occlusionScene, this.camera);
+    renderer.autoClear = auto;
+  }
 
   /**
    * Turn the head, light the cockpit like the world, move the controls and redraw the instruments.
@@ -226,11 +286,12 @@ export class CockpitView {
     this.hemi.groundColor.copy(worldHemi.groundColor);
     this.hemi.intensity = Math.max(0.16, worldHemi.intensity * 0.8);
     this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
-    // Fade soft green NVIS cockpit panel floodlight ON automatically at dusk/night, or override ON via DAY / NIGHT-NVIS switch
+    // Fade warm aviation amber (or NVIS green) cockpit panel floodlight ON smoothly at dusk/night
     const darkness = 1 - MathUtils.smoothstep(worldSun.intensity, 0.25, 1.35);
-    this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : '#8cffad');
+    this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : '#ffaa55');
     this.floodLight.intensity = ctx.cockpitNvis ? Math.max(0.95, darkness * 1.05) : darkness * 0.72;
     this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : 0.22 + darkness * 0.30) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2));
+    this.lightningLight.intensity = this.lightningFlash * 3.2;
 
     this.build.update(ctx);
   }

@@ -56,9 +56,9 @@ import type { LoadedWorld } from '../world/loadWorld';
 import { meshHeightAt } from '../world/tileMesh';
 import { ATLAS_UV, getFloraAtlas } from './floraAtlas';
 import { travelDirection } from './oceanSpectrum';
-import { atmoUniforms } from './tsl/atmosphereNodes';
-import { coverageAlpha, ignNode, type TslVal } from './tsl/noiseNodes';
-import { wxCloudShadowTintNode, wxCloudShadowVisNode, wxTslUniforms } from './tsl/weatherNodes';
+import { atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { coverageAlpha, coverageCutoffThreshold, gnoise2Node, ignNode, type TslVal } from './tsl/noiseNodes';
+import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import { swayStrength } from './treeMaterial';
 
 // Terrain-conforming Layered Shell Texturing (Fur/Turf Shells) for Icelandic grass, moss, and heath,
@@ -409,12 +409,12 @@ function buildWildflowerGeometry(): BufferGeometry {
   return g;
 }
 
-const PAL_MOWN = [new Color('#465536'), new Color('#596942')] as const;
-const PAL_SEDGE = [new Color('#4c573c'), new Color('#696c4a')] as const;
-const PAL_MOSS = [new Color('#424f36'), new Color('#5b6645')] as const;
-const PAL_HEATH = [new Color('#494e38'), new Color('#625c44')] as const;
-const PAL_WET = [new Color('#3e5038'), new Color('#566446')] as const;
-const PAL_BARE = [new Color('#424438'), new Color('#585646')] as const;
+const PAL_MOWN = [new Color('#3f432c'), new Color('#4d5036')] as const;
+const PAL_SEDGE = [new Color('#41422a'), new Color('#564d33')] as const;
+const PAL_MOSS = [new Color('#3b3d28'), new Color('#4c4832')] as const;
+const PAL_HEATH = [new Color('#453f2b'), new Color('#594b34')] as const;
+const PAL_WET = [new Color('#363f2a'), new Color('#464c34')] as const;
+const PAL_BARE = [new Color('#3a392e'), new Color('#494538')] as const;
 const PAL_FLOWER = [new Color('#ded7f2'), new Color('#faf3ff')] as const;
 
 interface ShellRig {
@@ -539,7 +539,7 @@ function makeShellMaterial(prof: GrassProfile): {
   uWakeDir: ReturnType<typeof uniform<Vector4>>;
 } {
   const uShellParams = uniform(
-    new Vector4(prof.shellCount, prof.maxTurfHeightM, prof.shellRadiusM * 0.40, prof.shellRadiusM * 0.84),
+    new Vector4(prof.shellCount, prof.maxTurfHeightM, prof.shellRadiusM * 0.16, prof.shellRadiusM * 0.90),
   );
   const uAltScale = uniform(new Vector4(1.0, 1.0 / prof.shellCount, 0.0, 0.0));
   const uMeshOrigin = uniform(new Vector2(0, 0));
@@ -587,7 +587,9 @@ function makeShellMaterial(prof: GrassProfile): {
   })();
 
   const turfTex = getTurfShellTexture();
-  const cloudVis = wxCloudShadowVisNode(positionWorld).toVar();
+  const sOcRel = positionWorld.sub(cameraPosition);
+  const sTrueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+  const cloudVis = wxGroundSunVisNode(vec2(sOcRel.x, sOcRel.z.negate()), sTrueY).toVar();
   mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, cloudVis))) as never;
 
   mat.colorNode = Fn(() => {
@@ -632,9 +634,10 @@ function makeShellMaterial(prof: GrassProfile): {
     const fineS = texture(turfTex, fineUv).toVar();
     const mesoS = texture(turfTex, mesoUv).toVar();
 
-    // Irregular noise-warped outer dissolve avoids any geometric circular ring edge
-    const noisyDist = camDist.add(mesoS.g.sub(0.5).mul(22.0)).toVar();
-    const distFade = float(1.0).sub(smoothstep(uShellParams.z, uShellParams.w, noisyDist)).mul(uAltScale.x).toVar();
+    // Multi-scale organic noise-warped outer dissolve avoids any circular ring halo around aircraft
+    const orgNoise = gnoise2Node(worldXZ.div(16.0)).toVar();
+    const noisyDist = camDist.add(orgNoise.sub(0.5).mul(32.0)).add(mesoS.g.sub(0.5).mul(18.0)).toVar();
+    const distFade = pow(clamp(float(1.0).sub(smoothstep(uShellParams.z, uShellParams.w, noisyDist)).mul(uAltScale.x), 0.0, 1.0), 0.85).toVar();
 
     const farMix = smoothstep(18.0, 95.0, camDist).toVar();
     const sharpFine = clamp(fineS.r.sub(0.5).mul(mix(1.0, 1.85, farMix)).add(0.5), 0.0, 1.0).toVar();
@@ -645,7 +648,7 @@ function makeShellMaterial(prof: GrassProfile): {
     ).toVar();
     const biomeH = mix(tussockH, clamp(tussockH.mul(0.62).add(fineS.g.mul(0.48)), 0.0, 1.0), vTurfMask.y).toVar();
 
-    const edgeDissolve = smoothstep(0.02, 0.14, vTurfMask.x).mul(smoothstep(0.0, 0.42, distFade)).toVar();
+    const edgeDissolve = smoothstep(0.02, 0.14, vTurfMask.x).mul(distFade).toVar();
     const effH = biomeH.mul(edgeDissolve).toVar();
     const jitter = ignNode(viewportCoordinate.xy).sub(0.5).mul(uAltScale.y.mul(0.42)).toVar();
     const thresh = clamp(vShellFrac.mul(0.80).add(0.20).add(jitter), float(0.22), float(0.995)).toVar();
@@ -657,8 +660,8 @@ function makeShellMaterial(prof: GrassProfile): {
     const patchTint = mix(vec3(0.90, 0.94, 0.88), vec3(1.10, 1.06, 0.92), mesoS.b);
     rgb.mulAssign(bladeTint.mul(patchTint));
 
-    // Root-to-tip ambient occlusion + crevice AO + subtle wind-wave sheen
-    const rootTipAo = mix(0.42, 1.24, pow(vShellFrac, 0.78)).toVar();
+    // Root-to-tip ambient occlusion + crevice AO + subtle wind-wave sheen calibrated seamlessly to underlying terrain
+    const rootTipAo = mix(0.42, 0.98, pow(vShellFrac, 0.95)).toVar();
     const crevAo = mix(0.76, 1.06, fineS.a).toVar();
     rgb.mulAssign(rootTipAo.mul(crevAo));
 
@@ -670,7 +673,7 @@ function makeShellMaterial(prof: GrassProfile): {
     const toCamXZ = normalize(vec3(cameraPosition.x.sub(positionWorld.x), 0.15, cameraPosition.z.sub(positionWorld.z))).toVar();
     const backLight = pow(clamp(dot(toCamXZ.negate(), atmoUniforms.sunDir), 0.0, 1.0), 3.0).toVar();
     const sunVis = clamp(wxTslUniforms.light.y, 0.0, 1.0).toVar();
-    const sss = vec3(0.42, 0.48, 0.14).mul(backLight).mul(vShellFrac).mul(sunVis).mul(cloudVis).mul(0.48);
+    const sss = vec3(0.42, 0.48, 0.14).mul(backLight).mul(vShellFrac).mul(sunVis).mul(cloudVis).mul(0.22);
     rgb.addAssign(sss);
 
     // Cool sky tint in cloud shadows, rain wetness darkening & overcast ambient response
@@ -744,13 +747,15 @@ function makeFlowerMaterial(fadeStartM: number, fadeEndM: number): {
   })();
 
   const atlas = getFloraAtlas();
-  const cloudVis = wxCloudShadowVisNode(positionWorld).toVar();
+  const fOcRel = positionWorld.sub(cameraPosition);
+  const fTrueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
+  const cloudVis = wxGroundSunVisNode(vec2(fOcRel.x, fOcRel.z.negate()), fTrueY).toVar();
   mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, cloudVis))) as never;
 
   mat.colorNode = Fn(() => {
     const texCol = texture(atlas.colorTex, vAtlasUv).toVar();
     const flowerCover = coverageAlpha(texCol.a, 0.42).toVar();
-    Discard(flowerCover.lessThan(0.004));
+    Discard(flowerCover.lessThan(coverageCutoffThreshold(viewportCoordinate.xy)));
     const rgb = vCol.rgb.mul(texCol.rgb).mul(wxCloudShadowTintNode(cloudVis)).toVar();
 
     const toCamXZ = normalize(vec3(cameraPosition.x.sub(positionWorld.x), 0.15, cameraPosition.z.sub(positionWorld.z))).toVar();
@@ -880,8 +885,8 @@ export class GrassCarpet {
     this.shellRig.uShellParams.value.set(
       prof.shellCount,
       prof.maxTurfHeightM,
-      prof.shellRadiusM * 0.40,
-      prof.shellRadiusM * 0.84,
+      prof.shellRadiusM * 0.20,
+      prof.shellRadiusM * 0.96,
     );
     this.shellRig.uAltScale.value.set(1.0, 1.0 / prof.shellCount, 0.0, 0.0);
   }
@@ -1033,12 +1038,22 @@ export class GrassCarpet {
         const canopy = lcCover(rawByte);
         const cls = rawCls !== GROUND.none ? rawCls : inferProceduralGroundClass(wx, wy, h, slope);
 
-        if (cls === GROUND.water || cls === GROUND.built || cls === GROUND.snow) {
+        if (cls === GROUND.water || cls === GROUND.snow) {
           colArr[nOff] = 0.08;
           colArr[nOff + 1] = 0.09;
           colArr[nOff + 2] = 0.06;
           maskArr[mOff] = 0;
           maskArr[mOff + 1] = 0;
+          continue;
+        }
+        if (cls === GROUND.built) {
+          // Soft low lawn patches in urban yards instead of hard 20 m blocky cutouts
+          const lawnMask = clampTint(coverCluster(wx, wy, 311) * 0.6 + coverNoise(wx, wy, 24, 631) * 0.4);
+          colArr[nOff] = 0.24;
+          colArr[nOff + 1] = 0.26;
+          colArr[nOff + 2] = 0.17;
+          maskArr[mOff] = 0.26 * lawnMask;
+          maskArr[mOff + 1] = 0.15;
           continue;
         }
 
