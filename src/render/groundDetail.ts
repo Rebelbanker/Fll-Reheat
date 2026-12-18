@@ -2,6 +2,7 @@ import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, Repeat
 import {
   abs, clamp, dFdx, dFdy, dot, float, floor, Fn, fract, If, int, max, min, mix, mod, normalize, pow, sin, smoothstep, step, struct, texture, vec2, vec3, vec4,
 } from 'three/tsl';
+import { DETAIL_REACH as R, FAR_DETAIL, MAT_VARY } from '../world/detailReach';
 import { LC_CELLS } from '../world/landcover';
 import { MATERIAL_LAYERS, MATERIAL_LAYER_COUNT } from './materialArray';
 import { atmoUniforms } from './tsl/atmosphereNodes';
@@ -455,8 +456,8 @@ export function createGroundDetailNode(
     const slopeBroad = (b.vNrmBroad ? float(1.0).sub(normalize(mix(b.vNrmBroad, N, 0.3)).y) : slope).toVar();
     const steepBroad = smoothstep(0.07, 0.30, slopeBroad).toVar();
 
-    const near = float(1.0).sub(smoothstep(220.0, 1800.0, depth)).toVar();
-    const mid = float(1.0).sub(smoothstep(1400.0, 9500.0, depth)).toVar();
+    const near = float(1.0).sub(smoothstep(220.0 * R, 1800.0 * R, depth)).toVar();
+    const mid = float(1.0).sub(smoothstep(1400.0 * R, 9500.0 * R, depth)).toVar();
     const micro = float(1.0).sub(smoothstep(26.0, 240.0, depth)).toVar();
 
     // Screen-space UV derivatives (precomputed by caller in uniform control flow when inside a branch).
@@ -511,9 +512,26 @@ export function createGroundDetailNode(
     });
     const ga = vec4(0.5).toVar();
     const nMid = vec4(0.5, 0.5, 0.88, 0.5).toVar();
+    // Patches of ground (540 m noise, 8 km noise and 18 m clumps mixed) that decide where the fine grain is smoother or rougher, and where a second,
+    // coarser and turned copy of the grain replaces the first (see the "Less repeating ground" note further down; both off with ?gvary=0).
+    const patchField = mesoW.mul(0.55).add(macroR.mul(0.25)).add(gb.a.mul(0.20)).toVar();
     If(near.greaterThan(0.005).and(b.uDetail.greaterThan(0.0)), () => {
       const uvFine = uvBaseFine.add(b.uNoiseOff[0]!).add(gb.rg.sub(0.5).mul(0.22)).toVar();
       ga.assign(texHexNode(b.uNoiseTex, uvFine, ddxFine, ddyFine));
+      if (MAT_VARY > 0) {
+        const altSel = smoothstep(0.46, 0.62, patchField).mul(float(Math.min(MAT_VARY, 1.0))).toVar();
+        If(altSel.greaterThan(0.02), () => {
+          const fineScale = 1.0 / (DETAIL_SCALES[0]!.metres * 1.43);
+          const rot2 = (v: TslVal): TslVal => {
+            const fc = Math.cos(0.93) * fineScale;
+            const fs = Math.sin(0.93) * fineScale;
+            return vec2(v.x.mul(fc).sub(v.y.mul(fs)), v.x.mul(fs).add(v.y.mul(fc)));
+          };
+          const uvFine2 = rot2(tile).add(vec2(0.37, 0.61)).add(gb.ba.sub(0.5).mul(0.22));
+          const ga2 = texHexNode(b.uNoiseTex, uvFine2, rot2(tileDx), rot2(tileDy));
+          ga.assign(mix(ga, ga2, altSel));
+        });
+      }
       nMid.assign(texHexNode(b.uGroundNrmTex, uvFine.mul(0.78).add(vec2(0.19, 0.37)), ddxFine.mul(0.78), ddyFine.mul(0.78)));
     });
     const nBroad = vec4(0.5, 0.5, 0.88, 0.5).toVar();
@@ -609,20 +627,60 @@ export function createGroundDetailNode(
     ).toVar();
 
     const macroTone = macroA.sub(0.5).mul(0.30).add(macroB.sub(0.5).mul(0.26)).add(mesoW.sub(0.5).mul(0.26)).toVar();
+    // Less repeating ground (Alex, 2026-12-16: "repetitive textures at lower level and altitude"). The Mac pictures with the ground material layers
+    // switched off (gmat=0) show the same stipple on a lava field, so it is this fine grain (one 512 px noise picture read at 2.3 and 4.2 m, the same
+    // everywhere) and the matching micro-cavity darkening, not the material layers. Both now change strength from patch to patch (the 540 m noise,
+    // the 8 km noise and the 18 m clumps mixed): smoother here, rougher there, about 0.45x to 1.45x, and rock and lava also shift a little between
+    // warm brown and cool grey. `?gvary=0` is the old, even look; 2 is stronger.
+    const grainK = max(float(1.0).add(mix(float(0.45), float(1.45), smoothstep(0.30, 0.70, patchField)).sub(1.0).mul(float(MAT_VARY))), 0.2).toVar();
     const vegGrain = ga.r.sub(0.5).mul(1.15)
       .add(float(0.5).sub(ga.a).mul(1.35))
       .add(ga.g.sub(0.5).mul(0.55))
-      .mul(near)
+      .mul(near.mul(grainK))
       .add(gb.r.sub(0.5).mul(0.72).mul(mid))
       .toVar();
     const rockGrain = ga.g.sub(0.5).mul(1.45)
       .add(float(0.5).sub(ga.a).mul(1.15))
       .sub(smoothstep(0.55, 0.94, gb.b).mul(0.62))
-      .mul(near)
+      .mul(near.mul(grainK))
       .add(gb.g.sub(0.5).mul(0.85).add(float(0.5).sub(gb.a).mul(0.45)).mul(mid))
       .toVar();
     const detailVal = float(mix(vegGrain, rockGrain, rockWeight).add(macroTone.mul(float(0.45).add(mid.mul(0.55))))).toVar();
     detailVal.addAssign(nSub.b.sub(0.84).mul(1.25).mul(micro).mul(float(1.0).sub(glacierWeight.mul(0.75))));
+
+    // Far ground detail (the "blurry, flat mid-distance" fix). The fixed octaves above (2.3 to 18 m) average out to grey in the mip chain past a few
+    // km, so the photo was left alone there and read as one smooth sheet. Two more world-anchored octaves, 61 m and 233 m across, fade in as the
+    // finer ones fade out, so there is always some patchy variation about 5 to 20 pixels across. Single plain taps of the noise texture (no hex
+    // blend, no new texture, no material reads) and each octave is warped by the macro field so the pattern does not read as a grid.
+    // `ground-far` switch: ?gfar=0 turns it off (R is 1 unless ?dreach changes it).
+    const farRot = (v: TslVal, ang: number, s: number): TslVal => {
+      const fc = Math.cos(ang) * s;
+      const fs = Math.sin(ang) * s;
+      return vec2(v.x.mul(fc).sub(v.y.mul(fs)), v.x.mul(fs).add(v.y.mul(fc)));
+    };
+    const farW1 = smoothstep(380.0, 1400.0, depth).mul(float(1.0).sub(smoothstep(4200.0, 11000.0, depth))).toVar();
+    const farW2 = smoothstep(2200.0, 6000.0, depth).mul(float(1.0).sub(smoothstep(24000.0, 60000.0, depth))).toVar();
+    const farWarp = vec2(macroB.sub(0.5), macroA.sub(0.5)).toVar();
+    const farUv1 = farRot(wKm, 0.61, 16.39).add(farWarp.mul(0.55)).add(vec2(0.31, 0.77)).toVar();
+    const farUv2 = farRot(wKm, -0.93, 4.29).add(farWarp.mul(vec2(-0.40, 0.46))).add(vec2(0.58, 0.12)).toVar();
+    // Hex-blended taps (no lattice) with the gradients widened 3.5x: only the broad blobs of the noise survive, so it reads as patchy ground
+    // and not as speckle, and it does not shimmer.
+    const farN1 = vec4(0.5).toVar();
+    const farN2 = vec4(0.5).toVar();
+    If(farW1.greaterThan(0.004), () => {
+      farN1.assign(texHexNode(b.uNoiseTex, farUv1, farRot(tileDxKm, 0.61, 16.39 * 3.5), farRot(tileDyKm, 0.61, 16.39 * 3.5)));
+    });
+    If(farW2.greaterThan(0.004), () => {
+      farN2.assign(texHexNode(b.uNoiseTex, farUv2, farRot(tileDxKm, -0.93, 4.29 * 3.5), farRot(tileDyKm, -0.93, 4.29 * 3.5)));
+    });
+    // Only the soft R channel is used (G is crisp grain and B is ridged cracks: both read as a net or speckle at this size). The strength
+    // varies from place to place (mesoW, about 540 m across) so the pattern is not the same size and strength everywhere, and it is held back on
+    // water-like wet ground, snow and buildings.
+    const farPatchy = mix(float(0.30), float(1.0), smoothstep(0.30, 0.72, mesoW)).toVar();
+    const farKind = float(1.0).add(rockWeight.mul(0.30)).mul(float(1.0).sub(glacierWeight.mul(0.8))).mul(float(1.0).sub(builtWeight.mul(0.7))).mul(float(1.0).sub(wetWeight.mul(0.75))).mul(farPatchy).toVar();
+    const farD = farN1.r.sub(0.5).mul(1.7).mul(farW1).add(farN2.r.sub(0.5).mul(2.0).mul(farW2)).mul(farKind).toVar();
+    detailVal.addAssign(farD.mul(float(FAR_DETAIL)));
+    const farTone = farN1.r.sub(farN2.r).mul(0.5).mul(farW1.max(farW2)).mul(grassWeight.add(mossWeight)).mul(farPatchy).mul(float(FAR_DETAIL)).toVar();
 
     If(fieldWeight.greaterThan(0.05).and(near.greaterThan(0.01)), () => {
       const fieldAngle = floor(macroA.mul(6.0)).mul(0.52);
@@ -636,9 +694,12 @@ export function createGroundDetailNode(
     const detClamp = clamp(b.uDetail, 0.0, 1.0).toVar();
     const biomeTint = mix(vec3(1.0), vegTint, grassWeight.mul(0.68).mul(detClamp)).toVar();
     biomeTint.assign(mix(biomeTint, mossTint, mossWeight.mul(0.82).mul(detClamp)));
+    const rockShift = mesoW.sub(0.5).mul(1.6).add(macroB.sub(0.5).mul(0.8)).mul(rockWeight).mul(detClamp).mul(float(Math.min(MAT_VARY, 2.0) * 0.5)).toVar();
+    biomeTint.mulAssign(vec3(float(1.0).add(rockShift.mul(0.16)), float(1.0).add(rockShift.mul(0.03)), float(1.0).sub(rockShift.mul(0.16))));
+    biomeTint.mulAssign(vec3(float(1.0).add(farTone.mul(0.30)), float(1.0).add(farTone.mul(0.10)), float(1.0).sub(farTone.mul(0.28))));
 
     const cavBlend = mix(nBroad.b, mix(nMid.b, nSub.b, micro.mul(0.52)), near.mul(0.82)).toVar();
-    const cavity = mix(float(1.0), cavBlend, clamp(mid.mul(0.36).add(near.mul(0.56)).add(steep.mul(0.48)).mul(b.uDetail), 0.0, 0.94)).toVar();
+    const cavity = mix(float(1.0), cavBlend, clamp(mid.mul(0.36).add(near.mul(0.56).mul(grainK)).add(steep.mul(0.48)).mul(b.uDetail), 0.0, 0.94)).toVar();
     // Subtle macro root/soil contact-AO under living grass/moss zones so 3D plants anchor seamlessly to ground
     const rootContactAo = mix(
       float(1.0),
@@ -659,7 +720,7 @@ export function createGroundDetailNode(
       // water in worldTerrain.ts) would stay 0 wherever the branch is skipped: materials off, or ground beyond 7 km.
       const wetEdge = coastalWet.toVar();
       const matTex = b.uMatTex;
-      const matBlend = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).mul(float(1.0).sub(glacierWeight)).toVar();
+      const matBlend = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0 * R, 7000.0 * R, depth))).mul(float(1.0).sub(glacierWeight)).toVar();
       If(matBlend.greaterThan(0.01), () => {
         const gravelPatch = smoothstep(0.50, 0.72, mesoW).toVar();
         const heathMix = smoothstep(0.35, 0.75, macroR).toVar();
@@ -830,7 +891,7 @@ export function createGroundDetailNode(
       const iceGrain = vec3(1.0).toVar();
       if (b.uMatTex && b.uMatOn && uvBaseMatA && ddxMatA && ddyMatA) {
         const matTex = b.uMatTex;
-        const iceMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).toVar();
+        const iceMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0 * R, 7000.0 * R, depth))).toVar();
         If(iceMat.greaterThan(0.01), () => {
           const uvI = uvBaseMatA.add(b.uNoiseOff[5]!);
           const iA = texArrayGrad(matTex, uvI, int(ICE_LAYER), ddxMatA, ddyMatA);
@@ -934,7 +995,7 @@ export function createGroundDetailNode(
       const snowGrain = vec3(1.0).toVar();
       if (b.uMatTex && b.uMatOn && uvBaseMatA && ddxMatA && ddyMatA) {
         const matTex = b.uMatTex;
-        const snowMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0, 7000.0, depth))).toVar();
+        const snowMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(1800.0 * R, 7000.0 * R, depth))).toVar();
         If(snowMat.greaterThan(0.01), () => {
           const uvS = uvBaseMatA.add(b.uNoiseOff[5]!);
           const sA = texArrayGrad(matTex, uvS, int(SNOW_LAYER), ddxMatA, ddyMatA);
@@ -957,7 +1018,7 @@ export function createGroundDetailNode(
       .mul(float(1.0).sub(clamp(max(glacierWeight, alpineSnow), 0.0, 1.0)))
       .toVar();
     const midRockVis = smoothstep(80.0, 350.0, depth)
-      .mul(float(1.0).sub(smoothstep(2800.0, 9500.0, depth)))
+      .mul(float(1.0).sub(smoothstep(2800.0 * R, 9500.0 * R, depth)))
       .mul(nonSnowSlope)
       .toVar();
     const fracSlope = vec2(0.0).toVar();
@@ -979,7 +1040,7 @@ export function createGroundDetailNode(
     // Slope-aligned anisotropic downhill rain rills & scree chutes + stepped basalt bench micro-normals + concave talus toning
     const mtnPerturbW = vec3(0.0).toVar();
     const rillVis = smoothstep(0.07, 0.24, slopeBroad)
-      .mul(float(1.0).sub(smoothstep(3200.0, 9500.0, depth)))
+      .mul(float(1.0).sub(smoothstep(3200.0 * R, 9500.0 * R, depth)))
       .mul(float(1.0).sub(clamp(max(glacierWeight, alpineSnow.mul(0.75)), 0.0, 1.0)))
       .toVar();
     If(rillVis.greaterThan(0.01), () => {

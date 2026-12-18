@@ -62,6 +62,8 @@ interface TileNode {
   overview: Texture | null;
   overviewPending: boolean;
   detail: Texture | null;
+  /** Pixels across the photo held in `detail` (0 = the full 1536 px photo, MID_PHOTO_PX = the mid size, -1 none, -2 full but due to be redrawn smaller). */
+  detailPx: number;
   detailPending: boolean;
   /** Shoreline map, once decoded (tiles that touch the sea only). */
   shore: ShoreField | null;
@@ -135,9 +137,16 @@ export interface TerrainStats {
 const FAR_RELEASE_M = 94000;
 const DETAIL_PHOTO_MAX_LEVEL = 1;
 
-async function photoTexture(bytes: Uint8Array, anisotropy: number): Promise<Texture> {
+/** Size of the satellite photo drawn for a tile in the level 2 band (16 to 40 km out): a quarter of the memory of the full 1536 px photo, 16.7 m a pixel. */
+const MID_PHOTO_PX = 768;
+
+async function photoTexture(bytes: Uint8Array, anisotropy: number, resizeTo = 0): Promise<Texture> {
   // Rows are stored north first; flipping while decoding puts north at the top of the texture (v = 1), the Three.js convention.
-  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/webp' }), { imageOrientation: 'flipY' });
+  // `resizeTo` decodes a smaller copy (the tile's UVs are fractions of the picture, so they stay right at any size).
+  const bitmap = await createImageBitmap(
+    new Blob([bytes as BlobPart], { type: 'image/webp' }),
+    resizeTo > 0 ? { imageOrientation: 'flipY', resizeWidth: resizeTo, resizeHeight: resizeTo, resizeQuality: 'high' } : { imageOrientation: 'flipY' },
+  );
   const tex = new Texture(bitmap);
   tex.flipY = false;
   tex.colorSpace = SRGBColorSpace;
@@ -532,7 +541,9 @@ export class WorldTerrain implements TerrainMeshSource {
         const needLand = water.lessThan(0.998).or(shoreD.lessThan(75.0)).toVar();
         If(needLand, evalLandBody);
       } else {
-        evalLandBody();
+        // Wrapped in an always-true If on purpose: called bare at the top of the Fn, this land body compiled but drew black ground
+        // (the far, inland tiles went dark with a hard edge where the coastal shader's tiles ended). Inside an If it works.
+        If(float(1.0).greaterThan(0.5), evalLandBody);
       }
 
       const waterMask = withWater ? clamp(water.add(lakeW), 0.0, 1.0).toVar() : float(0.0);
@@ -590,7 +601,7 @@ export class WorldTerrain implements TerrainMeshSource {
     };
     const node: TileNode = {
       tx, ty, key, group, meshes: new Array<Mesh | null>(TERRAIN_LEVELS).fill(null), level: -1, uniformData,
-      overview: null, overviewPending: false, detail: null, detailPending: false,
+      overview: null, overviewPending: false, detail: null, detailPx: -1, detailPending: false,
       shore: null, shorePending: false, shoreTexture: null,
       landTexture: null, landPending: false,
       reliefTexture: null, reliefPending: false,
@@ -737,19 +748,32 @@ export class WorldTerrain implements TerrainMeshSource {
     });
   }
 
+  /** The photo size a tile at its current level should have: full for the two sharpest levels, a mid size for the next, none beyond (the small overview photo covers it). 0 = full. */
+  private wantedPhotoPx(node: TileNode): number {
+    if (node.level <= DETAIL_PHOTO_MAX_LEVEL) return 0;
+    if (node.level === DETAIL_PHOTO_MAX_LEVEL + 1) return MID_PHOTO_PX;
+    return -1;
+  }
+
   private startDetail(node: TileNode): void {
+    const want = this.wantedPhotoPx(node);
+    if (want < 0) return;
     const bytes = this.data.streamer.imagery.get(node.key);
-    if (!bytes || node.detailPending || node.detail || this.detailLoads >= 2) return;
+    if (!bytes || node.detailPending || this.detailLoads >= 2) return;
+    // Already has the right size (or, for a tile that just moved out to the mid band, keeps its sharp photo until it is well out: see update()).
+    if (node.detail && (node.detailPx === want || (want === MID_PHOTO_PX && node.detailPx === 0))) return;
     node.detailPending = true;
     this.detailLoads++;
-    void photoTexture(bytes, this.anisotropy).then((t) => {
+    void photoTexture(bytes, this.anisotropy, want).then((t) => {
       this.detailLoads--;
       node.detailPending = false;
-      if (this.nodes.get(node.key) !== node || node.level < 0 || node.level > DETAIL_PHOTO_MAX_LEVEL + 1) {
+      if (this.nodes.get(node.key) !== node || node.level < 0 || this.wantedPhotoPx(node) < 0) {
         t.dispose();
         return;
       }
+      node.detail?.dispose();
       node.detail = t;
+      node.detailPx = want;
     });
   }
 
@@ -905,10 +929,14 @@ export class WorldTerrain implements TerrainMeshSource {
       this.startShore(node);
       this.syncLand(node);
       this.syncRelief(node);
-      if (level <= DETAIL_PHOTO_MAX_LEVEL) this.startDetail(node);
-      else if (node.detail && d > this.limits[DETAIL_PHOTO_MAX_LEVEL]! * 1.4) {
+      if (level <= DETAIL_PHOTO_MAX_LEVEL + 1) {
+        // A tile that drifted out from the sharp band keeps its full photo until it is well out, then is redrawn at the mid size.
+        if (level === DETAIL_PHOTO_MAX_LEVEL + 1 && node.detail && node.detailPx === 0 && d > this.limits[DETAIL_PHOTO_MAX_LEVEL]! * 1.4) node.detailPx = -2;
+        this.startDetail(node);
+      } else if (node.detail && d > this.limits[DETAIL_PHOTO_MAX_LEVEL + 1]! * 1.15) {
         node.detail.dispose();
         node.detail = null;
+        node.detailPx = -1;
       }
       if (!node.meshes[level] && !node.meshPending[level]) {
         if (this.canBuild(node, level)) wantBuild.push({ node, level, d });

@@ -1,4 +1,5 @@
 import type { BlobSource } from './blobs';
+import { DETAIL_REACH } from './detailReach';
 import { WorldGrid } from './grid';
 import { TiledHeights, decodeHeights } from './heights';
 import { levelInlandVoids } from './lakes';
@@ -18,7 +19,10 @@ export interface StreamerOptions {
   lookAheadS: number;
 }
 
-export const DEFAULT_STREAMER: StreamerOptions = { heightRadiusM: 28000, imageryRadiusM: 18000, landcoverRadiusM: 9000, detailRadiusM: 28000, maxInFlight: 4, lookAheadS: 25 };
+export const DEFAULT_STREAMER: StreamerOptions = { heightRadiusM: 28000, imageryRadiusM: 42000, landcoverRadiusM: Math.round(9000 * Math.max(1, DETAIL_REACH)), detailRadiusM: 28000, maxInFlight: 4, lookAheadS: 25 };
+
+/** Photos closer than this are the sharp ones and load before ground cover and 20 m detail; the mid-size photos beyond it load last. */
+const NEAR_IMAGERY_M = 18000;
 
 type Kind = 'h' | 'i' | 'l' | 'd';
 interface Job {
@@ -106,8 +110,10 @@ export class WorldStreamer {
       if (d < detailR) out.push({ kind: 'd', tx: t.tx, ty: t.ty, dist: d });
     }
     // Heights first (the sim needs them), then photos, then ground cover, then the 20 m shading detail; nearest first within each.
+    // Photos out beyond the sharp band (the mid-size photos of the level 2 terrain, 16 to 40 km) come last so they never delay what is near.
     const order = { h: 0, i: 1, l: 2, d: 3 };
-    out.sort((a, b) => order[a.kind] - order[b.kind] || a.dist - b.dist);
+    const rank = (j: Job) => (j.kind === 'i' && j.dist >= NEAR_IMAGERY_M ? 4 : order[j.kind]);
+    out.sort((a, b) => rank(a) - rank(b) || a.dist - b.dist);
     return out;
   }
 
