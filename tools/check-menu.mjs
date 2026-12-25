@@ -102,7 +102,7 @@ try {
   check(info.stats.trees === null, 'the Fast level turned the trees off');
   await page.screenshot({ path: `${OUT}/menu-4-flying.png` });
 
-  // ---- 4. Esc asks, N keeps flying, Esc then Y goes back to the screen with the last choices still selected ----
+  // ---- 4. Esc asks, N keeps flying, Esc then Y shows the debrief, and Enter goes back to the screen with the last choices still selected ----
   await page.keyboard.press('Escape');
   // The software renderer draws a frame every few seconds, and keys are handled once per frame, so allow plenty of time.
   await page.waitForSelector('#endmission .box', { visible: true, timeout: 120000 });
@@ -113,7 +113,10 @@ try {
   check(await page.evaluate(() => document.getElementById('endmission').hidden), 'N keeps flying');
   await page.keyboard.press('Escape');
   await page.waitForSelector('#endmission .box', { visible: true, timeout: 120000 });
-  await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 30000 }), page.keyboard.press('KeyY')]);
+  await page.keyboard.press('KeyY');
+  await page.waitForSelector('.debrief-box', { visible: true, timeout: 60000 });
+  await page.screenshot({ path: `${OUT}/menu-5b-debrief.png` });
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 30000 }), page.keyboard.press('Enter')]);
   await page.waitForSelector('#mission .fly', { visible: true, timeout: 30000 });
   const again = await page.evaluate(() => [...document.querySelectorAll('#mission .card.on .ctitle')].map((e) => e.textContent));
   console.log('   back on the screen, selected:', again.join(' | '));

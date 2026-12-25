@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0001",
+  "name": "Haga Airfield",
+  "referencePoint": {
+    "lat": 60.02074,
+    "lon": 11.382083,
+    "elevationM": 149.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 22,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 622,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 60.023447,
+          "lon": 11.380795,
+          "xM": 42577.5,
+          "yM": 14466.9,
+          "elevationM": 151.8
+        },
+        {
+          "id": "35",
+          "lat": 60.01801,
+          "lon": 11.383319,
+          "xM": 42725.3,
+          "yM": 13862.8,
+          "elevationM": 146.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

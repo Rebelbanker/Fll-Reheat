@@ -488,7 +488,9 @@ function buildHelicopter(id: string, L: number, S: number, H: number): Procedura
  * Build a recognizable procedural 3D airframe for any aircraft id in content/aircraft/.
  * Uses `spec.geometry` dimensions when supplied (or published fallback dimensions for target-only lookup).
  */
-export function buildSimpleAircraftMesh(id: string, spec?: Pick<AircraftSpec, 'geometry'>): ProceduralAirframe | null {
+export function buildSimpleAircraftMesh(aircraftId: string, spec?: Pick<AircraftSpec, 'geometry'> & Partial<Pick<AircraftSpec, 'visual'>>): ProceduralAirframe | null {
+  // "mig-29.procedural" in the aircraft file names the shape to use, so a mod can borrow one of ours at its own size.
+  const id = /^(.+)\.procedural$/.exec(spec?.visual?.model ?? '')?.[1] ?? aircraftId;
   const L = spec?.geometry.lengthM ?? FALLBACK_DIMS[id]?.[0];
   const S = spec?.geometry.spanM ?? FALLBACK_DIMS[id]?.[1];
   const H = spec?.geometry.heightM ?? FALLBACK_DIMS[id]?.[2];

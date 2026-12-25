@@ -1,8 +1,8 @@
 # SF2 Modern: Controls and keyboard map
 
-Last updated: 2026-12-06. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
+Last updated: 2026-12-22. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 
-This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 20 of our own, 148 in all. **109** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
+This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 25 of our own, 153 in all. **114** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
 
 ## Where the list comes from
 
@@ -78,7 +78,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+P` | Pause | press | Sim has it | Remapped from SF2 Alt+P to avoid browser/OS Alt-key conflicts. |
 | `O` | Cycle time compression (x2, x4, x8, x1) | press | Sim has it | Remapped from SF2 Alt+T to avoid browser Tools-menu / Option-key conflicts. |
 | `Shift+O` | Reset time compression to x1 | press | Sim has it | Remapped from SF2 Alt+R to avoid browser conflicts. |
-| `Shift+N` | Skip ahead to IP / RTB on autopilot (with fuel burn) | press | Sim has it | Remapped from SF2 Alt+N so browsers never open a new tab or dead-key accent. |
+| `Shift+N` | Skip ahead: out to a point beyond missile reach (TSR-2 at 200 ft, terrain following on), or home | press | Sim has it | Remapped from SF2 Alt+N so browsers never open a new tab or dead-key accent. |
 | `Tab` | Open WSO / radio tasking menu | press | Sim has it | Browser moves focus on Tab, so the game must call preventDefault. |
 | `` ` `` | Chat with team (multiplayer) | press | Reserved |  |
 | `` Shift+` `` | Chat with an enemy player (multiplayer) | press | Reserved |  |
@@ -224,11 +224,11 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `9` | Throttle to full military (dry) power | press | Sim has it | SF2 has no throttle presets. While the radio menu is open the digits choose menu options instead. |
 | `8` | Throttle to full reheat (afterburner) | press | Sim has it |  |
 | `P` | Parking brake (toggle) | press | Sim has it |  |
-| `U` | Stability assist (toggle) | press | Sim has it | With assist on the throttle is also eased back automatically to stay under the 800 knot indicated speed limit (HUD: SPEED LIMITER); with it off nothing holds it back. |
+| `U` | Stability assist (toggle) | press | Sim has it | With assist on the throttle is also eased back automatically to stay under the 900 knot indicated speed limit (HUD: LIM); with it off nothing holds it back. Flying too fast does no damage. |
 | `H` | Show or hide the key list (pauses sim) | press | Sim has it |  |
 | `I` | Swap the pitch arrows (Up = nose up) | press | Sim has it | Added because the manual does not say which arrow pitches up. Press again to swap back to Up = nose down. |
 | `K` | Terrain following radar (switch on or off) | press | Sim has it | Added with build W1. Switch it on and the TSR-2 flies itself up and down over the ground at the set clearance. It waits (STBY) until the gear and flaps are up and you are above 250 knots, drops out if you move the pitch stick, and flies up if the radar sees something it cannot clear. The cockpit has the same switch on the left console. SF2 has no such mode. |
-| `Shift+K` | Terrain following clearance (200, 500, 1000 ft) | press | Sim has it | Added with build W1. Same as the CLEARANCE FT knob on the left console. |
+| `Shift+K` | Terrain following clearance (100, 200, 500, 1000 ft) | press | Sim has it | Added with build W1. Same as the CLEARANCE FT knob on the left console. |
 | `Shift+L` | Terrain following ride (soft, medium, hard) | press | Sim has it | Remapped from Ctrl+K / Alt+K so browsers never focus address-bar search. Same as the RIDE knob on the left console. |
 | `J` | Highway in the sky (approach tunnel on the head-up display, on or off) | press | Sim has it | Added with build D3. Inside the cockpit, when you are lined up within about 45 km of a runway end and heading towards it, the head-up display draws a tunnel of boxes down a 3 degree glide slope to the touchdown zone, so an approach can be flown in cloud, rain or at night: fly the flight path marker through the next box. SF2 has no such display. |
 | `D` | Bomb bay doors (open or close) | press | Sim has it | Added with build W1. Open takes about a second and a half and adds drag. The doors open and close by themselves for a bay drop, but you can open them early. Same as the BAY DOORS switch on the right console. |
@@ -240,6 +240,11 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+F` | HUD Night Vision FLIR terrain overlay (toggle) | press | Sim has it |  |
 | `Shift+G` | Cockpit lighting DAY / NIGHT-NVIS green (toggle) | press | Sim has it |  |
 | `Shift+H` | Discharge cockpit Halon fire extinguisher bottle | press | Sim has it |  |
+| `/` | Steer home on the head-up display (home, runway, off) | press | Sim has it | Put the flight path marker on the round cue. Same as the TCN and ILS buttons under the head-up display. |
+| `Shift+Space` | Brake parachute (press again to drop it) | press | Sim has it | Opens on the runway only, below 200 kt. |
+| `Shift+Enter` | Toss bombing: automatic release (toggle) | press | Sim has it | Pick a bomb and a ground target, arm, fly at it and pull up on the cue. Same as the TOSS switch. |
+| `Shift+I` | Ice protection (toggle) | press | Sim has it | The navigator switches it on by himself when ice builds. |
+| `Shift+U` | Autopilot speed hold (toggle) | press | Sim has it | Works the throttle for you; moving the throttle takes over. Same as the MACH button. |
 
 ## Wired in (Build 3)
 
@@ -254,4 +259,4 @@ Still open:
 
 - The pitch arrows: the manual does not say which is which. Alex found the first guess (Up = nose up) backwards, so the default is now Down = nose up (pull back) and Up = nose down (push forward). Press I in the sim to swap them.
 - Browser-level keys (F5, F6, F11, Ctrl+L, Tab) were not tested on a real keyboard, only with simulated key events.
-- Later (Phase 13): remapping, gamepad axes, and saving settings in the browser.
+- Joystick axes and buttons are set up in the Joystick tab of the H menu and saved in the browser. Later (Phase 13): remapping the keyboard.

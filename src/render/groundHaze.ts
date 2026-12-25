@@ -1,5 +1,5 @@
 import { cameraPosition, Fn, length, output, positionWorld, vec4 } from 'three/tsl';
-import { applyPhysicalAerialNode, atmoUniforms, evalValleyMistNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { applyPhysicalAerialNode, atmoUniforms, evalValleyMistNode, hazeSkyAtHorizonNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 
 // Ground haze & physical aerial perspective.
 //
@@ -49,8 +49,9 @@ export function createGroundHazeFogNode() {
     const rel = positionWorld.sub(cameraPosition);
     const dist = length(rel);
     const trueTargetY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
-    const mist = evalValleyMistNode(positionWorld.xz, rel, dist, cameraPosition.y, trueTargetY);
+    const skyAtHorizon = hazeSkyAtHorizonNode(rel, dist, cameraPosition.y).toVar();
+    const mist = evalValleyMistNode(positionWorld.xz, rel, dist, cameraPosition.y, trueTargetY, skyAtHorizon);
     const afterMist = mist.w.mix(output.rgb, mist.rgb);
-    return vec4(applyPhysicalAerialNode(afterMist, rel, dist, cameraPosition.y, trueTargetY), output.a);
+    return vec4(applyPhysicalAerialNode(afterMist, rel, dist, cameraPosition.y, trueTargetY, skyAtHorizon), output.a);
   })();
 }

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0002",
+  "name": "Maarud",
+  "referencePoint": {
+    "lat": 60.179718,
+    "lon": 11.564621,
+    "elevationM": 133.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 39,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 719,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 60.176399,
+          "lon": 11.563889,
+          "xM": 52542.2,
+          "yM": 31638.2,
+          "elevationM": 132.1
+        },
+        {
+          "id": "19",
+          "lat": 60.182815,
+          "lon": 11.565259,
+          "xM": 52608.0,
+          "yM": 32354.1,
+          "elevationM": 134.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

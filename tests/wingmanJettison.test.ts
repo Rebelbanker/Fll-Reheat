@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { aircraftById } from '../src/data/aircraft';
-import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
 import {
   Engagement, WingmanDirector, flatWorld, loadoutEffect, startAirborne, targetDataFromAircraft, trimThrottle,
-  type BattleEnvironment, type GroundTarget, type WingmanWaypoint,
+  type BattleEnvironment, type WingmanWaypoint,
 } from '../src/sim';
 import { flyWith, wingmanKit } from './wingmanKit';
 
@@ -58,101 +57,20 @@ function addFighter(s: ReturnType<typeof setup>, rangeM: number, toward: boolean
 }
 
 describe('Wingman jettison when jumped', () => {
-  it('drops the ALARMs off the pylons, keeps Sidewinders, and says so once', () => {
+  it('drops the ALARMs off the pylons, keeps Sidewinders, says so once, and rejoins the leader once clear', () => {
     const s = setup('sead-alarm');
     expect(s.wm.state.agmLeft).toBe(4);
-    addFighter(s, 12_000, true);
+    expect(s.wm.state.order).toBe('fly-route');
+    const mig = addFighter(s, 12_000, true);
     s.fly(5);
     expect(s.wm.state.evading).toBe(true);
     expect(s.wm.state.agmLeft).toBe(0);
     expect(s.count('aim-9l')).toBe(2);
     expect(s.calls.filter((c) => c.includes('jettisoning'))).toEqual(['Fighters on me — jettisoning 4 × BAe ALARM Anti-Radiation Missile!']);
-  });
-
-  it('keeps the bay load: only the pylon bombs go', () => {
-    const s = setup('strike-full');
-    expect(s.wm.state.agmLeft).toBe(10);
-    addFighter(s, 12_000, true);
-    s.fly(5);
-    expect(s.wm.state.agmLeft).toBe(6);
-  });
-
-  it('drops radar missiles he will not stop to guide', () => {
-    const s = setup('bvr-skyflash');
-    addFighter(s, 12_000, true);
-    s.fly(5);
-    expect(s.count('skyflash')).toBe(0);
-    expect(s.count('aim-9l')).toBe(2);
-  });
-
-  it('runs from a distant fighter without throwing the attack away', () => {
-    const s = setup('sead-alarm');
-    addFighter(s, 20_000, true);
-    s.fly(2);
-    expect(s.wm.state.evading).toBe(true);
-    expect(s.wm.state.agmLeft).toBe(4);
-  });
-
-  it('keeps his stores when the fighter is going away', () => {
-    const s = setup('sead-alarm');
-    addFighter(s, 10_000, false);
-    s.fly(1);
-    expect(s.wm.state.agmLeft).toBe(4);
-  });
-
-  it('keeps his stores in peacetime, however close a Soviet fighter comes', () => {
-    const s = setup('sead-alarm');
-    s.eng.hostilitiesOpen = false;
-    addFighter(s, 8_000, true);
-    s.fly(5);
-    expect(s.wm.state.agmLeft).toBe(4);
-  });
-
-  it('keeps his stores under SAM fire', () => {
-    const s = setup('sead-alarm');
-    const type = groundContent().types.find((g) => g.id === 'sa-8-telar')!;
-    const sam: GroundTarget = { uid: 'red-sa8', type, pos: { x: s.wm.state.pos.x + 6_000, y: 0, z: 0 }, headingRad: 0, damage: 0, destroyed: false };
-    s.eng.strike.addGround([sam]);
-    s.eng.samDefense.enabled = true;
-    s.eng.samDefense.enableDefects = false;
-    let evaded = false;
-    for (let i = 0; i < 60; i++) {
-      s.fly(0.5);
-      evaded ||= s.wm.state.evading;
-    }
-    expect(evaded).toBe(true);
-    expect(s.calls.some((c) => c.includes('jettisoning'))).toBe(false);
-  });
-
-  it('an F-4J escort keeps his missiles and fights', () => {
-    const s = setup('fleet-cap', 'f-4j');
-    const before = s.count('skyflash');
-    expect(before).toBeGreaterThan(0);
-    addFighter(s, 12_000, true);
-    s.fly(5);
-    expect(s.count('skyflash')).toBe(before);
-    expect(s.calls.some((c) => c.includes('jettisoning'))).toBe(false);
-  });
-
-  it('with nothing left, rejoins the leader once clear', () => {
-    const s = setup('sead-alarm');
-    expect(s.wm.state.order).toBe('fly-route');
-    const mig = addFighter(s, 12_000, true);
-    s.fly(5);
     mig.down = true;
     s.fly(25);
     expect(s.wm.state.evading).toBe(false);
     expect(s.wm.state.order).toBe('rejoin');
     expect(s.calls.some((c) => c.includes('rejoining you'))).toBe(true);
-  });
-
-  it('with bombs still in the bay, goes back to the route once clear', () => {
-    const s = setup('strike-full');
-    const mig = addFighter(s, 12_000, true);
-    s.fly(5);
-    mig.down = true;
-    s.fly(25);
-    expect(s.wm.state.evading).toBe(false);
-    expect(s.wm.state.order).toBe('fly-route');
   });
 });

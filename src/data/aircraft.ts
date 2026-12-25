@@ -34,7 +34,23 @@ export function aircraftById(id: string): AircraftSpec {
 
 /** URL of an aircraft's bundled .glb 3D model if it has one, or null (renderer builds a procedural mesh). */
 export function aircraftModelUrl(spec: AircraftSpec): string | null {
+  const fromMod = modModels.get(spec.id);
+  if (fromMod) return fromMod;
   if (!spec.visual?.model) return null;
   const hit = Object.entries(models).find(([p]) => p.endsWith(`/aircraft/${spec.id}/${spec.visual!.model}`));
   return hit ? hit[1] : null;
+}
+
+const modModels = new Map<string, string>();
+
+/** Add a mod's aircraft (already checked) to the library, with the address of its 3D model if it brought one. One based on an aircraft of ours borrows its model. */
+export function addModAircraft(spec: AircraftSpec, modelUrl: string | null, basedOn: AircraftSpec | null = null): void {
+  aircraftLibrary().set(spec.id, spec);
+  const url = modelUrl ?? (basedOn && basedOn.visual?.model === spec.visual?.model ? aircraftModelUrl(basedOn) : null);
+  if (url) modModels.set(spec.id, url);
+}
+
+export function removeModAircraft(id: string): void {
+  aircraftLibrary().delete(id);
+  modModels.delete(id);
 }

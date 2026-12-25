@@ -1,6 +1,7 @@
+import type { CockpitSystems } from '../../app/flightSystems';
 import type { HitsRunway } from '../../cockpit/hits';
 import { CanvasTexture, LinearFilter, SRGBColorSpace } from 'three';
-import { DEG, clamp, type AirborneRadar, type AircraftSpec, type BomberStatus, type RwrSystem, type SimState, type WsoDirector } from '../../sim';
+import { DEG, clamp, stormScope, type AirborneRadar, type AircraftSpec, type BomberStatus, type RwrSystem, type SimState, type StormField, type WsoDirector } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
   terrainProfile, tfrDemand,
@@ -38,6 +39,8 @@ export interface CockpitContext {
   hits?: { on: boolean; ends: HitsRunway[] };
   /** Phase B avionics: Blue Vixen multi-mode radar, Sky Guardian RWR & AI WSO backseat targeting pod. */
   avionicsData?: { radar: AirborneRadar; rwr: RwrSystem; wso: WsoDirector };
+  /** The storm cells round the aircraft, for the weather echoes on the radar page (sim/storms.ts). */
+  storms?: StormField;
   /** Live rain intensity at the cockpit (0..1) for animated windshield rain streaks. */
   rain?: number;
   /** Exterior navigation, anti-collision strobe, and nose landing lights state (toggleable via cockpit switch or N key). */
@@ -54,6 +57,10 @@ export interface CockpitContext {
   hudFlirOn?: boolean;
   /** True when cockpit lighting is toggled to NIGHT-NVIS green backlighting. */
   cockpitNvis?: boolean;
+  /** The aircraft's systems: which displays work, the warnings, the steering home, the threat circles, where the switches stand. */
+  systems?: CockpitSystems;
+  /** Head-up display declutter, 0 (everything) to 2 (only what is needed to fly). */
+  hudDeclutter?: number;
   /** Brief CRT static-flicker intensity (0..1) triggered on battle-damage hits. */
   hitFlicker?: number;
 }
@@ -152,6 +159,9 @@ export class Mfd {
   private fuelInLb = false;
   private flirWhiteHot = true;
   private gray: HTMLCanvasElement | null = null;
+  /** Weather echoes on the radar page: a coarse grid, looked up again about once a second. */
+  private echoes: Float32Array | null = null;
+  private echoesAt = -1e9;
 
   constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512, autoSensor = false) {
     this.page = page;
@@ -242,6 +252,18 @@ export class Mfd {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const av = c.avionics ?? 1;
+    const id = this.name.startsWith('Left') ? 'L' : this.name.startsWith('Right') ? 'R' : 'C';
+    if (c.systems && !c.systems.screens[id]) {
+      // A dark display (battle damage): a faint, torn line now and then, nothing to read.
+      if (Math.floor(c.now / 90) % 23 === 0) {
+        ctx.fillStyle = this.colour ? 'rgba(120,160,255,0.25)' : 'rgba(89,255,138,0.25)';
+        ctx.fillRect(0, S * 0.46, S, 3);
+      }
+      ctx.restore();
+      crtFinish(ctx, S, S);
+      this.texture.needsUpdate = true;
+      return;
+    }
     if (av < 0.14) {
       font(ctx, 26, 'bold');
       ctx.fillStyle = this.colour ? '#ff4842' : CRT_GREEN;
@@ -939,6 +961,28 @@ export class Mfd {
       return { x: ox + Math.sin(ang) * r, y: oy - Math.cos(ang) * r };
     };
 
+    // How far each known missile site reaches at this height (red; thicker once inside). Fly lower and they shrink.
+    for (const ring of c.systems?.threats ?? []) {
+      const p = plot(ring.x, ring.y);
+      const r = ring.reachM * pxPerM;
+      if (p.x < -r || p.x > S + r || p.y < -r || p.y > S + r) continue;
+      ctx.strokeStyle = COL_RED;
+      ctx.lineWidth = ring.inside ? 3.4 : 1.8;
+      ctx.globalAlpha = ring.inside ? 1 : 0.8;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(3, r), 0, Math.PI * 2);
+      ctx.stroke();
+      if (ring.inside) {
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = COL_RED;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = COL_RED;
+      font(ctx, 14, 'bold');
+      text(ctx, ring.symbol, p.x, p.y);
+    }
+
     // Friendly airfields (Green)
     ctx.strokeStyle = COL_GRN;
     if (c.otherRunways) {
@@ -1095,6 +1139,32 @@ export class Mfd {
     text(ctx, rwr ? `RWR ${rwr.threats.length}` : 'RWR OK', S - 64, 54, 'right');
   }
 
+  /** Storms as soft patches behind the contacts, brightest in their cores (three steps of brightness; green, amber and red on a colour display). */
+  private drawStormEchoes(c: CockpitContext, x0: number, y0: number, w: number, h: number, halfDeg: number, rangeM: number): void {
+    if (!c.storms) return;
+    const NA = 48;
+    const NR = 40;
+    if (!this.echoes || c.now - this.echoesAt > 900 || c.now < this.echoesAt) {
+      this.echoesAt = c.now;
+      const p = c.s.pos;
+      this.echoes = stormScope(c.storms, p.x, p.y, p.z, c.s.data.heading, halfDeg * DEG, rangeM, NA, NR, this.echoes ?? undefined);
+    }
+    const ctx = this.ctx;
+    const cw = w / NA;
+    const ch = h / NR;
+    for (let j = 0; j < NR; j++) {
+      for (let i = 0; i < NA; i++) {
+        const e = this.echoes[j * NA + i]!;
+        if (e < 0.12) continue;
+        const level = e < 0.34 ? 0 : e < 0.6 ? 1 : 2;
+        ctx.fillStyle = this.colour
+          ? ['rgba(40,170,70,0.42)', 'rgba(225,175,40,0.50)', 'rgba(225,55,45,0.60)'][level]!
+          : this.ink([0.13, 0.26, 0.44][level]!);
+        ctx.fillRect(x0 + i * cw, y0 + h - (j + 1) * ch, cw + 0.5, ch + 0.5);
+      }
+    }
+  }
+
   /** Blue Vixen multi-mode radar B-scope + Sky Guardian 200 RWR threat inset (Phase B). */
   private drawRdr(c: CockpitContext): void {
     const ctx = this.ctx;
@@ -1140,6 +1210,7 @@ export class Mfd {
         ctx.fillStyle = this.colour ? '#ffd24a' : this.ink();
         text(ctx, 'JAM', xc, y0 + 18, 'center');
       }
+      this.drawStormEchoes(c, x0, y0, w, h, radar.profile.spec.gimbalDeg || 60, radar.rangeM);
       // Scan bar
       const sx = x0 + ((radar.scanPhase + 1) * 0.5) * w;
       ctx.strokeStyle = this.ink(0.45);

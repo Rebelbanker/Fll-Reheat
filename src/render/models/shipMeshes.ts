@@ -45,7 +45,7 @@ const SN = {
   deckAmber: new MeshBasicMaterial({ color: '#ffaa38', toneMapped: false }),
 };
 
-function addShipNightLights(g: Group, L: number, W: number, H: number, fb: number, isCarrier: boolean): void {
+function addShipNightLights(g: Group, L: number, W: number, H: number, fb: number, isCarrier: boolean, wheelhouse = -0.15): void {
   const nl = new Group();
   nl.name = 'ship-night-lights';
   nl.visible = false;
@@ -53,10 +53,10 @@ function addShipNightLights(g: Group, L: number, W: number, H: number, fb: numbe
     m.userData.isNightLight = true;
     return m;
   };
-  nl.add(tag(box(W * 0.36, 0.45, 0.25, SN.bridgeGlow, 0, fb + 4.4, -L * 0.15 - 0.18)));
-  nl.add(tag(sphere(0.65, SN.portRed, -W * 0.46, fb + 3.2, -L * 0.14)));
-  nl.add(tag(sphere(0.65, SN.stbdGreen, W * 0.46, fb + 3.2, -L * 0.14)));
-  nl.add(tag(sphere(0.75, SN.mastWhite, 0, fb + H * 0.65, -L * 0.08)));
+  nl.add(tag(box(W * 0.36, 0.45, 0.25, SN.bridgeGlow, 0, fb + 4.4, L * wheelhouse - 0.18)));
+  nl.add(tag(sphere(0.65, SN.portRed, -W * 0.46, fb + 3.2, L * (wheelhouse + 0.01))));
+  nl.add(tag(sphere(0.65, SN.stbdGreen, W * 0.46, fb + 3.2, L * (wheelhouse + 0.01))));
+  nl.add(tag(sphere(0.75, SN.mastWhite, 0, fb + H * 0.65, L * (wheelhouse + 0.07))));
   nl.add(tag(sphere(0.65, SN.mastWhite, 0, fb + 3.0, L * 0.48)));
   if (isCarrier) {
     for (const frac of [-0.14, 0.0, 0.14, 0.28, 0.40]) {
@@ -86,7 +86,7 @@ const sphere = (r: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
   return m;
 };
 
-function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isCarrier?: boolean; merchant?: boolean }): void {
+function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isCarrier?: boolean; merchant?: boolean; smallCraft?: boolean }): void {
   const hullMat = opts?.merchant ? S.merchantHull : S.hullGrey;
   const deckMat = opts?.isCarrier ? S.flightDeck : opts?.merchant ? S.darkGrey : S.redDeck;
   g.add(box(W * (opts?.isCarrier ? 0.72 : 0.92), freeboard, L * 0.72, hullMat, 0, freeboard * 0.5, L * 0.08));
@@ -97,6 +97,7 @@ function addHull(g: Group, L: number, W: number, freeboard: number, opts?: { isC
     g.add(box(W * 0.93, freeboard * 0.28, L * 0.72, S.merchantBoot, 0, freeboard * 0.14, L * 0.08));
   }
   g.add(box(W * (opts?.isCarrier ? 0.98 : 0.88), 0.35, L * 0.74, deckMat, 0, freeboard + 0.12, L * 0.06));
+  if (opts?.smallCraft) return;
   // Glossy bridge window strip on forward face of main superstructure
   g.add(box(W * 0.42, 1.0, 0.35, S.bridgeGlass, 0, freeboard + 4.4, -L * 0.15));
 }
@@ -122,14 +123,19 @@ function addTurret(g: Group, x: number, yBase: number, z: number, barrels: numbe
 }
 
 /** Build a recognizable 1986 Soviet Northern Fleet procedural 3D ship mesh for any ship target id, or null for non-ships. */
-export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
-  if (t.kind !== 'ship') return null;
+export function makeDetailedShipMesh(type: GroundTargetType): Group | null {
+  if (type.kind !== 'ship') return null;
+  // The NATO convoy sails in borrowed hulls until it has models of its own.
+  const hullId = type.id === 'ship-nato-transport' ? 'ship-roro' : type.id === 'ship-nato-frigate' ? 'ship-krivak' : type.id;
+  const t = hullId === type.id ? type : { ...type, id: hullId };
   const [L, W, H] = t.sizeM;
   const fb = t.id === 'ship-kiev' ? 12.5
     : t.id === 'ship-kirov' ? 8.5
     : t.id === 'ship-roro' ? 8.2
     : t.id === 'ship-sverdlov' ? 7.8
     : t.id === 'ship-ropucha' || t.id === 'ship-alligator' ? 5.8
+    : t.id === 'civ-trawler' ? 2.8
+    : t.id === 'civ-coaster' ? 3.6
     : t.id === 'ship-aist' ? 3.2
     : t.id === 'ship-ondatra' ? 2.0
     : 7.0;
@@ -138,7 +144,7 @@ export function makeDetailedShipMesh(t: GroundTargetType): Group | null {
   const hull = new Group();
   hull.name = 'ship-hull';
   populateShipHull(hull, t, L, W, H, fb);
-  addShipNightLights(hull, L, W, H, fb, t.id === 'ship-kiev');
+  addShipNightLights(hull, L, W, H, fb, t.id === 'ship-kiev', t.id === 'civ-coaster' ? 0.26 : undefined);
   root.add(hull);
   root.add(buildShipWaterInteraction(t.id, L, W, fb));
   return root;
@@ -174,6 +180,33 @@ function populateShipHull(g: Group, t: GroundTargetType, L: number, W: number, H
     return;
   }
 
+  if (t.id === 'civ-trawler') {
+    // Icelandic stern trawler: high bow, white wheelhouse forward, working deck and a gantry over the stern ramp
+    addHull(g, L, W, fb, { merchant: true, smallCraft: true });
+    g.add(box(W * 0.62, 2.0, L * 0.26, S.mmpRed, 0, fb + 1.0, -L * 0.33));
+    g.add(box(W * 0.74, 4.6, L * 0.24, S.merchantWhite, 0, fb + 2.3, -L * 0.12));
+    g.add(box(W * 0.66, 2.3, L * 0.13, S.merchantWhite, 0, fb + 5.7, -L * 0.13));
+    g.add(box(W * 0.68, 0.9, L * 0.132, S.bridgeGlass, 0, fb + 5.9, -L * 0.132));
+    g.add(box(1.6, 3.0, 2.2, S.mmpRed, W * 0.2, fb + 6.0, L * 0.02));
+    addMast(g, 0, fb + 6.8, -L * 0.1, 5.2, 1.8);
+    for (const sx of [-1, 1]) g.add(box(0.5, 6.4, 0.6, S.containerRust, sx * W * 0.34, fb + 3.2, L * 0.4));
+    g.add(box(W * 0.72, 0.6, 0.7, S.containerRust, 0, fb + 6.3, L * 0.4));
+    g.add(box(W * 0.4, 1.3, L * 0.07, S.cargoOlive, 0, fb + 0.7, L * 0.2)); // net drum
+    return;
+  }
+  if (t.id === 'civ-coaster') {
+    // Small general-cargo coaster: long hatches, white accommodation aft, two derrick posts
+    addHull(g, L, W, fb, { merchant: true, smallCraft: true });
+    g.add(box(W * 0.6, 1.8, L * 0.1, S.merchantHull, 0, fb + 0.9, -L * 0.43));
+    for (const zOff of [-0.24, 0.02]) g.add(box(W * 0.66, 1.5, L * 0.21, S.containerBlue, 0, fb + 0.75, L * zOff));
+    for (const zOff of [-0.37, -0.11]) g.add(box(0.7, 8.0, 0.7, S.merchantWhite, 0, fb + 4.0, L * zOff));
+    g.add(box(W * 0.84, 5.4, L * 0.17, S.merchantWhite, 0, fb + 2.7, L * 0.33));
+    g.add(box(W * 0.78, 2.4, L * 0.09, S.merchantWhite, 0, fb + 6.6, L * 0.3));
+    g.add(box(W * 0.8, 0.9, L * 0.092, S.bridgeGlass, 0, fb + 6.8, L * 0.298));
+    g.add(box(W * 0.24, 3.6, L * 0.05, S.mmpRed, 0, fb + 7.0, L * 0.4));
+    addMast(g, 0, fb + 7.8, L * 0.3, 4.2, 2.2);
+    return;
+  }
   if (t.id === 'ship-roro') {
     // Mobilized Ministry of Merchant Fleet (MMP) Arctic Ro-Ro Transport (Inzhener Machulskiy / Kapitan Smirnov)
     addHull(g, L, W, 8.2, { merchant: true });

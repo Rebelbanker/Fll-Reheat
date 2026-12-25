@@ -1,5 +1,5 @@
 import type { Engagement, MasterMode } from './combat/engagement';
-import { rippleWords } from './combat/strike';
+import { rippleWords, type TossCue } from './combat/strike';
 import type { TerrainFollower, TfrMode, TfrRide } from './tfr';
 import { dot, length, sub, type Vec3 } from './vec';
 
@@ -64,6 +64,9 @@ export interface BomberStatus {
     rangeM: number;
     cueText: string;
   } | null;
+  /** Toss bombing: switched on, and the steering for it once there is a bomb, a target and speed. */
+  tossOn: boolean;
+  toss: TossCue | null;
   bombsTotal: number;
   /** Grouped live ordnance & pod inventory for the Right CRT Stores Strip. */
   storesSummary: StoreSummaryEntry[];
@@ -118,7 +121,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
   if (!eng) {
     return {
       ...base, masterMode: 'nav', armed: true, trigger: 'air', extinguisherCharges: 2, anyFire: false,
-      aaTarget: null, bomb: null, agMissile: null, bombsTotal: 0, storesSummary: [], merPylons: [],
+      aaTarget: null, bomb: null, agMissile: null, tossOn: false, toss: null, bombsTotal: 0, storesSummary: [], merPylons: [],
       bayDoor: 0, bayCommand: 'closed', fuze: 'instant', ripple: 1, rippleWords: '1', rippleIntervalS: 0.2, queued: 0, pipper: null, target: null, inFlight: 0,
     };
   }
@@ -241,7 +244,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     aaTarget,
     bomb,
     agMissile,
-    bombsTotal: onBoard.reduce((n, b) => n + b.count, 0),
+    tossOn: st.tossOn, toss: st.toss, bombsTotal: onBoard.reduce((n, b) => n + b.count, 0),
     storesSummary,
     merPylons,
     bayDoor: st.bayDoor,

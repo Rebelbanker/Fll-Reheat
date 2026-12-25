@@ -3,9 +3,10 @@ import type { AircraftSpec } from '../aircraft';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import type { SeekerSpec } from '../sensors/seeker';
-import type { GroundTarget } from '../combat/groundTargets';
+import { isIdleBridge } from '../combat/bridges';
+import { isCivilShip, type GroundTarget } from '../combat/groundTargets';
 
-// Blue Vixen / Foxhunter-MLU multi-mode airborne radar for the 1986 TSR-2 GR.2 (pure sim, deterministic).
+// Blue Vixen / Foxhunter-MLU multi-mode airborne radar for the 1986 TSR-2 GR.4 (pure sim, deterministic).
 // Supports air-to-air (RWS / TWS / STT for Sky Flash illumination) and air-to-surface (SEA / GMTI) modes,
 // driven by the same line-of-sight, curvature, weather, clutter and Doppler-notch physics as the rest of src/sim.
 
@@ -145,6 +146,8 @@ export interface RadarContact {
   id: string;
   name: string;
   kind: 'air' | 'ground' | 'ship';
+  /** A civilian ship: never selected unless the pilot steps to it. */
+  civil?: boolean;
   pos: Vec3;
   vel: Vec3;
   rangeM: number;
@@ -268,7 +271,7 @@ export class AirborneRadar {
     if (this.mode === 'OFF') {
       this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
     }
-    const hit = this.contacts.find((c) => c.id === this.selectedId) ?? this.contacts[0] ?? null;
+    const hit = this.contacts.find((c) => c.id === this.selectedId) ?? this.contacts.find((c) => !c.civil) ?? null;
     if (!hit) return null;
     this.selectedId = hit.id;
     this.lockedId = hit.id;
@@ -391,7 +394,7 @@ export class AirborneRadar {
     } else {
       // Air-to-surface modes: SEA (maritime / hostile warships) and GMTI (hostile ground vehicles, SAMs, radars, structures).
       for (const g of groundTargets) {
-        if (g.destroyed || g.type.scoring || g.type.faction === 'nato') continue;
+        if (g.destroyed || g.type.scoring || g.type.faction === 'nato' || isIdleBridge(g)) continue;
         const isShip = g.type.kind === 'ship';
         if (this.mode === 'SEA' && !isShip) continue;
 
@@ -429,15 +432,16 @@ export class AirborneRadar {
           snr,
           locked: this.lockedId === g.uid,
           selected: this.selectedId === g.uid,
+          ...(isCivilShip(g) ? { civil: true } : {}),
         });
       }
     }
 
     found.sort((a, b) => a.rangeM - b.rangeM);
     if (this.selectedId && !found.some((c) => c.id === this.selectedId)) {
-      this.selectedId = found[0]?.id ?? null;
-    } else if (!this.selectedId && found.length > 0) {
-      this.selectedId = found[0]!.id;
+      this.selectedId = found.find((c) => !c.civil)?.id ?? null;
+    } else if (!this.selectedId) {
+      this.selectedId = found.find((c) => !c.civil)?.id ?? null;
     }
     for (const c of found) {
       c.selected = c.id === this.selectedId;

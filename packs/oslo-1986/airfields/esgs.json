@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ESGS",
+  "name": "Näsinge Airfield",
+  "referencePoint": {
+    "lat": 59.017112,
+    "lon": 11.341783,
+    "elevationM": 32.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 35,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 901,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 59.013224,
+          "lon": 11.339632,
+          "xM": 41506.9,
+          "yM": -98095.9,
+          "elevationM": 31.5
+        },
+        {
+          "id": "21",
+          "lat": 59.021,
+          "lon": 11.343934,
+          "xM": 41744.6,
+          "yM": -97227.1,
+          "elevationM": 33.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

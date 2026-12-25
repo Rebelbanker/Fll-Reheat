@@ -20,3 +20,12 @@ export function weaponLibrary(): Map<string, WeaponSpec> {
   library = out;
   return out;
 }
+
+/** Add a mod's weapon (already checked) to the library. */
+export function addModWeapon(w: WeaponSpec): void {
+  weaponLibrary().set(w.id, w);
+}
+
+export function removeModWeapon(id: string): void {
+  weaponLibrary().delete(id);
+}

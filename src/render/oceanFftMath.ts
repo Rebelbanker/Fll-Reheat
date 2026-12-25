@@ -11,7 +11,7 @@
 // Conventions (same as the rest of the sim): x east, z south (three.js axes). A wave with wave vector k travels along +k.
 // The surface height is h(x, t) = sum over k of [ a(k) e^{i(k.x - w t)} + conj(a(-k)) e^{i(k.x + w t)} ], w = sqrt(g |k|).
 
-import { FOAM_SOFT, FOAM_TEX_MEAN, GRAVITY, foamCoverage, foamVisible, travelDirection, type SeaState } from './oceanSpectrum';
+import { FOAM_SOFT, GRAVITY, foamCoverage, foamVisible, travelDirection, type SeaState } from './oceanSpectrum';
 
 export type FftQuality = 'low' | 'medium' | 'high';
 
@@ -26,12 +26,14 @@ export const CELLS_PER_WAVE = 8;
 /** Waves are tuned to repeat every this many seconds exactly, so the time can wrap without a jump. */
 export const LOOP_S = 600;
 export const LOOP_W0 = (2 * Math.PI) / LOOP_S;
-/** Foam made by the Jacobian test lingers; the visible average is this many times the fresh part (tuned with tools/check-fft.mjs). */
-export const FOAM_PERSIST_GAIN = 1.5;
-/** The shader multiplies the foam strength by this before the bubble texture, so patches fill in instead of showing only their rims. */
-export const FOAM_FFT_BOOST = 2.5;
+/**
+ * Foam made by the Jacobian test lingers after the crest has gone on: the visible average is this many times the fresh part. In a light wind
+ * the breaking crests are few and each leaves its own patch; in a storm new foam mostly lands on old, so the gain is smaller. (Fitted to the
+ * CPU copy of the sea at forces 4 to 10.)
+ */
+export const foamPersistGain = (windMs: number): number => 1.2 + 9 * Math.exp(-Math.max(windMs, 0) / 12);
 /** Seconds a patch of foam takes to fade to a third of its strength. */
-export const FOAM_DECAY_S = 2.6;
+export const FOAM_DECAY_S = 4;
 
 /** Foam is only made by cascades whose tile is at least this long: a small tile would repeat its foam blobs in an obvious lattice. */
 export const FOAM_MIN_TILE_M = 120;
@@ -223,8 +225,13 @@ export function buildCascade(spec: SeaSpectrum, layout: CascadeLayout): CascadeD
   const re = new Float64Array(n * n);
   const im = new Float64Array(n * n);
   const dens = new Float64Array(n * n);
+  // Waves shorter than kHi belong to the next cascade, so only the bins within this many steps of the centre hold anything.
+  const reach = Math.min(n / 2, Math.ceil(layout.kHi / dk));
+  const outside = (i: number) => i > reach && i < n - reach;
   for (let v = 0; v < n; v++) {
+    if (outside(v)) continue;
     for (let u = 0; u < n; u++) {
+      if (outside(u)) continue;
       if (u === n / 2 || v === n / 2) continue;
       const [kx, kz] = binK(u, v, n, tileM);
       const kl = Math.hypot(kx, kz);
@@ -242,7 +249,9 @@ export function buildCascade(spec: SeaSpectrum, layout: CascadeLayout): CascadeD
   let variance = 0;
   let slopeVariance = 0;
   for (let v = 0; v < n; v++) {
+    if (outside(v)) continue;
     for (let u = 0; u < n; u++) {
+      if (outside(u)) continue;
       const i = v * n + u;
       const m = ((n - v) % n) * n + ((n - u) % n); // the bin of -k
       h0[i * 4] = re[i]!;
@@ -396,12 +405,11 @@ function cholesky3(cov: Float64Array): number[] {
  * The Jacobian threshold at which the visible foam covers the share of sea the wind should whiten. Samples the displacement
  * slopes of every cascade (Gaussian, from their spectra), applies the same foam rule as the shader, and bisects.
  */
-export function calibrateFftFoam(cascades: readonly CascadeData[], chop: number, windMs: number): { threshold: number; target: number } {
-  const target = foamCoverage(windMs) / FOAM_PERSIST_GAIN;
+export function calibrateFftFoam(cascades: readonly CascadeData[], chop: number, windMs: number, draws = 6000): { threshold: number; target: number } {
+  const target = foamCoverage(windMs) / foamPersistGain(windMs);
   cascades = cascades.filter((c) => c.layout.foam);
   if (target < 1e-4 || cascades.length === 0) return { threshold: -1, target: 0 };
   const rnd = makeRandom(4242);
-  const draws = 6000;
   const chol = cascades.map((c) => cholesky3(c.cov));
   const jac: Float32Array[] = cascades.map(() => new Float32Array(draws));
   for (let c = 0; c < cascades.length; c++) {
@@ -423,7 +431,7 @@ export function calibrateFftFoam(cascades: readonly CascadeData[], chop: number,
     for (let i = 0; i < draws; i++) {
       let s = 0;
       for (let c = 0; c < cascades.length; c++) s = Math.max(s, 1 - smooth(mid - FOAM_SOFT, mid + FOAM_SOFT, jac[c]![i]!));
-      mean += foamVisible(Math.min(s * FOAM_FFT_BOOST, 1.3), FOAM_TEX_MEAN);
+      mean += foamVisible(s);
     }
     mean /= draws;
     if (mean < target) lo = mid;

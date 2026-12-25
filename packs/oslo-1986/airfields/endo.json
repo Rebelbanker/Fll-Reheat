@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENDO",
+  "name": "Dokka Thomlevold Airfield",
+  "referencePoint": {
+    "lat": 60.833705,
+    "lon": 9.914549,
+    "elevationM": 152.7
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 25,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 754,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 60.833679,
+          "lon": 9.907614,
+          "xM": -38595.5,
+          "yM": 104704.4,
+          "elevationM": 154.9
+        },
+        {
+          "id": "27",
+          "lat": 60.833731,
+          "lon": 9.921484,
+          "xM": -37841.0,
+          "yM": 104702.2,
+          "elevationM": 150.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

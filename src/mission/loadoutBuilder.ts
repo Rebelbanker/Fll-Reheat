@@ -203,18 +203,23 @@ export function evaluateLoadoutPerformance(
   assignments: ReadonlyArray<StationAssignment>,
   weapons: ReadonlyMap<string, WeaponSpec>,
   depot?: OrdnanceDepot,
+  extraCommittedStores?: ReadonlyArray<StationAssignment>,
 ): LoadoutPerformanceSummary {
   const stations = spec.stations ?? [];
-  const validAssignments: StationAssignment[] = [];
-  for (const a of assignments) {
-    const st = stations.find((s) => s.id === a.station);
-    const w = weapons.get(a.weapon);
-    if (!st || !w || !w.carriage.stations.includes(st.kind) || w.physical.massKg > st.maxKg) continue;
-    const rawCount = Math.max(1, Math.floor(a.count ?? 1));
-    const maxCount = maxRackCountFor(st, w);
-    const count = Math.min(rawCount, maxCount);
-    validAssignments.push(count > 1 ? { station: a.station, weapon: a.weapon, count } : { station: a.station, weapon: a.weapon });
-  }
+  const sanitize = (list: ReadonlyArray<StationAssignment>): StationAssignment[] => {
+    const out: StationAssignment[] = [];
+    for (const a of list) {
+      const st = stations.find((s) => s.id === a.station);
+      const w = weapons.get(a.weapon);
+      if (!st || !w || !w.carriage.stations.includes(st.kind) || w.physical.massKg > st.maxKg) continue;
+      const rawCount = Math.max(1, Math.floor(a.count ?? 1));
+      const maxCount = maxRackCountFor(st, w);
+      const count = Math.min(rawCount, maxCount);
+      out.push(count > 1 ? { station: a.station, weapon: a.weapon, count } : { station: a.station, weapon: a.weapon });
+    }
+    return out;
+  };
+  const validAssignments = sanitize(assignments);
 
   const carried: CarriedStore[] = resolveLoadout(makeCustomLoadoutSpec(validAssignments), stations, weapons);
   const effect = storesEffect(carried, 0);
@@ -251,11 +256,14 @@ export function evaluateLoadoutPerformance(
   const dryMax = solveMaxMachAtCruiseAlt(spec, perfMassKg, effect.dragAreaM2, 0);
   const wetMax = solveMaxMachAtCruiseAlt(spec, perfMassKg, effect.dragAreaM2, 1);
 
-  // Check Keflavik Ordnance Depot stock shortfalls (counting player aircraft + 1 AI wingman if mirrored? Check player rack directly!)
+  // Check Keflavik Ordnance Depot stock shortfalls (counting both Lead #1 and Wingman #2 when committed!)
   const depotShortfalls: DepotShortfall[] = [];
   if (depot) {
     const neededByBucket = new Map<string, { weaponId: string; weaponName: string; needed: number; available: number }>();
-    for (const c of carried) {
+    const extraCarried: CarriedStore[] = extraCommittedStores && extraCommittedStores.length > 0
+      ? resolveLoadout(makeCustomLoadoutSpec(sanitize(extraCommittedStores)), stations, weapons)
+      : [];
+    for (const c of [...carried, ...extraCarried]) {
       const avail = depotCountForWeapon(depot, c.weapon.id);
       if (avail === null) continue;
       // mc-1000 and mc-1000-ret share the same 1000 lb bomb depot bucket

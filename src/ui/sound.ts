@@ -18,6 +18,8 @@ export interface EngineAudioInput {
   tasMs: number;
   /** Angle of attack (degrees) for aerodynamic buffet. */
   aoaDeg: number;
+  /** Shaking near the stall, 0..1, for aircraft that model it; otherwise worked out from the angle of attack. */
+  buffet?: number;
   /** Normal G-load for anti-G suit hiss / breathing strain. */
   nz: number;
   /** Ground speed (m/s) when weight-on-wheels. */
@@ -296,7 +298,7 @@ export class Sound {
     this.windGain.gain.setTargetAtTime(windVol, t, 0.08);
 
     // 5. Aerodynamic buffet (high AoA > 13°, transonic 0.96–1.04 Mach, or runway roll rumble)
-    const aoaBuf = inp.weightOnWheels ? 0 : Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
+    const aoaBuf = inp.weightOnWheels ? 0 : inp.buffet ?? Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
     const rwyBuf = inp.weightOnWheels ? Math.max(0, Math.min(1, (inp.groundSpeedMs - 10) / 80)) * 0.65 : 0;
     const speedBuf = !inp.weightOnWheels && kias > 740 ? Math.min(0.45, (kias - 740) / 360) : 0;
     const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16) * (inp.inCockpit ? 1.0 : 0.35));

@@ -23,6 +23,15 @@ const DEFAULT_GUNS: Readonly<Record<string, AircraftGunSpec>> = {
     roundsPerBurst: 2,
     damage: 68,
   },
+  'mig-29': {
+    name: '30mm GSh-301',
+    caliberMm: 30,
+    maxRounds: 150,
+    muzzleMs: 860,
+    stepS: 0.04,
+    roundsPerBurst: 1,
+    damage: 68,
+  },
 };
 
 const DEFAULT_TWO_SEAT_IDS = new Set(['tsr2', 'f-4j', 'tornado-gr1', 'tornado-f3', 'mig-31']);

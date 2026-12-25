@@ -8,7 +8,7 @@ import {
   uniform, vec2, vec4, viewportCoordinate, workgroupArray, workgroupBarrier, workgroupId,
 } from 'three/tsl';
 import {
-  FOAM_DECAY_S, FOAM_PERSIST_GAIN, LOOP_S, LOOP_W0, SeaSpectrum, buildCascade, calibrateFftFoam, cascadeLayouts, slopeTailTable,
+  FOAM_DECAY_S, foamPersistGain, LOOP_S, LOOP_W0, SeaSpectrum, buildCascade, calibrateFftFoam, cascadeLayouts, slopeTailTable,
   type CascadeData, type FftQuality,
 } from './oceanFftMath';
 import { FOAM_SOFT, type SeaState } from './oceanSpectrum';
@@ -43,6 +43,7 @@ export class OceanFft {
   private lastDraw: number[] = [];
   private primed = false;
   private lastTime = NaN;
+  private job: Generator<void> | null = null;
 
   private quad: QuadMesh;
   private spectrumMat: NodeMaterial;
@@ -445,12 +446,65 @@ export class OceanFft {
       t.needsUpdate = true;
       return t;
     });
-    if (this.h0Attr) this.h0Attr.needsUpdate = true;
+    if (this.h0Attr) {
+      this.h0Attr.clearUpdateRanges();
+      this.h0Attr.needsUpdate = true;
+    }
     this.tail = slopeTailTable(this.spectrum);
     const cal = calibrateFftFoam(this.cascades, 1, state.windMs);
     this.foamThreshold = cal.threshold;
-    this.foamTarget = cal.target * FOAM_PERSIST_GAIN;
+    this.foamTarget = cal.target * foamPersistGain(state.windMs);
     this.primed = false;
+    this.job = null;
+  }
+
+  /** Is a follow() still being worked in? */
+  get busy(): boolean {
+    return this.job !== null;
+  }
+
+  /**
+   * Change to a nearby sea without a jump. Every wave keeps its random phase (the draw is the same for every sea state), so the same waves
+   * only grow, shrink or lean a little; the foam already on the water stays. The work (about 20 ms) is spread one piece per update().
+   * `done` is called when the new sea is in use.
+   */
+  follow(state: SeaState, done: () => void): void {
+    this.job = this.rework(state, done);
+  }
+
+  private *rework(state: SeaState, done: () => void): Generator<void> {
+    const spectrum = new SeaSpectrum(state);
+    yield;
+    const next: CascadeData[] = [];
+    for (const l of this.layouts) {
+      next.push(buildCascade(spectrum, l));
+      yield;
+    }
+    const cal = calibrateFftFoam(next, 1, state.windMs, 3000);
+    yield;
+    const tail = slopeTailTable(spectrum);
+    yield;
+    this.spectrum = spectrum;
+    this.cascades = next;
+    this.tail = tail;
+    this.foamThreshold = cal.threshold;
+    this.foamTarget = cal.target * foamPersistGain(state.windMs);
+    for (let idx = 0; idx < next.length; idx++) {
+      const c = next[idx]!;
+      const size = this.n * this.n * 4;
+      if (this.useCompute && this.h0Attr) {
+        (this.h0Attr.array as Float32Array).set(c.h0, idx * size);
+        // Ranges pile up until a cascade is drawn (three.js clears them after the upload), so none is lost.
+        this.h0Attr.addUpdateRange(idx * size, size);
+        this.h0Attr.needsUpdate = true;
+      } else {
+        const t = this.h0[idx]!;
+        (t.image.data as Float32Array).set(c.h0);
+        t.needsUpdate = true;
+      }
+      if (idx < next.length - 1) yield;
+    }
+    done();
   }
 
   private draw(rt: RenderTarget, material: NodeMaterial): void {
@@ -518,6 +572,7 @@ export class OceanFft {
   }
 
   update(timeS: number): void {
+    if (this.job?.next().done) this.job = null;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
     const prevAuto = r.autoClear;

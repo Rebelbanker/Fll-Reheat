@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0025",
+  "name": "Husodden Airfield",
+  "referencePoint": {
+    "lat": 60.74807,
+    "lon": 10.239351,
+    "elevationM": 135.4
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 137,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 625,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 60.749905,
+          "lon": 10.235195,
+          "xM": -20832.3,
+          "yM": 95222.7,
+          "elevationM": 134.2
+        },
+        {
+          "id": "32",
+          "lat": 60.74593,
+          "lon": 10.243276,
+          "xM": -20394.1,
+          "yM": 94777.2,
+          "elevationM": 136.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

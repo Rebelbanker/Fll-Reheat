@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENSI",
+  "name": "Ski Airfield",
+  "referencePoint": {
+    "lat": 59.707152,
+    "lon": 10.88186,
+    "elevationM": 114.6
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 24,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 515,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 59.704866,
+          "lon": 10.881183,
+          "xM": 14861.2,
+          "yM": -21242.2,
+          "elevationM": 112.2
+        },
+        {
+          "id": "19",
+          "lat": 59.709438,
+          "lon": 10.882537,
+          "xM": 14935.4,
+          "yM": -20732.5,
+          "elevationM": 117.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

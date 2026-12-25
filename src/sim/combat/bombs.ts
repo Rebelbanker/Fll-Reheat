@@ -37,6 +37,8 @@ export interface BombInFlight {
   ownerId?: string;
   /** What an AI aircraft dropped it at. */
   aimUid?: string;
+  /** When true, tracks the player WSO's active `laserSpot` instead of the dropping AI's own designator. */
+  buddyLase?: boolean;
 }
 
 /** True once a retarded bomb's tail is open. */

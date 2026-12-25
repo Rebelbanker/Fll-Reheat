@@ -19,7 +19,8 @@ import { aiWeaponAvailability, evaluateWeaponDamage, isStationOperable } from '.
 import { closestApproach, flightSpecOf, newMissileFlight, stepMissileFlight } from './missileFlight';
 import { racetrackState, stepFall, tasFromKias, trackLength, type Racetrack } from './targetFlight';
 import { Strike, type StrikePlayer } from './strike';
-import { insideFootprint, type GroundTarget, type GroundTargetType } from './groundTargets';
+import { isIdleBridge } from './bridges';
+import { insideFootprint, isCivilShip, type GroundTarget, type GroundTargetType } from './groundTargets';
 import { AirborneRadar } from '../avionics/radar';
 import { RwrSystem } from '../avionics/rwr';
 import { WsoDirector } from '../avionics/wso';
@@ -44,7 +45,7 @@ import {
   type CombatEvent, type CombatSetup, type CombatTarget, type CountermeasureState, type MissileInFlight, type PilotReport, type TargetData,
 } from './engagementTypes';
 import { CREW_ALERTNESS, missileInSight, missileSpotTimeS, newNotice, rememberedPosition, stepNotice, type Contact, type CrewAlertness, type Notice } from '../ai/senses';
-import { contrailStrength } from '../airEffects';
+import { TRAIL_SEEN_M, trailOutlook, trailShow, upperAir, type TrailAir } from '../contrails';
 import { interceptFeasible } from '../ai/decisions';
 import { fighterStyle } from '../ai/doctrine';
 import { addBlow, cameFrom, clockAndHeight, type BlowKind, type PlayerBlow } from './hitReport';
@@ -98,6 +99,11 @@ const AI_COASTING_SEE_M = 1_500;
 const BREAK_WINDOW_S = 1.5;
 const BREAK_MIN_G = 5;
 
+/** A jet from Kiev counts as landed inside this circle, if nobody is near enough to see it or the fuel is nearly gone. */
+const DECK_CIRCLE_M = 3_500;
+const DECK_LANDING_UNSEEN_M = 9_000;
+const DECK_LAST_FUEL_KG = 80;
+
 export class Engagement {
   readonly b: Battlespace;
   readonly targets: CombatTarget[] = [];
@@ -121,7 +127,7 @@ export class Engagement {
   readonly radar: AirborneRadar;
   /** Sky Guardian 200 RWR and Sky Shadow ECM jammer (Phase B). */
   readonly rwr = new RwrSystem();
-  /** AI-only WSO / RIO backseat director (aircraft-specific: TSR-2 GR.2/GR.3A WSO or F-4J RIO). */
+  /** AI-only WSO / RIO backseat director (aircraft-specific: TSR-2 GR.4/GR.3A WSO or F-4J RIO). */
   readonly wso: WsoDirector;
   /** Live hostile Soviet ground SAM & naval air-defence director (active during campaign sorties). */
   readonly samDefense = new SamDefenseDirector();
@@ -129,8 +135,10 @@ export class Engagement {
   readonly navalRadar = new NavalRadarNetwork();
   /** Siloed 1986 3-branch Soviet IADS C2 relay director (VMF / PVO / Army latency & cueing). */
   readonly iads = new SovietIads();
-  /** 1986 NATO Iceland IADS + E-3A AWACS + I-HAWK + M163 VADS sensor network. */
-  readonly natoIads = new NatoIads();
+  /** Blue ground radar + AWACS sensor network (defaults to 1986 Iceland NADGE; injectable per theater). */
+  readonly natoIads: NatoIads;
+  /** Home operating base for blue escort RTB & radio callouts (defaults to Keflavik at origin). */
+  private readonly homeBase: { name: string; x: number; y: number; elevationM?: number };
   /** Operational airfields available for 6-DOF AI RTB landings. */
   readonly runways: readonly AiRunwayRef[];
   /** Shared ATC runway occupancy board preventing double landings & player conflicts. */
@@ -202,6 +210,8 @@ export class Engagement {
 
   constructor(o: CombatSetup) {
     this.b = new Battlespace(o.env, o.seed ?? 7);
+    this.natoIads = new NatoIads(o.blueRadarSpecs);
+    this.homeBase = o.homeBase ?? { name: 'Keflavik', x: 0, y: 0, elevationM: 50 };
     this.runways = o.runways ? [...o.runways] : [];
     this.shotRng = new Rng((o.seed ?? 7) ^ 0x51a7);
     this.perfectShots = o.perfectShots ?? false;
@@ -238,7 +248,7 @@ export class Engagement {
     }
     this.playerGunRounds = this.playerGunMaxRounds;
     this.radar = new AirborneRadar(o.playerAircraftId, o.playerAircraftSpec);
-    this.wso = new WsoDirector(o.playerAircraftId);
+    this.wso = new WsoDirector(o.playerAircraftId, o.playerAircraftSpec?.avionics?.crewCount);
     this.playerFx = noFx(this.playerEngines);
     this.strike = new Strike({
       stores: () => this.stores,
@@ -247,7 +257,7 @@ export class Engagement {
         this.events.push(e);
         if (e.kind === 'groundKill') {
           if (e.byId) this.report({ ownerId: e.byId, kind: 'groundKill', name: e.name });
-          else this.wso.notifyGroundKill(e.uid, e.name);
+          else if (!this.strike.ground.some((g) => g.uid === e.uid && isCivilShip(g))) this.wso.notifyGroundKill(e.uid, e.name);
         } else if (e.kind === 'bombBurst' && e.byId) {
           // A pilot is also told of a ship he has hit but not sunk.
           for (const h of e.hits) {
@@ -499,12 +509,18 @@ export class Engagement {
     return clear;
   }
 
-  /** Humidity of the air aloft (0..1), as the picture uses it for condensation trails. */
-  airHumidity = 0.3;
+  /** The upper air of the flight's weather, which decides who leaves a trail (contrails.ts). Without one: average winter air. */
+  trailAir: (x: number, y: number, z: number) => TrailAir = (x, y, z) => upperAir(z, 0.5, 0.3, x, y, 1986);
+  private readonly trailCache = new Map<string, { atS: number; show: number }>();
 
-  /** How thick a trail this aircraft is drawing, from the same rule the picture uses. */
-  private contrailOf(e: BattleEntity): number {
-    return contrailStrength(atmosphere(Math.max(0, e.pos.z)).temperature, e.engine.power, this.airHumidity, e.engine.reheat);
+  /** How plainly this aircraft's condensation trail shows where it is, 0..1; looked at once a second. The picture draws the same trail. */
+  trailOf(e: BattleEntity): number {
+    if (e.pos.z < 4000) return 0;
+    const had = this.trailCache.get(e.id);
+    if (had && Math.abs(this.time - had.atS) < 1) return had.show;
+    const show = trailShow(trailOutlook(this.trailAir(e.pos.x, e.pos.y, e.pos.z), e.engine.power, e.engine.reheat), length(e.vel));
+    this.trailCache.set(e.id, { atS: this.time, show });
+    return show;
   }
 
   private contactsOf(id: string): Map<string, Contact> {
@@ -562,8 +578,34 @@ export class Engagement {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dz = b.z - a.z;
-    if (dx * dx + dy * dy + dz * dz > 45_000 * 45_000) return 1;
+    if (dx * dx + dy * dy + dz * dz > 60_000 * 60_000) return 1;
     return Math.max(0.02, Math.min(1, Math.sqrt(transmission(air, a, b, band).t)));
+  }
+
+  /** A clear view between two places: no hill, and hardly any cloud or haze. */
+  seesClearly(a: Vec3, b: Vec3): boolean {
+    return this.sightClarity(a, b) > 0.5 && (!this.b.env.los || lineOfSight(this.b.env.los, a, b, { k: K_OPTICAL }).clear);
+  }
+
+  /** Bandits whose trails the navigator or the wingman has called: one call for the two of them. */
+  readonly trailsCalled = new Set<string>();
+
+  /** Can somebody at this place pick the aircraft out by its condensation trail? */
+  seesTrail(from: Vec3, e: BattleEntity): boolean {
+    return this.b.env.sunDir.z > 0 && Math.hypot(e.pos.x - from.x, e.pos.y - from.y) < TRAIL_SEEN_M
+      && this.trailOf(e) >= 0.4 && this.seesClearly(from, e.pos);
+  }
+
+  private trailsKnown: { atS: number; ids: ReadonlySet<string> } = { atS: -Infinity, ids: new Set() };
+
+  /** Enemy aircraft whose trails the player or any NATO crew in the air can see, for the map. Looked at every two seconds. */
+  trailsInSight(): ReadonlySet<string> {
+    if (Math.abs(this.time - this.trailsKnown.atS) < 2) return this.trailsKnown.ids;
+    const eyes = this.targets.filter((t) => t.team === 'blue' && this.alive(t) && !t.landed && !t.limp).map((t) => t.entity.pos);
+    if (!this.player.crashed) eyes.push(this.player.pos);
+    const ids = new Set(this.targets.filter((t) => t.team === 'red' && this.alive(t) && eyes.some((p) => this.seesTrail(p, t.entity))).map((t) => t.id));
+    this.trailsKnown = { atS: this.time, ids };
+    return ids;
   }
 
   /**
@@ -692,11 +734,37 @@ export class Engagement {
       aircraftLookup: (id: string) => AircraftSpec | undefined;
       countermeasureLookup?: (spec: AircraftSpec) => CountermeasureFit | undefined;
     },
+    /** Another base gets its alert pair; the others keep theirs. */
+    more = false,
   ): GroundTarget[] {
     this.qraLookups = lookups;
-    const parked = this.qra.spawnParkedQra(configs, groundTypes, this.groundAt);
+    const parked = this.qra.spawnParkedQra(configs, groundTypes, this.groundAt, more);
     if (parked.length > 0) this.strike.addGround(parked);
     return parked;
+  }
+
+  /** The runway of this airfield, if this side can use it now. */
+  runwayOf(airfieldId: string | undefined, team: 'blue' | 'red'): AiRunwayRef | null {
+    return this.runways.find((r) => r.airfieldId === airfieldId && r.operational && r.faction === (team === 'blue' ? 'nato' : 'soviet')) ?? null;
+  }
+
+  /** Put a flight that has just been added somewhere else than on its patrol track; it flies there by itself. */
+  moveTo(t: CombatTarget, pos: Vec3): void {
+    const e = t.entity;
+    const speed = length(e.vel);
+    const way = Math.atan2(t.track.px - pos.x, t.track.py - pos.y);
+    e.pos = { ...pos };
+    e.vel = { x: Math.sin(way) * speed, y: Math.cos(way) * speed, z: 0 };
+    e.q = velocityAttitude(e.vel);
+  }
+
+  /** A flight has gone home, out of sight. */
+  leave(t: CombatTarget): void {
+    t.landed = true;
+    t.baseTraffic = null;
+    this.atc.release(t.id);
+    this.b.remove(t.id);
+    if (this.designatedId === t.id) this.designatedId = null;
   }
 
   private pickRtbRunway(t: CombatTarget): AiRunwayRef | null {
@@ -786,7 +854,7 @@ export class Engagement {
       }
       if (team === 'blue' && opts?.escortPlayer) {
         fighterAi.escortPlayer = true;
-        fighterAi.rtbPos = { x: 0, y: 0, z: 2200 }; // Keflavik recovery
+        fighterAi.rtbPos = { x: this.homeBase.x, y: this.homeBase.y, z: (this.homeBase.elevationM ?? 50) + 2150 };
       } else if (opts?.rtbAirfieldId) {
         const rtbRw = this.runways.find((r) => r.airfieldId === opts.rtbAirfieldId && r.operational);
         if (rtbRw) {
@@ -1162,6 +1230,15 @@ export class Engagement {
           }
           continue;
         }
+        // Back on Kiev's deck. The hover landing itself isn't flown, so it waits until the player can't watch, or the tanks are dry.
+        if (t.fighterAi.mode === 'rtb' && t.fighterAi.carrierTethered) {
+          const deck = t.fighterAi.rtbPos ?? t.fighterAi.homePos;
+          const unseen = length(sub(this.player.pos, e.pos)) > DECK_LANDING_UNSEEN_M;
+          if (Math.hypot(e.pos.x - deck.x, e.pos.y - deck.y) < DECK_CIRCLE_M && (unseen || t.fighterAi.fuelKg < DECK_LAST_FUEL_KG)) {
+            this.leave(t);
+            continue;
+          }
+        }
         // Real 6-DOF approach, flare, touchdown, and rollout when an AI fighter returns to an operational runway.
         if (t.fighterAi.mode === 'rtb' && !t.fighterAi.carrierTethered) {
           const rtbRw = t.landing?.ref ?? this.pickRtbRunway(t);
@@ -1334,7 +1411,7 @@ export class Engagement {
               targetRadarEmitting: Boolean(o.fighterAi?.spec.radar && o.fighterAi.radarEmitting),
               targetRadarLockingMe: Boolean(o.fighterAi?.radarLocked && o.fighterAi.targetId === t.id),
               targetFwd: oFwd,
-              contrail: this.contrailOf(o.entity),
+              contrail: this.trailOf(o.entity),
             });
           }
           const picked = selectFighterTarget(t.fighterAi, blueCandidates, {
@@ -1435,7 +1512,7 @@ export class Engagement {
               targetRadarEmitting: playerRadarEmitting,
               targetRadarLockingMe: this.radar.mode === 'STT' && this.radar.lockedId === t.id,
               targetFwd: playerFwd,
-              contrail: playerEnt ? this.contrailOf(playerEnt) : undefined,
+              contrail: playerEnt ? this.trailOf(playerEnt) : undefined,
             });
           }
           for (const o of this.targets) {
@@ -1471,7 +1548,7 @@ export class Engagement {
               targetRadarEmitting: Boolean((o.fighterAi?.spec.radar && o.fighterAi.radarEmitting) || o.illuminatingId),
               targetRadarLockingMe: Boolean((o.fighterAi?.radarLocked && o.fighterAi.targetId === t.id) || o.illuminatingId === t.id),
               targetFwd: o.externalPilot ? qRotate(o.entity.q, { x: 1, y: 0, z: 0 }) : oFwd,
-              contrail: this.contrailOf(o.entity),
+              contrail: this.trailOf(o.entity),
             });
           }
 
@@ -1688,7 +1765,7 @@ export class Engagement {
           const tgtName = this.targets.find((o) => o.id === chosenId)?.data.name ?? 'bandit';
           this.events.push({ kind: 'escortCallout', time: this.time, shooterId: t.id, shooterName: t.data.name, text: `Tally ${tgtName} — diving to bounce!` });
         } else if (isBlue && aiOut.modeChanged === 'rtb' && t.fighterAi.fuelKg <= t.fighterAi.spec.bingoFuelKg) {
-          this.events.push({ kind: 'escortCallout', time: this.time, shooterId: t.id, shooterName: t.data.name, text: 'Bingo fuel — breaking escort, RTB Keflavik!' });
+          this.events.push({ kind: 'escortCallout', time: this.time, shooterId: t.id, shooterName: t.data.name, text: `Bingo fuel — breaking escort, RTB ${this.homeBase.name}!` });
         }
 
         if (aiOut.launchMissile && chosenId) {
@@ -2216,7 +2293,7 @@ export class Engagement {
         if (!this.strike.selectedId) this.selectedAgMissile = this.agMissilesOnBoard()[0]?.id ?? null;
       }
       if (this.radar.mode === 'RWS' || this.radar.mode === 'TWS' || this.radar.mode === 'STT') {
-        const hasShips = this.strike.ground.some((g) => !g.destroyed && g.type.kind === 'ship');
+        const hasShips = this.strike.ground.some((g) => !g.destroyed && g.type.kind === 'ship' && g.type.faction !== 'nato' && !isCivilShip(g));
         const agMode = hasShips ? 'SEA' : 'GMTI';
         if (this.radar.profile.supportedModes.includes(agMode)) this.radar.setMode(agMode);
       }
@@ -2254,21 +2331,25 @@ export class Engagement {
       const rangeM = length(to);
       if (rangeM > 95_000) continue;
       const offDeg = angleBetween(fwd, to) / DEG;
+      // The nose has to be on a bridge: vehicles near one come first otherwise.
+      if (isIdleBridge(g) && (offDeg > 4 || rangeM > 25_000)) continue;
       if (offDeg <= 24) {
-        const score = offDeg + rangeM / 12_000;
+        // An unknown ship has to be right on the nose: anything hostile comes first.
+        const score = offDeg + rangeM / 12_000 + (isCivilShip(g) ? 15 : 0);
         if (!bestInCone || score < bestInCone.score) bestInCone = { g, score };
       }
-      if (!bestAny || rangeM < bestAny.rangeM) bestAny = { g, rangeM };
+      if (!isCivilShip(g) && (!bestAny || rangeM < bestAny.rangeM)) bestAny = { g, rangeM };
     }
     const chosen = bestInCone?.g ?? bestAny?.g ?? null;
     if (!chosen) {
       return { ok: false, targetName: null, message: 'WSO: No hostile ground or naval contacts in sensor reach' };
     }
+    if (chosen.bridge) chosen.tasked = true;
     this.strike.designatedUid = chosen.uid;
     const rangeM = length(sub(chosen.pos, me.pos));
     this.wso.status.targetUid = chosen.uid;
     this.wso.status.targetPos = { ...chosen.pos };
-    this.wso.notifyTargetCued(chosen.type.name, rangeM, this.wso.status.hasPod);
+    this.wso.notifyTargetCued(chosen.type.name, rangeM, this.wso.status.hasPod, isCivilShip(chosen));
     const rngNm = (rangeM / 1852).toFixed(1);
     return {
       ok: true,
@@ -2518,7 +2599,7 @@ export class Engagement {
       let best: GroundTarget | null = null;
       let bestScore = Infinity;
       for (const g of this.strike.ground) {
-        if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato') continue;
+        if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato' || isCivilShip(g)) continue;
         const d = sub(g.pos, me.pos);
         const R = length(d);
         if (R > 115_000) continue;
@@ -3120,7 +3201,7 @@ export class Engagement {
       const idx = this.targets.findIndex((t) => t.id === nse.targetId && this.alive(t));
       if (idx >= 0) this.applySamBurstToAiTarget(idx, nse);
     }
-    const liveAir = liveRedTargets.map((t) => ({ id: t.id, name: t.data.name, obj: t.entity }));
+    const liveAir = liveRedTargets.map((t) => ({ id: t.id, name: t.data.name, obj: t.entity, isFighter: Boolean(t.fighterAi) }));
     const rwrAir = liveRedTargets.map((t) => {
       const fAi = t.fighterAi;
       if (fAi) {
@@ -3201,6 +3282,7 @@ export class Engagement {
       vel: a.obj.vel,
       inReheat: (a.obj.engine?.reheat ?? 0) > 0.15,
       visualAreaM2: a.obj.signatures?.visual?.presentedAreaM2?.side,
+      isFighter: a.isFighter,
     }));
     const capAlertedCount = this.targets.filter(
       (t) => t.team === 'red' && this.alive(t) && t.fighterAi && t.fighterAi.gciAlerted
@@ -3230,6 +3312,7 @@ export class Engagement {
         rwr: this.rwr,
         env: this.b.env,
         airThreats,
+        hostilitiesOpen: this.hostilitiesOpen,
         incomingSams,
         navalRadar: this.navalRadar.playerStatus,
         capAlertedCount,

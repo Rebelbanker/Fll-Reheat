@@ -1,4 +1,4 @@
-import { computeSovietCapZones, type CampaignState } from '../campaign/engine';
+import { computeSovietCapZones, natoPosition, type CampaignState } from '../campaign/engine';
 import { clampRoutePoint, type PlannedWaypoint } from './routePlan';
 
 // Pure TypeScript route-vs-SAM intersection analyzer, vertical terrain/fuel profile sampler,
@@ -95,15 +95,15 @@ export function extractCampaignThreatRings(c: CampaignState): ThreatRing[] {
 
   for (const fm of c.formations) {
     if (fm.faction !== 'soviet' || fm.kind !== 'sam-battery' || !fm.units.some((u) => !u.destroyed)) continue;
-    const hasSa10 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-10'));
-    const hasSa11 = fm.units.some((u) => !u.destroyed && u.typeId.startsWith('sa-11'));
-    const radiusM = hasSa10 ? 64_000 : hasSa11 ? 32_000 : 24_000;
+    const live = (prefix: string): boolean => fm.units.some((u) => !u.destroyed && u.typeId.startsWith(prefix));
+    const radiusM = live('sa-10') ? 64_000 : live('sa-11') ? 32_000 : live('sa-6') ? 24_000 : live('sa-8') ? 12_000 : 5_000;
+    const at = natoPosition(c, fm);
     rings.push({
       id: `fm-${fm.id}`,
-      name: fm.name,
+      name: at.located ? fm.name : `${fm.name}, reported near here`,
       kind: 'sam',
-      x: fm.x,
-      y: fm.y,
+      x: at.x,
+      y: at.y,
       radiusM,
     });
   }

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0092",
+  "name": "Skitnerød flyplass",
+  "referencePoint": {
+    "lat": 58.983192,
+    "lon": 9.890092,
+    "elevationM": 21.8
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 366,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 58.981611,
+          "lon": 9.889225,
+          "xM": -41863.8,
+          "yM": -101613.7,
+          "elevationM": 16.0
+        },
+        {
+          "id": "20",
+          "lat": 58.984773,
+          "lon": 9.89096,
+          "xM": -41760.2,
+          "yM": -101262.6,
+          "elevationM": 27.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

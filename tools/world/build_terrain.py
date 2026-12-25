@@ -52,7 +52,8 @@ with rasterio.open(dem_path) as ds:
                 continue
             win = Window(c0, r0, c1 - c0, r1 - r0)
             src = ds.read(1, window=win).astype("float32")
-            src = np.where(np.isclose(src, nodata) | (src < -500) | ~np.isfinite(src), np.nan, src)
+            nodata_mask = np.isclose(src, nodata) if nodata is not None else False
+            src = np.where(nodata_mask | (src < -500) | ~np.isfinite(src), np.nan, src)
             if np.isnan(src).all():
                 continue
             tf = ds.window_transform(win)

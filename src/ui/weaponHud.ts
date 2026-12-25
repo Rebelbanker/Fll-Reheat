@@ -1,5 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
-import { DEG, add, angleBetween, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type PackageTotSnapshot, type Vec3 } from '../sim';
+import { DEG, add, angleBetween, isCivilShip, isIdleBridge, length, qRotate, scale, sub, PLAYER, type BomberStatus, type Engagement, type PackageTotSnapshot, type Vec3 } from '../sim';
 import { toThree } from '../render/frames';
 import type { HudRealism } from '../mission/realism';
 
@@ -243,7 +243,7 @@ export class WeaponHud {
       // Show up to 10 nearest live ground/naval targets within 28 NM in Arcade mode.
       const desUid = eng.strike.designatedUid;
       const nearbyGround = eng.strike.ground
-        .filter((g) => !g.destroyed && !g.type.scoring && g.uid !== desUid)
+        .filter((g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g) && g.uid !== desUid)
         .map((g) => ({ g, r: length(sub(g.pos, me.pos)) }))
         .filter((x) => x.r < 52_000)
         .sort((a, b) => a.r - b.r)
@@ -251,7 +251,7 @@ export class WeaponHud {
       for (const { g, r } of nearbyGround) {
         const p = this.project(g.pos, camera);
         if (!p.front || p.x < 12 || p.x > W - 12 || p.y < 12 || p.y > H - 12) continue;
-        const col = g.type.kind === 'sam' || g.type.kind === 'ship' ? 'rgba(255,140,84,0.82)' : 'rgba(255,204,77,0.72)';
+        const col = isCivilShip(g) ? 'rgba(214,224,230,0.8)' : g.type.kind === 'sam' || g.type.kind === 'ship' ? 'rgba(255,140,84,0.82)' : 'rgba(255,204,77,0.72)';
         c.strokeStyle = col;
         c.fillStyle = col;
         c.strokeRect(p.x - 8, p.y - 8, 16, 16);
@@ -463,7 +463,7 @@ export class WeaponHud {
     // F-4J centerline 20mm Vulcan gunpod rounds remaining (Space fires)
     if (eng.playerGunMaxRounds > 0) {
       lines.push({
-        text: `SUU-23/A 20mm Vulcan · ${eng.playerGunRounds} rds (Space)`,
+        text: `${eng.playerGunName} · ${eng.playerGunRounds} rds (Space)`,
         col: eng.playerGunFiring ? GREEN : eng.playerGunRounds === 0 ? AMBER : WHITE,
       });
     }

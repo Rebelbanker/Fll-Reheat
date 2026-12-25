@@ -204,7 +204,7 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
 
     expect(report.destroyedUids).toContain(liveShip!.uid);
     const nextCamp = resolveCampaignTurn(camp, report);
-    expect(nextCamp.turn).toBe(camp.turn + 1);
+    expect(nextCamp.elapsedHours).toBe(camp.elapsedHours + 3);
     expect(nextCamp.score.shipsSunk).toBeGreaterThanOrEqual(1);
     expect(nextCamp.lastDebrief).toBeTruthy();
   }, 15_000);

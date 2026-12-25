@@ -16,38 +16,33 @@ const missionDir = fileURLToPath(new URL('../src/mission/', import.meta.url));
 const tsFiles = (dir: string) => (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'));
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
-const simFiles = tsFiles(simDir);
-const campaignFiles = tsFiles(campaignDir);
-const missionFiles = tsFiles(missionDir);
-
-describe('src/sim stays pure', () => {
-  it('has source files to check', () => expect(simFiles.length).toBeGreaterThan(8));
-  for (const f of simFiles) {
-    it(`${f} has no browser, three.js, clock or random calls`, () => {
-      const code = strip(readFileSync(simDir + f, 'utf8'));
-      expect(code).not.toMatch(/from\s+['"]three/);
-      expect(code).not.toMatch(/from\s+['"][^'"]*\/(render|ui|campaign)\//);
-      expect(code).not.toMatch(/\b(document|window|navigator|requestAnimationFrame|localStorage)\b/);
-      expect(code).not.toMatch(/Math\.random|Date\.now|performance\.now|new Date\(/);
-    });
-  }
+/** The files under `dir` whose code (comments removed) matches any of the patterns, as "file: match". */
+const offenders = (dir: string, banned: RegExp[]) => tsFiles(dir).flatMap((f) => {
+  const code = strip(readFileSync(dir + f, 'utf8'));
+  return banned.flatMap((re) => code.match(re)?.[0] ?? []).map((m) => `${f}: ${m}`);
 });
 
-describe('src/campaign & src/mission respect layer boundaries', () => {
-  for (const f of campaignFiles) {
-    it(`campaign/${f} never imports three, render, or ui`, () => {
-      const code = strip(readFileSync(campaignDir + f, 'utf8'));
-      expect(code).not.toMatch(/from\s+['"]three/);
-      expect(code).not.toMatch(/from\s+['"][^'"]*\/(render|ui)\//);
-    });
-  }
-  for (const f of missionFiles) {
-    it(`mission/${f} never imports three, render, or ui`, () => {
-      const code = strip(readFileSync(missionDir + f, 'utf8'));
-      expect(code).not.toMatch(/from\s+['"]three/);
-      expect(code).not.toMatch(/from\s+['"][^'"]*\/(render|ui)\//);
-    });
-  }
+const THREE = /from\s+['"]three/;
+
+describe('layer boundaries (every source file is read)', () => {
+  it('finds the source folders', () => {
+    for (const dir of [simDir, campaignDir, missionDir]) expect(tsFiles(dir).length, dir).toBeGreaterThan(8);
+  });
+
+  it('src/sim has no browser, three.js, clock or random calls', () => {
+    expect(offenders(simDir, [
+      THREE,
+      /from\s+['"][^'"]*\/(render|ui|campaign)\//,
+      /\b(document|window|navigator|requestAnimationFrame|localStorage)\b/,
+      /Math\.random|Date\.now|performance\.now|new Date\(/,
+    ])).toEqual([]);
+  });
+
+  it('src/campaign and src/mission never import three, render or ui', () => {
+    const banned = [THREE, /from\s+['"][^'"]*\/(render|ui)\//];
+    expect(offenders(campaignDir, banned)).toEqual([]);
+    expect(offenders(missionDir, banned)).toEqual([]);
+  });
 });
 
 describe('content/ referential integrity & preserved invariants', () => {

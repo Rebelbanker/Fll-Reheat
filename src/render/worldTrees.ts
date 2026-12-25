@@ -7,7 +7,7 @@ import type { LoadedWorld } from '../world/loadWorld';
 import { meshHeightAt } from '../world/tileMesh';
 import { SPECIES, TREE_STRIDE, plantTrees, type Species, type TreePlan } from '../world/trees';
 import { SCENERY_PROFILES, treeFarLevelWanted, type SceneryProfile } from '../world/scenery';
-import { FOLIAGE_TINT, treeGeometry } from './treeModels';
+import { treeGeometry, treeThemeById, type TreeBiomeTheme } from './treeModels';
 import { newTreeRange, newTreeSway, swayStrength, treeMaterial } from './treeMaterial';
 import { setTreeShadowSun, shadowQuad, treeShadowMaterial, treeShadowSun } from './treeShadow';
 import { travelDirection } from './oceanSpectrum';
@@ -98,14 +98,27 @@ export class WorldTrees {
   private shadowPools: [TreeShadowPool | null, TreeShadowPool | null] = [null, null];
   private poolOriginX = Number.NaN;
   private poolOriginY = Number.NaN;
+  /** Active theater tree theme (swaps models & tints across the 4 fixed species slots with zero extra draw calls). */
+  readonly theme: TreeBiomeTheme;
   /** Per species: the foliage colour at a tint of 0 and of 1 (linear). */
-  private tint = new Map<Species, [Color, Color]>(
-    ([SPECIES.spruce, SPECIES.pine, SPECIES.larch, SPECIES.birch] as const).map((sp) => [sp, [new Color(FOLIAGE_TINT[sp][0]), new Color(FOLIAGE_TINT[sp][1])]]),
-  );
+  private tint: Map<Species, [Color, Color]>;
   private stat: TreeStats = { batches: 0, drawn: 0, trees: 0, triangles: 0 };
 
   /** `fields` is the terrain's table of decoded ground-cover maps (it fills and empties as the aircraft moves). `profile` is the scenery tier (default: medium). */
-  constructor(private data: LoadedWorld, private sim: World, private fields: Map<number, LandCoverField>, readonly profile: SceneryProfile = SCENERY_PROFILES.medium) {
+  constructor(
+    private data: LoadedWorld,
+    private sim: World,
+    private fields: Map<number, LandCoverField>,
+    readonly profile: SceneryProfile = SCENERY_PROFILES.medium,
+    themeId = 'subarctic',
+  ) {
+    this.theme = treeThemeById(themeId);
+    this.tint = new Map<Species, [Color, Color]>(
+      ([SPECIES.spruce, SPECIES.pine, SPECIES.larch, SPECIES.birch] as const).map((sp) => [
+        sp,
+        [new Color(this.theme.tints[sp][0]), new Color(this.theme.tints[sp][1])],
+      ]),
+    );
     this.range = newTreeRange(profile.treeNearM, profile.treeFarM);
     this.materials = [treeMaterial(0, this.sway, this.range, profile.treeSway), treeMaterial(1, this.sway, this.range)];
     this.shadowMaterials = [treeShadowMaterial(0, this.sunUniform, this.range), treeShadowMaterial(1, this.sunUniform, this.range)];
@@ -121,7 +134,7 @@ export class WorldTrees {
       cur.mesh.dispose();
     }
     const cap = Math.max(cur ? cur.cap * 2 : 8192, needed);
-    const srcGeo = treeGeometry(species, level, this.profile.treeRich);
+    const srcGeo = treeGeometry(species, level, this.profile.treeRich, this.theme.id);
     const geometry = new BufferGeometry();
     for (const [attrName, attr] of Object.entries(srcGeo.attributes)) geometry.setAttribute(attrName, attr);
     if (srcGeo.index) geometry.setIndex(srcGeo.index);

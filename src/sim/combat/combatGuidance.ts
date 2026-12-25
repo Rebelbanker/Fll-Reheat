@@ -3,7 +3,7 @@ import type { Vec3Tuple } from '../aircraft';
 import type { Rng } from '../battle/rng';
 import { nearestPart, type DamageSpec, type DamageState } from './damage';
 import { pnCommand } from './missileFlight';
-import { isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
+import { isCivilShip, isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
 import { PLAYER, type CombatTarget, type MissileInFlight } from './engagementTypes';
 
 // Pure missile guidance, A/G target homing/re-acquisition, and proximity/contact/delay fuze geometry.
@@ -70,7 +70,7 @@ export function updateAgMissileTarget(
     let best: GroundTarget | null = null;
     let bestR = 22_000;
     for (const g of ground) {
-      if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato') continue;
+      if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato' || isCivilShip(g)) continue;
       const d = sub(g.pos, m.st.pos);
       const R = length(d);
       if (R > bestR) continue;

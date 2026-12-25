@@ -1,14 +1,18 @@
-import { ensureCampaignAccounting, type CampaignState } from './engine';
+import { ensureCampaignAccounting, formatCampaignClockForState, withoutRoutePoints, type CampaignState } from './engine';
+import { refreshCampaignWeather } from './campaignWeather';
+import { theaterPackById } from './theaterPacks';
 
 // Campaign Save & Snapshot Manager for Operation Northern Watch (1986).
 // Supports three complementary persistence layers so progress never gets lost in a browser-based sim:
-//   1. Browser multi-slot save library (`localStorage`), including automatic per-turn autosaves.
+//   1. Browser multi-slot save library (`localStorage`), including an autosave after every flight.
 //   2. Direct local `savedmissions/` directory sync via the File System Access API (`showDirectoryPicker`) when available.
 //   3. Universal `.sf2save.json` file export & import (works in all browsers and standalone `file://` Play-SF2-Modern.html).
 
 export const CAMPAIGN_SAVE_FORMAT = 'sf2-northern-watch-save' as const;
 export const CAMPAIGN_SAVE_VERSION = 1 as const;
-export const CAMPAIGN_SAVES_STORAGE_KEY = 'sf2.campaign.saves.v1';
+export const CAMPAIGN_SAVES_STORAGE_KEY = 'sf2.campaign.saves.v2';
+/** Where campaigns with three-hour turns were kept. They do not fit the war clock (ADR-066) and are removed once. */
+const OBSOLETE_KEYS = ['sf2.campaign.v4', 'sf2.campaign.v4.oslo-1986', 'sf2.campaign.saves.v1'] as const;
 export const CAMPAIGN_SAVE_EXT = '.sf2save.json';
 const MAX_BROWSER_SAVES = 24;
 
@@ -60,6 +64,15 @@ export interface FsDirectoryHandle {
   removeEntry(name: string): Promise<void>;
 }
 
+/** Remove the campaigns of the turn-based war from this browser. Nothing else is touched. */
+export function removeObsoleteSaves(): void {
+  try {
+    for (const key of OBSOLETE_KEYS) localStorage.removeItem(key);
+  } catch {
+    /* private window */
+  }
+}
+
 /** Deep-clone a CampaignState safely so modifying live theater state never mutates a stored snapshot. */
 export function cloneCampaignState(c: CampaignState): CampaignState {
   return JSON.parse(JSON.stringify(c)) as CampaignState;
@@ -91,6 +104,7 @@ function normalizeCampaignState(raw: CampaignState): CampaignState {
     if (typeof c.elapsedHours !== 'number') c.elapsedHours = Math.max(0, (c.turn - 1) * 3);
     if (typeof c.territorialWatersBreached !== 'boolean') c.territorialWatersBreached = Boolean(c.hostilitiesOpen);
     if (typeof c.natoReliefArrived !== 'boolean') c.natoReliefArrived = false;
+    if (!c.campaignTempo) c.campaignTempo = 'standard';
     if (!c.squadron) {
       c.squadron = {
         name: 'RAF No. 617 Sqn Detachment (NAS Keflavík)',
@@ -107,6 +121,7 @@ function normalizeCampaignState(raw: CampaignState): CampaignState {
       if (!af.airheadStage) af.airheadStage = af.owner === 'soviet' ? (af.operational ? 'fighter-ops' : 'cratered') : 'none';
       if (af.stageNextHour === undefined) af.stageNextHour = null;
       if (af.repairCompleteHour === undefined) af.repairCompleteHour = null;
+      if (af.siegeAttackerFaction === undefined) af.siegeAttackerFaction = af.owner === 'contested' ? 'soviet' : null;
     }
     for (const tf of c.taskForces) {
       if (typeof tf.anchored !== 'boolean') tf.anchored = false;
@@ -114,10 +129,21 @@ function normalizeCampaignState(raw: CampaignState): CampaignState {
       if (tf.nextOffloadHour === undefined) tf.nextOffloadHour = null;
     }
   }
-  return ensureCampaignAccounting(c);
+  if (!c.campaignTempo) c.campaignTempo = 'standard';
+  const pack = theaterPackById(c.packId);
+  if (c.packId) c.packId = pack.id;
+  for (const af of c.airfields) {
+    if (af.siegeAttackerFaction === undefined) af.siegeAttackerFaction = af.owner === 'contested' ? 'soviet' : null;
+  }
+  const out = ensureCampaignAccounting(c);
+  refreshCampaignWeather(out);
+  return out;
 }
 
-/** Generate a readable default snapshot name for the current theater turn. */
+/** "Day 2, 14:35Z" */
+export const warTime = (c: CampaignState): string => `Day ${c.day}, ${formatCampaignClockForState(c).zuluTime}`;
+
+/** Generate a readable default snapshot name for this moment of the war. */
 export function defaultSaveName(c: CampaignState, label?: string): string {
   const clean = label?.trim();
   if (clean) return clean;
@@ -127,18 +153,20 @@ export function defaultSaveName(c: CampaignState, label?: string): string {
       ? 'Victory'
       : c.status === 'defeat'
         ? 'Evacuation'
+      : c.status === 'stalemate'
+        ? 'Ceasefire'
         : `Phase ${c.phase}`;
-  return `Day ${c.day} Turn ${c.turn} · ${phaseTag}`;
+  return `${warTime(c)} · ${phaseTag}`;
 }
 
-/** Build a filesystem-safe `.sf2save.json` filename from a save name and campaign turn. */
+/** Build a filesystem-safe `.sf2save.json` filename from a save name and the time of the war. */
 export function saveFilename(name: string, c: CampaignState): string {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
-  const prefix = `day${c.day}-t${c.turn}`;
+  const prefix = `day${c.day}-${formatCampaignClockForState(c).zuluTime.replace(':', '').toLowerCase()}`;
   const base = slug && !slug.startsWith(prefix) ? `${prefix}-${slug}` : (slug || `${prefix}-campaign`);
   return `${base}${CAMPAIGN_SAVE_EXT}`;
 }
@@ -171,7 +199,7 @@ export function createCampaignSave(
 
 /** Serialize a CampaignSaveFile to formatted human-readable JSON for disk storage. */
 export function serializeCampaignSave(save: CampaignSaveFile): string {
-  return JSON.stringify(save, null, 2);
+  return JSON.stringify({ ...save, campaign: withoutRoutePoints(save.campaign) }, null, 2);
 }
 
 /**
@@ -221,9 +249,9 @@ export function summarizeSave(save: CampaignSaveFile): string {
   const c = save.campaign;
   const shipsAlive = c.taskForces.reduce((a, tf) => a + tf.ships.filter((s) => !s.destroyed).length, 0);
   const redAirheads = c.airfields.filter((a) => a.owner === 'soviet' && a.operational).length;
-  const status = c.status === 'victory' ? 'VICTORY' : c.status === 'defeat' ? 'DEFEAT' : `Phase ${c.phase}`;
+  const status = c.status === 'victory' ? 'VICTORY' : c.status === 'defeat' ? 'DEFEAT' : c.status === 'stalemate' ? 'CEASEFIRE' : `Phase ${c.phase}`;
   const airheadNote = redAirheads > 0 ? `${redAirheads} Red airhead${redAirheads > 1 ? 's' : ''}` : 'no Red airheads';
-  return `Day ${c.day} · Turn ${c.turn} · ${status} · ${shipsAlive} ships afloat · ${airheadNote} · ${c.score.shipsSunk} sunk / ${c.score.sortiesFlown} sorties`;
+  return `${warTime(c)} · ${status} · ${shipsAlive} ships afloat · ${airheadNote} · ${c.score.shipsSunk} sunk / ${c.score.sortiesFlown} sorties`;
 }
 
 /** Human-friendly timestamp for a save card. */
@@ -260,7 +288,8 @@ function writeBrowserSaves(list: CampaignSaveFile[]): void {
     const trimmed = list
       .slice()
       .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
-      .slice(0, MAX_BROWSER_SAVES);
+      .slice(0, MAX_BROWSER_SAVES)
+      .map((s) => ({ ...s, campaign: withoutRoutePoints(s.campaign) }));
     localStorage.setItem(CAMPAIGN_SAVES_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     /* ignore quota / private-window errors */
@@ -280,11 +309,11 @@ export function deleteBrowserSave(id: string): CampaignSaveFile[] {
   return next;
 }
 
-/** Save an automatic turn checkpoint into the browser save library (overwriting same turn autosave if replayed). */
+/** Save an automatic checkpoint after a flight (a flight flown again overwrites it if it lands in the same minute). */
 export function recordTurnAutosave(campaign: CampaignState, aircraft?: string): CampaignSaveFile {
-  const autoId = `autosave-d${campaign.day}-t${campaign.turn}`;
+  const autoId = `autosave-${Math.round(campaign.elapsedHours * 60)}`;
   const save: CampaignSaveFile = {
-    ...createCampaignSave(campaign, `Autosave · Day ${campaign.day} Turn ${campaign.turn}`, { aircraft, autosave: true }),
+    ...createCampaignSave(campaign, `Autosave · ${warTime(campaign)}`, { aircraft, autosave: true }),
     id: autoId,
   };
   upsertBrowserSave(save);

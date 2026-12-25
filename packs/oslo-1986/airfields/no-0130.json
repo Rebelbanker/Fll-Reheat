@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0130",
+  "name": "Torød Airstrip",
+  "referencePoint": {
+    "lat": 59.183502,
+    "lon": 10.405279,
+    "elevationM": 59.5
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 596,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 59.181051,
+          "lon": 10.403187,
+          "xM": -12236.1,
+          "yM": -79606.5,
+          "elevationM": 54.8
+        },
+        {
+          "id": "20",
+          "lat": 59.185954,
+          "lon": 10.407372,
+          "xM": -11995.1,
+          "yM": -79061.1,
+          "elevationM": 64.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

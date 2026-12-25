@@ -15,6 +15,15 @@ export const DETAIL_POSTS = 641;
 /** Curvature (metres of height per square metre, the Laplacian) that maps to the end of the 0..255 range. */
 export const DETAIL_CURV_RANGE = 0.02;
 
+/** Build C2b: the 10 m near pack (world/d10/, build_detail.py --step 10): spacing and posts per side. Only the near mesh uses it. */
+export const FINE_STEP_M = 10;
+export const FINE_POSTS = 1281;
+
+/** Unpacks a 10 m height file (world/d10/) to metres, rows north first, columns west first. */
+export function decodeFineHeights(bytes: Uint8Array, index: WorldIndex): Promise<Float32Array> {
+  return decodeHeights(bytes, FINE_POSTS, FINE_POSTS, index);
+}
+
 /** Unpacks a detail height file to metres, rows north first, columns west first. */
 export function decodeDetailHeights(bytes: Uint8Array, index: WorldIndex): Promise<Float32Array> {
   return decodeHeights(bytes, DETAIL_POSTS, DETAIL_POSTS, index);

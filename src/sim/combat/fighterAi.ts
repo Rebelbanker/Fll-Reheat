@@ -2,6 +2,7 @@ import { createAiAirframe, flyAiAirframe, type AiAirframe } from '../ai/airframe
 import { newContact, rememberedPosition, spotTimeS, stepContact, type Contact } from '../ai/senses';
 import { stallSpeedMs } from '../ai/hands';
 import type { AircraftSpec } from '../aircraft';
+import { trailSightFactor } from '../contrails';
 import type { RunwaySpec } from '../world';
 import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler, bodyAxes } from '../attitude';
@@ -49,6 +50,24 @@ export interface FighterRadarSpec {
   elFovDeg?: number;
   /** Look-down ground/sea clutter SNR penalty (dB) — 1980s Soviet pulse-Doppler radars suffered heavily over mountains! */
   lookDownClutterDb: number;
+  /**
+   * Flat extra loss (dB) whenever the radar looks down (target below the nose or under 650 m AGL). refRangeM is the
+   * published look-up figure; 1980s radars saw far less against a target below them, and this brings their look-down
+   * range back to about the shorter figures the game used before the radar range review (2026-12-18).
+   */
+  lookDownExtraDb?: number;
+  /**
+   * Extra signal (dB) needed to TRACK (lock, and so launch a radar missile) over what is needed to see a target in search.
+   * Published 1980s figures give track ranges about 0.66-0.75 of search ranges, i.e. about 5-7 dB. Omit = track as soon as seen.
+   */
+  trackSnrDb?: number;
+  /**
+   * Loss (dB) against a target in the rear hemisphere (flying away from the fighter), for radars that had a separate,
+   * much shorter-ranged low-closing-speed tail-chase mode (the MiG-23's "MV" mode). Blended in from the beam to 60 deg off the tail.
+   */
+  tailAspectLossDb?: number;
+  /** Track margin (dB) in that tail-chase mode, if it differs from trackSnrDb. */
+  tailTrackSnrDb?: number;
   /** Extra multipath clutter attenuation (dB) against very-low-level (<120 m AGL) targets over rugged terrain/sea. */
   lowAltMultipathDb?: number;
   /** Zero-Doppler notch blind speed when looking down into surface clutter (m/s). */
@@ -193,11 +212,19 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'Sapfir-23MLA (High Lark)',
     rwrSymbol: '23',
-    refRangeM: 24_000,
-    maxRangeM: 36_000,
+    // Calibrated to the published N003E (export Sapfir-23ML) figures, 2026-12-19, taking a MiG-21 as 3 m2 head-on
+    // (a Tu-16 then comes out at about 10 m2, which fits): search / track in the head-on "BSV" mode 53 / 35 km against a
+    // MiG-21 and 72 / 52 km against a Tu-16; tail-chase "MV" mode 19 / 10.5 km and 24 / 14 km; look-down "BSV-dH" (fighter
+    // at twice the target's height, Tu-16 at 2.5-5 km) 54 / 39.5 km. Low-level look-down is not published: the clutter
+    // figure keeps it where the game had it (weak, as these radars were) against a jet on the deck over land.
+    refRangeM: 62_000,
+    maxRangeM: 80_000,
     fovDeg: 52,
     elFovDeg: 22,
-    lookDownClutterDb: 11.5,
+    lookDownClutterDb: 25.0,
+    trackSnrDb: 6.4,
+    tailAspectLossDb: 18.5,
+    tailTrackSnrDb: 9.8,
     lowAltMultipathDb: 9.0,
     notchMs: 30,
     ecmVulnScale: 1.0,
@@ -244,11 +271,13 @@ export const MIG29_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'N019 Rubin (Slot Back)',
     rwrSymbol: '29',
-    refRangeM: 34_000,
-    maxRangeM: 52_000,
+    refRangeM: 66_000,
+    maxRangeM: 110_000,
     fovDeg: 60,
     elFovDeg: 28,
-    lookDownClutterDb: 8.5,
+    lookDownClutterDb: 17.7, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 6.0,
+    tailAspectLossDb: 8.0,
     lowAltMultipathDb: 6.5,
     notchMs: 26,
     ecmVulnScale: 0.9,
@@ -294,11 +323,13 @@ export const SU27_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'N001 Mech (Slot Back II)',
     rwrSymbol: '27',
-    refRangeM: 44_000,
-    maxRangeM: 68_000,
+    refRangeM: 72_000,
+    maxRangeM: 150_000,
     fovDeg: 60,
     elFovDeg: 32,
-    lookDownClutterDb: 7.5,
+    lookDownClutterDb: 14.3, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 6.0,
+    tailAspectLossDb: 7.0,
     lowAltMultipathDb: 5.5,
     notchMs: 25,
     ecmVulnScale: 0.85,
@@ -345,11 +376,13 @@ export const MIG31_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'RP-31 Zaslon PESA',
     rwrSymbol: '31',
-    refRangeM: 68_000,
-    maxRangeM: 105_000,
+    refRangeM: 140_000,
+    maxRangeM: 200_000,
     fovDeg: 70,
     elFovDeg: 45,
-    lookDownClutterDb: 5.5,
+    lookDownClutterDb: 15.5, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 5.5,
+    tailAspectLossDb: 6.0,
     lowAltMultipathDb: 4.5,
     notchMs: 22,
     ecmVulnScale: 0.7,
@@ -387,11 +420,12 @@ export const LIGHTNING_F6_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'AI.23B Airpass',
     rwrSymbol: 'AI',
-    refRangeM: 18_000,
-    maxRangeM: 28_000,
+    refRangeM: 28_000,
+    maxRangeM: 45_000,
     fovDeg: 45,
     elFovDeg: 25,
-    lookDownClutterDb: 15.0, // 1960s non-look-down radar!
+    lookDownClutterDb: 21.1, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 6.2,
     lowAltMultipathDb: 11.0,
     notchMs: 35,
     ecmVulnScale: 1.0,
@@ -424,11 +458,13 @@ export const F15C_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'AN/APG-63',
     rwrSymbol: '15',
-    refRangeM: 76_000,
-    maxRangeM: 120_000,
+    refRangeM: 100_000,
+    maxRangeM: 160_000,
     fovDeg: 60,
     elFovDeg: 55,
-    lookDownClutterDb: 2.5,
+    lookDownClutterDb: 6.3, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 3.9,
+    tailAspectLossDb: 4.0,
     lowAltMultipathDb: 2.5,
     notchMs: 18,
     ecmVulnScale: 0.65,
@@ -464,11 +500,13 @@ export const TORNADO_F3_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'AI.24 Foxhunter',
     rwrSymbol: 'F3',
-    refRangeM: 64_000,
-    maxRangeM: 110_000,
+    refRangeM: 95_000,
+    maxRangeM: 160_000,
     fovDeg: 60,
     elFovDeg: 45,
-    lookDownClutterDb: 5.0,
+    lookDownClutterDb: 10.5, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 4.5,
+    tailAspectLossDb: 5.0,
     lowAltMultipathDb: 4.5,
     notchMs: 22,
     ecmVulnScale: 0.78,
@@ -504,11 +542,13 @@ export const F4J_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'AN/AWG-10',
     rwrSymbol: 'F4',
-    refRangeM: 38_000,
-    maxRangeM: 60_000,
+    refRangeM: 70_000,
+    maxRangeM: 110_000,
     fovDeg: 55,
     elFovDeg: 32,
-    lookDownClutterDb: 7.5,
+    lookDownClutterDb: 16.0, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 5.0,
+    tailAspectLossDb: 6.0,
     lowAltMultipathDb: 6.0,
     notchMs: 26,
     ecmVulnScale: 0.88,
@@ -544,11 +584,12 @@ export const SEA_HARRIER_FIGHTER_SPEC: FighterAiSpec = {
   radar: {
     name: 'Ferranti Blue Fox',
     rwrSymbol: 'SH',
-    refRangeM: 22_000,
-    maxRangeM: 35_000,
+    refRangeM: 35_000,
+    maxRangeM: 55_000,
     fovDeg: 55,
     elFovDeg: 28,
-    lookDownClutterDb: 12.5,
+    lookDownClutterDb: 19.0, // low-level look-down range over land kept where it was before the 2026-12 range review
+    trackSnrDb: 6.0,
     lowAltMultipathDb: 8.5,
     notchMs: 32,
     ecmVulnScale: 0.95,
@@ -591,7 +632,10 @@ function levelUpFromFwd(fwd: Vec3): Vec3 {
 }
 
 export interface FighterRadarCheck {
+  /** Seen in search (shown to the AI as a contact). */
   detected: boolean;
+  /** Strong enough to track (lock and guide a radar missile); never true unless detected. */
+  tracked: boolean;
   rangeM: number;
   offNoseDeg: number;
   snr: number;
@@ -622,28 +666,28 @@ export function evaluateFighterRadar(
   const to = sub(targetPos, fighterPos);
   const R = length(to);
   if (R < 250 || R > radar.maxRangeM) {
-    return { detected: false, rangeM: R, offNoseDeg: 180, snr: 0, lookDown: false, blockedBy: 'range' };
+    return { detected: false, tracked: false, rangeM: R, offNoseDeg: 180, snr: 0, lookDown: false, blockedBy: 'range' };
   }
   const dir = { x: to.x / R, y: to.y / R, z: to.z / R };
   const cosOff = clamp(dot(fighterFwd, dir), -1, 1);
   const offNoseDeg = Math.acos(cosOff) / DEG;
   if (offNoseDeg > radar.fovDeg) {
-    return { detected: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'cone' };
+    return { detected: false, tracked: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'cone' };
   }
   // Vertical elevation bar limit (1980s Soviet radars like Sapfir-23MLA had narrow ±22° elevation arcs!)
   const fighterPitchDeg = Math.asin(clamp(fighterFwd.z, -1, 1)) / DEG;
   const targetElevDeg = Math.asin(clamp(dir.z, -1, 1)) / DEG;
   const relElDeg = Math.abs(targetElevDeg - fighterPitchDeg);
   if (radar.elFovDeg !== undefined && relElDeg > radar.elFovDeg) {
-    return { detected: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'cone' };
+    return { detected: false, tracked: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'cone' };
   }
 
   const horiz = Math.hypot(to.x, to.y);
   if (horiz > horizonDistanceM(Math.max(0, fighterPos.z), Math.max(0, targetPos.z), K_RADAR)) {
-    return { detected: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'horizon' };
+    return { detected: false, tracked: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'horizon' };
   }
   if (opts.los && !lineOfSight(opts.los, fighterPos, targetPos, { k: K_RADAR }).clear) {
-    return { detected: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'terrain' };
+    return { detected: false, tracked: false, rangeM: R, offNoseDeg, snr: 0, lookDown: false, blockedBy: 'terrain' };
   }
 
   const targetGround = Math.max(0, opts.los ? opts.los.heightAt(targetPos.x, targetPos.y) : opts.groundAt(targetPos.x, targetPos.y));
@@ -656,12 +700,18 @@ export function evaluateFighterRadar(
   const rr = R / radar.refRangeM;
   let snr = rcsScale / Math.max(rr * rr * rr * rr, 1e-9);
 
+  // Tail-chase mode: a target flying away from the fighter (rear hemisphere) is seen much closer in (MiG-23 "MV" mode).
+  const tSpeed = length(targetVel);
+  const awayCos = tSpeed > 1 ? -dot(targetVel, dir) / tSpeed : 0; // 1 = flying straight at the fighter, -1 = straight away
+  const tailFrac = radar.tailAspectLossDb ? clamp(-awayCos / 0.5, 0, 1) : 0;
+  if (tailFrac > 0) snr *= 10 ** (-(radar.tailAspectLossDb! * tailFrac) / 10);
+
   // Real 1980s look-down clutter + very-low-level multipath degradation (worse over rugged land & sea skimmers!)
   if (lookDown) {
     const overLand = targetGround > 2;
     const aglSeverity = clamp(1 - targetAgl / 750, 0.25, 1.0);
     const landBonus = overLand ? 1.25 : 0.85;
-    const clutterDb = radar.lookDownClutterDb * aglSeverity * landBonus;
+    const clutterDb = radar.lookDownClutterDb * aglSeverity * landBonus + (radar.lookDownExtraDb ?? 0);
     const multipathDb = targetAgl < 350 ? (radar.lowAltMultipathDb ?? 6.0) * clamp((350 - targetAgl) / 230, 0, 1) : 0;
     snr *= 10 ** (-(clutterDb + multipathDb) / 10);
 
@@ -671,7 +721,7 @@ export function evaluateFighterRadar(
     // Note: ground-clutter notch happens when target's absolute radial velocity wrt radar approaches 0 (beaming!)
     const targetRadialToFighter = Math.abs(dot(targetVel, dir));
     if (targetSpeed > 40 && (targetRadialToFighter < radar.notchMs || radialVel < radar.notchMs * 0.55)) {
-      return { detected: false, rangeM: R, offNoseDeg, snr: 0, lookDown, blockedBy: 'notch' };
+      return { detected: false, tracked: false, rangeM: R, offNoseDeg, snr: 0, lookDown, blockedBy: 'notch' };
     }
   }
 
@@ -694,8 +744,11 @@ export function evaluateFighterRadar(
   }
 
   const detected = snr >= 1.0;
+  const trackDb = (radar.trackSnrDb ?? 0) + tailFrac * ((radar.tailTrackSnrDb ?? radar.trackSnrDb ?? 0) - (radar.trackSnrDb ?? 0));
+  const tracked = detected && snr >= 10 ** (trackDb / 10);
   return {
     detected,
+    tracked,
     rangeM: R,
     offNoseDeg,
     snr,
@@ -802,7 +855,7 @@ export function evaluateFighterVisual(
     targetVisualAreaM2?: number;
     sunDir?: Vec3;
     visibilityFrac?: number;
-    /** Thickness of the target's condensation trail (0..1). Left out: guessed from its height. */
+    /** How plainly the target's condensation trail shows it, 0..1 (contrails.ts). */
     contrail?: number;
     los: LosTerrain | null;
     groundAt?: (x: number, y: number) => number;
@@ -850,8 +903,7 @@ export function evaluateFighterVisual(
   const sunZ = opts.sunDir?.z ?? 0.5;
   const dayScale = daylightVisualFactor(sunZ, Boolean(opts.targetInReheat));
   const sizeScale = visualSizeFactor(opts.targetVisualAreaM2);
-  const contrail = opts.contrail ?? (targetPos.z >= 7_800 ? 1 : 0);
-  const contrailScale = sunZ > 0.0 ? 1 + 0.28 * clamp(contrail, 0, 1) : 1.0;
+  const contrailScale = trailSightFactor(sunZ, opts.contrail);
   let sunGlare = false;
   let glareScale = 1.0;
   if (opts.sunDir && sunZ > 0.05) {
@@ -1715,6 +1767,8 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       })
     : null;
   const radarDetected = Boolean(radarCheck?.detected) && (inp.acquired?.radar ?? true);
+  // Seen in search is not yet a lock: a radar missile needs the radar to TRACK, which happens closer in (trackSnrDb).
+  const radarTracked = radarDetected && Boolean(radarCheck?.tracked);
   st.coarseSearchActive = coarseGci && !radarDetected && !irstDetected && !visualDetected;
 
   st.gciAlerted = inp.hostilitiesOpen && gciDetected && !bingo && !outOfWeapons && !pastLeash;
@@ -1804,7 +1858,7 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   if (st.mode !== prevMode) out.modeChanged = st.mode;
   if (st.mode !== 'defensive') st.mask = null;
 
-  st.radarLocked = radarDetected && (st.mode === 'intercept' || st.mode === 'dogfight');
+  st.radarLocked = radarTracked && (st.mode === 'intercept' || st.mode === 'dogfight');
   st.irstLocked = irstDetected && (st.mode === 'intercept' || st.mode === 'dogfight');
   st.illuminating = st.radarLocked && Boolean(inp.sarhMissileInFlight);
 

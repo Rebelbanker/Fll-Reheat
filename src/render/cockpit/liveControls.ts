@@ -1,13 +1,21 @@
 import {
-  BoxGeometry, CanvasTexture, CylinderGeometry, Group, LinearFilter, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry, type Material,
+  BoxGeometry, CanvasTexture, CylinderGeometry, Group, LinearFilter, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, SphereGeometry, type Material, type Vector3,
 } from 'three';
-import type { Panel } from './panel';
+
+/** What a control needs to know of the panel it sits on. */
+export interface PanelFace {
+  readonly right: Vector3;
+  readonly up: Vector3;
+  readonly normal: Vector3;
+  /** The point at (u, v) on the face, `w` metres proud of it. */
+  at(u: number, v: number, w?: number): Vector3;
+}
 
 // Controls that move and lamps that change (build W1): the terrain-following and armament switches on the consoles. Everything else on the
 // panels is painted once and merged; these are separate small objects so they can be turned and redrawn as the switches change.
 
 /** A group sitting on a panel's face at (u, v), `w` metres proud, turned to the panel's own axes (x right, y up, z out of the face). */
-function onPanel(panel: Panel, u: number, v: number, w = 0): Group {
+function onPanel(panel: PanelFace, u: number, v: number, w = 0): Group {
   const g = new Group();
   g.position.copy(panel.at(u, v, w));
   g.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(panel.right, panel.up, panel.normal));
@@ -21,7 +29,7 @@ export interface LiveToggle {
 }
 
 /** A bat-handle toggle's lever. The base (and any guard) are painted by `panel.toggle(u, v, null, guard)`. */
-export function liveToggle(panel: Panel, u: number, v: number, metal: Material): LiveToggle {
+export function liveToggle(panel: PanelFace, u: number, v: number, metal: Material): LiveToggle {
   const group = onPanel(panel, u, v, 0.005);
   const lever = new Group();
   const stem = new Mesh(new CylinderGeometry(0.0016, 0.0024, 0.02, 8).rotateX(Math.PI / 2), metal);
@@ -42,33 +50,6 @@ export function liveToggle(panel: Panel, u: number, v: number, metal: Material):
   };
 }
 
-export interface LiveKnob {
-  group: Group;
-  /** Degrees clockwise from straight up. */
-  set(angleDeg: number): void;
-}
-
-/** A round knob with a white index line. */
-export function liveKnob(panel: Panel, u: number, v: number, r: number, h: number, knob: Material, white: Material): LiveKnob {
-  const group = onPanel(panel, u, v, 0);
-  const skirt = new Mesh(new CylinderGeometry(r * 1.12, r * 1.18, h * 0.35, 12).rotateX(Math.PI / 2), knob);
-  skirt.position.z = h * 0.175;
-  const cap = new Mesh(new CylinderGeometry(r * 0.86, r, h * 0.65, 12).rotateX(Math.PI / 2), knob);
-  cap.position.z = h * 0.35 + h * 0.325;
-  const index = new Mesh(new BoxGeometry(r * 0.16, r * 0.9, 0.0012), white);
-  index.position.set(0, r * 0.45, h + 0.0004);
-  group.add(skirt, cap, index);
-  let last: number | null = null;
-  return {
-    group,
-    set(angleDeg) {
-      if (angleDeg === last) return;
-      last = angleDeg;
-      group.rotation.z = -(angleDeg * Math.PI) / 180;
-    },
-  };
-}
-
 export interface LiveLine { t: string; c?: string }
 
 /** A small lit window on a panel that shows a few lines of words, redrawn only when they change. */
@@ -78,7 +59,7 @@ export class LiveText {
   private readonly texture: CanvasTexture;
   private key = '';
 
-  constructor(panel: Panel, u: number, v: number, readonly wM: number, readonly hM: number, private readonly ppm = 1400, private readonly bg = '#070503') {
+  constructor(panel: PanelFace, u: number, v: number, readonly wM: number, readonly hM: number, private readonly ppm = 1400, private readonly bg = '#070503') {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(wM * ppm);
     canvas.height = Math.round(hM * ppm);
@@ -125,7 +106,7 @@ export class LiveText {
 }
 
 /** An invisible click target over a patch of panel. `token` is what `click` returns: a message, or `do:<action>` for the main loop to carry out. */
-export function clickPad(panel: Panel, u: number, v: number, w: number, h: number, token: string | (() => string | null), label?: string): Mesh {
+export function clickPad(panel: PanelFace, u: number, v: number, w: number, h: number, token: string | (() => string | null), label?: string): Mesh {
   const pick = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ visible: false }));
   const g = onPanel(panel, u, v, 0.012);
   pick.position.copy(g.position);

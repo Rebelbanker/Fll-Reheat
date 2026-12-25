@@ -383,12 +383,15 @@ const gpuWorley3D = Fn(([uvw, period, seed]: [TslVal, TslVal, TslVal]) => {
   const c = floor(x);
   const f = x.sub(c);
   const minD2 = float(10.0).toVar();
+  // Each count is copied into a variable (toVar) before the loop inside it starts: all three loops call their counter `i` in the finished shader,
+  // so without the copy the innermost one was read three times. Only 3 of the 27 neighbours were then looked at, on the diagonal, which cut
+  // the heaps off along the edges of the cells: square clouds with straight sides, and a grid under the anvils.
   Loop(3, ({ i: iz }) => {
-    const dz = float(iz).sub(1.0);
+    const dz = float(iz).sub(1.0).toVar();
     Loop(3, ({ i: iy }) => {
-      const dy = float(iy).sub(1.0);
+      const dy = float(iy).sub(1.0).toVar();
       Loop(3, ({ i: ix }) => {
-        const dx = float(ix).sub(1.0);
+        const dx = float(ix).sub(1.0).toVar();
         const offset = vec3(dx, dy, dz);
         const nCell = mod(c.add(offset).add(period), period);
         const pt = float(0.05).add(gpuHash3(nCell, seed).mul(0.90));
@@ -401,6 +404,50 @@ const gpuWorley3D = Fn(([uvw, period, seed]: [TslVal, TslVal, TslVal]) => {
   return pow(float(1.0).sub(d), 1.35);
 });
 
+const MIP_WGSL = /* wgsl */ `
+@group(0) @binding(0) var src: texture_3d<f32>;
+@group(0) @binding(1) var dst: texture_storage_3d<rgba8unorm, write>;
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id >= textureDimensions(dst))) { return; }
+  var sum = vec4f(0.0);
+  for (var k = 0u; k < 8u; k++) {
+    sum += textureLoad(src, id * 2u + vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u), 0);
+  }
+  textureStore(dst, id, sum / 8.0);
+}`;
+
+/**
+ * Fills the smaller copies (mip levels) of 3D textures made by a compute shader; three.js r180 cannot do that for 3D textures. Without them far
+ * cloud reads single points of the finest noise, which gives crumbs and grain at its edges, and is slower.
+ */
+function fillMips3D(renderer: WebGPURenderer, textures: Storage3DTexture[]): void {
+  const backend = renderer.backend as unknown as { device: GPUDevice; get(t: Storage3DTexture): { texture: GPUTexture } };
+  const { device } = backend;
+  const pipeline = device.createComputePipeline({
+    label: 'cloud-noise-mips',
+    layout: 'auto',
+    compute: { module: device.createShaderModule({ code: MIP_WGSL }), entryPoint: 'main' },
+  });
+  const encoder = device.createCommandEncoder({ label: 'cloud-noise-mips' });
+  for (const t of textures) {
+    const gpu = backend.get(t).texture;
+    for (let level = 1; level < gpu.mipLevelCount; level++) {
+      const view = (baseMipLevel: number) => gpu.createView({ dimension: '3d', baseMipLevel, mipLevelCount: 1 });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: view(level - 1) }, { binding: 1, resource: view(level) }],
+      }));
+      const groups = Math.ceil(Math.max(gpu.width >> level, 1) / 4);
+      pass.dispatchWorkgroups(groups, groups, groups);
+      pass.end();
+    }
+  }
+  device.queue.submit([encoder.finish()]);
+}
+
 function makeStorage3D(size: number): Storage3DTexture {
   const tex = new Storage3DTexture(size, size, size);
   tex.format = RGBAFormat;
@@ -408,9 +455,9 @@ function makeStorage3D(size: number): Storage3DTexture {
   tex.wrapS = RepeatWrapping;
   tex.wrapT = RepeatWrapping;
   tex.wrapR = RepeatWrapping;
-  tex.minFilter = LinearFilter;
+  tex.minFilter = LinearMipmapLinearFilter;
   tex.magFilter = LinearFilter;
-  tex.generateMipmaps = false;
+  tex.generateMipmaps = true; // makes room for the smaller copies; fillMips3D fills them
   return tex;
 }
 
@@ -428,6 +475,10 @@ export function upgradeCloudVolumesWebGPU(renderer: WebGPURenderer, vols: CloudV
     const detailSize = 64;
     const shapeTex = makeStorage3D(shapeSize);
     const detailTex = makeStorage3D(detailSize);
+    for (const t of [shapeTex, detailTex]) {
+      renderer.initTexture(t);
+      t.generateMipmaps = false; // the room is made now; left on, three.js would try to fill it in its 2D way and fail with thousands of GPU errors
+    }
 
     const shapeKernel = Fn(() => {
       const idx = instanceIndex;
@@ -488,6 +539,7 @@ export function upgradeCloudVolumesWebGPU(renderer: WebGPURenderer, vols: CloudV
 
     renderer.compute(shapeKernel);
     renderer.compute(detailKernel);
+    fillMips3D(renderer, [shapeTex, detailTex]);
 
     vols.shape.dispose();
     vols.detail.dispose();

@@ -16,6 +16,8 @@ export interface RunwayStartOptions {
   offsetM?: number;
   /** What it carries (from the chosen loadout). */
   stores?: StoresEffect;
+  /** Optional ISA temperature offset (K). */
+  deltaT?: number;
 }
 
 /** Create a simulation parked on the runway, settled onto its wheels, engines at idle, parking brake on. */
@@ -46,6 +48,7 @@ export function startOnRunway(spec: AircraftSpec, world: World, runway: RunwaySp
     gearDown: true,
     throttle: 0,
     stores: opts.stores,
+    deltaT: opts.deltaT,
   });
   const parked: ControlInput = { ...neutralInput(), parkingBrake: true, flapSetting: opts.flapSetting ?? 1 };
   for (let i = 0; i < 400; i++) sim.step(parked); // four seconds to settle onto the struts
@@ -68,6 +71,8 @@ export interface AirStartOptions {
   throttle?: number;
   /** What it carries (from the chosen loadout): heavier and draggier needs more throttle. */
   stores?: StoresEffect;
+  /** Optional ISA temperature offset (K). */
+  deltaT?: number;
 }
 
 /** Seconds flown at each trial throttle when working out the trim. Long enough to see an acceleration, short enough to cost nothing. */
@@ -96,6 +101,7 @@ export function trimThrottle(spec: AircraftSpec, world: World, opts: Omit<AirSta
   const initial = {
     pos: { x: opts.x, y: opts.y, z: opts.altitudeMslM }, heading: opts.headingRad, speed: opts.speedMs, fuelKg: opts.fuelKg, gearDown: false, flapSetting: 0,
     stores: opts.stores,
+    deltaT: opts.deltaT,
   };
   const speedGain = (throttle: number): number => {
     const sim = new Simulation(spec, calm, { ...initial, throttle });
@@ -128,6 +134,7 @@ export function startAirborne(spec: AircraftSpec, world: World, opts: AirStartOp
     flapSetting: 0,
     throttle,
     stores: opts.stores,
+    deltaT: opts.deltaT,
   });
 }
 

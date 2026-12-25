@@ -19,16 +19,20 @@
   },
   "aero": {
     "alphaZeroDeg": -1.2,
-    "clAlphaPerRad": [[0, 3.35], [0.6, 3.45], [0.9, 3.55], [1.05, 3.25], [1.3, 2.75], [1.6, 2.35], [2.0, 2.05], [2.4, 1.85]],
+    "clAlphaPerRad": [[0, 2.45], [0.6, 2.55], [0.9, 2.8], [1.05, 2.75], [1.3, 2.5], [1.6, 2.25], [2.0, 2.0], [2.4, 1.85]],
+    "vortexLift": [[0, 2.0], [0.9, 2.0], [1.4, 0]],
     "alphaStallDeg": 27,
     "stallBlendDeg": 2.5,
     "cd0": [[0, 0.0118], [0.6, 0.0122], [0.85, 0.0132], [0.95, 0.0168], [1.05, 0.026], [1.2, 0.029], [1.35, 0.034], [1.5, 0.036], [1.7, 0.035], [2.0, 0.031], [2.4, 0.027], [3.0, 0.026]],
     "inducedK": [[0, 0.185], [0.8, 0.195], [0.9, 0.2], [1.05, 0.24], [1.3, 0.26], [1.8, 0.285], [2.4, 0.3]],
+    "highAlpha": { "buffetDeg": [12, 18], "departDeg": [18, 25], "spinRateDegPerS": 55, "spinPitchUp": 0.12, "fullEnvelopeExtraDeg": 5 },
+    "flapBlow": { "idle": 0.8, "full": 1.2 },
+    "inducedHard": { "fromCl": 0.3, "k": 0.5 },
     "cdGear": 0.02,
     "flaps": [
       { "name": "UP", "dCl": 0, "dCd": 0, "kInduced": 0.08, "dCm": 0, "thrustLoss": 0 },
-      { "name": "TAKEOFF", "dCl": 0.88, "dCd": 0.022, "kInduced": 0.08, "dCm": -0.055, "thrustLoss": 0.03 },
-      { "name": "LAND", "dCl": 1.08, "dCd": 0.072, "kInduced": 0.08, "dCm": -0.065, "thrustLoss": 0.06 }
+      { "name": "TAKEOFF", "dCl": 0.8, "dCd": 0.022, "kInduced": 0.08, "dCm": -0.055, "thrustLoss": 0.03 },
+      { "name": "LAND", "dCl": 0.95, "dCd": 0.072, "kInduced": 0.08, "dCm": -0.065, "thrustLoss": 0.06 }
     ],
     "cyBetaPerRad": -0.8,
     "cyDeltaRPerRad": 0.12,
@@ -125,6 +129,8 @@
   },
   "assist": {
     "nzMax": 6.6,
+    "nzMaxHeavy": 5,
+    "heavyStoresKg": 5000,
     "nzMin": -3.3,
     "alphaLimitDeg": 20,
     "rollRateMaxDegPerS": 110,
@@ -149,7 +155,6 @@
   "limits": {
     "machMax": 2.35,
     "vmoKias": 900,
-    "overstress": { "excessFrac": 0.12, "failTimeS": 45 },
     "maxTouchdownSinkMs": 5.5,
     "maxGearSpeedMs": 140
   },
@@ -516,11 +521,6 @@
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
-      "fields": ["limits.overstress.excessFrac", "limits.overstress.failTimeS"],
-      "status": "estimated",
-      "note": "What happens past the 900 KIAS limit: the airframe accumulates irreversible structural overstress at a rate growing with the square of excess speed. At 12 percent over the limit (1,008 KIAS / Mach 1.52 at sea level) it breaks up in 45 seconds; at 6 percent over (~954 KIAS / Mach 1.44) it survives ~3 minutes for desperate combat dashes, while holding full reheat indefinitely on the deck with assist off will still overstress the airframe."
-    },
-    {
       "fields": ["assist.overspeedBandKt", "assist.overspeedLeadS"],
       "status": "estimated",
       "note": "With stability assist on, the throttle limiter closes from full to idle over the last 12 knots below 900 KIAS, judged 2.5 seconds ahead along current acceleration, settling smoothly around 888-892 KIAS (~Mach 1.34-1.35 on the deck) with zero overshoot or airframe damage. With assist off, nothing holds the throttle back."
@@ -530,6 +530,11 @@
       "status": "cited",
       "note": "+6.6 g and -3.3 g, quoted from the BAC TSR.2 Weapons System brochure in a public forum thread (secondary source).",
       "url": "https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611"
+    },
+    {
+      "fields": ["assist.nzMaxHeavy", "assist.heavyStoresKg"],
+      "status": "estimated",
+      "note": "No published figure for a loaded aircraft. The limit eases from 6.6 g clean to 5 g with five tonnes of stores (agreed with Alex, 2026-12-22)."
     },
     {
       "fields": ["mass.referenceMassKg", "mass.defaultFuelKg"],
@@ -545,6 +550,11 @@
       "fields": ["aero.cd0", "aero.inducedK"],
       "status": "estimated",
       "note": "What-if 1980s drag. Alex's direction (2026-11-19): the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. A commit of 2026-11-27 cut supersonic zero-lift drag by up to 45 percent, which allowed dry flight at about Mach 2.3; Alex chose to restore the supercruise limit (2026-12-04, option A: realistic drag). Zero-lift drag only: below Mach 0.95 the low values of 2026-11-27 are kept (so subsonic range is unchanged), from Mach 1.05 to 1.35 it rises to 0.026 to 0.034, peaks at 0.036 at Mach 1.5 and falls to 0.031 at Mach 2 and 0.027 at Mach 2.4. Induced drag and lift were not changed. Checked in the sim on a standard day: dry level top speed Mach 1.19 on the deck, 1.23 at 3,000 m, 1.27 at 6,000 m and 1.30 at 9,000 and 11,000 m (about 31 t); dry thrust stays below 93 percent of drag everywhere above Mach 1.45, even at 26 t. Full reheat still reaches Mach 2.35. Clean, 900 knots indicated on the deck now needs reheat (dry reaches about 785 knots). Mach 2 cruise range is about 1,500 to 2,000 km. No published TSR-2 drag data exists."
+    },
+    {
+      "fields": ["aero.clAlphaPerRad", "aero.vortexLift", "aero.inducedHard", "aero.flapBlow", "aero.highAlpha", "aero.flaps"],
+      "status": "estimated",
+      "note": "Build fh3 (2026-12-23), ADR-050. Lift slope of a 60 degree delta of aspect ratio 2 plus vortex lift that grows with the square of the angle of attack; extra drag above a wing lift coefficient of 0.3; blown flap lift 0.80 for take-off and 0.95 for landing at medium power, times flapBlow (0.8 at idle to 1.2 at full dry power, ADR-067), because the flaps are fed with compressor air. Chosen so the final approach at 140 to 150 kt is about 9 degrees angle of attack, take-off is near 160 kt, and hard turns cost speed. highAlpha (ADR-051): no TSR-2 figures were found; the angles are chosen after how the F-111 and Tornado are described, milder because of the delta wing and large all-moving tail. Straight-line speed and range figures are unchanged."
     },
     {
       "fields": ["aero.*"],

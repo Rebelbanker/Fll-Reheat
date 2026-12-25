@@ -15,9 +15,8 @@ import { newEngine, stepEngine, computeEngineOutput } from '../src/sim/engine';
 
 const root = new URL('..', import.meta.url).pathname;
 export const spec: AircraftSpec = parseAircraft(JSON.parse(readFileSync(root + 'content/aircraft/tsr2/aircraft.json', 'utf8')));
-// These scans fly past the 800 kt indicated structural limit on purpose, to see what the engines and the drag allow, so the airframe is not
-// allowed to break up here. (The limit and the breakup are tested in tests/structure.test.ts.)
-spec.limits.overstress.failTimeS = Infinity;
+// These scans fly past the 800 kt indicated structural limit on purpose, to see what the engines and the drag allow, and the airframe allows it.
+// (The limit itself is tested in tests/structure.test.ts.)
 spec.assist.overspeedBandKt = 0; // no assist throttle limiter either: this tool measures what the airframe and engines can do
 const airfield = JSON.parse(readFileSync(root + 'content/airfields/bikf.json', 'utf8'));
 const runway: RunwaySpec = { id: airfield.runways[0].id, widthM: airfield.runways[0].widthM, ends: airfield.runways[0].ends };

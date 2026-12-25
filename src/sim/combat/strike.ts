@@ -5,6 +5,7 @@ import { clamp, dot, length, normalize, scale, sub, type Quat, type Vec3 } from 
 import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
 import { blastKpa, poisson } from './damage';
+import { alongBridgeM, bridgeGap, bridgeLengthM, isIdleBridge } from './bridges';
 import { burstOnGround, canDeployTuchaSmoke, insideFootprint, isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
 
 // The bomber's side of the fight (build W1): choosing a bomb, the bay doors, the master arm switch, releasing a ripple of bombs, bombs falling,
@@ -15,6 +16,27 @@ import { burstOnGround, canDeployTuchaSmoke, insideFootprint, isMobileSamType, s
 export const RIPPLE_COUNTS = [1, 2, 3, 4, 6, 99] as const;
 export const RIPPLE_INTERVALS_S = [0.1, 0.2, 0.3, 0.5, 1.0] as const;
 export const rippleWords = (n: number): string => (n >= 99 ? 'ALL' : String(n));
+
+/** The pull-up the toss cue is worked out for: this many g, up to this climb, starting this long after the cue. */
+const TOSS_PULL_G = 4;
+const TOSS_CLIMB_RAD = (35 * Math.PI) / 180;
+const TOSS_REACTION_S = 0.8;
+
+/** Steering for a toss attack, shown on the head-up display. */
+export interface TossCue {
+  /** Running in; pull up now; climbing towards the release; gone past the target. */
+  phase: 'run' | 'pull' | 'release' | 'passed';
+  /** Seconds until the pull-up. */
+  pullInS: number;
+  /** Seconds until the release at the present speed and climb. */
+  releaseInS: number;
+  /** The target is this far to the right of the track, metres. */
+  acrossM: number;
+  rangeM: number;
+  /** Pointing closely enough at the target for the bombs to go. */
+  lined: boolean;
+  armed: boolean;
+}
 
 /** The bay doors take this long to go from shut to fully open (s), and stay open this long after a bomb run if the release opened them. */
 export const BAY_TRAVEL_S = 1.6;
@@ -35,6 +57,8 @@ const JET_KILL_HITS = 4;
 const SELF_REACH_M = 500;
 
 const MAX_BOMB_FLIGHT_S = 240;
+/** Whether a store hangs on this pylon, straight or on the pylon's multiple rack. */
+const onPylon = (c: CarriedStore, pylonId: string): boolean => c.station.id === pylonId || c.rackGroupId === pylonId;
 const isBombClass = (c: WeaponClass): boolean => c === 'bomb' || c === 'bomb-retarded' || c === 'lgb' || c === 'cluster';
 
 export type StrikeEvent =
@@ -89,6 +113,8 @@ export class Strike {
   designatedUid: string | null = null;
   /** Active laser spot painted by the AI WSO's TIALD / Pave Spike pod (world metres), or null. */
   laserSpot: Vec3 | null = null;
+  /** Active laser designation spots managed by AI pilots (keyed by ownerId, e.g. 'wingman'). */
+  private readonly aiLaserSpots = new Map<string, Vec3 | null>();
 
   private time = 0;
   private nextBomb = 1;
@@ -108,6 +134,15 @@ export class Strike {
 
   get rippleCount(): number { return RIPPLE_COUNTS[this.rippleIdx]!; }
   get rippleIntervalS(): number { return RIPPLE_INTERVALS_S[this.intervalIdx]!; }
+  /** Jettison only from this pylon (null: from everywhere). */
+  private jettisonPylon: string | null = null;
+  /** Toss bombing: with this on, bombs let go by themselves when the picked one would reach the picked target. */
+  tossOn = false;
+  /** What the head-up display shows while toss bombing is on; null when there is nothing to steer to. */
+  toss: TossCue | null = null;
+  private tossLongM = 0;
+  private tossPullM = 0;
+  private tossPullAt = -1;
   /** Bombs still queued to go. */
   get queued(): number { return this.pending; }
 
@@ -181,7 +216,7 @@ export class Strike {
 
   /** The living, damageable ground targets, nearest first from `from`. */
   private candidates(from: Vec3): GroundTarget[] {
-    return this.ground.filter((g) => !g.destroyed && !g.type.scoring).sort((a, b) => Math.hypot(a.pos.x - from.x, a.pos.y - from.y) - Math.hypot(b.pos.x - from.x, b.pos.y - from.y));
+    return this.ground.filter((g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g)).sort((a, b) => Math.hypot(a.pos.x - from.x, a.pos.y - from.y) - Math.hypot(b.pos.x - from.x, b.pos.y - from.y));
   }
 
   /** E / Shift+E / Ctrl+E: the next, the previous or the closest ground target. */
@@ -238,12 +273,16 @@ export class Strike {
     return { ok: true, message: `${mine[0]!.weapon.name} away${n > 1 ? `: ripple of ${n}` : ''}` };
   }
 
-  /** Ctrl+J: let go of every bomb, safe (they will not explode). Returns how many are going. */
-  jettison(p: StrikePlayer): { ok: boolean; message: string } {
+  /**
+   * Let go of bombs, safe (they will not explode): all of them, or with `pylonId` only the ones hanging on that pylon ("pylon-li"). A pylon's bombs
+   * hang on it or on its multiple rack.
+   */
+  jettison(p: StrikePlayer, pylonId: string | null = null): { ok: boolean; message: string } {
     this.player = p;
     if (p.weightOnWheels) return { ok: false, message: 'Weight on wheels: no jettison on the ground' };
-    const bombs = this.h.stores().filter((c) => c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded');
-    if (bombs.length === 0) return { ok: false, message: 'No bombs to jettison' };
+    const bombs = this.h.stores().filter((c) => isBombClass(c.weapon.class) && (pylonId === null || onPylon(c, pylonId)));
+    if (bombs.length === 0) return { ok: false, message: pylonId === null ? 'No bombs to jettison' : 'No bombs on that pylon' };
+    this.jettisonPylon = pylonId;
     this.pending = bombs.length;
     this.pendingSafe = true;
     this.nextAt = this.time;
@@ -260,7 +299,7 @@ export class Strike {
   private pickStore(safe: boolean): CarriedStore | null {
     const door = this.bayDoor >= BAY_OPEN_ENOUGH;
     const list = this.h.stores().filter((c) =>
-      (safe ? c.weapon.class === 'bomb' || c.weapon.class === 'bomb-retarded' : c.weapon.id === this.selectedId)
+      (safe ? isBombClass(c.weapon.class) && (this.jettisonPylon === null || onPylon(c, this.jettisonPylon)) : c.weapon.id === this.selectedId)
       && (door || c.station.kind !== 'bay')
       && (safe || !this.h.isStationOperable || this.h.isStationOperable(c.station.id)),
     );
@@ -308,12 +347,32 @@ export class Strike {
   }
 
   /**
-   * A bomb let go by an AI aircraft (the wingman): the same bomb, flight, fuze and burst as the player's. `aimUid` is what it
-   * was meant for; a laser-guided bomb steers for that target (its designator is the dropping aircraft's own).
+   * Set or blank an AI pilot's active laser spot (`null` means designator off/masked so guided bombs go ballistic).
    */
-  dropFrom(weapon: WeaponSpec, pos: Vec3, vel: Vec3, ownerId: string, aimUid: string, fuze: FuzeSetting = 'instant'): void {
+  setAiLaserSpot(ownerId: string, spot: Vec3 | null): void {
+    this.aiLaserSpots.set(ownerId, spot ? { ...spot } : null);
+  }
+
+  /** Clear managed AI laser state so subsequent drops without a director fall back cleanly to target midpoint. */
+  clearAiLaserSpot(ownerId: string): void {
+    this.aiLaserSpots.delete(ownerId);
+  }
+
+  /**
+   * A bomb let go by an AI aircraft (the wingman): the same bomb, flight, fuze and burst as the player's. `aimUid` is what it
+   * was meant for; a laser-guided bomb steers for `buddyLase` (player WSO's spot) or the dropping aircraft's designator.
+   */
+  dropFrom(
+    weapon: WeaponSpec,
+    pos: Vec3,
+    vel: Vec3,
+    ownerId: string,
+    aimUid: string,
+    fuze: FuzeSetting = 'instant',
+    buddyLase = false,
+  ): void {
     const id = `bomb-${this.nextBomb++}`;
-    this.bombs.push({ id, weapon, st: { pos: { ...pos }, vel: { ...vel }, age: 0 }, fuze, stationId: 'ai', safe: false, armed: false, buriedLeftS: null, ownerId, aimUid });
+    this.bombs.push({ id, weapon, st: { pos: { ...pos }, vel: { ...vel }, age: 0 }, fuze, stationId: 'ai', safe: false, armed: false, buriedLeftS: null, ownerId, aimUid, buddyLase });
   }
 
   /** Where a bomb let go from there, with that velocity, would land (an AI bomber's release sight). */
@@ -341,6 +400,7 @@ export class Strike {
     this.stepShips(dt);
     this.stepGroundTactics(dt);
     this.stepDoors(dt);
+    this.stepToss(p);
     this.stepRelease(dt, p);
     this.stepBombs(dt, p);
   }
@@ -368,6 +428,7 @@ export class Strike {
           if (rem <= 8) {
             sc.active = false;
             sc.done = true;
+            if (!gt.roadTrack) { gt.moving = false; gt.offroad = false; }
           } else {
             const step = Math.min(rem, SAM_SCOOT_SPEED_MS * dt);
             const nx = gt.pos.x + (dx / rem) * step;
@@ -377,11 +438,14 @@ export class Strike {
             if (curGnd > 0.2 && nextGnd <= 0.25) {
               sc.active = false;
               sc.done = true;
+              if (!gt.roadTrack) { gt.moving = false; gt.offroad = false; }
             } else {
               gt.headingRad = Math.atan2(dx, dy);
               gt.pos.x = nx;
               gt.pos.y = ny;
               gt.pos.z = Math.max(0, nextGnd);
+              gt.moving = true;
+              gt.offroad = true;
             }
           }
         }
@@ -389,18 +453,26 @@ export class Strike {
     }
   }
 
-  /** React nearby Soviet ground units to an airstrike detonation: uneven column halts, 81mm Tucha smoke, and slow SAM scoot. */
+  /** React nearby ground units to an airstrike detonation: off-road dispersal, 81mm Tucha smoke, and slow SAM scoot. */
   private reactGroundUnitsToBlast(pos: Vec3): void {
     const RADIUS_M = 420;
     for (const gt of this.ground) {
-      if (gt.destroyed || gt.type.faction === 'nato') continue;
+      if (gt.destroyed) continue;
       const k = gt.type.kind;
-      if (k === 'ship' || k === 'runway' || k === 'infrastructure' || k === 'bunker' || k === 'hangar' || k === 'marker') continue;
+      if (k === 'ship' || k === 'runway' || k === 'infrastructure' || k === 'bunker' || k === 'hangar' || k === 'marker' || k === 'aircraft' || k === 'bridge') continue;
       const d = Math.hypot(gt.pos.x - pos.x, gt.pos.y - pos.y);
       if (d > RADIUS_M) continue;
-      if (gt.mobile && this.h.rng.chance(0.80)) {
+      if (gt.roadTrack) {
+        if (gt.roadTrack.mode === 'road-march' && this.h.rng.chance(0.85)) {
+          gt.roadTrack.mode = 'evade-air';
+          gt.roadTrack.evadeTimerS = 22 + this.h.rng.next() * 16;
+          gt.roadTrack.offroadX = undefined;
+          gt.roadTrack.offroadY = undefined;
+        }
+      } else if (gt.type.faction !== 'nato' && gt.mobile && this.h.rng.chance(0.80)) {
         gt.haltedRemainingS = Math.max(gt.haltedRemainingS ?? 0, 14 + this.h.rng.next() * 18);
       }
+      if (gt.type.faction === 'nato') continue;
       if (canDeployTuchaSmoke(gt)) {
         if (gt.smokeCharges === undefined) gt.smokeCharges = 1;
         if (gt.smokeCharges > 0 && (gt.smokeRemainingS ?? 0) <= 0 && this.h.rng.chance(0.65)) {
@@ -473,6 +545,87 @@ export class Strike {
     }
   }
 
+  /** Switch toss bombing on or off. */
+  toggleToss(): { ok: boolean; message: string } {
+    this.tossOn = !this.tossOn;
+    this.toss = null;
+    this.tossLongM = 0;
+    this.tossPullAt = -1;
+    if (!this.tossOn) return { ok: true, message: 'Toss bombing OFF' };
+    if (!this.selectedId) return { ok: true, message: 'Toss bombing ON: pick a bomb (\\) and a ground target (E)' };
+    if (!this.designated()) return { ok: true, message: 'Toss bombing ON: pick a ground target (E)' };
+    return { ok: true, message: 'Toss bombing ON: fly at the target and pull up on the cue. The bombs go by themselves' };
+  }
+
+  /**
+   * Toss bombing. The bomb is let go the moment its fall would carry it as far as the target. Flying level that happens close in; pulling up throws
+   * the bomb further, so it happens from further away. The cue says when to start a 4 g pull so that the bombs leave at about 35 degrees nose up.
+   */
+  private stepToss(p: StrikePlayer): void {
+    const target = this.designated();
+    const store = this.selectedId ? this.h.stores().find((c) => c.weapon.id === this.selectedId) : undefined;
+    if (!this.tossOn || !target || !store || p.weightOnWheels || this.pending > 0) {
+      this.toss = null;
+      this.tossLongM = 0;
+      return;
+    }
+    const v = Math.hypot(p.vel.x, p.vel.y);
+    const pip = this.ccip(p);
+    if (v < 60 || !pip) { this.toss = null; return; }
+    const ux = p.vel.x / v;
+    const uy = p.vel.y / v;
+    const dx = target.pos.x - p.pos.x;
+    const dy = target.pos.y - p.pos.y;
+    const along = dx * ux + dy * uy;
+    const across = dx * uy - dy * ux;
+    const reach = (pip.pos.x - p.pos.x) * ux + (pip.pos.y - p.pos.y) * uy;
+    // Half the length of the ripple lands before the target and half after it.
+    const lead = ((Math.min(this.rippleCount, this.onBoardCount(store.weapon.id)) - 1) * this.rippleIntervalS * v) / 2;
+    const toGoM = along - reach - lead;
+    if (this.time - this.tossPullAt > 0.4 || this.tossPullAt < 0) {
+      this.tossPullAt = this.time;
+      this.tossPullM = this.tossPullUpRange(store.weapon, p);
+    }
+    const pullInS = (along - this.tossPullM) / v;
+    const climbing = p.vel.z > v * 0.09;
+    const lined = Math.abs(across) < Math.max(150, along * 0.12);
+    this.toss = {
+      phase: along <= 0 ? 'passed' : climbing && toGoM < 6000 ? 'release' : pullInS <= 0 && along > reach ? 'pull' : 'run',
+      pullInS, releaseInS: toGoM / v, acrossM: across, rangeM: along, lined, armed: this.masterArm,
+    };
+    // Open the doors early enough that they are not what the bomb waits for.
+    if (this.masterArm && store.station.kind === 'bay' && along > 0 && pullInS < 4 && this.bayCommand !== 'open') {
+      this.bayCommand = 'open';
+      this.autoDoors = true;
+    }
+    if (this.tossLongM > 0 && toGoM <= 0 && along > 0 && lined && this.masterArm) {
+      if (this.pickle(p).ok) this.tossOn = false; // one attack per switch-on
+      this.toss = null;
+    }
+    this.tossLongM = toGoM;
+  }
+
+  private onBoardCount(weaponId: string): number {
+    return this.h.stores().reduce((n, c) => n + (c.weapon.id === weaponId ? 1 : 0), 0);
+  }
+
+  /** How far from the target to start a 4 g pull from here, so that a bomb let go at about 35 degrees nose up lands on it (metres over the ground). */
+  private tossPullUpRange(w: WeaponSpec, p: StrikePlayer): number {
+    const v = length(p.vel);
+    const h = Math.hypot(p.vel.x, p.vel.y);
+    const climb = Math.atan2(p.vel.z, h);
+    const turn = Math.max(0, TOSS_CLIMB_RAD - climb);
+    const r = (v * v) / (9.81 * (TOSS_PULL_G - 1));
+    const run = v * TOSS_REACTION_S + r * Math.sin(turn);
+    const up = r * (1 - Math.cos(turn));
+    const ux = p.vel.x / Math.max(h, 1);
+    const uy = p.vel.y / Math.max(h, 1);
+    const from = { x: p.pos.x + ux * run, y: p.pos.y + uy * run, z: p.pos.z + up };
+    const vel = { x: ux * v * Math.cos(TOSS_CLIMB_RAD), y: uy * v * Math.cos(TOSS_CLIMB_RAD), z: v * Math.sin(TOSS_CLIMB_RAD) };
+    const hit = forecastImpact(w, from, vel, this.h.groundAt, this.h.windAt, this.time, 0.1);
+    return hit ? run + Math.hypot(hit.pos.x - from.x, hit.pos.y - from.y) : 0;
+  }
+
   private stepRelease(dt: number, p: StrikePlayer): void {
     if (this.pending <= 0) return;
     if (!this.pendingSafe && !this.masterArm) { this.pending = 0; return; }
@@ -482,7 +635,7 @@ export class Strike {
     if (!c) {
       // Nothing can leave yet: the doors are still opening (or nothing is left).
       const more = this.h.stores().some((s) => (
-        (this.pendingSafe ? isBombClass(s.weapon.class) : s.weapon.id === this.selectedId)
+        (this.pendingSafe ? isBombClass(s.weapon.class) && (this.jettisonPylon === null || onPylon(s, this.jettisonPylon)) : s.weapon.id === this.selectedId)
         && (this.pendingSafe || !this.h.isStationOperable || this.h.isStationOperable(s.station.id))
       ));
       this.waitS += dt;
@@ -510,8 +663,11 @@ export class Strike {
       const py = b.st.pos.y;
       const pz = b.st.pos.z;
       stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time));
-      // Paveway II laser-guided bomb: bang-bang proportional steering onto the AI WSO's active laser spot.
-      const spot = b.ownerId ? this.aimSpot(b.aimUid) : this.laserSpot;
+      // Paveway II laser-guided bomb: bang-bang proportional steering onto player WSO spot or AI self-lase spot.
+      let spot: Vec3 | null;
+      if (!b.ownerId || b.buddyLase) spot = this.laserSpot;
+      else if (this.aiLaserSpots.has(b.ownerId)) spot = this.aiLaserSpots.get(b.ownerId) ?? null;
+      else spot = this.aimSpot(b.aimUid);
       if (b.weapon.class === 'lgb' && !b.safe && b.st.age >= 1.0 && spot) {
         const toSpot = sub(spot, b.st.pos);
         const dist = length(toSpot);
@@ -595,7 +751,25 @@ export class Strike {
     t.destroyed = true;
     t.killedBy = 'player';
     this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
+    if (t.bridge) this.dropVehiclesOnDeck(t);
     return true;
+  }
+
+  /** Vehicles on the span that fell go into the river with it. */
+  private dropVehiclesOnDeck(bridge: GroundTarget, byId?: string): void {
+    const { site, gapAtM } = bridge.bridge!;
+    const [from, to] = bridgeGap(bridgeLengthM(site), gapAtM);
+    for (const g of this.ground) {
+      if (g.destroyed || !g.roadTrack || g.swimming || !insideFootprint(bridge, g.pos.x, g.pos.y)) continue;
+      const along = alongBridgeM(site, g.pos);
+      if (along < from || along > to) continue;
+      g.damage = 1;
+      g.destroyed = true;
+      g.burning = false;
+      g.killedBy = bridge.killedBy;
+      g.pos.z = Math.max(0, this.h.groundAt(g.pos.x, g.pos.y));
+      this.h.emit({ kind: 'groundKill', time: this.time, uid: g.uid, name: g.type.name, pos: { ...g.pos }, burns: false, byId });
+    }
   }
 
   /** A bomb goes off at `pos`: damage to the targets near it, to the jet if it is close, and a scorch mark. */
@@ -616,6 +790,7 @@ export class Strike {
       if (r.destroyedNow) {
         t.killedBy = !byId ? 'player' : byId === 'wingman' ? 'wingman' : 'allied';
         this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, byId });
+        if (t.bridge) this.dropVehiclesOnDeck(t, byId);
       }
     }
     // Where it fell, if there is a bombing circle near.

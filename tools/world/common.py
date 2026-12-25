@@ -12,19 +12,44 @@ Why these numbers:
   game page is double-clicked (file://), where fetch() of a data file is blocked. Same code path in the dev server.
 """
 import base64
+import json
 import os
 import zlib
 
 import numpy as np
 from pyproj import CRS, Transformer
 
-ORIGIN_LAT, ORIGIN_LON = 63.9850, -22.6056
+_DEFAULT_THEATER = {
+    "id": "iceland-1986",
+    "title": "Operation Northern Watch — Iceland 1986",
+    "origin": {"lat": 63.9850, "lon": -22.6056},
+    "grid": {"tileM": 12800.0, "x0": -102400.0, "y1": 307200.0, "nx": 43, "ny": 31},
+    "heightQuant": {"offsetM": 100.0, "stepM": 0.05},
+    "imagery": {"zoom": 13, "layer": "s2cloudless-2024_3857"},
+    "bboxLatLon": {"xmin": -25.0, "xmax": -12.5, "ymin": 63.0, "ymax": 67.0},
+    "keepExistingAirfields": ["BIKF"],
+    "worldDir": "world",
+}
+
+_THEATER_PATH = os.environ.get("SF2_THEATER_JSON")
+if _THEATER_PATH:
+    with open(_THEATER_PATH, encoding="utf-8") as _f:
+        THEATER_CONFIG = json.load(_f)
+else:
+    THEATER_CONFIG = _DEFAULT_THEATER
+
+THEATER_ID = THEATER_CONFIG.get("id", "iceland-1986")
+KEEP_EXISTING_AIRFIELDS = set(THEATER_CONFIG.get("keepExistingAirfields", ["BIKF"]))
+
+ORIGIN_LAT = float(THEATER_CONFIG["origin"]["lat"])
+ORIGIN_LON = float(THEATER_CONFIG["origin"]["lon"])
 LOCAL = CRS.from_proj4(f"+proj=aeqd +lat_0={ORIGIN_LAT} +lon_0={ORIGIN_LON} +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs")
 
-TILE_M = 12800.0
-X0 = -102400.0  # west edge of tile column 0, metres
-Y1 = 307200.0  # north edge of tile row 0, metres
-NX, NY = 43, 31
+_GRID = THEATER_CONFIG["grid"]
+TILE_M = float(_GRID["tileM"])
+X0 = float(_GRID["x0"])  # west edge of tile column 0, metres
+Y1 = float(_GRID["y1"])  # north edge of tile row 0, metres
+NX, NY = int(_GRID["nx"]), int(_GRID["ny"])
 
 POST_M = 64.0
 POSTS = 201  # posts per tile side: 200 cells plus the shared far edge
@@ -32,13 +57,54 @@ COARSE_M = 256.0
 COARSE_CELLS = 50  # coarse cells per tile side (12800 / 256)
 
 # Height quantisation: 16-bit, 5 cm steps, offset so sea-floor noise below zero still fits. Range -100 m to 3176 m.
-H_OFFSET, H_STEP = 100.0, 0.05
+_HQ = THEATER_CONFIG.get("heightQuant", {})
+H_OFFSET = float(_HQ.get("offsetM", 100.0))
+H_STEP = float(_HQ.get("stepM", 0.05))
 
 IMG_PX = 1536  # detail photo pixels across one tile (8.3 m per pixel: as sharp as the Sentinel-2 source, which is about 8.4 m per pixel here)
 IMG_BORDER = 6  # extra pixels each side (50 m): neighbouring tiles blend without a seam line, and the 6x smaller overview lines up exactly
 OV_PX = 256  # overview photo pixels across one tile (50 m per pixel)
 
-WORLD_DIR = os.environ.get("SF2_WORLD_DIR", "world")
+WORLD_DIR = os.environ.get("SF2_WORLD_DIR") or THEATER_CONFIG.get("worldDir", "world")
+
+
+def theater_config() -> dict:
+    """Return the active theater JSON config (or Iceland default when SF2_THEATER_JSON is unset)."""
+    return THEATER_CONFIG
+
+
+def bbox_latlon(pad_deg: float = 0.0) -> tuple[float, float, float, float]:
+    """Return (xmin, xmax, ymin, ymax) WGS84 bounding box for the active theater grid."""
+    bb = THEATER_CONFIG.get("bboxLatLon")
+    if bb:
+        return (
+            float(bb["xmin"]) - pad_deg,
+            float(bb["xmax"]) + pad_deg,
+            float(bb["ymin"]) - pad_deg,
+            float(bb["ymax"]) + pad_deg,
+        )
+    tx_to_ll = Transformer.from_crs(LOCAL, "EPSG:4326", always_xy=True)
+    x1 = X0 + NX * TILE_M
+    y0 = Y1 - NY * TILE_M
+    xs = np.concatenate([
+        np.linspace(X0, x1, 25),
+        np.linspace(X0, x1, 25),
+        np.full(25, X0),
+        np.full(25, x1),
+    ])
+    ys = np.concatenate([
+        np.full(25, Y1),
+        np.full(25, y0),
+        np.linspace(y0, Y1, 25),
+        np.linspace(y0, Y1, 25),
+    ])
+    lons, lats = tx_to_ll.transform(xs, ys)
+    return (
+        float(np.min(lons)) - pad_deg,
+        float(np.max(lons)) + pad_deg,
+        float(np.min(lats)) - pad_deg,
+        float(np.max(lats)) + pad_deg,
+    )
 
 
 def tile_west(tx: int) -> float:

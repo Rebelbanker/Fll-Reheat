@@ -1,12 +1,18 @@
 import type { AircraftSpec } from './aircraft';
 import { atmosphere, calibratedAirspeed } from './atmosphere';
 import { attitudeFromEuler, eulerFromQuat } from './attitude';
-import { computeAero } from './aero';
+import { computeAero, flapBlow, flapEffect } from './aero';
 import { ControlInput, FlightData, commandSurfaces, neutralInput } from './controls';
-import { EngineState, computeEngineOutput, newEngine, stepEngine } from './engine';
+import { gLimit } from './gLoad';
+import { EngineState, N_IDLE, computeEngineOutput, newEngine, stepEngine } from './engine';
 import { heatLimitActive, heatMinutesLeft, limiterHeat, stepHeatSoak, totalTempK } from './thermal';
-import { stepOverstress, throttleCeiling } from './structure';
-import { GearUnitState, computeGear, newGearStates } from './gear';
+import { throttleCeiling } from './structure';
+import {
+  GearUnitState, RunwaySurfaceCondition, RunwaySurfaceModifiers, computeGear, newGearStates, runwaySurfaceFromWeather,
+} from './gear';
+import { type DepartureState, buffetLevel, createDeparture, departureMoments, pullForDeparture, stepDeparture } from './departure';
+import { IcingSeverity, IcingState, createIcingState, icingAeroModifier, stepIcing } from './icing';
+import { lookup } from './tables';
 import {
   DEG, G0, Quat, Vec3, add, clamp, cross, madd, qDerivative, qNormalize, qRotate, qRotateInv, scale, sub, vec,
 } from './vec';
@@ -51,14 +57,20 @@ export interface SimState {
   heatMinutesLeft: number | null;
   /** True while the heat limit is holding the engines back (see thermal.ts). */
   heatLimited: boolean;
-  /** Airframe overstress from flying past the indicated-airspeed limit: 0 sound, 1 broken up. Never heals (structure.ts). */
-  overstress: number;
   /** Highest throttle lever position the speed limiter allows this step (1 = not limiting; only with assist on). */
   throttleLimit: number;
   /** Smoothed rate of change of the indicated airspeed, m/s per second. */
   casRate: number;
   airTime: number;
   gear: GearUnitState[];
+  /** Airframe icing state (scaffolding seam driven by live sub-zero cloud/precip weather). */
+  icing: IcingState;
+  /** Spin state of an aircraft that can depart (departure.ts). */
+  departure: DepartureState;
+  /** True when bleed-air engine/wing anti-ice is switched on. */
+  antiIceOn: boolean;
+  /** Active runway surface braking & traction state. */
+  runwaySurface: RunwaySurfaceModifiers;
   /** Non-null once the aircraft has crashed; the reason in plain words. */
   crashed: string | null;
   /** The control input applied in the latest step (so HUD and tests can see it). */
@@ -78,6 +90,8 @@ export interface DerivedData {
   cd: number;
   /** Load factor along the body vertical axis, in g (about 1 at rest). */
   nz: number;
+  /** The most g the flight control system allows with what is carried now (gLoad.ts). */
+  gLimit: number;
   heading: number;
   pitch: number;
   roll: number;
@@ -90,9 +104,33 @@ export interface DerivedData {
   wind: Vec3;
   massKg: number;
   thrustN: number;
+  /** Share of the flap lift the engines are blowing now (aero.ts flapBlow). */
+  flapBlow: number;
   fuelFlowKgS: number;
   weightOnWheels: boolean;
   gearAlertSpeed: boolean;
+  /** Ambient static air temperature (°C). */
+  oatC: number;
+  /** Total/ram air temperature at aircraft speed (°C). */
+  ramTempC: number;
+  /** Shaking of the airframe near the stall, 0..1. */
+  buffet: number;
+  /** Normalized airframe ice severity (0..1). */
+  icingSeverity: number;
+  /** Qualitative icing severity band. */
+  icingZone: IcingSeverity;
+  /** True when bleed-air anti-ice is engaged. */
+  antiIceOn: boolean;
+  /** Current runway surface grip state. */
+  runwayCondition: RunwaySurfaceCondition;
+}
+
+export interface EnvironmentWeatherInput {
+  temperatureC: number;
+  liquidWaterGPerM3: number;
+  rainRate: number;
+  surfaceTempC?: number;
+  surfaceWetness?: number;
 }
 
 export interface InitialConditions {
@@ -109,6 +147,16 @@ export interface InitialConditions {
   throttle?: number;
   /** What the aircraft carries (weight, drag, centre of gravity, inertia). None if not given. */
   stores?: StoresEffect;
+  /** Optional ISA temperature offset in kelvin (0 = standard +15°C sea level). */
+  deltaT?: number;
+}
+
+/** See `Simulation.sys`. */
+export interface SystemsEffect {
+  gearJammed: boolean;
+  emergencyGear: boolean;
+  leakSealedKgS: number;
+  chuteDragM2: number;
 }
 
 interface Mat3 {
@@ -162,16 +210,50 @@ export class Simulation {
    * damage state; with none, every factor is 1 and the aircraft flies exactly as it always did.
    */
   fx: AirframeFx;
+  /**
+   * What the aircraft systems (aircraftSystems.ts) add to the flight: a gear leg that will not answer the lever, the emergency gear handle, fuel the
+   * navigator has saved from a leak, and the brake parachute. All of them do nothing until set.
+   */
+  sys: SystemsEffect = { gearJammed: false, emergencyGear: false, leakSealedKgS: 0, chuteDragM2: 0 };
   /** Yaw moment from engines pulling unequally, N m (set in step, used in derivs). */
   private thrustYawNm = 0;
+  /** Latest environment weather fed by the world/weather system (null until supplied). */
+  private envWeather: EnvironmentWeatherInput | null = null;
 
   constructor(spec: AircraftSpec, world: World, ic: InitialConditions) {
     this.spec = spec;
     this.world = world;
+    if (ic.deltaT !== undefined) this.deltaT = ic.deltaT;
     this.stores = ic.stores ?? NO_STORES;
     this.fx = noFx(spec.propulsion.engineCount);
     this.state = this.makeState(ic);
     this.refreshData(this.state, 0);
+  }
+
+  /** Enable or disable engine/airframe bleed-air anti-ice. */
+  setAntiIce(on: boolean): void {
+    this.state.antiIceOn = on;
+    this.state.icing = { ...this.state.icing, antiIceOn: on };
+    this.state.data.antiIceOn = on;
+  }
+
+  /** Toggle bleed-air anti-ice on/off and return the new state. */
+  toggleAntiIce(): boolean {
+    this.setAntiIce(!this.state.antiIceOn);
+    return this.state.antiIceOn;
+  }
+
+  /** Supply live temperature, cloud LWC, and precipitation state from the weather system. */
+  setEnvironmentWeather(w: EnvironmentWeatherInput): void {
+    this.envWeather = w;
+    if (w.surfaceTempC !== undefined || w.surfaceWetness !== undefined) {
+      this.state.runwaySurface = runwaySurfaceFromWeather(
+        w.rainRate,
+        w.surfaceTempC ?? w.temperatureC,
+        w.surfaceWetness ?? 0,
+      );
+      this.state.data.runwayCondition = this.state.runwaySurface.condition;
+    }
   }
 
   private makeState(ic: InitialConditions): SimState {
@@ -205,17 +287,21 @@ export class Simulation {
       heatSoak: 0,
       heatMinutesLeft: null,
       heatLimited: false,
-      overstress: 0,
       throttleLimit: 1,
       casRate: 0,
       airTime: speed > 30 ? 5 : 0,
       gear: newGearStates(spec),
+      icing: createIcingState(false),
+      departure: createDeparture(),
+      antiIceOn: false,
+      runwaySurface: { condition: 'dry', frictionScale: 1, rollingExtra: 0 },
       crashed: null,
       lastInput: { ...neutralInput(), gearDown, flapSetting },
       data: {
-        alpha: 0, beta: 0, mach: 0, qbar: 0, tas: 0, cas: 0, cl: 0, cd: 0, nz: 1, heading, pitch, roll, gamma: 0,
-        groundSpeed: 0, verticalSpeed: 0, altitudeMsl: ic.pos.z, altitudeAgl: 0, wind: vec(), massKg: 0, thrustN: 0, fuelFlowKgS: 0,
+        alpha: 0, beta: 0, mach: 0, qbar: 0, tas: 0, cas: 0, cl: 0, cd: 0, nz: 1, gLimit: this.spec.assist.nzMax, heading, pitch, roll, gamma: 0,
+        groundSpeed: 0, verticalSpeed: 0, altitudeMsl: ic.pos.z, altitudeAgl: 0, wind: vec(), massKg: 0, thrustN: 0, flapBlow: 1, fuelFlowKgS: 0,
         weightOnWheels: false, gearAlertSpeed: false,
+        oatC: 15, ramTempC: 15, buffet: 0, icingSeverity: 0, icingZone: 'none', antiIceOn: false, runwayCondition: 'dry',
       },
     };
     if (ic.throttle !== undefined) {
@@ -234,7 +320,13 @@ export class Simulation {
   }
 
   get massKg(): number {
-    return this.spec.mass.emptyKg + this.spec.mass.crewKg + Math.max(this.state.fuelKg, 0) + this.stores.massKg;
+    return (
+      this.spec.mass.emptyKg +
+      this.spec.mass.crewKg +
+      Math.max(this.state.fuelKg, 0) +
+      this.stores.massKg +
+      this.state.icing.iceMassKg
+    );
   }
 
   /**
@@ -261,6 +353,21 @@ export class Simulation {
     s.lastInput = input;
     const mass = this.massKg;
 
+    // ---- Low-speed airframe icing & automatic BLC bleed-air de-icing ----
+    const air0 = atmosphere(s.pos.z, this.deltaT);
+    const hasFuel = s.fuelKg > 0;
+    const blcDeiceOn = s.flapPos >= 0.4 && flapEffect(spec, s.flapPos).thrustLoss > 0 && s.engines.some((e) => e.n > 0.35 && hasFuel);
+    const effectiveAntiIce = s.antiIceOn || blcDeiceOn;
+    if (this.envWeather || s.icing.iceMassKg > 0 || effectiveAntiIce) {
+      const sample = this.envWeather ?? {
+        temperatureC: air0.temperature - 273.15,
+        liquidWaterGPerM3: 0,
+        rainRate: 0,
+      };
+      s.icing = stepIcing(s.icing, sample, s.data.tas, dt, effectiveAntiIce);
+    }
+    const iceMod = icingAeroModifier(s.icing);
+
     // ---- Flight control system and actuators ----
     const fd = this.flightData(s);
     const cmd = commandSurfaces(spec, fd, input, s.nzInt, dt);
@@ -280,8 +387,9 @@ export class Simulation {
     s.steer = move(s.steer, cmd.steer, 80);
 
     // ---- Gear and flaps ----
-    const gearTarget = input.gearDown || s.data.weightOnWheels ? 1 : 0;
-    // Hydraulic loss slows the gear, but it can always be dropped (emergency extension): at least 40 % speed going down.
+    // Jammed gear stays where it is until the emergency handle blows it down; after that it stays down.
+    const gearTarget = this.sys.emergencyGear || s.data.weightOnWheels ? 1 : this.sys.gearJammed ? s.gearPos : input.gearDown ? 1 : 0;
+    // Hydraulic loss slows the gear, but never below 40 % speed going down.
     const gearRate = (gearTarget > s.gearPos ? Math.max(fxd.controlRate, 0.4) : fxd.controlRate) / spec.gear.retractTimeS;
     s.gearPos = clamp(s.gearPos + clamp(gearTarget - s.gearPos, -gearRate * dt, gearRate * dt), 0, 1);
     const flapTarget = clamp(input.flapSetting, 0, spec.aero.flaps.length - 1);
@@ -292,8 +400,6 @@ export class Simulation {
     s.speedBrakePos = clamp(s.speedBrakePos + clamp(sbTarget - s.speedBrakePos, -sbRate * dt, sbRate * dt), 0, 1);
 
     // ---- Engines ----
-    const air0 = atmosphere(s.pos.z, this.deltaT);
-    const hasFuel = s.fuelKg > 0;
     let thrust = 0;
     let fuelFlow = 0;
     // With assist on, the flight control system pulls the throttle back to stay under the indicated-airspeed limit (structure.ts).
@@ -301,6 +407,9 @@ export class Simulation {
     const lever = Math.min(input.throttle, s.throttleLimit);
     let yawNm = 0;
     const nEng = s.engines.length;
+    // ComputeEngineOutput already subtracts BLC bleed thrustLoss when blown flaps are active — avoid double-charging bleed penalty.
+    const extraIceThrustLoss = blcDeiceOn && !s.antiIceOn ? 0 : iceMod.thrustLossFrac;
+    const iceThrustScale = 1 - extraIceThrustLoss;
     for (let i = 0; i < nEng; i++) {
       const e = s.engines[i]!;
       const tf = fxd.thrust[i] ?? 1;
@@ -314,7 +423,7 @@ export class Simulation {
         if (tf < 0.55) e.reheat = 0;
         else if (tf < 1) e.reheat = Math.min(e.reheat, tf);
         computeEngineOutput(spec, e, air0, s.data.mach, s.flapPos, limiterHeat(spec.propulsion.heatSoak, s.heatSoak, s.heatLimited));
-        e.thrustN *= tf;
+        e.thrustN *= tf * iceThrustScale;
       }
       thrust += e.thrustN;
       fuelFlow += e.fuelFlowKgS;
@@ -327,18 +436,12 @@ export class Simulation {
     }
     this.thrustYawNm = yawNm;
     // Fuel goes to the engines and out of any hole in a tank.
-    s.fuelKg = Math.max(0, s.fuelKg - (fuelFlow + fxd.fuelLeakKgS) * dt);
+    s.fuelKg = Math.max(0, s.fuelKg - (fuelFlow + Math.max(0, fxd.fuelLeakKgS - this.sys.leakSealedKgS)) * dt);
     // Kinetic heating: the air piled up on the nose is hotter than the air around it (thermal.ts).
     const tt = totalTempK(air0.temperature, s.data.mach);
     s.heatSoak = stepHeatSoak(s.heatSoak, spec.propulsion.heatSoak, tt, dt);
     s.heatLimited = heatLimitActive(spec.propulsion.heatSoak, s.heatSoak, s.heatLimited);
     s.heatMinutesLeft = heatMinutesLeft(s.heatSoak, spec.propulsion.heatSoak, tt);
-    // Past the indicated-airspeed limit the airframe uses up its margin (structure.ts); at 1 it breaks up.
-    s.overstress = stepOverstress(s.overstress, s.data.cas, spec.limits.vmoKias, spec.limits.overstress, dt);
-    if (s.overstress >= 1) {
-      this.crash(s, `The airframe broke up at ${Math.round(s.data.cas / 0.514444)} knots indicated (limit ${spec.limits.vmoKias}).`);
-      return;
-    }
 
     // ---- Rigid-body integration (RK4) ----
     const brake = Math.max(input.brake, input.parkingBrake ? 1 : 0);
@@ -348,7 +451,8 @@ export class Simulation {
     const iner = spec.mass.inertiaKgM2;
     const { i: I, inv: Iinv } = inertiaMatrix(iner.ixx + st.inertia.ixx / k, iner.iyy + st.inertia.iyy / k, iner.izz + st.inertia.izz / k, iner.ixz + st.inertia.ixz / k, k);
     const prevGear = s.gear;
-    const f = (y: Y): Dy => this.derivs(y, { mass, thrust, brake, I, Iinv, prevGear });
+    const iceModSnap = iceMod;
+    const f = (y: Y): Dy => this.derivs(y, { mass, thrust, brake, I, Iinv, prevGear, iceMod: iceModSnap });
     const y0: Y = { pos: s.pos, vel: s.vel, q: s.q, w: s.omega };
     const k1 = f(y0);
     const k2 = f(this.advance(y0, k1, dt / 2));
@@ -379,7 +483,18 @@ export class Simulation {
     const gearNow = computeGear(
       spec,
       this.world,
-      { pos: s.pos, vel: s.vel, q: s.q, omegaBody: s.omega, gearPos: s.gearPos, brakeLeft: brake, brakeRight: brake, steer: s.steer },
+      {
+        pos: s.pos,
+        vel: s.vel,
+        q: s.q,
+        omegaBody: s.omega,
+        gearPos: s.gearPos,
+        brakeLeft: brake,
+        brakeRight: brake,
+        steer: s.steer,
+        surfaceFrictionScale: s.runwaySurface.frictionScale,
+        surfaceRollingExtra: s.runwaySurface.rollingExtra,
+      },
       prevGear,
     );
     s.gear = gearNow.units;
@@ -387,6 +502,10 @@ export class Simulation {
     const casBefore = s.data.cas;
     this.refreshData(s, thrust, k4.specificForceBody, fuelFlow, gearNow.weightOnWheels);
     s.casRate += ((s.data.cas - casBefore) / dt - s.casRate) * (1 - Math.exp(-dt / 0.5));
+    s.departure = stepDeparture(spec, s.departure, {
+      alpha: s.data.alpha, beta: s.data.beta, r: s.omega.z, pull: pullForDeparture(input), stallScale: iceMod.clMaxScale,
+      massRatio: mass / spec.mass.referenceMassKg, onGround: gearNow.weightOnWheels,
+    }, dt);
     this.checkCrash(s, gearNow.overstroke);
   }
 
@@ -405,12 +524,21 @@ export class Simulation {
       roll: d.roll,
       pitch: d.pitch,
       nz: d.nz,
+      nzMax: d.gLimit,
       massKg: this.massKg,
       thrustN: s.engines.reduce((a, e) => a + e.thrustN, 0),
       flapPos: s.flapPos,
+      flapBlow: this.blow(s),
       airTime: s.airTime,
       groundSpeed: d.groundSpeed,
+      iceScale: this.spec.aero.highAlpha ? icingAeroModifier(s.icing).clMaxScale : 1,
     };
+  }
+
+  /** Blown-flap strength from the spool speed of the engines (a stopped engine blows nothing). */
+  private blow(s: SimState): number {
+    const power = s.engines.reduce((a, e) => a + clamp((e.n - N_IDLE) / (1 - N_IDLE), 0, 1), 0) / Math.max(1, s.engines.length);
+    return flapBlow(this.spec, power);
   }
 
   private advance(y: Y, d: Dy, h: number): Y {
@@ -424,7 +552,15 @@ export class Simulation {
 
   private derivs(
     y: Y,
-    ctx: { mass: number; thrust: number; brake: number; I: Mat3; Iinv: Mat3; prevGear: GearUnitState[] },
+    ctx: {
+      mass: number;
+      thrust: number;
+      brake: number;
+      I: Mat3;
+      Iinv: Mat3;
+      prevGear: GearUnitState[];
+      iceMod: ReturnType<typeof icingAeroModifier>;
+    },
   ): Dy {
     const s = this.state;
     const spec = this.spec;
@@ -438,18 +574,40 @@ export class Simulation {
       flapPos: s.flapPos,
       gearPos: s.gearPos,
       speedBrakePos: s.speedBrakePos,
+      flapBlow: this.blow(s),
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
+      extraCd0: ctx.iceMod.extraCd0,
+      clMaxScale: ctx.iceMod.clMaxScale,
     });
     const gear = computeGear(
       spec,
       this.world,
-      { pos: y.pos, vel: y.vel, q: y.q, omegaBody: y.w, gearPos: s.gearPos, brakeLeft: ctx.brake, brakeRight: ctx.brake, steer: s.steer },
+      {
+        pos: y.pos,
+        vel: y.vel,
+        q: y.q,
+        omegaBody: y.w,
+        gearPos: s.gearPos,
+        brakeLeft: ctx.brake,
+        brakeRight: ctx.brake,
+        steer: s.steer,
+        surfaceFrictionScale: s.runwaySurface.frictionScale,
+        surfaceRollingExtra: s.runwaySurface.rollingExtra,
+      },
       ctx.prevGear,
     );
     const thrustBody: Vec3 = { x: ctx.thrust, y: 0, z: 0 };
     const gearBody = qRotateInv(y.q, gear.force);
     let fBody: Vec3 = add(add(aero.forceBody, thrustBody), gearBody);
     let mBody = add(aero.momentBody, gear.moment);
+    if (spec.aero.highAlpha && s.airTime > 0) {
+      const dep = departureMoments(spec, s.departure, {
+        alpha: aero.alpha, beta: aero.beta, r: y.w.z, pull: pullForDeparture(s.lastInput), aileron: s.aileron, rudder: s.rudder,
+        cnBeta: lookup(spec.aero.cnBetaPerRad, aero.mach), time: s.time, stallScale: ctx.iceMod.clMaxScale,
+      });
+      const qS = aero.qbar * spec.geometry.wingAreaM2;
+      mBody = add(mBody, { x: qS * spec.geometry.spanM * dep.cl, y: qS * spec.geometry.meanChordM * dep.cm, z: qS * spec.geometry.spanM * dep.cn });
+    }
     // Damage (build D1): lift a hurt or missing wing no longer carries, the roll that follows, drag from ragged panels, and unequal thrust.
     const fx = this.fx;
     if (fx.liftLeft < 1 || fx.liftRight < 1) {
@@ -469,6 +627,8 @@ export class Simulation {
         mBody = add(mBody, { x: 0, y: 0, z: dragYawNm });
       }
     }
+    // The brake parachute pulls straight back along the air.
+    if (this.sys.chuteDragM2 > 0 && aero.tas > 0.5) fBody = add(fBody, scale(vAirBody, -(aero.qbar * this.sys.chuteDragM2) / aero.tas));
     if (this.thrustYawNm !== 0) mBody = add(mBody, { x: 0, y: 0, z: this.thrustYawNm });
     const st = this.stores;
     // Stores in the airflow add drag along the air's direction.
@@ -492,6 +652,7 @@ export class Simulation {
     const wind = this.windAt(s.pos, s.time);
     const vAirWorld = sub(s.vel, wind);
     const vAirBody = qRotateInv(s.q, vAirWorld);
+    const iceMod = icingAeroModifier(s.icing);
     const aero = computeAero(this.spec, {
       vAirBody,
       omegaBody: s.omega,
@@ -499,7 +660,10 @@ export class Simulation {
       flapPos: s.flapPos,
       gearPos: s.gearPos,
       speedBrakePos: s.speedBrakePos,
+      flapBlow: this.blow(s),
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
+      extraCd0: iceMod.extraCd0,
+      clMaxScale: iceMod.clMaxScale,
     });
     const e = eulerFromQuat(s.q);
     const groundSpeed = Math.hypot(s.vel.x, s.vel.y);
@@ -518,6 +682,7 @@ export class Simulation {
     d.heading = e.heading;
     d.pitch = e.pitch;
     d.roll = e.roll;
+    d.gLimit = gLimit(this.spec, this.stores.massKg);
     d.gamma = speed > 1 ? Math.asin(clamp(s.vel.z / speed, -1, 1)) : 0;
     d.groundSpeed = groundSpeed;
     d.verticalSpeed = s.vel.z;
@@ -526,9 +691,19 @@ export class Simulation {
     d.wind = wind;
     d.massKg = this.massKg;
     d.thrustN = thrust;
+    d.flapBlow = this.blow(s);
     d.fuelFlowKgS = fuelFlow;
     d.weightOnWheels = wow;
     d.gearAlertSpeed = s.gearPos > 0.02 && s.gearPos < 0.98 && d.tas > this.spec.limits.maxGearSpeedMs;
+    const oatC = air.temperature - 273.15;
+    const blcActive = s.flapPos >= 0.4 && flapEffect(this.spec, s.flapPos).thrustLoss > 0 && s.engines.some((e) => e.n > 0.35 && s.fuelKg > 0);
+    d.oatC = oatC;
+    d.ramTempC = oatC + (d.tas * d.tas) / 2010;
+    d.buffet = wow ? 0 : buffetLevel(this.spec, aero.alpha, iceMod.clMaxScale, aero.qbar);
+    d.icingSeverity = s.icing.severity;
+    d.icingZone = s.icing.zone;
+    d.antiIceOn = s.antiIceOn || blcActive;
+    d.runwayCondition = s.runwaySurface.condition;
   }
 
   private checkCrash(s: SimState, overstroke: string | null): void {

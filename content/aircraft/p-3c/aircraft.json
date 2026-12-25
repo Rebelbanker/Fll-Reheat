@@ -462,10 +462,6 @@
   "limits": {
     "machMax": 0.66,
     "vmoKias": 360,
-    "overstress": {
-      "excessFrac": 0.1,
-      "failTimeS": 30
-    },
     "maxTouchdownSinkMs": 4.5,
     "maxGearSpeedMs": 115
   },

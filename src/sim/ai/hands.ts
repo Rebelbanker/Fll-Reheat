@@ -111,6 +111,8 @@ export function flyHands(sim: Simulation, intent: FlightIntent, hands: HandsStat
   } else if (V < 1.7 * vStall) {
     gammaDes = Math.min(gammaDes, 10 * DEG);
   }
+  // A slim delta bleeds speed fast in a hard turn: below about three times the stall speed, ease to a turn the engines can hold.
+  if (spec.aero.inducedHard) nAvail = Math.min(nAvail, 2.2 + (as.nzMax - 2.2) * clamp((V / vStall - 2.6) / 1.0, 0, 1));
   // A cruising aircraft does not trade away its speed to climb.
   if (intent.speedMs !== null && gammaDes > 0) {
     const slack = clamp((V - 0.75 * intent.speedMs) / (0.15 * intent.speedMs), 0.25, 1);

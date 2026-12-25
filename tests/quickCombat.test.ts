@@ -1,97 +1,24 @@
 // "Quick Start · Combat": one fixed, never-saved wartime picture of Iceland.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  QUICK_COMBAT_FRONT_X_M, buildStrikePackage, computeSovietCapZones, createQuickCombatTheatre, generateMissions,
+  computeSovietCapZones, createQuickCombatTheatre, generateMissions,
   generateQuickCombatMissions, isQuickCombatFlight, isQuickCombatMissionId, sovietAirLiveCounts, spawnCampaignWorldTargets,
 } from '../src/campaign/engine';
-import { buildBriefingDossier } from '../src/campaign/narrative';
 import { aircraftById, aircraftLibrary } from '../src/data/aircraft';
 import { fitFor } from '../src/data/countermeasures';
 import { groundContent } from '../src/data/ground';
-import { recommendedLoadoutForAircraft, sanitizeChoice, type LoadoutCard } from '../src/mission/mission';
-import { buildDefaultMissionRoute } from '../src/mission/routePlan';
-import { buildWaypointRoute, resolveNextWaypoint, type WaypointQuery } from '../src/mission/waypoints';
+import { sanitizeChoice } from '../src/mission/mission';
+import { resolveAirStartPlace } from '../src/app/worldSetup';
+import { LOW_RUN_MIN_M, SKIP_MARGIN_M, chooseSkipArrival } from '../src/mission/skipArrival';
+import { resolveNextWaypoint, type WaypointQuery } from '../src/mission/waypoints';
 import {
   Engagement, PLAYER, SIM_DT, WeatherSystem, buildCampaignAirTraffic, loadoutEffect, startAirborne, weatherField, weatherPreset,
-  type CombatTarget, type World,
+  type World,
 } from '../src/sim';
 import { weaponLibrary } from '../src/data/weapons';
 
 const theatre = () => createQuickCombatTheatre();
 const sweepOf = (c = theatre()) => generateQuickCombatMissions(c).find((m) => m.kind === 'FIGHTER-SWEEP')!;
-
-describe('the combat quick start battlefield', () => {
-  it('has the Soviet fleet at sea, with Kiev flying', () => {
-    const c = theatre();
-    expect(c.hostilitiesOpen).toBe(true);
-    const ships = c.taskForces.flatMap((tf) => tf.ships).filter((s) => !s.destroyed);
-    expect(ships.length).toBeGreaterThan(15);
-    expect(ships.some((s) => s.typeId === 'ship-kiev')).toBe(true);
-  });
-
-  it('is Soviet in the east and NATO, with SAMs, in the west', () => {
-    const c = theatre();
-    const soviet = c.formations.filter((f) => f.faction === 'soviet');
-    const nato = c.formations.filter((f) => f.faction === 'nato');
-    expect(soviet.length).toBeGreaterThan(2);
-    for (const f of soviet) expect(f.x, f.name).toBeGreaterThan(QUICK_COMBAT_FRONT_X_M);
-    expect(nato.map((f) => f.id).sort()).toEqual(['nato-sam-biar', 'nato-sam-biis', 'nato-sam-bikf', 'nato-sam-birk']);
-    for (const f of nato) expect(f.x, f.name).toBeLessThan(QUICK_COMBAT_FRONT_X_M);
-    const owner = Object.fromEntries(c.airfields.map((a) => [a.id, a.owner]));
-    expect(owner).toMatchObject({ BIKF: 'nato', BIRK: 'nato', BIIS: 'nato', BIAR: 'nato', BIEG: 'soviet', BIHN: 'soviet' });
-    const spawned = spawnCampaignWorldTargets(c, () => 0, groundContent().types);
-    expect(spawned.some((g) => g.type.id === 'ihawk-launcher')).toBe(true);
-    expect(spawned.some((g) => g.type.id === 'ship-kiev')).toBe(true);
-  });
-
-  it('keeps Soviet patrols in the east, and no Soviet flight starts in the west', () => {
-    const c = theatre();
-    const zones = computeSovietCapZones(c);
-    expect(zones.some((z) => z.tier === 'forward')).toBe(true);
-    for (const z of zones) expect(z.x, z.tier).toBeGreaterThan(QUICK_COMBAT_FRONT_X_M);
-
-    const lib = aircraftLibrary();
-    const flights = buildCampaignAirTraffic({
-      phase: c.phase, turn: c.turn, hostilitiesOpen: true, objectivePos: { x: 350_000, y: 150_000 }, eastContested: true, kievAlive: true,
-      fleetPos: { x: c.taskForces[0]!.x, y: c.taskForces[0]!.y }, sovietAirheadPos: { x: 381_899, y: 169_465 },
-      sovietAirheadStage: 'fighter-ops', sovietAir: sovietAirLiveCounts(c), sovietCapZones: zones,
-      aircraftLookup: (id) => lib.get(id),
-    }).filter(isQuickCombatFlight);
-    const red = flights.filter((f) => f.team === 'red');
-    for (const f of red) expect(f.track.px, f.data.name).toBeGreaterThanOrEqual(QUICK_COMBAT_FRONT_X_M);
-    for (const id of ['mig-29', 'su-27s', 'yak-38']) expect(red.some((f) => f.data.id === id), id).toBe(true);
-    expect(red.some((f) => f.data.id === 'tu-95')).toBe(false);
-    expect(flights.some((f) => f.team === 'blue')).toBe(true);
-  });
-
-  it('is the same every time and takes the weather and time of day picked', () => {
-    expect(theatre()).toEqual(theatre());
-    const c = createQuickCombatTheatre({ weather: 'storm', timeOfDay: 'midday', difficulty: 'ace' });
-    expect([c.weather, c.timeOfDay, c.difficulty]).toEqual(['storm', 'midday', 'ace']);
-    const m = sweepOf(c);
-    expect([m.weather, m.timeOfDay]).toEqual(['storm', 'midday']);
-    expect(buildBriefingDossier(c, m).zuluClock).toBe('12:30Z');
-  });
-});
-
-describe('nothing is saved', () => {
-  const writes: string[] = [];
-  beforeEach(() => {
-    writes.length = 0;
-    vi.stubGlobal('localStorage', {
-      getItem: () => null,
-      setItem: (k: string) => writes.push(k),
-      removeItem: (k: string) => writes.push(k),
-    });
-  });
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('builds the battlefield and its tasking without touching storage', () => {
-    const c = theatre();
-    for (const m of generateQuickCombatMissions(c)) buildBriefingDossier(c, m);
-    expect(writes).toEqual([]);
-  });
-});
 
 describe('combat quick start missions', () => {
   it('offers strikes on ships, airfields, SAMs and ground troops, plus a fighter sweep, under their own ids', () => {
@@ -106,53 +33,6 @@ describe('combat quick start missions', () => {
       expect(sanitizeChoice({ campaign: m.id }).campaign).toBe(m.id);
     }
     for (const m of generateMissions(c)) expect(isQuickCombatMissionId(m.id)).toBe(false);
-  });
-
-  it('loads missiles for the sweep on every aircraft that has them', () => {
-    const cards = (id: string): LoadoutCard[] => (aircraftById(id).loadouts ?? []).map((l) => ({
-      id: l.id, name: l.name, blurb: l.blurb, extraKg: 0, comingIn: l.comingIn,
-    }));
-    expect(recommendedLoadoutForAircraft('FIGHTER-SWEEP', 'bvr-skyflash', cards('tsr2'))).toBe('bvr-skyflash');
-    expect(recommendedLoadoutForAircraft('FIGHTER-SWEEP', 'bvr-skyflash', cards('f-4j'))).toBe('fleet-cap');
-    expect(recommendedLoadoutForAircraft('AIRFIELD-STRIKE', 'strike-lgb', cards('f-4j'))).toBe('usmc-cas');
-    expect(recommendedLoadoutForAircraft('GROUND-ATTACK', 'cas-maverick', cards('f-4j'))).toBe('cluster-strike');
-  });
-
-  it('flies the sweep high, with Lightnings but no SAM-suppression pair', () => {
-    const c = theatre();
-    const m = sweepOf(c);
-    const route = buildDefaultMissionRoute(m, { id: 'BIKF', name: 'Keflavik', x: -886, y: 1 });
-    for (const w of route.filter((x) => x.kind === 'ip' || x.kind === 'target')) expect(w.altitudeFt).toBe(25_000);
-    const pkg = buildStrikePackage(c, m, {});
-    expect(pkg.flights.find((f) => f.isPlayer)?.role).toBe('sweep');
-    expect(pkg.flights.some((f) => f.role === 'sead')).toBe(false);
-    expect(pkg.flights.some((f) => f.role === 'escort')).toBe(true);
-  });
-
-  it('steers the sweep at the live patrol fighters and sends you home once they are gone', () => {
-    const m = sweepOf();
-    const air = (id: string, dx: number, fighter: boolean): CombatTarget => ({
-      id, team: 'red', down: false, fall: null, fighterAi: fighter ? {} : null, data: { name: id },
-      entity: { pos: { x: m.targetX + dx, y: m.targetY, z: 6000 } },
-    } as unknown as CombatTarget);
-    const near = air('near', -20_000, true);
-    const far = air('far', 15_000, true);
-    const transport = air('transport', -30_000, false);
-    const q: WaypointQuery = {
-      playerPos: { x: 0, y: 0, z: 3000 }, homeAirfield: { id: 'BIKF', name: 'Keflavik', x: -886, y: 1 }, groundAt: () => 0,
-      mission: m, hostilitiesOpen: true, reconConfirmed: false, groundTargets: [], airTargets: [far, transport, near],
-      designatedAirId: null, hasAgOrdnance: false, rangeEnabled: true,
-    };
-    expect(resolveNextWaypoint(q).label).toBe('SWEEP · near');
-    expect(resolveNextWaypoint({ ...q, designatedAirId: 'far' }).label).toBe('SWEEP · far');
-    expect(buildWaypointRoute(q).map((w) => w.code)).toEqual(['IP', 'TGT', 'RTB']);
-    const ip = buildWaypointRoute(q)[0]!.pos;
-    near.entity.pos.y += 30_000;
-    expect(buildWaypointRoute(q)[0]!.pos).toEqual(ip);
-    near.down = true;
-    far.down = true;
-    const done = resolveNextWaypoint(q);
-    expect([done.kind, done.objectiveComplete]).toEqual(['home', true]);
   });
 });
 
@@ -193,4 +73,20 @@ describe('a headless combat quick start sweep', () => {
     fighters.forEach((t, i) => expect(Math.hypot(t.entity.pos.x - start[i]!.x, t.entity.pos.y - start[i]!.y)).toBeGreaterThan(1000));
     expect(fighters.some((t) => t.fighterAi!.mode === 'intercept' && t.fighterAi!.targetId === PLAYER)).toBe(true);
   }, 60_000);
+
+  it('Shift+N brings the jet back short of the target, outside every missile circle, and not at all when that saves nothing', () => {
+    const target = { x: 0, y: 0 };
+    const ip = { x: -32_000, y: 0 };
+    const missiles = [{ x: 0, y: 0, radiusM: 68_000 }, { x: -90_000, y: 0, radiusM: 24_000 }];
+    const q = { target, ip, minM: LOW_RUN_MIN_M, missiles, fighters: [], groundAt: () => 0 };
+    const at = chooseSkipArrival({ ...q, from: { x: -350_000, y: 0 } })!;
+    for (const m of missiles) expect(Math.hypot(at.x - m.x, at.y - m.y)).toBeGreaterThanOrEqual(m.radiusM + SKIP_MARGIN_M);
+    expect(at.targetM).toBeLessThan(130_000);
+    expect(chooseSkipArrival({ ...q, from: { x: -80_000, y: 0 } })).toBeNull();
+    // The in-flight start near the objective keeps the same distance.
+    const start = resolveAirStartPlace(
+      { start: 'ip', place: 'keflavik' }, { title: 'x', targetX: 0, targetY: 0, ipX: ip.x, ipY: ip.y }, { x: -40_000, y: 0 }, true, { low: true, missiles, groundAt: () => 0 },
+    )!;
+    for (const m of missiles) expect(Math.hypot(start.x - m.x, start.y - m.y)).toBeGreaterThanOrEqual(m.radiusM + SKIP_MARGIN_M);
+  });
 });

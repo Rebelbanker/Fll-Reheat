@@ -1,3 +1,4 @@
+import type { AircraftSpec } from '../../sim/aircraft';
 import {
   DirectionalLight, DoubleSide, Euler, HemisphereLight, MathUtils, Mesh, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
   type Texture,
@@ -6,7 +7,9 @@ import { NodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import { Fn, modelViewProjection, uniform, vec4 } from 'three/tsl';
 import { bodyToModel } from '../frames';
 import { buildF4jCockpit } from './f4jCockpit';
-import { buildTsr2Cockpit, type CockpitBuild, type CockpitEye } from './tsr2Cockpit';
+import type { CockpitBuild, CockpitEye } from './cockpitBuild';
+import { buildTsr2Gr4Cockpit } from './tsr2Gr4Cockpit';
+import { ControlMarker } from './controlMarker';
 import type { CockpitContext } from './mfd';
 
 // The cockpit view (SF2's F1, F2, F3 and Shift+F1). The cockpit lives in its own small scene in the aircraft's frame,
@@ -20,11 +23,16 @@ import type { CockpitContext } from './mfd';
 export type CockpitPreset = 'front' | 'wide' | 'narrow' | 'tilted';
 
 const PRESETS: Record<CockpitPreset, { pitch: number; fov: number }> = {
-  front: { pitch: -11, fov: 68 },
-  wide: { pitch: -19, fov: 90 },
+  front: { pitch: -13, fov: 56 },
+  wide: { pitch: -19, fov: 76 },
   narrow: { pitch: -1.5, fov: 34 },
-  tilted: { pitch: 45, fov: 68 },
+  tilted: { pitch: 45, fov: 56 },
 };
+const F4J_PRESETS: typeof PRESETS = { ...PRESETS, front: { pitch: -11, fov: 68 }, wide: { pitch: -19, fov: 90 }, tilted: { pitch: 45, fov: 68 } };
+
+/** How far the TSR-2's seat goes up with the gear down (m), to see over the nose on the approach as in the real aircraft, and how fast (m/s). */
+const SEAT_UP_M = 0.035;
+const SEAT_RATE = 0.012;
 
 /** Where the Numpad look keys turn the head while held (degrees: yaw right, pitch up). */
 export const LOOK_DIRECTIONS: Record<string, { yaw: number; pitch: number }> = {
@@ -43,6 +51,12 @@ export interface HeadInputs {
   held: (action: string) => boolean;
 }
 
+/** Which of the cockpits an aircraft has. 'standard' is the F-4J's dials without its name on them, for aircraft that bring no cockpit. */
+export type CockpitLayout = 'gr4' | 'f-4j' | 'standard';
+
+export const cockpitLayoutFor = (spec: AircraftSpec): CockpitLayout =>
+  spec.id === 'f-4j' || spec.avionics?.cockpitId === 'f-4j' ? 'f-4j' : spec.avionics?.cockpitId === 'standard' ? 'standard' : 'gr4';
+
 export class CockpitView {
   readonly scene = new Scene();
   readonly camera: PerspectiveCamera;
@@ -59,13 +73,17 @@ export class CockpitView {
   private lightningFlash = 0;
   /** Eye point in the aircraft model's axes (x right, y up, -z forward, metres from the centre of gravity). */
   readonly eyeModel: Vector3;
+  private readonly presets: typeof PRESETS;
+  private readonly seatRises: boolean;
+  private seat: number | null = null;
+  private readonly hudHome: Vector3;
   preset: CockpitPreset = 'front';
   /** Where the head rests (degrees), changed by the mouse and the pan keys; `yaw`, `pitch` are where it actually points. */
   baseYaw = 0;
-  basePitch = PRESETS.front.pitch;
-  fov = PRESETS.front.fov;
+  basePitch: number;
+  fov: number;
   yaw = 0;
-  pitch = PRESETS.front.pitch;
+  pitch: number;
   private sag = 0;
   private surge = 0;
   private shakeClock = 0;
@@ -73,18 +91,27 @@ export class CockpitView {
   private padlockWorldDir: Vector3 | null = null;
   private headOffset = new Vector3();
   private headQ = new Quaternion();
+  /** The ring round the control the flying lesson talks about. */
+  readonly marker: ControlMarker;
   private raycaster = new Raycaster();
   private tmp = new Vector3();
   private tmpPad = new Vector3();
   private tmpQ = new Quaternion();
 
-  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; aircraftId?: string }) {
-    this.build = opts.aircraftId === 'f-4j'
-      ? buildF4jCockpit(eye, opts)
-      : buildTsr2Cockpit(eye, opts);
+  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; layout?: CockpitLayout }) {
+    const f4j = opts.layout === 'f-4j' || opts.layout === 'standard';
+    this.presets = f4j ? F4J_PRESETS : PRESETS;
+    this.seatRises = !f4j;
+    this.basePitch = this.pitch = this.presets.front.pitch;
+    this.fov = this.presets.front.fov;
+    this.build = f4j
+      ? buildF4jCockpit(eye, { ...opts, plain: opts.layout === 'standard' })
+      : buildTsr2Gr4Cockpit(eye, opts);
     this.scene.environment = opts.envMap ?? null;
     this.eyeModel = bodyToModel(eye.fwd, eye.right, eye.down);
     this.scene.add(this.build.root);
+    this.hudHome = this.build.hud.mesh.position.clone();
+    this.marker = new ControlMarker(this.build);
     this.camera = new PerspectiveCamera(this.fov, 16 / 9, 0.02, 30);
     this.hemi = new HemisphereLight('#c3d6ee', '#5d594b', 1);
     this.scene.add(this.hemi);
@@ -154,8 +181,8 @@ export class CockpitView {
   setPreset(p: CockpitPreset): void {
     this.preset = p;
     this.baseYaw = 0;
-    this.basePitch = PRESETS[p].pitch;
-    this.fov = PRESETS[p].fov;
+    this.basePitch = this.presets[p].pitch;
+    this.fov = this.presets[p].fov;
   }
 
   reset(): void {
@@ -242,12 +269,19 @@ export class CockpitView {
     const targetSurge = MathUtils.clamp(reheatAvg * 0.014 - ctx.s.speedBrakePos * 0.012, -0.016, 0.018);
     this.surge += (targetSurge - this.surge) * (1 - Math.exp(-dt * 5));
 
+    // The seat motor: up with the gear down, back down after the gear is up. At once when the view is first shown.
+    const seatTo = this.seatRises && ctx.s.lastInput.gearDown ? SEAT_UP_M : 0;
+    this.seat = this.seat === null ? seatTo : this.seat + MathUtils.clamp(seatTo - this.seat, -SEAT_RATE * dt, SEAT_RATE * dt);
+
     const kias = ctx.s.data.cas / 0.514444;
     const aoaDeg = Math.abs(ctx.s.data.alpha * 180 / Math.PI);
     const lowAltTurbulence = !ctx.s.data.weightOnWheels && ctx.s.data.altitudeAgl < 200 && kias > 550
       ? MathUtils.clamp((1 - ctx.s.data.altitudeAgl / 200) * ((kias - 550) / 350), 0, 1) * 0.00055
       : 0;
-    const aoaBuffet = !ctx.s.data.weightOnWheels && aoaDeg > 15
+    // The TSR-2 shakes by the buffet of its own flight model: a tremble first, then hard enough to feel like a limit.
+    const aoaBuffet = ctx.spec.aero.highAlpha
+      ? ctx.s.data.buffet * (0.35 + 0.65 * ctx.s.data.buffet) * 0.0042
+      : !ctx.s.data.weightOnWheels && aoaDeg > 15
       ? MathUtils.clamp((aoaDeg - 15) / 10, 0, 1) * 0.0014
       : 0;
     const rwyRumble = ctx.s.data.weightOnWheels && ctx.s.data.groundSpeed > 18
@@ -265,13 +299,15 @@ export class CockpitView {
     const yr = MathUtils.degToRad(this.yaw);
     this.headOffset.set(
       Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4) + sx,
-      -this.sag + sy,
+      this.seat - this.sag + sy,
       (1 - Math.cos(yr)) * 0.035 + this.surge,
     );
     this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch) + shakePitchRad, -yr, shakeRollRad, 'YXZ'));
 
     this.camera.position.copy(this.headOffset);
     this.camera.quaternion.copy(this.headQ);
+    // The symbols are focused at infinity: wherever the head is, they stay over the same points of the world.
+    this.build.hud.mesh.position.copy(this.hudHome).add(this.headOffset);
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
@@ -290,10 +326,12 @@ export class CockpitView {
     const darkness = 1 - MathUtils.smoothstep(worldSun.intensity, 0.25, 1.35);
     this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : '#ffaa55');
     this.floodLight.intensity = ctx.cockpitNvis ? Math.max(0.95, darkness * 1.05) : darkness * 0.72;
-    this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : 0.22 + darkness * 0.30) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2));
+    this.floodLight.intensity *= (this.build.floodScale ?? 1) * (this.build.floodKnob?.() ?? 1);
+    this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : 0.22 + darkness * 0.30) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2)) * (this.build.floodScale ?? 1);
     this.lightningLight.intensity = this.lightningFlash * 3.2;
 
     this.build.update(ctx);
+    this.marker.update(ctx.now);
   }
 
   /** Put the world camera at the same eye point and direction. */

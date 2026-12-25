@@ -447,6 +447,10 @@
         "sprayHalfAngleDeg": {
           "$ref": "#/$defs/nonneg",
           "description": "Fragments fly out in a belt around the weapon's middle, this many degrees either side of square to its axis."
+        },
+        "submunitions": {
+          "$ref": "#/$defs/nonneg",
+          "description": "Bomblets the filling is shared between. A cluster weapon has no single charge big enough to break a bridge."
         }
       }
     },

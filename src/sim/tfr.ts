@@ -74,6 +74,7 @@ export class TerrainFollower {
   forecastClearanceM = Infinity;
 
   private notices: string[] = [];
+  private quietEngage = false;
   private stick = 0;
   private sinceScan = 1e9;
   private dist = new Float32Array(SAMPLES);
@@ -98,8 +99,10 @@ export class TerrainFollower {
     return `Terrain following ON, ${this.clearanceFt} ft ${this.ride} ride`;
   }
 
-  setSwitch(on: boolean): void {
+  /** `quiet`: no "engaged" message, for a caller that tells the pilot himself. */
+  setSwitch(on: boolean, quiet = false): void {
     if (on !== this.switchOn) this.toggle();
+    this.quietEngage = on && quiet;
   }
 
   cycleClearance(): string {
@@ -221,7 +224,8 @@ export class TerrainFollower {
       return input;
     }
     if (!this.active) {
-      this.notices.push(`Terrain following engaged, ${this.clearanceFt} ft`);
+      if (!this.quietEngage) this.notices.push(`Terrain following engaged, ${this.clearanceFt} ft`);
+      this.quietEngage = false;
       this.stick = 0;
       this.gammaHold = s.data.gamma;
     }
@@ -262,7 +266,7 @@ export class TerrainFollower {
     }
 
     // The load factor as a stick position relative to "hold the flight path", the way the assist reads it.
-    const nzMax = _spec.assist.nzMax;
+    const nzMax = s.data.gLimit;
     const nzMin = _spec.assist.nzMin;
     const up = Math.max(nzMax - nHold, 0.5);
     const down = Math.max(nHold - nzMin, 0.5);

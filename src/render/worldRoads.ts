@@ -1,17 +1,21 @@
+import type { DrawnGround } from './worldBuildings';
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, ClampToEdgeWrapping, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh,
   RepeatWrapping, RGBAFormat, SRGBColorSpace, Texture, UnsignedByteType, Vector2,
 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
-  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, positionLocal, positionWorld, smoothstep, texture, uv, vec2, vertexColor,
+  abs, cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, positionLocal, positionWorld, smoothstep, texture, uv, vec2, vec3, vertexColor,
 } from 'three/tsl';
 import type { World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
 import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
 import { buildRoadMesh, decodeRoads, isMajorRoad, ROAD, type RoadLine } from '../world/roads';
 import { meshHeightAt } from '../world/tileMesh';
+import { chainLines, waterCrossings } from '../world/roadLines';
+import { GROUND, lcClass, type LandCoverField } from '../world/landcover';
 import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
@@ -230,6 +234,9 @@ interface RoadTile {
   /** Meshes for roads of every size, and for service roads and tracks (drawn only close). */
   everywhere: Mesh[];
   nearOnly: Mesh[];
+  /** Height spacing the ribbons lie on now (DrawnGround.drawnSpacing), and the one a pass over the meshes is moving them to. */
+  spacing: number;
+  drape: { to: number; next: number } | null;
 }
 
 export interface RoadStats {
@@ -238,12 +245,31 @@ export interface RoadStats {
   triangles: number;
 }
 
+/** How far each vertex (x east, y up, z south, tile centre at 0) sits above `ground`, which takes metres east and north of the tile centre. */
+export function liftsOf(positions: Float32Array, ground: (x: number, y: number) => number): Float32Array {
+  const out = new Float32Array(positions.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = positions[i * 3 + 1]! - ground(positions[i * 3]!, -positions[i * 3 + 2]!);
+  return out;
+}
+
+/** Height for a road vertex on fine ground: half way up to the highest ground 8 m around, since the ribbon is stretched straight between its points. */
+export function drapeHeight(height: (x: number, y: number) => number | null, x: number, y: number): number | null {
+  const h = height(x, y);
+  if (h === null) return null;
+  let top = h;
+  for (const [dx, dy] of [[8, 0], [-8, 0], [0, 8], [0, -8]] as const) top = Math.max(top, height(x + dx, y + dy) ?? h);
+  return h + (top - h) * 0.5;
+}
+
 export class WorldRoads {
   readonly group = new Group();
   private materials: Record<Kind, MeshPhysicalNodeMaterial>;
   private textures: Texture[];
   private tiles = new Map<number, RoadTile>();
   private decoding = 0;
+  private drawn: DrawnGround | null = null;
+  private bridgeLand: ReadonlyMap<number, LandCoverField> | null = null;
+  private drawnElsewhere: (x: number, y: number) => boolean = () => false;
 
   constructor(private data: LoadedWorld, private sim: World, anisotropy = 8, private reach = 1, _weatherUniforms?: WeatherUniforms) {
     void _weatherUniforms;
@@ -270,10 +296,15 @@ export class WorldRoads {
       const rdWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
       const vCol = vertexColor();
       const roadMacro = gnoise2Node(positionWorld.xz.div(22.0)).mul(0.65).add(gnoise2Node(positionWorld.xz.div(85.0)).mul(0.35));
-      mat.colorNode = mapNode.sample(uv()).rgb
+      const shoulderDist = abs(uv().x.sub(0.5));
+      const shoulderSnowMask = smoothstep(0.21, 0.30, shoulderDist.add(roadMacro.sub(0.5).mul(0.08)))
+        .mul(clamp(climateTslUniforms.roadSnow, 0.0, 1.0));
+      const baseRdCol = mapNode.sample(uv()).rgb
         .mul(vCol.rgb)
         .mul(mix(0.86, 1.14, roadMacro))
         .mul(mix(1.0, 0.56, rdWet.mul(paved ? 0.85 : 0.45)));
+      const snowBermCol = mix(vec3(0.70, 0.78, 0.88), vec3(0.89, 0.92, 0.96), roadMacro);
+      mat.colorNode = mix(baseRdCol, snowBermCol, shoulderSnowMask.mul(0.86));
       if (kind === 'plain') {
         mat.opacityNode = vCol.a;
       } else {
@@ -282,7 +313,7 @@ export class WorldRoads {
         const inVerge = float(1.0).sub(smoothstep(0.85, 0.99, vCol.a));
         mat.opacityNode = smoothstep(float(0.05), float(0.95), vCol.a.add(vergeNoise.sub(0.5).mul(0.45).mul(inVerge)));
       }
-      mat.roughnessNode = mix(roughTex, float(paved ? 0.16 : 0.50), rdWet.mul(0.85));
+      mat.roughnessNode = mix(mix(roughTex, float(paved ? 0.16 : 0.50), rdWet.mul(0.85)), float(0.52), shoulderSnowMask.mul(0.75));
       const vOcRel = positionWorld.sub(cameraPosition);
       const trueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
       const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueY);
@@ -301,6 +332,52 @@ export class WorldRoads {
     this.group.renderOrder = 2;
   }
 
+  /** The ground as it is drawn close up (WorldTerrain). Without it roads near hills vanish under the finer ground in places. */
+  setDrawnGround(source: DrawnGround): void {
+    this.drawn = source;
+  }
+
+  /**
+   * Moves a tile's ribbons onto the ground as it is drawn now, a mesh or two per call. Every vertex keeps its own lift: only the difference
+   * between the old and the new ground is added.
+   */
+  private redrape(t: RoadTile, budgetMs: number): void {
+    const want = this.drawn ? this.drawn.drawnSpacing(t.key) : 0;
+    if (!t.drape) {
+      if (want === t.spacing) return;
+      t.drape = { to: want, next: 0 };
+    }
+    const g = this.data.grid;
+    const cx = g.centreX(t.tx);
+    const cy = g.centreY(t.ty);
+    const smooth = (x: number, y: number): number => this.sim.groundHeight(x, y);
+    const start = performance.now();
+    const meshes = [...t.nearOnly, ...t.everywhere];
+    while (t.drape.next < meshes.length) {
+      const mesh = meshes[t.drape.next++]!;
+      const pos = mesh.geometry.getAttribute('position') as BufferAttribute;
+      const p = pos.array as Float32Array;
+      const lift = (mesh.userData.lift ??= liftsOf(p, (x, y) => meshHeightAt(g, smooth, cx + x, cy + y))) as Float32Array;
+      for (let i = 0; i < lift.length; i++) {
+        const x = cx + p[i * 3]!;
+        const y = cy - p[i * 3 + 2]!;
+        const h = t.drape.to === 0 ? null : drapeHeight((a, b) => this.drawn!.drawnHeight(a, b), x, y);
+        p[i * 3 + 1] = (h ?? meshHeightAt(g, smooth, x, y)) + lift[i]!;
+      }
+      pos.needsUpdate = true;
+      mesh.geometry.computeBoundingSphere();
+      if (performance.now() - start > budgetMs) return;
+    }
+    t.spacing = t.drape.to;
+    t.drape = null;
+  }
+
+  /** Lay only the bridges: the ground shader draws the rest (roadMap.ts). `land` tells where the water is, by tile key; `drawnElsewhere` which crossings (m east, north) have a bridge model of their own. */
+  setBridgesOnly(land: ReadonlyMap<number, LandCoverField>, drawnElsewhere: (x: number, y: number) => boolean = () => false): void {
+    this.bridgeLand = land;
+    this.drawnElsewhere = drawnElsewhere;
+  }
+
   get hasRoads(): boolean {
     return this.data.roads.size > 0;
   }
@@ -313,8 +390,16 @@ export class WorldRoads {
 
   private build(t: RoadTile): void {
     const g = this.data.grid;
-    const lines = t.lines!;
+    let lines = t.lines!;
     t.lines = null;
+    if (this.bridgeLand) {
+      const field = this.bridgeLand.get(t.key);
+      const wet = (x: number, y: number): boolean => field !== undefined && lcClass(field.at(x, g.tileM - y)) === GROUND.water;
+      lines = chainLines(lines).flatMap((l) => waterCrossings(l, wet)).filter((l) => {
+        const n = l.xy.length;
+        return !this.drawnElsewhere(g.west(t.tx) + (l.xy[0]! + l.xy[n - 2]!) / 2, g.north(t.ty) - g.tileM + (l.xy[1]! + l.xy[n - 1]!) / 2);
+      });
+    }
     const cx = g.centreX(t.tx);
     const cy = g.centreY(t.ty);
     // Heights of the drawn mesh (flat triangles between posts), not the smooth ground, so ribbons lie on what is seen.
@@ -340,9 +425,10 @@ export class WorldRoads {
       geo.setAttribute('uv', new BufferAttribute(data.uvs, 2));
       const colour = new Float32Array(data.alpha.length * 4);
       for (let i = 0; i < data.alpha.length; i++) {
-        colour[i * 4] = 1;
-        colour[i * 4 + 1] = 1;
-        colour[i * 4 + 2] = 1;
+        // A bridge deck between two stretches the ground shader draws: lightened to the worn asphalt drawn there.
+        colour[i * 4] = this.bridgeLand ? 1.8 : 1;
+        colour[i * 4 + 1] = this.bridgeLand ? 2.1 : 1;
+        colour[i * 4 + 2] = this.bridgeLand ? 2.0 : 1;
         colour[i * 4 + 3] = data.alpha[i]!;
       }
       geo.setAttribute('color', new BufferAttribute(colour, 4));
@@ -366,6 +452,7 @@ export class WorldRoads {
     const sector = camFwd ? quantizeHeadingSector(camFwd.x, -camFwd.z) : null;
     const tileRadiusM = g.tileM * 0.72;
     const ready: Array<{ t: RoadTile; d: number }> = [];
+    let draped = false;
     for (const [key] of this.data.roads) {
       const tx = key % g.nx;
       const ty = Math.floor(key / g.nx);
@@ -382,7 +469,7 @@ export class WorldRoads {
         group.position.set(g.centreX(tx), 0, -g.centreY(ty));
         group.visible = false;
         this.group.add(group);
-        t = { key, tx, ty, state: 'decoding', lines: null, group, everywhere: [], nearOnly: [] };
+        t = { key, tx, ty, state: 'decoding', lines: null, group, everywhere: [], nearOnly: [], spacing: 0, drape: null };
         this.tiles.set(key, t);
         this.decoding++;
         const tile = t;
@@ -399,12 +486,16 @@ export class WorldRoads {
           },
         );
       }
-      if (t.state === 'ready' && this.data.heights.has(tx, ty)) ready.push({ t, d });
+      if (t.state === 'ready' && this.data.heights.has(tx, ty) && (!this.bridgeLand || this.bridgeLand.has(key))) ready.push({ t, d });
       if (t.state === 'built') {
         const tileVis = sector
           ? isBatchInViewSector(g.centreX(tx) - cx, g.centreY(ty) - cy, tileRadiusM, sector.fwdE, sector.fwdN, 1600)
           : true;
         t.group.visible = tileVis;
+        if (this.drawn && !draped && (t.drape || this.drawn.drawnSpacing(key) !== t.spacing)) {
+          draped = true; // one tile per frame
+          this.redrape(t, 1.5);
+        }
         if (tileVis) {
           const sx = t.group.position.x;
           const sz = t.group.position.z;
@@ -441,7 +532,8 @@ export class WorldRoads {
     for (let pass = 0; pass < 600; pass++) {
       this.update(camera, 1000);
       let waiting = 0;
-      for (const t of this.tiles.values()) if (t.state !== 'built') waiting++;
+      // Bridges wait for the ground-cover map, which may stream in after the first frame.
+      for (const t of this.tiles.values()) if (t.state !== 'built' && !(this.bridgeLand && t.state === 'ready')) waiting++;
       if (waiting === 0 && this.decoding === 0 && !this.pendingTiles(x, y)) return;
       await new Promise((r) => setTimeout(r, 10));
     }

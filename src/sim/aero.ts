@@ -2,6 +2,7 @@ import type { AircraftSpec, FlapSetting } from './aircraft';
 import type { AirState } from './atmosphere';
 import { DEG, Vec3, clamp } from './vec';
 import { lookup } from './tables';
+import { partsDrag, partsLift, partsPitchMoment } from './aeroParts';
 
 // Aerodynamic forces and moments in body axes (x forward, y right, z down).
 // Coefficient-based, in the classic style: lift and drag from alpha and Mach, side force and moments
@@ -25,6 +26,12 @@ export interface AeroInput {
   gearPos: number;
   speedBrakePos?: number;
   surfaces: Surfaces;
+  /** Share of the flaps' lift given by the engine air blown over them (see flapBlow). Missing = 1. */
+  flapBlow?: number;
+  /** Optional parasite drag offset (e.g., airframe icing accretion). */
+  extraCd0?: number;
+  /** Optional stall angle/CLmax multiplier in 0..1 (e.g., airframe icing reduces stall alpha). */
+  clMaxScale?: number;
 }
 
 export interface AeroOutput {
@@ -59,46 +66,76 @@ export function flapEffect(spec: AircraftSpec, pos: number): FlapSetting {
 }
 
 /**
+ * How much of the flap lift in aircraft.json the wing gets with the engines at this power (0 = idle, 1 = full dry, mean of all engines).
+ * Blown flaps are fed with air from the compressors, so the jet carries more with the engines working hard: that is why an approach is
+ * flown with some power on, held back by the airbrakes if need be.
+ */
+export function flapBlow(spec: AircraftSpec, power: number): number {
+  const b = spec.aero.flapBlow;
+  return b ? b.idle + (b.full - b.idle) * clamp(power, 0, 1) : 1;
+}
+
+/**
  * Lift coefficient. Linear in alpha up to the stall, then blended into a flat-plate curve.
  * `alpha` is in radians. The flap increment is added before the stall blend.
  */
-export function liftCoefficient(spec: AircraftSpec, mach: number, alpha: number, flapPos: number): number {
+export function liftCoefficient(spec: AircraftSpec, mach: number, alpha: number, flapPos: number, clMaxScale = 1, blow = 1): number {
   const a = spec.aero;
+  if (a.parts) return partsLift(spec, mach, alpha, clMaxScale) + flapEffect(spec, flapPos).dCl * blow;
   const clAlpha = lookup(a.clAlphaPerRad, mach);
   const flap = flapEffect(spec, flapPos);
-  const attached = clAlpha * (alpha - a.alphaZeroDeg * DEG) + flap.dCl;
+  // A slim delta gets extra lift from the vortices that roll up over its leading edges; it grows with the square of alpha.
+  const vortex = a.vortexLift ? lookup(a.vortexLift, mach) * Math.sin(alpha) * Math.abs(Math.sin(alpha)) * Math.cos(alpha) : 0;
+  const attached = clAlpha * (alpha - a.alphaZeroDeg * DEG) + vortex + flap.dCl * blow;
   const flat = Math.sin(2 * alpha);
-  const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - a.alphaStallDeg * DEG) / (a.stallBlendDeg * DEG)));
+  const stallDeg = a.alphaStallDeg * clamp(clMaxScale, 0.5, 1);
+  const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - stallDeg * DEG) / (a.stallBlendDeg * DEG)));
   return (1 - sigma) * attached + sigma * flat;
 }
 
 /** The angle of attack (radians) that gives a wanted lift coefficient, searched between lo and hi. */
-export function alphaForLift(spec: AircraftSpec, mach: number, flapPos: number, cl: number, lo: number, hi: number): number {
-  if (liftCoefficient(spec, mach, hi, flapPos) <= cl) return hi;
-  if (liftCoefficient(spec, mach, lo, flapPos) >= cl) return lo;
+export function alphaForLift(spec: AircraftSpec, mach: number, flapPos: number, cl: number, lo: number, hi: number, blow = 1): number {
+  if (liftCoefficient(spec, mach, hi, flapPos, 1, blow) <= cl) return hi;
+  if (liftCoefficient(spec, mach, lo, flapPos, 1, blow) >= cl) return lo;
   let a = lo;
   let b = hi;
   for (let i = 0; i < 30; i++) {
     const m = 0.5 * (a + b);
-    if (liftCoefficient(spec, mach, m, flapPos) < cl) a = m;
+    if (liftCoefficient(spec, mach, m, flapPos, 1, blow) < cl) a = m;
     else b = m;
   }
   return 0.5 * (a + b);
 }
 
-export function dragCoefficient(spec: AircraftSpec, mach: number, alpha: number, cl: number, flapPos: number, gearPos: number, speedBrakePos = 0): number {
+export function dragCoefficient(
+  spec: AircraftSpec,
+  mach: number,
+  alpha: number,
+  cl: number,
+  flapPos: number,
+  gearPos: number,
+  speedBrakePos = 0,
+  extraCd0 = 0,
+  clMaxScale = 1,
+  blow = 1,
+): number {
   const a = spec.aero;
   const flap = flapEffect(spec, flapPos);
-  const clWing = cl - flap.dCl;
-  const induced = lookup(a.inducedK, mach) * clWing * clWing + flap.kInduced * flap.dCl * flap.dCl;
-  const attached = lookup(a.cd0, mach) + induced + flap.dCd + a.cdGear * gearPos + 0.068 * clamp(speedBrakePos, 0, 1);
-  const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - a.alphaStallDeg * DEG) / (a.stallBlendDeg * DEG)));
+  const clFlap = flap.dCl * blow;
+  const clWing = cl - clFlap;
+  const induced = lookup(a.inducedK, mach) * clWing * clWing + flap.kInduced * clFlap * clFlap;
+  // Hard turns cost more than the cruise figure says, because the leading edge can no longer keep the air attached.
+  const hard = a.inducedHard ? a.inducedHard.k * Math.max(0, clWing - a.inducedHard.fromCl) ** 2 : 0;
+  const clean = a.parts ? partsDrag(spec, mach, alpha) + flap.kInduced * clFlap * clFlap : hard + lookup(a.cd0, mach) + induced;
+  const attached = clean + extraCd0 + flap.dCd + a.cdGear * gearPos + 0.068 * clamp(speedBrakePos, 0, 1);
+  const stallDeg = a.alphaStallDeg * clamp(clMaxScale, 0.5, 1);
+  const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - stallDeg * DEG) / (a.stallBlendDeg * DEG)));
   const flat = 0.05 + 1.1 * Math.sin(alpha) * Math.sin(alpha);
   return (1 - sigma) * attached + sigma * Math.max(flat, attached);
 }
 
 export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
-  const { vAirBody: v, omegaBody: w, air, flapPos, gearPos, speedBrakePos = 0, surfaces } = inp;
+  const { vAirBody: v, omegaBody: w, air, flapPos, gearPos, speedBrakePos = 0, surfaces, extraCd0 = 0, clMaxScale = 1, flapBlow: blow = 1 } = inp;
   const g = spec.geometry;
   const a = spec.aero;
   const tas = Math.hypot(v.x, v.y, v.z);
@@ -114,8 +151,8 @@ export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
   const cb = Math.cos(beta);
   const sb = Math.sin(beta);
 
-  const cl = liftCoefficient(spec, mach, alpha, flapPos);
-  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos, speedBrakePos);
+  const cl = liftCoefficient(spec, mach, alpha, flapPos, clMaxScale, blow);
+  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos, speedBrakePos, extraCd0, clMaxScale, blow);
   const cy = a.cyBetaPerRad * beta + a.cyDeltaRPerRad * surfaces.rudder;
   const qS = qbar * g.wingAreaM2;
 
@@ -141,8 +178,7 @@ export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
   const clRoll =
     a.clBetaPerRad * beta + a.clP * pHat + a.clR * rHat + a.clDeltaAPerRad * surfaces.aileron + a.clDeltaRPerRad * surfaces.rudder;
   const cm =
-    a.cm0 +
-    lookup(a.cmAlphaPerRad, mach) * alpha +
+    (a.parts ? partsPitchMoment(spec, mach, alpha, clMaxScale) : a.cm0 + lookup(a.cmAlphaPerRad, mach) * alpha) +
     flap.dCm +
     a.cmQ * qHat +
     lookup(a.cmDeltaEPerRad, mach) * surfaces.elevator;

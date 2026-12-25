@@ -34,7 +34,7 @@ GRAVEL = {"gravel", "compacted", "dirt", "ground", "unpaved", "fine_gravel", "sa
 GRASS = {"grass"}
 DEFAULT_WIDTH = {"asphalt": 30.0, "gravel": 18.0, "grass": 20.0}
 MIN_RUNWAY_M = 300.0
-KEEP_EXISTING = {"BIKF"}  # airfields whose existing file is kept (runways in it untouched; missing runways added)
+KEEP_EXISTING = C.KEEP_EXISTING_AIRFIELDS  # airfields whose existing file is kept (runways in it untouched; missing runways added)
 
 
 def fetch(dump_path):
@@ -45,10 +45,11 @@ def fetch(dump_path):
     con = duck.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
     src = f"s3://overturemaps-us-west-2/release/{duck.RELEASE}/theme=base/type=infrastructure/*"
+    xmin, xmax, ymin, ymax = C.bbox_latlon(pad_deg=0.1)
     cur = con.execute(
         f"""SELECT id, subtype, class, names.primary AS name, surface, ST_AsGeoJSON(geometry) AS geom, to_json(source_tags) AS tags
             FROM read_parquet('{src}', hive_partitioning=1)
-            WHERE bbox.xmin > -25 AND bbox.xmax < -12.5 AND bbox.ymin > 63 AND bbox.ymax < 67 AND subtype = 'airport'"""
+            WHERE bbox.xmin > {xmin} AND bbox.xmax < {xmax} AND bbox.ymin > {ymin} AND bbox.ymax < {ymax} AND subtype = 'airport'"""
     )
     cols = [d[0] for d in cur.description]
     rows = [dict(zip(cols, r)) for r in cur.fetchall()]
@@ -155,11 +156,27 @@ def main():
     ap.add_argument("--out", default="content/airfields")
     ap.add_argument("--dump", default=None)
     ap.add_argument("--ourairports", required=True)
+    ap.add_argument("--country", default=None, help="ISO country filter for OurAirports (defaults to theater config or IS; '*' uses bbox)")
+    ap.add_argument("--world-blob", default=None, help="Optional output path for packed <world>/airfields.js blob")
     args = ap.parse_args()
 
     fwd, back = C.from_latlon(), C.to_latlon()
     rows = fetch(args.dump)
-    oa_air = {r["ident"]: r for r in csv.DictReader(open(os.path.join(args.ourairports, "airports.csv"), encoding="utf-8")) if r["iso_country"] == "IS"}
+    fallback_country = C.theater_config().get("airfieldFallback", {}).get("country", "IS")
+    country_filter = args.country if args.country is not None else fallback_country
+    xmin, xmax, ymin, ymax = C.bbox_latlon(pad_deg=0.5)
+    oa_air = {}
+    for r in csv.DictReader(open(os.path.join(args.ourairports, "airports.csv"), encoding="utf-8")):
+        try:
+            rlat, rlon = float(r["latitude_deg"]), float(r["longitude_deg"])
+        except (TypeError, ValueError):
+            continue
+        in_box = (xmin <= rlon <= xmax) and (ymin <= rlat <= ymax)
+        if country_filter == "*":
+            if in_box:
+                oa_air[r["ident"]] = r
+        elif r["iso_country"] == country_filter or (os.environ.get("SF2_THEATER_JSON") and in_box):
+            oa_air[r["ident"]] = r
     oa_run = {}
     for r in csv.DictReader(open(os.path.join(args.ourairports, "runways.csv"), encoding="utf-8")):
         if r["airport_ident"] in oa_air:
@@ -260,10 +277,13 @@ def main():
     out_dir = args.out
     os.makedirs(out_dir, exist_ok=True)
     report = []
+    all_docs = []
     # ICAO codes the map data already names are taken first, so a nameless strip cannot steal one.
-    taken = {k for k in groups if re.fullmatch(r"BI[A-Z0-9]{2}", k)}
-    for key, grp in sorted(groups.items(), key=lambda kv: (0 if re.fullmatch(r"BI[A-Z0-9]{2}", kv[0]) else 1, kv[0])):
-        icao = key if re.fullmatch(r"BI[A-Z0-9]{2}", key) else None
+    icao_pat = re.compile(r"^[A-Z]{2}[A-Z0-9]{2}$")
+    id_prefix = (fallback_country or "is").lower()
+    taken = {k for k in groups if icao_pat.fullmatch(k)}
+    for key, grp in sorted(groups.items(), key=lambda kv: (0 if icao_pat.fullmatch(kv[0]) else 1, kv[0])):
+        icao = key if icao_pat.fullmatch(key) else None
         hosts = grp["hosts"]
         centre = grp.get("centre") or (sum(q["mid"][0] for q in grp["runways"]) / len(grp["runways"]), sum(q["mid"][1] for q in grp["runways"]) / len(grp["runways"]))
         lon, lat = back.transform(*centre)
@@ -278,9 +298,11 @@ def main():
         name = (oa["name"] if oa else (hosts[0]["name"] if hosts and hosts[0]["name"] else None)) or "Airstrip"
         if not icao and not (hosts and hosts[0]["name"]):  # nameless strip with no OurAirports match
             # Name an unnamed strip after the nearest named airport.
-            best = min(oa_air.values(), key=lambda a: (float(a["latitude_deg"]) - lat) ** 2 + ((float(a["longitude_deg"]) - lon) * 0.43) ** 2)
-            name = f"Airstrip near {best['municipality'] or best['name']}"
-        fid = icao or ("is-" + slug(name) + f"-{abs(round(lat * 100))}")
+            lon_scale = max(0.2, math.cos(math.radians(lat)))
+            if oa_air:
+                best = min(oa_air.values(), key=lambda a: (float(a["latitude_deg"]) - lat) ** 2 + ((float(a["longitude_deg"]) - lon) * lon_scale) ** 2)
+                name = f"Airstrip near {best['municipality'] or best['name']}"
+        fid = icao or (f"{id_prefix}-" + slug(name) + f"-{abs(round(lat * 100))}")
         iata = (oa["iata_code"] if oa and oa["iata_code"] else None) or next((h["iata"] for h in hosts if h["iata"]), None)
         rws = []
         used = set()
@@ -316,6 +338,8 @@ def main():
             ys = [a[1] + (b[1] - a[1]) * k / n for k in range(n + 1)]
             hs = [dem.height(x, y) for x, y in zip(xs, ys)]
             if any(h is None for h in hs):
+                if dem.dir:
+                    continue
                 z0 = z1 = None
                 flat = None
             else:
@@ -334,13 +358,14 @@ def main():
         ele_vals = [e["elevationM"] for rr in rws for e in rr["ends"] if e["elevationM"] is not None]
         ref_ele = round(sum(ele_vals) / len(ele_vals), 1) if ele_vals else None
         lon0, lat0 = back.transform(*centre)
+        frame_label = C.theater_config().get("title", "Keflavik")
         doc = {
             "schemaVersion": 1,
             "id": icao or fid,
             "name": name,
             **({"iata": iata} if iata else {}),
             "referencePoint": {"lat": round(lat0, 6), "lon": round(lon0, 6), "elevationM": ref_ele},
-            "frame": "local tangent plane at Keflavik (tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+            "frame": f"local tangent plane at {C.ORIGIN_LAT:.4f}, {C.ORIGIN_LON:.4f} ({frame_label}, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
             "runways": [{k: v for k, v in rr.items() if not k.startswith("_")} for rr in rws],
             "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
             "sources": ["https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)", "https://ourairports.com (names and codes, public domain)"],
@@ -357,13 +382,21 @@ def main():
             reconcile(old["runways"])
             json.dump(old, open(path, "w"), indent=2, ensure_ascii=False)
             open(path, "a").write("\n")
+            all_docs.append(old)
             report.append((doc["id"], name, f"kept existing, added {[r['id'] for r in added]}"))
             continue
         reconcile(doc["runways"])
         json.dump(doc, open(path, "w"), indent=2, ensure_ascii=False)
         open(path, "a").write("\n")
+        all_docs.append(doc)
         for rr in rws:
             report.append((doc["id"], name, f"{rr['id']} {rr['lengthM']} x {rr['widthM']} m {rr['surface']} ({rr['_surf']}) lit={rr['lit']} ele {rr['ends'][0]['elevationM']}/{rr['ends'][1]['elevationM']} flat±{rr['_flat'] if rr['_flat'] is None else round(rr['_flat'],1)} refErr={rr['_err']:.0f}"))
+    if args.world_blob:
+        all_docs.sort(key=lambda d: d["id"])
+        blob_bytes = json.dumps({"airfields": all_docs}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        os.makedirs(os.path.dirname(os.path.abspath(args.world_blob)), exist_ok=True)
+        C.write_blob(args.world_blob, "airfields", blob_bytes)
+        print(f"wrote {args.world_blob} ({len(all_docs)} airfields, {len(blob_bytes) / 1024:.1f} KB JSON)")
     for r in report:
         print(*r, sep=" | ")
     if dem.missing:

@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "ENKL",
+  "name": "Gol Airport",
+  "iata": "GLL",
+  "referencePoint": {
+    "lat": 60.791081,
+    "lon": 9.048692,
+    "elevationM": 844.3
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 981,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 60.792637,
+          "lon": 9.040267,
+          "xM": -85874.8,
+          "yM": 100949.4,
+          "elevationM": 839.7
+        },
+        {
+          "id": "29",
+          "lat": 60.789524,
+          "lon": 9.057115,
+          "xM": -84965.7,
+          "yM": 100580.8,
+          "elevationM": 848.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

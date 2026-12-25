@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENDI",
+  "name": "Geilo Airport Dagali",
+  "referencePoint": {
+    "lat": 60.416657,
+    "lon": 8.512893,
+    "elevationM": 795.0
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1565,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 60.414946,
+          "lon": 8.499121,
+          "xM": -116687.2,
+          "yM": 59710.0,
+          "elevationM": 796.3
+        },
+        {
+          "id": "26",
+          "lat": 60.418366,
+          "lon": 8.526666,
+          "xM": -115158.2,
+          "yM": 60042.6,
+          "elevationM": 793.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENKJ",
+  "name": "Lillestrøm Airfield, Kjeller",
+  "referencePoint": {
+    "lat": 59.969099,
+    "lon": 11.040467,
+    "elevationM": 105.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1330,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 59.972328,
+          "lon": 11.03045,
+          "xM": 23078.5,
+          "yM": 8598.1,
+          "elevationM": 103.8
+        },
+        {
+          "id": "30",
+          "lat": 59.965869,
+          "lon": 11.050483,
+          "xM": 24201.9,
+          "yM": 7885.7,
+          "elevationM": 106.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -77,10 +77,32 @@ function fbm(u: number, v: number, px: number, py: number, seed: number, octaves
   return sum / norm;
 }
 
+/** Distances to the nearest and second nearest of a tile of `p` x `p` scattered points (one point per square), in squares. */
+function scattered(u: number, v: number, p: number, seed: number): [number, number] {
+  const x = u * p;
+  const y = v * p;
+  const cx = Math.floor(x);
+  const cy = Math.floor(y);
+  let d1 = 9;
+  let d2 = 9;
+  for (let j = -2; j <= 2; j++) {
+    for (let i = -2; i <= 2; i++) {
+      const wx = (((cx + i) % p) + p) % p;
+      const wy = (((cy + j) % p) + p) % p;
+      const dx = cx + i + 0.1 + 0.8 * hash(wx, wy, seed) - x;
+      const dy = cy + j + 0.1 + 0.8 * hash(wx, wy, seed + 5) - y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+    }
+  }
+  return [d1, d2];
+}
+
 /**
  * The cloud noise: a seamless 256 x 256 picture with four channels, each moved to an even spread of values (so a threshold of 0.7 means
- * "the highest 30 % of the picture", whatever the shape of the noise). R: smooth soft patches (layer cloud). G: billowy lumps
- * (heaped cloud). B: long streaks along x (cirrus; the shader turns them to lie along the wind). A: fine grain used to ragged cloud edges.
+ * "the highest 30 % of the picture", whatever the shape of the noise). R: smooth soft patches (layer cloud). G: round heaps of different
+ * sizes (cumulus). B: long streaks along x (cirrus, and the cloud streets that cumulus lines up in; the shader turns them to lie along the
+ * wind). A: the walls of open cells, the honeycomb that cold air makes over a warmer sea (cloud in the walls, clear in the middle).
  * Deterministic: the same bytes every run.
  */
 export function makeCloudNoise(): Uint8Array {
@@ -92,12 +114,17 @@ export function makeCloudNoise(): Uint8Array {
       const v = j / n;
       const k = j * n + i;
       raw[0]![k] = fbm(u, v, 4, 4, 11, 5, 0.52);
-      // Billow: fold the noise so lumps have rounded tops and creased valleys, then add a coarser lump so they cluster.
-      const b = 1 - Math.abs(2 * fbm(u, v, 5, 5, 41, 5, 0.5) - 1);
-      raw[1]![k] = 0.75 * b + 0.25 * fbm(u, v, 3, 3, 71, 3, 0.5);
+      // Heaps: round lumps of two sizes, bent a little so they are not circles, with a slow swell that makes some big and some small.
+      const bu = u + 0.05 * (fbm(u, v, 9, 9, 43, 3, 0.5) - 0.5);
+      const bv = v + 0.05 * (fbm(u, v, 9, 9, 59, 3, 0.5) - 0.5);
+      raw[1]![k] = 0.6 * (1 - scattered(bu, bv, 7, 41)[0]) + 0.22 * (1 - scattered(bu, bv, 17, 47)[0]) + 0.55 * fbm(u, v, 5, 5, 71, 3, 0.5);
       // Streaks: few cells along x, many across.
       raw[2]![k] = fbm(u, v, 2, 24, 97, 5, 0.55);
-      raw[3]![k] = fbm(u, v, 16, 16, 131, 4, 0.55);
+      // Cell walls: highest where two cells meet, wavy, and broken along their length by slower noise.
+      const cu = u + 0.13 * (fbm(u, v, 6, 6, 137, 4, 0.5) - 0.5);
+      const cv = v + 0.13 * (fbm(u, v, 6, 6, 149, 4, 0.5) - 0.5);
+      const [d1, d2] = scattered(cu, cv, 5, 131);
+      raw[3]![k] = -Math.min(d2 - d1, 0.7) + 0.55 * fbm(u, v, 7, 7, 151, 3, 0.5);
     }
   }
   const out = new Uint8Array(n * n * 4);
@@ -126,6 +153,24 @@ export function cloudNoiseSample(data: Uint8Array, u: number, v: number, channel
 
 // ---- The formulas (mirrored in GLSL in src/render/cloudShader.ts: change both together) ----
 
+/** One repeat of the picture that arranges heaped cloud (streets, open cells) covers this many times `cellM`. */
+export const ORG_SCALE = 5;
+/** The larger share when the arrangement and the single heaps are added: open cells take this much of the sum, streets (looser) take one minus it. */
+export const ORG_SHARE = 0.6;
+
+/** How strongly heaped cloud is arranged at all (0 for layer cloud, which has no streets or cells). */
+export const organised = (puff: number): number => smoothstep(0.45, 0.7, puff);
+/** Showery cumulus stands in open cells (1); dry cumulus stands in streets along the wind (0). */
+export const openCells = (precip: number): number => smoothstep(0.1, 0.4, precip);
+
+/** Puts `share * a + (1 - share) * b` back to an even spread when `a` and `b` are each evenly spread (`share` at least 0.5). */
+export function evenSpread(x: number, share: number): number {
+  const q = 1 - share;
+  if (x < q) return (x * x) / (2 * share * q);
+  if (x <= share) return (x - q / 2) / share;
+  return 1 - ((1 - x) * (1 - x)) / (2 * share * q);
+}
+
 /** The noise value that decides cloud at a spot. `x`, `y` are metres east and north in the layer's own drifting frame. */
 export function layerNoise(layer: CloudLayer, data: Uint8Array, x: number, y: number): number {
   const c = Math.cos(layer.alignRad);
@@ -138,7 +183,18 @@ export function layerNoise(layer: CloudLayer, data: Uint8Array, x: number, y: nu
   const smooth = cloudNoiseSample(data, u, v, 0);
   const lumpy = cloudNoiseSample(data, u, v, 1);
   const streaky = cloudNoiseSample(data, u, v, 2);
-  const base = smooth + (lumpy - smooth) * layer.puff;
+  let base = smooth + (lumpy - smooth) * layer.puff;
+  const org = organised(layer.puff);
+  if (org > 0) {
+    const ou = (c * x + s * y) / (layer.cellM * ORG_SCALE);
+    const ov = across / (layer.cellM * ORG_SCALE);
+    const streets = cloudNoiseSample(data, ou, ov, 2);
+    const cells = cloudNoiseSample(data, ou, ov, 3);
+    const k = openCells(layer.precip);
+    const w = 1 - ORG_SHARE + (2 * ORG_SHARE - 1) * k;
+    const mixed = evenSpread(w * (streets + (cells - streets) * k) + (1 - w) * base, ORG_SHARE);
+    base += (mixed - base) * org;
+  }
   return base + (streaky - base) * layer.streak;
 }
 
@@ -151,7 +207,10 @@ export function cloudThreshold(cover: number): number {
 export function cloudThickness(layer: CloudLayer, noise: number): number {
   const t = cloudThreshold(layer.cover);
   // The last factor fades a layer out as its cover goes to nothing, so a layer set to "no cloud" has none (not even the odd wisp at the very top of the noise).
-  return smoothstep(t, t + 0.45, noise) * smoothstep(0, 0.05, layer.cover);
+  // Layer cloud fills up quickly and is then even; heaped cloud goes on growing to the very peak of the noise, so its tops differ in height
+  // (until the cover is nearly solid).
+  const width = 0.45 + (Math.max(1 - t, 0.45) - 0.45) * layer.puff * (1 - smoothstep(0.7, 1, layer.cover));
+  return smoothstep(t, t + width, noise) * smoothstep(0, 0.05, layer.cover);
 }
 
 /** The height of the cloud top in the column as a share of the slab (0..1). */
@@ -160,6 +219,11 @@ export function cloudTop(layer: CloudLayer, th: number): number {
   // Heaped cloud has a domed top: it climbs steeply at its edges and flattens off at the crown, instead of ending in a point.
   const dome = 1 - (1 - th) * (1 - th);
   return layerLike + (dome - layerLike) * layer.puff;
+}
+
+/** Size (metres) of the lumps in a layer: about three times as wide as the layer is deep, as in real cloud, so a thin sheet has small ones. The same formula is in cloudShader.ts. */
+export function lumpSpacingM(cellM: number, thicknessM: number): number {
+  return Math.min(Math.max(Math.min(cellM * 0.28, thicknessM * 3.2), 1500), 5800);
 }
 
 /** Cloud density (0..1) at a height inside the slab (`y01` 0 at the base, 1 at the top) over a column of thickness `th`. */

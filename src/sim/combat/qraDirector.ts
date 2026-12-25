@@ -31,6 +31,8 @@ export interface QraBaseConfig {
   callsignPrefix: string;
   runway: RunwaySpec;
   apronOffsetM?: { along?: number; across?: number };
+  /** The base's own alert stands, used before `apronOffsetM`. `hdg` in compass degrees. */
+  stands?: ReadonlyArray<{ x: number; y: number; hdg: number }>;
   count: number;
   operational: boolean;
   weaponIdOverride?: string;
@@ -113,8 +115,10 @@ export class QraDirector {
     configs: ReadonlyArray<QraBaseConfig>,
     groundTypes: ReadonlyArray<GroundTargetType>,
     groundAt: (x: number, y: number) => number,
+    more = false,
   ): GroundTarget[] {
-    this.pairs.length = 0;
+    if (!more) this.pairs.length = 0;
+    const first = this.pairs.length;
     const typeById = new Map(groundTypes.map((t) => [t.id, t]));
     const spawned: GroundTarget[] = [];
     for (let i = 0; i < configs.length; i++) {
@@ -131,23 +135,24 @@ export class QraDirector {
       const ly = rw.ux * dirSign;
       const centreX = rw.x0 + rw.ux * (rw.length * 0.5);
       const centreY = rw.y0 + rw.uy * (rw.length * 0.5);
-      const pairId = `qra-${cfg.airfieldId.toLowerCase()}-${i}`;
+      const pairId = `qra-${cfg.airfieldId.toLowerCase()}-${first + i}`;
       const parkedUids: string[] = [];
       // Face parked nose back toward the runway taxiway
       const headingRad = Math.atan2(-lx, -ly);
 
       for (let k = 0; k < cfg.count; k++) {
         const along = baseAlong + k * 34 * dirSign;
-        const x = rw.x0 + rw.ux * along + lx * baseAcross;
-        const y = rw.y0 + rw.uy * along + ly * baseAcross;
-        const z = Math.max(groundAt(x, y), Math.min(rw.z0, rw.z1));
+        const stand = cfg.stands?.[k];
+        const x = stand?.x ?? rw.x0 + rw.ux * along + lx * baseAcross;
+        const y = stand?.y ?? rw.y0 + rw.uy * along + ly * baseAcross;
+        const z = stand ? groundAt(x, y) : Math.max(groundAt(x, y), Math.min(rw.z0, rw.z1));
         const uid = `${pairId}-${k + 1}`;
         parkedUids.push(uid);
         spawned.push({
           uid,
           type: gt,
           pos: { x, y, z },
-          headingRad,
+          headingRad: stand ? (stand.hdg * Math.PI) / 180 : headingRad,
           damage: 0,
           destroyed: false,
           qraAircraftId: cfg.aircraftId,

@@ -4,27 +4,34 @@ import {
 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
-  abs, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, floor, Fn, If, length, Loop, max, min, mix, normalize, positionLocal,
+  abs, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, floor, Fn, If, length, log2, Loop, max, min, mix, normalize, positionLocal,
   positionWorld, pow, smoothstep, sqrt, step, struct, texture, transformNormalToView, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { World } from '../sim';
 import { LC_CELLS, GROUND, decodeLandCover, lcClass, type LandCoverField } from '../world/landcover';
 import { createLakeNodes } from './lakeShader';
-import { TERRAIN_LEVELS, TERRAIN_LIMIT_M, terrainLevelFor } from '../world/lod';
+import { FINE_LIMIT_M, FINE_RADIUS_M, PATCH_LIMIT_M, PATCH_GRID, PATCH_MORPH_END, wantsFine, PATCH_MORPH_START, TERRAIN_LEVELS, TERRAIN_LIMIT_M, FAR_RING_MIN_ALT_M, farTerrainLimitM, patchStrideFor, patchSwitchDistance, terrainLevelFor, type PatchStride } from '../world/lod';
 import { scaledTerrainLimits } from '../world/scenery';
 import type { LoadedWorld } from '../world/loadWorld';
 import { SHORE_POSTS, SHORE_POST_M, ShoreField, decodeShore } from '../world/shore';
-import { MOUNTAIN_RELIEF_THRESHOLD_M, buildTileMesh } from '../world/tileMesh';
+import type { LayoutIndex } from '../world/airfieldLayout';
+import { DETAIL_GRID, FINE_GRID, MOUNTAIN_RELIEF_THRESHOLD_M, buildTileMesh, finePostBlend } from '../world/tileMesh';
 import { buildMountainSubTileMeshAsync, buildTileMeshAsync } from '../world/tileMeshWorker';
 import { loadMaterialArray, placeholderMaterialArray } from './materialArray';
-import { DETAIL_POSTS, DETAIL_STEP_M } from '../world/detail';
+import { FarRing } from './farRing';
+import { applyRoads } from './roadMap';
+import { DETAIL_POSTS, DETAIL_STEP_M, FINE_POSTS, FINE_STEP_M, decodeFineHeights } from '../world/detail';
 import { decodeDetailReliefAsync } from '../world/detailWorker';
+import { sortDryFirst, waterTable } from '../world/waterCells';
 import type { Ocean } from './ocean';
 import { wetGroundReflection } from './wetReflection';
 import { DETAIL_SCALES, createGroundDetailNode, groundNoiseTexture, groundNormalTexture, noiseOffset } from './groundDetail';
+import { SNOW_SKY_GAIN, SNOW_SUN_GAIN } from './tsl/snowLight';
+import { renderScaleUniforms } from './tsl/renderScale';
 import { horizonUniforms, horizonVisNode, type TerrainMeshSource } from './horizonShadow';
 import { applyPlanetCurvatureLocalNode, atmoUniforms } from './tsl/atmosphereNodes';
-import { gnoise2Node, ridged2Node, texBilinearLod0, texSampleLod, texTrilinearNoSampler, type TslVal } from './tsl/noiseNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
+import { gnoise2Node, hash22Node, ridged2Node, texBilinearLod0, texSampleLod, texTrilinear, texTrilinearNoSampler, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxTslUniforms, wxGroundSunVisNode } from './tsl/weatherNodes';
 
 // The whole country as tiles. Each land tile (12.8 km square) is a mesh at one of four levels of detail, picked by distance
@@ -69,6 +76,8 @@ interface TileNode {
   shore: ShoreField | null;
   shorePending: boolean;
   shoreTexture: DataTexture | null;
+  /** Summed table of the squares with water in them (waterCells.ts), or null until needed. */
+  waterTable: Uint32Array | null;
   /** Ground-cover map (what the ground is made of), once decoded; only tiles near the aircraft have one. */
   landTexture: DataTexture | null;
   landPending: boolean;
@@ -81,22 +90,67 @@ interface TileNode {
   reliefSpanM: number;
   /** True when the 20 m tile spans at least `MOUNTAIN_RELIEF_THRESHOLD_M` (35 m) of vertical relief. */
   isMountain: boolean;
-  /** Adaptive 20 m / 40 m quadrant sub-meshes for levels 0 and 1. */
-  subMeshes: Array<Array<Mesh | null>>;
-  /** Hysteresis choice for level 0 sub-grid density: 4 (20 m) when <= 500 m, 2 (40 m) beyond 1.4 km. */
-  sub0Grid: 2 | 4;
-  /** Hysteresis gate for 40 m mountain sub-meshes (on within 3.5 km, off beyond 4.2 km). */
-  sub40Active: boolean;
-  /** Async Web Worker build flags per LOD level (`meshPending[level]`) and mountain quadrant (`subPending[level][qi]`). */
+  /**
+   * Distance-based mountain patches (see PATCH_GRID in lod.ts): PATCH_GRID^2 meshes of 3.2 km, each at its own spacing, drawn instead of the
+   * 64 m tile mesh once every patch has one. A patch keeps its old mesh until the new spacing is built, so it never blinks.
+   */
+  patches: Array<Mesh | null>;
+  /** Spacing (in 20 m posts) of the mesh in each patch slot, 0 = none. */
+  patchStride: number[];
+  /** Spacing each patch wants now (with hysteresis), 0 = none. */
+  patchWant: number[];
+  /** Spacing being built for each patch in the worker, 0 = none. */
+  patchPending: number[];
+  /** Lowest and highest 20 m height of each patch (2 per patch), for its 3D distance to the camera. */
+  patchHeights: Float32Array | null;
+  /** Bumped whenever the patches are thrown away, so late worker results are dropped. */
+  patchTag: number;
+  /** 10 m near heights (world/d10/), decoded while the tile is near; null when absent. */
+  fineHeights: Float32Array | null;
+  finePending: boolean;
+  /** Per patch: split into 2 x 2 children of 1.6 km (each 10 m or 20 m) because it is close. */
+  patchSplit: boolean[];
+  /** The children, 4 per patch (index qi * 4 + b * 2 + a), their spacing in metres (0 = none), wanted spacing and spacing being built. */
+  children: Array<Mesh | null>;
+  childM: number[];
+  childWant: number[];
+  childPending: number[];
+  /** Async Web Worker build flags per LOD level. */
   meshPending: boolean[];
-  subPending: boolean[][];
-  subBuildTag: number;
 }
 
 /** Where the sun was when the satellite photo was taken (azimuth 160 degrees, 40 degrees up), as a direction towards it in the game's axes (x east, y up, z south). */
 const ACQ_SUN = { x: Math.sin((160 * Math.PI) / 180) * Math.cos((40 * Math.PI) / 180), y: Math.sin((40 * Math.PI) / 180), z: -Math.cos((160 * Math.PI) / 180) * Math.cos((40 * Math.PI) / 180) };
 /** The part of the photo's brightness that comes from the sky and not from the sun (a slope turned away from the sun is not black). */
 const ACQ_SKY = 0.3;
+
+/** A mountain tile gets distance-based patches only with this much relief (the old 40 m quadrant gate); flatter tiles keep the 64 m mesh. */
+const PATCH_MIN_RELIEF_M = 110;
+/** A patch is allowed 20 m spacing only with this much relief inside it; flatter patches stop at 40 m. */
+const PATCH_FINE_RELIEF_M = 40;
+
+/** Lowest and highest 20 m height of each of the PATCH_GRID^2 patches of a tile (2 numbers per patch), from every second post. */
+function patchHeightRanges(h20: Float32Array): Float32Array {
+  const out = new Float32Array(PATCH_GRID * PATCH_GRID * 2);
+  const cells = (DETAIL_POSTS - 1) / PATCH_GRID;
+  for (let qy = 0; qy < PATCH_GRID; qy++) {
+    for (let qx = 0; qx < PATCH_GRID; qx++) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let j = qy * cells; j <= (qy + 1) * cells; j += 2) {
+        for (let i = qx * cells; i <= (qx + 1) * cells; i += 2) {
+          const v = Math.max(h20[j * DETAIL_POSTS + i]!, 0);
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+      const qi = qy * PATCH_GRID + qx;
+      out[qi * 2] = lo;
+      out[qi * 2 + 1] = hi;
+    }
+  }
+  return out;
+}
 
 export interface GroundSettings {
   /** How strongly the sun lights the shape of the land: 0 = flat photo, 1 = full. */
@@ -116,12 +170,28 @@ export interface GroundSettings {
   /** Build C4: how drab snow-free ground looks, 0 = the summer photo .. 1 = deep winter. */
   drab: number;
   /**
-   * False under the WebGL2 fallback: three.js writes invalid GLSL for texture-array reads with explicit gradients (textureGradOffset), which
-   * would stop the whole terrain shader compiling, so the material layer is left out of it altogether there. Default true.
+   * False leaves the material layers out of the terrain shader altogether. Default true, also under the WebGL2 fallback: the texture-array reads
+   * three.js gets wrong there are written by hand (withArrayLayer in tsl/noiseNodes.ts).
    */
   materialsSupported: boolean;
+  /** How far out the stones and cracks of the ground materials have real depth, in metres; 0 = off (groundRelief.ts). */
+  reliefReachM: number;
+  /** The ground shader draws the roads (roadMap.ts). Fixed when the terrain is made. */
+  groundRoads: boolean;
   /** Adaptive 20 m / 40 m mountain sub-mesh density (`'off'` = 64 m base tile only, `'medium'` = 40 m, `'high'` = 20 m). */
   mountainMesh: 'off' | 'medium' | 'high';
+  /** Stretches the distances where mountain patches switch from 20 to 40 to 80 m (`?lodnear=`, 1 = standard). */
+  patchScale: number;
+  /** Build C2b: draw the 10 m near mesh from world/d10/ where it exists (`?fine10=0` turns it off; High mountain mesh only). */
+  fineMesh: boolean;
+  /** Draw the whole country out to the horizon with a coarse far ring (`?farring=0` keeps the old 75 km edge). */
+  farRing: boolean;
+  /** Draw the dry ground of coastal and lake tiles with the lean land shader (waterCells.ts; `?drysplit=0`). */
+  drySplit: boolean;
+  /** Stretches the 10 m near distance (`?finenear=`, 1 = standard, 700 m). */
+  fineScale: number;
+  /** Paving and buildings of the airfields: the ground is drawn level with the simulation's under them. */
+  airfields?: LayoutIndex;
 }
 
 export interface TerrainStats {
@@ -130,11 +200,20 @@ export interface TerrainStats {
   detailPhotos: number;
   /** Tiles drawn with the 20 m height detail (Build C2). */
   fineReliefTiles: number;
+  /** The ground material pictures are in. A picture taken before that shows the plain photo ground. */
+  materials: boolean;
   waiting: number;
 }
 
+
+/** Strength of the forward sheen on sunlit snow, and of the sparks from single grains (seen out to SNOW_GLITTER_M). */
+const SNOW_SHEEN = 0.3;
+const SNOW_GLITTER = 2.2;
+const SNOW_GLITTER_M = 700;
+
 // A tile that has been out of drawing range (75 km) by a quarter more is forgotten; it is cheap to make again if the aircraft returns.
-const FAR_RELEASE_M = 94000;
+/** A tile further out than its far-ring limit times this gives its memory back. */
+const FAR_RELEASE_K = 1.3;
 const DETAIL_PHOTO_MAX_LEVEL = 1;
 
 /** Size of the satellite photo drawn for a tile in the level 2 band (16 to 40 km out): a quarter of the memory of the full 1536 px photo, 16.7 m a pixel. */
@@ -160,11 +239,14 @@ async function photoTexture(bytes: Uint8Array, anisotropy: number, resizeTo = 0)
   return tex;
 }
 
+const MTN_SHADOW_DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).get('mtnshadow') === 'debug';
+
 export class WorldTerrain implements TerrainMeshSource {
   readonly group = new Group();
   /** Bumps whenever a tile mesh is built or a tile changes level of detail (the mountain-shadow height map redraws when it changes). */
   generation = 0;
   private sea: Mesh;
+  private groundRoads: boolean;
   private blankShore: DataTexture;
   private nodes = new Map<number, TileNode>();
   private blank: Texture;
@@ -179,6 +261,9 @@ export class WorldTerrain implements TerrainMeshSource {
   private groundNormal: Texture;
   private blankLand: DataTexture;
   private blankRelief: DataTexture;
+  /** The same two stand-ins with smooth filtering, for the land shader. */
+  private blankSmooth: DataTexture;
+  private blankReliefSmooth: DataTexture;
   private reliefDecodes = 0;
   private meshJobsInFlight = 0;
   private ground: {
@@ -193,18 +278,40 @@ export class WorldTerrain implements TerrainMeshSource {
     uMatTex: ReturnType<typeof texture>;
     uSnowline: ReturnType<typeof uniform<number>>;
     uDrab: ReturnType<typeof uniform<number>>;
+    uReliefReach: ReturnType<typeof uniform<number>>;
   };
   private materialsWanted: boolean;
   private materialsSupported: boolean;
   private mountainMesh: 'off' | 'medium' | 'high';
+  private patchScale: number;
+  /** The far ring (level 4, 1280 m mesh, overview photo) out to the horizon; `?farring=0` turns it off (the old 75 km edge). */
+  private farRing: boolean;
+  private farOn = false;
+  private far: FarRing | null = null;
+  private farKeys = new Map<number, number>();
+  /** Build C2b: 10 m near mesh on (High mountain mesh and ?fine10 not 0) and its distance scale (?finenear=). */
+  private fineMesh: boolean;
+  private fineScale: number;
+  private fineDecodes = 0;
   private materialsLoaded = false;
+  /** Dry ground of coastal and lake tiles is drawn with the land shader (`?drysplit=0` turns it off). */
+  private drySplit: boolean;
+  private airfields?: LayoutIndex;
   private inlandMaterial: MeshPhysicalNodeMaterial;
   private coastalMaterial: MeshPhysicalNodeMaterial;
 
   constructor(private data: LoadedWorld, private sim: World, private ocean: Ocean, anisotropy = 8, ground: Partial<GroundSettings> = {}) {
     this.anisotropy = anisotropy;
+    this.groundRoads = ground.groundRoads ?? false;
     this.mountainMesh = ground.mountainMesh ?? 'high';
+    this.patchScale = Math.max(0.25, Math.min(4, ground.patchScale ?? 1)) || 1;
+    this.fineMesh = (ground.fineMesh ?? true) && this.mountainMesh === 'high';
+    this.fineScale = Math.max(0.25, Math.min(4, ground.fineScale ?? 1)) || 1;
+    if (this.fineMesh) this.data.streamer.setFineRadius(FINE_RADIUS_M * Math.max(1, this.fineScale));
     this.limits = scaledTerrainLimits(TERRAIN_LIMIT_M, ground.reach ?? 1);
+    this.farRing = ground.farRing ?? true;
+    this.airfields = ground.airfields;
+    this.drySplit = ground.drySplit ?? true;
     this.noise = groundNoiseTexture();
     this.groundNormal = groundNormalTexture();
     this.blankLand = new DataTexture(new Uint8Array([0]), 1, 1, RedFormat, UnsignedByteType);
@@ -215,6 +322,10 @@ export class WorldTerrain implements TerrainMeshSource {
     this.blankRelief.magFilter = NearestFilter;
     this.blankRelief.generateMipmaps = false;
     this.blankRelief.needsUpdate = true;
+    this.blankReliefSmooth = this.blankRelief.clone();
+    this.blankReliefSmooth.minFilter = LinearFilter;
+    this.blankReliefSmooth.magFilter = LinearFilter;
+    this.blankReliefSmooth.needsUpdate = true;
     this.ground = {
       uNoiseTex: texture(this.noise),
       uGroundNrmTex: texture(this.groundNormal),
@@ -225,6 +336,7 @@ export class WorldTerrain implements TerrainMeshSource {
       uMatOn: uniform(0),
       uSnowline: uniform(ground.snowlineM ?? 715),
       uDrab: uniform(ground.drab ?? 0),
+      uReliefReach: uniform(ground.reliefReachM ?? 0),
       // The stand-in has the real array's shape (a 2D array texture with a sampler), so the shader never needs recompiling when it arrives.
       uMatTex: texture(placeholderMaterialArray()),
     };
@@ -240,6 +352,11 @@ export class WorldTerrain implements TerrainMeshSource {
     this.blank = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace;
     this.blank.needsUpdate = true;
+    this.blankSmooth = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    this.blankSmooth.colorSpace = SRGBColorSpace;
+    this.blankSmooth.minFilter = LinearFilter;
+    this.blankSmooth.magFilter = LinearFilter;
+    this.blankSmooth.needsUpdate = true;
 
     this.blankShore = new DataTexture(new Uint8Array([255]), 1, 1, RedFormat, UnsignedByteType);
     this.blankShore.needsUpdate = true;
@@ -251,6 +368,11 @@ export class WorldTerrain implements TerrainMeshSource {
     this.coastalMaterial = this.makeSharedMaterial(true);
   }
 
+  /** The photo materials, for things that stand on the ground and are made of the same stone. */
+  get photoMaterials(): { texture: Texture; on: boolean } {
+    return { texture: this.ground.uMatTex.value, on: Number(this.ground.uMatOn.value) > 0 };
+  }
+
   /** Change the relief shading or the close-up detail while running. */
   setGround(settings: Partial<GroundSettings>): void {
     if (settings.relief !== undefined) this.ground.uRelief.value = settings.relief;
@@ -258,6 +380,7 @@ export class WorldTerrain implements TerrainMeshSource {
     if (settings.delight !== undefined) this.ground.uDelight.value = settings.delight;
     if (settings.fineRelief !== undefined) this.ground.uFineRelief.value = settings.fineRelief;
     if (settings.snowlineM !== undefined) this.ground.uSnowline.value = settings.snowlineM;
+    if (settings.reliefReachM !== undefined) this.ground.uReliefReach.value = settings.reliefReachM;
     if (settings.drab !== undefined) this.ground.uDrab.value = settings.drab;
     if (settings.materials !== undefined) {
       this.materialsWanted = settings.materials > 0;
@@ -273,9 +396,52 @@ export class WorldTerrain implements TerrainMeshSource {
   }
 
   private syncNodeMaterial(node: TileNode): void {
+    // The whole mesh goes back to one shader first (always right, the water one just costs more), then splitDry() sorts it again.
+    node.waterTable = null;
     const mat = this.materialFor(node);
-    for (const m of node.meshes) if (m && m.material !== mat) m.material = mat;
-    for (const arr of node.subMeshes) for (const m of arr) if (m && m.material !== mat) m.material = mat;
+    for (const list of [node.meshes, node.patches, node.children]) {
+      for (const m of list) {
+        if (!m) continue;
+        m.geometry.clearGroups();
+        m.material = mat;
+        m.userData.split = false;
+      }
+    }
+  }
+
+  /**
+   * Draws the dry triangles of coastal and lake tiles with the lean land shader (waterCells.ts), a mesh or two a frame. Far tiles (level 3 and up)
+   * cover too few pixels to be worth the extra draw call.
+   */
+  private splitDry(budgetMs: number): void {
+    if (!this.drySplit) return;
+    const started = performance.now();
+    for (const node of this.nodes.values()) {
+      if (!node.group.visible || node.level > 2 || this.materialFor(node) !== this.coastalMaterial) continue;
+      for (const list of [node.meshes, node.patches, node.children]) {
+        for (const m of list) {
+          if (!m || !m.visible || m.userData.split) continue;
+          if (performance.now() - started > budgetMs) return;
+          node.waterTable ??= waterTable(node.shore?.bytes ?? null, node.uniformData.flags.z > 0.5 ? this.landFields.get(node.key)?.bytes ?? null : null);
+          const index = m.geometry.index!;
+          const total = index.count;
+          const dry = sortDryFirst(
+            index.array as Uint16Array, m.geometry.getAttribute('position').array as Float32Array, m.geometry.getAttribute('aSea').array as Float32Array,
+            node.waterTable, this.data.grid.tileM,
+          );
+          m.userData.split = true;
+          if (dry === 0) continue;
+          index.needsUpdate = true;
+          if (dry === total) {
+            m.material = this.inlandMaterial;
+            continue;
+          }
+          m.geometry.addGroup(0, dry, 0);
+          m.geometry.addGroup(dry, total - dry, 1);
+          m.material = [this.inlandMaterial, this.coastalMaterial];
+        }
+      }
+    }
   }
 
   private makeSharedMaterial(withWater: boolean): MeshPhysicalNodeMaterial {
@@ -286,10 +452,14 @@ export class WorldTerrain implements TerrainMeshSource {
       envMapIntensity: 0.85,
     });
     const half = this.data.grid.tileM / 2;
-    const photoTexNode = texture(this.blank);
+    // The land shader has samplers to spare, so there the graphics chip blends the photo and the relief itself: one read instead of eight and four.
+    const smooth = !withWater;
+    const blankPhoto = smooth ? this.blankSmooth : this.blank;
+    const blankRelief = smooth ? this.blankReliefSmooth : this.blankRelief;
+    const photoTexNode = texture(blankPhoto);
     const shoreTexNode = withWater ? texture(this.blankShore) : null;
     const landTexNode = texture(this.blankLand);
-    const reliefTexNode = texture(this.blankRelief);
+    const reliefTexNode = texture(blankRelief);
     const uFlags = uniform(new Vector4(0, 0, 0, 0));
     const uTileOriginKm = uniform(new Vector2(0, 0));
     const uNoiseOffUniforms = DETAIL_SCALES.map(() => uniform(new Vector2(0, 0)));
@@ -307,6 +477,15 @@ export class WorldTerrain implements TerrainMeshSource {
         uNoiseOffUniforms[k]!.value.copy(tile.noiseOff[k]!);
       }
     });
+
+    // three.js looks at the texture in the slot when it builds the shader to choose between a sampler and plain texel reads, so a rebuild in flight
+    // (a change in the graphics menu) must find the stand-ins there, not the last tile's picture: the water shader has no sampler left.
+    const setup = material.setup.bind(material);
+    material.setup = (builder) => {
+      photoTexNode.value = blankPhoto;
+      reliefTexNode.value = blankRelief;
+      setup(builder);
+    };
 
     const uHasShore = uFlags.x;
     const uHasLand = uFlags.y;
@@ -334,7 +513,13 @@ export class WorldTerrain implements TerrainMeshSource {
     const cragRidge = ridged2Node(worldXZVert.div(190.0)).sub(0.45).toVar();
     const cragFrac = gnoise2Node(worldXZVert.div(90.0)).sub(0.5).toVar();
     const cragDisp = cragRidge.mul(2.8).add(cragFrac.mul(1.2)).mul(cragMask).toVar();
-    const dispPos = vec3(positionLocal.x, positionLocal.y.add(cragDisp), positionLocal.z).toVar();
+    // Distance blend of mountain patches (lod.ts PATCH_MORPH_*): slide each post onto the next coarser patch's surface before that swap.
+    const aMorph = attribute('aMorph', 'vec2');
+    const morphDist = length(vec3(worldXZVert.x, positionLocal.y, worldXZVert.y).sub(cameraPosition)).toVar();
+    const morphEnd = max(aMorph.y, 1.0);
+    const morphK = smoothstep(morphEnd.mul(PATCH_MORPH_START / PATCH_MORPH_END), morphEnd.add(1.0), morphDist).toVar();
+    const morphY = positionLocal.y.add(aMorph.x.mul(morphK)).toVar();
+    const dispPos = vec3(positionLocal.x, morphY.add(cragDisp), positionLocal.z).toVar();
     // Tile groups sit at y = 0, so dispPos.y is true uncurved altitude (keeps snowlines, glaciers, and hill shadows exact).
     const trueAlt = dispPos.y.toVarying('vTrueAlt');
     material.positionNode = applyPlanetCurvatureLocalNode(dispPos);
@@ -346,11 +531,11 @@ export class WorldTerrain implements TerrainMeshSource {
     const oDy = dFdy(oRel).toVar();
 
     const nMesh = normalize(aNrm.xyz);
-    const tileDx = dFdx(tile).toVar();
-    const tileDy = dFdy(tile).toVar();
+    const tileDx = dFdx(tile).mul(renderScaleUniforms.mip).toVar();
+    const tileDy = dFdy(tile).mul(renderScaleUniforms.mip).toVar();
     const photoUv = uv().toVar();
-    const photoUvDx = dFdx(photoUv).toVar();
-    const photoUvDy = dFdy(photoUv).toVar();
+    const photoUvDx = dFdx(photoUv).mul(renderScaleUniforms.mip).toVar();
+    const photoUvDy = dFdy(photoUv).mul(renderScaleUniforms.mip).toVar();
     const nGroundVar = nMesh.toVar();
     const hollowVar = float(0.0).toVar();
 
@@ -370,7 +555,7 @@ export class WorldTerrain implements TerrainMeshSource {
       uDrab: this.ground.uDrab as unknown as TslVal,
       tileDx,
       tileDy,
-      ...(this.materialsSupported ? { uMatTex: this.ground.uMatTex, uMatOn: this.ground.uMatOn as unknown as TslVal } : {}),
+      ...(this.materialsSupported ? { uMatTex: this.ground.uMatTex, uMatOn: this.ground.uMatOn as unknown as TslVal, toCam, uReliefReach: this.ground.uReliefReach as unknown as TslVal } : {}),
     });
     const lakeNodes = withWater ? createLakeNodes(this.data.grid.tileM, landTexNode, this.ground.uNoiseTex, this.ocean.tsl) : null;
 
@@ -384,11 +569,17 @@ export class WorldTerrain implements TerrainMeshSource {
         emissive: 'vec3',
         sunVis: 'float',
         landMask: 'float',
+        sunGain: 'float',
       },
       'TerrainEvalStruct',
     );
 
     const evalTerrain = Fn(() => {
+      // The sea's own position and pixel spacing, worked out here, before any branch. Left to the first use, three.js filled the position in inside the land
+      // branch only; where that branch begins, 75 m off the shore, neighbouring pixels then disagreed and a dashed white line ran along every coast.
+      const seaRel = vOcRel.xz.toVar();
+      const seaDx = dFdx(vOcRel.xz).toVar();
+      const seaDy = dFdy(vOcRel.xz).toVar();
       const wpos = vec2(vOcRel.x, vOcRel.z.negate()).toVar();
       const worldY = trueAlt.toVar();
       const baseGroundSun = wxGroundSunVisNode(wpos, worldY).toVar();
@@ -404,7 +595,8 @@ export class WorldTerrain implements TerrainMeshSource {
           const shoreRaw = texBilinearLod0(shoreTexNode, suv, SHORE_POSTS).r.mul(255.0).sub(60.0).toVar();
           const aaShore = clamp(max(length(tileDx), length(tileDy)), 0.35, 80.0).toVar();
           shoreD.assign(shoreRaw);
-          water.assign(smoothstep(aaShore.negate(), aaShore, shoreRaw));
+          // The map ends 60 m inland: without the second factor all dry ground of a coastal tile was up to 4 percent water when seen from far away.
+          water.assign(smoothstep(aaShore.negate(), aaShore, shoreRaw).mul(smoothstep(-60.0, -46.0, shoreRaw)));
           wetLand.assign(float(1.0).sub(smoothstep(4.0, 22.0, shoreRaw.negate())).mul(step(shoreRaw, 0.0)));
         });
       }
@@ -414,6 +606,7 @@ export class WorldTerrain implements TerrainMeshSource {
       const landRoughness = float(1.0).toVar();
       const landSpec = float(0.0).toVar();
       const gullyShade = float(1.0).toVar();
+      const snowLight = float(0.0).toVar();
       const groundSun = baseGroundSun.toVar();
       const landExtraEmissive = vec3(0.0).toVar();
       const lakeW = float(0.0).toVar();
@@ -431,7 +624,9 @@ export class WorldTerrain implements TerrainMeshSource {
           const rFr = rPos.sub(rBase).toVar();
           const reliefAt = (dx: number, dz: number): TslVal =>
             texSampleLod(reliefTexNode, min(rBase.add(vec2(dx, dz)), vec2(DETAIL_POSTS - 1)).add(0.5).div(DETAIL_POSTS), 0);
-          const reliefTexel = mix(mix(reliefAt(0, 0), reliefAt(1, 0), rFr.x), mix(reliefAt(0, 1), reliefAt(1, 1), rFr.x), rFr.y).toVar();
+          const reliefTexel = (smooth
+            ? texSampleLod(reliefTexNode, rPos.add(0.5).div(DETAIL_POSTS), 0)
+            : mix(mix(reliefAt(0, 0), reliefAt(1, 0), rFr.x), mix(reliefAt(0, 1), reliefAt(1, 1), rFr.x), rFr.y)).toVar();
           const rxz = reliefTexel.rg.toVar();
           const nFine = vec3(rxz.x, sqrt(max(float(1.0).sub(dot(rxz, rxz)), 0.0)), rxz.y);
           nGroundVar.assign(normalize(mix(nMesh, nFine, fineW)));
@@ -445,64 +640,42 @@ export class WorldTerrain implements TerrainMeshSource {
           ));
         });
 
-        const localSun = float(1.0).toVar();
-        If(
-          fineW.greaterThan(0.05)
-            .and(viewDist.lessThan(9000.0))
-            .and(withWater ? water.lessThan(0.9) : float(1.0).greaterThan(0.5))
-            .and(horizonUniforms.sun.z.greaterThan(0.015))
-            .and(horizonUniforms.sun.z.lessThan(0.75))
-            .and(dot(nGroundVar, atmoUniforms.sunDir).greaterThan(0.01))
-            .and(baseGroundSun.greaterThan(0.04)),
-          () => {
-            const sunHoriz = horizonUniforms.sun.xy;
-            const sunHorizLen = max(length(sunHoriz), 0.001).toVar();
-            const sunStepDir = vec2(sunHoriz.x, sunHoriz.y.negate()).div(sunHorizLen).toVar();
-            const sunSlope = horizonUniforms.sun.z.div(sunHorizLen).toVar();
-            const rayStartH = max(worldY, reliefHeight).toVar();
-            const dStep = float(28.0).toVar();
-            Loop(5, () => {
-              const samplePost = rPos.add(sunStepDir.mul(dStep.div(DETAIL_STEP_M))).toVar();
-              const inTile = step(0.0, samplePost.x)
-                .mul(step(samplePost.x, DETAIL_POSTS - 1))
-                .mul(step(0.0, samplePost.y))
-                .mul(step(samplePost.y, DETAIL_POSTS - 1))
-                .toVar();
-              const sNearest = clamp(floor(samplePost.add(0.5)), 0.0, DETAIL_POSTS - 1).add(0.5).div(DETAIL_POSTS);
-              const hSamp = texSampleLod(reliefTexNode, sNearest, 0).a;
-              const rayH = rayStartH.add(dStep.mul(sunSlope)).add(2.2).toVar();
-              const penumbra = dStep.mul(0.07).add(4.5).toVar();
-              const vStep = smoothstep(penumbra.negate(), penumbra, rayH.sub(hSamp)).toVar();
-              localSun.assign(min(localSun, mix(float(1.0), vStep, inTile)));
-              dStep.mulAssign(1.82);
-            });
-          },
-        );
-        groundSun.assign(baseGroundSun.mul(mix(float(1.0), localSun, fineW.mul(0.88))));
-
         let lakeCov: TslVal = float(0.0);
         let edgeWet: TslVal = float(0.0);
         if (withWater && lakeNodes) {
-          lakeCov = lakeNodes.lakeCoverNode(tile)
-            .mul(step(0.5, uHasLake))
-            .mul(mix(float(1.0), smoothstep(-45.0, -12.0, shoreD), hasShoreMask))
+          const cover = lakeNodes.lakeCoverNode(tile).mul(step(0.5, uHasLake)).toVar();
+          // On a coastal tile the ground-cover map calls a strip above the water's edge "water" too. That is the beach between the tides, so it is wet sand.
+          // It used to be drawn as a lake: in winter it froze over, and a mirror-like white rim of lake ice lay along most of the coast.
+          const tideFlat = smoothstep(0.35, 0.65, cover).mul(smoothstep(-45.0, -12.0, shoreD)).mul(hasShoreMask);
+          lakeCov = cover.mul(float(1.0).sub(hasShoreMask)).toVar();
+          const lakeRimWet = smoothstep(0.08, 0.36, lakeCov)
+            .mul(float(1.0).sub(smoothstep(0.38, 0.62, lakeCov)))
+            .mul(float(1.0).sub(water))
+            .mul(float(1.0).sub(climateTslUniforms.lakeFreeze.mul(0.92)))
             .toVar();
-          const lakeRimWet = smoothstep(0.08, 0.36, lakeCov).mul(float(1.0).sub(smoothstep(0.38, 0.62, lakeCov))).mul(float(1.0).sub(water)).toVar();
-          edgeWet = max(wetLand, lakeRimWet.mul(0.85)).toVar();
+          edgeWet = max(max(wetLand, tideFlat), lakeRimWet.mul(0.85)).toVar();
           lakeW.assign(smoothstep(0.35, 0.65, lakeCov).mul(float(1.0).sub(water)));
         }
 
-        const photoRaw = texTrilinearNoSampler(photoTexNode, photoUv, photoUvDx, photoUvDy).rgb;
+        const photoRaw = (smooth ? texTrilinear : texTrilinearNoSampler)(photoTexNode, photoUv, photoUvDx, photoUvDy).rgb;
         const acqShade = clamp(dot(nGroundVar, vec3(ACQ_SUN.x, ACQ_SUN.y, ACQ_SUN.z)), 0.0, 1.0).mul(1.0 - ACQ_SKY).add(ACQ_SKY);
         const acqFlat = ACQ_SUN.y * (1.0 - ACQ_SKY) + ACQ_SKY;
         const delightGain = mix(float(1.0), clamp(float(acqFlat).div(acqShade), 0.6, 1.7), this.ground.uDelight as unknown as TslVal);
         const photoCol = photoRaw.mul(delightGain).toVar();
 
-        const gd = groundEval(photoCol, tile, viewDist, edgeWet, worldY);
+        const gdLand = groundEval(photoCol, tile, viewDist, edgeWet, worldY);
+        const gd = this.groundRoads
+          ? { ...gdLand, ...applyRoads(gdLand, oRel, tile.add(uTileOriginKm.mul(1000.0)), tileDx, tileDy, nGroundVar, this.ground.uNoiseTex) }
+          : gdLand;
+        groundSun.mulAssign(gd.reliefSun);
         const wettedAlbedo = withWater
           ? mix(gd.albedo, max(gd.albedo.mul(vec3(0.79, 0.81, 0.83)), vec3(0.18, 0.17, 0.15)), wetLand.mul(0.75))
           : gd.albedo;
-        landAlbedo.assign(wettedAlbedo.mul(wxCloudShadowTintNode(groundSun)));
+        // Shade is lit by the blue sky already (the hemisphere light), so snow gets only a slight extra tint and darkening here. The ground's own shade tint
+        // and a second blue tint used to be multiplied on top of that, which turned shadows on snow bright cobalt.
+        const shadeTint = mix(wxCloudShadowTintNode(groundSun), mix(vec3(0.90, 0.94, 1.0), vec3(1.0), groundSun), gd.snowMask);
+        landAlbedo.assign(wettedAlbedo.mul(shadeTint));
+        snowLight.assign(gd.snowMask);
         landNormalW.assign(gd.normalW);
         landRoughness.assign(gd.roughness);
         landSpec.assign(gd.specWeight);
@@ -516,8 +689,36 @@ export class WorldTerrain implements TerrainMeshSource {
         const sunAlign = pow(max(dot(vOcRel.div(viewDist), normalize(atmoUniforms.sunDir)), 0.0), 5.0);
         const mieExtraWeight = float(1.0).sub(atmoUniforms.skyMatch.mul(0.65));
         const mieInscatter = atmoUniforms.sunTint.mul(mieDist.mul(sunAlign).mul(0.22).mul(wxTslUniforms.light.y)).mul(mix(0.35, 1.0, groundSun)).mul(mieExtraWeight);
-        const groundAmbientBounce = landAlbedo.mul(wxTslUniforms.amb).mul(wxTslUniforms.light.y).mul(0.045).mul(mix(0.25, 1.0, groundSun));
+        // Bright snow & ice packs scatter noticeably more ambient sky light than dark rock/vegetation
+        const snowBounceBoost = float(1.0).add(gd.snowMask.mul(0.95));
+        const groundAmbientBounce = landAlbedo.mul(wxTslUniforms.amb).mul(wxTslUniforms.light.y).mul(0.045).mul(snowBounceBoost).mul(mix(0.30, 1.0, groundSun));
         landExtraEmissive.assign(mieInscatter.add(groundAmbientBounce).mul(landMaskInner).add(wetRefl.xyz));
+
+        // Sunlight on snow. Ice grains throw light forward, so snow seen towards a low sun has a bright sheen that a matt white surface lacks, and close by,
+        // single grains that happen to face the right way flash like sparks. Both need direct sun, so neither shows in a cloud's or a hill's shadow.
+        If(gd.snowMask.greaterThan(0.05).and(groundSun.greaterThan(0.05)).and(viewDist.lessThan(30000.0)), () => {
+          const sunD = normalize(atmoUniforms.sunDir);
+          const viewD = vOcRel.div(viewDist);
+          const nl = clamp(dot(gd.normalW, sunD), 0.0, 1.0);
+          const graze = float(1.0).sub(clamp(dot(gd.normalW, toCam), 0.0, 1.0));
+          const fwd = clamp(dot(viewD, sunD).mul(0.5).add(0.5), 0.0, 1.0);
+          const sunOnSnow = atmoUniforms.sunTint.mul(atmoUniforms.sunStrength).mul(wxTslUniforms.light.y).mul(groundSun).mul(gd.snowMask).mul(landMaskInner).toVar();
+          landExtraEmissive.addAssign(sunOnSnow.mul(pow(fwd, 6.0).mul(graze.mul(graze)).mul(nl).mul(SNOW_SHEEN)).mul(float(1.0).sub(smoothstep(12000.0, 30000.0, viewDist))));
+          If(viewDist.lessThan(SNOW_GLITTER_M), () => {
+            // Cells one to two pixels across at any distance (whole powers of two, so they stay put on the ground), each with one randomly tilted grain.
+            const px = sqrt(length(tileDx).mul(length(tileDy))).mul(2.2);
+            const cell = pow(2.0, floor(log2(clamp(px, 0.02, 8.0))));
+            const at = tile.add(half).div(cell).toVar();
+            const id = floor(at).toVar();
+            const dot2 = float(1.0).sub(smoothstep(0.15, 0.5, length(at.sub(id).sub(0.5))));
+            // The hash loses its randomness on large inputs, so the cell number wraps every 4096 cells.
+            const h = hash22Node(id.sub(floor(id.div(4096.0)).mul(4096.0))).sub(0.5);
+            const grainN = normalize(gd.normalW.add(vec3(h.x, 0.0, h.y).mul(1.1)));
+            const halfV = normalize(toCam.add(sunD));
+            const spark = smoothstep(0.9965, 0.9995, dot(grainN, halfV));
+            landExtraEmissive.addAssign(sunOnSnow.mul(spark).mul(dot2).mul(SNOW_GLITTER).mul(float(1.0).sub(smoothstep(SNOW_GLITTER_M * 0.4, SNOW_GLITTER_M, viewDist))));
+          });
+        });
 
         if (withWater && lakeNodes) {
           If(lakeW.greaterThan(0.003), () => {
@@ -548,23 +749,28 @@ export class WorldTerrain implements TerrainMeshSource {
 
       const waterMask = withWater ? clamp(water.add(lakeW), 0.0, 1.0).toVar() : float(0.0);
       const landMask = float(1.0).sub(waterMask).toVar();
-      const outColor = mix(
-        landAlbedo.mul(landMask),
-        mix(vec3(0.85, 0.05, 0.05), vec3(0.9, 0.9, 0.8), horizonVisNode(wpos, worldY)).mul(landMask),
-        horizonUniforms.debug,
-      );
+      // Built in only with `?mtnshadow=debug`: it reads the mountain-shadow map a second time.
+      const outColor = MTN_SHADOW_DEBUG
+        ? mix(
+          landAlbedo.mul(landMask),
+          mix(vec3(0.85, 0.05, 0.05), vec3(0.9, 0.9, 0.8), horizonVisNode(wpos, worldY)).mul(landMask),
+          horizonUniforms.debug,
+        )
+        : landAlbedo.mul(landMask);
       const outRoughness = mix(landRoughness, float(1.0), waterMask);
       const outSpecWeight = landSpec.mul(landMask).mul(float(1.0).sub(wetReflW.mul(0.6)));
-      const outAo = landMask.mul(gullyShade);
+      const outAo = landMask.mul(gullyShade).mul(mix(1.0, SNOW_SKY_GAIN, snowLight));
       const outNormalW = normalize(mix(landNormalW, vec3(0.0, 1.0, 0.0), waterMask));
       const outEmissive = landExtraEmissive.toVar();
       if (withWater) {
         If(water.greaterThan(0.002), () => {
-          const shallowEstimate = landAlbedo.mul(wxTslUniforms.grade).mul(mix(0.45, 1.0, groundSun));
-          outEmissive.addAssign(this.ocean.tsl.oceanColor(oRel, oDx, oDy, toCam, shoreD, shallowEstimate).mul(water));
+          // The bed that shows through the shallows is dark volcanic sand: the snow on the beach does not go on under water, where it looked like a rim of ice.
+          const bed = landAlbedo.mul(min(float(1.0), float(0.11).div(max(max(landAlbedo.r, landAlbedo.g), 0.02))));
+          const shallowEstimate = bed.mul(wxTslUniforms.grade).mul(mix(0.45, 1.0, groundSun));
+          outEmissive.addAssign(this.ocean.tsl.oceanColor(seaRel, seaDx, seaDy, toCam, shoreD, shallowEstimate).mul(water));
         });
       }
-      return TerrainEvalStruct(outColor, outNormalW, outRoughness, outSpecWeight, outAo, outEmissive, groundSun, landMask);
+      return TerrainEvalStruct(outColor, outNormalW, outRoughness, outSpecWeight, outAo, outEmissive, groundSun, landMask, mix(float(1.0), float(SNOW_SUN_GAIN), snowLight));
     });
 
     const terrRes = (evalTerrain() as unknown as ReturnType<typeof vec4>).toVar();
@@ -574,7 +780,7 @@ export class WorldTerrain implements TerrainMeshSource {
     material.specularIntensityNode = terrFields.get('specWeight');
     material.aoNode = terrFields.get('ao');
     material.normalNode = transformNormalToView(terrFields.get('normalW'));
-    material.receivedShadowNode = Fn(([shadow]: [TslVal]) => shadow.mul(mix(0.06, 1.0, terrFields.get('sunVis'))).mul(terrFields.get('landMask'))) as never;
+    material.receivedShadowNode = Fn(([shadow]: [TslVal]) => shadow.mul(mix(0.06, 1.0, terrFields.get('sunVis'))).mul(terrFields.get('landMask')).mul(terrFields.get('sunGain'))) as never;
     material.emissiveNode = terrFields.get('emissive');
 
     return material;
@@ -602,11 +808,17 @@ export class WorldTerrain implements TerrainMeshSource {
     const node: TileNode = {
       tx, ty, key, group, meshes: new Array<Mesh | null>(TERRAIN_LEVELS).fill(null), level: -1, uniformData,
       overview: null, overviewPending: false, detail: null, detailPx: -1, detailPending: false,
-      shore: null, shorePending: false, shoreTexture: null,
+      shore: null, shorePending: false, shoreTexture: null, waterTable: null,
       landTexture: null, landPending: false,
       reliefTexture: null, reliefPending: false,
-      detailHeights: null, reliefSpanM: 0, isMountain: false, subMeshes: [[], []], sub0Grid: 2, sub40Active: false,
-      meshPending: new Array<boolean>(TERRAIN_LEVELS).fill(false), subPending: [[], []], subBuildTag: 0,
+      detailHeights: null, reliefSpanM: 0, isMountain: false,
+      patches: new Array<Mesh | null>(PATCH_GRID * PATCH_GRID).fill(null), patchStride: new Array<number>(PATCH_GRID * PATCH_GRID).fill(0),
+      patchWant: new Array<number>(PATCH_GRID * PATCH_GRID).fill(0), patchPending: new Array<number>(PATCH_GRID * PATCH_GRID).fill(0),
+      patchHeights: null, patchTag: 0,
+      fineHeights: null, finePending: false, patchSplit: new Array<boolean>(PATCH_GRID * PATCH_GRID).fill(false),
+      children: new Array<Mesh | null>(PATCH_GRID * PATCH_GRID * 4).fill(null), childM: new Array<number>(PATCH_GRID * PATCH_GRID * 4).fill(0),
+      childWant: new Array<number>(PATCH_GRID * PATCH_GRID * 4).fill(0), childPending: new Array<number>(PATCH_GRID * PATCH_GRID * 4).fill(0),
+      meshPending: new Array<boolean>(TERRAIN_LEVELS).fill(false),
     };
     this.nodes.set(key, node);
     return node;
@@ -614,8 +826,9 @@ export class WorldTerrain implements TerrainMeshSource {
 
   private release(node: TileNode): void {
     for (const m of node.meshes) if (m) m.geometry.dispose();
-    for (const arr of node.subMeshes) for (const m of arr) if (m) m.geometry.dispose();
+    this.dropPatches(node);
     node.detailHeights = null;
+    node.fineHeights = null;
     node.overview?.dispose();
     node.detail?.dispose();
     node.shoreTexture?.dispose();
@@ -707,8 +920,10 @@ export class WorldTerrain implements TerrainMeshSource {
         node.reliefTexture.dispose();
         node.reliefTexture = null;
         node.detailHeights = null;
+        node.patchHeights = null;
         node.reliefSpanM = 0;
         node.isMountain = false;
+        this.dropPatches(node);
         node.uniformData.relief = this.blankRelief;
         node.uniformData.flags.w = 0;
       }
@@ -728,15 +943,18 @@ export class WorldTerrain implements TerrainMeshSource {
         if (v < minH) minH = v;
         if (v > maxH) maxH = v;
       }
+      this.levelAirfields(node, heights, DETAIL_POSTS, DETAIL_STEP_M);
       node.detailHeights = heights;
+      node.patchHeights = patchHeightRanges(heights);
       node.reliefSpanM = maxH - minH;
       node.isMountain = node.reliefSpanM >= MOUNTAIN_RELIEF_THRESHOLD_M;
       const tex = new DataTexture(halfRgba, DETAIL_POSTS, DETAIL_POSTS, RGBAFormat, HalfFloatType);
       tex.wrapS = ClampToEdgeWrapping;
       tex.wrapT = ClampToEdgeWrapping;
-      // NearestFilter keeps texSampleLod(..., 0) compiled as samplerless textureLoad (staying at 16/16 WebGPU samplers).
-      tex.minFilter = NearestFilter;
-      tex.magFilter = NearestFilter;
+      // The land shader reads it smoothly. The water shader blends by hand: it was built with a stand-in with nearest filtering, so its reads are
+      // plain texel reads that need no sampler (it is at WebGPU's 16).
+      tex.minFilter = LinearFilter;
+      tex.magFilter = LinearFilter;
       tex.generateMipmaps = false;
       tex.needsUpdate = true;
       node.reliefTexture = tex;
@@ -777,8 +995,18 @@ export class WorldTerrain implements TerrainMeshSource {
     });
   }
 
-  private makeMeshFromData(node: TileNode, mesh: ReturnType<typeof buildTileMesh>): Mesh {
+  private makeMeshFromData(node: TileNode, mesh: ReturnType<typeof buildTileMesh>, morphEndM = 0): Mesh {
     const geo = new BufferGeometry();
+    // (height offset onto the next coarser patch, distance where that blend is complete); zero on whole-tile meshes, which never morph.
+    const count = mesh.positions.length / 3;
+    const morph = new Float32Array(count * 2);
+    if (mesh.morph && morphEndM > 0) {
+      for (let i = 0; i < count; i++) {
+        morph[i * 2] = mesh.morph[i]!;
+        morph[i * 2 + 1] = morphEndM;
+      }
+    }
+    geo.setAttribute('aMorph', new BufferAttribute(morph, 2));
     geo.setAttribute('position', new BufferAttribute(mesh.positions, 3));
     geo.setAttribute('uv', new BufferAttribute(mesh.uvs, 2));
     geo.setAttribute('aSea', new BufferAttribute(mesh.sea, 1));
@@ -794,19 +1022,218 @@ export class WorldTerrain implements TerrainMeshSource {
     return m;
   }
 
-  private subGridFor(node: TileNode, level: number): { subGrid: 2 | 4; stride20: 1 | 2 } | null {
-    if (this.mountainMesh === 'off' || level !== 0) return null;
-    if (this.mountainMesh === 'high' && node.sub0Grid === 4 && node.reliefSpanM >= 180) return { subGrid: 4, stride20: 1 };
-    if (node.sub40Active && node.reliefSpanM >= 110) return { subGrid: 2, stride20: 2 };
-    return null;
+  /** Takes the survey's bumps out of the ground under paving and airfield buildings. */
+  private levelAirfields(node: TileNode, heights: Float32Array, posts: number, stepM: number): void {
+    const g = this.data.grid;
+    this.airfields?.level(heights, posts, stepM, g.west(node.tx), g.north(node.ty), (x, y) => this.sim.groundHeight(x, y));
   }
 
-  private isSubLevelReady(node: TileNode, level: number): boolean {
-    const cfg = this.subGridFor(node, level);
-    if (!cfg || !node.isMountain) return false;
-    const arr = node.subMeshes[level];
-    if (!arr || arr.length !== cfg.subGrid * cfg.subGrid) return false;
-    return arr.every((m) => m !== null);
+  /** Decodes the tile's 10 m near heights while it is a level 0 patch tile and the streamer has them; forgets them otherwise. */
+  private syncFine(node: TileNode): void {
+    const packed = this.fineMesh && node.level === 0 && this.usesPatches(node) ? this.data.streamer.fine.get(node.key) : undefined;
+    if (!packed) {
+      if (node.fineHeights) {
+        node.fineHeights = null;
+        let any = false;
+        for (let qi = 0; qi < node.patchSplit.length; qi++) if (this.dropChildren(node, qi)) any = true;
+        if (any) this.generation++;
+      }
+      return;
+    }
+    if (node.fineHeights || node.finePending || this.fineDecodes >= 1) return;
+    node.finePending = true;
+    this.fineDecodes++;
+    void decodeFineHeights(packed, this.data.grid.index).then((h) => {
+      this.fineDecodes--;
+      node.finePending = false;
+      if (this.nodes.get(node.key) !== node || !this.data.streamer.fine.has(node.key)) return;
+      this.levelAirfields(node, h, FINE_POSTS, FINE_STEP_M);
+      node.fineHeights = h;
+    }, () => {
+      this.fineDecodes--;
+      node.finePending = false;
+    });
+  }
+
+  /** The spacing (metres) of the heights a tile's close-up mountain patches are drawn from: 10 or 20, or 0 when it is drawn from the simulation's own 64 m heights. */
+  drawnSpacing(key: number): 0 | 10 | 20 {
+    const node = this.nodes.get(key);
+    if (!node || node.level !== 0 || !this.usesPatches(node) || (this.data.shore.has(node.key) && !node.shore)) return 0;
+    return node.fineHeights ? 10 : 20;
+  }
+
+  /** The height the close-up ground is drawn at, or null where it is drawn from the simulation's own heights. */
+  drawnHeight(x: number, y: number): number | null {
+    const g = this.data.grid;
+    const tx = g.tileX(x);
+    const ty = g.tileY(y);
+    const node = this.nodes.get(g.key(tx, ty));
+    if (!node || this.drawnSpacing(node.key) === 0) return null;
+    const step = node.fineHeights ? FINE_STEP_M : DETAIL_STEP_M;
+    const posts = node.fineHeights ? FINE_POSTS : DETAIL_POSTS;
+    const h = node.fineHeights ?? node.detailHeights!;
+    const u = Math.min(Math.max((x - g.west(tx)) / step, 0), posts - 1.001);
+    const v = Math.min(Math.max((g.north(ty) - y) / step, 0), posts - 1.001);
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    const fu = u - i;
+    const fv = v - j;
+    const blend = finePostBlend(g, tx, ty, h, (a, b) => this.sim.groundHeight(a, b), node.shore, node.fineHeights ? FINE_GRID : DETAIL_GRID);
+    const at = (a: number, b: number): number => blend(a, b).h;
+    return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+  }
+
+  /** Does this tile draw distance-based mountain patches when it is at level 0? */
+  private usesPatches(node: TileNode): boolean {
+    return this.mountainMesh !== 'off' && node.isMountain && node.reliefSpanM >= PATCH_MIN_RELIEF_M && node.detailHeights !== null && node.patchHeights !== null;
+  }
+
+  /** Every patch has a mesh, so the patches can replace the 64 m tile mesh. */
+  private patchesReady(node: TileNode): boolean {
+    return node.patches.every((m) => m !== null);
+  }
+
+  /** Throw away a tile's patches (it left level 0, lost its 20 m heights, or was released). */
+  private dropPatches(node: TileNode): void {
+    let any = false;
+    for (let i = 0; i < node.patches.length; i++) {
+      const m = node.patches[i];
+      if (m) {
+        m.geometry.dispose();
+        node.group.remove(m);
+        node.patches[i] = null;
+        any = true;
+      }
+      node.patchStride[i] = 0;
+      node.patchWant[i] = 0;
+    }
+    for (let qi = 0; qi < node.patchSplit.length; qi++) if (this.dropChildren(node, qi)) any = true;
+    if (any) this.generation++;
+    node.patchTag++;
+  }
+
+  /** Throw away one patch's 1.6 km children and unsplit it. Returns whether any mesh went. */
+  private dropChildren(node: TileNode, qi: number): boolean {
+    let any = false;
+    for (let k = qi * 4; k < qi * 4 + 4; k++) {
+      const m = node.children[k];
+      if (m) {
+        m.geometry.dispose();
+        node.group.remove(m);
+        node.children[k] = null;
+        any = true;
+      }
+      node.childM[k] = 0;
+      node.childWant[k] = 0;
+    }
+    node.patchSplit[qi] = false;
+    return any;
+  }
+
+  private childrenReady(node: TileNode, qi: number): boolean {
+    for (let k = qi * 4; k < qi * 4 + 4; k++) if (!node.children[k]) return false;
+    return true;
+  }
+
+  /** Nearest 3D distance from the camera to child `k` (a 1.6 km quarter of a patch; heights from its parent patch). */
+  private childDistance(node: TileNode, k: number, cx: number, cy: number, cz: number): number {
+    const g = this.data.grid;
+    const qi = k >> 2;
+    const size = g.tileM / (PATCH_GRID * 2);
+    const ix = (qi % PATCH_GRID) * 2 + (k & 1);
+    const iy = Math.floor(qi / PATCH_GRID) * 2 + ((k >> 1) & 1);
+    const west = g.west(node.tx) + ix * size;
+    const north = g.north(node.ty) - iy * size;
+    const dx = Math.max(west - cx, 0, cx - (west + size));
+    const dy = Math.max(north - size - cy, 0, cy - north);
+    const lo = node.patchHeights![qi * 2]!;
+    const hi = node.patchHeights![qi * 2 + 1]!;
+    const dz = Math.max(lo - cz, 0, cz - hi);
+    return Math.hypot(dx, dy, dz);
+  }
+
+  /** Build child `k` at 10 m (from the near pack) or 20 m (from the detail tile). */
+  private buildChild(node: TileNode, k: number, metres: 10 | 20): void {
+    const src = metres === 10 ? node.fineHeights : node.detailHeights;
+    if (!src) return;
+    const qi = k >> 2;
+    const ix = (qi % PATCH_GRID) * 2 + (k & 1);
+    const iy = Math.floor(qi / PATCH_GRID) * 2 + ((k >> 1) & 1);
+    const tag = node.patchTag;
+    node.childPending[k] = metres;
+    this.meshJobsInFlight++;
+    void buildMountainSubTileMeshAsync(
+      this.data.grid, node.tx, node.ty, src, 8, ix, iy, 1, (x, y) => this.sim.groundHeight(x, y), node.shore, metres === 10 ? FINE_GRID : DETAIL_GRID,
+    ).then(
+      (mesh) => {
+        this.meshJobsInFlight--;
+        node.childPending[k] = 0;
+        if (this.nodes.get(node.key) !== node || node.patchTag !== tag || node.level !== 0 || !node.patchSplit[qi]) return;
+        if (node.childWant[k] !== metres && node.children[k]) return;
+        const old = node.children[k];
+        // A 10 m child blends into its 20 m shape before FINE_LIMIT_M; a 20 m child into 40 m like any 20 m patch.
+        const end = (metres === 10 ? FINE_LIMIT_M * this.fineScale : PATCH_LIMIT_M[0]! * this.patchScale) * PATCH_MORPH_END;
+        const m = this.makeMeshFromData(node, mesh, end);
+        m.visible = old ? old.visible : false;
+        if (old) {
+          old.geometry.dispose();
+          node.group.remove(old);
+        }
+        node.children[k] = m;
+        node.childM[k] = metres;
+      },
+      () => {
+        this.meshJobsInFlight--;
+        node.childPending[k] = 0;
+      },
+    );
+  }
+
+  /** Nearest 3D distance from the camera to patch `qi` of a tile (its square on the ground, between its lowest and highest point). */
+  private patchDistance(node: TileNode, qi: number, cx: number, cy: number, cz: number): number {
+    const g = this.data.grid;
+    const size = g.tileM / PATCH_GRID;
+    const west = g.west(node.tx) + (qi % PATCH_GRID) * size;
+    const north = g.north(node.ty) - Math.floor(qi / PATCH_GRID) * size;
+    const dx = Math.max(west - cx, 0, cx - (west + size));
+    const dy = Math.max(north - size - cy, 0, cy - north);
+    const lo = node.patchHeights![qi * 2]!;
+    const hi = node.patchHeights![qi * 2 + 1]!;
+    const dz = Math.max(lo - cz, 0, cz - hi);
+    return Math.hypot(dx, dy, dz);
+  }
+
+  private buildPatch(node: TileNode, qi: number, stride: PatchStride): void {
+    const h20 = node.detailHeights;
+    if (!h20) return;
+    const tag = node.patchTag;
+    node.patchPending[qi] = stride;
+    this.meshJobsInFlight++;
+    void buildMountainSubTileMeshAsync(
+      this.data.grid, node.tx, node.ty, h20, PATCH_GRID, qi % PATCH_GRID, Math.floor(qi / PATCH_GRID), stride,
+      (x, y) => this.sim.groundHeight(x, y), node.shore,
+    ).then(
+      (mesh) => {
+        this.meshJobsInFlight--;
+        node.patchPending[qi] = 0;
+        if (this.nodes.get(node.key) !== node || node.patchTag !== tag || node.level !== 0) return;
+        // A patch whose wanted spacing changed while this was built still takes it if it has nothing yet (it is better than a hole).
+        if (node.patchWant[qi] !== stride && node.patches[qi]) return;
+        const old = node.patches[qi];
+        const m = this.makeMeshFromData(node, mesh, patchSwitchDistance(stride, this.patchScale) * PATCH_MORPH_END);
+        m.visible = old ? old.visible : false;
+        if (old) {
+          old.geometry.dispose();
+          node.group.remove(old);
+        }
+        node.patches[qi] = m;
+        node.patchStride[qi] = stride;
+      },
+      () => {
+        this.meshJobsInFlight--;
+        node.patchPending[qi] = 0;
+      },
+    );
   }
 
   private build(node: TileNode, level: number, maxInFlight: number): void {
@@ -833,50 +1260,6 @@ export class WorldTerrain implements TerrainMeshSource {
     );
   }
 
-  private buildSub(node: TileNode, level: number, qx: number, qy: number, subGrid: 2 | 4, stride20: 1 | 2, maxInFlight: number): void {
-    const h20 = node.detailHeights;
-    if (!h20) return;
-    const qi = qy * subGrid + qx;
-    const arr = node.subMeshes[level]!;
-    const pend = node.subPending[level]!;
-    if (arr.length !== subGrid * subGrid) {
-      for (const old of arr) if (old) { old.geometry.dispose(); node.group.remove(old); }
-      arr.length = subGrid * subGrid;
-      arr.fill(null);
-      pend.length = subGrid * subGrid;
-      pend.fill(false);
-      node.subBuildTag++;
-    }
-    if (arr[qi] || pend[qi] || this.meshJobsInFlight >= maxInFlight) return;
-    const tag = node.subBuildTag;
-    pend[qi] = true;
-    this.meshJobsInFlight++;
-    void buildMountainSubTileMeshAsync(
-      this.data.grid,
-      node.tx,
-      node.ty,
-      h20,
-      subGrid,
-      qx,
-      qy,
-      stride20,
-      (x, y) => this.sim.groundHeight(x, y),
-      node.shore,
-    ).then(
-      (mesh) => {
-        this.meshJobsInFlight--;
-        pend[qi] = false;
-        if (this.nodes.get(node.key) !== node || node.subBuildTag !== tag || node.level < 0 || Math.abs(level - node.level) > 1) return;
-        if (arr.length !== subGrid * subGrid || arr[qi]) return;
-        arr[qi] = this.makeMeshFromData(node, mesh);
-      },
-      () => {
-        this.meshJobsInFlight--;
-        pend[qi] = false;
-      },
-    );
-  }
-
   /** The tile meshes that are drawn right now (for the mountain-shadow height map). */
   visibleMeshes(): Mesh[] {
     this.group.updateMatrixWorld(true);
@@ -884,7 +1267,8 @@ export class WorldTerrain implements TerrainMeshSource {
     for (const node of this.nodes.values()) {
       if (!node.group.visible) continue;
       for (const m of node.meshes) if (m && m.visible) out.push(m);
-      for (const arr of node.subMeshes) for (const m of arr) if (m && m.visible) out.push(m);
+      for (const m of node.patches) if (m && m.visible) out.push(m);
+      for (const m of node.children) if (m && m.visible) out.push(m);
     }
     return out;
   }
@@ -900,11 +1284,17 @@ export class WorldTerrain implements TerrainMeshSource {
     this.cameraPos.copy(camera);
     const cx = camera.x;
     const cy = -camera.z;
+    // The far ring reaches the horizon, which from high up is much further out (only changes the limit, never what is built).
+    // The far ring (farRing.ts) switches on above FAR_RING_MIN_ALT_M and off again only 400 m lower, so flying along that height does not
+    // build and drop it over and over.
+    if (this.farRing) this.farOn = camera.y >= FAR_RING_MIN_ALT_M || (this.farOn && camera.y > FAR_RING_MIN_ALT_M - 400);
     this.sea.position.set(cx, 0, camera.z);
     const started = performance.now();
     const g = this.data.grid;
     const wantBuild: Array<{ node: TileNode; level: number; d: number }> = [];
-    const wantSub: Array<{ node: TileNode; level: number; qx: number; qy: number; subGrid: 2 | 4; stride20: 1 | 2; d: number }> = [];
+    const wantPatch: Array<{ node: TileNode; qi: number; stride: PatchStride; d: number }> = [];
+    const wantChild: Array<{ node: TileNode; k: number; metres: 10 | 20; d: number }> = [];
+    const cz = camera.y;
 
     for (const t of g.land.values()) {
       const key = g.key(t.tx, t.ty);
@@ -915,16 +1305,12 @@ export class WorldTerrain implements TerrainMeshSource {
         if (node) {
           node.level = -1;
           node.group.visible = false;
-          if (d > FAR_RELEASE_M) this.release(node);
+          if (d > this.limits[this.limits.length - 1]! * FAR_RELEASE_K) this.release(node);
         }
         continue;
       }
       node ??= this.create(t.tx, t.ty, key);
       node.level = level;
-      if (d <= 500) node.sub0Grid = 4;
-      else if (d > 1400) node.sub0Grid = 2;
-      if (d <= 3500) node.sub40Active = true;
-      else if (d > 4200) node.sub40Active = false;
       this.startOverview(node);
       this.startShore(node);
       this.syncLand(node);
@@ -944,17 +1330,35 @@ export class WorldTerrain implements TerrainMeshSource {
         // so a tile that comes into range with nothing built (the start of a flight, or a longer scenery reach) is never a hole in the ground.
         else if (level < 2 && !node.meshes.some((m) => m) && this.canBuild(node, 2)) wantBuild.push({ node, level: 2, d });
       }
-      const subCfg = this.subGridFor(node, level);
-      if (subCfg && node.isMountain && node.detailHeights && (!this.data.shore.has(node.key) || node.shore)) {
-        const arr = node.subMeshes[level]!;
-        const pend = node.subPending[level]!;
-        const qCount = subCfg.subGrid * subCfg.subGrid;
-        for (let qi = 0; qi < qCount; qi++) {
-          if (arr.length === qCount && (arr[qi] || pend[qi])) continue;
-          const qx = qi % subCfg.subGrid;
-          const qy = Math.floor(qi / subCfg.subGrid);
-          wantSub.push({ node, level, qx, qy, subGrid: subCfg.subGrid, stride20: subCfg.stride20, d });
+      this.syncFine(node);
+      // Distance-based mountain patches: each 3.2 km patch of a level 0 mountain tile picks its own spacing by its 3D distance.
+      if (level === 0 && this.usesPatches(node) && (!this.data.shore.has(node.key) || node.shore)) {
+        for (let qi = 0; qi < node.patches.length; qi++) {
+          const pd = this.patchDistance(node, qi, cx, cy, cz);
+          const lo = node.patchHeights![qi * 2]!;
+          const hi = node.patchHeights![qi * 2 + 1]!;
+          // 20 m only where the patch has real relief; a flat patch gains nothing from it but triangles.
+          const finest: PatchStride = this.mountainMesh === 'high' && hi - lo >= PATCH_FINE_RELIEF_M ? 1 : 2;
+          const want = patchStrideFor(pd, node.patchWant[qi]!, finest, this.patchScale);
+          node.patchWant[qi] = want;
+          if (node.patchStride[qi] !== want && node.patchPending[qi] === 0) wantPatch.push({ node, qi, stride: want, d: pd });
+          // Build C2b: a close 20 m patch splits into 1.6 km children, the nearest of them at 10 m.
+          const split = want === 1 && node.patchStride[qi] === 1 && node.fineHeights !== null && wantsFine(pd, node.patchSplit[qi]!, this.fineScale);
+          if (!split) {
+            if (node.patchSplit[qi] && this.dropChildren(node, qi)) this.generation++;
+            node.patchSplit[qi] = false;
+            continue;
+          }
+          node.patchSplit[qi] = true;
+          for (let k = qi * 4; k < qi * 4 + 4; k++) {
+            const kd = this.childDistance(node, k, cx, cy, cz);
+            const metres: 10 | 20 = wantsFine(kd, node.childWant[k] === 10, this.fineScale) ? 10 : 20;
+            node.childWant[k] = metres;
+            if (node.childM[k] !== metres && node.childPending[k] === 0) wantChild.push({ node, k, metres, d: kd });
+          }
         }
+      } else if (level >= 2 || !this.usesPatches(node)) {
+        if (node.patches.some((m) => m)) this.dropPatches(node);
       }
     }
 
@@ -966,22 +1370,33 @@ export class WorldTerrain implements TerrainMeshSource {
       this.build(w.node, w.level, maxMeshJobs);
     }
 
-    wantSub.sort((a, b) => a.d - b.d || a.level - b.level);
-    for (const s of wantSub) {
+    // The 10 m children first (they are what is right under the aircraft), nearest first.
+    wantChild.sort((a, b) => a.d - b.d);
+    for (const w of wantChild) {
       if (performance.now() - started > budgetMs) break;
       if (this.meshJobsInFlight >= maxMeshJobs) break;
-      this.buildSub(s.node, s.level, s.qx, s.qy, s.subGrid, s.stride20, maxMeshJobs);
+      this.buildChild(w.node, w.k, w.metres);
+    }
+    // Nearest first; a patch with no mesh at all comes before one that only changes spacing.
+    wantPatch.sort((a, b) => (a.node.patches[a.qi] ? 1 : 0) - (b.node.patches[b.qi] ? 1 : 0) || a.d - b.d);
+    for (const w of wantPatch) {
+      if (performance.now() - started > budgetMs) break;
+      if (this.meshJobsInFlight >= maxMeshJobs) break;
+      this.buildPatch(w.node, w.qi, w.stride);
     }
 
     for (const node of this.nodes.values()) {
       if (node.level < 0) continue;
       // Show the wanted level if it exists, otherwise the closest level that does, so a tile never blinks out while it refines.
-      let show = -1;
-      for (let k = 0; k < TERRAIN_LEVELS; k++) {
-        if (!node.meshes[k] && !this.isSubLevelReady(node, k)) continue;
-        if (show < 0 || Math.abs(k - node.level) < Math.abs(show - node.level)) show = k;
+      // A level 0 mountain tile whose patches are all built draws them instead of its 64 m mesh.
+      const usePatch = node.level === 0 && this.usesPatches(node) && this.patchesReady(node);
+      let show = usePatch ? 0 : -1;
+      if (!usePatch) {
+        for (let k = 0; k < TERRAIN_LEVELS; k++) {
+          if (!node.meshes[k]) continue;
+          if (show < 0 || Math.abs(k - node.level) < Math.abs(show - node.level)) show = k;
+        }
       }
-      const useSub = show >= 0 && this.isSubLevelReady(node, show);
       const ready = node.overview !== null || node.detail !== null;
       node.group.visible = show >= 0 && ready;
       node.uniformData.photo = node.detail ?? node.overview ?? this.blank;
@@ -989,7 +1404,7 @@ export class WorldTerrain implements TerrainMeshSource {
         const m = node.meshes[k];
         if (m) {
           const wasVisible = m.visible;
-          m.visible = k === show && !useSub;
+          m.visible = k === show && !usePatch;
           if (m.visible !== wasVisible) this.generation++;
           // Keep only the levels next to the wanted one (so a tile on a threshold does not rebuild every time it crosses it) and give
           // the memory of the rest back; a sharp mesh is about a megabyte, and a long flight would otherwise collect hundreds of them.
@@ -999,30 +1414,47 @@ export class WorldTerrain implements TerrainMeshSource {
             node.meshes[k] = null;
           }
         }
-        if (k < 2) {
-          const subArr = node.subMeshes[k]!;
-          const showSubHere = k === show && useSub;
-          const disposeSubHere = Math.abs(k - node.level) > 1 && k !== show;
-          for (let qi = 0; qi < subArr.length; qi++) {
-            const sm = subArr[qi];
-            if (!sm) continue;
-            const wasVis = sm.visible;
-            sm.visible = showSubHere;
-            if (sm.visible !== wasVis) this.generation++;
-            if (disposeSubHere) {
-              sm.geometry.dispose();
-              node.group.remove(sm);
-              subArr[qi] = null;
-            }
-          }
-          if (disposeSubHere) {
-            subArr.length = 0;
-            node.subPending[k]!.length = 0;
-            node.subBuildTag++;
-          }
+      }
+      for (let qi = 0; qi < node.patches.length; qi++) {
+        const useKids = usePatch && node.patchSplit[qi]! && this.childrenReady(node, qi);
+        const pm = node.patches[qi];
+        if (pm) {
+          const wasVis = pm.visible;
+          pm.visible = usePatch && !useKids;
+          if (pm.visible !== wasVis) this.generation++;
+        }
+        for (let k = qi * 4; k < qi * 4 + 4; k++) {
+          const cm = node.children[k];
+          if (!cm) continue;
+          const wasVis = cm.visible;
+          cm.visible = useKids;
+          if (cm.visible !== wasVis) this.generation++;
         }
       }
     }
+    this.splitDry(budgetMs > 1000 ? Infinity : 1);
+    this.updateFarRing(cx, cy);
+  }
+
+  /** The far ring: every land tile out to the horizon that the tile terrain is not drawing, as one mesh (farRing.ts). */
+  private updateFarRing(cx: number, cy: number): void {
+    if (!this.farRing) return;
+    this.farKeys.clear();
+    if (this.farOn) {
+      if (!this.far) {
+        this.far = new FarRing(this.data.grid, (x, y) => this.sim.groundHeight(x, y), this.data.overview, this.ground.uSnowline as unknown as TslVal, this.data.shore);
+        this.group.add(this.far.mesh);
+      }
+      const reach = farTerrainLimitM(Math.max(this.cameraPos.y, 150));
+      const g = this.data.grid;
+      for (const t of g.land.values()) {
+        const key = g.key(t.tx, t.ty);
+        if (this.nodes.get(key)?.group.visible) continue;
+        const dist = g.distanceToTile(t.tx, t.ty, cx, cy);
+        if (dist < reach) this.farKeys.set(key, dist);
+      }
+    }
+    this.far?.setTiles(this.farKeys);
   }
 
   /** Waits until the tiles around a point are built and photographed, so the first frame is not full of holes. */
@@ -1039,7 +1471,7 @@ export class WorldTerrain implements TerrainMeshSource {
         if (node.level <= DETAIL_PHOTO_MAX_LEVEL && !node.detail && this.data.streamer.imagery.has(node.key)) waiting++;
         if (node.level <= 2 && this.data.streamer.detail.has(node.key) && node.reliefPending) waiting++;
         if (!node.meshes[node.level] && this.canBuild(node, node.level)) waiting++;
-        if (this.subGridFor(node, node.level) && node.isMountain && node.detailHeights && !this.isSubLevelReady(node, node.level)) waiting++;
+        if (node.level === 0 && this.usesPatches(node) && !this.patchesReady(node)) waiting++;
       }
       if (waiting === 0 && this.detailLoads === 0 && this.reliefDecodes === 0 && this.meshJobsInFlight === 0) return;
       await new Promise((r) => setTimeout(r, 20));
@@ -1058,9 +1490,10 @@ export class WorldTerrain implements TerrainMeshSource {
       if (node.reliefTexture && node.group.visible) fineReliefTiles++;
       if (node.overviewPending || node.detailPending || node.reliefPending || node.meshPending.some(Boolean)) waiting++;
       for (const m of node.meshes) if (m && m.visible) trianglesBuilt += (m.geometry.index?.count ?? 0) / 3;
-      for (const arr of node.subMeshes) for (const m of arr) if (m && m.visible) trianglesBuilt += (m.geometry.index?.count ?? 0) / 3;
+      for (const m of node.patches) if (m && m.visible) trianglesBuilt += (m.geometry.index?.count ?? 0) / 3;
+      for (const m of node.children) if (m && m.visible) trianglesBuilt += (m.geometry.index?.count ?? 0) / 3;
     }
-    return { tilesVisible, trianglesBuilt, detailPhotos, fineReliefTiles, waiting };
+    return { tilesVisible, trianglesBuilt, detailPhotos, fineReliefTiles, materials: this.materialsLoaded, waiting };
   }
 }
 

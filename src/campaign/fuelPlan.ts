@@ -111,7 +111,7 @@ export function missionFuelCapacityKg(
  * for an aircraft & loadout from its real AircraftSpec mass, drag, wing area, and SFC.
  *
  * Calibrated to historical 1986 Cold War Hi-Lo-Hi performance with no tankers:
- *   - BAC TSR-2 GR.2 / GR.3A: ~570-630 NM combat radius (empty bay aux tank) / ~460-510 NM (full bay)
+ *   - BAC TSR-2 GR.4 / GR.3A: ~570-630 NM combat radius (empty bay aux tank) / ~460-510 NM (full bay)
  *   - F-4J Phantom II: ~315-345 NM combat radius (clean/CAP) / ~255-285 NM (heavy external bombs)
  */
 export function estimateFuelBurnRates(

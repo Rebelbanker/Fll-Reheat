@@ -25,6 +25,8 @@ export interface ActivePackageConfig {
   targetPos: { x: number; y: number };
   hostilitiesOpen: boolean;
   startAtIp: boolean;
+  /** Where a start near the target really is (m from it) and its speed, m/s: the attack is timed from there. */
+  runIn?: { distM: number; speedMs: number };
   seadFlight?: {
     callsign: string;
     aircraftId: string;
@@ -40,6 +42,10 @@ export interface ActivePackageConfig {
     totS: number;
   } | null;
 }
+
+/** Near the target the SEAD flight fires this soon after the start; after a skip that ends far out it fires this long before the strike's time. */
+const MAGNUM_AT_IP_S = 28;
+const SEAD_LEAD_S = 100;
 
 export type TotWindowState = 'EARLY' | 'ON TIME' | 'LATE' | 'WINDOW OPEN' | 'TOT PASSED';
 export type SeadPhase = 'NONE' | 'EN ROUTE' | 'PUSHING IP' | 'MAGNUM' | 'EGRESSING';
@@ -80,6 +86,15 @@ export interface PackageStepResult {
   seadImpacts: PackageSeadImpact[];
 }
 
+/** Ground speed that counts as rolling, m/s. */
+const ROLLING_MS = 20;
+/** Time the plan allows for take-off and climb (see computeStrikeTotSeconds), s. */
+const CLIMB_ALLOWANCE_S = 95;
+/** A drop in distance to the target in one step that only the skip to the IP can make, m. */
+const SKIP_JUMP_M = 15_000;
+/** Least speed the skip leaves the player at, m/s. */
+const SKIP_ATTACK_MS = 225;
+
 export class StrikePackageDirector {
   private escortCheckedIn = false;
   private seadPushed = false;
@@ -87,9 +102,29 @@ export class StrikePackageDirector {
   private seadExpiringWarned = false;
   private onTotConfirmed = false;
   private seadPhase: SeadPhase;
+  /** Sim time at which the package clock reads zero. It moves while the player is still parked, and at a skip to the IP. */
+  private clockStartS = 0;
+  /** True from a start at the IP, or once the player has skipped the transit. */
+  private atIp: boolean;
+  /** Seconds the escorts' attack waits after a skip that ends far out, so that the radars are down when the player gets there and not before. */
+  private skipWaitS = 0;
+  private rolling = false;
+  private strikeTotS: number;
+  /** Speed the plan expects, m/s: used until the player is up to speed. */
+  private planSpeedMs: number | null = null;
+  private lastDistM: number | null = null;
 
   constructor(readonly cfg: ActivePackageConfig) {
+    this.atIp = cfg.startAtIp;
+    this.strikeTotS = cfg.strikeTotS;
+    if (cfg.startAtIp && cfg.runIn) this.timeRunIn(cfg.runIn.distM, cfg.runIn.speedMs);
     this.seadPhase = cfg.seadFlight ? 'EN ROUTE' : 'NONE';
+  }
+
+  /** The strike's time, and the escorts' wait, for a run in from here. */
+  private timeRunIn(distM: number, speedMs: number): void {
+    this.strikeTotS = Math.round(Math.max(115, distM / Math.max(SKIP_ATTACK_MS, speedMs) + 25));
+    this.skipWaitS = Math.max(0, this.strikeTotS - SEAD_LEAD_S - MAGNUM_AT_IP_S);
   }
 
   /** Step coordinated package timeline, execute AI SEAD ALARM suppression, and compute live HUD TOT guidance. */
@@ -108,8 +143,23 @@ export class StrikePackageDirector {
 
     const distM = Math.hypot(this.cfg.targetPos.x - playerPos.x, this.cfg.targetPos.y - playerPos.y);
     const distNm = distM / NM_M;
-    const gsMs = Math.max(120, playerGroundSpeedMs);
-    const timeToTotS = this.cfg.strikeTotS - simTimeS;
+    // The skip to the IP puts the player far closer in one step: the others are there too, so run the attack from now.
+    if (!this.atIp && !this.seadMagnumFired && this.lastDistM !== null && this.lastDistM - distM > SKIP_JUMP_M) {
+      this.atIp = true;
+      this.clockStartS = simTimeS;
+      this.timeRunIn(distM, playerGroundSpeedMs);
+    }
+    this.lastDistM = distM;
+    // Nobody leaves without the player: the clock starts with the take-off roll.
+    if (!this.atIp && !this.rolling) {
+      if (playerGroundSpeedMs < ROLLING_MS) this.clockStartS = simTimeS;
+      else this.rolling = true;
+    }
+    const clockS = simTimeS - this.clockStartS;
+    this.planSpeedMs ??= Math.max(120, distM / Math.max(60, this.strikeTotS - CLIMB_ALLOWANCE_S));
+    const climbing = !this.atIp && clockS < CLIMB_ALLOWANCE_S;
+    const gsMs = climbing ? Math.max(this.planSpeedMs, playerGroundSpeedMs) : Math.max(120, playerGroundSpeedMs);
+    const timeToTotS = this.strikeTotS - clockS;
     const etaS = distM / gsMs;
     const deltaS = etaS - timeToTotS;
     const requiredSpeedKt = timeToTotS > 5
@@ -118,8 +168,8 @@ export class StrikePackageDirector {
 
     // 1. High-Cover Escort Check-In (e.g. RAF Lightning F.6 SWORD 1)
     if (this.cfg.escortFlight && escortAlive && !this.escortCheckedIn) {
-      const checkInAt = this.cfg.startAtIp ? 6 : Math.max(20, this.cfg.escortFlight.totS - 95);
-      if (simTimeS >= checkInAt) {
+      const checkInAt = this.atIp ? 6 : Math.max(20, this.cfg.escortFlight.totS - 95);
+      if (clockS >= checkInAt) {
         this.escortCheckedIn = true;
         const cs = this.cfg.escortFlight.callsign.split(' ')[0] + ' 1';
         const ac = this.cfg.escortFlight.aircraftLabel;
@@ -144,10 +194,10 @@ export class StrikePackageDirector {
     // 2. Synchronized AI SEAD Element (e.g. RAF TSR-2 BANSHEE 1-2 with BAe ALARM)
     if (this.cfg.seadFlight && seadAlive && this.cfg.hostilitiesOpen) {
       const seadLead = this.cfg.seadFlight.callsign.split(' ')[0] + ' 1';
-      const pushAt = this.cfg.startAtIp ? 14 : Math.max(25, this.cfg.seadFlight.totS - 35);
-      const magnumAt = this.cfg.startAtIp ? 28 : Math.max(40, this.cfg.seadFlight.totS);
+      const pushAt = this.atIp ? 14 + this.skipWaitS : Math.max(25, this.cfg.seadFlight.totS - 35);
+      const magnumAt = this.atIp ? MAGNUM_AT_IP_S + this.skipWaitS : Math.max(40, this.cfg.seadFlight.totS);
 
-      if (!this.seadPushed && simTimeS >= pushAt) {
+      if (!this.seadPushed && clockS >= pushAt) {
         this.seadPushed = true;
         this.seadPhase = 'PUSHING IP';
         const aheadS = Math.abs(this.cfg.seadFlight.totOffsetS);
@@ -159,7 +209,7 @@ export class StrikePackageDirector {
         });
       }
 
-      if (!this.seadMagnumFired && simTimeS >= magnumAt) {
+      if (!this.seadMagnumFired && clockS >= magnumAt) {
         this.seadMagnumFired = true;
         this.seadPhase = 'MAGNUM';
 
@@ -271,6 +321,8 @@ export class StrikePackageDirector {
       windowState = 'WINDOW OPEN';
     } else if (timeToTotS < -45) {
       windowState = 'TOT PASSED';
+    } else if (climbing) {
+      windowState = 'ON TIME';
     } else if (deltaS < -22) {
       windowState = 'EARLY';
     } else if (deltaS > 22) {
@@ -282,7 +334,7 @@ export class StrikePackageDirector {
     return {
       snapshot: {
         packageNumber: this.cfg.packageNumber,
-        totS: this.cfg.strikeTotS,
+        totS: this.strikeTotS,
         timeToTotS,
         etaS,
         deltaS,

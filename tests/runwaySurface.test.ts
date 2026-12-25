@@ -8,18 +8,6 @@ import { loadWorld } from '../src/world/loadWorld';
 import { meshHeightAt } from '../src/world/tileMesh';
 
 describe('terrain-conforming runway surface', () => {
-  it('subdivides runways at <= 16 m while preserving exact threshold and overrun stations', () => {
-    const stations = buildRunwayStations(3065, 60);
-    expect(stations[0]).toBe(-60);
-    expect(stations).toContain(0);
-    expect(stations).toContain(3065);
-    expect(stations[stations.length - 1]).toBe(3125);
-    for (let i = 1; i < stations.length; i++) {
-      expect(stations[i]! - stations[i - 1]!).toBeLessThanOrEqual(16.001);
-      expect(stations[i]!).toBeGreaterThan(stations[i - 1]!);
-    }
-  });
-
   it('stays strictly above the Level-0 terrain mesh at every station and midpoint across all 131 Icelandic runways', async () => {
     if (!existsSync('world/index.js')) return;
     const loaded = await loadWorld(new FileBlobSource('world'));

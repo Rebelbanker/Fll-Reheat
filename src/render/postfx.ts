@@ -10,6 +10,8 @@ import {
 import { HAZE_MAX, type HazeSource } from './heatHaze';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { AutoExposure } from './autoExposure';
+import { renderScaleUniforms } from './tsl/renderScale';
+import { AirLight, type AirLightFrame } from './airLight';
 import { TemporalAA } from './taa';
 import { SeaReflection } from './seaReflection';
 import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
@@ -50,13 +52,15 @@ export interface PostOptions {
   aoQuality: AoQuality;
   /** Temporal anti-aliasing of the main picture (src/render/taa.ts). */
   taa: boolean;
+  /** Share of the screen's size the world is drawn at (see setRenderScale). */
+  renderScale: number;
   /** Eye adaptation: the exposure follows how bright the scene is (src/render/autoExposure.ts). */
   autoExposure: boolean;
   /** The sea reflects the last frame's picture: ships, coast, aircraft and clouds (src/render/seaReflection.ts). */
   seaReflections: boolean;
 }
 
-export const DEFAULT_POST: PostOptions = { samples: 4, bloom: true, bloomStrength: 0.35, bloomLevels: 6, haze: true, aoQuality: 'high', taa: true, autoExposure: true, seaReflections: true };
+export const DEFAULT_POST: PostOptions = { samples: 4, bloom: true, bloomStrength: 0.35, bloomLevels: 6, haze: true, aoQuality: 'high', taa: true, renderScale: 1, autoExposure: true, seaReflections: true };
 
 /**
  * Picks main HDR render-target MSAA count: `1` on HiDPI/Retina/4K (`>= 3M` pixels) when 8-sample Halton TAA
@@ -377,7 +381,14 @@ export class PostFx {
   /** Brightness multiplier applied before AgX / highlight shoulder. */
   exposure = 1;
   private readonly renderer: WebGPURenderer;
+  /** The world is drawn into this one, at `renderScale` of the screen's size. */
   private readonly sceneTarget: RenderTarget;
+  /** The finished full-size picture when the world is drawn smaller (null otherwise: `sceneTarget` is then the picture). The cockpit is drawn into it at full size. */
+  private fullTarget: RenderTarget | null = null;
+  private renderScale = 1;
+  /** True between endWorld and finish: drawing goes to the full-size picture. */
+  private worldDone = false;
+  private builtScale = 0;
   private levels: RenderTarget[] = [];
   /** The drawing size the size-dependent targets were last built for. */
   private builtW = 0;
@@ -422,6 +433,8 @@ export class PostFx {
   private glowKept = false;
   private aoKept = false;
   private readonly taa: TemporalAA;
+  private readonly air: AirLight;
+  private airFrame: Omit<AirLightFrame, 'camera'> | null = null;
   private readonly seaRefl: SeaReflection;
   private readonly autoExp: AutoExposure;
   private readonly tGain = texture(DUMMY_WHITE);
@@ -599,10 +612,12 @@ export class PostFx {
 
     this.quad = new QuadMesh(this.downFirst.mat);
     this.taa = new TemporalAA(this.tDepth, (m, t) => this.draw(m, t));
+    this.air = new AirLight(this.tDepth, (m, t) => this.draw(m, t));
     this.autoExp = new AutoExposure((m, t) => this.draw(m, t));
     this.seaRefl = new SeaReflection((m, t) => this.draw(m, t));
     this.seaRefl.setEnabled(options.seaReflections);
     this.uAutoOn.value = options.autoExposure ? 1 : 0;
+    this.setRenderScale(options.renderScale);
     this.resize();
   }
 
@@ -660,21 +675,54 @@ export class PostFx {
    */
   resize(): void {
     this.renderer.getDrawingBufferSize(this.size);
-    const w = Math.max(this.size.x, 2);
-    const h = Math.max(this.size.y, 2);
-    const sizeChanged = w !== this.builtW || h !== this.builtH;
+    const outW = Math.max(this.size.x, 2);
+    const outH = Math.max(this.size.y, 2);
+    const scale = this.options.taa ? this.renderScale : 1; // only the frame blending can rebuild the full size
+    const w = Math.max(Math.round(outW * scale), 2);
+    const h = Math.max(Math.round(outH * scale), 2);
+    const sizeChanged = outW !== this.builtW || outH !== this.builtH || scale !== this.builtScale;
     if (sizeChanged) {
-      this.builtW = w;
-      this.builtH = h;
+      this.builtW = outW;
+      this.builtH = outH;
+      this.builtScale = scale;
       this.sceneTarget.setSize(w, h);
-      this.taa.resize(w, h);
+      retireTarget(this.fullTarget);
+      this.fullTarget = scale < 1
+        ? new RenderTarget(outW, outH, {
+          type: HalfFloatType,
+          format: RGBAFormat,
+          samples: recommendedMsaaSamples(true, outW, outH),
+          depthBuffer: true,
+          minFilter: LinearFilter,
+          magFilter: LinearFilter,
+          generateMipmaps: false,
+        })
+        : null;
+      this.taa.resize(w, h, outW, outH);
+      this.air.resize(w, h);
       this.seaRefl.resize(w, h);
+      renderScaleUniforms.mip.value = scale;
     }
-    this.tScene.value = this.sceneTarget.texture;
+    this.tScene.value = this.picture.texture;
     if (this.sceneTarget.depthTexture) this.tDepth.value = this.sceneTarget.depthTexture;
     this.aoContact.uFullRes.value.set(w, h);
     this.ensureAo(w, h, sizeChanged);
-    this.ensureBloom(w, h, sizeChanged);
+    this.ensureBloom(outW, outH, sizeChanged);
+  }
+
+  /** The finished picture: everything after the frame blending reads and draws here. */
+  private get picture(): RenderTarget {
+    return this.fullTarget ?? this.sceneTarget;
+  }
+
+  /** Draw the world at this share of the screen's width and height and rebuild the full size from earlier frames (needs temporal anti-aliasing). Call `resize` after it. */
+  setRenderScale(scale: number): void {
+    this.renderScale = Math.max(0.4, Math.min(1, scale));
+  }
+
+  /** Size the world is drawn at, in pixels. */
+  get worldSize(): { w: number; h: number } {
+    return { w: this.sceneTarget.width, h: this.sceneTarget.height };
   }
 
   /** Make the half-size occlusion pictures exist exactly when the quality asks for them, at the current size. */
@@ -759,11 +807,22 @@ export class PostFx {
     this.uSunColor.value.setRGB(r, g, b);
   }
 
+  /** Sun shafts, cliff mist and blowing snow (airLight.ts): the world picture's size is divided by this for them, 0 = off. They need temporal anti-aliasing. */
+  setAirLight(divisor: number): void {
+    this.air.setDivisor(divisor);
+  }
+
+  /** The wind, haze and average sun for this frame's sun shafts, mist and blowing snow. */
+  setAirFrame(f: Omit<AirLightFrame, 'camera'>): void {
+    this.airFrame = f;
+  }
+
   /** Turn temporal anti-aliasing on or off while running. */
   setTaa(on: boolean): void {
     if (this.options.taa === on) return;
     this.options.taa = on;
     this.taa.reset();
+    this.resize();
   }
 
   /** The camera is nudged a fraction of a pixel for the world draw that follows (then `endWorld` puts it right and blends the frames). */
@@ -778,12 +837,19 @@ export class PostFx {
     const auto = this.renderer.autoClear;
     this.renderer.autoClear = false;
     gpuSection('taa');
-    if (this.options.taa) this.taa.resolve(camera, this.sceneTarget);
+    if (this.options.taa && this.airFrame) {
+      gpuSection('air');
+      this.taa.restore(camera);
+      this.air.render({ camera, ...this.airFrame });
+      gpuSection('taa');
+    }
+    if (this.options.taa) this.taa.resolve(camera, this.sceneTarget, this.picture);
+    this.worldDone = true;
     gpuSection('sea-refl');
-    this.seaRefl.capture(camera, this.sceneTarget.texture, this.sceneTarget.depthTexture);
+    this.seaRefl.capture(camera, this.picture.texture, this.sceneTarget.depthTexture);
     gpuSection('exposure');
     if (this.options.autoExposure) {
-      this.autoExp.meter(this.sceneTarget.texture, this.exposure, this.frameDt);
+      this.autoExp.meter(this.picture.texture, this.exposure, this.frameDt);
       this.tGain.value = this.autoExp.gainTexture;
     }
     this.renderer.autoClear = auto;
@@ -839,7 +905,7 @@ export class PostFx {
   }
 
   begin(): void {
-    this.renderer.setRenderTarget(this.sceneTarget);
+    this.renderer.setRenderTarget(this.worldDone ? this.picture : this.sceneTarget);
   }
 
   captureGlow(): void {
@@ -850,7 +916,7 @@ export class PostFx {
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
-    this.draw(this.clearCover, this.sceneTarget);
+    this.draw(this.clearCover, this.picture);
     r.autoClear = auto;
   }
 
@@ -858,7 +924,8 @@ export class PostFx {
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
-    this.tScene.value = this.sceneTarget.texture;
+    this.worldDone = false;
+    this.tScene.value = this.picture.texture;
     if (aoSettingsForQuality(this.options.aoQuality).enabled && this.aoBlurRT) {
       if (!this.aoKept) this.computeAoContact();
       this.tAo.value = this.aoBlurRT.texture;
@@ -874,7 +941,7 @@ export class PostFx {
     this.uCover.value = this.glowKept ? 1 : 0;
     this.glowKept = false;
     this.aoKept = false;
-    this.uRes.value.set(this.sceneTarget.width, this.sceneTarget.height);
+    this.uRes.value.set(this.picture.width, this.picture.height);
     this.uExposure.value = this.exposure;
     this.uBloom.value = this.options.bloomStrength;
     gpuSection('composite');
@@ -906,14 +973,14 @@ export class PostFx {
     const r = this.renderer;
     const auto = r.autoClear;
     r.autoClear = false;
-    const src = this.sceneTarget.texture;
+    const src = this.picture.texture;
     let input: RenderTarget | null = null;
     for (let i = 0; i < this.levels.length; i++) {
       const out = this.levels[i]!;
       const passMat = i === 0 ? this.downFirst : this.down;
       const from = input ? input.texture : src;
-      const fw = input ? input.width : this.sceneTarget.width;
-      const fh = input ? input.height : this.sceneTarget.height;
+      const fw = input ? input.width : this.picture.width;
+      const fh = input ? input.height : this.picture.height;
       passMat.tSrc.value = from;
       passMat.uTexel.value.set(1 / fw, 1 / fh);
       this.draw(passMat.mat, out);
@@ -938,10 +1005,12 @@ export class PostFx {
     HDR_GAIN.value = 1;
     atmoUniforms.hdrGain.value = 1;
     this.taa.dispose();
+    this.air.dispose();
     this.seaRefl.dispose();
     this.autoExp.dispose();
     this.sceneTarget.depthTexture?.dispose();
     this.sceneTarget.dispose();
+    this.fullTarget?.dispose();
     this.aoRawRT?.dispose();
     this.aoBlurHRT?.dispose();
     this.aoBlurRT?.dispose();

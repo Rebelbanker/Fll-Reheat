@@ -1,5 +1,7 @@
+import { GunTracers, hasTracer } from './gunTracers';
+import { GROUND_LOD, chooseUnitTier, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
 import {
-  AdditiveBlending, BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
+  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
 } from 'three';
 import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
@@ -36,11 +38,29 @@ const SAND = mat('#9b8b63');
 const WHITE = new MeshBasicMaterial({ color: '#f1f1ea', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const RED = new MeshBasicMaterial({ color: '#c9372c', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 
+const HEADLAMP = new MeshBasicMaterial({ color: '#ffe9b8', toneMapped: false });
+const TAIL_LAMP = new MeshBasicMaterial({ color: '#ff2a1c', toneMapped: false });
+
 const box = (w: number, h: number, l: number, m: Material, x = 0, y = 0, z = 0): Mesh => {
   const b = new Mesh(new BoxGeometry(w, h, l), m);
   b.position.set(x, y, z);
   return b;
 };
+
+/** The lights a Soviet vehicle needs to drive in the dark: two lamps ahead, one red behind. Drawn oversize, like the ships' lights, to show from the air. */
+function addDrivingLights(g: Group, t: GroundTargetType): Group {
+  const [L, W] = t.sizeM;
+  const lights = new Group();
+  lights.name = 'driving-lights';
+  lights.visible = false;
+  for (const [mat, x, z] of [[HEADLAMP, -W * 0.36, -L * 0.52], [HEADLAMP, W * 0.36, -L * 0.52], [TAIL_LAMP, 0, L * 0.52]] as const) {
+    const lamp = box(0.45, 0.45, 0.2, mat, x, 1.1, z);
+    lamp.userData.isNightLight = true;
+    lights.add(lamp);
+  }
+  g.add(lights);
+  return lights;
+}
 
 /** A ground target as a group in three.js axes: its length along -z (the nose end), width along x, standing on y = 0. */
 export function makeGroundTarget(t: GroundTargetType): Group {
@@ -151,6 +171,13 @@ export function makeGroundTarget(t: GroundTargetType): Group {
 
 interface TargetDraw {
   group: Group;
+  /** The parts the distance levels swap (build U1): the hull for ships, else the whole group. */
+  lodRoot: Object3D;
+  /** lodRoot's own parts (the full model), hidden while the merged low mesh shows. */
+  fullParts: Object3D[];
+  low: Mesh | null;
+  sizeM: number;
+  tier: UnitLodTier;
   hull: Object3D | null;
   wake: Object3D | null;
   nightLights: Object3D | null;
@@ -182,6 +209,19 @@ export class StrikeView {
   private readonly fwd = new Vector3(0, 0, -1);
   private lastCamX = 0;
   private lastCamZ = 0;
+  private groundAt: ((x: number, y: number) => number) | null = null;
+
+  /** Provide the terrain elevation sampler so live ground vehicles tilt along local terrain slopes. */
+  setGroundAt(fn: ((x: number, y: number) => number) | null): void {
+    this.groundAt = fn;
+  }
+
+  private drawnLift: ((x: number, y: number) => number) | null = null;
+
+  /** How much higher the drawn ground is than the simulation's at a spot (m): close up it has finer heights. */
+  setDrawnLift(fn: (x: number, y: number) => number): void {
+    this.drawnLift = fn;
+  }
 
   private curvePos(p: Vector3): Vector3 {
     if (atmoUniforms.curvature.value > 0.5) {
@@ -194,7 +234,7 @@ export class StrikeView {
   private readonly boom: DamageView;
 
   constructor(private readonly fx: EffectSink) {
-    this.group.add(this.craterGroup);
+    this.group.add(this.craterGroup, this.gunTracers.mesh);
     this.boom = new DamageView({
       smoke: (p, t, life, size, shade) => fx.smoke(p, t, life, size, shade),
       vapour: (p, t, life, size, shade) => fx.smoke(p, t, life, size, shade),
@@ -230,7 +270,7 @@ export class StrikeView {
       s.mat.dispose();
     }
     this.splashes.length = 0;
-    for (const gt of strike.ground) this.addTarget(gt);
+    for (const gt of strike.ground) if (!gt.bridge) this.addTarget(gt); // bridges: bridgeView.ts
   }
 
   private addTarget(gt: GroundTarget): void {
@@ -245,11 +285,26 @@ export class StrikeView {
     group.traverse((o) => {
       if (typeof o.userData?.spinRadS === 'number') spinners.push(o);
     });
+    // Distance levels (build U1): runways and the bombing circle are flat and huge, so they always keep their full model.
+    const hull = group.getObjectByName('ship-hull') ?? null;
+    const lodRoot = hull ?? group;
+    const nightLights = group.getObjectByName('ship-night-lights') ?? (gt.roadTrack && gt.type.faction === 'soviet' && gt.type.id !== 'naval-infantry' ? addDrivingLights(group, gt.type) : null);
+    const fullParts = lodRoot.children.filter((o) => o !== nightLights && o !== wake);
+    const lodOn = gt.type.kind !== 'runway' && gt.type.kind !== 'marker';
+    const low = lodOn
+      ? makeLowMesh(`ground:${gt.type.id}`, lodRoot, (o) => o === nightLights || o === wake || Boolean(o.userData?.isWake) || Boolean(o.userData?.isNightLight))
+      : null;
+    if (low) lodRoot.add(low);
     this.targets.set(gt.uid, {
       group,
-      hull: group.getObjectByName('ship-hull') ?? null,
+      lodRoot,
+      fullParts,
+      low,
+      sizeM: lodOn ? objectSizeM(lodRoot) : 0,
+      tier: 'full',
+      hull,
       wake,
-      nightLights: group.getObjectByName('ship-night-lights') ?? null,
+      nightLights,
       spinners,
       dead: false,
       deadAt: 0,
@@ -355,7 +410,12 @@ export class StrikeView {
       for (let i = 0; i < 8; i++) this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 4, p.y + i * 0.8, p.z + (Math.random() - 0.5) * 4), nowS, 4, 5, 0.5);
     } else if (e.kind === 'groundKill') {
       const p = toThree(e.pos, new Vector3());
-      const kind = this.strike?.ground.find((g) => g.uid === e.uid)?.type.kind ?? 'vehicle';
+      const gt = this.strike?.ground.find((g) => g.uid === e.uid);
+      const kind = gt?.type.kind ?? 'vehicle';
+      if (gt?.bridge) {
+        this.bridgeFalls(gt, nowS);
+        return;
+      }
       if (kind !== 'runway' && kind !== 'marker') {
         const R = StrikeView.fireballM(kind);
         if (this.fx.detonate) {
@@ -372,6 +432,25 @@ export class StrikeView {
         for (let i = 0; i < 4; i++) this.fx.glow(this.tmp.set(p.x, p.y + 2 + i, p.z), nowS + i * 0.05, 0.6, 12, 0.8);
       }
     }
+  }
+
+  /** Concrete dust along the spans that come down, and the splash under them. */
+  private bridgeFalls(gt: GroundTarget, nowS: number): void {
+    const len = gt.type.sizeM[0];
+    const off = gt.bridge!.gapAtM - len / 2;
+    const e = Math.sin(gt.headingRad);
+    const n = Math.cos(gt.headingRad);
+    const y = gt.pos.z + gt.type.sizeM[2];
+    for (let i = 0; i < 26; i++) {
+      const s = off + (Math.random() - 0.5) * 40;
+      const r = (Math.random() - 0.5) * gt.type.sizeM[1];
+      this.fx.smoke(
+        this.tmp.set(gt.pos.x + e * s + n * r, y * (1 - i / 40) + gt.pos.z * (i / 40), -(gt.pos.y + n * s - e * r)),
+        nowS + i * 0.04, 6 + Math.random() * 5, 7 + Math.random() * 7, 0.5 + Math.random() * 0.25,
+      );
+    }
+    const p = new Vector3(gt.pos.x + e * off, gt.pos.z, -(gt.pos.y + n * off));
+    this.spawnWaterPlume(p, nowS + 0.5, 0.5);
   }
 
   private spawnFoamRing(p: Vector3, nowS: number): void {
@@ -393,7 +472,7 @@ export class StrikeView {
   }
 
   /** `ahead` moves bombs along their velocity to the moment being drawn (seconds, usually a little negative). */
-  update(nowS: number, ahead: number, camX = this.lastCamX, camZ = this.lastCamZ): void {
+  update(nowS: number, ahead: number, camX = this.lastCamX, camZ = this.lastCamZ, cam?: { pos: Vector3; pxScale: number }): void {
     this.lastCamX = camX;
     this.lastCamZ = camZ;
     const st = this.strike;
@@ -409,9 +488,14 @@ export class StrikeView {
     // Targets: any that fell since the last frame turn black; burning ones smoke.
     const nightOn = SKY_LIGHT.night + SKY_LIGHT.twilight * 0.4 > 0.14;
     for (const gt of st.ground) {
-      const d = this.targets.get(gt.uid);
-      if (!d) continue;
-      if (d.nightLights) d.nightLights.visible = nightOn && !d.dead;
+      if (gt.bridge) continue;
+      let d = this.targets.get(gt.uid);
+      if (!d) {
+        this.addTarget(gt);
+        d = this.targets.get(gt.uid);
+        if (!d) continue;
+      }
+      if (d.nightLights) d.nightLights.visible = nightOn && !d.dead && (gt.type.kind === 'ship' || Boolean(gt.moving && gt.roadTrack));
       if (gt.destroyed && !d.dead) {
         this.kill(d, gt.type, nowS);
         d.nextPop = nowS + 2 + Math.random() * 3;
@@ -419,11 +503,43 @@ export class StrikeView {
       // Keep every target (ships, moving convoys, static SAMs, buildings, parked QRA) anchored onto the curved surface.
       toThree(gt.pos, d.group.position);
       this.curvePos(d.group.position);
-      // Live advancing Route 1 convoys & slowly scooting mobile SAMs: sync pose & road dust while moving (stops when halted).
-      if (!d.dead && gt.type.kind !== 'ship' && (gt.mobile || gt.scoot?.active)) {
+      // Live ground vehicles (Soviet & NATO columns plus scooting SAMs): sync heading, terrain slope & motion-gated road/off-road dust.
+      const isVehicleKind =
+        gt.type.kind === 'armour' ||
+        gt.type.kind === 'vehicle' ||
+        gt.type.kind === 'spaag' ||
+        gt.type.kind === 'sam' ||
+        gt.type.kind === 'radar';
+      if (isVehicleKind && this.drawnLift && Math.hypot(d.group.position.x - camX, d.group.position.z - camZ) < 6000) {
+        d.group.position.y += this.drawnLift(gt.pos.x, gt.pos.y);
+      }
+      if (!d.dead && isVehicleKind) {
+        d.group.rotation.order = 'YXZ';
         d.group.rotation.y = -gt.headingRad;
-        if ((gt.haltedRemainingS ?? 0) <= 0 && nowS >= d.nextSpray) {
-          d.nextSpray = nowS + 0.9 + Math.random() * 0.9;
+        const nearCam = Math.hypot(d.group.position.x - camX, d.group.position.z - camZ) <= 15_000;
+        // Afloat, or up on a bridge deck, it rides level.
+        const onGround = !gt.swimming && this.groundAt !== null && nearCam && gt.pos.z - this.groundAt(gt.pos.x, gt.pos.y) < 0.8;
+        if (this.groundAt && onGround) {
+          const halfLen = Math.max(1.8, gt.type.sizeM[0] * 0.45);
+          const halfWid = Math.max(1.2, gt.type.sizeM[1] * 0.45);
+          const sinH = Math.sin(gt.headingRad);
+          const cosH = Math.cos(gt.headingRad);
+          const hFwd = this.groundAt(gt.pos.x + sinH * halfLen, gt.pos.y + cosH * halfLen);
+          const hBack = this.groundAt(gt.pos.x - sinH * halfLen, gt.pos.y - cosH * halfLen);
+          const hRight = this.groundAt(gt.pos.x + cosH * halfWid, gt.pos.y - sinH * halfWid);
+          const hLeft = this.groundAt(gt.pos.x - cosH * halfWid, gt.pos.y + sinH * halfWid);
+          d.group.rotation.x = Math.max(-0.32, Math.min(0.32, Math.atan2(hFwd - hBack, 2 * halfLen)));
+          d.group.rotation.z = Math.max(-0.32, Math.min(0.32, Math.atan2(hRight - hLeft, 2 * halfWid)));
+        } else {
+          d.group.rotation.x = 0;
+          d.group.rotation.z = 0;
+        }
+        const isMoving = gt.moving !== undefined
+          ? gt.moving
+          : Boolean(gt.mobile || gt.scoot?.active) && (gt.haltedRemainingS ?? 0) <= 0;
+        if (isMoving && !gt.swimming && nowS >= d.nextSpray) {
+          const offroad = Boolean(gt.offroad);
+          d.nextSpray = nowS + (offroad ? 0.55 + Math.random() * 0.5 : 0.9 + Math.random() * 0.9);
           const pos = d.group.position;
           const back = gt.type.sizeM[0] * 0.55;
           const sinH = Math.sin(gt.headingRad);
@@ -432,9 +548,9 @@ export class StrikeView {
           this.fx.smoke(
             this.tmp.set(pos.x - sinH * back + (Math.random() - 0.5) * 1.4, pos.y + 1.2 + Math.random() * 0.8, pos.z + cosH * back + (Math.random() - 0.5) * 1.4),
             nowS,
-            3.8 + Math.random() * 2.0,
-            3.6 + Math.random() * 2.2,
-            0.54 + Math.random() * 0.1,
+            offroad ? 4.8 + Math.random() * 2.2 : 3.8 + Math.random() * 2.0,
+            offroad ? 5.2 + Math.random() * 2.8 : 3.6 + Math.random() * 2.2,
+            offroad ? 0.42 + Math.random() * 0.1 : 0.54 + Math.random() * 0.1,
           );
         }
       }
@@ -576,6 +692,19 @@ export class StrikeView {
         this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 2, p.y + funnelH, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade);
       }
     }
+    // Distance levels (build U1): full model up close, one merged mesh further out, nothing once it is under a pixel or two.
+    // Hidden units stay in the simulation (radar, SAM fire, the ground war); only the drawing stops.
+    if (cam) {
+      for (const d of this.targets.values()) {
+        if (!d.low) continue;
+        const distM = d.group.position.distanceTo(cam.pos);
+        d.tier = chooseUnitTier(d.tier, pixelsAcross(d.sizeM, distM, cam.pxScale), distM, d.sizeM, GROUND_LOD);
+        const full = d.tier === 'full';
+        for (const p of d.fullParts) p.visible = full;
+        d.low.visible = d.tier === 'low';
+        d.group.visible = d.tier !== 'hidden';
+      }
+    }
     // Bombs in flight.
     const live = new Set<string>();
     for (const b of st.bombs) {
@@ -623,75 +752,49 @@ export class StrikeView {
     }
   }
 
-  private navalTracers = new Map<number, { root: Group; kind: NavalProjectile['kind']; lastPos: Vector3; nextTrail: number }>();
+  /** Shells in flight: where each was last seen (three.js axes, and its real height above the sea). */
+  private navalShells = new Map<number, { pos: Vector3; altM: number; caliberMm: number }>();
   private seenFlakBursts = new Set<number>();
-  private readonly ciwsCoreMat = new MeshBasicMaterial({ color: '#f4fff6', toneMapped: false });
-  private readonly ciwsHaloMat = new MeshBasicMaterial({ color: '#6eff9a', transparent: true, opacity: 0.72, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
-  private readonly aaCoreMat = new MeshBasicMaterial({ color: '#fff3d6', toneMapped: false });
-  private readonly aaHaloMat = new MeshBasicMaterial({ color: '#ff9638', transparent: true, opacity: 0.72, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
-  private readonly flakCoreMat = new MeshBasicMaterial({ color: '#ffe8cc', toneMapped: false });
-  private readonly flakHaloMat = new MeshBasicMaterial({ color: '#ff5222', transparent: true, opacity: 0.76, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
-  private readonly tracerCoreGeo = new BoxGeometry(0.28, 0.28, 22);
-  private readonly tracerHaloGeo = new BoxGeometry(0.95, 0.95, 28);
+  private readonly gunTracers = new GunTracers();
 
-  private makeNavalTracer(kind: NavalProjectile['kind']): Group {
-    const g = new Group();
-    const coreMat = kind === 'ciws' ? this.ciwsCoreMat : kind === 'dp-flak' ? this.flakCoreMat : this.aaCoreMat;
-    const haloMat = kind === 'ciws' ? this.ciwsHaloMat : kind === 'dp-flak' ? this.flakHaloMat : this.aaHaloMat;
-    g.add(new Mesh(this.tracerCoreGeo, coreMat));
-    g.add(new Mesh(this.tracerHaloGeo, haloMat));
-    const thickness = kind === 'ciws' ? 0.85 : kind === 'dp-flak' ? 1.55 : 1.12;
-    const lenScale = kind === 'ciws' ? 1.45 : kind === 'dp-flak' ? 1.5 : 1.15;
-    g.scale.set(thickness, thickness, lenScale);
-    return g;
-  }
-
-  /** Render live Soviet warship CIWS/AAA glowing tracer curtains, deck muzzle flashes, water splashes & proximity-fuzed DP flak bursts. */
+  /** Ship and anti-aircraft gunfire: thin tracers, muzzle flashes, water splashes and flak bursts. */
   updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
     const alive = new Set<number>();
+    this.gunTracers.begin();
     for (const p of projectiles) {
       alive.add(p.id);
-      let entry = this.navalTracers.get(p.id);
+      const mm = p.caliberMm;
+      let entry = this.navalShells.get(p.id);
+      const isNew = !entry;
       if (!entry) {
-        const root = this.makeNavalTracer(p.kind);
-        this.curvePos(toThree(p.pos, root.position));
-        this.group.add(root);
-        entry = { root, kind: p.kind, lastPos: root.position.clone(), nextTrail: nowS + 0.08 };
-        this.navalTracers.set(p.id, entry);
-
-        // Blazing deck-mount muzzle flash + gun-smoke puff on first frame of projectile birth!
-        const flashSize = p.kind === 'dp-flak' ? 11.5 : p.kind === 'ciws' ? 5.2 : 7.0;
-        const flashLife = p.kind === 'dp-flak' ? 0.24 : 0.12;
-        this.fx.glow(root.position, nowS, flashLife, flashSize, p.kind === 'dp-flak' ? 1.55 : 1.15);
-        if (p.kind === 'dp-flak' || Math.random() < 0.45) {
-          this.fx.smoke(root.position, nowS, p.kind === 'dp-flak' ? 3.8 : 1.8, p.kind === 'dp-flak' ? 6.5 : 3.2, 0.72);
-        }
+        entry = { pos: new Vector3(), altM: 0, caliberMm: mm };
+        this.navalShells.set(p.id, entry);
       }
-      this.curvePos(toThree(p.pos, entry.root.position));
-      entry.lastPos.copy(entry.root.position);
+      this.curvePos(toThree(p.pos, entry.pos));
+      entry.altM = p.pos.z;
+      if (isNew) {
+        // Muzzle flash and gun smoke, sized by calibre: about 2.5 m for 30 mm, 9 m for 130 mm.
+        const big = mm >= 76;
+        this.fx.glow(entry.pos, nowS, big ? 0.14 : 0.05, 0.5 + mm * 0.065, big ? 1.4 : 0.9);
+        if (big) this.fx.smoke(entry.pos, nowS, 3.2, 2 + mm * 0.035, 0.72);
+        else if (Math.random() < 0.25) this.fx.smoke(entry.pos, nowS, 1.4, 1 + mm * 0.03, 0.72);
+      }
       const sp = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
-      if (sp > 1) {
-        this.dir.set(p.vel.x / sp, p.vel.z / sp, -p.vel.y / sp);
-        this.q.setFromUnitVectors(this.fwd, this.dir);
-        entry.root.quaternion.copy(this.q);
-      }
-      // Subtle glowing cordite wake behind heavy 100mm/130mm DP shells
-      if (p.kind === 'dp-flak' && nowS >= entry.nextTrail) {
-        entry.nextTrail = nowS + 0.14;
-        this.fx.smoke(entry.root.position, nowS, 1.4, 2.4, 0.62);
+      if (sp > 1 && hasTracer(mm)) {
+        this.gunTracers.add(entry.pos, p.vel.x / sp, p.vel.z / sp, -p.vel.y / sp, sp, p.ageS, p.maxLifeS, mm);
       }
     }
-    for (const [id, entry] of this.navalTracers) {
-      if (!alive.has(id)) {
-        // Missed low-angle shells impacting the sea throw up crisp white water-splash geysers!
-        if (entry.lastPos.y > -2 && entry.lastPos.y < 14) {
-          const splashSize = entry.kind === 'dp-flak' ? 10 : entry.kind === 'ciws' ? 4.2 : 6.2;
-          this.fx.smoke(this.tmp.set(entry.lastPos.x, 1.6, entry.lastPos.z), nowS, 2.2, splashSize, 0.94);
-          this.fx.smoke(this.tmp.set(entry.lastPos.x, 4.5, entry.lastPos.z), nowS + 0.04, 1.7, splashSize * 0.75, 0.96);
-        }
-        this.group.remove(entry.root);
-        this.navalTracers.delete(id);
+    this.gunTracers.end();
+    for (const [id, entry] of this.navalShells) {
+      if (alive.has(id)) continue;
+      // A shell that fell in the sea throws up a splash: about 2.5 m for 30 mm, 9 m for 130 mm.
+      if (entry.altM < 12) {
+        const splash = 0.5 + entry.caliberMm * 0.065;
+        const y = entry.pos.y - entry.altM;
+        this.fx.smoke(this.tmp.set(entry.pos.x, y + splash * 0.3, entry.pos.z), nowS, 1.4, splash, 0.94);
+        this.fx.smoke(this.tmp.set(entry.pos.x, y + splash * 0.9, entry.pos.z), nowS + 0.04, 1.1, splash * 0.7, 0.96);
       }
+      this.navalShells.delete(id);
     }
 
     // Spawn expanding dark-charcoal/amber proximity flak bursts in the sky for new DP shell airbursts

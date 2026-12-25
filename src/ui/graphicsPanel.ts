@@ -122,6 +122,9 @@ export function createGraphicsPanel(opts: GraphicsPanelOptions): GraphicsPanelCo
     ],
     (v) => setOverride('shadows', v),
   );
+  // The sun's shadow layers are built into every lit material when it is first drawn, so in flight only Off (and the reach) changes at
+  // once; the number of layers and the map size follow at the next mission start.
+  shadowCtrl.row.append(mkEl('span', { class: 'gfx-note' }, 'Layers change at the next mission start'));
   const oceanCtrl = mkSelect<OceanTier>(
     'Ocean',
     [

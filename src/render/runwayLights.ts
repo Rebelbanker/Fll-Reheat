@@ -44,6 +44,7 @@ export const LIGHT_COLOURS = {
   green: new Color('#31ff6a'),
   red: new Color('#ff3a2a'),
   strobe: new Color('#eef7ff'),
+  taxi: new Color('#2f62ff'),
 };
 
 const sharedStrobeTime = uniform(0);

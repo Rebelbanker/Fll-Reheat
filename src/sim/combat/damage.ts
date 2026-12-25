@@ -65,6 +65,8 @@ export interface WarheadSpec {
   explosiveKgTnt: number;
   fragments: { count: number; massG: number; speedMs: number };
   sprayHalfAngleDeg?: number;
+  /** Bomblets the charge is split over: enough of them for a road full of trucks, none of them enough for a bridge. */
+  submunitions?: number;
   /** 'expanding-rod' warheads also cut structure inside their ring; anything else is fragments and blast. */
   type?: string;
   /** Goes off inside the airframe after striking it. */

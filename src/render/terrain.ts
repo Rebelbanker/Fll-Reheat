@@ -7,12 +7,13 @@ import {
   cameraPosition, clamp, float, Fn, length, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
   transformNormalToView, uv, vec2, vec3, vertexColor,
 } from 'three/tsl';
-import { clamp as mathClamp, smoothstep as mathSmoothstep, type World } from '../sim';
+import { clamp as mathClamp, smoothstep as mathSmoothstep, type ClimatePreset, type World } from '../sim';
 import { groundNoiseTexture, groundNormalTexture } from './groundDetail';
 import { fbm } from './noise';
 import { buildOceanDiscGeometry } from './ocean';
 import type { WeatherUniforms } from './weatherUniforms';
 import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
 import type { TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
@@ -34,27 +35,32 @@ export const SEA_COLOUR = '#2f5368';
 
 const C = {
   moss: new Color('#5d6446'),
-  mossDry: new Color('#7a7655'),
-  lava: new Color('#3d3a37'),
-  lavaLight: new Color('#55504a'),
-  rock: new Color('#4a4743'),
-  shore: new Color('#403e3a'),
-  snow: new Color('#d9dde0'),
+  mossDry: new Color('#6d6958'),
+  lava: new Color('#26272a'),
+  lavaLight: new Color('#3f4045'),
+  rock: new Color('#34363b'),
+  shore: new Color('#1d1e22'),
+  snow: new Color('#dce5f0'),
 };
 
-/** Land colour from height, slope and a few layers of noise. Returns linear-space colour in `out`. */
-function landColour(out: Color, h: number, slope: number, x: number, y: number): Color {
+/** Land colour from height, slope, noise, and active theater ClimatePreset. Returns linear-space colour in `out`. */
+function landColour(out: Color, h: number, slope: number, x: number, y: number, climate?: ClimatePreset): Color {
   const big = fbm(x / 1800, y / 1800, 3, 3);
   const mid = fbm(x / 260, y / 260, 3, 7);
   const fine = fbm(x / 40, y / 40, 2, 11);
-  // Lava fields (dark) versus moss and grass (greener, lighter): large patches, ragged edges.
   const mossAmount = mathClamp((big - 0.38) * 3.2 + (mid - 0.5) * 1.4, 0, 1);
+  const drab = climate?.drab ?? 0;
   out.copy(C.lava).lerp(C.lavaLight, fine);
-  out.lerp(C.moss, mossAmount * 0.85);
-  out.lerp(C.mossDry, mathClamp((mid - 0.55) * 2.5, 0, 1) * mossAmount * 0.5);
-  out.lerp(C.shore, 1 - mathSmoothstep(0, 5, h));
+  out.lerp(C.moss, mossAmount * 0.85 * (1 - drab * 0.72));
+  out.lerp(C.mossDry, Math.max(drab * 0.45, mathClamp((mid - 0.55) * 2.5, 0, 1) * mossAmount * 0.5));
+  out.lerp(C.shore, 1 - mathSmoothstep(0, 8, h));
   out.lerp(C.rock, mathSmoothstep(0.12, 0.35, slope));
-  out.lerp(C.snow, mathSmoothstep(280, 340, h + (mid - 0.5) * 60) * 0.5);
+  const snowline = climate?.snowlineM ?? 310;
+  const ridgeShed = 1 - mathSmoothstep(0.12, 0.32, slope);
+  const shoreShed = mathSmoothstep(2, 18, h);
+  const drift = (big - 0.5) * 110 + (mid - 0.5) * 55;
+  const snowCov = mathSmoothstep(snowline - 85, snowline + 115, h + drift) * ridgeShed * shoreShed;
+  out.lerp(C.snow, snowCov * 0.92);
   const shade = 0.88 + 0.24 * fine;
   out.multiplyScalar(shade);
   return out;
@@ -110,7 +116,7 @@ export function detailTexture(): CanvasTexture {
 }
 
 /** Terrain mesh built from the same height function the physics uses, so what you see is what you land on. */
-export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?: WeatherUniforms): Group {
+export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?: WeatherUniforms, climate?: ClimatePreset): Group {
   const group = new Group();
   const n = meta.size;
   const step = meta.post_spacing_m;
@@ -171,7 +177,7 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
       normals.setXYZ(i, 0, 1, 0); // lit exactly like the sea sheet so the shore blends in
     } else {
       const slope = 1 - normals.getY(i);
-      landColour(tmp, h, slope, positions[i * 3]!, -positions[i * 3 + 2]!);
+      landColour(tmp, h, slope, positions[i * 3]!, -positions[i * 3 + 2]!, climate);
     }
     colours[i * 3] = tmp.r;
     colours[i * 3 + 1] = tmp.g;
@@ -236,14 +242,20 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   const basaltTex = vec3(0.64, 0.66, 0.70).mul(mix(0.84, 1.16, nFine.b));
   const cliffTint = mix(baseCol, baseCol.mul(basaltTex), slopeBasalt.mul(0.70)).toVar();
 
+  const sf2Lum = baseCol.r.mul(0.299).add(baseCol.g.mul(0.587)).add(baseCol.b.mul(0.114));
+  const sf2Snow = smoothstep(0.45, 0.78, sf2Lum);
+  const sf2Crust = smoothstep(0.46, 0.76, nMeso.r).mul(sf2Snow).mul(climateTslUniforms.winterCrust);
   const vOcRel = positionWorld.sub(cameraPosition);
   const trueAlt = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
   const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueAlt);
+  const sf2ShadowTint = mix(vec3(1.0), vec3(0.78, 0.90, 1.08), sf2Snow.mul(float(1.0).sub(groundSun)).mul(0.65));
   material.positionNode = applyPlanetCurvatureLocalNode(positionLocal);
   material.colorNode = cliffTint
     .mul(wxCloudShadowTintNode(groundSun))
+    .mul(sf2ShadowTint)
     .mul(mix(1.0, 0.70, sf2Wet.mul(0.55).add(sf2Puddle.mul(0.35))));
-  material.roughnessNode = mix(float(0.86), float(0.14), clamp(sf2Wet.mul(0.55).add(sf2Puddle.mul(0.68)), 0.0, 0.92));
+  const dryRough = mix(float(0.86), mix(float(0.58), float(0.28), sf2Crust), sf2Snow);
+  material.roughnessNode = mix(dryRough, float(0.14), clamp(sf2Wet.mul(0.55).add(sf2Puddle.mul(0.68)), 0.0, 0.92));
 
   const sf2Slope = sf2NrmMicro.rg
     .mul(2.0)
@@ -262,7 +274,7 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   group.add(mesh);
 
   // The surrounding skirt: coarse ground beyond the real tile that fades down to the sea, so the map edge is not a cliff.
-  group.add(buildSkirt(world, half));
+  group.add(buildSkirt(world, half, climate));
 
   // Sea: drawn first and kept out of the depth buffer (see the note at the top of this file).
   const seaMat = new MeshBasicNodeMaterial({ color: new Color(SEA_COLOUR), depthTest: false, depthWrite: false, fog: true });
@@ -279,7 +291,7 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   return group;
 }
 
-function buildSkirt(world: World, half: number): Mesh {
+function buildSkirt(world: World, half: number, climate?: ClimatePreset): Mesh {
   const cell = 1000;
   const reach = 90000;
   const n = Math.round((reach * 2) / cell) + 1;
@@ -309,7 +321,7 @@ function buildSkirt(world: World, half: number): Mesh {
       wetVertex[r * n + c] = isWet ? 1 : 0;
       verts.push(x, isWet ? 0 : Math.max(h - 1.5, WATER_LEVEL + 0.1), -y);
       if (isWet) tmp.set(SEA_COLOUR);
-      else landColour(tmp, h + 3, 0.05, x, y);
+      else landColour(tmp, h + 3, 0.05, x, y, climate);
       cols.push(tmp.r, tmp.g, tmp.b);
     }
   }

@@ -1,12 +1,14 @@
 import { runwayFrame, type BattleZone, type RouteWaypoint, type RunwaySpec } from '../sim';
 import {
   frontPosition,
+  isNatoInContactWithFront,
   NORTH_ROUTE,
   SOUTH_ROUTE,
   type AirfieldStatus,
   type AirheadStage,
   type CampaignState,
 } from './engine';
+import { StandPlan, bearingVector, standSizeFor, type AirfieldStand } from '../world/airfieldLayout';
 
 // Pure-TypeScript Stage-Appropriate Airbase & Ground-War Atmosphere Planner (zero DOM / three.js).
 //
@@ -35,6 +37,8 @@ export interface AirfieldGeometryRef {
   x: number;
   y: number;
   runways: readonly RunwaySpec[];
+  /** Where aircraft park. Without them they stand in rows beside the longest runway. */
+  stands?: readonly AirfieldStand[];
 }
 
 export interface ParkedAircraftPlacement {
@@ -171,6 +175,61 @@ function addClearedProp(
   list.push({ kind, x: p.x, y: p.y, headingDeg: p.headingDeg, ...extra });
 }
 
+/** Parks an aircraft on the best free stand; false when the airfield has none left. */
+function park(list: ParkedAircraftPlacement[], plan: StandPlan, aircraftId: string, faction: 'nato' | 'soviet', opts: { alert?: boolean; damaged?: boolean } = {}): AirfieldStand | null {
+  const s = plan.take(aircraftId, opts.alert ? 'alert' : standSizeFor(aircraftId));
+  if (s) list.push({ aircraftId, x: s.x, y: s.y, headingDeg: s.hdg, faction, ...(opts.damaged ? { damaged: true } : {}) });
+  return s;
+}
+
+/** Puts something beside a stand: `ahead` and `right` in metres from the aircraft on it. */
+function beside(list: BasePropPlacement[], s: AirfieldStand | null | undefined, ahead: number, right: number, kind: BasePropPlacement['kind'], yawDeg = 0, extra: Pick<BasePropPlacement, 'color' | 'scale'> = {}): void {
+  if (!s) return;
+  const [ux, uy] = bearingVector(s.hdg);
+  list.push({ kind, x: s.x + ux * ahead + uy * right, y: s.y + uy * ahead - ux * right, headingDeg: (s.hdg + yawDeg + 360) % 360, ...extra });
+}
+
+/**
+ * Keflavík as it was in March 1986: TSR-2s in the row on the main ramp where the Orions stood, the alert jets beside their four-bay hangar at the
+ * runway 10 end, transports around the big hangar. The shelters, hangars and tower are buildings of the airfield itself (airfieldBuildings.ts).
+ */
+function parkAtKeflavik(stands: readonly AirfieldStand[], c: CampaignState | null, isHot: boolean, isVictory: boolean, isCrisis: boolean, isEvac: boolean, aircraft: ParkedAircraftPlacement[], props: BasePropPlacement[]): void {
+  const plan = new StandPlan(stands);
+  const have = (id: 'c-141b' | 'c-130h' | 'vc10-c1'): boolean => (c?.natoAir?.[id].available ?? 1) > 0;
+  const alert = stands.filter((s) => s.size === 'alert');
+  const strobe = isEvac || isCrisis ? 'red' : 'amber';
+  if (isEvac) {
+    const wreck = park(aircraft, plan, 'tsr2', 'nato', { damaged: true });
+    beside(props, wreck, 0, 24, 'fuel-truck');
+    park(aircraft, plan, 'c-141b', 'nato');
+    park(aircraft, plan, 'vc10-c1', 'nato');
+    beside(props, alert[0], 16, -14, 'alert-strobe', 0, { color: strobe });
+    return;
+  }
+  const available = c ? c.squadron.airframesAvailable : 14;
+  const tsrs = Math.max(2, Math.min(5, Math.round(available / 3)));
+  for (let i = 0; i < tsrs; i++) {
+    const s = park(aircraft, plan, 'tsr2', 'nato');
+    if (i === 0 || i === 3) beside(props, s, -4, 21, 'fuel-truck');
+    if (isHot && (i === 1 || i === 2)) beside(props, s, -14, 21, 'ammo-stack', 90);
+  }
+  // The other half of the alert pair's ramp: Lightnings while any are left, F-15Cs once NATO relief has come.
+  const lightnings = Math.min(2, c?.natoAir?.['lightning-f6'].available ?? 2);
+  for (let i = 0; i < 2; i++) {
+    const id = c?.natoReliefArrived ? 'f-15c' : i < lightnings ? 'lightning-f6' : null;
+    if (id) park(aircraft, plan, id, 'nato', { alert: true });
+  }
+  if (isHot || isVictory) {
+    for (const id of ['c-141b', 'vc10-c1', 'c-130h'] as const) if (have(id)) beside(props, park(aircraft, plan, id, 'nato'), 2, id === 'c-141b' ? 30 : 27, 'fuel-truck', 180);
+  } else if (have('c-130h')) {
+    beside(props, park(aircraft, plan, 'c-130h', 'nato'), 2, 27, 'fuel-truck', 180);
+  }
+  park(aircraft, plan, 'hh-3e', 'nato');
+  if (!isHot) return;
+  beside(props, alert[0], 17, -14, 'alert-strobe', 0, { color: strobe });
+  beside(props, alert[2], 17, 12, 'alert-strobe', 0, { color: strobe });
+}
+
 /** Build NAS Keflavík (BIKF) ramp, QRA alert pad, airlift line, and base defenses tailored to the campaign stage. */
 function buildKeflavikAtmosphere(
   geom: AirfieldGeometryRef,
@@ -181,7 +240,7 @@ function buildKeflavikAtmosphere(
   const props: BasePropPlacement[] = [];
 
   const isEvac = c?.status === 'defeat';
-  const isVictory = c?.status === 'victory';
+  const isVictory = c?.status === 'victory' || c?.status === 'stalemate';
   const isHot = Boolean(c?.hostilitiesOpen) && !isVictory;
   const maxFront = c ? Math.max(...c.fronts.map((f) => f.progressPct)) : 0;
   const isCrisis = isHot && !isEvac && (c!.phase >= 3 || maxFront >= 60);
@@ -196,7 +255,17 @@ function buildKeflavikAtmosphere(
 
   // Permanent NAS Keflavík infrastructure: rotating beacon + surveillance radar + hardened HAS dispersal bays north of RWY 10/28
   addClearedProp(props, geom.runways, primary, 940, -195, 0, 'beacon-tower');
-  addClearedProp(props, geom.runways, primary, 1340, 290, 0, 'radar-tower');
+  addClearedProp(props, geom.runways, primary, 1340, geom.stands?.length ? 190 : 290, 0, 'radar-tower');
+  if (geom.stands?.length) {
+    parkAtKeflavik(geom.stands, c, isHot, isVictory, isCrisis, isEvac, aircraft, props);
+    // Air defence on the open ground between the runways and the north taxiway.
+    if (isHot || isEvac) {
+      addClearedProp(props, geom.runways, primary, 520, 210, 270, 'nato-sam');
+      addClearedProp(props, geom.runways, primary, 1960, 210, 80, 'nato-sam');
+    }
+    return { airfieldId: geom.id, name: geom.name, x: geom.x, y: geom.y, owner: 'nato', airheadStage: 'none', beaconMode, aircraft, props };
+  }
+
   for (let i = 0; i < 4; i++) {
     addClearedProp(props, geom.runways, primary, 760 + i * 115, 255, 180, 'has-shelter');
   }
@@ -297,18 +366,27 @@ function buildSecondaryAirfieldAtmosphere(
   const stage: AirheadStage = status?.airheadStage ?? 'none';
   const aircraft: ParkedAircraftPlacement[] = [];
   const props: BasePropPlacement[] = [];
+  const plan = new StandPlan(geom.stands ?? []);
+  /** On a stand of the ramp where there is a free one, otherwise beside the runway. */
+  const put = (id: string, faction: 'nato' | 'soviet', along: number, across: number, yaw: number, damaged = false): AirfieldStand | null => {
+    const s = park(aircraft, plan, id, faction, { damaged });
+    if (!s) addClearedAircraft(aircraft, geom.runways, primary, along, across, yaw, id, faction, damaged);
+    return s;
+  };
 
   if (owner === 'nato') {
-    const isHot = Boolean(c?.hostilitiesOpen) && c?.status !== 'victory';
+    const isHot = Boolean(c?.hostilitiesOpen) && c?.status !== 'victory' && c?.status !== 'stalemate';
     addClearedProp(props, geom.runways, primary, mid - 120, -155, 0, 'beacon-tower');
     if (geom.id === 'BIRK' || geom.id === 'BIAR') {
       addClearedProp(props, geom.runways, primary, mid + 140, -175, 0, 'radar-tower');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 40, -150, 90, 'c-130h', 'nato');
-      addClearedAircraft(aircraft, geom.runways, primary, mid + 65, -145, 90, 'hh-3e', 'nato');
-      addClearedProp(props, geom.runways, primary, mid + 15, -185, 0, 'fuel-truck');
+      const s = put('c-130h', 'nato', mid - 40, -150, 90);
+      put('hh-3e', 'nato', mid + 65, -145, 90);
+      if (s) beside(props, s, 2, 26, 'fuel-truck', 180);
+      else addClearedProp(props, geom.runways, primary, mid + 15, -185, 0, 'fuel-truck');
     } else {
-      addClearedAircraft(aircraft, geom.runways, primary, mid, -140, 90, 'hh-3e', 'nato');
-      addClearedProp(props, geom.runways, primary, mid + 50, -145, 0, 'fuel-truck');
+      const s = put('hh-3e', 'nato', mid, -140, 90);
+      if (s) beside(props, s, 0, 17, 'fuel-truck', 180);
+      else addClearedProp(props, geom.runways, primary, mid + 50, -145, 0, 'fuel-truck');
     }
     if (isHot && geom.id === 'BIRK' && c?.natoReliefArrived) {
       addClearedProp(props, geom.runways, primary, mid - 220, 165, 90, 'nato-sam');
@@ -337,7 +415,7 @@ function buildSecondaryAirfieldAtmosphere(
     }
     addClearedProp(props, geom.runways, primary, mid - 80, -125, 45, 'repair-truck');
     addClearedProp(props, geom.runways, primary, mid + 110, 125, 225, 'repair-truck');
-    addClearedAircraft(aircraft, geom.runways, primary, mid + 40, -155, 110, 'su-25', 'soviet', true);
+    put('su-25', 'soviet', mid + 40, -155, 110, true);
     addClearedProp(props, geom.runways, primary, mid - 160, 155, 270, 'soviet-vehicle');
     return {
       airfieldId: geom.id,
@@ -357,7 +435,7 @@ function buildSecondaryAirfieldAtmosphere(
     for (let k = 0; k < 4; k++) {
       addClearedProp(props, geom.runways, primary, mid - 180 + k * 95, -145, 270, 'soviet-vehicle');
     }
-    addClearedAircraft(aircraft, geom.runways, primary, mid + 120, -170, 270, 'mi-8', 'soviet');
+    put('mi-8', 'soviet', mid + 120, -170, 270);
     return {
       airfieldId: geom.id,
       name: geom.name,
@@ -383,19 +461,19 @@ function buildSecondaryAirfieldAtmosphere(
   // When live destructible ATO ramp aircraft are spawned as GroundTargets, skip cosmetic duplicates here
   if (!skipSovietRampAircraft) {
     if (stage === 'seized') {
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 60, -155, 250, 'il-76md', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid + 95, -150, 240, 'an-12', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 270, 'mi-8', 'soviet');
+      put('il-76md', 'soviet', mid - 60, -155, 250);
+      put('an-12', 'soviet', mid + 95, -150, 240);
+      put('mi-8', 'soviet', mid - 180, 145, 270);
     } else if (stage === 'supplying') {
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, -165, 260, 'an-22', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-25', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, 'mig-23mld', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'mi-24v', 'soviet');
+      put('an-22', 'soviet', mid - 70, -165, 260);
+      put('su-25', 'soviet', mid - 180, 145, 180);
+      put('mig-23mld', 'soviet', mid - 70, 145, 180);
+      put('mi-24v', 'soviet', mid + 40, 145, 180);
     } else {
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 90, -165, 260, 'il-76md', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 180, 145, 180, 'su-27s', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid - 70, 145, 180, geom.id === 'BIAR' ? 'mig-31' : 'mig-29', 'soviet');
-      addClearedAircraft(aircraft, geom.runways, primary, mid + 40, 145, 180, 'su-25', 'soviet');
+      put('il-76md', 'soviet', mid - 90, -165, 260);
+      put('su-27s', 'soviet', mid - 180, 145, 180);
+      put(geom.id === 'BIAR' ? 'mig-31' : 'mig-29', 'soviet', mid - 70, 145, 180);
+      put('su-25', 'soviet', mid + 40, 145, 180);
     }
   }
 
@@ -420,7 +498,7 @@ function buildCampaignBattleZones(c: CampaignState): BattleZone[] {
   if (!c.hostilitiesOpen) return zones;
 
   // Stage 7 NATO Victory: fading aftermath smoke at former east-coast battle sites only
-  if (c.status === 'victory') {
+  if (c.status === 'victory' || c.status === 'stalemate') {
     for (const afId of ['BIEG', 'BIHN']) {
       const af = c.airfields.find((a) => a.id === afId);
       if (!af) continue;
@@ -615,7 +693,7 @@ function buildCampaignBattleZones(c: CampaignState): BattleZone[] {
     const p = frontPosition(front);
     const birk = c.airfields.find((a) => a.id === 'BIRK') ?? { x: 32_536, y: 16_257 };
     const toRvk = bearingRad(p.x, p.y, birk.x, birk.y);
-    const natoFighting = front.natoStrength > 0;
+    const natoFighting = front.natoStrength > 0 && isNatoInContactWithFront(c, front).inContact;
 
     zones.push({
       id: `front-${front.id}`,
@@ -707,4 +785,24 @@ export function buildFreeFlightAtmospherePlan(
     battleZones: [],
     routes: { north: NORTH_ROUTE, south: SOUTH_ROUTE },
   };
+}
+
+const OFF_PAVING: ReadonlySet<BasePropPlacement['kind']> = new Set(['radar-tower', 'beacon-tower', 'has-shelter', 'revetment', 'nato-sam']);
+
+/** Moves masts, launchers and earth banks that would stand on a ramp or taxiway to the nearest open ground (`isOpen`); drops those that find none within 400 m. */
+export function keepPavingClear(plan: CampaignAtmospherePlan, airfieldGeoms: ReadonlyArray<AirfieldGeometryRef>, isOpen: (x: number, y: number) => boolean): void {
+  for (const base of plan.airbases) {
+    const runways = airfieldGeoms.find((g) => g.id === base.airfieldId)?.runways ?? [];
+    base.props = base.props.flatMap((p) => {
+      if (!OFF_PAVING.has(p.kind) || isOpen(p.x, p.y)) return [p];
+      for (let r = 15; r <= 400; r += 15) {
+        for (let k = 0; k < 16; k++) {
+          const x = p.x + r * Math.sin((k * Math.PI) / 8);
+          const y = p.y + r * Math.cos((k * Math.PI) / 8);
+          if (isOpen(x, y) && isClearOfAirfieldRunways(runways, x, y, 90)) return [{ ...p, x, y }];
+        }
+      }
+      return [];
+    });
+  }
 }

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENJB",
+  "name": "Jarlsberg Airfield",
+  "referencePoint": {
+    "lat": 59.297994,
+    "lon": 10.369982,
+    "elevationM": 13.4
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 18,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 794,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 59.301552,
+          "lon": 10.369593,
+          "xM": -14106.9,
+          "yM": -66176.1,
+          "elevationM": 17.1
+        },
+        {
+          "id": "36",
+          "lat": 59.294436,
+          "lon": 10.370371,
+          "xM": -14065.5,
+          "yM": -66969.0,
+          "elevationM": 9.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENSM",
+  "name": "Starmoen flyplass, Elverum",
+  "referencePoint": {
+    "lat": 60.876732,
+    "lon": 11.675086,
+    "elevationM": 214.4
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1165,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 60.881056,
+          "lon": 11.669064,
+          "xM": 57126.8,
+          "yM": 110231.3,
+          "elevationM": 217.1
+        },
+        {
+          "id": "33",
+          "lat": 60.872408,
+          "lon": 11.681106,
+          "xM": 57796.3,
+          "yM": 109278.3,
+          "elevationM": 211.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

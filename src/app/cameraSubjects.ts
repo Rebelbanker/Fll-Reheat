@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import type { Airfield } from '../data/airfieldLoader';
 import type { CameraSubject } from '../render/cameras';
 import { toThree } from '../render/frames';
-import { WINGMAN, type Engagement, type Vec3, type WingmanDirector } from '../sim';
+import { WINGMAN, isCivilShip, isIdleBridge, type Engagement, type Vec3, type WingmanDirector } from '../sim';
 
 // External camera subject discovery & airfield tower lookup extracted from src/main.ts.
 
@@ -29,7 +29,7 @@ export function listExternalAircraft(eng: Engagement, wingman: WingmanDirector |
 
 /** All live naval ships & ground targets (Soviet warships prioritized flagship-first) for F7 / Shift+F7 cycling. */
 export function listExternalGround(eng: Engagement): ExternalSubjectInfo[] {
-  const live = eng.strike.ground.filter((g) => !g.destroyed && !g.type.scoring);
+  const live = eng.strike.ground.filter((g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g) && !(isCivilShip(g) && g.trueName));
   const ships = live.filter((g) => g.type.kind === 'ship').sort((a, b) => (b.type.sizeM[0] ?? 0) - (a.type.sizeM[0] ?? 0));
   const others = live.filter((g) => g.type.kind !== 'ship');
   return [...ships, ...others].map((g) => ({
@@ -54,7 +54,7 @@ export function resolveDesignatedSubject(eng: Engagement, outPos: Vector3): Came
       return { id: gt.uid, label: gt.type.name.split(' — ')[0]!, pos: outPos, radiusM: Math.max(14, (gt.type.sizeM[0] ?? 20) * 0.5) };
     }
   }
-  const ship = eng.strike.ground.find((g) => !g.destroyed && g.type.kind === 'ship');
+  const ship = eng.strike.ground.find((g) => !g.destroyed && g.type.kind === 'ship' && !isCivilShip(g));
   if (ship) {
     toThree(ship.pos, outPos);
     return { id: ship.uid, label: ship.type.name.split(' — ')[0]!, pos: outPos, radiusM: Math.max(20, (ship.type.sizeM[0] ?? 100) * 0.5) };

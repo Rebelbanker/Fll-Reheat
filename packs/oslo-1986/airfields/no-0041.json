@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0041",
+  "name": "Spydeberg Airstrip",
+  "referencePoint": {
+    "lat": 59.664675,
+    "lon": 11.120391,
+    "elevationM": 167.1
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 20,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 437,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 59.666356,
+          "lon": 11.118391,
+          "xM": 28247.4,
+          "yM": -25455.2,
+          "elevationM": 167.7
+        },
+        {
+          "id": "33",
+          "lat": 59.662994,
+          "lon": 11.12239,
+          "xM": 28475.6,
+          "yM": -25828.0,
+          "elevationM": 166.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

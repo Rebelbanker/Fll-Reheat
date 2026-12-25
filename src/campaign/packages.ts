@@ -1,6 +1,7 @@
 import { computeSovietCapZones } from './capZones';
+import { natoPosition } from './intel';
 import { selectSecondaryMissionTarget } from './missions';
-import { liveCount } from './state';
+import { liveCount, squadronCanFlyWingman } from './state';
 import type { CampaignState, GeneratedMission, TargetAssignment } from './types';
 
 // Pluggable Scenario / Expansion-Pack Coordinated Strike Package & Time-On-Target (TOT) Engine.
@@ -66,6 +67,21 @@ export interface PackageFlightPlan {
   secondaryTarget: TargetAssignment | null;
 }
 
+export interface PackageEditOverrides {
+  /** Override whether AI SEAD (BANSHEE 1-2) joins the package. */
+  includeSead?: boolean;
+  /** Override whether AI High-Cover Escort (SWORD 1-2) joins the package. */
+  includeEscort?: boolean;
+  /** Signed seconds relative to Strike TOT for SEAD push (clamped -180..+30 s). */
+  seadTotOffsetS?: number;
+  /** Signed seconds relative to Strike TOT for Escort sweep (clamped -120..+60 s). */
+  escortTotOffsetS?: number;
+  /** Fly 2-ship element (true) or 1-ship solo (false), gated by squadron availability unless sandboxUnlimited. */
+  includeWingman?: boolean;
+  /** Bypass OOB/depot/peacetime caps inside Campaign Briefing Sandbox mode. */
+  sandboxUnlimited?: boolean;
+}
+
 export interface StrikePackagePlan {
   packageNumber: number;
   packId: string;
@@ -78,6 +94,10 @@ export interface StrikePackagePlan {
   /** True when the player begins in-flight at the planned IP rather than on Keflavik runway. */
   startAtIp: boolean;
   hostilitiesOpen: boolean;
+  /** True when the player element includes AI Wingman #2. */
+  includeWingman?: boolean;
+  /** True when built with Unlimited Sandbox overrides active. */
+  sandboxUnlimited?: boolean;
   targetName: string;
   targetX: number;
   targetY: number;
@@ -195,15 +215,17 @@ export interface BuildStrikePackageOptions {
   playerLoadoutLabel?: string;
   /** Optional home airfield coordinates when `outboundNm` is omitted. */
   homePos?: { x: number; y: number };
+  /** Optional interactive Falcon 4.0 briefing package edits (toggle flights, TOT offsets, wingman, sandbox). */
+  overrides?: PackageEditOverrides;
 }
 
 type PackageCampaignContext = Pick<CampaignState, 'turn' | 'hostilitiesOpen'>
-  & Partial<Pick<CampaignState, 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct' | 'natoAir'>>;
+  & Partial<Pick<CampaignState, 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct' | 'natoAir' | 'squadron'>>;
 
 type PackageMissionContext = Pick<
   GeneratedMission,
   'kind' | 'title' | 'targetName' | 'targetX' | 'targetY' | 'ipX' | 'ipY' | 'transitAltFt' | 'recommendedLoadout'
-> & Partial<Pick<GeneratedMission, 'focusId' | 'primaryTarget' | 'secondaryTarget'>>;
+> & Partial<Pick<GeneratedMission, 'focusId' | 'primaryTarget' | 'secondaryTarget' | 'dmpiUid' | 'dmpiName'>>;
 
 function hasFullTheaterData(c: PackageCampaignContext): c is CampaignState {
   return Array.isArray(c.taskForces) && Array.isArray(c.formations) && Array.isArray(c.airfields) && Array.isArray(c.fronts);
@@ -218,16 +240,17 @@ function selectSeadTargets(
   if (Array.isArray(c.formations)) {
     for (const fm of c.formations) {
       if (fm.faction !== 'soviet' || fm.kind !== 'sam-battery' || liveCount(fm.units) === 0) continue;
-      const d = Math.hypot(fm.x - m.targetX, fm.y - m.targetY);
+      const at = hasFullTheaterData(c) ? natoPosition(c, fm) : fm;
+      const d = Math.hypot(at.x - m.targetX, at.y - m.targetY);
       candidates.push({
         distM: d,
         target: {
           kind: 'SEAD',
           name: fm.name,
-          x: fm.x,
-          y: fm.y,
+          x: at.x,
+          y: at.y,
           focusId: fm.id,
-          detail: `BAe ALARM suppression (${liveCount(fm.units)} radars/TELARs active)`,
+          detail: 'BAe ALARM suppression of launchers and radars',
         },
       });
     }
@@ -437,14 +460,21 @@ export function buildStrikePackage(
 
   const strikeTotS = computeStrikeTotSeconds(outboundNm, basePlayerSlot.cruiseKt, startAtIp);
   const packageNumber = 100 + campaign.turn * 10 + (mission.kind === 'ANTI-SHIP' ? 1 : mission.kind === 'AIRFIELD-STRIKE' ? 2 : mission.kind === 'SEAD' ? 3 : 4);
+  const ov = opts.overrides;
+  const sandboxUnlimited = Boolean(ov?.sandboxUnlimited);
 
   const flights: PackageFlightPlan[] = [];
 
-  // 1. Dedicated AI SEAD Element (RAF TSR-2 carrying BAe ALARM) on hot Strike/OCA/Interdiction sorties!
-  //    Arrives 75 seconds ahead of Strike TOT (or 50 s ahead on IP starts) to fire ALARM & suppress Soviet SAM radars.
-  if (campaign.hostilitiesOpen && mission.kind !== 'RECON' && mission.kind !== 'EVACUATION' && mission.kind !== 'SEAD' && mission.kind !== 'FIGHTER-SWEEP') {
+  // 1. Dedicated AI SEAD Element (RAF TSR-2 carrying BAe ALARM) on hot Strike/OCA/Interdiction sorties (or when added in Briefing).
+  const defaultSead = campaign.hostilitiesOpen && mission.kind !== 'RECON' && mission.kind !== 'EVACUATION' && mission.kind !== 'SEAD' && mission.kind !== 'FIGHTER-SWEEP';
+  const wantSead = ov?.includeSead !== undefined
+    ? (mission.kind !== 'EVACUATION' && ov.includeSead && (campaign.hostilitiesOpen || sandboxUnlimited))
+    : defaultSead;
+  if (wantSead) {
     const sead = doctrine.roles.sead;
-    const offset = startAtIp ? Math.max(-55, sead.totOffsetS) : sead.totOffsetS;
+    const rawOffset = ov?.seadTotOffsetS !== undefined
+      ? Math.max(-180, Math.min(30, Math.round(ov.seadTotOffsetS)))
+      : (startAtIp ? Math.max(-55, sead.totOffsetS) : sead.totOffsetS);
     const seadTargets = selectSeadTargets(campaign, mission);
     flights.push({
       id: `pkg-${packageNumber}-sead`,
@@ -457,21 +487,28 @@ export function buildStrikePackage(
       aircraftCount: sead.aircraftCount,
       cruiseKt: sead.cruiseKt,
       cruiseAltFt: sead.cruiseAltFt,
-      totOffsetS: offset,
-      totS: Math.max(25, strikeTotS + offset),
+      totOffsetS: rawOffset,
+      totS: Math.max(25, strikeTotS + rawOffset),
       isPlayer: false,
-      taskSummary: `Low-level BAe ALARM push ${Math.abs(offset)}s ahead of TOT — forces Soviet SAM belt into EMCON shutdown`,
+      taskSummary: `Low-level BAe ALARM push ${rawOffset <= 0 ? `${Math.abs(rawOffset)}s ahead of` : `${rawOffset}s after`} TOT — forces Soviet SAM belt into EMCON shutdown`,
       primaryTarget: seadTargets.primary,
       secondaryTarget: seadTargets.secondary,
     });
   }
 
-  // 2. High-Cover Fighter Escort / Sweep Element (RAF BAC Lightning F.6) on all hot combat & recon sorties!
-  // No Lightnings left, no escort.
-  const escortLeft = campaign.natoAir && doctrine.roles.escort.aircraftId === 'lightning-f6' ? campaign.natoAir['lightning-f6'].available : Infinity;
-  if (mission.kind !== 'EVACUATION' && escortLeft > 0) {
+  // 2. High-Cover Fighter Escort / Sweep Element (RAF BAC Lightning F.6) — gated on live OOB unless Unlimited Sandbox.
+  const escortLeft = sandboxUnlimited
+    ? 2
+    : (campaign.natoAir && doctrine.roles.escort.aircraftId === 'lightning-f6' ? campaign.natoAir['lightning-f6'].available : Infinity);
+  const defaultEscort = mission.kind !== 'EVACUATION' && escortLeft > 0;
+  const wantEscort = ov?.includeEscort !== undefined
+    ? (mission.kind !== 'EVACUATION' && ov.includeEscort && escortLeft > 0)
+    : defaultEscort;
+  if (wantEscort) {
     const esc = doctrine.roles.escort;
-    const offset = startAtIp ? Math.max(-35, esc.totOffsetS) : esc.totOffsetS;
+    const rawOffset = ov?.escortTotOffsetS !== undefined
+      ? Math.max(-120, Math.min(60, Math.round(ov.escortTotOffsetS)))
+      : (startAtIp ? Math.max(-35, esc.totOffsetS) : esc.totOffsetS);
     const escortTargets = selectEscortTargets(campaign, mission);
     flights.push({
       id: `pkg-${packageNumber}-escort`,
@@ -484,8 +521,8 @@ export function buildStrikePackage(
       aircraftCount: escortLeft === 1 ? 1 : esc.aircraftCount,
       cruiseKt: esc.cruiseKt,
       cruiseAltFt: esc.cruiseAltFt,
-      totOffsetS: offset,
-      totS: Math.max(15, strikeTotS + offset),
+      totOffsetS: rawOffset,
+      totS: Math.max(15, strikeTotS + rawOffset),
       isPlayer: false,
       taskSummary: mission.kind === 'FIGHTER-SWEEP'
         ? 'Joins your sweep from high cover and engages the Soviet patrol'
@@ -497,13 +534,21 @@ export function buildStrikePackage(
     });
   }
 
-  // 3. Player's Flight (Strike / SEAD / Recon Lead + Wingman)
+  // 3. Player's Flight (Strike / SEAD / Recon Lead + optional Wingman #2)
+  const canFlyWing = sandboxUnlimited || !campaign.squadron || squadronCanFlyWingman(campaign as CampaignState);
+  const includeWingman = mission.kind !== 'EVACUATION'
+    && basePlayerSlot.aircraftCount === 2
+    && canFlyWing
+    && (ov?.includeWingman ?? true);
+
   const playerPrimary: TargetAssignment = mission.primaryTarget ?? {
     kind: mission.kind,
     name: mission.targetName,
     x: mission.targetX,
     y: mission.targetY,
     focusId: mission.focusId,
+    dmpiUid: mission.dmpiUid,
+    dmpiName: mission.dmpiName,
     detail: playerRole === 'sead'
       ? 'Primary Iron Hand SAM suppression objective'
       : playerRole === 'recon'
@@ -521,12 +566,12 @@ export function buildStrikePackage(
   flights.push({
     id: `pkg-${packageNumber}-player`,
     role: playerRole,
-    callsign: `${basePlayerSlot.callsignPrefix} ${basePlayerSlot.aircraftCount === 2 ? '1-2' : '1'}`,
+    callsign: `${basePlayerSlot.callsignPrefix} ${includeWingman ? '1-2' : '1'}`,
     aircraftId: opts.playerAircraftId ?? basePlayerSlot.aircraftId,
     aircraftLabel: opts.playerAircraftLabel ?? basePlayerSlot.aircraftLabel,
     loadoutId: opts.playerLoadoutId ?? mission.recommendedLoadout,
     loadoutLabel: opts.playerLoadoutLabel ?? basePlayerSlot.loadoutLabel,
-    aircraftCount: mission.kind === 'EVACUATION' ? 1 : basePlayerSlot.aircraftCount,
+    aircraftCount: includeWingman ? 2 : 1,
     cruiseKt: basePlayerSlot.cruiseKt,
     cruiseAltFt: mission.transitAltFt,
     totOffsetS: 0,
@@ -555,6 +600,8 @@ export function buildStrikePackage(
     outboundNm,
     startAtIp,
     hostilitiesOpen: campaign.hostilitiesOpen,
+    includeWingman,
+    sandboxUnlimited,
     targetName: mission.targetName,
     targetX: mission.targetX,
     targetY: mission.targetY,

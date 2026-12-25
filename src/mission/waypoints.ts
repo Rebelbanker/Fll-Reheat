@@ -1,5 +1,6 @@
 import type { GeneratedMission } from '../campaign/engine';
-import type { CombatTarget, GroundTarget, Vec3 } from '../sim';
+import { isIdleBridge } from '../sim';
+import type { CombatTarget, GroundTarget, NavigatorView, Vec3 } from '../sim';
 import type { PlannedWaypoint } from './routePlan';
 
 // Pure Strike Fighters 2–style Next-Waypoint resolver for Easy / Arcade 3D waypoint markers.
@@ -28,8 +29,12 @@ export interface WaypointQuery {
   designatedAirId: string | null;
   hasAgOrdnance: boolean;
   rangeEnabled: boolean;
+  /** Units NATO has not located: steering leads to the reported area until one of them is found. */
+  hidden?: (uid: string) => boolean;
   /** Optional pilot-edited flight plan waypoints from the Mission Briefing interactive map. */
   customWaypoints?: ReadonlyArray<PlannedWaypoint>;
+  /** NATO troops who have asked for help, last on the list. */
+  help?: { x: number; y: number; label: string } | null;
 }
 
 /** Priority order for identifying the Soviet flagship / highest-value ship in a naval task force. */
@@ -65,16 +70,25 @@ const RED_ORANGE = '#ff8a5b';
 
 const shortName = (name: string): string => name.split(' — ')[0]!.replace(/\s*\([^)]*\)$/, '').trim();
 
+/** The target has only been reported, and nobody has found it yet. */
+const stillSearching = (m: GeneratedMission, ground: ReadonlyArray<GroundTarget>, hidden?: (uid: string) => boolean): boolean =>
+  Boolean(m.approximate && hidden && ground.some((g) => !g.destroyed && hidden(g.uid) && Math.hypot(g.pos.x - m.targetX, g.pos.y - m.targetY) <= 28_000));
+
 /** Find the live Soviet flagship (or primary objective ground target) closest to a campaign mission objective. */
 export function findPrimaryObjectiveTarget(
   mission: GeneratedMission,
   groundTargets: ReadonlyArray<GroundTarget>,
+  hidden?: (uid: string) => boolean,
 ): GroundTarget | null {
+  if (mission.dmpiUid) {
+    const exactDmpi = groundTargets.find((g) => !g.destroyed && !g.type.scoring && g.uid === mission.dmpiUid);
+    if (exactDmpi) return exactDmpi;
+  }
   const maxDistM = 28_000;
   const inArea = groundTargets.filter(
-    (g) => !g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - mission.targetX, g.pos.y - mission.targetY) <= maxDistM,
+    (g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g) && Math.hypot(g.pos.x - mission.targetX, g.pos.y - mission.targetY) <= maxDistM,
   );
-  if (inArea.length === 0) return null;
+  if (inArea.length === 0 || stillSearching(mission, inArea, hidden)) return null;
 
   // 1. Naval missions (Turn 1 RECON overflight & ANTI-SHIP): lock onto the task force's Soviet flagship!
   //    Prefer ships belonging to the mission's assigned task force (`focusId`: tf-kug -> kug-*, tf-kpug -> kpug-*, tf-deso -> deso-/okp-).
@@ -167,7 +181,7 @@ export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
         objectiveComplete: false,
       };
     }
-    const primary = findPrimaryObjectiveTarget(m, q.groundTargets);
+    const primary = findPrimaryObjectiveTarget(m, q.groundTargets, q.hidden);
 
     if (m.kind === 'RECON') {
       if (q.reconConfirmed) return homeWp(true);
@@ -193,8 +207,17 @@ export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
 
     // Combat strike missions: complete when no objective targets survive, or kills were scored and A/G weapons are Winchester.
     const destroyedInArea = q.groundTargets.some(
-      (g) => g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - m.targetX, g.pos.y - m.targetY) <= 28_000,
+      (g) => g.destroyed && !g.type.scoring && !isIdleBridge(g) && Math.hypot(g.pos.x - m.targetX, g.pos.y - m.targetY) <= 28_000,
     );
+    if (!primary && stillSearching(m, q.groundTargets, q.hidden)) {
+      return {
+        kind: 'target',
+        label: `SEARCH · ${m.targetName}`,
+        pos: { x: m.targetX, y: m.targetY, z: Math.max(0, q.groundAt(m.targetX, m.targetY)) + 120 },
+        color: RED_ORANGE,
+        objectiveComplete: false,
+      };
+    }
     const objectiveComplete = !primary || (destroyedInArea && !q.hasAgOrdnance);
     if (objectiveComplete) return homeWp(true);
 
@@ -225,7 +248,7 @@ export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
   }
 
   if (q.rangeEnabled && q.hasAgOrdnance) {
-    const rangeLive = q.groundTargets.some((g) => !g.destroyed && !g.type.scoring);
+    const rangeLive = q.groundTargets.some((g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g));
     if (rangeLive) {
       return {
         kind: 'range',
@@ -293,7 +316,7 @@ export function buildWaypointRoute(
     // A fighter sweep is aimed at aircraft: its target steerpoint follows the nearest live patrol fighter and ignores what is on the ground.
     const isSweep = m.kind === 'FIGHTER-SWEEP';
     const bandit = isSweep ? sweepBandits(m, q)[0] : undefined;
-    const primary = isSweep ? null : findPrimaryObjectiveTarget(m, q.groundTargets);
+    const primary = isSweep ? null : findPrimaryObjectiveTarget(m, q.groundTargets, q.hidden);
     const tgtPos: Vec3 = bandit
       ? { ...bandit.entity.pos }
       : primary
@@ -382,7 +405,7 @@ export function buildWaypointRoute(
     const alreadyInCustom = Boolean(sec && q.customWaypoints?.some((cw) => Math.hypot(cw.x - sec.x, cw.y - sec.y) <= 3_000));
     if (sec && !alreadyInCustom) {
       const liveNearSec = q.groundTargets.find(
-        (g) => !g.destroyed && !g.type.scoring && Math.hypot(g.pos.x - sec.x, g.pos.y - sec.y) <= 28_000,
+        (g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g) && Math.hypot(g.pos.x - sec.x, g.pos.y - sec.y) <= 28_000,
       );
       const secPos: Vec3 = liveNearSec
         ? { x: liveNearSec.pos.x, y: liveNearSec.pos.y, z: liveNearSec.pos.z + 40 }
@@ -436,6 +459,12 @@ export function buildWaypointRoute(
     });
     if (raw.length >= 7) break;
   }
+  if (q.help) {
+    raw.push({
+      kind: 'target', code: 'HELP', label: q.help.label, color: GOLD, objectiveComplete: false,
+      pos: { x: q.help.x, y: q.help.y, z: Math.max(0, q.groundAt(q.help.x, q.help.y)) + 60 },
+    });
+  }
 
   const total = raw.length;
   return raw.map((wp, idx) => ({ ...wp, index: idx + 1, total }));
@@ -466,4 +495,12 @@ export function resolveActiveWaypoint(
     return { ...route[matchIdx]!, ...auto, index: matchIdx + 1, total: route.length };
   }
   return { ...auto, index: 1, total: Math.max(1, route.length), code: auto.kind === 'home' ? 'RTB' : 'TGT' };
+}
+
+/** The active waypoint as the navigator talks about it. `after` is the next one of the route, when the pilot flies it point by point. */
+export function steerForNavigator(wp: RouteWaypoint, after?: RouteWaypoint): NavigatorView['steer'] {
+  const at = { name: wp.label, x: wp.pos.x, y: wp.pos.y };
+  if (wp.code === 'RTB') return { ...at, kind: 'home', done: wp.objectiveComplete };
+  if (wp.code === 'TGT' || wp.code === 'CAP' || wp.code === '2ND' || wp.code === 'HELP') return { ...at, kind: 'target' };
+  return wp.code !== 'ALT' && wp.code !== 'RNG' && after ? { ...at, kind: 'turn', next: { x: after.pos.x, y: after.pos.y } } : { ...at, kind: 'other' };
 }

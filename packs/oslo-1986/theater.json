@@ -1,0 +1,38 @@
+{
+  "id": "oslo-1986",
+  "title": "Operation Skagerrak Shield — Oslo 1986",
+  "origin": {
+    "lat": 59.8958,
+    "lon": 10.6172
+  },
+  "grid": {
+    "tileM": 12800,
+    "x0": -128000,
+    "y1": 128000,
+    "nx": 20,
+    "ny": 20
+  },
+  "heightQuant": {
+    "offsetM": 100,
+    "stepM": 0.05
+  },
+  "imagery": {
+    "zoom": 13,
+    "layer": "s2cloudless-2024_3857"
+  },
+  "bboxLatLon": {
+    "xmin": 8.0,
+    "xmax": 13.2,
+    "ymin": 58.6,
+    "ymax": 61.2
+  },
+  "keepExistingAirfields": [],
+  "worldDir": "packs/oslo-1986/world",
+  "climateId": "march-oslo",
+  "treeThemeId": "temperate",
+  "defaultAirfield": "ENGM",
+  "airfieldFallback": {
+    "country": "NO",
+    "region": "Oslofjord"
+  }
+}

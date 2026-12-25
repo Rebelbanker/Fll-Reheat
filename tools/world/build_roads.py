@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import LOCAL, TILE_M, tile_north, tile_west  # noqa: E402
 
 Q = 4.0  # steps per metre
-CLASS = {"trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4, "residential": 5, "living_street": 5, "unclassified": 6, "service": 7, "track": 8}
+CLASS = {"motorway": 1, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4, "residential": 5, "living_street": 5, "unclassified": 6, "service": 7, "track": 8}
 
 
 def main(src: str, world: str) -> None:
@@ -44,7 +44,7 @@ def main(src: str, world: str) -> None:
     co = shapely.get_coordinates(geoms)
     x, y = to_local.transform(co[:, 0], co[:, 1])
     geoms = shapely.set_coordinates(geoms, np.stack([x, y], axis=1))
-    cls = np.array([CLASS[r[0]] for r in rows], dtype="uint8")
+    cls = np.array([CLASS.get(r[0], 6) for r in rows], dtype="uint8")
     paved = np.zeros(len(rows), dtype="uint8")
     for i, r in enumerate(rows):
         s = (r[1] or "").lower()

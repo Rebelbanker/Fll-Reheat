@@ -4,13 +4,16 @@ import {
 import { NodeMaterial } from 'three/webgpu';
 import {
   Break, Discard, Fn, If, Loop, abs, acos, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, clamp, dot, exp, float, floor,
-  fract, int, length, log2, max, min, mix, mod, normalize, outputStruct, positionLocal, pow, smoothstep, sqrt, step, struct, texture,
+  fract, int, length, log2, max, min, mix, mod, normalize, outputStruct, positionLocal, pow, sin, smoothstep, sqrt, step, struct, texture,
   uniform, vec2, vec3, vec4, viewZToPerspectiveDepth, viewportCoordinate, viewportUV,
 } from 'three/tsl';
 import { CLOUD_LAYERS, CLOUD_SIGMA } from '../sim';
 import { atmoUniforms, evalAerialPerspectiveNode, evalSkyRadianceNode } from './tsl/atmosphereNodes';
-import { tex3DSampleLod, texSampleLod, type TslVal } from './tsl/noiseNodes';
-import { wxLocalLayerNode, wxNoisePuffNode, wxSunVisNode, wxThickCovNode, wxTopPuffNode, wxTslUniforms } from './tsl/weatherNodes';
+import { cloudUnderlight } from './snowGlow';
+import { CIRRUS_STRETCH } from './weatherUniforms';
+import { ignNode, tex3DSampleLod, texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { marchStorms, stormTsl } from './tsl/stormNodes';
+import { wxLocalLayerNode, wxNoiseOrgNode, wxNoisePuffNode, wxOrganisationNode, wxSunVisNode, wxThickCovNode, wxTopPuffNode, wxTslUniforms } from './tsl/weatherNodes';
 
 export const CLOUD_DEPTH_SCALE = 150000;
 export const CLOUD_MAX_STEPS = 92;
@@ -27,8 +30,19 @@ export function checkerboardIsFresh(fullX: number, y: number, parity: number): b
 
 const WX_R_EARTH = 6371000.0;
 const WX_NEAR = 85.0;
-const WX_MAX_DIST = 96000.0;
+const WX_MAX_DIST = 120000.0;
 const WX_CIRRUS_MAX = 135000.0;
+/** The march's steps: the length at distance t is (t + STEP_NEAR_M) times a small number; in empty air up to COARSE_STEP times longer (less far away, where a stride would jump over whole clouds). */
+const STEP_NEAR_M = 1800.0;
+/** How much wider than its outline a cloud is searched for, in units of the flat cloud map. */
+const EDGE_MARGIN = 0.2;
+const COARSE_STEP = 3.5;
+/** The same on the Low setting: its steps are long already, and longer strides find a thin cloud tip at one pixel and miss it at the next (speckles). */
+const COARSE_STEP_LOW = 1.5;
+/** On Low, a ray that keeps finding cloud and backing up may take this many times its planned steps. Cut short, it ends inside the clouds at one pixel and not at the next (speckles). */
+const STEP_RESERVE_LOW = 2.0;
+/** Short steps taken after the last cloud before the ray starts to stride again. */
+const FINE_STEPS_AFTER = 3.0;
 
 // Rain curtains (Build G2): the falling rain under shower cloud, seen from a distance (nearer than WX_NEAR the rain streaks of rain.ts take over).
 const RAIN_STEPS = 10;
@@ -36,9 +50,6 @@ const RAIN_RANGE_M = 22000.0;
 /** Extinction of the heaviest rain (per metre): about 550 m of sight through it. */
 const RAIN_SIGMA = 0.0018;
 
-const wxRemapNode = Fn(([v, lo, hi, nlo, nhi]: [TslVal, TslVal, TslVal, TslVal, TslVal]) =>
-  clamp(nlo.add(v.sub(lo).div(max(hi.sub(lo), 1e-5)).mul(nhi.sub(nlo))), min(nlo, nhi), max(nlo, nhi)),
-);
 
 const wxHGNode = Fn(([cosTheta, g]: [TslVal, TslVal]) => {
   const g2 = g.mul(g);
@@ -109,7 +120,10 @@ const wxCurvedAltNode = (camAlt: TslVal, dz: TslVal, t: TslVal): TslVal =>
   camAlt.add(t.mul(dz)).add(t.mul(t).mul(max(float(1.0).sub(dz.mul(dz)), 0.0)).div(2.0 * WX_R_EARTH));
 
 const wxShapeScaleNode = (i: TslVal): TslVal =>
-  clamp(wxTslUniforms.M.element(i).x.mul(0.28), 2200.0, 5800.0);
+  clamp(min(wxTslUniforms.M.element(i).x.mul(0.28), wxTslUniforms.L.element(i).y.mul(3.2)), 1500.0, 5800.0);
+
+/** The billows of the 3D noise (its second and third channels) spread over 0 to 1; the same numbers are in WeatherRig.visualCloudDensityAt. */
+const wxBillowNode = (sn: TslVal): TslVal => clamp(sn.g.mul(0.7).add(sn.b.mul(0.3)).sub(0.2).mul(2.6), 0.0, 1.0);
 
 const CloudMrt = struct({ col: 'vec4', dist: 'vec4' }, 'CloudMrt');
 
@@ -156,7 +170,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const silverCos = pow(max(cosS, 0.0), 12.0).mul(0.72).toVar();
     const powderCosMix = smoothstep(-0.25, 0.72, cosS).toVar();
     const skyTopCol = mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.28).mul(1.14).toVar();
-    const skyBotCol = mix(wxTslUniforms.amb.mul(vec3(0.72, 0.80, 0.92)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45).toVar();
+    const skyBotCol = mix(wxTslUniforms.amb.mul(cloudUnderlight(d, camAlt)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45).toVar();
     const raySunAlign5 = pow(max(dot(dir, normalize(atmoUniforms.sunDir)), 0.0), 5.0).toVar();
 
     const ta = Array.from({ length: CLOUD_LAYERS }, () => float(1e9).toVar());
@@ -193,6 +207,8 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const T = float(1.0).toVar();
     const tWeighted = float(0.0).toVar();
     const wSum = float(0.0).toVar();
+    // The same sum with the distance squared (km), for how far the cloud reaches along the ray.
+    const tSquares = float(0.0).toVar();
 
     const sunDir3 = normalize(vec3(wxTslUniforms.sun.xy, max(wxTslUniforms.sun.z, 0.08)));
 
@@ -238,19 +254,21 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
           const dVec = wxTslUniforms.D.element(i);
           const cs = dVec.z;
           const sn = dVec.w;
-          const gentle = vec2(cs.mul(relEn.x).add(sn.mul(relEn.y)).mul(0.42), sn.negate().mul(relEn.x).add(cs.mul(relEn.y)));
-          const baseUv = wxTslUniforms.detail0.element(i).add(gentle.div(13500.0));
+          // Mares' tails: ice falling out of small heads and drawn out by the wind, so long along it and fine across it. The repeats are whole
+          // numbers, so the picture does not jump when the wrapped origin passes from 1 back to 0.
+          const drawn = vec2(cs.mul(relEn.x).add(sn.mul(relEn.y)).mul(CIRRUS_STRETCH), sn.negate().mul(relEn.x).add(cs.mul(relEn.y)));
+          const baseUv = wxTslUniforms.detail0.element(i).add(drawn.div(13500.0));
           const cFoot = max(t.mul(wxTslUniforms.view.y).mul(1.8), 120.0);
           const cLod = clamp(log2(max(cFoot.div(13500.0 / 64.0), 1.0)), 0.0, 2.8);
-          const warpSample = tex3DSampleLod(wxTslUniforms.detail3D, vec3(baseUv.mul(0.65), float(0.18).add(wxTslUniforms.time.mul(0.0003))), cLod);
-          const curl = warpSample.rg.sub(0.5).mul(0.55);
-          const c1 = tex3DSampleLod(wxTslUniforms.shape3D, vec3(baseUv.add(curl.mul(0.65)), 0.31), cLod);
-          const c2 = tex3DSampleLod(wxTslUniforms.detail3D, vec3(baseUv.add(curl).mul(2.3), 0.64), min(cLod.add(0.4), 2.8));
+          const warpSample = tex3DSampleLod(wxTslUniforms.shape3D, vec3(baseUv, float(0.18).add(wxTslUniforms.time.mul(0.0003))), cLod);
+          const bend = warpSample.gb.sub(0.4).mul(vec2(0.10, 0.16));
+          const c1 = tex3DSampleLod(wxTslUniforms.detail3D, vec3(baseUv.add(bend), 0.31), cLod);
+          const c2 = tex3DSampleLod(wxTslUniforms.detail3D, vec3(baseUv.add(bend.mul(0.6)).mul(vec2(1.0, 4.0)), 0.64), min(cLod.add(0.4), 2.8));
 
-          const thresh = mix(0.68, 0.26, clamp(cover, 0.0, 1.0));
-          const macroPatch = smoothstep(thresh, thresh.add(0.34), c1.r.mul(0.62).add(c1.g.mul(0.38)));
-          const feather = smoothstep(0.28, 0.88, c2.a.mul(0.55).add(c2.r.mul(0.45)));
-          const dens = macroPatch.mul(float(0.28).add(feather.mul(0.72))).mul(smoothstep(0.0, 0.08, cover));
+          const thresh = mix(0.62, 0.22, clamp(cover, 0.0, 1.0));
+          const macroPatch = smoothstep(thresh, thresh.add(0.42), c1.a.mul(0.6).add(warpSample.g.mul(0.5)));
+          const feather = smoothstep(0.30, 0.78, c2.a);
+          const dens = macroPatch.mul(float(0.18).add(feather.mul(0.82))).mul(smoothstep(0.0, 0.08, cover));
           If(dens.greaterThanEqual(0.004), () => {
             const distFade = float(1.0).sub(smoothstep(40000.0, WX_CIRRUS_MAX, t));
             const elevFade = smoothstep(0.03, 0.18, abs(d.z));
@@ -264,12 +282,62 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
               const w = T.mul(a);
               col.addAssign(cCol.mul(w));
               tWeighted.addAssign(w.mul(t));
+              tSquares.addAssign(w.mul(t).mul(t).mul(1e-6));
               wSum.addAssign(w);
               T.mulAssign(float(1.0).sub(a));
             });
           });
         });
       });
+    };
+
+    // Storm cells (tsl/stormNodes.ts) are marched first, on their own; the result is laid in where the layers' march reaches their distance.
+    const stormCol = vec3(0.0).toVar();
+    const stormT = float(1.0).toVar();
+    const stormDist = float(1e9).toVar();
+    If(stormTsl.count.greaterThan(0), () => {
+      const s = marchStorms({
+        d, camAlt, bn,
+        steps: clamp(uCloudCfg.x.mul(1.05), 22.0, 64.0),
+        shape3D: wxTslUniforms.shape3D,
+        detail3D: wxTslUniforms.detail3D,
+        pixel: wxTslUniforms.view.y,
+        time: wxTslUniforms.time as unknown as TslVal,
+        sunDir: sunDir3,
+        light: (relEn, alt, dist, tau, dens, h, crease, rain, tall) => {
+          const scatter = phOct0.mul(exp(tau.mul(-1.15)))
+            .add(phOct1.mul(0.50).mul(exp(tau.mul(-1.15 * 0.42))))
+            .add(phOct2.mul(0.25).mul(exp(tau.mul(-1.15 * 0.42 * 0.42))));
+          const silver = silverCos.mul(exp(tau.mul(-0.6))).mul(float(1.0).sub(smoothstep(0.2, 0.8, dens)));
+          const sunny = wxTslUniforms.tint.mul(wxTslUniforms.view.w.mul(1.02)).mul(scatter.mul(0.88).add(silver));
+          // The underside of a storm is the darkest cloud there is; its crown sees the whole sky.
+          const sky = mix(skyBotCol.mul(mix(0.50, 0.30, tall)), skyTopCol, smoothstep(0.02, 0.85, h)).mul(mix(0.45, 1.0, exp(tau.mul(-0.25)))).mul(0.84);
+          const cloudCol = sunny.add(sky).mul(crease);
+          // Falling rain is grey against the light, snow paler.
+          const fwd = min(phOct1, 5.0).mul(0.05);
+          const rainCol = wxTslUniforms.amb.mul(mix(0.42, 0.20, tall)).mul(mix(1.0, 0.72, clamp(h.mul(12.0).add(1.0), 0.0, 1.0))).add(wxTslUniforms.tint.mul(wxTslUniforms.view.w).mul(fwd));
+          const raw = mix(cloudCol, rainCol, rain).toVar();
+          If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
+            const dLt = length(vec3(relEn.sub(wxTslUniforms.lightningPos.xy), alt.sub(wxTslUniforms.lightningPos.z).mul(0.7)));
+            raw.addAssign(wxTslUniforms.lightningColor.mul(exp(dLt.div(-3600.0)).mul(wxTslUniforms.lightningPos.w).mul(3.0)));
+          });
+          // A storm stands above most of the haze, and its white crown shows from very far off: less haze on it than on the low cloud.
+          const aer = evalStepAerial(dist.mul(mix(0.85, 0.32, smoothstep(0.0, 0.5, h))), max(alt, 0.0));
+          return mix(raw, aer.rgb, clamp(aer.a.mul(mix(0.80, 0.55, smoothstep(0.0, 0.5, h))), 0.0, 0.85));
+        },
+      });
+      stormCol.assign(s.col);
+      stormT.assign(s.T);
+      stormDist.assign(s.dist);
+    });
+    const layStorms = () => {
+      const w = T.mul(float(1.0).sub(stormT)).toVar();
+      col.addAssign(stormCol.mul(T));
+      tWeighted.addAssign(w.mul(stormDist));
+      tSquares.addAssign(w.mul(stormDist).mul(stormDist).mul(1e-6));
+      wSum.addAssign(w);
+      T.mulAssign(stormT);
+      stormDist.assign(1e9);
     };
 
     const marchLayer = (i: TslVal, t0: TslVal, t1: TslVal) => {
@@ -283,23 +351,34 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
       const shapeScaleZ = clamp(H.mul(1.15), 950.0, 2900.0);
       const windDir = vec2(dVec.z, dVec.w);
 
-      const L = min(t1.sub(t0), mix(24000.0, 62000.0, smoothstep(800.0, 3600.0, t0)));
-      const layerBudget = i.equal(1).select(min(uCloudCfg.x.mul(0.55), 28.0), uCloudCfg.x);
+      // Step length grows with distance (what is far away is small on the screen). Empty air is crossed in long steps that only look at the
+      // flat cloud map; at the first cloud the ray backs up and goes on in short steps, which is where all the detail and light work is.
+      const layerBudget = i.equal(1).select(min(uCloudCfg.x.mul(0.6), 34.0), uCloudCfg.x);
       const nSteps = int(clamp(layerBudget, 12.0, float(CLOUD_MAX_STEPS)));
-      const stepPow = mix(1.38, 1.10, smoothstep(350.0, 4200.0, t0));
-      const invN = float(1.0).div(float(nSteps));
+      const fineK = max(log2(t1.add(STEP_NEAR_M).div(t0.add(STEP_NEAR_M))).mul(0.6931).div(float(nSteps).mul(1.7)), 0.0035).toVar();
+      const isLow = uCloudCfg.x.lessThan(26.0);
+      const stride = isLow.select(float(COARSE_STEP_LOW), float(COARSE_STEP)).toVar();
+      const stepLimit = isLow.select(int(float(nSteps).mul(STEP_RESERVE_LOW)), nSteps).toVar();
+      const t = t0.toVar();
+      const fine = float(0.0).toVar();
+      // 1 while the ray is beside a cloud but not in it: the steps there may be longer.
+      const beside = float(0.0).toVar();
 
       Loop(CLOUD_MAX_STEPS, ({ i: k }) => {
-        const stepIdx = int(k);
-        If(stepIdx.greaterThanEqual(nSteps).or(T.lessThan(0.025)), () => {
+        If(int(k).greaterThanEqual(stepLimit).or(T.lessThan(0.03)).or(t.greaterThanEqual(t1)), () => {
           Break();
         });
-        const f0 = pow(float(stepIdx).mul(invN), stepPow);
-        const f1 = pow(float(stepIdx.add(1)).mul(invN), stepPow);
-        const segA = t0.add(L.mul(f0));
-        const segB = t0.add(L.mul(f1));
-        const dt = segB.sub(segA);
-        const tm = segA.add(dt.mul(bn));
+        const searching = fine.lessThan(0.5).toVar();
+        // Behind cloud that already hides most of the view the steps may be longer: what they add is weighted by what still shows through.
+        const dt = t.add(STEP_NEAR_M).mul(fineK).mul(mix(2.4, 1.0, T)).mul(searching.select(mix(stride, 1.5, smoothstep(6000.0, 35000.0, t)), beside.mul(0.8).add(1.0))).toVar();
+        beside.assign(0.0);
+        const segA = t.toVar();
+        If(segA.greaterThan(stormDist), () => {
+          layStorms();
+        });
+        const tm = min(segA.add(dt.mul(bn)), t1).toVar();
+        t.addAssign(dt);
+        fine.assign(max(fine.sub(1.0), 0.0));
 
         const alt = wxCurvedAltNode(camAlt, d.z, tm);
         const h01 = alt.sub(base).div(H);
@@ -314,35 +393,69 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
             const macroLod = clamp(log2(max(foot.div(cell.div(256.0)), 1.0)), 0.0, 4.5);
             const detailFade = float(1.0).sub(smoothstep(10000.0, 30000.0, tm)).mul(uCloudCfg.w);
 
-            const nMacro = wxNoisePuffNode(i, relEn, macroLod, puff);
-            const th = wxThickCovNode(cover, nMacro);
-            If(th.greaterThanEqual(0.003), () => {
-              const topPre = wxTopPuffNode(puff, th);
-              If(h01.lessThanEqual(topPre.add(0.15)), () => {
+            // The flat cloud map is slid sideways by an amount that changes with height, so the sides of a heap curve and lean. Read straight down it
+            // stands every cloud on a sheer wall. The same formula is in WeatherRig.visualCloudDensityAt.
+            const swayAt = wxTslUniforms.shape0.element(i).add(relEn.div(shapeScale)).mul(Math.PI * 2).toVar();
+            const swayM = clamp(H.mul(0.17), 100.0, 420.0).mul(smoothstep(0.0, 0.3, h01)).mul(smoothstep(0.3, 0.65, puff));
+            const relS = relEn.add(vec2(sin(swayAt.y.add(h01.mul(4.4))), sin(swayAt.x.sub(h01.mul(3.7)))).mul(swayM)).toVar();
+            const org = wxOrganisationNode(i, relS, macroLod, puff, lp.w).toVar();
+            const nMacro = wxNoiseOrgNode(i, relS, macroLod, puff, org);
+            // Lumps smaller than the distance between samples would break up into crumbs, so they fade out as the samples get further apart.
+            const lumpK = float(1.0).sub(smoothstep(240.0, 1100.0, foot).mul(0.75)).toVar();
+            // How much the sides bulge: not in flat sheets, nor too far away to show it, nor on the Low setting, where it costs more than it shows.
+            const bulge = smoothstep(0.3, 0.65, puff.mul(lumpK)).mul(step(26.0, uCloudCfg.x)).toVar();
+            // A little more than the cloud's outline: the sides bulge out past the flat map (see `lean`), and the ray must look there too.
+            const thNear = wxThickCovNode(cover, nMacro.add(bulge.mul(EDGE_MARGIN)), puff).toVar();
+            If(thNear.greaterThanEqual(0.003), () => {
+              const topPre = wxTopPuffNode(puff, thNear);
+              If(h01.lessThanEqual(topPre.add(0.05)).and(searching), () => {
+                // Found cloud while striding: go back to where this stride began and look again in short steps.
+                t.assign(segA);
+                fine.assign(FINE_STEPS_AFTER);
+              }).ElseIf(h01.lessThanEqual(topPre.add(0.05)), () => {
+                fine.assign(FINE_STEPS_AFTER);
                 const shapeLod = clamp(log2(max(foot.div(shapeScale.div(96.0)), 1.0)), 0.0, 2.8);
                 const sheared = relEn.add(windDir.mul(h01.mul(H).mul(0.16)));
                 const uvShape = wxTslUniforms.shape0.element(i).add(sheared.div(shapeScale));
                 const wShape = h01.mul(H).div(shapeScaleZ).add(float(i).mul(0.37));
                 const sn = tex3DSampleLod(wxTslUniforms.shape3D, vec3(uvShape, wShape), shapeLod);
 
+                // The outline bulges in and out with height, so a heap is not a column with straight sides and a lid.
+                // The outline swells only where there is a cloud body to swell from: a thin fringe would turn into loose lumps.
+                // The column is looked up a little to the side, by an amount that changes with height, so the sides bulge and lean at every height. This one look-up
+                // decides where the cloud ends: a second limit taken from the flat map itself stands the cloud on a sheer, straight wall.
+                const th = wxThickCovNode(cover, nMacro, puff).toVar();
+                const leanBy = vec2(0.0).toVar();
+                If(bulge.greaterThan(0.0), () => {
+                  leanBy.assign(clamp(sn.gb.sub(0.42), -0.2, 0.2).mul(clamp(H.mul(1.9), 650.0, 2200.0)).mul(mix(0.55, 1.0, smoothstep(0.02, 0.35, h01))).mul(bulge));
+                  th.assign(wxThickCovNode(cover, wxNoiseOrgNode(i, relS.add(leanBy), macroLod, puff, org), puff));
+                });
+                const thB = clamp(th.add(sn.g.sub(0.38).mul(mix(0.25, 0.75, puff)).mul(smoothstep(0.02, 0.35, h01)).mul(smoothstep(0.0, 0.22, th)).mul(lumpK)), 0.0, 1.0).toVar();
+                beside.assign(step(th, 0.003));
+                const topB = wxTopPuffNode(puff, thB);
                 const baseMod = sn.g.sub(0.5).mul(0.11).mul(float(1.0).sub(smoothstep(0.0, 0.35, h01)));
                 const hEff = clamp(h01.add(baseMod), 0.0, 1.0);
                 // Cumulus congestus anvil crown flare near layer tops
                 const anvil = smoothstep(0.64, 0.94, h01).mul(smoothstep(0.35, 0.92, puff));
-                const topMod = clamp(topPre.mul(mix(0.82, 1.12, sn.g.mul(0.6).add(sn.b.mul(0.4)))), 0.06, 1.0);
+                // Uneven tops: heaps on heaps for cumulus, soft swells for a layer. It only ever lowers the top, so nothing is cut flat by the slab.
+                // The tallest tops lean away from the slab's ceiling instead of being cut off flat by it.
+                const topRaw = topB.mul(mix(0.70, 1.12, sn.g.mul(0.6).add(sn.b.mul(0.4))));
+                const topMod = clamp(min(topRaw, 0.72).add(float(1.0).sub(exp(max(topRaw.sub(0.72), 0.0).div(-0.25))).mul(0.25)), 0.06, 0.98);
                 const baseRound = smoothstep(0.0, mix(0.24, 0.16, puff), hEff);
                 const topStart = topMod.mul(mix(0.60, 0.32, puff));
                 const topRound = float(1.0).sub(smoothstep(topStart, max(topMod, 0.05), hEff));
                 const hGrad = baseRound.mul(topRound);
 
-                If(hGrad.greaterThanEqual(0.003), () => {
-                  const lowFreqFbm = sn.g.mul(0.625).add(sn.b.mul(0.25)).add(sn.a.mul(0.125));
-                  const baseShape = wxRemapNode(sn.r, float(1.0).sub(lowFreqFbm).negate(), float(1.0), float(0.0), float(1.0));
-                  const cov = smoothstep(0.0, mix(0.45, 0.30, puff), clamp(th.add(anvil.mul(0.18)), 0.0, 1.0));
-                  const sculpted = wxRemapNode(baseShape.mul(hGrad), float(1.0).sub(cov.mul(mix(0.92, 0.85, puff))), float(1.0), float(0.0), float(1.0));
-                  const dPre = sculpted.mul(cov).toVar();
+                If(hGrad.greaterThanEqual(0.003).and(thB.greaterThan(0.001)), () => {
+                  const billow = mix(0.5, wxBillowNode(sn), lumpK);
+                  const cov = smoothstep(0.0, mix(0.45, 0.30, puff), clamp(thB.add(anvil.mul(0.18)), 0.0, 1.0));
+                  // How far inside the cloud's outline this is (0 at its edge, 1 in the middle), less what the billows bite out of it.
+                  const inside = cov.mul(hGrad);
+                  const bite = mix(0.34, 0.50, puff).sub(rainShare.mul(0.08));
+                  const dPre = inside.sub(float(1.0).sub(billow).mul(bite)).toVar();
 
-                  If(dPre.greaterThanEqual(0.003), () => {
+                  If(dPre.greaterThan(-0.23), () => {
+                    const relief = float(0.0).toVar(); // the fine noise for the light: -1 in a small hollow, 1 on a small bump, 0 far away
                     If(detailFade.greaterThan(0.03), () => {
                       const detScale = shapeScale.mul(0.25);
                       const detScaleZ = shapeScaleZ.mul(0.34);
@@ -350,27 +463,34 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                       const uvDet = wxTslUniforms.detail0.element(i).add(sheared.div(detScale));
                       const wDet = h01.mul(H).div(detScaleZ).sub(wxTslUniforms.time.mul(0.0014)).add(float(i).mul(0.53));
                       const dn = tex3DSampleLod(wxTslUniforms.detail3D, vec3(uvDet, wDet), detLod);
-                      const hfFbm = dn.r.mul(0.55).add(dn.g.mul(0.28)).add(dn.b.mul(0.17));
+                      const hfFbm = clamp(dn.r.mul(0.55).add(dn.g.mul(0.28)).add(dn.b.mul(0.17)).sub(0.19).mul(2.4), 0.0, 1.0).toVar();
+                      // Close by, a second, finer look at the same noise, so a cloud you fly past has curls of 10 to 40 m and not a smooth skin.
+                      const nearK = float(1.0).sub(smoothstep(2500.0, 6500.0, tm));
+                      If(nearK.greaterThan(0.02), () => {
+                        const d2 = tex3DSampleLod(wxTslUniforms.detail3D, vec3(uvDet.mul(4.0), wDet.mul(4.0)), max(detLod, 0.0));
+                        hfFbm.assign(clamp(hfFbm.add(d2.r.mul(0.6).add(d2.b.mul(0.4)).sub(0.40).mul(1.5).mul(nearK)), 0.0, 1.0));
+                      });
                       const hfMod = mix(float(1.0).sub(hfFbm), hfFbm, clamp(h01.mul(1.45), 0.0, 1.0));
-                      const erodeAmt = hfMod.mul(mix(0.30, 0.50, puff)).mul(detailFade).mul(float(1.0).sub(smoothstep(0.25, 0.88, dPre)));
-                      dPre.assign(wxRemapNode(dPre, erodeAmt, float(1.0), float(0.0), float(1.0)));
+                      relief.assign(float(0.5).sub(hfMod).mul(2.0).mul(detailFade));
+                      // Taken and given in equal parts, so the cloud does not grow as the fine noise fades with distance.
+                      dPre.addAssign(float(0.5).sub(hfMod).mul(mix(0.20, 0.46, puff)).mul(detailFade));
                     });
 
                     const heightDensity = mix(0.66, 1.24, smoothstep(0.05, 0.55, hEff));
-                    const localDens = clamp(pow(dPre, 1.32).mul(smoothstep(0.0, 0.22, dPre)).mul(heightDensity), 0.0, 1.0);
+                    const localDens = clamp(smoothstep(0.0, mix(0.55, 0.24, puff), dPre).mul(heightDensity), 0.0, 1.0);
                     If(localDens.greaterThanEqual(0.003), () => {
                       const sigma = float(CLOUD_SIGMA).mul(lp.z).mul(1.18);
                       const nearFade = smoothstep(WX_NEAR, WX_NEAR + 360.0, tm);
-                      const distFade = float(1.0).sub(smoothstep(50000.0, WX_MAX_DIST, tm)).mul(nearFade);
-                      const dte = min(dt, float(0.62).div(max(sigma.mul(localDens), 1e-6)));
-                      const a = float(1.0).sub(exp(sigma.negate().mul(localDens).mul(dte))).mul(distFade);
+                      const distFade = float(1.0).sub(smoothstep(70000.0, WX_MAX_DIST, tm)).mul(nearFade);
+                      const a = float(1.0).sub(exp(sigma.negate().mul(localDens).mul(dt))).mul(distFade);
 
                       If(a.greaterThanEqual(0.002), () => {
-                        // Variable 2..6-tap directional sun self-shadow march (early break once optically opaque)
-                        const sunReach = clamp(H.mul(0.48), 280.0, 1100.0);
+                        // 2 to 6 looks towards the sun (early break once optically opaque)
+                        const sunReach = clamp(H.mul(0.5).div(max(sunDir3.z, 0.35)), 280.0, 1500.0);
                         const sunTau = float(0.0).toVar();
                         const prevDist = float(0.0).toVar();
-                        const maxSunTaps = int(clamp(uCloudCfg.y, 1.0, 6.0));
+                        // Cloud seen through cloud gets a simpler shadow: little of its light reaches the eye.
+                        const maxSunTaps = int(clamp(T.lessThan(0.5).select(min(uCloudCfg.y, 2.0), uCloudCfg.y), 1.0, 6.0)).toVar();
                         Loop(6, ({ i: stIdx }) => {
                           const stNode = int(stIdx);
                           If(stNode.greaterThanEqual(maxSunTaps).or(sunTau.greaterThan(4.2)), () => {
@@ -381,20 +501,26 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                           const stepSpan = max(distS.sub(prevDist), 60.0);
                           prevDist.assign(distS);
                           const hs = alt.add(sunDir3.z.mul(distS)).sub(base).div(H);
-                          If(hs.greaterThan(0.0).and(hs.lessThan(topMod)), () => {
+                          If(hs.greaterThan(0.0).and(hs.lessThan(1.0)), () => {
+                            // Next to the sample the billows themselves throw the shade; further on only the size of the clouds matters, and the flat map is enough.
+                            If(stNode.equal(0), () => {
                             const ps = relEn.add(sunDir3.xy.mul(distS)).add(windDir.mul(hs.mul(H).mul(0.16)));
                             const ss = tex3DSampleLod(
                               wxTslUniforms.shape3D,
                               vec3(wxTslUniforms.shape0.element(i).add(ps.div(shapeScale)), hs.mul(H).div(shapeScaleZ).add(float(i).mul(0.37))),
-                              min(shapeLod.add(float(stIdx).mul(0.35)), 3.0),
-                            ).r;
-                            const gs = smoothstep(0.0, 0.18, hs).mul(float(1.0).sub(smoothstep(topMod.mul(0.35), max(topMod, 0.05), hs)));
-                            sunTau.addAssign(clamp(ss.mul(gs).mul(th), 0.0, 1.0).mul(stepSpan).mul(sigma).mul(1.08));
+                              shapeLod,
+                            );
+                            const insideS = cov.mul(float(1.0).sub(smoothstep(topMod.mul(0.5), topMod, hs)));
+                            sunTau.addAssign(smoothstep(0.0, 0.30, insideS.sub(float(1.0).sub(wxBillowNode(ss)).mul(bite))).mul(stepSpan).mul(sigma).mul(1.9));
+                            }).Else(() => {
+                            // The column the light passes through there, not the one it ends in: so the side of a heap towards a low sun is bright.
+                            const thS = wxThickCovNode(cover, wxNoiseOrgNode(i, relS.add(leanBy).add(sunDir3.xy.mul(distS)), macroLod.add(1.0), puff, org), puff);
+                            const topS = max(wxTopPuffNode(puff, thS).mul(0.9), 0.05);
+                            const gs = smoothstep(0.0, 0.12, hs).mul(float(1.0).sub(smoothstep(topS.mul(0.7), topS, hs)));
+                            sunTau.addAssign(smoothstep(0.05, 0.45, thS).mul(gs).mul(stepSpan).mul(sigma).mul(1.1));
+                            });
                           });
                         });
-
-                        const crownDepth = max(topMod.sub(h01), 0.0).mul(H).mul(smoothstep(0.0, 0.30, th)).mul(sigma).mul(0.38).div(clamp(sunDir3.z, 0.22, 1.0));
-                        sunTau.addAssign(crownDepth);
 
                         // 3-octave energy-conserving Beer-Powder multi-scattering using ray-hoisted HG phases
                         const tauBase = sunTau.negate().mul(1.15);
@@ -403,17 +529,19 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                           .add(phOct2.mul(0.25).mul(exp(tauBase.mul(0.42 * 0.42))));
                         const powder = float(1.0).sub(exp(sunTau.negate().mul(1.8).sub(localDens.mul(0.45))).mul(0.54));
                         const powderMix = mix(powder, float(1.0), powderCosMix);
-                        const sunEnergy = scatter.mul(mix(1.0, powderMix, float(0.52).mul(mix(0.4, 1.0, puff))));
+                        const sunEnergy = scatter.mul(mix(1.0, powderMix, float(0.30).mul(mix(0.4, 1.0, puff))));
                         const silver = silverCos.mul(exp(sunTau.negate().mul(0.35))).mul(float(1.0).sub(smoothstep(0.25, 0.85, localDens)));
                         const stormBase = mix(1.0, 0.64, rainShare.mul(float(1.0).sub(smoothstep(0.02, 0.58, h01))));
 
                         const directCol = wxTslUniforms.tint
-                          .mul(wxTslUniforms.view.w.mul(1.42))
+                          .mul(wxTslUniforms.view.w.mul(1.02))
                           .mul(sunEnergy.mul(0.88).add(silver))
                           .mul(mix(1.0, 0.54, rainShare.mul(float(1.0).sub(smoothstep(0.05, 0.55, h01)))));
                         const ambCol = mix(skyBotCol, skyTopCol, smoothstep(0.04, 0.78, h01));
-                        const ambAO = mix(0.62, 1.05, exp(sunTau.negate().mul(0.15))).mul(mix(0.76, 1.10, smoothstep(0.0, 0.85, h01)));
-                        const rawLit = directCol.add(ambCol.mul(ambAO).mul(0.96).mul(stormBase)).toVar();
+                        const ambAO = mix(0.50, 1.05, exp(sunTau.negate().mul(0.22))).mul(mix(0.76, 1.10, smoothstep(0.0, 0.85, h01)));
+                        // The creases between billows see less of the sky and of the sun than their crowns do.
+                        const crease = mix(1.0, mix(0.66, 1.06, smoothstep(0.05, 0.75, billow)).mul(relief.mul(0.17).add(1.0)), mix(0.7, 1.0, puff));
+                        const rawLit = directCol.add(ambCol.mul(ambAO).mul(0.84).mul(stormBase)).mul(crease).toVar();
 
                         If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
                           const dLt = length(vec3(relEn.sub(wxTslUniforms.lightningPos.xy), alt.sub(wxTslUniforms.lightningPos.z)));
@@ -435,6 +563,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                         const w = T.mul(a);
                         col.addAssign(lightCol.mul(w));
                         tWeighted.addAssign(w.mul(tm));
+                        tSquares.addAssign(w.mul(tm).mul(tm).mul(1e-6));
                         wSum.addAssign(w);
                         T.mulAssign(float(1.0).sub(a));
                       });
@@ -485,11 +614,11 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
               If(lp.w.greaterThan(0.02).and(lp.x.greaterThan(0.08)), () => {
                 const foot = max(tm.mul(wxTslUniforms.view.y).mul(1.85), dt.mul(0.42));
                 const macroLod = clamp(log2(max(foot.div(m.x.div(256.0)), 1.0)), 0.0, 4.5);
-                const nMacro = wxNoisePuffNode(i, rp, macroLod, lp.y);
+                const nMacro = wxNoisePuffNode(i, rp, macroLod, lp.y, lp.w);
                 const thr = float(0.78).sub(smoothstep(0.85, 1.0, lp.x));
                 // A little wider than the simulation's core so the edge of a shaft is soft, not a wall.
                 const core = smoothstep(thr.sub(0.05), thr.add(0.16), nMacro);
-                const th = wxThickCovNode(lp.x, nMacro);
+                const th = wxThickCovNode(lp.x, nMacro, lp.y);
                 const rainAmt = clamp(lp.w.mul(core).mul(wxTslUniforms.rainK), 0.0, 1.0).mul(smoothstep(0.03, 0.2, th));
                 If(rainAmt.greaterThan(0.01), () => {
                   // Streaks: noise that varies a lot sideways and very little up and down.
@@ -519,6 +648,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                     const w = T.mul(a);
                     col.addAssign(lightCol.mul(w));
                     tWeighted.addAssign(w.mul(tm));
+                    tSquares.addAssign(w.mul(tm).mul(tm).mul(1e-6));
                     wSum.addAssign(w);
                     T.mulAssign(float(1.0).sub(a));
                   });
@@ -590,6 +720,9 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
       If(best.lessThan(0), () => {
         Break();
       });
+      If(bt.greaterThan(stormDist), () => {
+        layStorms();
+      });
       If(best.equal(0), () => {
         used0.assign(1.0);
         If(isCir[0]!.greaterThan(0.5), () => {
@@ -612,6 +745,10 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
           marchLayer(int(2), ta[2]!, tb[2]!);
         });
       });
+    });
+
+    If(stormDist.lessThan(1e8), () => {
+      layStorms();
     });
 
     // Crepuscular sun-shafts through broken cumulus decks (high / ultra)
@@ -649,17 +786,24 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
         If(shaftA.greaterThan(0.002), () => {
           col.addAssign(wxTslUniforms.tint.mul(shaftA).mul(1.48));
           tWeighted.addAssign(shaftA.mul(4500.0));
+          tSquares.addAssign(shaftA.mul(20.25));
           wSum.addAssign(shaftA);
           T.mulAssign(float(1.0).sub(shaftA.mul(0.45)));
         });
       },
     );
 
-    const alpha = clamp(float(1.0).sub(T), 0.0, 1.0);
+    // The march stops once 3 percent of the view is left. At night that is enough for a star to shine through a thundercloud, so the last bit is closed here.
+    const seen = T.mul(smoothstep(0.03, 0.16, T)).toVar();
+    col.mulAssign(float(1.0).sub(seen).div(max(float(1.0).sub(T), 1e-3)));
+    const alpha = clamp(float(1.0).sub(seen), 0.0, 1.0);
     const tDepth = wSum.greaterThan(0.002).select(tWeighted.div(wSum), float(CLOUD_DEPTH_SCALE));
+    // Spread of the distances over their mean: near 0 for a cloud seen from afar, 0.5 and more in rain or fog that starts at the camera.
+    const tKm = tDepth.mul(1e-3);
+    const spread = wSum.greaterThan(0.002).select(sqrt(max(tSquares.div(max(wSum, 1e-4)).sub(tKm.mul(tKm)), 0.0)).div(max(tKm, 0.01)), float(0.0));
     return CloudMrt(
       vec4(col, alpha),
-      vec4(clamp(tDepth.div(CLOUD_DEPTH_SCALE), 0.0, 1.0), alpha, 0.0, 1.0),
+      vec4(clamp(tDepth.div(CLOUD_DEPTH_SCALE), 0.0, 1.0), alpha, clamp(spread, 0.0, 1.0), 1.0),
     );
   });
 
@@ -745,11 +889,14 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
       bMax.assign(max(bMax, cs));
     };
 
+    const spread = float(0.0).toVar();
     If(isFresh, () => {
       sampleCount.assign(5.0);
       const uvC = sampleFreshUv(fullPx.x, fullPx.y);
       const c0 = texSampleLod(uCloudRaw, uvC, 0.0).toVar();
-      const d0 = texSampleLod(uCloudDepth, uvC, 0.0).r.toVar();
+      const dist0 = texSampleLod(uCloudDepth, uvC, 0.0).toVar();
+      const d0 = dist0.r;
+      spread.assign(dist0.b);
       acc.assign(c0.mul(4.0));
       wSum.assign(4.0);
       const dw0 = c0.a.mul(4.0);
@@ -767,7 +914,9 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
       sampleCount.assign(4.0);
       const uvRef = sampleFreshUv(fullPx.x.add(1.0), fullPx.y);
       const cRef = texSampleLod(uCloudRaw, uvRef, 0.0).toVar();
-      const dRef = texSampleLod(uCloudDepth, uvRef, 0.0).r.toVar();
+      const distRef = texSampleLod(uCloudDepth, uvRef, 0.0).toVar();
+      const dRef = distRef.r;
+      spread.assign(distRef.b);
       addTap(fullPx.x.sub(1.0), fullPx.y, 1.0, cRef, dRef);
       addTap(fullPx.x.add(1.0), fullPx.y, 1.0, cRef, dRef);
       addTap(fullPx.x, fullPx.y.sub(1.0), 1.0, cRef, dRef);
@@ -825,7 +974,7 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
 
     return CloudMrt(
       finalCol,
-      vec4(clamp(finalDepth, 0.0, 1.0), finalCol.a, 0.0, 1.0),
+      vec4(clamp(finalDepth, 0.0, 1.0), finalCol.a, spread, 1.0),
     );
   });
 
@@ -857,6 +1006,8 @@ export interface CloudCompositeNodes {
   material: NodeMaterial;
   uCloudSmooth: ReturnType<typeof texture>;
   uCloudDepth: ReturnType<typeof texture>;
+  uCloudSize: ReturnType<typeof uniform<Vector2>>;
+  uFrame: ReturnType<typeof uniform<number>>;
 }
 
 /**
@@ -865,6 +1016,9 @@ export interface CloudCompositeNodes {
 export function createCloudCompositeMaterial(placeholderTex: Texture): CloudCompositeNodes {
   const uCloudSmooth = texture(placeholderTex);
   const uCloudDepth = texture(placeholderTex);
+  const uCloudSize = uniform(new Vector2(1280, 720));
+  /** Frame number, 0 to 63. */
+  const uFrame = uniform(0);
 
   const material = new NodeMaterial();
   material.side = BackSide;
@@ -879,7 +1033,25 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
   material.blendDstAlpha = OneFactor;
 
   const compFn = Fn(() => {
-    const c = texSampleLod(uCloudSmooth, viewportUV, 0.0);
+    // The cloud picture is drawn smaller than the screen: a smooth (cubic B-spline) enlargement in four reads, or its pixels show as squares on edges.
+    // Clear sky ends here, after one read.
+    Discard(texSampleLod(uCloudSmooth, viewportUV, 0.0).a.lessThan(0.0005));
+    const px = viewportUV.mul(uCloudSize).sub(0.5);
+    const f = fract(px);
+    const at = floor(px).add(0.5);
+    const g = float(1.0).sub(f);
+    const w0 = g.mul(g).mul(g).div(6.0);
+    const w1 = f.mul(f).mul(f.sub(2.0)).mul(0.5).add(2.0 / 3.0);
+    const w3 = f.mul(f).mul(f).div(6.0);
+    const w2 = vec2(1.0).sub(w0).sub(w1).sub(w3);
+    const sA = w0.add(w1);
+    const sB = w2.add(w3);
+    const pA = at.sub(1.0).add(w1.div(sA)).div(uCloudSize);
+    const pB = at.add(1.0).add(w3.div(sB)).div(uCloudSize);
+    const c = texSampleLod(uCloudSmooth, pA, 0.0).mul(sA.x.mul(sA.y))
+      .add(texSampleLod(uCloudSmooth, vec2(pB.x, pA.y), 0.0).mul(sB.x.mul(sA.y)))
+      .add(texSampleLod(uCloudSmooth, vec2(pA.x, pB.y), 0.0).mul(sA.x.mul(sB.y)))
+      .add(texSampleLod(uCloudSmooth, pB, 0.0).mul(sB.x.mul(sB.y))).toVar();
     Discard(c.a.lessThan(0.006));
     const feather = smoothstep(0.006, 0.036, c.a);
     const outA = clamp(c.a, 0.0, 1.0).mul(feather);
@@ -887,7 +1059,11 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
     return vec4(c.rgb.mul(feather), outA);
   });
 
-  const tDepth = max(texSampleLod(uCloudDepth, viewportUV, 0.0).r.mul(CLOUD_DEPTH_SCALE), float(10.0));
+  // The depth test shows all of the cloud or none of it, so one mean distance tears the picture where land runs into fog. Each pixel therefore
+  // takes its own distance from the stretch the cloud fills, a new one every frame, and temporal anti-aliasing turns the mix into a fade.
+  const dist = texSampleLod(uCloudDepth, viewportUV, 0.0);
+  const pick = ignNode(viewportCoordinate.xy.add(uFrame.mul(5.588238))).sub(0.5).mul(3.46);
+  const tDepth = max(dist.r.mul(CLOUD_DEPTH_SCALE).mul(exp(pick.mul(smoothstep(0.08, 0.3, dist.b)).mul(dist.b))), float(10.0));
   const worldPos = cameraPosition.add(normalize(positionLocal).mul(tDepth));
   const viewPos = cameraViewMatrix.mul(vec4(worldPos, 1.0));
   material.fragmentNode = compFn();
@@ -897,6 +1073,8 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
     material,
     uCloudSmooth,
     uCloudDepth,
+    uCloudSize,
+    uFrame,
   };
 }
 

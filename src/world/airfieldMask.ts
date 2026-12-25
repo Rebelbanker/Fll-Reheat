@@ -1,8 +1,9 @@
 import { runwayFrame, type RunwaySpec } from '../sim';
+import { LayoutIndex, type AirfieldLayout } from './airfieldLayout';
 
 // Pure deterministic airfield pavement & graded-verge spatial mask.
 // Replaces giant 2.5 km circular vegetation blackouts with exact oriented runway, blast-pad,
-// Keflavik HAS dispersal apron, and placeholder building footprints so mown verge grass grows
+// taxiway, ramp, hangar and placeholder building footprints so mown verge grass grows
 // naturally right up to tarmac edges while keeping obstacles clear of active strips and pads.
 //
 // Zero Three.js or DOM dependencies so placement can be unit-tested in Vitest.
@@ -91,7 +92,9 @@ export function buildAirfieldSurfaceMask(
   airfields: readonly AirfieldLike[],
   keflavikId = 'BIKF',
   includePlaceholders = false,
+  layouts: ReadonlyMap<string, AirfieldLayout> = new Map(),
 ): AirfieldSurfaceMask {
+  const beside = new LayoutIndex(airfields.flatMap((a) => layouts.get(a.id) ?? []));
   const clusters: AirfieldCluster[] = airfields.map((af) => {
     const boxes: OrientedBox[] = [];
     for (const rwSpec of af.runways) {
@@ -112,13 +115,6 @@ export function buildAirfieldSurfaceMask(
 
     if (af.id === keflavikId && af.runways.length > 0) {
       const rw = runwayFrame(af.runways[0]!);
-      // 6 NATO Hardened Aircraft Shelters (HAS) + dispersal aprons along south-west QRA row (see keflavikBase.ts)
-      boxes.push(boxFromRunwayOffset(rw.x0, rw.y0, rw.ux, rw.uy, 325, 780, 218, 316));
-      // South-west QRA radar + crash tender / bowser apron lane
-      boxes.push(boxFromRunwayOffset(rw.x0, rw.y0, rw.ux, rw.uy, 395, 900, 155, 250));
-      // North-east ATC surveillance tower, HH-3E patrol ramp, crash tender & bowser pads
-      boxes.push(boxFromRunwayOffset(rw.x0, rw.y0, rw.ux, rw.uy, 895, 1380, -252, -130));
-
       if (includePlaceholders) {
         // Standalone fallback hangars, tower & fuel farm (see airfield.ts placeholderBuildings)
         boxes.push(boxFromRunwayOffset(rw.x0, rw.y0, rw.ux, rw.uy, -840, -200, -390, -250));
@@ -137,7 +133,8 @@ export function buildAirfieldSurfaceMask(
   });
 
   const sampleZone = (x: number, y: number): AirfieldZoneSample => {
-    let bestDist = Infinity;
+    let bestDist = beside.distance(x, y);
+    if (bestDist <= 0) return { zone: 'paved', distToPavedM: bestDist };
     for (let i = 0; i < clusters.length; i++) {
       const c = clusters[i]!;
       const dx = x - c.x;

@@ -172,7 +172,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
       }
       if (!hitSomething) {
         for (const gt of strike.ground) {
-          if (gt.destroyed || gt.type.kind === 'marker' || gt.type.kind === 'runway') continue;
+          if (gt.destroyed || gt.type.kind === 'marker' || gt.type.kind === 'runway' || gt.type.kind === 'bridge') continue;
           const hr = Math.max(4.5, gt.type.sizeM[0] * 0.55);
           const hTop = gt.pos.z + Math.max(3.0, gt.type.sizeM[2] + 1.5);
           const seg = sub(s.pos, s.prevPos);

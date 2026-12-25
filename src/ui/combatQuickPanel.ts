@@ -170,8 +170,8 @@ export function createCombatPanel(deps: CombatPanelDeps): CombatPanel {
   };
   const departures = {
     auto: departureCard('auto', 'Keflavik Runway Take-off', 'Launch from BIKF into the wind. Shift+N in flight skips the transit, with real fuel burn.'),
-    air: departureCard('air', 'Airborne Over Keflavik (5,000 ft)', 'Already flying. Shift+N jumps to the mission’s initial point.'),
-    ip: departureCard('ip', 'In-Flight Near Objective (15 NM)', 'Straight into the fight, pointed at the objective with radar hot.'),
+    air: departureCard('air', 'Airborne Over Keflavik (5,000 ft)', 'Already flying. Shift+N skips ahead to a point out of missile range.'),
+    ip: departureCard('ip', 'In-Flight Near Objective', 'Just out of missile range, pointed at the objective. The TSR-2 starts at 200 ft with terrain following on.'),
   };
 
   const element = el('div', {},
@@ -216,7 +216,7 @@ export function createCombatPanel(deps: CombatPanelDeps): CombatPanel {
       briefing.replaceChildren(
         el('span', { class: 'ctitle' }, `${m.kind}: ${m.title}`),
         el('span', { class: 'cline' }, m.briefing),
-        el('span', { class: 'cline dim' }, 'Keys: Shift+N Skip to IP · Shift+M Theatre Map · W Cycle Waypoints · T Pick Air Target · Backspace Pick Weapon · Enter Fire'));
+        el('span', { class: 'cline dim' }, 'Keys: Shift+N Skip Ahead · Shift+M Theatre Map · W Cycle Waypoints · T Pick Air Target · Backspace Pick Weapon · Enter Fire'));
       const plan = deps.fuelEvaluator?.(choice.aircraft, loadoutId, m, friendly);
       fuelBanner.hidden = !plan;
       if (plan) {

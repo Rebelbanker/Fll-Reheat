@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ESKV",
+  "name": "Arvika Airfield",
+  "referencePoint": {
+    "lat": 59.674958,
+    "lon": 12.639313,
+    "elevationM": 66.0
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 949,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 59.670707,
+          "lon": 12.638734,
+          "xM": 113903.4,
+          "yM": -23340.0,
+          "elevationM": 64.4
+        },
+        {
+          "id": "19",
+          "lat": 59.679208,
+          "lon": 12.639892,
+          "xM": 113939.7,
+          "yM": -22391.4,
+          "elevationM": 67.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

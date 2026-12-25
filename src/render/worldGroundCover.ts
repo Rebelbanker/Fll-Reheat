@@ -8,18 +8,29 @@ import {
   IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedMesh,
-  Vector2,
+  Vector3,
+  type Texture,
 } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   Discard,
+  abs,
   attribute,
+  cameraViewMatrix,
+  cos,
+  dFdx,
+  dFdy,
+  fract,
   cameraPosition,
   clamp,
-  distance,
+  length,
   dot,
   float,
   Fn,
+  int,
+  normalGeometry,
+  normalWorldGeometry,
+  step,
   max,
   mix,
   normalize,
@@ -43,20 +54,27 @@ import type { World } from '../sim';
 import type { AirfieldSurfaceMask } from '../world/airfieldMask';
 import {
   COVER_PATCH_M,
+  NEAR_PATCH_M,
   COVER_STRIDE,
   generateGroundCoverPatch,
+  generateNearCoverPatch,
   sampleLandByte,
   type CoverExclusion,
+  type CoverPatchInput,
 } from '../world/groundCover';
 import type { LandCoverField } from '../world/landcover';
 import type { LoadedWorld } from '../world/loadWorld';
 import { SCENERY_PROFILES, type SceneryProfile } from '../world/scenery';
 import { meshHeightAt } from '../world/tileMesh';
 import { ATLAS_UV, getFloraAtlas } from './floraAtlas';
+import { GroundShade, SHADE_FLOATS } from './groundShade';
+import { MATERIAL_LAYERS, MATERIAL_LAYER_COUNT, placeholderMaterialArray } from './materialArray';
 import { travelDirection } from './oceanSpectrum';
+import { ROCK_SHAPES, buildRockShape, shapeRandom } from './rockShapes';
 import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
 import { applyPlanetCurvatureInstancedNode, atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
-import { coverageAlpha, coverageCutoffThreshold, ignNode, type TslVal } from './tsl/noiseNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
+import { coverageAlpha, coverageCutoffThreshold, ignNode, texArrayGrad, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import { newTreeSway, swayStrength } from './treeMaterial';
 import type { WeatherUniforms } from './weatherUniforms';
@@ -65,7 +83,28 @@ import type { WeatherUniforms } from './weatherUniforms';
 // streams 800 m patches around the aircraft populated with volcanic basalt boulders,
 // mossy lava hummocks ("hraun"), sub-arctic dwarf birch/willow scrub, and arctic heather tussocks.
 
-type CoverKind = 0 | 1 | 2 | 3;
+// Close to the aircraft (Medium and High) a second set of small patches adds loose stones and grass tufts.
+
+/** Rocks come in three shapes (block, slab, lava block); each shape and each plant is one instanced draw. */
+const KIND = { block: 0, mound: 1, scrub: 2, tussock: 3, slab: 4, lava: 5, stone: 6, tuft: 7 } as const;
+/** How far each kind stands in the ground. */
+const SINK_M: Record<number, number> = { 0: 0.12, 1: 0.12, 2: 0.12, 3: 0.12, 4: 0.12, 5: 0.12, 6: 0.02, 7: 0.02 };
+/** How dark the shadow of each kind is; bushes let light through. */
+const SHADE_STRENGTH: Record<number, number> = { 0: 1, 1: 1, 2: 0.5, 4: 1, 5: 1, 6: 1 };
+type CoverKind = (typeof KIND)[keyof typeof KIND];
+const WIDE_KINDS: readonly CoverKind[] = [KIND.block, KIND.mound, KIND.scrub, KIND.tussock, KIND.slab, KIND.lava];
+/** Metres one repeat of the rock photo covers, and how strongly its bumps tilt the light. */
+const ROCK_PHOTO_M = 2.6;
+const ROCK_BUMP = 0.9;
+const NEAR_KINDS: readonly CoverKind[] = [KIND.stone, KIND.tuft];
+/** Rock photo layers of the ground materials. */
+const PHOTO = { rock: MATERIAL_LAYERS.indexOf('basalt'), ledge: MATERIAL_LAYERS.indexOf('cliff'), moss: MATERIAL_LAYERS.indexOf('moss-lava') } as const;
+
+/** The ground's own photo materials, so a rock is made of the same stone as the ground it stands on. */
+export interface CoverMaterials {
+  texture: Texture;
+  on: boolean;
+}
 
 interface CoverKindData {
   kind: CoverKind;
@@ -75,6 +114,8 @@ interface CoverKindData {
   colors: Float32Array;
   snow: Float32Array;
   coverH: Float32Array;
+  /** The shadow each one throws (groundShade.ts), or null for kinds too small to matter. */
+  shade: Float32Array | null;
 }
 
 interface CoverPool {
@@ -89,14 +130,29 @@ interface CoverPool {
   coverHAttr: InstancedBufferAttribute;
 }
 
+/** One set of patches of one size, streamed around the aircraft. */
+interface CoverRing {
+  patchM: number;
+  rangeM: number;
+  kinds: readonly CoverKind[];
+  patches: Map<string, CoverPatch>;
+  /** Beyond this many metres a patch is drawn with the simple shapes; 0 = there are none. */
+  simpleM: number;
+  /** The shadows of this ring's rocks and bushes; none on Low. */
+  shade: GroundShade | null;
+  fill: (px: number, py: number) => Array<CoverKindData | null>;
+}
+
 interface CoverPatch {
   px: number;
   py: number;
-  cx: number;
-  cy: number;
   kinds: Array<CoverKindData | null>;
   visible: boolean;
   empty: boolean;
+  /** Far enough for the simple shapes. */
+  far: boolean;
+  /** Near enough for heather and for shadows, which end before the rocks do. */
+  close: boolean;
 }
 
 export interface GroundCoverStats {
@@ -105,6 +161,11 @@ export interface GroundCoverStats {
   instances: number;
   triangles: number;
 }
+
+/** From here on rocks and bushes are a few pixels tall and drawn with a quarter of the triangles (m). */
+const SIMPLE_M = 240;
+/** The same for dead grass, whose blades are thinner than a pixel much sooner (m). */
+const SIMPLE_TUFT_M = 110;
 
 /** Deterministic PRNG for building procedural prop geometries once at startup. */
 function geomHash(n: number): number {
@@ -158,91 +219,27 @@ function assignBasaltUvs(geom: BufferGeometry): void {
   geom.setAttribute('uv', new BufferAttribute(uvs, 2));
 }
 
-/** Faceted angular Icelandic volcanic basalt boulder (1 m height, 1 m width nominal; base embedded to y = -0.24). */
-function buildRockGeometry(): BufferGeometry {
-  const raw = new IcosahedronGeometry(0.5, 1);
-  const base = raw.index ? raw.toNonIndexed() : raw;
-  const pos = base.getAttribute('position') as BufferAttribute;
-  const count = pos.count;
-  // Quantise vertex positions so shared corners deform identically before flat-normal computation.
-  for (let i = 0; i < count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-    const qx = Math.round(x * 100);
-    const qy = Math.round(y * 100);
-    const qz = Math.round(z * 100);
-    const key = qx * 73856093 ^ qy * 19349663 ^ qz * 83492791;
-    const r = 0.78 + 0.40 * geomHash(key);
-    x *= r * 1.08;
-    z *= r * 0.96;
-    // Flatten underside and push crest up to [−0.22 .. 1.0]
-    y = y < 0 ? y * 0.44 : y * (1.55 + 0.35 * geomHash(key + 7));
-    pos.setXYZ(i, x, y, z);
-  }
-  base.computeVertexNormals();
-  const nrm = base.getAttribute('normal') as BufferAttribute;
-  const col = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    const y = pos.getY(i);
-    const ny = Math.max(0, nrm.getY(i));
-    const ao = 0.52 + 0.48 * Math.min(1, Math.max(0, (y + 0.15) / 1.05));
-    const top = Math.min(1, Math.max(0, (ny - 0.35) / 0.55));
-    col[i * 4] = ao;
-    col[i * 4 + 1] = ao * 1.01;
-    col[i * 4 + 2] = ao * 1.04;
-    col[i * 4 + 3] = top; // snow-cap weight
-  }
-  base.setAttribute('color', new BufferAttribute(col, 4));
-  assignBasaltUvs(base);
-  return base;
-}
-
-/** Billowing Icelandic mossy lava hummock ("hraun"): dark basalt skirt crowned with plump olive-moss cushion lobes. */
-function buildLavaMoundGeometry(): BufferGeometry {
-  const lobes: Array<[number, number, number, number, number]> = [
-    [0, 0.36, 0, 0.54, 0.62],
-    [0.24, 0.24, 0.14, 0.34, 0.42],
-    [-0.22, 0.22, -0.12, 0.32, 0.40],
+/** Mossy lava hummock ("hraun"): three rounded lava lumps grown together, dark rock at the foot, moss on top. */
+function buildLavaMoundGeometry(detail = 2): BufferGeometry {
+  const lobes: Array<[number, number, number, number]> = [
+    [0, 0, 1.05, 1],
+    [0.3, 0.17, 0.72, 0.74],
+    [-0.28, -0.15, 0.68, 0.66],
   ];
-  const parts: BufferGeometry[] = [];
-  for (let l = 0; l < lobes.length; l++) {
-    const [ox, oy, oz, rx, ry] = lobes[l]!;
-    const rawG = new IcosahedronGeometry(1, 1);
-    const g = rawG.index ? rawG.toNonIndexed() : rawG;
+  const parts = lobes.map(([ox, oz, rx, ry], l) => {
+    const g = buildRockShape({ kind: 'lava', seed: 61 + l * 13 }, detail);
     const pos = g.getAttribute('position') as BufferAttribute;
-    const count = pos.count;
-    for (let i = 0; i < count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      const qx = Math.round(x * 100);
-      const qy = Math.round(y * 100);
-      const qz = Math.round(z * 100);
-      const h = 0.86 + 0.28 * geomHash((qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791) ^ (l * 997));
-      x = ox + x * rx * h;
-      z = oz + z * rx * h;
-      y = y < -0.15 ? -0.22 : oy + y * ry * h;
-      pos.setXYZ(i, x, y, z);
-    }
-    g.computeVertexNormals();
     const nrm = g.getAttribute('normal') as BufferAttribute;
-    const col = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      const y = pos.getY(i);
-      const ny = Math.max(0, nrm.getY(i));
-      // Dark volcanic basalt base transitioning into plush mossy cushion top
-      const mossMix = Math.min(1, Math.max(0, (y - 0.10) / 0.48)) * (0.4 + 0.6 * ny);
-      const baseAo = 0.36 + 0.64 * mossMix;
-      col[i * 4] = baseAo * (0.85 + 0.15 * mossMix);
-      col[i * 4 + 1] = baseAo * (0.86 + 0.22 * mossMix);
-      col[i * 4 + 2] = baseAo * (0.88 - 0.16 * mossMix);
-      col[i * 4 + 3] = Math.min(1, Math.max(0, (ny - 0.45) / 0.5));
+    const col = g.getAttribute('color') as BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setXYZ(i, ox + pos.getX(i) * rx, pos.getY(i) * ry, oz + pos.getZ(i) * rx);
+      const moss = Math.min(1, Math.max(0, (pos.getY(i) - 0.08) / 0.4)) * (0.35 + 0.65 * Math.max(0, nrm.getY(i)));
+      const shade = col.getX(i) * (0.55 + 0.45 * moss);
+      col.setXYZW(i, shade * (0.9 + 0.1 * moss), shade * (0.9 + 0.18 * moss), shade * (0.94 - 0.2 * moss), Math.min(1, Math.max(0, (nrm.getY(i) - 0.45) / 0.5)));
     }
-    g.setAttribute('color', new BufferAttribute(col, 4));
     assignBasaltUvs(g);
-    parts.push(g);
-  }
+    return g;
+  });
   return mergeGeoms(parts);
 }
 
@@ -281,6 +278,89 @@ function buildScrubGeometry(): BufferGeometry {
       1.04, 1.04, 0.94, 0.45,
       1.04, 1.04, 0.94, 0.45,
     );
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(nrm), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 4));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
+  return g;
+}
+
+/** Dwarf birch and willow without their leaves: a low spray of thin reddish-brown twigs, 1 m tall and about 1 m wide here. */
+function buildBareScrubGeometry(stems = 17, side = 4, thick = 1): BufferGeometry {
+  const rand = shapeRandom(977);
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const col: number[] = [];
+  const uvs: number[] = [];
+  const { u0, v0, u1, v1 } = ATLAS_UV.basaltMoss;
+  const twig = (x: number, y: number, z: number, a: number, out: number, up: number, w: number, tone: number): [number, number, number] => {
+    const [ca, sa] = [Math.cos(a), Math.sin(a)];
+    const tip: [number, number, number] = [x + ca * out, y + up, z + sa * out];
+    pos.push(x + sa * w * thick, y, z - ca * w * thick, x - sa * w * thick, y, z + ca * w * thick, ...tip);
+    for (let k = 0; k < 3; k++) {
+      nrm.push(ca * 0.5, 0.8, sa * 0.5);
+      uvs.push((u0 + u1) / 2, (v0 + v1) / 2);
+    }
+    const foot = tone * (0.5 + 0.5 * Math.min(1, y + 0.3));
+    col.push(foot, foot, foot, 0, foot, foot, foot, 0, tone * 1.2, tone * 1.15, tone * 1.1, 0.5);
+    return tip;
+  };
+  for (let i = 0; i < stems; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = 0.26 * Math.sqrt(rand());
+    const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
+    const [out, up, tone] = [0.08 + 0.3 * rand(), 0.55 + 0.45 * rand(), 0.75 + 0.5 * rand()];
+    twig(x, -0.08, z, a, out, up, 0.02, tone);
+    // Side twigs from part of the way up each stem.
+    for (let k = 0; k < side; k++) {
+      const t = 0.3 + 0.5 * rand();
+      const b = a + (rand() - 0.5) * 3.4;
+      twig(x + Math.cos(a) * out * t, -0.08 + up * t, z + Math.sin(a) * out * t, b, 0.1 + 0.2 * rand(), up * (0.2 + 0.3 * rand()), 0.012, tone);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(nrm), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 4));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
+  return g;
+}
+
+/**
+ * Dead grass standing out of the snow: seven loose tufts of thin blades spread over about 4 m, so one instance covers a stretch of ground.
+ * The blades are 1 m tall here and the instance's height makes them 20 to 55 cm.
+ */
+function buildTuftGeometry(bladeHalfM = 0.013, blades = 24): BufferGeometry {
+  const rand = shapeRandom(20231);
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const col: number[] = [];
+  const uvs: number[] = [];
+  const { u0, v0, u1, v1 } = ATLAS_UV.basaltMoss;
+  const [um, vm] = [(u0 + u1) / 2, (v0 + v1) / 2];
+  for (let t = 0; t < 7; t++) {
+    const around = rand() * Math.PI * 2;
+    const from = t === 0 ? 0 : 1.2 + 2.2 * rand();
+    const [cx, cz] = [Math.cos(around) * from, Math.sin(around) * from];
+    const size = 0.55 + 0.45 * rand();
+    for (let b = 0; b < blades; b++) {
+      const a = rand() * Math.PI * 2;
+      const [ca, sa] = [Math.cos(a), Math.sin(a)];
+      const root = 0.17 * Math.sqrt(rand());
+      const lean = root + (0.03 + 0.3 * rand() ** 1.5) * size;
+      const tall = (0.45 + 0.55 * rand()) * size;
+      const w = bladeHalfM;
+      const tone = 0.75 + 0.5 * rand();
+      const blade = [[ca * root + sa * w, -0.05, sa * root - ca * w, 0.45], [ca * root - sa * w, -0.05, sa * root + ca * w, 0.45], [ca * lean, tall, sa * lean, 1.1]] as const;
+      for (const [x, y, z, shade] of blade) {
+        pos.push(cx + x, y, cz + z);
+        nrm.push(ca * 0.3, 0.92, sa * 0.3);
+        uvs.push(um, vm);
+        col.push(shade * tone, shade * tone, shade * tone, 0.25 * Math.max(0, y));
+      }
+    }
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
@@ -334,33 +414,49 @@ function buildTussockGeometry(): BufferGeometry {
   return g;
 }
 
+/** Shares the rocks out over the three shapes: blocks, slabs, lava blocks. */
+export function splitRocks(buf: Float32Array, n: number): Float32Array[] {
+  const out: number[][] = [[], [], []];
+  for (let i = 0; i < n; i++) {
+    const o = i * COVER_STRIDE;
+    const pick = geomHash(Math.round(buf[o]! * 8) * 31 + Math.round(buf[o + 1]! * 8));
+    out[pick < 0.4 ? 0 : pick < 0.68 ? 1 : 2]!.push(...buf.subarray(o, o + COVER_STRIDE));
+  }
+  return out.map((a) => new Float32Array(a));
+}
+
 const COVER_PALETTE = {
   rock: [new Color('#26292e'), new Color('#474a4f')] as const,
   lavaMound: [new Color('#2a311e'), new Color('#42482c')] as const,
   scrub: [new Color('#27351b'), new Color('#444f29')] as const,
   tussock: [new Color('#3c3e24'), new Color('#554f30')] as const,
+  twigs: [new Color('#4a3a33'), new Color('#6b5344')] as const,
+  straw: [new Color('#6a5a3a'), new Color('#9a8455')] as const,
 };
 
 function makeCoverMaterial(
   sway: ReturnType<typeof newTreeSway>,
-  fadeRange: { value: Vector2 },
+  fadeRange: { value: Vector3 },
   withSway: boolean,
   alphaTestCards = false,
+  photo: { layer: number; topLayer: number; gain: number; mats: { tex: TslVal; on: TslVal } } | null = null,
+  straw = false,
 ): MeshStandardNodeMaterial {
   const uSway = uniform(sway.value);
   const uCoverFade = uniform(fadeRange.value);
   const mat = new MeshStandardNodeMaterial({
     roughness: 0.88,
     metalness: 0.0,
-    side: alphaTestCards ? DoubleSide : FrontSide,
+    side: alphaTestCards || straw ? DoubleSide : FrontSide,
   });
   mat.onBeforeRender = () => {
     uSway.value.copy(sway.value);
     uCoverFade.value.copy(fadeRange.value);
   };
 
-  const aSnowMix = attribute('aSnowMix', 'float');
-  const aCoverH = attribute('aCoverH', 'vec3'); // worldX, worldY(north), instanceHeight
+  const aLook = attribute('aSnowMix', 'vec2') as unknown as TslVal; // how snowy, yaw
+  const aSnowMix = aLook.x;
+  const aCoverH = attribute('aCoverH', 'vec4') as unknown as TslVal; // worldX, worldY(north), instanceHeight, instanceWidth
   const coverOrgXZ = vec2(aCoverH.x, aCoverH.y.negate());
 
   if (withSway) {
@@ -381,7 +477,7 @@ function makeCoverMaterial(
     mat.positionNode = applyPlanetCurvatureInstancedNode(positionLocal, coverOrgXZ, aCoverH.z);
   }
 
-  const vCoverPres = float(1.0).sub(smoothstep(uCoverFade.x, uCoverFade.y, distance(coverOrgXZ, cameraPosition.xz))).toVarying('vCoverPres');
+  const vCoverPres = float(1.0).sub(smoothstep(uCoverFade.x, uCoverFade.y, length(vec3(coverOrgXZ.sub(cameraPosition.xz), uCoverFade.z)))).toVarying('vCoverPres');
   const vSnow = aSnowMix.toVarying('vCoverSnow');
   const vCovUv = uv().toVarying('vCoverUv');
   const vCol = vertexColor();
@@ -389,6 +485,31 @@ function makeCoverMaterial(
   const cOcRel = positionWorld.sub(cameraPosition);
   const cTrueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
   const cloudVis = wxGroundSunVisNode(vec2(cOcRel.x, cOcRel.z.negate()), cTrueY).toVar();
+  // Photo of real rock, laid on from the side each face points to, in metres, so big and small rocks have the same grain.
+  const vMetres = positionGeometry.mul(vec3(aCoverH.w, aCoverH.z, aCoverH.w)).toVarying('vCoverM');
+  const vShift = fract(aCoverH.xy.mul(0.37)).mul(7.0).toVarying('vCoverShift');
+  const vObjNrm = normalGeometry.toVarying('vCoverN');
+  const vYaw = vec2(cos(aLook.y), sin(aLook.y)).toVarying('vCoverYaw');
+  /** `packed` reads the normal and roughness half of the photo, otherwise its colour. */
+  const readPhoto = (tex: TslVal, layers: { layer: number; topLayer: number }, packed: boolean): { t: TslVal; top: TslVal; side: TslVal } => {
+    const p = vMetres.add(vec3(vShift.x, 0, vShift.y)).div(ROCK_PHOTO_M).toVar();
+    const [px, py] = [dFdx(p).toVar(), dFdy(p).toVar()];
+    const n = abs(vObjNrm).toVar();
+    const top = step(max(n.x, n.z), n.y).toVar();
+    const side = step(n.z, n.x).toVar(); // 1 = seen along x
+    const pick = (v: TslVal): TslVal => mix(mix(v.xy, v.zy, side), v.xz, top) as unknown as TslVal;
+    const layer = int(mix(float(layers.layer), float(layers.topLayer), top).add(packed ? MATERIAL_LAYER_COUNT + 0.5 : 0.5));
+    return { t: texArrayGrad(tex as never, pick(p as unknown as TslVal), layer as unknown as TslVal, pick(px as unknown as TslVal), pick(py as unknown as TslVal)).toVar(), top, side };
+  };
+  if (photo) {
+    mat.normalNode = Fn(() => {
+      const { t, top, side } = readPhoto(photo.mats.tex, photo, true);
+      const b = t.xy.mul(2.0).sub(1.0).mul(vec2(1, -1)).mul(photo.mats.on).mul(ROCK_BUMP).toVar(); // the photo's green points up its picture
+      const o = mix(mix(vec3(b.x, b.y, 0), vec3(0, b.y, b.x), side), vec3(b.x, 0, b.y), top).toVar();
+      const w = vec3(o.x.mul(vYaw.x).add(o.z.mul(vYaw.y)), o.y, o.z.mul(vYaw.x).sub(o.x.mul(vYaw.y)));
+      return normalize(cameraViewMatrix.mul(vec4(normalize(normalWorldGeometry.add(w)), 0)).xyz);
+    })() as never;
+  }
   mat.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.18, 1.0, cloudVis))) as never;
 
   mat.colorNode = Fn(() => {
@@ -403,8 +524,18 @@ function makeCoverMaterial(
     // un-tint pure alpine snow dusting so dark volcanic palette doesn't muddy bright snow caps.
     const instCol = varyingProperty('vec3', 'vInstanceColor');
     const snowUntint = vec3(0.86, 0.90, 0.95).div(max(instCol, vec3(0.02)));
-    const snowW = clamp(vSnow.mul(vCol.a).mul(0.92), 0.0, 0.92);
-    const texturedRgb = vCol.rgb.mul(texSample.rgb).mul(detailSample.b).mul(1.16);
+    // Rocks and mounds carry as much snow on top as the roofs do.
+    const snowHere = alphaTestCards || straw || withSway ? vSnow : max(vSnow, climateTslUniforms.roofSnow.mul(0.95));
+    const snowW = clamp(snowHere.mul(vCol.a).mul(0.92), 0.0, 0.92);
+    const texturedRgb = vCol.rgb.mul(texSample.rgb).mul(detailSample.b).mul(1.16).toVar();
+    // Dead grass takes its colour from the blade itself: the plant picture would turn it green.
+    if (straw) texturedRgb.assign(vCol.rgb);
+    if (photo) {
+      const { t } = readPhoto(photo.mats.tex, photo, false);
+      // The photo's own colour, a little towards this rock's tint; divided by that tint because the material multiplies it in.
+      const stone = pow(t.rgb, vec3(2.2)).mul(photo.gain).mul(vCol.rgb).mul(mix(vec3(1.0), instCol.div(max(dot(instCol, vec3(0.333)), 0.01)), 0.5));
+      texturedRgb.assign(mix(texturedRgb, stone.div(max(instCol, vec3(0.02))), photo.mats.on));
+    }
     const covCol = mix(texturedRgb, snowUntint, snowW).mul(wxCloudShadowTintNode(cloudVis)).toVar();
 
     if (alphaTestCards || withSway) {
@@ -413,7 +544,7 @@ function makeCoverMaterial(
         .mul(clamp(wxTslUniforms.light.y, 0.0, 1.0))
         .mul(cloudVis)
         .mul(0.38);
-      covCol.addAssign(covCol.mul(vec3(0.65, 0.85, 0.25)).mul(sss));
+      covCol.addAssign(covCol.mul(straw ? vec3(0.7, 0.6, 0.3) : vec3(0.65, 0.85, 0.25)).mul(sss));
     }
 
     const covWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
@@ -437,23 +568,16 @@ export class WorldGroundCover {
   readonly group = new Group();
   private sway = newTreeSway();
   private rangeFar: number;
-  private rangeNear: number;
   private density: number;
-  private fadeMain: { value: Vector2 };
-  private fadeTussock: { value: Vector2 };
-  private rockGeo: BufferGeometry;
-  private moundGeo: BufferGeometry;
-  private scrubGeo: BufferGeometry;
-  private tussockGeo: BufferGeometry;
-  private rockMat: MeshStandardNodeMaterial;
-  private moundMat: MeshStandardNodeMaterial;
-  private scrubMat: MeshStandardNodeMaterial;
-  private tussockMat: MeshStandardNodeMaterial;
-  private patches = new Map<string, CoverPatch>();
-  private pools: [CoverPool, CoverPool, CoverPool, CoverPool];
+  private rings: CoverRing[] = [];
+  private pools = new Map<CoverKind, CoverPool>();
+  private rockPhoto = { tex: texture(placeholderMaterialArray()), on: uniform(0) };
   private poolOriginX = Number.NaN;
   private poolOriginY = Number.NaN;
   private stat: GroundCoverStats = { patches: 0, drawn: 0, instances: 0, triangles: 0 };
+
+  /** Keeps rocks and bushes off the roads the ground shader draws (RoadMap.onRoad). */
+  onRoad: ((x: number, y: number) => boolean) | null = null;
 
   constructor(
     private data: LoadedWorld | null,
@@ -463,41 +587,90 @@ export class WorldGroundCover {
     profile: SceneryProfile = SCENERY_PROFILES.medium,
     _weatherUniforms?: WeatherUniforms,
     private airfieldMask?: AirfieldSurfaceMask,
+    private snowlineM?: number,
   ) {
     void _weatherUniforms;
+    let rangeNear: number;
+    let rangeSmall = 0; // loose stones and grass tufts: not on Low
     // Range & density tuned per scenery tier so frame rate stays locked high.
     if (profile.level === 'low') {
       this.rangeFar = 680;
-      this.rangeNear = 460;
+      rangeNear = 460;
       this.density = 0.55;
     } else if (profile.level === 'high') {
       this.rangeFar = 1450;
-      this.rangeNear = 960;
+      rangeNear = 960;
+      rangeSmall = 420;
       this.density = 1.3;
     } else {
       this.rangeFar = 1080;
-      this.rangeNear = 720;
+      rangeNear = 720;
+      rangeSmall = 300;
       this.density = 1.0;
     }
-    this.fadeMain = { value: new Vector2(this.rangeFar * 0.78, this.rangeFar) };
-    this.fadeTussock = { value: new Vector2(this.rangeNear * 0.72, this.rangeNear) };
+    this.rangeNear = rangeNear;
+    // From, to, and the camera's height above the ground: from high up everything is far away.
+    const fadeMain = { value: new Vector3(this.rangeFar * 0.78, this.rangeFar, 0) };
+    const fadeTussock = { value: new Vector3(rangeNear * 0.72, rangeNear, 0) };
+    const fadeSmall = { value: new Vector3(rangeSmall * 0.6, rangeSmall, 0) };
+    this.fades = [fadeMain.value, fadeTussock.value, fadeSmall.value];
+    const rich = rangeSmall > 0;
+    this.companions = rich;
 
-    this.rockGeo = buildRockGeometry();
-    this.moundGeo = buildLavaMoundGeometry();
-    this.scrubGeo = buildScrubGeometry();
-    this.tussockGeo = buildTussockGeometry();
+    const mats = { tex: this.rockPhoto.tex as unknown as TslVal, on: this.rockPhoto.on as unknown as TslVal };
+    const photo = (layer: number, topLayer: number, gain: number) => (rich ? { layer, topLayer, gain, mats } : null);
+    const rock = (i: number, detail?: number): BufferGeometry => {
+      const g = buildRockShape(ROCK_SHAPES[i]!, detail);
+      assignBasaltUvs(g);
+      return g;
+    };
+    const solid = (fade: { value: Vector3 }, p: ReturnType<typeof photo>) => makeCoverMaterial(this.sway, fade, false, false, p);
+    const add = (kind: CoverKind, geo: BufferGeometry, mat: MeshStandardNodeMaterial, cap: number) =>
+      this.pools.set(kind, this.createPool(kind, geo, mat, cap));
+    const rockMat = solid(fadeMain, photo(PHOTO.rock, PHOTO.rock, 2.4));
+    add(KIND.block, rock(0, rich ? undefined : 1), rockMat, 6144);
+    add(KIND.lava, rock(2, rich ? undefined : 1), rockMat, 6144);
+    add(KIND.slab, rock(1, rich ? undefined : 1), rich ? solid(fadeMain, photo(PHOTO.ledge, PHOTO.rock, 1.1)) : rockMat, 6144);
+    add(KIND.mound, buildLavaMoundGeometry(), solid(fadeMain, photo(PHOTO.rock, PHOTO.moss, 1.5)), 12288);
+    // With snow on low ground it is winter: the birches are bare.
+    this.winter = (snowlineM ?? 690) < 450;
+    add(KIND.scrub, this.winter ? buildBareScrubGeometry() : buildScrubGeometry(), makeCoverMaterial(this.sway, fadeMain, profile.treeSway, !this.winter, null, this.winter), 12288);
+    const straw = this.winter && rich;
+    add(KIND.tussock, straw ? buildTuftGeometry(0.007) : buildTussockGeometry(), makeCoverMaterial(this.sway, fadeTussock, profile.treeSway, false, null, straw), 12288);
+    if (rich) {
+      const simple = (kind: CoverKind, geo: BufferGeometry): void => {
+        const near = this.pools.get(kind)!;
+        this.simple.set(kind, this.createPool(kind, geo, near.mat, near.cap));
+      };
+      simple(KIND.block, rock(0, 1));
+      simple(KIND.lava, rock(2, 1));
+      simple(KIND.slab, rock(1, 1));
+      simple(KIND.mound, buildLavaMoundGeometry(1));
+      if (this.winter) simple(KIND.scrub, buildBareScrubGeometry(12, 1, 2.4));
+      if (straw) simple(KIND.tussock, buildTuftGeometry(0.016, 6));
+    }
+    this.rings.push({ patchM: COVER_PATCH_M, rangeM: this.rangeFar, simpleM: rich ? SIMPLE_M : 0, kinds: WIDE_KINDS, patches: new Map(), shade: rich ? new GroundShade(this.rangeFar * 0.55, 8192) : null, fill: (px, py) => this.fillWide(px, py) });
+    if (rich) {
+      add(KIND.stone, rock(0, 1), solid(fadeSmall, photo(PHOTO.rock, PHOTO.rock, 2.4)), 8192);
+      add(KIND.tuft, buildTuftGeometry(), makeCoverMaterial(this.sway, fadeSmall, profile.treeSway, false, null, true), 8192);
+      const near = this.pools.get(KIND.tuft)!;
+      this.simple.set(KIND.tuft, this.createPool(KIND.tuft, buildTuftGeometry(0.032, 8), near.mat, near.cap));
+      this.rings.push({ patchM: NEAR_PATCH_M, rangeM: rangeSmall, simpleM: SIMPLE_TUFT_M, kinds: NEAR_KINDS, patches: new Map(), shade: new GroundShade(rangeSmall * 0.8, 8192), fill: (px, py) => this.fillNear(px, py) });
+    }
+    for (const ring of this.rings) if (ring.shade) this.group.add(ring.shade.mesh);
+  }
 
-    this.rockMat = makeCoverMaterial(this.sway, this.fadeMain, false, false);
-    this.moundMat = makeCoverMaterial(this.sway, this.fadeMain, false, false);
-    this.scrubMat = makeCoverMaterial(this.sway, this.fadeMain, profile.treeSway, true);
-    this.tussockMat = makeCoverMaterial(this.sway, this.fadeTussock, profile.treeSway, false);
+  private rangeNear: number;
+  private fades: Vector3[];
+  /** The same kinds in fewer triangles, for patches that are far away. */
+  private simple = new Map<CoverKind, CoverPool>();
+  private companions = false;
+  private winter = false;
 
-    this.pools = [
-      this.createPool(0, this.rockGeo, this.rockMat, 12288),
-      this.createPool(1, this.moundGeo, this.moundMat, 12288),
-      this.createPool(2, this.scrubGeo, this.scrubMat, 12288),
-      this.createPool(3, this.tussockGeo, this.tussockMat, 12288),
-    ];
+  /** The ground's photo materials, once they have loaded; off when the player turns them off. */
+  setMaterials(m: CoverMaterials): void {
+    if (m.on) this.rockPhoto.tex.value = m.texture;
+    this.rockPhoto.on.value = m.on ? 1 : 0;
   }
 
   private createPool(kind: CoverKind, baseGeo: BufferGeometry, mat: MeshStandardNodeMaterial, cap: number): CoverPool {
@@ -506,8 +679,8 @@ export class WorldGroundCover {
     geo.setAttribute('normal', baseGeo.getAttribute('normal'));
     geo.setAttribute('color', baseGeo.getAttribute('color'));
     geo.setAttribute('uv', baseGeo.getAttribute('uv'));
-    const snowAttr = new InstancedBufferAttribute(new Float32Array(cap), 1);
-    const coverHAttr = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    const snowAttr = new InstancedBufferAttribute(new Float32Array(cap * 2), 2);
+    const coverHAttr = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     geo.setAttribute('aSnowMix', snowAttr);
     geo.setAttribute('aCoverH', coverHAttr);
     const mesh = new InstancedMesh(geo, mat, cap);
@@ -515,6 +688,7 @@ export class WorldGroundCover {
     mesh.count = 0;
     mesh.frustumCulled = false;
     mesh.visible = false;
+    mesh.receiveShadow = true;
     this.group.add(mesh);
     return {
       kind,
@@ -529,14 +703,14 @@ export class WorldGroundCover {
     };
   }
 
-  private ensurePoolCap(kind: CoverKind, needed: number): CoverPool {
-    const cur = this.pools[kind];
+  private ensurePoolCap(pools: Map<CoverKind, CoverPool>, kind: CoverKind, needed: number): CoverPool {
+    const cur = pools.get(kind)!;
     if (needed <= cur.cap) return cur;
     this.group.remove(cur.mesh);
     cur.geo.dispose();
     cur.mesh.dispose();
     const next = this.createPool(kind, cur.baseGeo, cur.mat, Math.max(cur.cap * 2, needed));
-    this.pools[kind] = next;
+    pools.set(kind, next);
     return next;
   }
 
@@ -555,8 +729,8 @@ export class WorldGroundCover {
     if (count === 0) return null;
     const matrices = new Float32Array(count * 16);
     const colors = new Float32Array(count * 3);
-    const snow = new Float32Array(count);
-    const coverH = new Float32Array(count * 3);
+    const snow = new Float32Array(count * 2);
+    const coverH = new Float32Array(count * 4);
     const tmp = new Color();
     const [dark, light] = palette;
 
@@ -569,10 +743,12 @@ export class WorldGroundCover {
       const ht = buf[o + 4]!;
       const yaw = buf[o + 5]!;
       const tint = buf[o + 6]!;
-      snow[i] = buf[o + 7]!;
-      coverH[i * 3] = wx;
-      coverH[i * 3 + 1] = wy;
-      coverH[i * 3 + 2] = ht;
+      snow[i * 2] = buf[o + 7]!;
+      snow[i * 2 + 1] = yaw;
+      coverH[i * 4] = wx;
+      coverH[i * 4 + 1] = wy;
+      coverH[i * 4 + 2] = ht;
+      coverH[i * 4 + 3] = w;
 
       const cs = Math.cos(yaw);
       const sn = Math.sin(yaw);
@@ -580,7 +756,7 @@ export class WorldGroundCover {
       matrices[k] = cs * w; matrices[k + 1] = 0; matrices[k + 2] = -sn * w; matrices[k + 3] = 0;
       matrices[k + 4] = 0; matrices[k + 5] = ht; matrices[k + 6] = 0; matrices[k + 7] = 0;
       matrices[k + 8] = sn * w; matrices[k + 9] = 0; matrices[k + 10] = cs * w; matrices[k + 11] = 0;
-      matrices[k + 12] = wx; matrices[k + 13] = h - 0.12; matrices[k + 14] = -wy; matrices[k + 15] = 1;
+      matrices[k + 12] = wx; matrices[k + 13] = h - SINK_M[kind]!; matrices[k + 14] = -wy; matrices[k + 15] = 1;
 
       tmp.copy(dark).lerp(light, tint);
       colors[i * 3] = tmp.r;
@@ -588,79 +764,108 @@ export class WorldGroundCover {
       colors[i * 3 + 2] = tmp.b;
     }
 
-    return { kind, count, matrices, colors, snow, coverH };
+    const strength = this.companions ? (SHADE_STRENGTH[kind] ?? 0) : 0;
+    let shade: Float32Array | null = null;
+    if (strength > 0) {
+      const { heightAt } = this.patchInput(0, 0);
+      shade = new Float32Array(count * SHADE_FLOATS);
+      for (let i = 0; i < count; i++) {
+        const o = i * COVER_STRIDE;
+        const [x, y, h] = [buf[o]!, buf[o + 1]!, buf[o + 2]!];
+        // Rocks are about 0.8 of their nominal height above the ground.
+        shade.set([x, h, -y, buf[o + 3]! * 0.42, buf[o + 4]! * 0.8, (heightAt(x + 3, y) - h) / 3, (heightAt(x, y + 3) - h) / 3, strength], i * SHADE_FLOATS);
+      }
+    }
+    return { kind, count, matrices, colors, snow, coverH, shade };
   }
 
-  private fillPatch(px: number, py: number): CoverPatch {
-    const x0 = px * COVER_PATCH_M;
-    const y0 = py * COVER_PATCH_M;
-    const cx = x0 + COVER_PATCH_M * 0.5;
-    const cy = y0 + COVER_PATCH_M * 0.5;
+  private patchInput(x0: number, y0: number): CoverPatchInput {
     const g = this.data?.grid ?? null;
     const fMap = this.fields;
     const smooth = (x: number, y: number) => this.sim.groundHeight(x, y);
-
-    const plan = generateGroundCoverPatch({
+    return {
       x0,
       y0,
       heightAt: g ? (x, y) => meshHeightAt(g, smooth, x, y) : smooth,
       landByteAt: g && fMap ? (x, y) => sampleLandByte(x, y, g, fMap) : undefined,
       density: this.density,
+      companions: this.companions,
+      snowlineM: this.snowlineM,
       exclusions: this.airfieldMask ? undefined : this.exclusions,
-      isExcluded: this.airfieldMask ? (x, y) => this.airfieldMask!.isClearedForObstacles(x, y) : undefined,
-    });
-
-    const kinds: Array<CoverKindData | null> = [
-      this.buildKindData(0, plan.rock, plan.nRock, COVER_PALETTE.rock),
-      this.buildKindData(1, plan.lavaMound, plan.nLavaMound, COVER_PALETTE.lavaMound),
-      this.buildKindData(2, plan.scrub, plan.nScrub, COVER_PALETTE.scrub),
-      this.buildKindData(3, plan.tussock, plan.nTussock, COVER_PALETTE.tussock),
-    ];
-
-    return { px, py, cx, cy, kinds, visible: true, empty: kinds.every((k) => k === null) };
+      isExcluded: this.airfieldMask || this.onRoad ? (x, y) => (this.airfieldMask?.isClearedForObstacles(x, y) ?? false) || (this.onRoad?.(x, y) ?? false) : undefined,
+    };
   }
 
-  private rebuildPools(ox: number, oy: number): void {
-    const counts: [number, number, number, number] = [0, 0, 0, 0];
-    for (const patch of this.patches.values()) {
-      if (!patch.visible || patch.empty) continue;
-      for (const kd of patch.kinds) {
-        if (kd) counts[kd.kind] += kd.count;
-      }
+  private fillWide(px: number, py: number): Array<CoverKindData | null> {
+    const plan = generateGroundCoverPatch(this.patchInput(px * COVER_PATCH_M, py * COVER_PATCH_M));
+    const [block, slab, lava] = splitRocks(plan.rock, plan.nRock);
+    return [
+      this.buildKindData(KIND.block, block!, block!.length / COVER_STRIDE, COVER_PALETTE.rock),
+      this.buildKindData(KIND.slab, slab!, slab!.length / COVER_STRIDE, COVER_PALETTE.rock),
+      this.buildKindData(KIND.lava, lava!, lava!.length / COVER_STRIDE, COVER_PALETTE.rock),
+      this.buildKindData(KIND.mound, plan.lavaMound, plan.nLavaMound, COVER_PALETTE.lavaMound),
+      this.buildKindData(KIND.scrub, plan.scrub, plan.nScrub, this.winter ? COVER_PALETTE.twigs : COVER_PALETTE.scrub),
+      this.buildKindData(KIND.tussock, plan.tussock, plan.nTussock, this.winter && this.companions ? COVER_PALETTE.straw : COVER_PALETTE.tussock),
+    ];
+  }
+
+  private fillNear(px: number, py: number): Array<CoverKindData | null> {
+    const plan = generateNearCoverPatch(this.patchInput(px * NEAR_PATCH_M, py * NEAR_PATCH_M));
+    return [
+      this.buildKindData(KIND.stone, plan.stone, plan.nStone, COVER_PALETTE.rock),
+      this.buildKindData(KIND.tuft, plan.tuft, plan.nTuft, COVER_PALETTE.straw),
+    ];
+  }
+
+  private rebuildPools(ring: CoverRing, ox: number, oy: number): void {
+    if (ring.shade) {
+      const parts: Float32Array[] = [];
+      for (const patch of ring.patches.values()) if (patch.visible && patch.close) for (const kd of patch.kinds) if (kd?.shade) parts.push(kd.shade);
+      ring.shade.set(parts, ox, -oy);
     }
-    for (const kind of [0, 1, 2, 3] as const) {
-      const total = counts[kind];
-      const pool = this.ensurePoolCap(kind, total);
-      const dstMat = pool.mesh.instanceMatrix.array as Float32Array;
-      const dstCol = pool.mesh.instanceColor!.array as Float32Array;
-      const dstSnow = pool.snowAttr.array as Float32Array;
-      const dstCoverH = pool.coverHAttr.array as Float32Array;
-      let off = 0;
-      if (total > 0) {
-        for (const patch of this.patches.values()) {
-          if (!patch.visible || patch.empty) continue;
-          const kd = patch.kinds[kind];
-          if (!kd) continue;
-          dstMat.set(kd.matrices, off * 16);
-          for (let i = 0; i < kd.count; i++) {
-            const base = (off + i) * 16;
-            dstMat[base + 12]! -= ox;
-            dstMat[base + 14]! += oy;
-          }
-          dstCol.set(kd.colors, off * 3);
-          dstSnow.set(kd.snow, off);
-          dstCoverH.set(kd.coverH, off * 3);
-          off += kd.count;
-        }
-        pool.mesh.instanceMatrix.needsUpdate = true;
-        pool.mesh.instanceColor!.needsUpdate = true;
-        pool.snowAttr.needsUpdate = true;
-        pool.coverHAttr.needsUpdate = true;
+    for (const kind of ring.kinds) {
+      const near: CoverKindData[] = [];
+      const far: CoverKindData[] = [];
+      const simple = this.simple.has(kind);
+      for (const patch of ring.patches.values()) {
+        if (!patch.visible || patch.empty || (kind === KIND.tussock && !patch.close)) continue;
+        const kd = patch.kinds.find((k) => k?.kind === kind);
+        if (kd) (simple && patch.far ? far : near).push(kd);
       }
-      pool.mesh.position.set(ox, 0, -oy);
-      pool.mesh.count = total;
-      pool.mesh.visible = total > 0;
+      this.fillPool(this.pools, kind, near, ox, oy);
+      if (simple) this.fillPool(this.simple, kind, far, ox, oy);
     }
+  }
+
+  private fillPool(pools: Map<CoverKind, CoverPool>, kind: CoverKind, data: readonly CoverKindData[], ox: number, oy: number): void {
+    const total = data.reduce((sum, kd) => sum + kd.count, 0);
+    const pool = this.ensurePoolCap(pools, kind, total);
+    const dstMat = pool.mesh.instanceMatrix.array as Float32Array;
+    const dstCol = pool.mesh.instanceColor!.array as Float32Array;
+    const dstSnow = pool.snowAttr.array as Float32Array;
+    const dstCoverH = pool.coverHAttr.array as Float32Array;
+    let off = 0;
+    for (const kd of data) {
+      dstMat.set(kd.matrices, off * 16);
+      for (let i = 0; i < kd.count; i++) {
+        const base = (off + i) * 16;
+        dstMat[base + 12]! -= ox;
+        dstMat[base + 14]! += oy;
+      }
+      dstCol.set(kd.colors, off * 3);
+      dstSnow.set(kd.snow, off * 2);
+      dstCoverH.set(kd.coverH, off * 4);
+      off += kd.count;
+    }
+    if (total > 0) {
+      pool.mesh.instanceMatrix.needsUpdate = true;
+      pool.mesh.instanceColor!.needsUpdate = true;
+      pool.snowAttr.needsUpdate = true;
+      pool.coverHAttr.needsUpdate = true;
+    }
+    pool.mesh.position.set(ox, 0, -oy);
+    pool.mesh.count = total;
+    pool.mesh.visible = total > 0;
   }
 
   /** Stream ground cover patches around the camera. At most `maxNew` patches are built per frame to prevent hitches. */
@@ -672,43 +877,60 @@ export class WorldGroundCover {
     const leadY = (vel?.vy ?? 0) * 1.1;
     const sector = camFwd ? quantizeHeadingSector(camFwd.x, -camFwd.z) : null;
     const altAgl = (camera.y ?? 0) - this.sim.groundHeight(cx, cy);
-    if (altAgl > this.rangeFar + 400) {
-      for (const patch of this.patches.values()) patch.visible = false;
-      for (const pool of this.pools) pool.mesh.visible = false;
-      this.stat = { patches: this.patches.size, drawn: 0, instances: 0, triangles: 0 };
+    for (const fade of this.fades) fade.z = Math.max(0, altAgl);
+    if (altAgl > this.rangeFar) {
+      for (const ring of this.rings) for (const patch of ring.patches.values()) patch.visible = false;
+      for (const pools of [this.pools, this.simple]) for (const pool of pools.values()) pool.mesh.visible = false;
+      for (const ring of this.rings) if (ring.shade) ring.shade.mesh.visible = false;
+      this.stat = { patches: 0, drawn: 0, instances: 0, triangles: 0 };
       return;
     }
 
-    let dirty = false;
+    let moved = false;
     if (!Number.isFinite(this.poolOriginX) || Math.abs(cx - this.poolOriginX) > 10000 || Math.abs(cy - this.poolOriginY) > 10000) {
       this.poolOriginX = Math.round(cx / 10000) * 10000;
       this.poolOriginY = Math.round(cy / 10000) * 10000;
-      dirty = true;
+      moved = true;
     }
+    this.stat = { patches: 0, drawn: 0, instances: 0, triangles: 0 };
+    for (const ring of this.rings) {
+      if (this.updateRing(ring, cx, cy, Math.max(0, altAgl), leadX, leadY, sector, maxNew) || moved) this.rebuildPools(ring, this.poolOriginX, this.poolOriginY);
+    }
+  }
 
-    const rCells = Math.ceil((this.rangeFar + COVER_PATCH_M * 0.5) / COVER_PATCH_M);
-    const pxc = Math.floor(cx / COVER_PATCH_M);
-    const pyc = Math.floor(cy / COVER_PATCH_M);
+  /** Streams one set of patches; true when what is drawn has changed. */
+  private updateRing(ring: CoverRing, cx: number, cy: number, above: number, leadX: number, leadY: number, sector: ReturnType<typeof quantizeHeadingSector> | null, maxNew: number): boolean {
+    const { patchM, rangeM, patches } = ring;
+    let dirty = false;
+    const rCells = Math.ceil((rangeM + patchM * 0.5) / patchM);
+    const pxc = Math.floor(cx / patchM);
+    const pyc = Math.floor(cy / patchM);
     const wanted: Array<{ id: string; px: number; py: number; d: number }> = [];
-
-    let drawn = 0;
-    let instances = 0;
-    let triangles = 0;
+    const count = (patch: CoverPatch): void => {
+      for (const kd of patch.kinds) {
+        if (!kd) continue;
+        this.stat.drawn++;
+        this.stat.instances += kd.count;
+        if (kd.kind === KIND.tussock && !patch.close) continue;
+        this.stat.triangles += kd.count * ((patch.far ? this.simple.get(kd.kind) : undefined) ?? this.pools.get(kd.kind)!).tris;
+      }
+    };
+    const edgeDistance = (px: number, py: number): number => Math.hypot(
+      above,
+      Math.max(Math.abs(cx - (px + 0.5) * patchM) - patchM * 0.5, 0),
+      Math.max(Math.abs(cy - (py + 0.5) * patchM) - patchM * 0.5, 0),
+    );
 
     for (let dy = -rCells; dy <= rCells; dy++) {
       for (let dx = -rCells; dx <= rCells; dx++) {
         const px = pxc + dx;
         const py = pyc + dy;
-        const bcx = (px + 0.5) * COVER_PATCH_M;
-        const bcy = (py + 0.5) * COVER_PATCH_M;
-        const d = Math.hypot(
-          Math.max(Math.abs(cx - bcx) - COVER_PATCH_M * 0.5, 0),
-          Math.max(Math.abs(cy - bcy) - COVER_PATCH_M * 0.5, 0),
-        );
-        if (d > this.rangeFar) continue;
-        const inView = sector ? isBatchInViewSector(bcx - cx, bcy - cy, COVER_PATCH_M * 0.71, sector.fwdE, sector.fwdN, 300) : true;
+        if (edgeDistance(px, py) > rangeM) continue;
+        const bcx = (px + 0.5) * patchM;
+        const bcy = (py + 0.5) * patchM;
+        const inView = sector ? isBatchInViewSector(bcx - cx, bcy - cy, patchM * 0.71, sector.fwdE, sector.fwdN, 300) : true;
         const id = `${px}:${py}`;
-        const existing = this.patches.get(id);
+        const existing = patches.get(id);
         if (!inView) {
           if (existing?.visible) {
             existing.visible = false;
@@ -717,61 +939,55 @@ export class WorldGroundCover {
           continue;
         }
         if (!existing) {
-          // Prioritize patches in front of a fast-moving jet
-          const dSort = Math.hypot(bcx - (cx + leadX), bcy - (cy + leadY));
-          wanted.push({ id, px, py, d: dSort });
+          // Patches in front of a fast jet come first.
+          wanted.push({ id, px, py, d: Math.hypot(bcx - (cx + leadX), bcy - (cy + leadY)) });
           continue;
         }
         if (!existing.visible) {
           existing.visible = true;
           if (!existing.empty) dirty = true;
         }
-        for (const kd of existing.kinds) {
-          if (!kd) continue;
-          drawn++;
-          instances += kd.count;
-          triangles += kd.count * this.pools[kd.kind].tris;
+        // A little slack each way, so a patch on the line does not change its shapes back and forth.
+        const d = edgeDistance(px, py);
+        const far = ring.simpleM > 0 && d > ring.simpleM + (existing.far ? -30 : 30);
+        const close = d < this.rangeNear + (existing.close ? 30 : 0);
+        if (far !== existing.far || close !== existing.close) {
+          existing.far = far;
+          existing.close = close;
+          if (!existing.empty) dirty = true;
         }
+        count(existing);
       }
     }
 
     wanted.sort((a, b) => a.d - b.d);
-    for (let i = 0; i < wanted.length && i < maxNew; i++) {
-      const w = wanted[i]!;
-      const patch = this.fillPatch(w.px, w.py);
-      this.patches.set(w.id, patch);
+    for (const w of wanted.slice(0, maxNew)) {
+      const kinds = ring.fill(w.px, w.py);
+      const patch: CoverPatch = { px: w.px, py: w.py, kinds, visible: true, empty: kinds.every((k) => k === null), far: ring.simpleM > 0 && edgeDistance(w.px, w.py) > ring.simpleM, close: edgeDistance(w.px, w.py) < this.rangeNear };
+      patches.set(w.id, patch);
       if (!patch.empty) dirty = true;
-      for (const kd of patch.kinds) {
-        if (!kd) continue;
-        drawn++;
-        instances += kd.count;
-        triangles += kd.count * this.pools[kd.kind].tris;
-      }
+      count(patch);
     }
 
     // Hide patches beyond range and release ones far behind the aircraft.
-    const dropDist = this.rangeFar * 1.55 + COVER_PATCH_M;
-    for (const [id, patch] of this.patches) {
-      const d = Math.hypot(
-        Math.max(Math.abs(cx - patch.cx) - COVER_PATCH_M * 0.5, 0),
-        Math.max(Math.abs(cy - patch.cy) - COVER_PATCH_M * 0.5, 0),
-      );
+    const dropDist = rangeM * 1.55 + patchM;
+    for (const [id, patch] of patches) {
+      const d = edgeDistance(patch.px, patch.py);
       if (d > dropDist) {
         if (patch.visible && !patch.empty) dirty = true;
-        this.patches.delete(id);
-      } else if (d > this.rangeFar && patch.visible) {
+        patches.delete(id);
+      } else if (d > rangeM && patch.visible) {
         patch.visible = false;
         if (!patch.empty) dirty = true;
       }
     }
-
-    if (dirty) this.rebuildPools(this.poolOriginX, this.poolOriginY);
-    this.stat = { patches: this.patches.size, drawn, instances, triangles };
+    this.stat.patches += patches.size;
+    return dirty;
   }
 
   /** Build all ground cover patches around the starting point before the first frame. */
   prime(x: number, y: number): void {
-    this.update({ x, y: this.sim.groundHeight(x, y) + 50, z: -y }, 100);
+    this.update({ x, y: this.sim.groundHeight(x, y) + 50, z: -y }, 400);
   }
 
   stats(): GroundCoverStats {

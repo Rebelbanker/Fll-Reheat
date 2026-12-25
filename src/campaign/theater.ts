@@ -5,6 +5,76 @@ import type { GroundTarget, GroundTargetType } from '../sim';
 
 export type DifficultyId = 'cadet' | 'normal' | 'veteran' | 'ace';
 
+export type CampaignTempoId = 'easy' | 'standard' | 'hard' | 'onslaught';
+
+export interface CampaignTempoPreset {
+  id: CampaignTempoId;
+  label: string;
+  blurb: string;
+  /** Baseline campaign hour when NATO Marine port sealift arrives (Standard = 48h). */
+  natoReliefBaseHour: number;
+  /** Multiplier on Soviet Route 1 advance speed (Easy 0.72 .. Onslaught 1.32). */
+  sovietAdvanceScale: number;
+  /** Multiplier on Soviet amphibious offload & airhead staging intervals (>1 slower, <1 faster). */
+  sovietClockScale: number;
+  /** Multiplier on the starting weapon stock and each delivery, in theaters with `timedDeliveries`. */
+  depotScale: number;
+  /** Ready TSR-2s at the start (of 16), in theaters with `timedDeliveries`. Iceland always starts with all of them. */
+  startingAirframes: number;
+  /** Multiplier on Soviet forward-staged airhead fighter/CAS counts. */
+  sovietAirheadCountScale: number;
+}
+
+export const CAMPAIGN_TEMPO_PRESETS: readonly CampaignTempoPreset[] = [
+  {
+    id: 'easy',
+    label: 'Easy (Light Probe)',
+    blurb: 'Early NATO sealift relief (33h), slower Soviet Route 1 advance, offload waves and supply convoys.',
+    natoReliefBaseHour: 33,
+    sovietAdvanceScale: 0.72,
+    sovietClockScale: 1.35,
+    depotScale: 1.35,
+    startingAirframes: 16,
+    sovietAirheadCountScale: 0.75,
+  },
+  {
+    id: 'standard',
+    label: 'Standard (1986 Historical)',
+    blurb: 'Baseline Operation Northern Watch clock: 48h NATO Marine sealift ETA and historical VDV/DESO wave timing.',
+    natoReliefBaseHour: 48,
+    sovietAdvanceScale: 1.0,
+    sovietClockScale: 1.0,
+    depotScale: 1.0,
+    startingAirframes: 14,
+    sovietAirheadCountScale: 1.0,
+  },
+  {
+    id: 'hard',
+    label: 'Hard (Heavy Surge)',
+    blurb: 'Delayed NATO relief (54h), faster Soviet Route 1 spearheads, airfield staging and supply convoys.',
+    natoReliefBaseHour: 54,
+    sovietAdvanceScale: 1.16,
+    sovietClockScale: 0.82,
+    depotScale: 0.85,
+    startingAirframes: 12,
+    sovietAirheadCountScale: 1.2,
+  },
+  {
+    id: 'onslaught',
+    label: 'Full Onslaught (Red Storm)',
+    blurb: 'Maximum Soviet operational tempo: rapid offload waves, dense staged fighter airheads and 60h relief.',
+    natoReliefBaseHour: 60,
+    sovietAdvanceScale: 1.32,
+    sovietClockScale: 0.68,
+    depotScale: 0.70,
+    startingAirframes: 10,
+    sovietAirheadCountScale: 1.4,
+  },
+];
+
+export const campaignTempoById = (id?: string): CampaignTempoPreset =>
+  CAMPAIGN_TEMPO_PRESETS.find((t) => t.id === id) ?? CAMPAIGN_TEMPO_PRESETS[1]!;
+
 export interface DifficultyPreset {
   id: DifficultyId;
   label: string;
@@ -106,7 +176,7 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
     day: 1,
     phase: 'Phase 1 · Opening Blow',
     title: 'Iron Hand — Forward Soviet SAM Battery',
-    role: 'SEAD · BAC TSR-2 GR.2 (ALARM + Sky Shadow)',
+    role: 'SEAD · BAC TSR-2 GR.4 (ALARM + Sky Shadow)',
     briefing: 'A Soviet air-mobile SA-11 Gadfly & SA-6 Gainful battery with a P-37 Bar Lock EWR has set up south of Keflavik. Fly low on TFR, switch on Sky Shadow ECM (Z), let your AI WSO lock the radars (Tab / E), and silence them with BAe ALARM.',
     aircraft: 'tsr2',
     loadout: 'sead-alarm',
@@ -140,7 +210,7 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
     day: 1,
     phase: 'Phase 1 · Opening Blow',
     title: 'Dusk TIALD Strike — Munitions & C2 Bunkers',
-    role: 'Precision Strike · BAC TSR-2 GR.2 (Paveway II)',
+    role: 'Precision Strike · BAC TSR-2 GR.4 (Paveway II)',
     briefing: 'Under fading twilight and overcast skies that blind Soviet optical AAA, penetrate at 200 ft on TFR to destroy a fortified Soviet munitions dump and C2 bunker. Designate with E and let your AI WSO lase Paveway II with TIALD.',
     aircraft: 'tsr2',
     loadout: 'strike-lgb',
@@ -172,8 +242,8 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
     day: 2,
     phase: 'Phase 2 · Amphibious Invasion',
     title: 'Storm Interdiction — Soviet VDV Armour Column',
-    role: 'CAS / Interdiction · BAC TSR-2 GR.2 (Maverick + BL755)',
-    briefing: 'Soviet VDV airborne armour (T-80BV, BMD-2, BMP-2, 2S3 SPG) is pushing along the coastal road under heavy rain. Use GMTI radar and TIALD to pick off the SAM escort with AGM-65D Mavericks, then blanket the column with BL755 cluster bombs.',
+    role: 'CAS / Interdiction · BAC TSR-2 GR.4 (Maverick + BL755)',
+    briefing: 'Soviet VDV airborne armour (BMD-1, BMD-2, BTR-ZD) is pushing along the coastal road under heavy rain. Use GMTI radar and TIALD to pick off the anti-aircraft escort with AGM-65D Mavericks, then blanket the column with BL755 cluster bombs.',
     aircraft: 'tsr2',
     loadout: 'cas-maverick',
     weather: 'rain',
@@ -189,14 +259,14 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
       x: 2400,
       y: -9600,
       units: [
-        { typeId: 't-80bv', dx: 0, dy: 120, headingDeg: 0 },
-        { typeId: 't-80bv', dx: 25, dy: 65, headingDeg: 0 },
+        { typeId: 'bmd-1', dx: 0, dy: 120, headingDeg: 0 },
+        { typeId: 'bmd-1', dx: 25, dy: 65, headingDeg: 0 },
         { typeId: 'bmd-2', dx: -18, dy: 10, headingDeg: 5 },
-        { typeId: 'bmp-2', dx: 15, dy: -45, headingDeg: 0 },
-        { typeId: 'btr-80', dx: -10, dy: -100, headingDeg: 0 },
-        { typeId: 'spg-2s3', dx: 20, dy: -165, headingDeg: 0 },
-        { typeId: 'sa-13-telar', dx: -55, dy: 40, headingDeg: 350 },
-        { typeId: 'zsu-23-4', dx: 60, dy: -20, headingDeg: 10 },
+        { typeId: 'bmd-1', dx: 15, dy: -45, headingDeg: 0 },
+        { typeId: 'bmd-1', dx: -10, dy: -100, headingDeg: 0 },
+        { typeId: 'mt-lb', dx: 20, dy: -165, headingDeg: 0 },
+        { typeId: 'btr-zd', dx: -55, dy: 40, headingDeg: 350 },
+        { typeId: 'btr-zd', dx: 60, dy: -20, headingDeg: 10 },
         { typeId: 'kamaz-fuel', dx: 0, dy: -230, headingDeg: 0 },
       ],
     },
@@ -206,7 +276,7 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
     day: 2,
     phase: 'Phase 2 · Amphibious Invasion',
     title: 'Anti-Ship Strike — Sea Eagle Maritime Raid',
-    role: 'Maritime Strike · BAC TSR-2 GR.2 (Sea Eagle)',
+    role: 'Maritime Strike · BAC TSR-2 GR.4 (Sea Eagle)',
     briefing: 'P-3C Orion patrol aircraft report a Soviet amphibious vanguard closing inside the 200 NM east-coast strike envelope. Switch Blue Vixen to SEA mode (PageUp or Tab), let your AI WSO set the Sea Eagle target gates, and launch from standoff range.',
     aircraft: 'tsr2',
     loadout: 'maritime-strike',

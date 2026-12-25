@@ -69,6 +69,8 @@ export class NightLights {
   private readonly specData = new Float32Array(MAX_NIGHT_LIGHTS * 4);
   private readonly uNightVis = uniform(0);
   private readonly uTime = uniform(0);
+  /** Nearer than this (m) the real street lamps and lit windows are drawn, and the scattered lights of the towns give way to them; 0 = never. */
+  readonly uNear = uniform(0);
   private readonly tilesByKey = new Map<number, BuildingTile>();
   private lastBuildX = Number.NaN;
   private lastBuildZ = Number.NaN;
@@ -136,7 +138,8 @@ export class NightLights {
       const halo = exp(r2.negate().mul(2.4)).mul(0.28);
       const horizonFade = float(1.0).sub(smoothstep(14000.0, 31000.0, vDist));
       const hazeFade = exp(vDist.mul(atmoUniforms.hazeDensity).mul(1.35).negate());
-      const outCol = baseCol.mul(core.add(halo)).mul(vSpec.y).mul(pulse).mul(hazeFade).mul(vEnergy).mul(horizonFade).mul(this.uNightVis);
+      const outCol = baseCol.mul(core.add(halo)).mul(vSpec.y).mul(pulse).mul(hazeFade).mul(vEnergy).mul(horizonFade).mul(this.uNightVis)
+        .mul(max(isBeacon, smoothstep(this.uNear.mul(0.6), this.uNear.add(0.01), vDist)));
       return min(outCol, vec3(3.5));
     })();
     this.material.opacityNode = Fn(() => {

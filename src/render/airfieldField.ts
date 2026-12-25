@@ -4,6 +4,9 @@ import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
 import { buildAirfield } from './airfield';
+import type { AirfieldLayout } from '../world/airfieldLayout';
+import { buildAirfieldBuildings, updateAirfieldBuildings } from './airfieldBuildings';
+import { buildAirfieldGround } from './airfieldGround';
 import { buildKeflavikBase, type KeflavikBaseRig, type KeflavikForce } from './keflavikBase';
 import { updateApproachStrobes } from './runwayLights';
 import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
@@ -29,6 +32,8 @@ export interface AirfieldFieldOptions {
   weatherUniforms?: WeatherUniforms;
   /** Whole-country world grid + streaming heights so runway ribbons conform exactly to the Level-0 terrain mesh. */
   loadedWorld?: LoadedWorld | null;
+  /** Taxiways, ramps and buildings by airfield id (only with the whole-country world, whose ground they are laid out on). */
+  layouts?: ReadonlyMap<string, AirfieldLayout>;
   /** Called with each airfield's group as it is built (to let it catch the sun's shadows). */
   onBuilt?: (group: Group, airfield: Airfield) => void;
   /** Which NATO jets are at Keflavík this sortie (campaign); the opening force when absent. */
@@ -88,14 +93,12 @@ export class AirfieldField {
     const lw = this.opts.loadedWorld;
     if (!lw) return true;
     const g = lw.grid;
-    for (const rw of af.runways) {
-      for (const end of rw.ends) {
-        const tx = g.tileX(end.xM);
-        const ty = g.tileY(end.yM);
-        if (g.hasLand(tx, ty) && !lw.heights.has(tx, ty)) return false;
-      }
-    }
-    return true;
+    const ready = (x: number, y: number): boolean => {
+      const tx = g.tileX(x);
+      const ty = g.tileY(y);
+      return !g.hasLand(tx, ty) || lw.heights.has(tx, ty);
+    };
+    return af.runways.every((rw) => rw.ends.every((e) => ready(e.xM, e.yM))) && (this.opts.layouts?.get(af.id)?.stands ?? []).every((s) => ready(s.x, s.y));
   }
 
   private build(e: Entry): void {
@@ -115,6 +118,11 @@ export class AirfieldField {
       this.opts.weatherUniforms,
       this.opts.loadedWorld?.grid ?? null,
     );
+    const layout = this.opts.layouts?.get(af.id);
+    if (layout) {
+      g.add(buildAirfieldGround(layout, { runways: af.runways, world: this.world, grid: this.opts.loadedWorld?.grid ?? null, lit: af.airport }));
+      g.add(buildAirfieldBuildings(layout, (x, y) => this.world.groundHeight(x, y)));
+    }
     // Windsocks: an airport gets one near each end of its longest runway; a strip gets one by the middle of it.
     const longest = af.runways.reduce((a, b) => (runwayFrame(b).length > runwayFrame(a).length ? b : a));
     const rw = runwayFrame(longest);
@@ -129,7 +137,7 @@ export class AirfieldField {
     }
     // Living 1986 NAS Keflavik Cold War NATO Air Base (HAS shelters, parked QRA aircraft, rotating ATC radar, crash tenders, pattern traffic)
     if (af.id === 'BIKF') {
-      const baseRig = buildKeflavikBase(longest, this.world, this.opts.keflavikForce);
+      const baseRig = buildKeflavikBase(longest, this.world, this.opts.keflavikForce, layout);
       g.add(baseRig.group);
       e.baseRig = baseRig;
     }
@@ -153,6 +161,7 @@ export class AirfieldField {
    */
   update(x: number, y: number, dt: number, t: number, wind: (x: number, y: number) => { east: number; north: number }): void {
     updateApproachStrobes(t);
+    updateAirfieldBuildings();
     let toBuild: Entry | null = null;
     let nearest = Infinity;
     for (const e of this.entries) {

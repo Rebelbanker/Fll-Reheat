@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENRK",
+  "name": "Rakkestad Astorp Airfield",
+  "referencePoint": {
+    "lat": 59.396704,
+    "lon": 11.347759,
+    "elevationM": 109.8
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1021,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 59.400715,
+          "lon": 11.343418,
+          "xM": 41253.3,
+          "yM": -54929.8,
+          "elevationM": 99.2
+        },
+        {
+          "id": "33",
+          "lat": 59.392692,
+          "lon": 11.3521,
+          "xM": 41756.3,
+          "yM": -55818.1,
+          "elevationM": 120.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

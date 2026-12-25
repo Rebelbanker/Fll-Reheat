@@ -1,4 +1,4 @@
-import { DETAIL_POSTS, DETAIL_STEP_M } from './detail';
+import { DETAIL_POSTS, DETAIL_STEP_M, FINE_POSTS, FINE_STEP_M } from './detail';
 import { WorldGrid } from './grid';
 import { TERRAIN_STEP_M } from './lod';
 import { SHORE_KEEP_M, SHORE_MAX_SEA_M, type ShoreField } from './shore';
@@ -18,6 +18,43 @@ export interface TileMeshData {
   /** Surface normal of the ground at each vertex, three axes (x east, y up, z south), 4 signed bytes each (x, y, z, 0), 127 = 1.0. */
   normals: Int8Array;
   indices: Uint16Array;
+  /**
+   * Distance-blend (geomorph) offsets of a mountain patch: how far each post must move up or down to lie on the next coarser patch
+   * (twice the spacing), so the vertex shader can slide a patch into its coarser shape before it is swapped and no pop shows.
+   * Absent (all zero) on the whole-tile meshes.
+   */
+  morph?: Float32Array;
+}
+
+/**
+ * The geomorph offsets for a regular n x n grid of posts (plus its skirt copies): posts on the coarser (every second) grid stay put,
+ * the others move onto the straight line or triangle diagonal between their coarser neighbours. A patch cell is cut along whichever
+ * diagonal has the smaller height difference (see buildMountainSubTileMesh), so a post in the middle of a coarse cell lies on that one. `n - 1` must be even. Water posts stay.
+ * Kept free of imports: the same code runs in the mesh worker (TILE_MESH_WORKER_SRC copies it).
+ */
+export function patchMorphOffsets(positions: Float32Array, wet: Uint8Array, n: number, perimeter: readonly number[]): Float32Array {
+  const mainCount = n * n;
+  const out = new Float32Array(mainCount + perimeter.length);
+  const hAt = (r: number, c: number) => positions[(r * n + c) * 3 + 1]!;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const i = r * n + c;
+      if (wet[i]) continue;
+      const oddC = c & 1;
+      const oddR = r & 1;
+      if (!oddC && !oddR) continue;
+      let target: number;
+      if (oddC && !oddR) target = 0.5 * (hAt(r, c - 1) + hAt(r, c + 1));
+      else if (!oddC && oddR) target = 0.5 * (hAt(r - 1, c) + hAt(r + 1, c));
+      else {
+        const nw = hAt(r - 1, c - 1), ne = hAt(r - 1, c + 1), sw = hAt(r + 1, c - 1), se = hAt(r + 1, c + 1);
+        target = Math.abs(nw - se) < Math.abs(ne - sw) ? 0.5 * (nw + se) : 0.5 * (ne + sw);
+      }
+      out[i] = target - hAt(r, c);
+    }
+  }
+  for (let k = 0; k < perimeter.length; k++) out[mainCount + k] = out[perimeter[k]!]!;
+  return out;
 }
 
 /**
@@ -186,13 +223,76 @@ export function meshHeightAt(grid: WorldGrid, height: (x: number, y: number) => 
   return se + (at(west, north - post) - se) * (1 - fx) + (at(west + post, north) - se) * (1 - fy);
 }
 
+/** The height grid a mountain patch is cut from: the 20 m detail tile (default) or the 10 m near pack. */
+export interface SourceGrid {
+  posts: number;
+  stepM: number;
+}
+export const DETAIL_GRID: SourceGrid = { posts: DETAIL_POSTS, stepM: DETAIL_STEP_M };
+export const FINE_GRID: SourceGrid = { posts: FINE_POSTS, stepM: FINE_STEP_M };
+
 const smooth01 = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 
 /**
- * Adaptive high-resolution mountain sub-tile mesh (`subGrid` = 4 for 20 m @ `stride20 = 1`, or `subGrid` = 2 for 40 m @ `stride20 = 2`).
+ * The heights a close-up patch is drawn at, post by post: the fine heights on slopes, easing into the simulation's own 64 m ground on flat lowlands, along
+ * coasts and at the tile's rim. Everything that must stand on the drawn ground asks this too.
+ */
+export function finePostBlend(
+  grid: WorldGrid,
+  tx: number,
+  ty: number,
+  h20: Float32Array,
+  baseHeight: (x: number, y: number) => number,
+  shore: ShoreField | null,
+  src: SourceGrid,
+): (gi: number, gj: number) => { h: number; sd: number; isWet: boolean } {
+  const DETAIL_POSTS = src.posts;
+  const DETAIL_STEP_M = src.stepM;
+  const west = grid.west(tx);
+  const north = grid.north(ty);
+  const tileM = grid.tileM;
+  const last = DETAIL_POSTS - 1;
+  const localSlope20 = (gi: number, gj: number): number => {
+    const iw = gi > 0 ? gi - 1 : gi;
+    const ie = gi < last ? gi + 1 : gi;
+    const jn = gj > 0 ? gj - 1 : gj;
+    const js = gj < last ? gj + 1 : gj;
+    const dx = (h20[gj * DETAIL_POSTS + ie]! - h20[gj * DETAIL_POSTS + iw]!) / ((ie - iw) * DETAIL_STEP_M);
+    const dz = (h20[js * DETAIL_POSTS + gi]! - h20[jn * DETAIL_POSTS + gi]!) / ((js - jn) * DETAIL_STEP_M);
+    return Math.hypot(dx, dz);
+  };
+  return (gi, gj) => {
+    const localX = gi * DETAIL_STEP_M;
+    const localY = gj * DETAIL_STEP_M;
+    const x = west + localX;
+    const y = north - localY;
+    const hBase = Math.max(baseHeight(x, y), 0);
+    const sd = shore ? shore.distanceAt(localX, localY) : -1000;
+    const isWet = shore ? sd > 0 : baseHeight(x, y) <= WET_LEVEL;
+    if (isWet) return { h: 0, sd, isWet: true };
+    const hRaw = Math.max(h20[gj * DETAIL_POSTS + gi]!, 0);
+    const edgeDistM = Math.min(localX, tileM - localX, localY, tileM - localY);
+    const rimFade = smooth01(0, 128, edgeDistM);
+    // Use peak slope within +/-1 post (20 m) so razor ridge apex posts retain full sharp elevation
+    let maxS = localSlope20(gi, gj);
+    if (gi > 0) maxS = Math.max(maxS, localSlope20(gi - 1, gj));
+    if (gi < last) maxS = Math.max(maxS, localSlope20(gi + 1, gj));
+    if (gj > 0) maxS = Math.max(maxS, localSlope20(gi, gj - 1));
+    if (gj < last) maxS = Math.max(maxS, localSlope20(gi, gj + 1));
+    const slopeFade = smooth01(0.06, 0.22, maxS);
+    const altFade = smooth01(10, 28, hBase);
+    const shoreFade = shore ? smooth01(4, 28, -sd) : 1;
+    const k = rimFade * slopeFade * altFade * shoreFade;
+    return { h: hBase + (hRaw - hBase) * k, sd, isWet: false };
+  };
+}
+
+/**
+ * Adaptive high-resolution mountain sub-tile mesh: one of `subGrid` x `subGrid` patches of the tile, sampling every `stride20`-th 20 m post
+ * (the distance-based patches use `subGrid` = 4, i.e. 3.2 km patches, at 20, 40 or 80 m; `subGrid` = 2 with `stride20` = 2 is the older 40 m quadrant).
  * Blends smoothly from exact 64 m sim heights along flat lowlands, coasts, and outer tile rims into real 20 m IslandsDEM peaks and gullies
  * so mountains gain 4x finer 3D silhouettes with zero tile-border cracks or floating runways/buildings.
  */
@@ -201,22 +301,25 @@ export function buildMountainSubTileMesh(
   tx: number,
   ty: number,
   h20: Float32Array,
-  subGrid: 2 | 4,
+  subGrid: 2 | 4 | 8,
   qx: number,
   qy: number,
-  stride20: 1 | 2,
+  stride20: 1 | 2 | 4,
   baseHeight: (x: number, y: number) => number,
   shore: ShoreField | null = null,
+  src: SourceGrid = DETAIL_GRID,
 ): TileMeshData {
+  const DETAIL_POSTS = src.posts;
+  const DETAIL_STEP_M = src.stepM;
   const expected = DETAIL_POSTS * DETAIL_POSTS;
   if (h20.length !== expected) {
     throw new Error(`Mountain sub-tile detail array size mismatch: expected ${expected}, got ${h20.length}`);
   }
-  const detailCells = DETAIL_POSTS - 1; // 640
-  const cells = detailCells / (subGrid * stride20); // 160 for both (4,1) and (2,2)
-  const n = cells + 1; // 161 (161^2 + 640 = 26,561 < 65,535 Uint16 limit)
+  const detailCells = DETAIL_POSTS - 1; // 640 (20 m) or 1280 (10 m)
+  const cells = detailCells / (subGrid * stride20); // at most 160: 161^2 + 640 = 26,561 < 65,535 Uint16 limit
+  const n = cells + 1;
   const stepM = DETAIL_STEP_M * stride20;
-  const gStep = subGrid === 4 ? detailCells / 4 : detailCells / 2;
+  const gStep = detailCells / subGrid;
   const i0 = qx * gStep;
   const j0 = qy * gStep;
 
@@ -244,39 +347,7 @@ export function buildMountainSubTileMesh(
   const normals = new Int8Array(total * 4);
 
   const last = DETAIL_POSTS - 1;
-  const localSlope20 = (gi: number, gj: number): number => {
-    const iw = gi > 0 ? gi - 1 : gi;
-    const ie = gi < last ? gi + 1 : gi;
-    const jn = gj > 0 ? gj - 1 : gj;
-    const js = gj < last ? gj + 1 : gj;
-    const dx = (h20[gj * DETAIL_POSTS + ie]! - h20[gj * DETAIL_POSTS + iw]!) / ((ie - iw) * DETAIL_STEP_M);
-    const dz = (h20[js * DETAIL_POSTS + gi]! - h20[jn * DETAIL_POSTS + gi]!) / ((js - jn) * DETAIL_STEP_M);
-    return Math.hypot(dx, dz);
-  };
-  const blendedHeightAt = (gi: number, gj: number): { h: number; sd: number; isWet: boolean } => {
-    const localX = gi * DETAIL_STEP_M;
-    const localY = gj * DETAIL_STEP_M;
-    const x = west + localX;
-    const y = north - localY;
-    const hBase = Math.max(baseHeight(x, y), 0);
-    const sd = shore ? shore.distanceAt(localX, localY) : -1000;
-    const isWet = shore ? sd > 0 : baseHeight(x, y) <= WET_LEVEL;
-    if (isWet) return { h: 0, sd, isWet: true };
-    const hRaw = Math.max(h20[gj * DETAIL_POSTS + gi]!, 0);
-    const edgeDistM = Math.min(localX, tileM - localX, localY, tileM - localY);
-    const rimFade = smooth01(0, 128, edgeDistM);
-    // Use peak slope within +/-1 post (20 m) so razor ridge apex posts retain full sharp elevation
-    let maxS = localSlope20(gi, gj);
-    if (gi > 0) maxS = Math.max(maxS, localSlope20(gi - 1, gj));
-    if (gi < last) maxS = Math.max(maxS, localSlope20(gi + 1, gj));
-    if (gj > 0) maxS = Math.max(maxS, localSlope20(gi, gj - 1));
-    if (gj < last) maxS = Math.max(maxS, localSlope20(gi, gj + 1));
-    const slopeFade = smooth01(0.06, 0.22, maxS);
-    const altFade = smooth01(10, 28, hBase);
-    const shoreFade = shore ? smooth01(4, 28, -sd) : 1;
-    const k = rimFade * slopeFade * altFade * shoreFade;
-    return { h: hBase + (hRaw - hBase) * k, sd, isWet: false };
-  };
+  const blendedHeightAt = finePostBlend(grid, tx, ty, h20, baseHeight, shore, src);
 
   for (let r = 0; r < n; r++) {
     const gj = j0 + r * stride20;
@@ -354,8 +425,15 @@ export function buildMountainSubTileMesh(
       const b = a + 1;
       const d = a + n;
       const e = d + 1;
-      tri(a, d, b);
-      tri(b, d, e);
+      // Cut along the diagonal that follows the slope (the one with the smaller drop). One fixed diagonal turned every cliff and
+      // gully running the other way into a row of saw teeth.
+      if (Math.abs(positions[a * 3 + 1]! - positions[e * 3 + 1]!) < Math.abs(positions[b * 3 + 1]! - positions[d * 3 + 1]!)) {
+        tri(a, d, e);
+        tri(a, e, b);
+      } else {
+        tri(a, d, b);
+        tri(b, d, e);
+      }
     }
   }
   for (let k = 0; k < perimeter.length; k++) {
@@ -366,5 +444,5 @@ export function buildMountainSubTileMesh(
     tri(p, q, mainCount + k);
     tri(q, mainCount + k2, mainCount + k);
   }
-  return { positions, uvs, sea, normals, indices: index.slice(0, used) };
+  return { positions, uvs, sea, normals, indices: index.slice(0, used), morph: patchMorphOffsets(positions, wet, n, perimeter) };
 }

@@ -1,6 +1,7 @@
 import { CLOUD_SIGMA, cloudDensity } from '../clouds';
+import { stormCellAir, type StormCell } from '../storms';
 import type { WeatherSystem } from '../weather';
-import type { Vec3 } from '../vec';
+import { clamp, type Vec3 } from '../vec';
 
 // How much of a signal gets through the cloud, rain and haze between two points, for each kind of sensor. Plan: claude/WEAPONS-PLAN.md section 4.
 //
@@ -22,6 +23,8 @@ export interface AtmosphereField {
   rainTopM(): number;
   /** Haze in the clear air: the density of the picture's exponential-squared fog (1/metres). */
   hazeDensity(): number;
+  /** Storm cells that may stand on the line from a to b (sim/storms.ts); their cloud and rain come on top of the layers'. */
+  stormsBetween?(a: Vec3, b: Vec3): readonly StormCell[];
 }
 
 /** Rain rate (mm/h) for the sim's rain of 1 (the heaviest it gives). Estimated: "very heavy rain". */
@@ -30,6 +33,8 @@ export const RAIN_MM_H_AT_1 = 25;
 export const BASE_HAZE_FOG = 0.000048;
 /** Liquid water in a density-1 cloud, grams per cubic metre (a thick cumulus; estimated). */
 export const LWC_G_M3_AT_1 = 1.0;
+/** Storm cloud holds more water than ordinary cloud, but much of it is ice, which hardly weakens radar (estimated). */
+const STORM_LWC = 0.8;
 
 interface BandCoefficients {
   /** Multiplier on the visible-light cloud extinction (optical and infrared bands). */
@@ -119,6 +124,37 @@ export function transmission(air: AtmosphereField | null, a: Vec3, b: Vec3, band
       lwcKm += (ext / CLOUD_SIGMA) * LWC_G_M3_AT_1 * (ds / 1000);
     }
   }
+
+  // ---- Storm cells: their tower, anvil and rain, looked at only where the line passes them ----
+  let stormRain = 0; // decibels (radar) or optical depth
+  for (const cell of air.stormsBetween?.(a, b) ?? []) {
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const l2 = Math.max(ex * ex + ey * ey, 1);
+    const reachM = Math.max(cell.radiusM * 1.2, cell.anvilM * 1.5) + (cell.topM - cell.baseM) * Math.hypot(cell.leanE, cell.leanN);
+    const f = ((cell.eastM - a.x) * ex + (cell.northM - a.y) * ey) / l2;
+    if (Math.hypot(a.x + ex * f - cell.eastM, a.y + ey * f - cell.northM) > reachM) continue;
+    const half = reachM / Math.sqrt(l2);
+    const f0 = clamp(f - half, 0, 1);
+    const f1 = clamp(f + half, 0, 1);
+    if (f1 <= f0) continue;
+    const segM = (f1 - f0) * L;
+    const n = Math.max(4, Math.min(40, Math.ceil(segM / 400)));
+    const ds = segM / n;
+    for (let i = 0; i < n; i++) {
+      const p = at(f0 + ((i + 0.5) / n) * (f1 - f0));
+      const s = stormCellAir(cell, p.x, p.y, p.z);
+      res.samples++;
+      if (!s) continue;
+      if (s.cloud > 0.01) {
+        res.cloudPathM += ds;
+        tau += CLOUD_SIGMA * s.cloud * ds * c.cloud;
+        lwcKm += s.cloud * LWC_G_M3_AT_1 * STORM_LWC * (ds / 1000);
+      }
+      const r = s.rain * (cell.kind === 'thunderhead' ? 60 : RAIN_MM_H_AT_1 * 0.6);
+      if (r > 0.01) stormRain += (radar ? c.rainRadarK * Math.pow(r, c.rainRadarAlpha) : c.rainA * Math.pow(r, c.rainB)) * (ds / 1000);
+    }
+  }
   if (radar) res.cloudDb = c.cloudDbPerKmPerG * lwcKm;
   else {
     res.cloudDepth = tau;
@@ -144,6 +180,8 @@ export function transmission(air: AtmosphereField | null, a: Vec3, b: Vec3, band
     res.rainDb = radar ? db : toDb(Math.exp(-opt));
   }
 
+  if (stormRain > 0) res.rainDb += radar ? stormRain : toDb(Math.exp(-stormRain));
+
   // ---- Haze and water vapour (clear air) ----
   if (!radar) {
     const rho = air.hazeDensity() * c.haze;
@@ -162,6 +200,7 @@ export function weatherField(ws: WeatherSystem): AtmosphereField {
   return {
     cloudBands: () =>
       ws.state.layers.filter((l) => l.cover > 0.001 && l.density > 0.001).map((l) => ({ baseM: l.baseM, topM: l.baseM + l.thicknessM })),
+    stormsBetween: (a, b) => ws.storms.near((a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(b.x - a.x, b.y - a.y) / 2 + 30_000),
     cloudExtinctionAt: (x, y, z) => {
       let ext = 0;
       ws.state.layers.forEach((l, i) => {
@@ -172,7 +211,7 @@ export function weatherField(ws: WeatherSystem): AtmosphereField {
       });
       return ext;
     },
-    rainMmH: (x, y, z) => ws.rainAt(x, y, z) * RAIN_MM_H_AT_1,
+    rainMmH: (x, y, z) => ws.layerRainAt(x, y, z) * RAIN_MM_H_AT_1,
     rainTopM: () => ws.state.layers.reduce((m, l) => (l.precip > 0.01 && l.cover > 0.05 ? Math.max(m, l.baseM + l.thicknessM) : m), 0),
     hazeDensity: () => BASE_HAZE_FOG * ws.state.haze,
   };

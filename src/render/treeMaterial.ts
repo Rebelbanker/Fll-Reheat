@@ -1,13 +1,14 @@
 import { DoubleSide, FrontSide, Vector4, type IUniform } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  attribute, cameraPosition, clamp, Discard, distance, dot, float, Fn, max, mix, normalize, positionGeometry,
+  attribute, cameraPosition, clamp, Discard, distance, dot, float, Fn, max, mix, normalGeometry, normalize, positionGeometry,
   positionLocal, positionWorld, pow, sin, smoothstep, sqrt, texture, uniform, uv, varyingProperty, vec2, vec3, vec4,
   vertexColor, viewportCoordinate,
 } from 'three/tsl';
 import { treeFadeRange } from '../world/scenery';
 import { getFloraAtlas } from './floraAtlas';
 import { applyPlanetCurvatureInstancedNode, atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
 import { coverageAlpha, coverageCutoffThreshold, ignNode, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
@@ -131,6 +132,9 @@ export function treeMaterial(level: 0 | 1, sway: TreeSway, range: TreeRange = ne
     }
 
     baseRgb.addAssign(baseRgb.mul(vec3(0.18, 0.24, 0.05)).mul(smoothstep(0.55, 1.0, vTreeUp)).mul(vTreeFoliage));
+    // Snow held on the boughs of the evergreens, most on the ones that face the sky.
+    const held = climateTslUniforms.roofSnow.mul(0.55).mul(vTreeFoliage).mul(smoothstep(0.45, 0.95, normalGeometry.y)).mul(smoothstep(0.1, 0.7, vTreeUp));
+    baseRgb.assign(mix(baseRgb, vec3(0.80, 0.85, 0.92).div(max(instCol, vec3(0.02))), held));
     return vec4(baseRgb, leafCover);
   })();
   // Soft leaf edges: the 4x MSAA turns the coverage ramp into a smooth edge instead of a crawling hard cut.

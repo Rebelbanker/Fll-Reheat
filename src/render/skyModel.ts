@@ -263,11 +263,109 @@ function sunTransmittanceFast(p0: number, p1: number, p2: number, sun0: number, 
   out[2] = Math.exp(-(BETA_R[2] * tr + BETA_M_EXT * tm + BETA_OZONE[2] * to));
 }
 
+// ---- Light scattered more than once -------------------------------------------------------------------------------------------------------------
+// After its first scattering the light spreads out and fills the whole air almost evenly. Towards the horizon the direct light has lost its blue, so without
+// this part the low sky goes yellow-green; with it the low sky is the pale blue-white of photographs. Hillaire 2020, section 5.5: the light of the second
+// scattering is summed over all directions, and the later ones follow as a geometric series. It depends only on the height, the sun's height over that
+// place and how light the ground is, so it is worked out once per ground brightness and then read from a small table.
+const MS_H = 12;
+const MS_SUN = 24;
+const MS_TOP_M = 60000;
+const MS_SUN_MIN = -0.25;
+const MS_DIRS: V3[] = [];
+for (let i = 0; i < 48; i++) {
+  const y = 1 - (2 * i + 1) / 48;
+  const r = Math.sqrt(1 - y * y);
+  MS_DIRS.push([r * Math.cos(i * 2.39996), y, r * Math.sin(i * 2.39996)]);
+}
+const msHeight = (i: number): number => MS_TOP_M * (i / (MS_H - 1)) ** 2;
+const msSunCos = (j: number): number => { const t = (j / (MS_SUN - 1)) * 2 - 1; return MS_SUN_MIN + (1 - MS_SUN_MIN) * ((t + 1) / 2) ** 1.6; };
+const msTables = new Map<string, Float32Array>();
+
+/** The table for a ground that throws back the share `albedo` of the light (0 dark sea and lava, 0.8 fresh snow), rounded to steps of 0.05. */
+export function multiScatterTable(albedo: number, aerosol = 1): Float32Array {
+  const alb = Math.round(Math.max(0, Math.min(0.9, albedo)) * 20) / 20;
+  const key = `${alb}:${aerosol.toFixed(2)}`;
+  let t = msTables.get(key);
+  if (t) return t;
+  t = new Float32Array(MS_H * MS_SUN * 3);
+  const sunT: [number, number, number] = [1, 1, 1];
+  const steps = 10;
+  for (let i = 0; i < MS_H; i++) for (let j = 0; j < MS_SUN; j++) {
+    const o1 = R_PLANET + msHeight(i) + 1;
+    const sy = msSunCos(j);
+    const sx = Math.sqrt(Math.max(0, 1 - sy * sy));
+    const L = [0, 0, 0];
+    const F = [0, 0, 0];
+    for (const d of MS_DIRS) {
+      const b = o1 * d[1];
+      let len = -b + Math.sqrt(Math.max(b * b - (o1 * o1 - R_TOP * R_TOP), 0));
+      const discPl = b * b - (o1 * o1 - R_PLANET * R_PLANET);
+      const ground = discPl >= 0 && -b - Math.sqrt(discPl) > 0;
+      if (ground) len = -b - Math.sqrt(discPl);
+      const tau = [0, 0, 0];
+      let t0 = 0;
+      for (let k = 0; k < steps; k++) {
+        const t1 = (len * (k + 1) * (k + 1)) / (steps * steps);
+        const tm = (t0 + t1) / 2;
+        const ds = t1 - t0;
+        const q: V3 = [d[0] * tm, o1 + d[1] * tm, d[2] * tm];
+        const dn = densities(Math.hypot(q[0], q[1], q[2]) - R_PLANET, aerosol);
+        sunTransmittanceFast(q[0], q[1], q[2], sx, sy, 0, aerosol, sunT);
+        for (let c = 0; c < 3; c++) {
+          const ext = BETA_R[c]! * dn[0] + BETA_M_EXT * dn[1] + BETA_OZONE[c]! * dn[2];
+          const sc = BETA_R[c]! * dn[0] + BETA_M_SCAT * dn[1];
+          // The light lost inside a step is averaged over the step, so long steps near the horizon do not lose energy.
+          const step = Math.exp(-tau[c]!) * (ext > 0 ? (1 - Math.exp(-ext * ds)) / ext : ds);
+          L[c] = L[c]! + (sunT[c]! * sc * step) / (4 * Math.PI);
+          F[c] = F[c]! + sc * step;
+          tau[c] = tau[c]! + ext * ds;
+        }
+        t0 = t1;
+      }
+      if (ground && alb > 0) {
+        const g: V3 = [d[0] * len, o1 + d[1] * len, d[2] * len];
+        const r = Math.hypot(g[0], g[1], g[2]);
+        const cosSun = (g[0] * sx + g[1] * sy) / r;
+        if (cosSun > 0) {
+          sunTransmittanceFast((g[0] / r) * (R_PLANET + 2), (g[1] / r) * (R_PLANET + 2), (g[2] / r) * (R_PLANET + 2), sx, sy, 0, aerosol, sunT);
+          for (let c = 0; c < 3; c++) L[c] = L[c]! + (Math.exp(-tau[c]!) * sunT[c]! * cosSun * alb) / Math.PI;
+        }
+        for (let c = 0; c < 3; c++) F[c] = F[c]! + Math.exp(-tau[c]!) * alb;
+      }
+    }
+    for (let c = 0; c < 3; c++) t[(i * MS_SUN + j) * 3 + c] = L[c]! / MS_DIRS.length / (1 - Math.min(0.95, F[c]! / MS_DIRS.length));
+  }
+  msTables.set(key, t);
+  return t;
+}
+
+/** Reads the table at a height above the sea and a cosine of the angle between the sun and straight up. */
+function multiScatterAt(t: Float32Array, h: number, cosSun: number, out: [number, number, number]): void {
+  const x = Math.sqrt(Math.min(Math.max(h, 0), MS_TOP_M) / MS_TOP_M) * (MS_H - 1);
+  const y = Math.pow(Math.min(1, Math.max(0, (cosSun - MS_SUN_MIN) / (1 - MS_SUN_MIN))), 1 / 1.6) * (MS_SUN - 1);
+  const i = Math.min(MS_H - 2, Math.floor(x));
+  const j = Math.min(MS_SUN - 2, Math.floor(y));
+  const u = x - i;
+  const v = y - j;
+  for (let c = 0; c < 3; c++) {
+    const a = t[(i * MS_SUN + j) * 3 + c]! * (1 - v) + t[(i * MS_SUN + j + 1) * 3 + c]! * v;
+    const b = t[((i + 1) * MS_SUN + j) * 3 + c]! * (1 - v) + t[((i + 1) * MS_SUN + j + 1) * 3 + c]! * v;
+    out[c] = a * (1 - u) + b * u;
+  }
+}
+
+/** The mean light over a step that dims it by `tau`, relative to the light at the step's far end. */
+const stepMean = (tau: number): number => (tau < 1e-4 ? 1 : (Math.exp(tau) - 1) / tau);
+
 /**
  * Populates a `SKY_LUT_W × SKY_LUT_H` RGBA32F array with Hillaire (2020) clear-sky radiance for sun elevation `sunElevDeg`
  * and observer altitude `camAltM`. Horizontally parameterized by azimuth away from sun `[0, π]`, vertically non-linear at horizon.
  */
-export function fillSkyViewLut(out: Float32Array, sunElevDeg: number, camAltM: number, aerosol = 1): void {
+export function fillSkyViewLut(out: Float32Array, sunElevDeg: number, camAltM: number, aerosol = 1, groundAlbedo?: number): void {
+  // Without a ground brightness: the old single-scattering sky.
+  const ms = groundAlbedo === undefined ? null : multiScatterTable(groundAlbedo, aerosol);
+  const bounceOf: [number, number, number] = [0, 0, 0];
   const es = (sunElevDeg * Math.PI) / 180;
   const sun0 = Math.cos(es);
   const sun1 = Math.sin(es);
@@ -327,21 +425,28 @@ export function fillSkyViewLut(out: Float32Array, sunElevDeg: number, camAltM: n
         tauO += dOz * ds;
         sunTransmittanceFast(q0, q1, q2, sun0, sun1, sun2, aerosol, sunT);
 
-        const viewR = Math.exp(-(BETA_R[0] * tauR + BETA_M_EXT * tauM + BETA_OZONE[0] * tauO));
-        const viewG = Math.exp(-(BETA_R[1] * tauR + BETA_M_EXT * tauM + BETA_OZONE[1] * tauO));
-        const viewB = Math.exp(-(BETA_R[2] * tauR + BETA_M_EXT * tauM + BETA_OZONE[2] * tauO));
+        let viewR = Math.exp(-(BETA_R[0] * tauR + BETA_M_EXT * tauM + BETA_OZONE[0] * tauO));
+        let viewG = Math.exp(-(BETA_R[1] * tauR + BETA_M_EXT * tauM + BETA_OZONE[1] * tauO));
+        let viewB = Math.exp(-(BETA_R[2] * tauR + BETA_M_EXT * tauM + BETA_OZONE[2] * tauO));
+
+        if (ms) {
+          // The steps grow to tens of kilometres near the horizon, where blue light is lost within a few: average the loss over the step
+          // instead of taking its far end, which starved the low sky of blue.
+          viewR *= stepMean((BETA_R[0] * dr + BETA_M_EXT * dm + BETA_OZONE[0] * dOz) * ds);
+          viewG *= stepMean((BETA_R[1] * dr + BETA_M_EXT * dm + BETA_OZONE[1] * dOz) * ds);
+          viewB *= stepMean((BETA_R[2] * dr + BETA_M_EXT * dm + BETA_OZONE[2] * dOz) * ds);
+        }
 
         const scR0 = BETA_R[0] * dr;
         const scR1 = BETA_R[1] * dr;
         const scR2 = BETA_R[2] * dr;
         const scM = BETA_M_SCAT * dm;
-        const b0 = ((scR0 + scM) * MULTI_SCATTER) / (4 * Math.PI);
-        const b1 = ((scR1 + scM) * MULTI_SCATTER) / (4 * Math.PI);
-        const b2 = ((scR2 + scM) * MULTI_SCATTER) / (4 * Math.PI);
+        if (ms) multiScatterAt(ms, hh, (q0 * sun0 + q1 * sun1) / Math.max(1, Math.hypot(q0, q1, q2)), bounceOf);
+        else for (let c = 0; c < 3; c++) bounceOf[c] = (MULTI_SCATTER / (4 * Math.PI)) * sunT[c]!;
 
-        r0 += viewR * sunT[0] * (scR0 * phaseR + scM * phaseM + b0) * ds;
-        r1 += viewG * sunT[1] * (scR1 * phaseR + scM * phaseM + b1) * ds;
-        r2 += viewB * sunT[2] * (scR2 * phaseR + scM * phaseM + b2) * ds;
+        r0 += viewR * (sunT[0] * (scR0 * phaseR + scM * phaseM) + (scR0 + scM) * bounceOf[0]) * ds;
+        r1 += viewG * (sunT[1] * (scR1 * phaseR + scM * phaseM) + (scR1 + scM) * bounceOf[1]) * ds;
+        r2 += viewB * (sunT[2] * (scR2 * phaseR + scM * phaseM) + (scR2 + scM) * bounceOf[2]) * ds;
         t0 = t1;
       }
 

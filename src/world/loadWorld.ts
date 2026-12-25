@@ -1,3 +1,4 @@
+import { parseAirfield, sortAirfields, type Airfield } from '../data/airfieldLoader';
 import type { BlobSource } from './blobs';
 import { parseBuildingPack, type BuildingTile } from './buildingData';
 import { WorldGrid, type WorldIndex } from './grid';
@@ -6,6 +7,13 @@ import { levelInlandVoids } from './lakes';
 import { parseRoadPack } from './roads';
 import { parseShorePack } from './shore';
 import { WorldStreamer, DEFAULT_STREAMER, type StreamerOptions } from './streamer';
+
+export interface WorldMapVectors {
+  origin: { lat: number; lon: number };
+  bounds: { west: number; east: number; south: number; north: number };
+  coastlines: Array<Array<[number, number]>>;
+  inlandWaters: Array<Array<[number, number]>>;
+}
 
 export interface LoadedWorld {
   /** Where the world files come from (the terrain also loads world/mat/ through it, Build C3). */
@@ -22,6 +30,10 @@ export interface LoadedWorld {
   roads: Map<number, Uint8Array>;
   /** The coarse grid keeping the highest ground near each post, for line of sight (coarsemax.js, W0). Null in an older world folder. */
   coarseMax: Float32Array | null;
+  /** Optional packed theater airfield catalog parsed from airfields.js (present in expansion packs). */
+  airfields?: Airfield[];
+  /** Optional simplified coastline & lake vectors parsed from map_vectors.js (present in expansion packs). */
+  mapVectors?: WorldMapVectors;
 }
 
 /** The overview pack: u32 header length, a JSON header {"tiles": {"tx_ty": [offset, length]}}, then the WebP images back to back. */
@@ -48,13 +60,15 @@ export async function loadWorld(source: BlobSource, opts: StreamerOptions = DEFA
   if (!indexBytes) return null;
   const index = JSON.parse(new TextDecoder().decode(indexBytes)) as WorldIndex;
   const grid = new WorldGrid(index);
-  const [coarseBytes, overviewBytes, buildingBytes, shoreBytes, roadBytes, coarseMaxBytes] = await Promise.all([
+  const [coarseBytes, overviewBytes, buildingBytes, shoreBytes, roadBytes, coarseMaxBytes, airfieldsBytes, mapVectorsBytes] = await Promise.all([
     source.fetchBlob('coarse.js'),
     source.fetchBlob('ov.js'),
     source.fetchBlob('buildings.js'),
     source.fetchBlob('shore.js'),
     source.fetchBlob('roads.js'),
     source.fetchBlob('coarsemax.js'),
+    source.fetchBlob('airfields.js'),
+    source.fetchBlob('map_vectors.js'),
   ]);
   if (!coarseBytes) throw new Error('The world folder is incomplete: coarse.js is missing.');
   if (!overviewBytes) throw new Error('The world folder is incomplete: ov.js is missing.');
@@ -65,8 +79,21 @@ export async function loadWorld(source: BlobSource, opts: StreamerOptions = DEFA
   const heights = new TiledHeights(grid, coarse);
   const buildings = buildingBytes ? await parseBuildingPack(buildingBytes) : [];
   const coarseMax = coarseMaxBytes ? await decodeHeights(coarseMaxBytes, rows, cols, index) : null;
+  let airfields: Airfield[] | undefined;
+  if (airfieldsBytes) {
+    const raw = JSON.parse(new TextDecoder().decode(airfieldsBytes)) as { airfields?: unknown[] };
+    if (Array.isArray(raw.airfields) && raw.airfields.length > 0) {
+      airfields = sortAirfields(raw.airfields.map((entry, idx) => parseAirfield(entry, `airfields.js#${idx}`)));
+    }
+  }
+  let mapVectors: WorldMapVectors | undefined;
+  if (mapVectorsBytes) {
+    mapVectors = JSON.parse(new TextDecoder().decode(mapVectorsBytes)) as WorldMapVectors;
+  }
   return {
     source, grid, heights, streamer: new WorldStreamer(grid, heights, source, opts), overview: parseOverviewPack(overviewBytes, grid), buildings,
     shore: shoreBytes ? parseShorePack(shoreBytes, grid) : new Map(), roads: roadBytes ? parseRoadPack(roadBytes, grid) : new Map(), coarseMax,
+    ...(airfields ? { airfields } : {}),
+    ...(mapVectors ? { mapVectors } : {}),
   };
 }

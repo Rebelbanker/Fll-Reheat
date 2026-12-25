@@ -1,17 +1,20 @@
 import {
   EAST_COAST_X_M,
   ensureCampaignAccounting,
-  frontDistanceToReykjavikKm,
+  frontDistanceToCapitalKm,
   frontPosition,
   isKievAlive,
   LANDING_SHIP_IDS,
   type CampaignState,
   type SovietAirWingEntry,
 } from './engine';
+import { aboutCount, fuelReport, isLocated, knownCount } from './intel';
+import { OSLO_TERRITORIAL_LIMIT_Y_M } from './osloTheater';
+import { theaterPackById, type TheaterPackDescriptor } from './theaterPacks';
 
 // Pure-TypeScript SACLANT Order of Battle (OOB) & Force Accounting Snapshot.
-// Provides an exact, transparent breakdown of every Soviet ship, aircraft wing, ground formation,
-// and its live theater location — plus how the player's actions have affected NATO's ability to fight back.
+// What NATO's staff can say about the Soviet forces (ADR-053): ships are counted on radar and kills are known, but vehicles, cargo and aircraft
+// left are rough figures. Plus how the player's actions have affected NATO's ability to fight back.
 
 export interface NavalOobGroup {
   id: string;
@@ -21,14 +24,14 @@ export interface NavalOobGroup {
   aliveCount: number;
   totalCount: number;
   landingCraftAlive: number;
-  embarkedUnitsTotal: number;
+  /** Some of its ships still have troops or vehicles aboard. */
+  loaded: boolean;
   ships: Array<{
     uid: string;
     name: string;
     typeId: string;
     destroyed: boolean;
-    embarkedCount: number;
-    embarkedSummary: string;
+    loaded: boolean;
   }>;
   strategicNote: string;
 }
@@ -38,8 +41,9 @@ export interface GroundOobEntry {
   name: string;
   kind: 'armour-column' | 'sam-battery' | 'airfield' | 'logistics';
   locationLabel: string;
-  aliveCount: number;
-  totalCount: number;
+  /** "about 20", "12" after a flight has counted them, "none left". */
+  countLabel: string;
+  shattered: boolean;
   statusNote: string;
 }
 
@@ -47,6 +51,8 @@ export interface AirOobGroup {
   id: 'kiev' | 'kola' | 'vta' | 'airhead';
   title: string;
   statusLabel: string;
+  /** What is thought to be left. */
+  strengthLabel: string;
   availableTotal: number;
   committedTotal: number;
   lostTotal: number;
@@ -62,10 +68,10 @@ export interface OrderOfBattleSnapshot {
     shipsTotal: number;
     landingCraftAlive: number;
     landingCraftTotal: number;
-    embarkedUnitsAfloat: number;
-    groundAlive: number;
-    groundTotal: number;
-    airAvailable: number;
+    loadedShips: number;
+    groundLabel: string;
+    groundLost: number;
+    airLabel: string;
     airLost: number;
   };
   natoImpact: {
@@ -78,7 +84,17 @@ export interface OrderOfBattleSnapshot {
   };
 }
 
-function formatNavalLocation(x: number, y: number, anchored: boolean, hostilitiesOpen: boolean): string {
+function formatNavalLocation(x: number, y: number, anchored: boolean, hostilitiesOpen: boolean, pack: TheaterPackDescriptor): string {
+  if (!pack.isIceland) {
+    if (!hostilitiesOpen) {
+      const nmSouth = Math.max(1, Math.round((OSLO_TERRITORIAL_LIMIT_Y_M - y) / 1852));
+      return `~${nmSouth} NM S of Oslofjord (Skagerrak)`;
+    }
+    const nmFjord = Math.max(2, Math.round(Math.hypot(x - -6_500, y - -94_000) / 1852));
+    return anchored
+      ? `Anchored ~${nmFjord} NM off Sandefjord / Færder (Oslofjord)`
+      : `Skagerrak approaches (~${nmFjord} NM S of Færder)`;
+  }
   if (!hostilitiesOpen) {
     const nmEast = Math.max(1, Math.round((x - EAST_COAST_X_M) / 1852));
     return `~${nmEast} NM E of Iceland (North Atlantic)`;
@@ -92,6 +108,7 @@ function formatNavalLocation(x: number, y: number, anchored: boolean, hostilitie
 /** Build an exact live accounting snapshot of all Soviet naval, ground, and air forces plus NATO impact metrics. */
 export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
   const c = ensureCampaignAccounting({ ...raw, sovietAir: raw.sovietAir ? { ...raw.sovietAir } : raw.sovietAir });
+  const pack = theaterPackById(c.packId);
 
   // 1. Naval Task Forces
   const naval: NavalOobGroup[] = c.taskForces.map((tf) => {
@@ -107,47 +124,47 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
     if (alive.length === 0) {
       strategicNote = 'TASK FORCE DESTROYED — eliminated from theater.';
     } else if (tf.role === 'carrier') {
-      strategicNote = kievAlive
-        ? `Carrier Kiev AFLOAT — ${c.sovietAir['yak-38'].available} Yak-38M & ${c.sovietAir['ka-27'].available} Ka-27 operational.`
-        : 'CARRIER KIEV SUNK — all shipborne Yak-38M & Ka-27 air support permanently eliminated!';
+      strategicNote = pack.isIceland
+        ? (kievAlive
+          ? 'Carrier Kiev AFLOAT, flying Yak-38M jets and Ka-27 helicopters.'
+          : 'CARRIER KIEV SUNK — all shipborne Yak-38M & Ka-27 air support permanently eliminated!')
+        : 'Baltic Fleet ASW & SIGINT screen guarding Skagerrak narrows.';
+    } else if (tf.role === 'supply') {
+      const loads = alive.reduce((n, s) => n + (s.supplyLoads ?? 0), 0);
+      strategicNote = loads > 0 ? 'Low in the water: loaded with supplies for a column' : 'Riding high: empty, on the way home for another load';
     } else if (tf.role === 'kug') {
       strategicNote = kirovAlive
-        ? 'Anchored S-300F / SA-N-6 air-cover umbrella active over East Iceland.'
+        ? `Anchored S-300F / SA-N-6 air-cover umbrella active over ${pack.isIceland ? 'East Iceland' : 'Outer Oslofjord'}.`
         : 'Flagship Kirov SUNK — naval SAM umbrella degraded, NATO air superiority rising.';
     } else {
       const notes: string[] = [];
-      notes.push(landingCraftAlive > 0 ? `${landingCraftAlive} landing craft afloat` : 'ALL landing craft sunk (offloads halted)');
-      if (!murmanskAlive) notes.push('Murmansk sunk (no 152mm NGS)');
-      if (!oilerAlive) notes.push('Oiler sunk (9h slow cycle)');
-      if (!roroAlive) notes.push('Ro-Ro sunk (no T-72B wave)');
+      notes.push(tf.goneHome ? 'Landing ships unloaded and gone home' : landingCraftAlive > 0 ? `${landingCraftAlive} landing craft afloat` : 'ALL landing craft sunk (offloads halted)');
+      if (!murmanskAlive) notes.push('Gun cruiser sunk (no 152mm NGS)');
+      if (!oilerAlive && !tf.goneHome) notes.push('Oiler sunk (9h slow cycle)');
+      if (!roroAlive && !tf.goneHome) notes.push('Ro-Ro sunk (no second tank wave)');
       strategicNote = notes.join(' · ');
     }
 
-    const embarkedUnitsTotal = alive.reduce((acc, s) => acc + (s.embarkedUnits?.length ?? 0), 0);
+    const loaded = alive.some((s) => (s.embarkedUnits?.length ?? 0) > 0);
     return {
       id: tf.id,
       name: tf.name,
-      locationLabel: formatNavalLocation(tf.x, tf.y, tf.anchored, c.hostilitiesOpen),
+      locationLabel: formatNavalLocation(tf.x, tf.y, tf.anchored, c.hostilitiesOpen, pack),
       posture: alive.length === 0 ? 'ELIMINATED' : tf.anchored ? 'ANCHORED' : 'UNDERWAY',
       aliveCount: alive.length,
       totalCount: tf.ships.length,
       landingCraftAlive,
-      embarkedUnitsTotal,
+      loaded,
       ships: tf.ships.map((s) => {
-        const cargo = s.destroyed ? [] : (s.embarkedUnits ?? []);
-        const counts = new Map<string, number>();
-        for (const u of cargo) counts.set(u.typeId.toUpperCase(), (counts.get(u.typeId.toUpperCase()) ?? 0) + 1);
-        const embarkedSummary = [...counts.entries()].map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(', ');
         return {
           uid: s.uid,
           name: s.hullName ?? s.typeId,
           typeId: s.typeId,
           destroyed: s.destroyed,
-          embarkedCount: cargo.length,
-          embarkedSummary,
+          loaded: !s.destroyed && (s.embarkedUnits?.length ?? 0) > 0,
         };
       }),
-      strategicNote: embarkedUnitsTotal > 0 ? `${strategicNote} · ${embarkedUnitsTotal} units still embarked` : strategicNote,
+      strategicNote: loaded ? `${strategicNote} · troops and vehicles still aboard` : strategicNote,
     };
   });
 
@@ -157,28 +174,31 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
     if (fm.faction !== 'soviet' || fm.kind === 'airfield') continue;
     const alive = fm.units.filter((u) => !u.destroyed);
     const front = c.fronts.find((f) => f.id === fm.frontId);
-    let locationLabel = fm.frontId === 'north' ? 'Egilsstaðir / North Axis' : 'Hornafjörður / South Axis';
-    let statusNote = `${alive.length}/${fm.units.length} units operational`;
+    let locationLabel = pack.isIceland
+      ? (fm.frontId === 'north' ? 'Egilsstaðir / North Axis' : 'Hornafjörður / South Axis')
+      : (fm.frontId === 'north' ? `${pack.airheadBase} / Eastern E6` : `${pack.beachheadBase} / Western E18`);
+    let statusNote = alive.length === 0 ? 'Destroyed' : 'Seen by locals';
 
     if (fm.kind === 'armour-column' && front) {
       const p = frontPosition(front);
-      const km = frontDistanceToReykjavikKm(front);
-      locationLabel = `${p.sectorName} (${front.progressPct}% · ${km} km to Reykjavík)`;
-      const hasFuel = alive.some((u) => u.typeId === 'kamaz-fuel');
-      const arty = alive.filter((u) => u.typeId === 'bm-21' || u.typeId === 'spg-2s3').length;
+      const km = frontDistanceToCapitalKm(front, pack.id);
+      locationLabel = `${p.sectorName} (${Math.round(front.progressPct)}% · ${km} km to ${pack.capitalName})`;
       if (alive.length === 0) {
         statusNote = 'SHATTERED — advance halted!';
       } else {
-        const flags = [`${alive.length}/${fm.units.length} vehicles/troops`];
-        if (!hasFuel) flags.push('FUEL STARVED (-25% speed)');
-        if (arty === 0) flags.push('no artillery');
-        statusNote = flags.join(' · ');
+        const loads = c.supply?.atFront[front.id];
+        statusNote = loads === undefined ? 'On the road' : fuelReport(loads);
+        statusNote = statusNote[0]!.toUpperCase() + statusNote.slice(1);
       }
     } else if (fm.kind === 'sam-battery') {
-      locationLabel = fm.id.includes('bieg') ? 'Egilsstaðir Sector (BIEG)' : 'Hornafjörður Beachhead (BIHN)';
+      const front = c.fronts.find((f) => f.id === fm.frontId);
+      const near = fm.siteRoutePct !== undefined && front
+        ? frontPosition({ ...front, progressPct: fm.siteRoutePct }).sectorName
+        : fm.airfieldId ?? (fm.frontId === 'north' ? pack.airheadBase : pack.beachheadBase);
+      locationLabel = fm.siteRoutePct !== undefined ? `${near}, behind the column` : near === pack.beachheadBase ? `${near} Beachhead` : `${near} Sector`;
       statusNote = alive.length === 0
         ? 'SILENCED — NATO air corridor open'
-        : `${alive.length}/${fm.units.length} radars/launchers active`;
+        : isLocated(c, fm) ? 'Position known' : `Reported by locals near ${near}. Exact position not known until its radar comes on.`;
     }
 
     ground.push({
@@ -186,8 +206,8 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       name: fm.name,
       kind: fm.kind,
       locationLabel,
-      aliveCount: alive.length,
-      totalCount: fm.units.length,
+      countLabel: alive.length === 0 ? 'none left' : isLocated(c, fm) ? knownCount(c, fm) : 'not located',
+      shattered: alive.length === 0,
       statusNote,
     });
   }
@@ -199,12 +219,16 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
   const allWings = Object.values(c.sovietAir);
 
   const makeAirGroup = (id: AirOobGroup['id'], title: string, statusLabel: string): AirOobGroup => {
-    const wings = allWings.filter((w) => w.group === id);
+    const { supplying, fighterOps, siege } = pack.airheadAir;
+    const comes = new Set<string>([...supplying, ...fighterOps, ...siege].map(([t]) => t));
+    const wings = allWings.filter((w) => w.group === id && (id !== 'airhead' || w.committed > 0 || comes.has(w.id)));
+    const availableTotal = wings.reduce((s, w) => s + w.available, 0);
     return {
       id,
       title,
       statusLabel,
-      availableTotal: wings.reduce((s, w) => s + w.available, 0),
+      strengthLabel: availableTotal === 0 ? 'none left' : aboutCount(availableTotal),
+      availableTotal,
       committedTotal: wings.reduce((s, w) => s + w.committed, 0),
       lostTotal: wings.reduce((s, w) => s + w.lost, 0),
       wings,
@@ -218,10 +242,10 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       : 'None deployed to Iceland yet';
 
   const air: AirOobGroup[] = [
-    makeAirGroup('kiev', 'TAKR Kiev Carrier Air Group', kievAlive ? 'Operating offshore' : 'ELIMINATED — CARRIER SUNK'),
-    makeAirGroup('airhead', 'Forward Iceland Airhead Tactical Air', airheadStatus),
-    makeAirGroup('vta', 'VTA Military Transport Aviation', opAirheads.length > 0 ? `Supplying ${opAirheads.map((a) => a.id).join(', ')}` : 'Standing by (Kola)'),
-    makeAirGroup('kola', 'Kola Long-Range Maritime Aviation (AV-MF)', 'Operating from Kola Peninsula (~1,100 NM)'),
+    makeAirGroup('kiev', pack.isIceland ? 'TAKR Kiev Carrier Air Group' : 'Baltic Shipborne Aviation Det.', pack.isIceland ? (kievAlive ? 'Operating offshore' : 'ELIMINATED — CARRIER SUNK') : 'Skagerrak Fleet ASW Helicopters'),
+    makeAirGroup('airhead', `Forward ${pack.isIceland ? 'Iceland' : 'Oslofjord'} Airhead Tactical Air`, airheadStatus),
+    makeAirGroup('vta', 'VTA Military Transport Aviation', opAirheads.length > 0 ? `Supplying ${opAirheads.map((a) => a.id).join(', ')}` : 'Standing by (Pskov / Baltic)'),
+    makeAirGroup('kola', pack.isIceland ? 'Kola Long-Range Maritime Aviation (AV-MF)' : 'Baltic Long-Range Aviation (Tartu / Kaliningrad)', pack.isIceland ? 'Operating from Kola Peninsula (~1,100 NM)' : 'Operating from Estonia & Kaliningrad'),
   ];
 
   // 4. Totals & NATO Impact Summary
@@ -229,9 +253,10 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
   const shipsTotal = naval.reduce((s, g) => s + g.totalCount, 0);
   const landingCraftAlive = naval.reduce((s, g) => s + g.landingCraftAlive, 0);
   const landingCraftTotal = c.taskForces.reduce((s, tf) => s + tf.ships.filter((x) => LANDING_SHIP_IDS.has(x.typeId)).length, 0);
-  const embarkedUnitsAfloat = naval.reduce((s, g) => s + g.embarkedUnitsTotal, 0);
-  const groundAlive = ground.reduce((s, g) => s + g.aliveCount, 0);
-  const groundTotal = ground.reduce((s, g) => s + g.totalCount, 0);
+  const loadedShips = naval.reduce((s, g) => s + g.ships.filter((x) => x.loaded).length, 0);
+  const sovietGround = c.formations.filter((f) => f.faction === 'soviet' && f.kind !== 'airfield');
+  const groundAlive = sovietGround.reduce((s, f) => s + f.units.filter((u) => !u.destroyed).length, 0);
+  const groundLost = sovietGround.reduce((s, f) => s + f.units.filter((u) => u.destroyed).length, 0);
   const airAvailable = allWings.reduce((s, w) => s + w.available, 0);
   const airLost = allWings.reduce((s, w) => s + w.lost, 0);
 
@@ -254,10 +279,10 @@ export function buildOrderOfBattle(raw: CampaignState): OrderOfBattleSnapshot {
       shipsTotal,
       landingCraftAlive,
       landingCraftTotal,
-      embarkedUnitsAfloat,
-      groundAlive,
-      groundTotal,
-      airAvailable,
+      loadedShips,
+      groundLabel: aboutCount(groundAlive),
+      groundLost,
+      airLabel: aboutCount(airAvailable),
       airLost,
     },
     natoImpact: {

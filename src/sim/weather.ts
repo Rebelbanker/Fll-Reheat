@@ -1,8 +1,10 @@
 import {
   CLOUD_LAYERS, cloudDensity, cloudThickness, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
 } from './clouds';
-import { marchAirTemperatureC } from './season';
-import { describeLocalWeather, sampleWeatherMap, type WeatherMap, type WeatherMapSample } from './weatherMap';
+import { MARCH_1986_SEASON, airTemperatureC } from './season';
+import { StormField } from './storms';
+import { classifySynoptic, sampleSynoptic, synopticScene, type SynopticModel } from './synoptic';
+import { MIN_BASE_WIND_MS, describeLocalWeather, sampleWeatherMap, type WeatherMap, type WeatherMapSample } from './weatherMap';
 import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
 
 // Weather for the North Atlantic around Iceland: one state that says what the wind is doing, what the sea is doing, where the clouds are
@@ -11,8 +13,8 @@ import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
 // in tests and could run on a server.
 //
 // What is modelled: a wind that blows faster and turns clockwise with height, gusts that ride along with it, cloud layers that drift at
-// the wind of their own height, and rain that falls from the thick parts of the cloud. What is not: fronts that move in over time,
-// mountain waves and rotors, thunderstorms, icing, snow, changing temperature.
+// the wind of their own height, and rain that falls from the thick parts of the cloud. Lows and fronts
+// come from synoptic.ts by way of weatherMap.ts and single storms from storms.ts. What is not: mountain waves and rotors.
 
 export interface WeatherState {
   /** Short key used in the address (`?weather=showers`) and a plain-English name for the screen. */
@@ -38,6 +40,9 @@ export interface WeatherState {
   rain: number;
   /** Haze: multiplier on the thickness of the air (1 normal, 3 poor visibility). */
   haze: number;
+  /** Storm cells (sim/storms.ts): how much of the area holds one (0..1), and the share of them that are tall thunderheads (0..1). */
+  storms: number;
+  thunderheads: number;
   /** Where on the cloud picture the layers sit at the start (metres), so the airfield starts in a chosen part of the pattern. */
   originEastM: number;
   originNorthM: number;
@@ -52,6 +57,10 @@ export interface WeatherSample {
   temperatureC: number;
   liquidWaterGPerM3: number;
   convectiveIntensity: number;
+  /** Hail, 0 (none) to 1 (large hail in the core of a thunderhead). */
+  hail: number;
+  /** Lightning strikes on an aircraft here, per second, on average. */
+  strikesPerS: number;
 }
 
 const layer = (l: Partial<CloudLayer>): CloudLayer => ({ ...emptyLayer(), ...l });
@@ -63,7 +72,7 @@ export const WEATHER_PRESETS: WeatherState[] = [
     id: 'clear', label: 'Clear and bright', windMs: 4.4, windFromDeg: 320, veerDeg: 20, upperWindMs: 24, gustiness: 0.2, turbulence: 0.35,
     swellHsM: 1.4, swellPeriodS: 11, swellFromDeg: 260,
     layers: [NONE(900, 500), NONE(3200, 500), layer({ baseM: 8200, thicknessM: 800, cover: 0.22, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 })],
-    rain: 0, haze: 0.6, originEastM: 0, originNorthM: 0,
+    rain: 0, storms: 0, thunderheads: 0, haze: 0.6, originEastM: 0, originNorthM: 0,
   },
   {
     id: 'fair', label: 'Fair, scattered cumulus', windMs: 6.7, windFromDeg: 290, veerDeg: 22, upperWindMs: 28, gustiness: 0.4, turbulence: 0.55,
@@ -73,17 +82,17 @@ export const WEATHER_PRESETS: WeatherState[] = [
       NONE(3200, 500),
       layer({ baseM: 8200, thicknessM: 800, cover: 0.3, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 }),
     ],
-    rain: 0, haze: 0.8, originEastM: -24000, originNorthM: -13500,
+    rain: 0, storms: 0, thunderheads: 0, haze: 0.8, originEastM: -24000, originNorthM: -13500,
   },
   {
     id: 'showers', label: 'Westerly showers', windMs: 12.5, windFromDeg: 250, veerDeg: 25, upperWindMs: 34, gustiness: 0.7, turbulence: 0.85,
     swellHsM: 3.4, swellPeriodS: 12, swellFromDeg: 215,
     layers: [
-      layer({ baseM: 650, thicknessM: 1700, cover: 0.62, puff: 0.8, cellM: 13000, density: 0.8, precip: 1 }),
+      layer({ baseM: 650, thicknessM: 2100, cover: 0.56, puff: 0.8, cellM: 13000, density: 0.8, precip: 1 }),
       layer({ baseM: 3300, thicknessM: 500, cover: 0.2, puff: 0.2, cellM: 22000, density: 0.3 }),
       layer({ baseM: 8300, thicknessM: 800, cover: 0.35, puff: 0, cellM: 42000, density: 0.05, streak: 0.85 }),
     ],
-    rain: 0.85, haze: 1.2, originEastM: 10500, originNorthM: 12000,
+    rain: 0.85, storms: 0.42, thunderheads: 0.03, haze: 1.2, originEastM: 10500, originNorthM: 12000,
   },
   {
     id: 'overcast', label: 'Overcast and drizzle', windMs: 9.3, windFromDeg: 240, veerDeg: 18, upperWindMs: 30, gustiness: 0.35, turbulence: 0.45,
@@ -93,7 +102,7 @@ export const WEATHER_PRESETS: WeatherState[] = [
       layer({ baseM: 2800, thicknessM: 600, cover: 0.5, puff: 0, cellM: 30000, density: 0.35 }),
       NONE(8300, 800),
     ],
-    rain: 0.3, haze: 1.6, originEastM: 1000, originNorthM: 9000,
+    rain: 0.3, storms: 0, thunderheads: 0, haze: 1.6, originEastM: 1000, originNorthM: 9000,
   },
   {
     id: 'rain', label: 'Frontal rain', windMs: 15.5, windFromDeg: 235, veerDeg: 30, upperWindMs: 38, gustiness: 0.75, turbulence: 0.7,
@@ -103,7 +112,7 @@ export const WEATHER_PRESETS: WeatherState[] = [
       layer({ baseM: 3600, thicknessM: 500, cover: 0.9, puff: 0, cellM: 30000, density: 0.4 }),
       NONE(8300, 800),
     ],
-    rain: 0.75, haze: 2.2, originEastM: 5000, originNorthM: 2000,
+    rain: 0.75, storms: 0, thunderheads: 0, haze: 2.2, originEastM: 5000, originNorthM: 2000,
   },
   {
     id: 'storm', label: 'Atlantic storm', windMs: 23, windFromDeg: 245, veerDeg: 30, upperWindMs: 46, gustiness: 1, turbulence: 1.3,
@@ -113,7 +122,18 @@ export const WEATHER_PRESETS: WeatherState[] = [
       layer({ baseM: 4200, thicknessM: 600, cover: 0.8, puff: 0, cellM: 30000, density: 0.4 }),
       NONE(8300, 800),
     ],
-    rain: 1, haze: 3, originEastM: 2000, originNorthM: 7000,
+    rain: 1, storms: 0.45, thunderheads: 0.08, haze: 3, originEastM: 2000, originNorthM: 7000,
+  },
+  {
+    // Tall single storms with clear air between them: rare around Iceland (its thunder comes mostly from low winter showers), so a campaign does not roll it.
+    id: 'thunder', label: 'Thunderstorms', windMs: 7, windFromDeg: 215, veerDeg: 30, upperWindMs: 30, gustiness: 0.6, turbulence: 0.7,
+    swellHsM: 2, swellPeriodS: 10, swellFromDeg: 220,
+    layers: [
+      layer({ baseM: 900, thicknessM: 1300, cover: 0.38, puff: 0.95, cellM: 11000, density: 0.7, precip: 0.15 }),
+      layer({ baseM: 4600, thicknessM: 350, cover: 0.12, puff: 0.1, cellM: 34000, density: 0.18 }),
+      layer({ baseM: 8800, thicknessM: 800, cover: 0.24, puff: 0, cellM: 42000, density: 0.06, streak: 0.85 }),
+    ],
+    rain: 0.35, storms: 0.62, thunderheads: 0.75, haze: 1.1, originEastM: 9000, originNorthM: -4000,
   },
 ];
 
@@ -122,6 +142,63 @@ export const DEFAULT_WEATHER_ID = 'showers';
 export function weatherPreset(id: string): WeatherState | null {
   const p = WEATHER_PRESETS.find((w) => w.id === id);
   return p ? cloneWeather(p) : null;
+}
+
+/**
+ * Return a weather preset adapted to another theater's prevailing wind direction and sea shelter.
+ * Rotates wind & swell bearings relative to the 250° North Atlantic baseline and scales `swellHsM`.
+ */
+export function weatherPresetForTheater(
+  id: string,
+  opts?: { prevailingWindFromDeg?: number; swellScale?: number },
+): WeatherState | null {
+  const w = weatherPreset(id);
+  if (!w) return null;
+  if (opts?.prevailingWindFromDeg !== undefined && Number.isFinite(opts.prevailingWindFromDeg)) {
+    const delta = opts.prevailingWindFromDeg - 250;
+    w.windFromDeg = (((w.windFromDeg + delta) % 360) + 360) % 360;
+    w.swellFromDeg = (((w.swellFromDeg + delta) % 360) + 360) % 360;
+  }
+  if (opts?.swellScale !== undefined && Number.isFinite(opts.swellScale)) {
+    w.swellHsM = Math.max(0, w.swellHsM * opts.swellScale);
+  }
+  return w;
+}
+
+/**
+ * The weather of a place and hour in the moving weather systems, as the state the flight starts in: the nearest preset's clouds with the
+ * place's own wind, rain and haze, and the swell that the winds of the last day have sent.
+ */
+export function weatherStateFromSynoptic(model: SynopticModel, hour: number, x: number, y: number): WeatherState {
+  const s = sampleSynoptic(synopticScene(model, hour), x, y);
+  const w = weatherPreset(classifySynoptic(s))!;
+  const wind = Math.hypot(s.windE, s.windN);
+  w.label = describeLocalWeather(s);
+  w.windMs = Math.max(MIN_BASE_WIND_MS, wind);
+  w.windFromDeg = ((Math.atan2(-s.windE, -s.windN) / DEG) % 360 + 360) % 360;
+  w.upperWindMs = clamp(16 + wind * 1.3, 18, 55);
+  w.gustiness = clamp(0.15 + wind * 0.028 + s.puff * 0.2, 0.2, 1);
+  w.turbulence = clamp(0.25 + wind * 0.04 + s.puff * 0.15, 0.3, 1.3);
+  w.rain = s.precip;
+  w.haze = clamp(0.6 + s.cover * 0.32 + s.precip * 1.55, 0.58, 2.6);
+
+  // Swell: the strongest sea that the wind raised out over the open ocean half a day ago, about half spent on its way here.
+  let energy = 0;
+  for (const back of [8, 16]) {
+    const then = synopticScene(model, hour - back);
+    for (const bearing of [135, 180, 225, 270]) {
+      const o = sampleSynoptic(then, x + Math.sin(bearing * DEG) * back * 45_000, y + Math.cos(bearing * DEG) * back * 45_000);
+      // Only wind that blows towards here counts.
+      const towards = Math.max(0, -(o.windE * Math.sin(bearing * DEG) + o.windN * Math.cos(bearing * DEG)));
+      if (towards * towards > energy) {
+        energy = towards * towards;
+        w.swellFromDeg = bearing;
+      }
+    }
+  }
+  w.swellHsM = clamp(0.9 + 0.014 * energy, 0.9, 8);
+  w.swellPeriodS = 8 + 2.2 * Math.sqrt(w.swellHsM);
+  return w;
 }
 
 export function cloneWeather(w: WeatherState): WeatherState {
@@ -175,6 +252,8 @@ export function blendWeather(a: WeatherState, b: WeatherState, t: number): Weath
     swellFromDeg: lerpBearing(a.swellFromDeg, b.swellFromDeg, t),
     layers,
     rain: n(a.rain, b.rain),
+    storms: n(a.storms, b.storms),
+    thunderheads: n(a.thunderheads, b.thunderheads),
     haze: n(a.haze, b.haze),
     originEastM: a.originEastM,
     originNorthM: a.originNorthM,
@@ -214,6 +293,14 @@ export function meanWindAt(w: WeatherState, zMsl: number): Wind {
   const speed = windSpeedAt(w, z);
   const v = windVector(speed, from);
   return { ...v, speed, fromDeg: ((from % 360) + 360) % 360 };
+}
+
+/** A wind turned clockwise (seen from above) by `deg`. */
+function turnWind(east: number, north: number, deg: number): { east: number; north: number } {
+  if (deg === 0) return { east, north };
+  const c = Math.cos(deg * DEG);
+  const s = Math.sin(deg * DEG);
+  return { east: east * c + north * s, north: north * c - east * s };
 }
 
 // Gusts and turbulence: a sum of waves of many sizes (45 m to 3 km) that the mean wind carries along. Fixed numbers, so every run is the same,
@@ -264,20 +351,35 @@ export class WeatherSystem {
   readonly drift: Array<[number, number]>;
   /** Gentle synoptic drift of the 2D weather map itself, metres east and north. */
   readonly mapDrift: [number, number] = [0, 0];
+  /** The storm cells; they drift with the weather map, so they stay in their front or shower belt. */
+  readonly storms: StormField;
   private from: WeatherState;
   private to: WeatherState;
   private blendS = 1;
   private blendLenS = 1;
+  seaLevelTempC: number = MARCH_1986_SEASON.seaLevelTempC;
 
-  constructor(initial: WeatherState, noise = makeCloudNoise(), weatherMap: WeatherMap | null = null) {
+  constructor(
+    initial: WeatherState,
+    noise = makeCloudNoise(),
+    weatherMap: WeatherMap | null = null,
+    seaLevelTempC = MARCH_1986_SEASON.seaLevelTempC,
+  ) {
     this.state = cloneWeather(initial);
     this.from = cloneWeather(initial);
     this.to = cloneWeather(initial);
     this.noise = noise;
     this.weatherMap = weatherMap;
+    this.seaLevelTempC = seaLevelTempC;
     this.drift = Array.from({ length: CLOUD_LAYERS }, () => [initial.originEastM, initial.originNorthM]);
+    this.storms = new StormField(weatherMap?.seed ?? 1986, (x, y) => this.stormOdds(x, y));
     if (this.weatherMap) this.prepareSynopticSlabs();
     this.align();
+  }
+
+  /** Set the active theater sea-level reference temperature (°C) for lapse-rate air temperature queries. */
+  setSeaLevelTempC(tempC: number): void {
+    if (Number.isFinite(tempC)) this.seaLevelTempC = tempC;
   }
 
   /**
@@ -289,8 +391,9 @@ export class WeatherSystem {
     const l1 = this.state.layers[1];
     const l2 = this.state.layers[2];
     if (l0) {
-      l0.baseM = 580;
-      l0.thicknessM = 1780;
+      // The base goes with the weather (low in frontal rain, high in fair weather); the tops stay where showers reach.
+      l0.baseM = clamp(l0.baseM, 300, 900);
+      l0.thicknessM = 2650 - l0.baseM;
       l0.cellM = 14000;
       l0.density = Math.max(l0.density, 0.72);
     }
@@ -307,6 +410,11 @@ export class WeatherSystem {
       l2.density = 0.055;
       l2.streak = 0.85;
     }
+  }
+
+  /** Air temperature at sea level at a place, Celsius: the map's own (warm ahead of a cold front, cold behind it), or the season's. */
+  seaLevelTempAt(x: number, y: number): number {
+    return this.sampleMapAt(x, y)?.tempC ?? this.seaLevelTempC;
   }
 
   /** Sample the synoptic weather map at theatre position (x east, y north), or null if using a uniform preset. */
@@ -332,7 +440,8 @@ export class WeatherSystem {
     if (layerIndex === 1) {
       return {
         ...base,
-        cover: smoothstep(0.40, 0.92, m.cover) * 0.78,
+        // Middle cloud goes with thick low cloud, and with the thickening veil ahead of a front.
+        cover: Math.max(smoothstep(0.40, 0.92, m.cover) * 0.78, smoothstep(0.7, 0.95, m.highCover) * 0.92),
         puff: lerp(0.10, 0.28, m.puff),
         density: 0.36,
         precip: m.precip * 0.35,
@@ -354,6 +463,20 @@ export class WeatherSystem {
     this.to = cloneWeather(next);
     this.blendLenS = Math.max(seconds, 1e-3);
     this.blendS = 0;
+    this.storms.setOdds((x, y) => this.stormOdds(x, y));
+  }
+
+  /** How likely a storm cell is at a place in the drifting frame of the weather map. */
+  private stormOdds(x: number, y: number): { amount: number; tall: number } {
+    const to = this.to;
+    if (!this.weatherMap) return { amount: to.storms, tall: to.thunderheads };
+    const m = sampleWeatherMap(this.weatherMap, x, y);
+    // Showery, heaped air breeds storms; so does the sharp line of a cold front. Drizzle from sheet cloud does not.
+    const showery = smoothstep(0.18, 0.5, m.precip) * smoothstep(0.4, 0.7, m.puff);
+    const line = smoothstep(0.8, 0.97, m.precip);
+    const near = m.anchorShare;
+    const amount = clamp(0.55 * showery + 0.6 * line, 0, 0.75);
+    return { amount: lerp(amount, to.storms, near), tall: lerp(0.05, to.thunderheads, near) };
   }
 
   /** Make a change take effect at once (start-up, tests). */
@@ -388,17 +511,24 @@ export class WeatherSystem {
       this.drift[i]![0] += w.east * dtS;
       this.drift[i]![1] += w.north * dtS;
     });
+    // Fronts and the storm cells in them move with their weather system; without a map, storms drift with a share of the wind aloft.
+    const steer = meanWindAt(this.state, 3000);
+    const east = this.weatherMap?.driftEastMs ?? steer.east * 0.32;
+    const north = this.weatherMap?.driftNorthMs ?? steer.north * 0.32;
+    this.storms.advance(dtS, east, north);
     if (this.weatherMap) {
-      // Synoptic fronts drift gently with ~32% of the mid-level steering flow.
-      const steer = meanWindAt(this.state, 3000);
-      this.mapDrift[0] += steer.east * 0.32 * dtS;
-      this.mapDrift[1] += steer.north * 0.32 * dtS;
+      this.mapDrift[0] += east * dtS;
+      this.mapDrift[1] += north * dtS;
     }
     this.align();
   }
 
   /** Streaks lie along the wind at the layer's height. */
   private align(): void {
+    // Storm towers lean with the wind's increase over the depth of the storm.
+    const low = meanWindAt(this.state, 1000);
+    const high = meanWindAt(this.state, 7000);
+    this.storms.setLean((high.east - low.east) * 0.022, (high.north - low.north) * 0.022);
     for (const l of this.state.layers) {
       const w = meanWindAt(this.state, l.baseM + l.thicknessM / 2);
       l.alignRad = Math.atan2(w.north, w.east);
@@ -409,18 +539,57 @@ export class WeatherSystem {
     return meanWindAt(this.state, zMsl);
   }
 
+  /** How much the weather map strengthens the wind at a place (1 with no map), against the wind at the take-off airfield. */
+  private windScale(m: WeatherMapSample | null): number {
+    if (!m) return 1;
+    // No place gets more than a violent storm (32 m/s), however light the wind at the airfield.
+    return Math.min(m.windFactor, 32 / Math.max(this.state.windMs, 1));
+  }
+
+  /**
+   * The mean wind 10 m above the sea at a place: the weather's own wind, stronger in fronts, turned by the front (southerly ahead of it,
+   * north-westerly behind) and pushed about by the cold outflow of storms. Smooth in space and time; no gusts. For the sea, smoke and flags.
+   */
+  surfaceWindAt(x: number, y: number): Wind {
+    const m = this.sampleMapAt(x, y);
+    const w = meanWindAt(this.state, 10);
+    const k = this.windScale(m);
+    const turned = turnWind(w.east * k, w.north * k, m?.veerDeg ?? 0);
+    const storm = this.storms.airAt(x, y, 10);
+    const east = turned.east + storm.windE;
+    const north = turned.north + storm.windN;
+    const speed = Math.hypot(east, north);
+    const from = speed > 1e-6 ? Math.atan2(-east, -north) / DEG : w.fromDeg;
+    return { east, north, speed, fromDeg: ((from % 360) + 360) % 360 };
+  }
+
+  /**
+   * The steady wind at a height, with the weather map's changes from place to place: calmer in clear high-pressure ridges and stronger in fronts.
+   * High up it differs less from place to place than at the surface.
+   */
+  private flowAt(m: WeatherMapSample | null, z: number): { east: number; north: number } {
+    const mean = meanWindAt(this.state, z);
+    const windMul = this.windScale(m);
+    const aloft = smoothstep(1500, 6000, z);
+    const flowMul = lerp(windMul, clamp(windMul, 0.7, 1.4), aloft);
+    return turnWind(mean.east * flowMul, mean.north * flowMul, (m?.veerDeg ?? 0) * (1 - 0.6 * aloft));
+  }
+
+  /** The steady wind at a place and height, without gusts, storms or the ground's drag: what carries smoke and trails along. */
+  steadyWindAt(x: number, y: number, z: number): { east: number; north: number } {
+    return this.flowAt(this.sampleMapAt(x, y), z);
+  }
+
   /**
    * Wind at a place and time: the mean wind plus gusts. Over land and low down the air is rougher; in heaped cloud it is bumpier still.
    * When a synoptic WeatherMap is active, fronts and storm troughs carry stronger winds and heavier turbulence.
    */
   windAt(x: number, y: number, z: number, t: number, ground?: GroundContext): Vec3 {
     const s = this.state;
-    const mean = meanWindAt(s, z);
     const localMap = this.sampleMapAt(x, y);
-    // Modulate wind gently around the preset baseline so takeoff wind matches the chosen preset,
-    // calming down in clear high-pressure ridges and strengthening inside heavier frontal troughs.
-    const baseFactor = clamp(0.78 + this.overcast() * 0.24 + s.rain * 0.52, 0.75, 1.55);
-    const windMul = localMap ? clamp(localMap.windFactor / baseFactor, 0.65, 1.45) : 1;
+    const windMul = this.windScale(localMap);
+    const flow = this.flowAt(localMap, z);
+    const storm = this.storms.airAt(x, y, z);
     let drag = 1;
     let rough = 1;
     if (ground) {
@@ -432,14 +601,21 @@ export class WeatherSystem {
       }
     }
     const surface = windSpeedAt(s, 10) * windMul;
-    const localTurb = localMap ? clamp(s.turbulence * (0.75 + 0.35 * windMul), 0.25, 1.35) : s.turbulence;
+    const localTurb = localMap ? clamp(s.turbulence * (0.75 + 0.35 * Math.min(windMul, 2)), 0.25, 1.35) : s.turbulence;
     const sigma = localTurb * (0.15 + 0.1 * surface) * rough * (1 - 0.5 * smoothstep(2000, 8000, z)) * (0.35 + 0.65 * s.gustiness);
     const inCloud = this.cloudDensityAt(x, y, z);
     const heaped = 1 + 1.4 * inCloud * (0.4 + 0.6 * this.heapedShareAt(z, x, y));
     const sv = this.meanWind(10);
     const u = turbulenceUnit(x, y, z, t, sv.east * windMul, sv.north * windMul);
-    const gain = sigma * heaped;
-    return { x: mean.east * windMul * drag + u.x * gain, y: mean.north * windMul * drag + u.y * gain, z: u.z * gain * 0.6 };
+    const gain = Math.hypot(sigma * heaped, storm.gustMs);
+    const gainUp = Math.hypot(sigma * heaped * 0.6, storm.gustMs);
+    // No draught goes through the ground.
+    const free = ground ? smoothstep(0, 400, ground.aglM) : smoothstep(0, 400, z);
+    return {
+      x: flow.east * drag + storm.windE + u.x * gain,
+      y: flow.north * drag + storm.windN + u.y * gain,
+      z: storm.windUp * free + u.z * gainUp,
+    };
   }
 
   /** How heaped (bumpy) the cloud around a height is: the puffiness of the layer whose slab contains it, 0 if none. */
@@ -468,7 +644,7 @@ export class WeatherSystem {
 
   /** Cloud density (0..1) at a point in the air: how much cloud the aircraft is flying in. */
   cloudDensityAt(x: number, y: number, z: number): number {
-    let best = 0;
+    let best = this.storms.airAt(x, y, z).cloud;
     for (let i = 0; i < this.state.layers.length; i++) {
       const l = this.effectiveLayerAt(i, x, y);
       if (l.cover <= 0.001 || z < l.baseM || z > l.baseM + l.thicknessM) continue;
@@ -480,8 +656,13 @@ export class WeatherSystem {
     return best;
   }
 
-  /** Rain rate (0..1) at a point: below or inside rain-bearing cloud, strongest under its thick cores. */
+  /** Rain rate (0..1) at a point, from the cloud layers and the storms together. */
   rainAt(x: number, y: number, z: number): number {
+    return Math.max(this.storms.airAt(x, y, z).rain, this.layerRainAt(x, y, z));
+  }
+
+  /** Rain rate (0..1) of the cloud layers alone: below or inside rain-bearing cloud, strongest under its thick cores. */
+  layerRainAt(x: number, y: number, z: number): number {
     const s = this.state;
     const localMap = this.sampleMapAt(x, y);
     const rainScale = localMap ? clamp(localMap.precip * 1.18, 0, 1) : s.rain;
@@ -507,7 +688,7 @@ export class WeatherSystem {
   /** Share of direct sunlight that reaches a point (0 shaded .. 1 sunlit). `sun` is the direction to the sun in east, north, up. */
   sunTransmission(x: number, y: number, z: number, sun: Vec3): number {
     const up = Math.max(sun.z, 0.05);
-    let t = 1;
+    let t = this.storms.sunTransmission(x, y, z, sun);
     for (let i = 0; i < this.state.layers.length; i++) {
       const baseL = this.state.layers[i]!;
       const topAll = baseL.baseM + baseL.thicknessM;
@@ -564,14 +745,16 @@ export class WeatherSystem {
   /** Unified 3D weather query at (x, y, z) and simulation time `timeS`. */
   sampleAt(x: number, y: number, z: number, timeS: number, ground?: GroundContext): WeatherSample {
     const wind = this.windAt(x, y, z, timeS, ground);
+    const storm = this.storms.airAt(x, y, z);
     const cloudDensity = this.cloudDensityAt(x, y, z);
     const rainRate = this.rainAt(x, y, z);
-    const temperatureC = marchAirTemperatureC(Math.max(0, z));
+    const temperatureC = airTemperatureC(Math.max(0, z), this.seaLevelTempAt(x, y));
     const localMap = this.sampleMapAt(x, y);
-    const baseTurb = localMap ? clamp(this.state.turbulence * (0.75 + 0.35 * localMap.windFactor), 0.25, 1.4) : this.state.turbulence;
-    const turbulence = clamp(baseTurb * (0.85 + 0.35 * cloudDensity + 0.3 * rainRate), 0, 2);
-    const liquidWaterGPerM3 = clamp(cloudDensity * 0.65 + rainRate * 0.55, 0, 1.5);
-    const convectiveIntensity = clamp((rainRate - 0.65) / 0.35, 0, 1) * clamp(turbulence - 0.8, 0, 1);
+    const baseTurb = localMap ? clamp(this.state.turbulence * (0.75 + 0.35 * Math.min(localMap.windFactor, 2)), 0.25, 1.4) : this.state.turbulence;
+    const turbulence = clamp(baseTurb * (0.85 + 0.35 * cloudDensity + 0.3 * rainRate) + storm.gustMs / 5, 0, 2);
+    // The rising core of a storm holds several times the water of ordinary cloud.
+    const liquidWaterGPerM3 = clamp(cloudDensity * 0.65 + rainRate * 0.55 + storm.cloud * clamp(storm.windUp / 12, 0, 2) * 0.9, 0, 3);
+    const convectiveIntensity = Math.max(clamp((rainRate - 0.65) / 0.35, 0, 1) * clamp(turbulence - 0.8, 0, 1), clamp(storm.gustMs / 6, 0, 1));
     return {
       wind,
       cloudDensity,
@@ -580,6 +763,8 @@ export class WeatherSystem {
       temperatureC,
       liquidWaterGPerM3,
       convectiveIntensity,
+      hail: storm.hail,
+      strikesPerS: storm.strikesPerS,
     };
   }
 }
@@ -592,5 +777,13 @@ export function rainThreshold(l: CloudLayer): number {
 /** Visibility in metres in the clear air: the distance at which things fade to about a tenth of their contrast (exponential-squared haze). */
 export function hazeVisibilityM(fogDensity: number): number {
   return Math.sqrt(Math.log(10)) / fogDensity;
+}
+
+/**
+ * Fraction of falling precipitation that renders/behaves as snow vs. liquid rain (0 = rain, 1 = snow).
+ * Purely temperature-driven so any theater or expansion pack switches cleanly with ambient air temp.
+ */
+export function precipSnowFraction(temperatureC: number): number {
+  return 1 - smoothstep(0.5, 2.5, temperatureC);
 }
 

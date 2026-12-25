@@ -31,6 +31,8 @@ export async function decodeHeights(bytes: Uint8Array, rows: number, cols: numbe
  */
 export class TiledHeights implements HeightField {
   private tiles = new Map<number, Float32Array>();
+  /** Corrected posts by tile: place in the tile's list, height, ... */
+  private levels = new Map<number, number[]>();
   private coarseCols: number;
   private coarseRows: number;
 
@@ -47,7 +49,30 @@ export class TiledHeights implements HeightField {
     return !this.grid.hasLand(tx, ty) || this.tiles.has(this.grid.key(tx, ty));
   }
 
+  /** Puts posts at other heights than the map's, now and whenever their tile is loaded: `posts` holds steps east and south of the north-west corner, metres. */
+  level(posts: readonly number[]): void {
+    const cells = this.grid.posts - 1;
+    for (let k = 0; k < posts.length; k += 3) {
+      const [i, j, h] = [posts[k]!, posts[k + 1]!, posts[k + 2]!];
+      // A post on a tile's edge is in the next tile too.
+      for (let tx = Math.ceil(i / cells) - 1; tx <= i / cells; tx++) {
+        for (let ty = Math.ceil(j / cells) - 1; ty <= j / cells; ty++) {
+          if (!this.grid.inGrid(tx, ty)) continue;
+          const key = this.grid.key(tx, ty);
+          const at = (j - ty * cells) * this.grid.posts + i - tx * cells;
+          const list = this.levels.get(key);
+          if (list) list.push(at, h);
+          else this.levels.set(key, [at, h]);
+          const tile = this.tiles.get(key);
+          if (tile) tile[at] = h;
+        }
+      }
+    }
+  }
+
   set(tx: number, ty: number, data: Float32Array): void {
+    const levels = this.levels.get(this.grid.key(tx, ty));
+    if (levels) for (let k = 0; k < levels.length; k += 2) data[levels[k]!] = levels[k + 1]!;
     this.tiles.set(this.grid.key(tx, ty), data);
   }
 

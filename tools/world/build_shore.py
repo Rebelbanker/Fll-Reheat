@@ -55,7 +55,8 @@ def pack_shore(q: np.ndarray) -> bytes:
 def ocean_mask(ds, factor: int = 25):
     """Coarse (500 m) mask of the open ocean, grown by 3 cells, in the DEM's own grid shifted by `factor`."""
     a = ds.read(1, out_shape=(ds.height // factor, ds.width // factor), resampling=ReadResampling.nearest)
-    water = np.isclose(a, ds.nodata) | (a <= 0) | ~np.isfinite(a)
+    nodata_mask = np.isclose(a, ds.nodata) if ds.nodata is not None else False
+    water = nodata_mask | (a <= 0) | ~np.isfinite(a)
     lab, n = ndimage.label(water)
     border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
     ocean = np.isin(lab, list(border))
@@ -94,7 +95,8 @@ def main() -> None:
             else:
                 win = Window(c0, r0, c1 - c0, r1 - r0)
                 src = ds.read(1, window=win).astype("float32")
-                src = np.where(np.isclose(src, nodata) | (src < -500) | ~np.isfinite(src), np.nan, src)
+                nodata_mask = np.isclose(src, nodata) if nodata is not None else False
+                src = np.where(nodata_mask | (src < -500) | ~np.isfinite(src), np.nan, src)
                 tf = ds.window_transform(win)
             # Pixel (i, j) of the destination is centred on post (i - MARGIN_PX, j - MARGIN_PX) of the tile.
             dst_tf = from_origin(west - MARGIN_M - SHORE_M / 2, north + MARGIN_M + SHORE_M / 2, SHORE_M, SHORE_M)

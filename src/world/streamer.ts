@@ -24,7 +24,7 @@ export const DEFAULT_STREAMER: StreamerOptions = { heightRadiusM: 28000, imagery
 /** Photos closer than this are the sharp ones and load before ground cover and 20 m detail; the mid-size photos beyond it load last. */
 const NEAR_IMAGERY_M = 18000;
 
-type Kind = 'h' | 'i' | 'l' | 'd';
+type Kind = 'h' | 'i' | 'l' | 'd' | 'f';
 interface Job {
   kind: Kind;
   tx: number;
@@ -47,6 +47,15 @@ export class WorldStreamer {
   onLandcoverDropped?: (key: number) => void;
   /** Packed 20 m detail height tiles (see detail.ts) of nearby tiles, by tile key. Empty when the world folder has none. */
   readonly detail = new Map<number, Uint8Array>();
+  /**
+   * Packed 10 m near heights (world/d10/, Build C2b) of the tiles right around the aircraft, by tile key. Only the near ground mesh uses
+   * them; empty until the terrain asks for them with setFineRadius() (High mountain mesh only) or when the world folder has none.
+   */
+  readonly fine = new Map<number, Uint8Array>();
+  private fineRadiusM = 0;
+  private fineAvailable = true;
+  private fineEverLoaded = false;
+  private fineMisses = 0;
   /** False once a detail file is missing before any has loaded: the folder predates Build C2, so stop asking for them. */
   private detailAvailable = true;
   private detailEverLoaded = false;
@@ -71,6 +80,12 @@ export class WorldStreamer {
 
   get problems(): string[] {
     return this.failures;
+  }
+
+  /** Keep the 10 m near tiles loaded within this distance (0 = never). The plan is redone on the next update. */
+  setFineRadius(m: number): void {
+    this.fineRadiusM = Math.max(0, m);
+    this.lastPlanX = Number.NaN;
   }
 
   /** Call every frame with the aircraft position and velocity (world axes: x east, y north). Cheap when nothing has changed. */
@@ -108,10 +123,11 @@ export class WorldStreamer {
       if (d < imageryR) out.push({ kind: 'i', tx: t.tx, ty: t.ty, dist: d });
       if (d < landcoverR) out.push({ kind: 'l', tx: t.tx, ty: t.ty, dist: d });
       if (d < detailR) out.push({ kind: 'd', tx: t.tx, ty: t.ty, dist: d });
+      if (this.fineAvailable && d < this.fineRadiusM) out.push({ kind: 'f', tx: t.tx, ty: t.ty, dist: d });
     }
     // Heights first (the sim needs them), then photos, then ground cover, then the 20 m shading detail; nearest first within each.
     // Photos out beyond the sharp band (the mid-size photos of the level 2 terrain, 16 to 40 km) come last so they never delay what is near.
-    const order = { h: 0, i: 1, l: 2, d: 3 };
+    const order = { h: 0, i: 1, l: 2, d: 3, f: 3.5 };
     const rank = (j: Job) => (j.kind === 'i' && j.dist >= NEAR_IMAGERY_M ? 4 : order[j.kind]);
     out.sort((a, b) => rank(a) - rank(b) || a.dist - b.dist);
     return out;
@@ -133,6 +149,11 @@ export class WorldStreamer {
       const iid = `i${key}`;
       const lid = `l${key}`;
       const did = `d${key}`;
+      const fid = `f${key}`;
+      if (this.state.get(fid) === 'loaded' && dist(t.tx, t.ty) > this.fineRadiusM * 1.35 + 2000) {
+        this.fine.delete(key);
+        this.state.delete(fid);
+      }
       if (this.state.get(hid) === 'loaded' && dist(t.tx, t.ty) > this.opts.heightRadiusM * 1.35) {
         this.heights.drop(t.tx, t.ty);
         this.state.delete(hid);
@@ -160,6 +181,7 @@ export class WorldStreamer {
       if (this.inFlight >= this.opts.maxInFlight) break;
       if (this.state.has(this.id(job))) continue;
       if (job.kind === 'd' && !this.detailAvailable) continue;
+      if (job.kind === 'f' && !this.fineAvailable) continue;
       void this.run(job);
     }
   }
@@ -180,6 +202,7 @@ export class WorldStreamer {
         job.kind === 'h' ? `h/h_${job.tx}_${job.ty}.js`
         : job.kind === 'i' ? `i/i_${job.tx}_${job.ty}.js`
         : job.kind === 'd' ? `d/d_${job.tx}_${job.ty}.js`
+        : job.kind === 'f' ? `d10/d10_${job.tx}_${job.ty}.js`
         : `lc/lc_${job.tx}_${job.ty}.js`;
       const bytes = await this.source.fetchBlob(path);
       if (!bytes) {
@@ -187,6 +210,9 @@ export class WorldStreamer {
         // Ground cover and the 20 m detail are optional (an older world folder has none); a missing height or photo file is a real problem.
         if (job.kind === 'd') {
           if (!this.detailEverLoaded) this.detailAvailable = false;
+        } else if (job.kind === 'f') {
+          // The 10 m pack is optional and may cover only part of the country: stop asking only if none was ever found.
+          if (!this.fineEverLoaded && ++this.fineMisses >= 4) this.fineAvailable = false;
         }
         else if (job.kind !== 'l') this.failures.push(`${path} is missing`);
         return;
@@ -195,6 +221,9 @@ export class WorldStreamer {
         const posts = await decodeHeights(bytes, g.posts, g.posts, g.index);
         levelInlandVoids(posts, g.posts, g.posts); // no-data lakes: sea-level pits become flat water at their shore height
         this.heights.set(job.tx, job.ty, posts);
+      } else if (job.kind === 'f') {
+        this.fine.set(key, bytes);
+        this.fineEverLoaded = true;
       } else if (job.kind === 'd') {
         this.detail.set(key, bytes);
         this.detailEverLoaded = true;

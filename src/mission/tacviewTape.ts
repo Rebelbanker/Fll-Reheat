@@ -198,7 +198,9 @@ export class TacviewRecorder {
     return this.frames.length;
   }
 
-  finalize(durationS: number): TacviewTape {
+  /** `shows` leaves out ground units the replay must not give away. */
+  finalize(durationS: number, shows: (uid: string) => boolean = () => true): TacviewTape {
+    const manifest = this.groundManifest.filter((g) => shows(g.uid));
     const dur = Math.max(durationS, this.frames.length > 0 ? this.frames[this.frames.length - 1]!.t : 0, 1);
     let minX = Infinity;
     let maxX = -Infinity;
@@ -231,7 +233,7 @@ export class TacviewRecorder {
       const cy = (minY + maxY) * 0.5;
       const diag = Math.hypot(maxX - minX, maxY - minY);
       const reach = Math.max(90_000, diag * 0.85);
-      for (const g of this.groundManifest) {
+      for (const g of manifest) {
         if (Math.hypot(g.x - cx, g.y - cy) <= reach) {
           expand(g.x, g.y);
         }
@@ -254,7 +256,7 @@ export class TacviewRecorder {
       durationS: dur,
       missionTitle: this.missionTitle,
       aircraftName: this.aircraftName,
-      groundManifest: this.groundManifest.map((g) => ({ ...g })),
+      groundManifest: manifest.map((g) => ({ ...g })),
       frames: this.frames.map((f) => ({
         ...f,
         player: { ...f.player },

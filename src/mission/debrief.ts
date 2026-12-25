@@ -4,6 +4,7 @@
 export type TimelineTag =
   | 'LAUNCH'
   | 'NAV'
+  | 'WAR'
   | 'WPN'
   | 'HIT'
   | 'KILL'
@@ -53,6 +54,9 @@ export interface SortieSummaryStats {
   timeline: ReadonlyArray<TimelineEntry>;
   /** What hit the player and from where, one line each (empty if nothing did). */
   hitsTaken: ReadonlyArray<string>;
+  /** What the player and the wingman destroyed, by name. */
+  playerHits: ReadonlyArray<string>;
+  wingmanHits: ReadonlyArray<string>;
 }
 
 /** Format mission elapsed seconds as `T+MM:SS`. */
@@ -107,6 +111,8 @@ export class SortieLog {
   }
 
   private hitsTaken: string[] = [];
+  private readonly playerHits: string[] = [];
+  private readonly wingmanHits: string[] = [];
 
   recordHitsTaken(lines: ReadonlyArray<string>): void {
     this.hitsTaken = [...lines];
@@ -140,11 +146,13 @@ export class SortieLog {
     if (domain === 'air') this.playerAirKills++;
     else if (domain === 'naval') this.playerNavalKills++;
     else this.playerGroundKills++;
+    this.playerHits.push(targetName);
     this.add(timeS, 'KILL', `Destroyed ${targetName} (${cause})`);
   }
 
   recordWingmanKill(timeS: number, callsign: string, targetName: string, isAir = false): void {
     this.wingmanKills++;
+    this.wingmanHits.push(targetName);
     if (!isAir) this.wingmanGroundKills++;
     this.add(timeS, 'WINGMAN', `${callsign} destroyed ${targetName}`);
   }
@@ -227,6 +235,8 @@ export class SortieLog {
       reconConfirmed,
       timeline: [...this.entries],
       hitsTaken: [...this.hitsTaken],
+      playerHits: [...this.playerHits],
+      wingmanHits: [...this.wingmanHits],
     };
   }
 }

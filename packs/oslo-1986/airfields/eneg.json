@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENEG",
+  "name": "Hønefoss Airfield, Eggemoen",
+  "referencePoint": {
+    "lat": 60.214553,
+    "lon": 10.31853,
+    "elevationM": 195.0
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 2102,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 60.207411,
+          "lon": 10.306146,
+          "xM": -17248.1,
+          "yM": 34758.2,
+          "elevationM": 191.6
+        },
+        {
+          "id": "22",
+          "lat": 60.221694,
+          "lon": 10.33092,
+          "xM": -15867.5,
+          "yM": 36343.2,
+          "elevationM": 198.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -8,9 +8,9 @@ import {
   instancedBufferAttribute, length, max, mix, modelWorldMatrix, normalView, positionLocal, positionView, pow, select, smoothstep,
   sqrt, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { atmosphere, type AircraftSpec, type GearSpec, type SimState } from '../sim';
+import { type AircraftSpec, type GearSpec, type SimState } from '../sim';
 import { N_IDLE } from '../sim/engine';
-import { SEA_LEVEL_LIMIT_M, condensationCone, contrailLifetimeS, contrailStrength, heatShimmerStrength, seaSpray, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
+import { SEA_LEVEL_LIMIT_M, condensationCone, heatShimmerStrength, seaSpray, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
 import { SKY_LIGHT } from './sky';
 import { vnoise2Node } from './tsl/noiseNodes';
 
@@ -190,8 +190,8 @@ export class AirEffects {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
   }
-  readonly shown = { contrail: 0, vortex: 0, cone: 0, tyre: 0, spray: 0 };
-  debug: Partial<{ nz: number; mach: number; humidity: number; tempK: number; contact: boolean; groundSpeed: number; seaHeightM: number }> | null = null;
+  readonly shown = { vortex: 0, cone: 0, tyre: 0, spray: 0 };
+  debug: Partial<{ nz: number; mach: number; humidity: number; contact: boolean; groundSpeed: number; seaHeightM: number }> | null = null;
 
   constructor(spec: AircraftSpec, readonly level: AirEffectsLevel) {
     this.birth.fill(-1e9);
@@ -401,7 +401,6 @@ export class AirEffects {
     const s = f.state;
     const alt = s.data.altitudeMsl;
     const dbg = this.debug ?? {};
-    const tempK = dbg.tempK ?? atmosphere(alt).temperature;
     const nz = dbg.nz ?? s.data.nz;
     const mach = dbg.mach ?? s.data.mach;
     const groundSpeed = dbg.groundSpeed ?? s.data.groundSpeed;
@@ -413,18 +412,6 @@ export class AirEffects {
 
     if (this.level !== 'off') {
       const humid = dbg.humidity ?? f.humidity;
-      let contrailMax = 0;
-      this.exhausts.forEach((em, i) => {
-        const eng = s.engines[i];
-        const thrust = eng ? Math.min(Math.max((eng.n - N_IDLE) / (1 - N_IDLE), 0), 1) : 0;
-        const str = eng ? contrailStrength(tempK, thrust, humid, eng.reheat) : 0;
-        contrailMax = Math.max(contrailMax, str);
-        this.tmpA.copy(em.model).applyMatrix4(f.root.matrixWorld);
-        const life = contrailLifetimeS(humid);
-        this.trail(em, this.tmpA, 7, step, step > 0 && str > 0.02, (p, at) => this.spawn(p, at, life, 2.0, 30 + 30 * humid, 0.55 * str, 0));
-      });
-      this.shown.contrail = contrailMax;
-
       const vs = vortexStrength(nz, alt, humid);
       this.shown.vortex = vs;
       this.tips.forEach((em, i) => {

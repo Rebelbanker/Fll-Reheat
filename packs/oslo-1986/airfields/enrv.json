@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENRV",
+  "name": "Reinsvoll Airfield",
+  "referencePoint": {
+    "lat": 60.672512,
+    "lon": 10.567131,
+    "elevationM": 418.6
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 744,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 60.675607,
+          "lon": 10.564577,
+          "xM": -2876.4,
+          "yM": 86885.0,
+          "elevationM": 419.0
+        },
+        {
+          "id": "34",
+          "lat": 60.669416,
+          "lon": 10.569684,
+          "xM": -2597.7,
+          "yM": 86195.0,
+          "elevationM": 418.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

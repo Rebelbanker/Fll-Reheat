@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
-  cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
+  attribute, cameraPosition, clamp, float, Fn, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
   transformNormalToView, uv, vec2, vec3,
 } from 'three/tsl';
 import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type RunwaySurface, type World } from '../sim';
@@ -13,6 +13,7 @@ import { meshHeightAt } from '../world/tileMesh';
 import { fbm } from './noise';
 import { LIGHT_COLOURS, buildApproachStrobeSprites, buildRunwayLightSprites } from './runwayLights';
 import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
 import type { TslVal } from './tsl/noiseNodes';
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
@@ -31,12 +32,13 @@ export function runwayIsLit(spec: RunwaySpec): boolean {
 
 /**
  * Shared cached 256x256 seamless procedural asphalt/concrete micro-detail texture reused across every airfield:
- *   R, G: tangent-space aggregate bump + transverse rain-grooving + hairline tar-crack slope (128 = flat).
+ *   R, G: slope of the aggregate bumps and of rare hairline tar cracks (128 = flat). Real rain grooves are 4 cm apart, far too fine to draw:
+ *         drawn wider they turned the whole runway into stripes under a low sun.
  *   B:    micro roughness variation (0.55..0.95).
  *   A:    organic low-spot puddle depression mask (0..1) for wet-weather mirror reflections.
  */
 let cachedRunwayDetail: DataTexture | null = null;
-function runwayDetailTexture(): DataTexture {
+export function runwayDetailTexture(): DataTexture {
   if (cachedRunwayDetail) return cachedRunwayDetail;
   const size = 256;
   const h = new Float32Array(size * size);
@@ -60,16 +62,15 @@ function runwayDetailTexture(): DataTexture {
   };
   for (let j = 0; j < size; j++) {
     const v = j / size;
-    // Subtle transverse concrete/asphalt rain grooving
-    const groove = Math.sin(v * Math.PI * 2 * 32) * 0.08;
     for (let i = 0; i < size; i++) {
       const u = i / size;
       const coarse = val(u, v, 6, 41) * 0.45 + val(u, v, 12, 42) * 0.30;
       const grain = val(u, v, 32, 43) * 0.17 + val(u, v, 64, 44) * 0.08;
       // Occasional hairline tar crack
       const ridge = 1 - Math.abs(2 * val(u, v, 8, 57) - 1);
-      const crack = ridge > 0.93 ? -(ridge - 0.93) * 4.5 : 0;
-      h[j * size + i] = coarse + grain + groove + crack;
+      const broken = val(u, v, 4, 58) > 0.6; // cracked in places, not everywhere
+      const crack = broken && ridge > 0.95 ? -(ridge - 0.95) * 0.9 : 0;
+      h[j * size + i] = coarse + grain + crack;
       puddle[j * size + i] = 1 - (val(u, v, 3, 71) * 0.65 + val(u, v, 6, 72) * 0.35);
     }
   }
@@ -278,8 +279,8 @@ function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number)
   // Edge lines
   rect(r0, r1, half - 1.8, half - 0.85);
   rect(r0, r1, -half + 0.85, -half + 1.8);
-  // Centreline dashes: 30 m long, 20 m gaps
-  for (let a = r0 + 44; a < r1 - 74; a += 50) rect(a, a + 30, -0.45, 0.45);
+  // Centreline dashes: 30 m long, 20 m gaps, clear of the runway numbers
+  for (let a = r0 + 78; a <= r1 - 108; a += 50) rect(a, a + 30, -0.45, 0.45);
 
   // Threshold piano keys, aiming-point & touchdown-zone bars
   for (const end of [0, 1]) {
@@ -309,7 +310,7 @@ function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number)
     }
   }
 
-  // Runway numbers
+  // Runway numbers: 18 m tall figures about 7 m wide, narrower on small strips
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const [e0, e1] = spec.ends;
@@ -317,14 +318,14 @@ function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number)
     ctx.save();
     ctx.translate(along * sx, h / 2);
     ctx.rotate(towardsFar ? Math.PI / 2 : -Math.PI / 2);
-    ctx.scale(sy / sx, 1);
+    ctx.scale((sy / sx) * 0.55 * Math.min(1, spec.widthM / 40), 1);
     ctx.fillStyle = white;
-    ctx.font = `bold ${Math.round(12 * sx)}px Helvetica, Arial, sans-serif`;
+    ctx.font = `bold ${Math.round(25 * sx)}px Helvetica, Arial, sans-serif`;
     ctx.fillText(text, 0, 0);
     ctx.restore();
   };
-  label(e0.id, r0 + 62, true);
-  label(e1.id, r1 - 62, false);
+  label(e0.id, r0 + 57, true);
+  label(e1.id, r1 - 57, false);
 
   // Realistic multi-pass streaked touchdown tyre rubber + lineup exhaust darkening OVER the paint!
   for (const end of big ? [0, 1] : []) {
@@ -429,6 +430,7 @@ function runwaySurface(
   const stride = colsAcross.length;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const shoulders: number[] = [];
   const index: number[] = [];
   stations.forEach((along, i) => {
     const u = (along + over) / total;
@@ -442,6 +444,7 @@ function runwaySurface(
       const z = runwaySurfaceHeight(rw, along, sx, sy, world, grid, lift) - c.drop;
       positions.push(x, z, -y);
       uvs.push(u, c.v);
+      shoulders.push(c.drop > 0 ? 1 : 0);
     }
     if (i > 0) {
       const r0 = (i - 1) * stride;
@@ -458,6 +461,7 @@ function runwaySurface(
   const geom = new BufferGeometry();
   geom.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
   geom.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
+  geom.setAttribute('aShoulder', new BufferAttribute(new Float32Array(shoulders), 1));
   geom.setIndex(index);
   geom.computeVertexNormals();
   const tex = runwayTexture(spec, total, renderer.getMaxAnisotropy());
@@ -485,19 +489,25 @@ function runwaySurface(
   const rwDetB = detailTexNode.sample(positionWorld.xz.div(29.0).add(vec2(0.37, 0.61)));
   const rwWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
   const rwPuddle = smoothstep(0.50, 0.78, rwDetB.a.mul(0.68).add(rwDetA.a.mul(0.32))).mul(rwWet).mul(pavedVal);
+  // Plowed snow berms strictly on the unpaved outer embankment skirt outside the runway edge lines
+  const rwShoulder = attribute('aShoulder', 'float');
+  const rwShoulderSnow = smoothstep(0.28, 0.82, rwShoulder.add(rwDetB.b.sub(0.5).mul(0.35)))
+    .mul(clamp(climateTslUniforms.roadSnow, 0.0, 1.0));
 
-  mat.colorNode = texNode
+  const rwBaseCol = texNode
     .sample(uv())
     .rgb.mul(mix(0.92, 1.08, rwDetA.b))
     .mul(mix(1.0, 0.56, rwWet.mul(isPaved ? 0.90 : 0.55).add(rwPuddle.mul(0.22))));
+  const rwSnowCol = mix(vec3(0.74, 0.81, 0.90), vec3(0.91, 0.94, 0.97), rwDetA.b);
+  mat.colorNode = mix(rwBaseCol, rwSnowCol, rwShoulderSnow.mul(0.88));
   const baseRough = isPaved ? 0.82 : 0.92;
   const rMid = mix(float(baseRough).mul(mix(0.84, 1.08, rwDetA.b)), float(isPaved ? 0.24 : 0.42), rwWet.mul(0.78));
-  mat.roughnessNode = mix(rMid, float(0.055), rwPuddle);
+  mat.roughnessNode = mix(mix(rMid, float(0.055), rwPuddle), float(0.50), rwShoulderSnow.mul(0.80));
   const rwSlope = rwDetA.rg
     .mul(2.0)
     .sub(1.0)
-    .mul(0.42)
-    .add(rwDetB.rg.mul(2.0).sub(1.0).mul(0.16))
+    .mul(isPaved ? 0.05 : 0.10) // paving is flat to a degree or so: steeper bumps break up into lit and unlit blots when the sun is low
+    .add(rwDetB.rg.mul(2.0).sub(1.0).mul(isPaved ? 0.02 : 0.05))
     .mul(float(1.0).sub(rwPuddle.mul(0.92)));
   mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(rwSlope.x, 0.0, rwSlope.y))));
   const vOcRel = positionWorld.sub(cameraPosition);
@@ -571,6 +581,8 @@ function addRunwayLights(
   }
   // ALSF-2 Approach Lighting System + Sequenced "Running Rabbit" Strobes on major military/instrument runways (>= 1,600 m)
   if (rw.length >= 1600) {
+    // Set into the paving where a ramp or taxiway lies in front of the runway, on short posts elsewhere.
+    const post = (x: number, y: number, h: number): number => world.groundHeight(x, y) + (world.surfaceAt(x, y).kind === 'asphalt' ? 0.4 : h);
     const STATIONS = 16; // 600 m out to 60 m before threshold
     for (const end of [0, 1]) {
       const dir = end === 0 ? -1 : 1; // direction extending outward from threshold
@@ -589,7 +601,7 @@ function addRunwayLights(
         for (const off of [-3.2, 0, 3.2]) {
           const ax = gx + lx * off;
           const ay = gy + ly * off;
-          pts.push(ax, world.groundHeight(ax, ay) + 1.2, -ay);
+          pts.push(ax, post(ax, ay, 1.2), -ay);
           cols.push(edge.r, edge.g, edge.b);
         }
         // 300 m decision crossbar (wide white horizontal bar)
@@ -597,7 +609,7 @@ function addRunwayLights(
           for (const off of [-18, -13, -8, 8, 13, 18]) {
             const ax = gx + lx * off;
             const ay = gy + ly * off;
-            pts.push(ax, world.groundHeight(ax, ay) + 1.35, -ay);
+            pts.push(ax, post(ax, ay, 1.35), -ay);
             cols.push(edge.r, edge.g, edge.b);
           }
         }
@@ -606,12 +618,12 @@ function addRunwayLights(
           for (const side of [-1, 1]) {
             const ax = gx + lx * (side * (hw * 0.58));
             const ay = gy + ly * (side * (hw * 0.58));
-            pts.push(ax, world.groundHeight(ax, ay) + 1.1, -ay);
+            pts.push(ax, post(ax, ay, 1.1), -ay);
             cols.push(red.r, red.g, red.b);
           }
         }
         // Sequenced "Running Rabbit" condenser-discharge strobe on centerline (phase 0 -> 1 races into threshold!)
-        strobePts.push(gx, groundY + 1.75, -gy);
+        strobePts.push(gx, post(gx, gy, 1.75), -gy);
         strobePhases.push(frac * 0.88);
       }
     }

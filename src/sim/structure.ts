@@ -4,46 +4,16 @@
 // follows the impact pressure on the nose, so it follows the loads on the structure: 800 kt indicated is Mach 1.21 at sea level,
 // Mach 1.67 at 6,000 m and Mach 2.32 at 11,000 m. Above that height the dash Mach (skin temperature, see thermal.ts) is the limit instead.
 //
-// It is a placard limit, not a wall. A pilot can fly through it in an emergency; the airframe pays for it. Past the limit the airframe
-// uses up "overstress", which never heals, at a rate that grows with the square of the excess speed. At `excessFrac` over the limit it
-// takes `failTimeS` seconds to break up; at half that excess it takes four times as long.
+// It is a placard limit, not a wall. Past it the OVERSPEED warning comes on and nothing breaks: failures in this game come from battle damage only
+// (Alex, 2026-12-22; until then the airframe broke up after a while past the limit).
 //
 // With the stability assist ON the flight control system also holds the throttle back so the limit is not reached (throttleCeiling).
-// With assist OFF ("realistic") nothing stops the pilot and the break-up above applies.
+// With assist OFF only drag holds the speed down.
 
 import type { AircraftSpec } from './aircraft';
 import type { SimState } from './sim';
 
 const KT_MS = 0.514444;
-
-export interface OverstressSpec {
-  /** Fraction over the limit (0.10 = 880 kt for an 800 kt limit) at which the airframe breaks up in `failTimeS`. */
-  excessFrac: number;
-  /** Seconds to break up when held at `excessFrac` over the limit. */
-  failTimeS: number;
-}
-
-/** How far over the indicated-airspeed limit this speed is, as a fraction of the limit (0 at or under it). */
-export function overspeedExcess(casMs: number, vmoKias: number): number {
-  return Math.max(0, casMs / KT_MS / vmoKias - 1);
-}
-
-/** Overstress added per second at this calibrated airspeed (m/s). Zero at or below the limit. */
-export function overstressRate(casMs: number, vmoKias: number, o: OverstressSpec): number {
-  const x = overspeedExcess(casMs, vmoKias) / o.excessFrac;
-  return (x * x) / o.failTimeS;
-}
-
-/** Advance the airframe's accumulated overstress: 0 sound, 1 broken up. Never decreases. */
-export function stepOverstress(overstress: number, casMs: number, vmoKias: number, o: OverstressSpec, dt: number): number {
-  return overstress + overstressRate(casMs, vmoKias, o) * dt;
-}
-
-/** Seconds until the airframe breaks up if it were held at this speed from now, or null when it is not over the limit. */
-export function secondsToBreakup(overstress: number, casMs: number, vmoKias: number, o: OverstressSpec): number | null {
-  const r = overstressRate(casMs, vmoKias, o);
-  return r > 0 ? Math.max(0, 1 - overstress) / r : null;
-}
 
 /**
  * The speed limiter the stability assist adds: the highest throttle lever position (0..1) that keeps the aircraft under its

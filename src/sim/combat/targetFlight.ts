@@ -10,6 +10,19 @@ export const KT_TO_MS = 0.514444;
 
 /** True airspeed (m/s) for an indicated (calibrated) airspeed in knots at a height, in the standard atmosphere. */
 export function tasFromKias(kias: number, altitudeM: number): number {
+  const key = kias * 1e6 + altitudeM;
+  const known = tasMemo.get(key);
+  if (known !== undefined && known.kias === kias && known.altitudeM === altitudeM) return known.tas;
+  const tas = searchTas(kias, altitudeM);
+  if (tasMemo.size > 200) tasMemo.clear();
+  tasMemo.set(key, { kias, altitudeM, tas });
+  return tas;
+}
+
+// Aircraft on a patrol track ask for the same speed and height 100 times a second.
+const tasMemo = new Map<number, { kias: number; altitudeM: number; tas: number }>();
+
+function searchTas(kias: number, altitudeM: number): number {
   const air = atmosphere(altitudeM);
   const cas = kias * KT_TO_MS;
   let lo = 0;

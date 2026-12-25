@@ -5,6 +5,8 @@ First aircraft: the BAC TSR-2. First theatre: Iceland. A quick-start screen lets
 It has real North Atlantic weather: wind that pushes the jet around and matches the waves, three layers of cloud, rain, and cloud shadows on the sea and land.
 No working weapons or targets yet (two Sidewinders hang on the wingtips for show). The front cockpit is a first version.
 
+**How to fly it: open [`tsr2manual.html`](tsr2manual.html)**, the aircrew manual of the TSR-2 GR.4: every system, drawings of the panels with the working switches numbered, and all the keys. Where this page and the manual differ on the cockpit, the manual is right. It is made by `npm run manual` (see "The manual" below).
+
 ## Just play it (no install)
 
 Double-click `Play-SF2-Modern.html`. The game, the 3D aircraft and a small built-in Keflavik terrain are inside that one file (about 11 MB), so it needs no server and no internet. Click the view first, then press H for the keys. Make a fresh copy after any change with `npm run play`.
@@ -36,7 +38,7 @@ The keys are the Strike Fighters 2 default layout. The full list (all 137 comman
 | F / V | flaps extend / retract one notch |
 | B | wheel brakes (press once to apply, again to release). P is the parking brake |
 | G | landing gear up / down |
-| U | stability assist on / off (on, it also eases the throttle back to stay under 800 knots indicated; off, nothing does and the airframe breaks up if you stay over the limit) |
+| U | stability assist on / off (on, it also eases the throttle back to stay under 900 knots indicated; off, nothing does; flying too fast does no damage) |
 | F1, F2, F3, Shift+F1 | cockpit: normal, wide, close on the HUD, tilted 45 degrees up (see "The cockpit" below) |
 | F5, F6, F11 (or L) | camera: chase, orbit, tower. Drag to move, wheel to zoom, double-click to reset |
 | Numpad 7 4 1 / 9 6 3 / 8 / 0, Numpad 5 | in the cockpit, hold to look front-left, left, back-left / the same on the right / ahead / down at the panel; add Numpad 5 to look 45 degrees higher |
@@ -57,7 +59,13 @@ The sea has its own options: `sea=6` (wind force on the Beaufort scale, 0 to 12;
 
 The land has its own: `relief=0.7` (how strongly hillsides are shaded by their slope; 0 is off, 1 is strong), `detail=1` (close-up grass, moss and rock texture on the ground; `detail=0` is off, higher is stronger), `roads=0` (leave the roads out) and `trees=0` (leave the trees out). Turning these off is the first thing to try if the frame rate is low over land. `scenery=low|medium|high` sets how much scenery is drawn: the Fast, Balanced and Best graphics levels pick low, medium and high, and this overrides them. High has denser forests of fuller trees out to 4.5 km and draws the detailed ground, roads and buildings about 1.5 times farther out; low has thinner, simpler forests with no swaying and no tree shadows, and a shorter reach.
 
+### The manual (developers)
+
+`npm run manual` writes `tsr2manual.html` from the cockpit's own layout (`content/aircraft/tsr2/gr4-cockpit.json`), the key list (`content/controls/sf2-default.json`) and the words in `tools/manual/` (`controls.mjs` the switches, `keys.mjs` the key caps, `chapters.mjs` the rest). It stops with a list when a switch or key that works has no explanation. The panel drawings use `python3 tools/manual/panel_art.py`, the pictures `npx vite build && node tools/manual/pictures.mjs`; run those only when the cockpit's looks change.
+
 ### The cockpit
+
+*This describes the first cockpit. Today's is the TSR-2 GR.4 in `tsr2manual.html`.*
 
 Press F1 for the front cockpit of a "what if" TSR-2 GR.2: the aircraft as it might have been after a mid-1980s update, had it gone into RAF service and the Cold War turned hot. It is in the spirit of the F-15E Strike Eagle and the Tornado GR1 of those years, set inside the TSR-2's own canopy (its glazing follows the shape of the 3D model).
 

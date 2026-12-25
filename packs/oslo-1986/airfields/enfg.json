@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENFG",
+  "name": "Fagernes Airport, Leirin",
+  "referencePoint": {
+    "lat": 61.011029,
+    "lon": 9.293596,
+    "elevationM": 821.0
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1841,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 61.018136,
+          "lon": 9.284926,
+          "xM": -72044.6,
+          "yM": 125778.1,
+          "elevationM": 820.4
+        },
+        {
+          "id": "33",
+          "lat": 61.003921,
+          "lon": 9.302262,
+          "xM": -71138.9,
+          "yM": 124175.6,
+          "elevationM": 821.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

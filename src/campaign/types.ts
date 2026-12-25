@@ -1,8 +1,10 @@
-import type { DifficultyId } from './theater';
+import type { DifficultyId, CampaignTempoId } from './theater';
 
-// Core types, interfaces, and theater constants for Operation Northern Watch (March 1986).
+// Core types, interfaces, and theater constants for Operation Northern Watch (March 1986) and expansion packs.
 
-export const CAMPAIGN_STORAGE_KEY = 'sf2.campaign.v4';
+export type TheaterPackId = 'iceland-1986' | 'oslo-1986';
+
+export const CAMPAIGN_STORAGE_KEY = 'sf2.campaign.v5';
 export const EAST_COAST_X_M = 435_200;
 export const TERRITORIAL_12NM_M = 12 * 1852; // 22,224 m Icelandic territorial waters limit
 export const ENVELOPE_200NM_X_M = EAST_COAST_X_M + 200 * 1852; // 805,600 m
@@ -73,14 +75,23 @@ export interface PersistentUnit {
   worldY?: number;
   /** Manifested ground/airlift units currently embarked aboard this landing ship or Ro-Ro transport. */
   embarkedUnits?: EmbarkedCargoUnit[];
+  /** Id of the dropped bridge this vehicle waits at, because it cannot swim. */
+  heldAtBridge?: string;
+  /** It stands by the road with a mechanical fault, this far along, until crews have mended it (campaign hour). */
+  brokenDown?: { atPct: number; fixedHour: number };
   /** Number of manifested units already offloaded ashore from this vessel. */
   offloadedUnitsCount?: number;
+  /** Fuel and ammunition aboard, in loads (see supply.ts), and trucks to carry them inland. */
+  supplyLoads?: number;
+  supplyTrucks?: number;
+  /** A missile battery is aboard this supply ship. */
+  carriesBattery?: boolean;
 }
 
 export interface NavalTaskForce {
   id: string;
   name: string;
-  role: 'amphibious' | 'kug' | 'carrier';
+  role: 'amphibious' | 'kug' | 'carrier' | 'supply';
   x: number;
   y: number;
   destX: number;
@@ -96,7 +107,57 @@ export interface NavalTaskForce {
   offloadWaves: number;
   /** Campaign clock hour when the next amphibious offload wave arrives (null if not offloading or all LSTs sunk). */
   nextOffloadHour: number | null;
+  /** Campaign hour at which the unloaded landing ships leave. */
+  leaveHour?: number;
+  /** True once the unloaded landing ships have left. */
+  goneHome?: boolean;
   ships: PersistentUnit[];
+}
+
+/** Soviet stores, counted in loads: what one column uses in a turn on the move. */
+export interface CampaignSupply {
+  /** At the beachhead and the airhead. */
+  ashoreLoads: number;
+  /** Trucks ashore that are not on the road yet. */
+  truckPool: number;
+  /** With each column. */
+  atFront: Record<'north' | 'south', number>;
+  /** Supply ships loading at home; at sea they are the task force `tf-supply`. */
+  inPort: PersistentUnit[];
+  sailHour: number;
+}
+
+/** A Soviet missile battery on its way to a site (see samSites.ts). */
+export interface ComingBattery {
+  id: string;
+  /** Still to be flown in, or on the ground. */
+  by: 'air' | 'sea';
+  frontId: 'north' | 'south';
+  /** Airfield or port it comes through. */
+  from: string;
+  /** Hour of the next step: landed, or set up once it has a site. */
+  dueHour: number;
+  site?: { x: number; y: number; name: string; airfieldId?: string; routePct?: number };
+}
+
+/** Ships bringing the NATO relief. Where they are follows from the hour they are due. */
+export interface NatoConvoy {
+  id: string;
+  name: string;
+  /** In port, or past the hour it was due with nothing left to land. */
+  landed: boolean;
+  /** Has passed the waters where a Soviet submarine might have found it. */
+  pastSubmarines?: boolean;
+  ships: PersistentUnit[];
+}
+
+export interface CampaignBridge {
+  /** 0 untouched, 1 dropped. */
+  damage: number;
+  /** Hours of engineers' work until heavy traffic can cross again; 0 while it stands. The clock runs only once a column has reached it. */
+  workLeftH: number;
+  /** Where the hole is, metres from the site's end 1. */
+  gapAtM: number;
 }
 
 export interface GroundFront {
@@ -119,8 +180,12 @@ export interface GroundFormation {
   airfieldId?: string;
   x: number;
   y: number;
+  /** Persistent progress (0..100) along `frontId` Route 1 (tracks NATO eastward march & Wave 2 echelons). */
+  routeProgressPct?: number;
   /** Optional campaign clock hour at which a wiped logistics convoy reconstitutes (+6h delay). */
   reconstituteAtHour?: number | null;
+  /** For a missile battery beside the road: how far along the front's route it stands, in percent. */
+  siteRoutePct?: number;
   units: PersistentUnit[];
 }
 
@@ -132,16 +197,20 @@ export interface AirfieldStatus {
   owner: FactionOwner;
   /** True when the runway & fuel facilities can support Soviet VTA supply or fighter operations. */
   operational: boolean;
-  /** Staged Soviet logistics progression: seized (VTA airlift) -> supplying (Su-25/Mi-24V/MiG-23MLD) -> fighter-ops (Su-27S/MiG-29/MiG-31) -> cratered. */
+  /** Staged Soviet logistics progression: seized (VTA airlift) -> supplying (first tactical aircraft) -> fighter-ops (fighters ferried in) -> cratered. Which aircraft come is the theater pack's `airheadAir`. */
   airheadStage: AirheadStage;
   /** Campaign clock hour when an operational Soviet airhead advances to its next staging tier. */
   stageNextHour: number | null;
+  /** Earliest campaign hour at which fighters can be based here: ground crews, fuel and weapons have to be flown in first. */
+  fightersDueHour?: number | null;
   /** Campaign clock hour when Soviet engineers finish patching a cratered runway back to supplying. */
   repairCompleteHour: number | null;
-  /** Hours remaining before Soviet attackers clear NATO defenders and secure this contested airfield. */
+  /** Hours remaining before attackers clear defenders and resolve this contested airfield siege. */
   siegeHoursLeft?: number | null;
   /** Attacking Soviet front axis during a contested airfield siege. */
   siegeAttackerFront?: 'north' | 'south' | null;
+  /** Faction pressing a contested siege ('soviet' advancing west vs 'nato' liberating east). */
+  siegeAttackerFaction?: 'soviet' | 'nato' | null;
 }
 
 export interface PilotRecord {
@@ -168,6 +237,10 @@ export interface TargetAssignment {
   y: number;
   /** Optional campaign focus ID (taskForce.id, formation.id, airfield.id, or capZone.id). */
   focusId?: string;
+  /** Optional pilot-designated specific unit aimpoint UID (Falcon 4.0 DMPI). */
+  dmpiUid?: string;
+  /** Display label of the designated DMPI aimpoint. */
+  dmpiName?: string;
   /** Concise tactical rationale / engagement condition. */
   detail: string;
 }
@@ -229,17 +302,44 @@ export interface GeneratedMission {
   ipY: number;
   transitAltFt: number;
   focusId: string;
+  /** Optional pilot-designated specific target unit UID (DMPI aimpoint). */
+  dmpiUid?: string;
+  /** Display label of the designated DMPI aimpoint. */
+  dmpiName?: string;
   /** True on the final one-way Evacuation sortie westbound to Greenland. */
   oneWay?: boolean;
   /** Primary target assignment for the mission. */
   primaryTarget?: TargetAssignment;
   /** Optional secondary/opportunity target assignment for the flight. */
   secondaryTarget?: TargetAssignment | null;
+  /** The target has only been reported: targetX/Y is near it, and the flight has to find it. */
+  approximate?: boolean;
+}
+
+/** A Soviet unit that somebody in the air found during a sortie. */
+export interface UnitSighting {
+  uid: string;
+  source: 'seen' | 'radar' | 'warning-receiver' | 'fired';
+  /** Who saw it, or who it shot at, in words that follow "by" or "at". */
+  by?: string;
+}
+
+/** What NATO has on record about one Soviet unit. */
+export interface IntelFix {
+  /** Campaign hour it was last seen. */
+  hour: number;
+  source: UnitSighting['source'];
+  by?: string;
 }
 
 export interface SortieReport {
   missionId: string;
   kind: MissionKind;
+  /** The briefed target, which the result is judged on. Without it any two kills are a success. */
+  focusId?: string;
+  dmpiUid?: string;
+  /** Soviet units that the flight found (see campaign/intel.ts). */
+  sightings?: UnitSighting[];
   destroyedUids: string[];
   /** Surviving ships/units that took significant damage during the sortie (e.g. capital ships hit & set on fire). */
   damagedUnits?: Array<{ uid: string; damage: number; burning?: boolean }>;
@@ -270,10 +370,30 @@ export interface SortieReport {
   wingmanGroundKills?: number;
   /** True if the 3D AI wingman aircraft was shot down or lost during the sortie. */
   wingmanLost?: boolean;
+  /** Battle damage (0..100) the wingman brought home. */
+  wingmanDamagePct?: number;
   /** Campaign focusId of the mission's secondary target for BDA credit. */
   secondaryTargetFocusId?: string | null;
   /** Subset of destroyedUids killed by non-player/non-wingman AI (NATO ground combat, Allied CAS, SEAD package, or Soviet ground/CAS) — persists without crediting player score/outcome. */
   aiDestroyedUids?: string[];
+  /** Civilian ships the player sank, by name. */
+  civilShipsSunk?: string[];
+  /** Elapsed simulation duration of the sortie in seconds (used to avoid double-advancing columns between turns). */
+  sortieDurationS?: number;
+  /** Live Soviet spearhead Route 1 progress observed at sortie end. */
+  liveFrontProgressPct?: Partial<Record<'north' | 'south', number>>;
+  /** Live NATO relief column Route 1 progress observed at sortie end. */
+  liveNatoFrontProgressPct?: Partial<Record<'north' | 'south', number>>;
+  /** Bridges dropped during the sortie, with the place of the hole. */
+  bridgesDropped?: Array<{ id: string; gapAtM: number; byAi?: boolean }>;
+  /** Damage (0..1) of the bridges that were hit and still stand. */
+  bridgeDamage?: Record<string, number>;
+  /** How far along Route 1 each surviving Soviet column vehicle had come at sortie end (percent), by uid. */
+  liveUnitProgressPct?: Record<string, number>;
+  /** Manifested embarked cargo UIDs physically landed onto Hornafjörður beach during live gameplay. */
+  disembarkedCargoUids?: string[];
+  /** True when the pilot toggled Unlimited Sandbox Mode in Briefing (skips Keflavik ordnance deduction). */
+  sandboxUnlimited?: boolean;
 }
 
 export interface OrdnanceDepot {
@@ -292,9 +412,40 @@ export interface OrdnanceDepot {
 export interface StoryEventOutcome {
   id: string;
   title: string;
+  category?: 'intel' | 'weather' | 'reinforcement' | 'crisis' | 'liberation';
   theaterEvent?: string;
   strategicImpact?: string;
   narrativeDispatch?: string;
+}
+
+/** How a sortie did against the target it was briefed for. */
+export interface SortieResult {
+  target: string;
+  /** What had to be done, in words. */
+  task: string;
+  /** What was done to the target, in words; empty if nothing. */
+  done: string;
+  /** Hits that had nothing to do with the target. */
+  bonus: string[];
+  /** Civilian ships sunk, by name: with any of these the mission is no success. */
+  civilians?: string[];
+  aircraftLost: boolean;
+}
+
+/** One before-and-after line of the debrief. */
+export interface DebriefChange {
+  label: string;
+  before: string;
+  after: string;
+  tone: 'good' | 'bad' | 'same';
+}
+
+export interface DebriefWingman {
+  callsign: string;
+  name: string;
+  /** Missions flown with the player, this one included. */
+  sorties: number;
+  status: 'home' | 'damaged' | 'missing';
 }
 
 export interface TurnDebrief {
@@ -311,12 +462,58 @@ export interface TurnDebrief {
   /** Explicit strategic consequences of the player's kills/actions on Soviet forces & NATO's ability to fight back. */
   strategicImpacts?: string[];
   storyEventsTriggered?: StoryEventOutcome[];
+  /** The rest is there after a flown campaign sortie only, and holds nothing that NATO could not know. */
+  result?: SortieResult;
+  changes?: DebriefChange[];
+  /** What it means for the next hours. */
+  meaning?: string;
+  /** Missile batteries found on this sortie. */
+  located?: Array<{ id: string; text: string }>;
+  /** What else came in by radar and from people on the ground. */
+  meanwhile?: string[];
+  wingman?: DebriefWingman;
+}
+
+/** Something NATO has heard about the war, by the campaign hour at which it did. */
+export interface WarNews {
+  hour: number;
+  text: string;
+  /** Worth stopping the clock for in the ops room. */
+  big?: boolean;
+  x?: number;
+  y?: number;
+}
+
+/** What the war clock keeps from one step to the next (campaign/warClock.ts). */
+export interface WarClock {
+  news: WarNews[];
+  /** When the player's last flight came home, and when the jet and crew can go again. */
+  landedHour?: number;
+  readyHour?: number;
+  /** The home runway has been hit from the air: nothing takes off or lands there before this hour. */
+  homeShutUntil?: number;
+  /** The opening reconnaissance flight brought back its pictures. */
+  reconDone?: boolean;
+  secondBrigade?: boolean;
+  /** Since when no Soviet column, landing or open airfield is left. */
+  brokenSince?: number;
+  /** Vehicles a column has just lost to the air; they slow it down until the hour given. */
+  shock?: Partial<Record<'north' | 'south', { kills: number; untilHour: number }>>;
+  /** Until when a column drives faster because it knows where the bombers are. */
+  rush?: Partial<Record<'north' | 'south', number>>;
+  /** Where each front was when the trucks last made their round. */
+  frontAt?: Partial<Record<'north' | 'south', number>>;
 }
 
 export interface CampaignState {
   version: 4;
+  war?: WarClock;
+  /** Optional expansion pack id (omitted/undefined defaults cleanly to 'iceland-1986'). */
+  packId?: TheaterPackId;
   seed: number;
   difficulty: DifficultyId;
+  /** Strategic invasion intensity preset ('easy' | 'standard' | 'hard' | 'onslaught'). */
+  campaignTempo?: CampaignTempoId;
   turn: number;
   day: number;
   /** Continuous campaign clock in hours since 14 MAR 1986 06:00Z. */
@@ -328,8 +525,13 @@ export interface CampaignState {
   territorialWatersBreached: boolean;
   /** The campaign clock only ever yields dawn, morning, afternoon or dusk; midday can be chosen in the combat quick start. */
   timeOfDay: 'dawn' | 'morning' | 'midday' | 'afternoon' | 'dusk';
+  /** Nearest weather preset for the home airfield now; see campaignWeather.ts, which works it out from the seed and the clock. */
   weather: string;
-  status: 'active' | 'victory' | 'defeat';
+  /** True when the player picked the weather (combat quick start), so the moving weather does not decide it. */
+  weatherPicked?: boolean;
+  /** Campaign hours at which the story sends a polar low over the home airfield. */
+  polarLowHours?: number[];
+  status: 'active' | 'victory' | 'stalemate' | 'defeat';
   statusReason?: string;
   /** True once the player has flown the final Greenland Evacuation departure after Reykjavík's fall. */
   evacuationFlown?: boolean;
@@ -345,7 +547,7 @@ export interface CampaignState {
   sovietAir: SovietAirInventory;
   /** NATO aircraft counts: the Lightnings, the AWACS and the transports. */
   natoAir?: NatoAirInventory;
-  /** Keflavík NAS Ordnance Supply Depot (deducted per sortie, restocked every 12h by transatlantic MAC/RAF airlift). */
+  /** Keflavík NAS Ordnance Supply Depot (deducted per sortie, restocked only where the theater pack has `timedDeliveries`). */
   ordnanceDepot?: OrdnanceDepot;
   squadron: SquadronState;
   airfields: AirfieldStatus[];
@@ -363,6 +565,21 @@ export interface CampaignState {
   };
   history: string[];
   lastDebrief: TurnDebrief | null;
+  /** Road bridges that have been hit, by site id: down while engineers still have `workLeftH` hours to do. The others stand untouched. */
+  bridges?: Record<string, CampaignBridge>;
+  /** Soviet stores and trucks; old saves are filled in on load. */
+  supply?: CampaignSupply;
+  batteriesComing?: ComingBattery[];
+  /** Batteries flown in so far; missing until the first is ordered. */
+  batteriesFlown?: number;
+  /** Batteries put aboard supply ships so far. */
+  batteriesShipped?: number;
+  /** Convoys bringing the NATO relief; empty where the pack brings it without ships. */
+  natoConvoys?: NatoConvoy[];
+  /** Soviet units NATO has found, by uid; everything counts as known where this is missing. */
+  intel?: Record<string, IntelFix>;
+  /** Whether the Soviets know there are TSR-2s in Iceland; missing where they do not react to it (old saves, Oslo). */
+  sovietsKnowTsr2?: boolean;
   storyFlags?: Record<string, boolean | number | string>;
   triggeredEventIds?: string[];
 }
@@ -379,7 +596,7 @@ export interface CampaignClockInfo {
 
 export const LANDING_SHIP_IDS = new Set(['ship-alligator', 'ship-ropucha', 'ship-aist', 'ship-ondatra']);
 
-export { NORTH_ROUTE, SOUTH_ROUTE, routeLengthKm } from './routes';
+export { NORTH_ROUTE, SOUTH_ROUTE, SOUTH_BEACH_FEEDER, REYKJAVIK_PORT_FEEDER, routeLengthKm } from './routes';
 
 
 /** Progressive Soviet CAP ring descriptor (single source of truth for map overlays, briefing threats & AI CAP spawning). */

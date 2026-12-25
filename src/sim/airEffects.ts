@@ -1,5 +1,5 @@
-// When the air makes the aircraft's passage visible: exhaust trails that freeze, vapour from the wingtips, the cloud of a shock wave, and the
-// smoke of the tyres. These are rules of thumb that give the right picture in the right conditions, not a physical model of condensation:
+// When the air makes the aircraft's passage visible: vapour from the wingtips, the cloud of a shock wave, and the
+// smoke of the tyres (trails high up: contrails.ts). These are rules of thumb that give the right picture in the right conditions, not a physical model of condensation:
 // each answers "how much, 0 to 1" from the flight conditions, so the renderer only has to draw what it is told. Pure maths, tested on its own.
 
 const clamp = (x: number, lo: number, hi: number): number => Math.min(Math.max(x, lo), hi);
@@ -7,25 +7,6 @@ const smoothstep = (a: number, b: number, x: number): number => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
-
-/** Temperature (kelvin) below which the water in a jet's exhaust freezes into a trail that lasts: about -41 °C for a jet engine. */
-export const CONTRAIL_TEMP_K = 232;
-
-/**
- * How strong the trail behind an engine is. `thrustFraction` 0..1 of what the engine can give; `humidity` 0..1 of the air aloft (dry to ice-damp).
- * Nothing in warm air; a faint streak just below the threshold; a thick white line well below it. A reheat (more fuel, more water) thickens it.
- */
-export function contrailStrength(tempK: number, thrustFraction: number, humidity: number, reheat = 0): number {
-  const cold = smoothstep(CONTRAIL_TEMP_K + 3, CONTRAIL_TEMP_K - 7, tempK);
-  const burning = smoothstep(0.08, 0.5, thrustFraction);
-  const wet = 0.45 + 0.55 * clamp(humidity, 0, 1);
-  return clamp(cold * burning * wet * (1 + 0.35 * clamp(reheat, 0, 1)), 0, 1);
-}
-
-/** How long a trail lasts, seconds: a short dry streak in dry air, a trail that hangs for minutes in damp air. */
-export function contrailLifetimeS(humidity: number): number {
-  return 25 + 110 * Math.pow(clamp(humidity, 0, 1), 1.4);
-}
 
 /**
  * Condensation in the wingtip vortices: seen when the wings are loaded hard (a tight turn or pull-up) in damp air, and not high up where the

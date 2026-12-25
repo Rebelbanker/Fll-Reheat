@@ -19,11 +19,9 @@ export function loadWorld(): World {
   return makeTerrainWorld(dem, runway);
 }
 
-/** A copy of the aircraft that cannot break up from overspeed, for tests of drag and thrust that fly past the 800 kt indicated limit on purpose. */
-/** The aircraft with the structural limit switched off: no break-up, and no assist throttle limiter holding the speed back (for measuring what the engines and airframe can do). */
-export const withoutBreakup = (spec: AircraftSpec): AircraftSpec => ({
+/** The aircraft with no assist throttle limiter holding the speed back (for measuring what the engines and airframe can do). */
+export const withoutSpeedLimiter = (spec: AircraftSpec): AircraftSpec => ({
   ...spec,
-  limits: { ...spec.limits, overstress: { ...spec.limits.overstress, failTimeS: Infinity } },
   assist: { ...spec.assist, overspeedBandKt: 0 },
 });
 

@@ -21,6 +21,8 @@ export const ATMO_ZENITH = new Color('#4d7cb8');
 export const ATMO_BELOW = new Color('#8f9eae');
 export const ATMO_SUN_TINT = new Color(1.0, 0.86, 0.62);
 export const ATMO_SUN_DIR = new Vector3(-0.55, 0.42, 0.72).normalize();
+/** Where the sun itself is. The same as `ATMO_SUN_DIR`, except on a moonlit night, when that one points to the moon. */
+export const ATMO_TWILIGHT_DIR = ATMO_SUN_DIR.clone();
 export const ATMO_SKY_LIGHT = new Vector4(1, 0, 0, 1);
 
 export const SKY_VIEW_LUT_DATA = new Float32Array(SKY_LUT_W * SKY_LUT_H * 4);
@@ -44,6 +46,9 @@ SKY_VIEW_LUT_TEX.needsUpdate = true;
 
 export const atmoUniforms = {
   sunDir: uniform(ATMO_SUN_DIR),
+  twilightDir: uniform(ATMO_TWILIGHT_DIR),
+  /** 0 on a moonlit night: the moon's disc is drawn by nightSky.ts. */
+  sunDisc: uniform(1),
   sunTint: uniform(ATMO_SUN_TINT),
   horizon: uniform(ATMO_HORIZON),
   zenith: uniform(ATMO_ZENITH),
@@ -133,40 +138,31 @@ const mieHGNode = Fn(([cosTheta, g]: [TslVal, TslVal]) => {
   return float(1.0).sub(g2).div(denom.mul(4.0 * Math.PI));
 });
 
-/** Wispy high-altitude Arctic cirrus ice filaments (~10 km ceiling). */
-const arcticCirrusNode = Fn(([d]: [TslVal]) => {
-  const res = float(0.0).toVar();
-  If(d.y.greaterThan(0.025), () => {
-    const pUv = d.xz.div(d.y.add(0.18)).mul(1.45);
-    const warp = vec2(vnoise2Node(pUv.mul(1.4).add(3.1)), vnoise2Node(pUv.mul(1.4).add(vec2(9.2, 5.7)))).sub(0.5);
-    const p = pUv.mul(vec2(1.8, 0.55)).add(warp.mul(0.85));
-    const f = vnoise2Node(p.mul(2.2)).mul(0.55)
-      .add(vnoise2Node(p.mul(4.9).add(4.3)).mul(0.30))
-      .add(vnoise2Node(p.mul(10.4).add(1.7)).mul(0.15));
-    res.assign(
-      smoothstep(0.56, 0.86, f)
-        .mul(smoothstep(0.025, 0.20, d.y))
-        .mul(float(1.0).sub(smoothstep(0.68, 0.96, d.y))),
-    );
-  });
-  return res;
-});
-
 /** Procedural night starfield over the hemisphere. */
 const starfieldNode = Fn(([d]: [TslVal]) => {
   const p = d.mul(220.0);
   const id = floor(p);
-  const on = step(0.985, hash13Node(id));
-  const mag = hash13Node(id.add(11.7)).mul(0.7).add(0.3);
+  const on = step(0.965, hash13Node(id));
+  // Few bright stars and many faint ones.
+  const mag = pow(hash13Node(id.add(11.7)), 5.0).mul(1.25).add(0.07);
   const frac = p.sub(id).sub(0.5);
-  return on.mul(mag).mul(smoothstep(0.32, 0.0, length(frac)));
+  return on.mul(mag).mul(smoothstep(mag.mul(0.10).add(0.24), 0.0, length(frac)));
 });
 
 /**
  * Shared Hillaire physical sky radiance for a view ray `dir` at camera altitude `camAltM`.
  * Used by sky dome, ocean reflections, terrain reflections, and volumetric cloud ambient/haze.
  */
-export const evalSkyRadianceNode = Fn(([dirIn, camAltM, withExtras]: [TslVal, TslVal, TslVal]) => {
+export const evalSkyRadianceNode = Fn(([dirIn, camAltM, withExtras]: [TslVal, TslVal, TslVal]) => skyRadiance(dirIn, camAltM, withExtras));
+
+/**
+ * The same sky without the painted tables, the sun's disc and the stars, for the ground haze. The haze is part of every ground, sea and scenery shader,
+ * and on Apple GPUs the parts of a shader that never run still cost time (measured 2026-12-23: about 2 ms per frame on High over land).
+ */
+const hazeSkyNode = Fn(([dirIn, camAltM]: [TslVal, TslVal]) => skyRadiance(dirIn, camAltM));
+
+/** Body of the two functions above. Without `withExtras` the physical sky alone is built. */
+function skyRadiance(dirIn: TslVal, camAltM: TslVal, withExtras?: TslVal): TslVal {
   const d = normalize(dirIn);
   const h = d.y;
   const sunDir = normalize(atmoUniforms.sunDir);
@@ -176,30 +172,57 @@ export const evalSkyRadianceNode = Fn(([dirIn, camAltM, withExtras]: [TslVal, Ts
   const twilight = atmoUniforms.skyLight.y;
   const night = atmoUniforms.skyLight.z;
   const hv = d.xz.div(max(length(d.xz), 1e-4));
-  const sv = sunDir.xz.div(max(length(sunDir.xz), 1e-4));
+  const sv = atmoUniforms.twilightDir.xz.div(max(length(atmoUniforms.twilightDir.xz), 1e-4));
   const skyGrad = vec3(0.0).toVar();
 
   // Samplerless 128x64 Hillaire Sky-View LUT in physical mode; legacy analytic curve only when ?atmo=painted.
-  If(atmoUniforms.skyMatch.greaterThan(0.5), () => {
+  const physical = () => {
     const cosAz = clamp(dot(hv, sv), -0.99995, 0.99995);
     const uAz = acos(cosAz).div(Math.PI);
     // Never look up the LUT right on the horizon seam: the rows just below it are the pale ground-lit half and bleed a pale stripe
     // into the horizon band (visible at dusk and dawn as a bright line under a dark red sky).
-    const el = asin(clamp(max(h, 0.004), -0.99995, 0.99995));
+    // High up the visible horizon (the limb) lies below the horizontal by the horizon dip (3 degrees at 10 km, 6 at 30 km), and the bright band of the
+    // atmosphere's limb sits between the two. Below 3.5 km this is the old lookup exactly (`dipW` is 0); above it the lookup may go down to just above the limb.
+    const altS = max(camAltM, 0.0);
+    const dipS = sqrt(altS.mul(2.0).div(PLANET_RADIUS_M)).mul(smoothstep(3500.0, 8000.0, altS));
+    const el = asin(clamp(max(h, float(0.004).sub(dipS)), -0.99995, 0.99995));
     const elSign = step(0.0, el).mul(2.0).sub(1.0);
     const vEl = float(0.5).add(float(0.5).mul(elSign).mul(max(sqrt(abs(el).div(Math.PI * 0.5).add(1e-8)).sub(1e-4), 0.0)));
-    const lutRgb = texBilinearLod0Rect(atmoUniforms.skyLutTex, vec2(uAz, vEl), SKY_LUT_W, SKY_LUT_H).rgb;
-    const clearLut = mix(lutRgb, atmoUniforms.below, smoothstep(-0.02, -0.18, h));
+    const lutRaw = texBilinearLod0Rect(atmoUniforms.skyLutTex, vec2(uAz, vEl), SKY_LUT_W, SKY_LUT_H).rgb;
+    // The limb band (between the horizontal and the visible horizon, high up) is the light through the longest air path, which the pure Rayleigh
+    // model turns peach-orange; in photos from altitude it is a pale blue-white (aerosol and multiple scattering whiten it). Take most colour out of it.
+    const limbK = clamp(float(0.004).sub(h).div(max(dipS, 1e-4)), 0.0, 1.0).mul(smoothstep(0.0, 0.01, dipS)).mul(0.75);
+    const lutLum = dot(lutRaw, vec3(0.299, 0.587, 0.114));
+    const lutRgb = mix(lutRaw, vec3(lutLum).mul(vec3(0.93, 0.98, 1.07)), limbK);
+    const clearLut = mix(lutRgb, atmoUniforms.below, smoothstep(float(-0.02).sub(dipS), float(-0.18).sub(dipS), h));
     const weatherGrad = mix(
       mix(atmoUniforms.horizon, atmoUniforms.zenith, pow(clamp(h, 0.0, 1.0), 0.5)),
       atmoUniforms.below,
       smoothstep(0.0, -0.14, h),
     );
+    // The physical sky has no light of its own away from a sun that has set: a dark red to black band along the horizon at dusk and dawn, plain to see
+    // in the gap under a cloud deck, while the haze and the sea beside it take the twilight palette. So that palette is added: full on the horizon, and
+    // dimmer and bluer higher up, where only the blue light of the high air is left. The red and orange of the set sun stay on their side.
+    const upK = smoothstep(0.0, 0.35, h);
+    const twilit = clearLut.add(weatherGrad.mul(float(1.0).sub(day)).mul(mix(vec3(0.8), vec3(0.30, 0.42, 0.75), upK)));
     const ovMix = clamp(atmoUniforms.overcast.mul(0.85).add(atmoUniforms.wet.mul(0.35)), 0.0, 0.92);
     const dayVis = smoothstep(0.0, 0.22, day.add(twilight.mul(0.75)));
-    const tightCorona = atmoUniforms.sunTint.mul(pow(s, 32.0).mul(0.20)).mul(atmoUniforms.sunStrength).mul(float(1.0).sub(ovMix));
-    skyGrad.assign(mix(clearLut, weatherGrad, max(ovMix, float(1.0).sub(dayVis))).add(tightCorona));
-  }).Else(() => {
+    // The sun's aureole is aerosol scattering (scale height about 1.2 km), so it thins out and is gone by 10 km.
+    const coronaAlt = float(1.0).sub(smoothstep(1500.0, 9000.0, altS).mul(0.92));
+    const tightCorona = atmoUniforms.sunTint.mul(pow(s, 32.0).mul(0.20)).mul(atmoUniforms.sunStrength).mul(float(1.0).sub(ovMix)).mul(coronaAlt);
+    // The air thins with height, so the sky above the horizon band goes from blue through dark navy to black: stronger than the physical LUT alone gives
+    // (which only reaches navy at 20 km), as in photos from high altitude. The horizon band keeps its light blue-white; the sky above it darkens with
+    // elevation and, above 5 km, with altitude.
+    const altDark = smoothstep(5000.0, 24000.0, altS).mul(0.94);
+    const skyUp = smoothstep(0.02, 0.45, max(h, 0.0));
+    const darkK = float(1.0).sub(altDark.mul(skyUp));
+    skyGrad.assign(mix(twilit, weatherGrad, max(ovMix, float(1.0).sub(dayVis))).mul(darkK).add(tightCorona));
+  };
+  if (!withExtras) {
+    physical();
+    return skyGrad;
+  }
+  If(atmoUniforms.skyMatch.greaterThan(0.5), physical).Else(() => {
     const altThin = exp(max(camAltM, 0.0).negate().div(14000.0));
     const zenCol = mix(atmoUniforms.zenith.mul(0.52), atmoUniforms.zenith, altThin);
     const horizCol = mix(atmoUniforms.horizon.mul(0.86), atmoUniforms.horizon, altThin);
@@ -226,25 +249,16 @@ export const evalSkyRadianceNode = Fn(([dirIn, camAltM, withExtras]: [TslVal, Ts
   });
 
   If(withExtras.greaterThan(0.5), () => {
-    // High-altitude Arctic cirrus filaments
-    const cir = arcticCirrusNode(d).mul(float(0.35).add(atmoUniforms.sunStrength.mul(0.65))).mul(float(0.25).add(day.mul(0.75)));
-    If(cir.greaterThan(0.002), () => {
-      const cirCol = mix(
-        atmoUniforms.horizon.mul(1.12),
-        vec3(1.0, 0.95, 0.88).mul(float(0.72).add(atmoUniforms.sunTint.mul(0.45))),
-        float(0.55).add(pow(s, 3.0).mul(0.35)),
-      );
-      const cirTinted = mix(cirCol, vec3(1.0, 0.56, 0.32), twilight.mul(0.65));
-      skyGrad.assign(mix(skyGrad, cirTinted, clamp(cir.mul(0.40), 0.0, 0.40)));
-    });
     // Crisp HDR solar disc + stars at night
-    const sunDisc = pow(s, 820.0).mul(2.15).mul(atmoUniforms.hdrGain);
+    // The disc shrinks as the air thins (half-brightness radius about 1.5 degrees near the ground, about 1 degree above 15 km).
+    const discSharp = mix(float(2000.0), float(5200.0), smoothstep(3000.0, 15000.0, max(camAltM, 0.0)));
+    const sunDisc = pow(s, discSharp).mul(2.15).mul(atmoUniforms.hdrGain).mul(atmoUniforms.sunDisc);
     skyGrad.addAssign(atmoUniforms.sunTint.mul(sunDisc).mul(atmoUniforms.sunStrength));
     skyGrad.addAssign(vec3(0.85, 0.9, 1.0).mul(starfieldNode(d)).mul(night).mul(smoothstep(0.0, 0.12, h)).mul(2.0));
   });
 
   return skyGrad;
-});
+}
 
 /**
  * Average of exp(-h / scaleM) along a straight ray from camera height hc to target height hp for an arbitrary scale height.
@@ -265,39 +279,68 @@ export const hazeMeanScaleNode = Fn(([hc, hp, scaleM]: [TslVal, TslVal, TslVal])
  */
 export const hazeMeanNode = Fn(([hc, hp]: [TslVal, TslVal]) => hazeMeanScaleNode(hc, hp, atmoUniforms.hazeScaleM));
 
+/** How far the sun is down: 0 by day, 1 at deep twilight and at night. */
+const lowSunNode = (): TslVal => max(smoothstep(0.05, 0.5, atmoUniforms.skyLight.y), atmoUniforms.skyLight.z);
+
+/** 1 for far rays that graze the visible horizon (`dirY`: height of the unit view ray). */
+const hazeGrazeNode = (dirY: TslVal, distM: TslVal, camAltM: TslVal): TslVal => {
+  const dip = sqrt(max(camAltM, 0.0).mul(2.0).div(PLANET_RADIUS_M));
+  return float(1.0).sub(smoothstep(0.0, 0.012, dirY.negate().sub(dip))).mul(smoothstep(8000.0, 30000.0, distM));
+};
+
+/**
+ * How much of the haze colour is the sky's own horizon colour (0..1).
+ * The haze COLOUR is the weather palette's horizon colour, blended into the sky's horizon colour only far out (25 to 180 km) by day. At dusk and dawn
+ * the palette colour is a bright pink-grey (157,121,115) while the sky just above the horizon is a dim deep orange (140,45,0), so the land and sea
+ * 5 to 80 km out (the rows just under the horizon line) formed a pale band under a dark red sky. So at twilight and night the haze colour
+ * follows the sky's own colour from a few hundred metres.
+ */
+const hazeSkyMatchNode = (dirY: TslVal, distM: TslVal, camAltM: TslVal): TslVal =>
+  max(mix(smoothstep(25000.0, 180000.0, distM), smoothstep(400.0, 14000.0, distM), lowSunNode()), hazeGrazeNode(dirY, distM, camAltM));
+
+/**
+ * The physical sky's colour just above the horizon along `viewDir`, worked out once per pixel and shared by the valley mist and the haze.
+ * Where neither of them uses it, it is the palette's horizon colour.
+ */
+export const hazeSkyAtHorizonNode = Fn(([viewDir, distM, camAltM]: [TslVal, TslVal, TslVal]) => {
+  const d = normalize(viewDir).toVar();
+  const sky = vec3(atmoUniforms.horizon).toVar();
+  If(max(lowSunNode(), hazeSkyMatchNode(d.y, distM, camAltM)).greaterThan(0.001).and(atmoUniforms.skyMatch.greaterThan(0.5)), () => {
+    // Just above the limb (high up the limb is below the horizontal by the horizon dip), where the bright horizon band of the sky is.
+    const dip = sqrt(max(camAltM, 0.0).mul(2.0).div(PLANET_RADIUS_M));
+    sky.assign(hazeSkyNode(vec3(d.x, float(0.006).sub(dip.mul(smoothstep(3500.0, 8000.0, max(camAltM, 0.0)))), d.z), camAltM));
+  });
+  return sky;
+});
+
 /**
  * Low-altitude drifting Icelandic valley & fjord mist (`~95 m` scale height), strongest in damp weather and twilight.
- * Returns `vec4(mistColor.rgb, mistAlpha)`.
+ * `skyAtHorizon` is `hazeSkyAtHorizonNode` for the same ray. Returns `vec4(mistColor.rgb, mistAlpha)`.
  */
-export const evalValleyMistNode = Fn(([worldXZ, viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+export const evalValleyMistNode = Fn(([worldXZ, viewDir, distM, camAltM, targetAltM, skyAtHorizon]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
   const lowBand = hazeMeanScaleNode(camAltM, targetAltM, float(95.0));
-  const mistUv = worldXZ.mul(0.00024).add(vec2(atmoUniforms.time.mul(0.0008), atmoUniforms.time.mul(0.0004))).toVar();
-  const patchNoise = vnoise2Node(mistUv).mul(0.65).add(vnoise2Node(mistUv.mul(2.3).add(vec2(5.7, 9.1))).mul(0.35));
-  const patch = mix(float(0.35), float(1.35), patchNoise);
+  const nearGate = smoothstep(220.0, 2400.0, distM);
   const wxBoost = float(0.22)
     .add(atmoUniforms.wet.mul(0.45))
     .add(atmoUniforms.overcast.mul(0.26))
     .add(atmoUniforms.skyLight.y.mul(0.32))
     .mul(smoothstep(0.01, 0.25, atmoUniforms.hazeStrength));
-  const nearGate = smoothstep(220.0, 2400.0, distM);
-  const mistAlpha = clamp(
-    float(1.0).sub(exp(distM.mul(0.00014).mul(lowBand).mul(patch).mul(wxBoost).negate())).mul(nearGate),
-    0.0,
-    0.58,
-  );
+  const depth = distM.mul(0.00014).mul(lowBand).mul(wxBoost).toVar();
+  const mistUv = worldXZ.mul(0.00024).add(vec2(atmoUniforms.time.mul(0.0008), atmoUniforms.time.mul(0.0004))).toVar();
+  // No drifting patches where the thickest mist would be under 0.2 percent: high ground, short distances and most of the view from high up.
+  const patch = float(1.0).toVar();
+  If(depth.mul(nearGate).greaterThan(0.0015), () => {
+    const patchNoise = vnoise2Node(mistUv).mul(0.65).add(vnoise2Node(mistUv.mul(2.3).add(vec2(5.7, 9.1))).mul(0.35));
+    patch.assign(mix(float(0.35), float(1.35), patchNoise));
+  });
+  const mistAlpha = clamp(float(1.0).sub(exp(depth.mul(patch).negate())).mul(nearGate), 0.0, 0.58);
   const mistBase = mix(atmoUniforms.horizon, vec3(0.80, 0.87, 0.94), 0.32);
   const sunAlign = pow(max(dot(normalize(viewDir), normalize(atmoUniforms.sunDir)), 0.0), 4.0);
-  const mistCol = mistBase.add(atmoUniforms.sunTint.mul(sunAlign).mul(0.30).mul(atmoUniforms.sunStrength)).toVar();
+  const mistCol = mistBase.add(atmoUniforms.sunTint.mul(sunAlign).mul(0.30).mul(atmoUniforms.sunStrength));
   // At dusk, dawn and night the mist is lit by the dim twilight sky, not the daytime pale blue-white above: a fixed pale mist over the low land and
   // the sea made a bright grey band right under the dark red horizon sky (the Mac pictures of 2026-12-16, views at tod 18.2 and 5.9). So the
   // mist takes the sky's own colour just above the horizon in that direction when the sun is low.
-  const skyW = max(smoothstep(0.05, 0.5, atmoUniforms.skyLight.y), atmoUniforms.skyLight.z).mul(atmoUniforms.skyMatch).toVar();
-  If(skyW.greaterThan(0.01), () => {
-    const nd = normalize(viewDir);
-    const skyH = evalSkyRadianceNode(vec3(nd.x, 0.015, nd.z), camAltM, float(0.0));
-    mistCol.assign(mix(mistCol, skyH, skyW));
-  });
-  return vec4(mistCol, mistAlpha);
+  return vec4(mix(mistCol, skyAtHorizon, lowSunNode().mul(atmoUniforms.skyMatch)), mistAlpha);
 });
 
 /**
@@ -305,7 +348,14 @@ export const evalValleyMistNode = Fn(([worldXZ, viewDir, distM, camAltM, targetA
  * from `camAltM` to `targetAltM` along unit direction `viewDir` (camera -> point).
  * Returns vec4(aerialColor.rgb, opacityFactor 0..1).
  */
-export const evalAerialPerspectiveNode = Fn(([viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal]) => {
+export const evalAerialPerspectiveNode = Fn(([viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal]) =>
+  aerialPerspective(viewDir, distM, camAltM, targetAltM, true));
+
+/** The same for `?atmo=painted` alone, where the far haze never takes the physical sky's colour, so that part is left out of the ground shaders. */
+const paintedAerialNode = Fn(([viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal]) =>
+  aerialPerspective(viewDir, distM, camAltM, targetAltM, false));
+
+function aerialPerspective(viewDir: TslVal, distM: TslVal, camAltM: TslVal, targetAltM: TslVal, matchSky: boolean): TslVal {
   const hFactor = float(1.0).add(atmoUniforms.hazeStrength.mul(hazeMeanNode(camAltM, targetAltM)));
   const d = atmoUniforms.hazeDensity;
   const fogFactor = float(1.0).sub(exp(d.mul(d).mul(distM).mul(distM).mul(hFactor).negate()));
@@ -317,6 +367,7 @@ export const evalAerialPerspectiveNode = Fn(([viewDir, distM, camAltM, targetAlt
   const sunAlign = pow(max(dot(normalize(viewDir), normalize(atmoUniforms.sunDir)), 0.0), 5.0);
   const mieIn = atmoUniforms.sunTint.mul(smoothstep(4000.0, 48000.0, distM).mul(sunAlign).mul(0.24).mul(atmoUniforms.sunStrength));
   const aerialCol = baseAerial.add(mieIn).toVar();
+  if (!matchSky) return vec4(aerialCol, clamp(fogFactor, 0.0, 1.0));
   // Far away the haze IS the sky's horizon band: the sea (flat, so every pixel within a few rows of the horizon is hundreds of km off) and distant ridges
   // meet the sky dome with no step. The plain horizon colour above lacks the band's airglow and aureole and sat 5 to 6 percent darker than the sky.
   // Rays that graze the horizon (far sea, far flat land) must also take the sky's horizon colour whatever the distance: the sea 87 km out is
@@ -328,17 +379,17 @@ export const evalAerialPerspectiveNode = Fn(([viewDir, distM, camAltM, targetAlt
   const farMatch = max(mix(smoothstep(45000.0, 210000.0, distM), smoothstep(6000.0, 60000.0, distM), twiWA), grazeW).mul(atmoUniforms.skyMatch);
   If(farMatch.greaterThan(0.001), () => {
     // Sample just above the horizon, not on it: the sky-view LUT seam sits at exactly 0 and blends in the dark/pale below-horizon rows.
-    const skyAtHorizon = evalSkyRadianceNode(vec3(viewDir.x, 0.006, viewDir.z), camAltM, float(0.0));
+    const skyAtHorizon = evalSkyRadianceNode(vec3(viewDir.x, float(0.006).sub(dipA.mul(smoothstep(3500.0, 8000.0, max(camAltM, 0.0)))), viewDir.z), camAltM, float(0.0));
     aerialCol.assign(mix(aerialCol, skyAtHorizon, farMatch));
   });
   return vec4(aerialCol, clamp(fogFactor, 0.0, 1.0));
-});
+}
 
 /**
  * Physical per-channel Hillaire (2020) Rayleigh + Mie aerial perspective integrated along the camera-to-surface segment.
  * Preserves legacy `evalAerialPerspectiveNode` mix when `?atmo=painted` (`skyMatch <= 0.5`).
  */
-export const applyPhysicalAerialNode = Fn(([baseColor, viewDir, distM, camAltM, targetAltM]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+export const applyPhysicalAerialNode = Fn(([baseColor, viewDir, distM, camAltM, targetAltM, skyAtHorizon]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
   const outCol = vec3(baseColor).toVar();
   If(atmoUniforms.skyMatch.greaterThan(0.5), () => {
     const d = normalize(viewDir);
@@ -358,20 +409,15 @@ export const applyPhysicalAerialNode = Fn(([baseColor, viewDir, distM, camAltM, 
     const rayCool = baseHoriz.mul(vec3(0.94, 0.98, 1.05));
     const scatterCol = mix(rayCool, baseHoriz.add(atmoUniforms.sunTint.mul(0.24).mul(atmoUniforms.sunStrength)), sunFwd.mul(0.85)).toVar();
 
-    // Only sample the Sky-View LUT past 25 km where ridges and the far ocean merge into the physical horizon band.
-    const dipB = sqrt(max(camAltM, 0.0).mul(2.0).div(PLANET_RADIUS_M));
-    const grazeW = float(1.0).sub(smoothstep(0.0, 0.012, d.y.negate().sub(dipB))).mul(smoothstep(8000.0, 30000.0, distM));
-    const farMatch = max(smoothstep(25000.0, 180000.0, distM), grazeW).toVar();
-    // The haze COLOUR is the weather palette's horizon colour, blended into the sky's horizon colour only far out (25 to 180 km) by day. At dusk and dawn
-    // the palette colour is a bright pink-grey (157,121,115) while the sky just above the horizon is a dim deep orange (140,45,0), so the land and sea
-    // 5 to 80 km out (the rows just under the horizon line) formed a pale band under a dark red sky. So at twilight and night (`twiW`) the haze colour
-    // follows the sky's own colour from a few hundred metres. By day `twiW` is 0 and this is exactly the old blend.
-    const twiW = max(smoothstep(0.05, 0.5, atmoUniforms.skyLight.y), atmoUniforms.skyLight.z);
-    const colMatch = max(mix(smoothstep(25000.0, 180000.0, distM), smoothstep(400.0, 14000.0, distM), twiW), grazeW).toVar();
-    If(colMatch.greaterThan(0.001), () => {
-      const skyAtHorizon = evalSkyRadianceNode(vec3(d.x, 0.006, d.z), camAltM, float(0.0));
-      scatterCol.assign(mix(scatterCol, skyAtHorizon, colMatch));
-    });
+    const grazeW = hazeGrazeNode(d.y, distM, camAltM);
+    // From high up the ray to land 150 km away crosses only a short stretch of low, thick air, so forcing full haze from 25 to 180 km (right for a
+    // low view, where such rays graze the ground the whole way) wiped out all far land from altitude: the far ring drew the whole country and none of
+    // it showed. Above about 4 km the forced range moves out toward the horizon distance and the physical transmittance does the work; the limb band
+    // itself still comes from grazeW. Below 4 km this is exactly the old range.
+    const horizM = sqrt(max(camAltM, 0.0).mul(2.0).mul(PLANET_RADIUS_M));
+    const highK = smoothstep(4000.0, 15000.0, max(camAltM, 0.0));
+    const farMatch = max(smoothstep(mix(25000.0, horizM.mul(0.5), highK), mix(180000.0, horizM.mul(1.1), highK), distM), grazeW).toVar();
+    scatterCol.assign(mix(scatterCol, skyAtHorizon, hazeSkyMatchNode(d.y, distM, camAltM)));
 
     // Distant land should fade to grey haze, not saturated blue: take most of the colour out of the haze in daylight and let
     // the three colour channels thicken together (pure Rayleigh makes blue saturate first and the far ground goes deep blue).
@@ -384,7 +430,7 @@ export const applyPhysicalAerialNode = Fn(([baseColor, viewDir, distM, camAltM, 
     const effOpacity = mix(opacity, vec3(1.0), farMatch).toVar();
     outCol.assign(baseColor.mul(vec3(1.0).sub(effOpacity)).add(scatterCol.mul(effOpacity)));
   }).Else(() => {
-    const aerial = evalAerialPerspectiveNode(viewDir, distM, camAltM, targetAltM);
+    const aerial = paintedAerialNode(viewDir, distM, camAltM, targetAltM);
     outCol.assign(aerial.w.mix(baseColor, aerial.rgb));
   });
   return outCol;

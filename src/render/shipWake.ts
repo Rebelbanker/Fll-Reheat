@@ -21,6 +21,8 @@ export function shipUnderwaySpeedMs(shipId: string): number {
   if (shipId === 'ship-kirov' || shipId === 'ship-slava' || shipId === 'ship-sovremenny' || shipId === 'ship-udaloy' || shipId === 'ship-kashin' || shipId === 'ship-krivak') return 12.0;
   if (shipId === 'ship-kiev' || shipId === 'ship-kresta2' || shipId === 'ship-sverdlov') return 10.5;
   if (shipId === 'ship-alligator' || shipId === 'ship-ropucha') return 8.8;
+  if (shipId === 'civ-trawler') return 3.0;
+  if (shipId === 'civ-coaster') return 5.7;
   return 7.8;
 }
 

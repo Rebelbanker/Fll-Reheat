@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENLU",
+  "name": "Lunde Nome Airfield",
+  "referencePoint": {
+    "lat": 59.297976,
+    "lon": 9.131989,
+    "elevationM": 60.5
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 25,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 952,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 59.299552,
+          "lon": 9.124223,
+          "xM": -85057.2,
+          "yM": -65468.4,
+          "elevationM": 61.6
+        },
+        {
+          "id": "29",
+          "lat": 59.296398,
+          "lon": 9.139755,
+          "xM": -84180.2,
+          "yM": -65839.5,
+          "elevationM": 59.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

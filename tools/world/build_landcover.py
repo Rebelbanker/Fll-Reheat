@@ -50,11 +50,15 @@ def pack(q: np.ndarray) -> bytes:
 def main(wc_dir: str, forest_dir: str, world: str) -> None:
     os.makedirs(f"{world}/lc_cache", exist_ok=True)
     tiles = json.load(open(f"{world}/terrain_tiles.json"))["tiles"].values()
-    grid = json.load(open(f"{forest_dir}/grid.json"))
-    tcd = np.load(f"{forest_dir}/tcd.npy", mmap_mode="r")
-    dlt = np.load(f"{forest_dir}/dlt.npy", mmap_mode="r")
+    has_forest = bool(forest_dir and os.path.exists(f"{forest_dir}/grid.json"))
+    if has_forest:
+        grid = json.load(open(f"{forest_dir}/grid.json"))
+        tcd = np.load(f"{forest_dir}/tcd.npy", mmap_mode="r")
+        dlt = np.load(f"{forest_dir}/dlt.npy", mmap_mode="r")
+        to_isn = Transformer.from_crs(LOCAL, grid["crs"], always_xy=True)
+    else:
+        grid = tcd = dlt = to_isn = None
     to_ll = Transformer.from_crs(LOCAL, "EPSG:4326", always_xy=True)
-    to_isn = Transformer.from_crs(LOCAL, grid["crs"], always_xy=True)
     src = {}
     for f in glob.glob(f"{wc_dir}/*_Map.tif"):
         m = re.search(r"_([NS])(\d\d)([EW])(\d\d\d)_Map", f)
@@ -84,14 +88,19 @@ def main(wc_dir: str, forest_dir: str, world: str) -> None:
                 wc[inside] = a[row - r0, col - c0]
         cls = lut[wc]
         sea = wc == 0
-        px, py = to_isn.transform(X, Y)
-        gc = np.clip(np.floor((px - grid["west"]) / grid["pixelM"]).astype(int), 0, grid["w"] - 1)
-        gr = np.clip(np.floor((grid["north"] - py) / grid["pixelM"]).astype(int), 0, grid["h"] - 1)
-        r0, r1, c0, c1 = gr.min(), gr.max() + 1, gc.min(), gc.max() + 1
-        cover = np.asarray(tcd[r0:r1, c0:c1])[gr - r0, gc - c0].astype("int32")
-        leaf = np.asarray(dlt[r0:r1, c0:c1])[gr - r0, gc - c0]
-        # WorldCover trees the forest map missed still get a modest canopy.
-        cover = np.where((wc == 10) & (cover < 40), 60, cover)
+        if has_forest:
+            px, py = to_isn.transform(X, Y)
+            gc = np.clip(np.floor((px - grid["west"]) / grid["pixelM"]).astype(int), 0, grid["w"] - 1)
+            gr = np.clip(np.floor((grid["north"] - py) / grid["pixelM"]).astype(int), 0, grid["h"] - 1)
+            r0, r1, c0, c1 = gr.min(), gr.max() + 1, gc.min(), gc.max() + 1
+            cover = np.asarray(tcd[r0:r1, c0:c1])[gr - r0, gc - c0].astype("int32")
+            leaf = np.asarray(dlt[r0:r1, c0:c1])[gr - r0, gc - c0]
+            # WorldCover trees the forest map missed still get a modest canopy.
+            cover = np.where((wc == 10) & (cover < 40), 60, cover)
+        else:
+            # Global fallback without Copernicus HRL forest rasters: derive canopy directly from ESA WorldCover tree class (10).
+            cover = np.where(wc == 10, 75, 0).astype("int32")
+            leaf = np.where(wc == 10, 2, 0).astype("uint8")  # default mixed/conifer-friendly code
         forest = (cover >= TREE_TCD_MIN) & ~sea & (wc != 80) & (wc != 70) & (wc != 50)
         cls = np.where(forest, 7, cls).astype("uint8")
         cls = np.where(sea, 0, cls).astype("uint8")

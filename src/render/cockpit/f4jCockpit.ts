@@ -12,7 +12,7 @@ import { Panel, type PanelMaterials } from './panel';
 import { createCanopyGlassMaterial } from './canopyGlass';
 import { cockpitCrinkleMaps, cockpitPanelMaps } from '../pbrTextures';
 import { SKY_LIGHT } from '../sky';
-import type { CockpitBuild, CockpitEye } from './tsr2Cockpit';
+import type { CockpitBuild, CockpitEye } from './cockpitBuild';
 
 // Dedicated McDonnell Douglas F-4J Phantom II front cockpit (1969 USMC VMFA-232 Red Devils layout).
 // Designed around F-4J_COCKPIT.INI's real Phantom II ergonomics:
@@ -46,7 +46,9 @@ export const F4J_OCCLUSION_BOXES = [
   { x0: -0.48, x1: 0.48, y0: -1.11, y1: -1.02, z0: -1.05, z1: 0.48 },
 ] as const;
 
-export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number } = {}): CockpitBuild {
+export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; plain?: boolean } = {}): CockpitBuild {
+  /** The Phantom's own words, or neutral ones when another aircraft borrows this cockpit. */
+  const label = (phantom: string, plain: string): string => (opts.plain ? plain : phantom);
   const aniso = opts.maxAnisotropy ?? 4;
 
   // ---------------- materials ----------------
@@ -301,17 +303,17 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   mainPanel.cornerScrews(0.012);
 
   // Subtle engraved Phantom panel section lines & placards
-  mainPanel.text('F-4J PHANTOM II  ·  VMFA-232', 0, 0.20, 0.0052, { color: '#b4bcc4' });
-  mainPanel.text('AWG-10 RADAR', 0, 0.19, 0.0042, { color: '#8fa0aa' });
+  mainPanel.text(label('F-4J PHANTOM II  ·  VMFA-232', 'STANDARD COCKPIT'), 0, 0.20, 0.0052, { color: '#b4bcc4' });
+  mainPanel.text(label('AWG-10 RADAR', 'RADAR'), 0, 0.19, 0.0042, { color: '#8fa0aa' });
   mainPanel.text('MACH / IAS', -0.145, 0.132, 0.0042);
   mainPanel.text('ALTITUDE', -0.145, 0.020, 0.0042);
   mainPanel.text('VVI', -0.145, -0.092, 0.0042);
   mainPanel.text('AOA', -0.265, 0.138, 0.0042);
   mainPanel.text('ACCEL G', -0.265, 0.044, 0.0042);
-  mainPanel.text('J79-GE-10B  L / R', 0.155, 0.136, 0.0042);
+  mainPanel.text(label('J79-GE-10B  L / R', 'ENGINE'), 0.155, 0.136, 0.0042);
   mainPanel.text('FUEL QTY', 0.145, 0.018, 0.0042);
   mainPanel.text('CLOCK', 0.145, -0.092, 0.0042);
-  mainPanel.text('AN/ALR-45 RWR', 0.285, 0.125, 0.0042);
+  mainPanel.text(label('AN/ALR-45 RWR', 'RWR'), 0.285, 0.125, 0.0042);
   mainPanel.text('CAUTION / WARN', 0.285, -0.025, 0.0042);
 
   // 1. Upper-Center Hooded Circular AN/AWG-10 Green Radar Scope
@@ -415,7 +417,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
 
   const leftCon = new Panel(conW, conL, { center: P(-conMidX, CONSOLE_Y + 0.004, conMidD), right: new Vector3(1, 0, 0), up: new Vector3(0, 0, -1) }, 1100, '#2c3035');
   leftCon.cornerScrews(0.01);
-  leftCon.group(0, 0.36, conW - 0.02, 0.22, 'THROTTLE QUADRANT · J79');
+  leftCon.group(0, 0.36, conW - 0.02, 0.22, label('THROTTLE QUADRANT · J79', 'THROTTLE'));
   leftCon.text('MIL', 0.06, 0.42, 0.0044);
   leftCon.text('AB', 0.06, 0.45, 0.0044, { color: '#ff8a3d' });
   leftCon.text('IDLE', 0.06, 0.29, 0.0044);
@@ -426,7 +428,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   leftCon.toggle(-0.055, -0.16, null);
   leftCon.text('ARREST HOOK', -0.02, -0.225, 0.0040);
   leftCon.stripes(-0.02, -0.265, 0.08, 0.024);
-  leftCon.text('DO NOT EXCEED 750 KIAS', 0, -0.32, 0.0040, { color: '#e2b425' });
+  if (!opts.plain) leftCon.text('DO NOT EXCEED 750 KIAS', 0, -0.32, 0.0040, { color: '#e2b425' });
   backlitMats.push(leftCon.finish(C, PM, aniso));
 
   const rightCon = new Panel(conW, conL, { center: P(conMidX, CONSOLE_Y + 0.004, conMidD), right: new Vector3(1, 0, 0), up: new Vector3(0, 0, -1) }, 1100, '#2c3035');
@@ -440,12 +442,12 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
   rightCon.toggle(-0.055, 0.305, null);
   rightCon.text('RIPPLE', 0.055, 0.34, 0.0042);
   rightCon.push(0.055, 0.305, 0.036, 0.024, 'RIP', { sizeM: 0.0040 });
-  rightCon.group(0, 0.02, conW - 0.02, 0.26, 'AN/AWG-10 RADAR CTRL');
+  rightCon.group(0, 0.02, conW - 0.02, 0.26, label('AN/AWG-10 RADAR CTRL', 'RADAR CTRL'));
   for (let i = 0; i < 3; i++) rightCon.addLocal(new CylinderGeometry(0.011, 0.012, 0.016, 12).rotateX(Math.PI / 2), 'knob', -0.06 + i * 0.06, 0.03, 0.008);
-  rightCon.group(0, -0.26, conW - 0.02, 0.24, 'VMFA-232 KNEEBOARD');
+  rightCon.group(0, -0.26, conW - 0.02, 0.24, label('VMFA-232 KNEEBOARD', 'KNEEBOARD'));
   rightCon.rect(0, -0.27, conW - 0.05, 0.16, '#23272b', 'rgba(255,255,255,0.22)');
-  rightCon.text('RED DEVILS · F-4J', 0, -0.23, 0.0048, { color: '#e2b425' });
-  rightCon.text('J79-GE-10B · M 2.23', 0, -0.27, 0.0042, { color: '#c4ccd2' });
+  if (!opts.plain) rightCon.text('RED DEVILS · F-4J', 0, -0.23, 0.0048, { color: '#e2b425' });
+  if (!opts.plain) rightCon.text('J79-GE-10B · M 2.23', 0, -0.27, 0.0042, { color: '#c4ccd2' });
   backlitMats.push(rightCon.finish(C, PM, aniso));
 
   // Live clickable armament & exterior lights switches on Consoles
@@ -553,6 +555,7 @@ export function buildF4jCockpit(_eye: CockpitEye, opts: { envMap?: Texture; maxA
     glassUniforms.uRain.value = c.rain ?? 0;
     glassUniforms.uTime.value = c.now * 0.001;
     glassUniforms.uFlow.value = Math.min(1, s.data.cas / 180);
+    glassUniforms.uFrost.value = s.data.icingSeverity;
     const nightK = Math.max(SKY_LIGHT.night, SKY_LIGHT.twilight * 0.55);
     glassUniforms.uNightGlow.value = nightK;
     glassUniforms.uNvis.value = c.cockpitNvis ? 1 : 0;

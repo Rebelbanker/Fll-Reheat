@@ -2,7 +2,7 @@ import { DETAIL_POSTS, DETAIL_STEP_M } from './detail';
 import type { WorldGrid } from './grid';
 import { TERRAIN_STEP_M } from './lod';
 import { SHORE_KEEP_M, SHORE_MAX_SEA_M, SHORE_OFFSET, SHORE_POSTS, SHORE_POST_M, type ShoreField } from './shore';
-import { WET_LEVEL, buildMountainSubTileMesh, buildTileMesh, type TileMeshData } from './tileMesh';
+import { DETAIL_GRID, WET_LEVEL, buildMountainSubTileMesh, buildTileMesh, patchMorphOffsets, type SourceGrid, type TileMeshData } from './tileMesh';
 
 /**
  * Samples `(n + 2) × (n + 2)` ground heights for a regular terrain tile (`r, c ∈ [-1..n]`)
@@ -42,11 +42,12 @@ export function sampleSubTileInputs(
   tx: number,
   ty: number,
   h20: Float32Array,
-  subGrid: 2 | 4,
+  subGrid: 2 | 4 | 8,
   qx: number,
   qy: number,
-  stride20: 1 | 2,
+  stride20: 1 | 2 | 4,
   baseHeight: (x: number, y: number) => number,
+  src: SourceGrid = DETAIL_GRID,
 ): {
   baseH: Float32Array;
   h20Slice: Float32Array;
@@ -54,10 +55,12 @@ export function sampleSubTileInputs(
   gjMin: number;
   sliceW: number;
 } {
+  const DETAIL_POSTS = src.posts;
+  const DETAIL_STEP_M = src.stepM;
   const detailCells = DETAIL_POSTS - 1;
   const cells = detailCells / (subGrid * stride20);
   const n = cells + 1;
-  const gStep = subGrid === 4 ? detailCells / 4 : detailCells / 2;
+  const gStep = detailCells / subGrid;
   const i0 = qx * gStep;
   const j0 = qy * gStep;
   const last = DETAIL_POSTS - 1;
@@ -95,9 +98,12 @@ export function sampleSubTileInputs(
   return { baseH, h20Slice, giMin, gjMin, sliceW };
 }
 
+// The worker gets the geomorph helper's own code (plain arithmetic, no imports), so the two can never drift apart.
+const PATCH_MORPH_SRC = patchMorphOffsets.toString();
+
 export const TILE_MESH_WORKER_SRC = `
-const DETAIL_POSTS = ${DETAIL_POSTS};
-const DETAIL_STEP_M = ${DETAIL_STEP_M};
+const DETAIL_POSTS_20 = ${DETAIL_POSTS};
+const DETAIL_STEP_M_20 = ${DETAIL_STEP_M};
 const SHORE_POSTS = ${SHORE_POSTS};
 const SHORE_POST_M = ${SHORE_POST_M};
 const SHORE_OFFSET = ${SHORE_OFFSET};
@@ -239,11 +245,13 @@ function buildTile(d) {
 
 function buildSub(d) {
   const { subGrid, qx, qy, stride20, tileM, west, north, cx, cy, imgPx, imgBorder, baseH, h20Slice, giMin, gjMin, sliceW, shoreBytes } = d;
+  const DETAIL_POSTS = d.srcPosts || DETAIL_POSTS_20;
+  const DETAIL_STEP_M = d.srcStepM || DETAIL_STEP_M_20;
   const detailCells = DETAIL_POSTS - 1;
   const cells = detailCells / (subGrid * stride20);
   const n = cells + 1;
   const stepM = DETAIL_STEP_M * stride20;
-  const gStep = subGrid === 4 ? detailCells / 4 : detailCells / 2;
+  const gStep = detailCells / subGrid;
   const i0 = qx * gStep;
   const j0 = qy * gStep;
   const photo = imgPx + 2 * imgBorder;
@@ -371,8 +379,14 @@ function buildSub(d) {
       const b = a + 1;
       const d2 = a + n;
       const e = d2 + 1;
-      tri(a, d2, b);
-      tri(b, d2, e);
+      // Cut along the diagonal that follows the slope, as buildMountainSubTileMesh does.
+      if (Math.abs(positions[a * 3 + 1] - positions[e * 3 + 1]) < Math.abs(positions[b * 3 + 1] - positions[d2 * 3 + 1])) {
+        tri(a, d2, e);
+        tri(a, e, b);
+      } else {
+        tri(a, d2, b);
+        tri(b, d2, e);
+      }
     }
   }
   for (let k = 0; k < perimeter.length; k++) {
@@ -383,17 +397,18 @@ function buildSub(d) {
     tri(p, q, mainCount + k);
     tri(q, mainCount + k2, mainCount + k);
   }
-  return { positions, uvs, sea, normals, indices: index.slice(0, used) };
+  return { positions, uvs, sea, normals, indices: index.slice(0, used), morph: patchMorphOffsets(positions, wet, n, perimeter) };
 }
+
+const patchMorphOffsets = ${PATCH_MORPH_SRC};
 
 self.onmessage = (e) => {
   const msg = e.data;
   try {
     const out = msg.kind === 'tile' ? buildTile(msg) : buildSub(msg);
-    self.postMessage(
-      { id: msg.id, ...out },
-      [out.positions.buffer, out.uvs.buffer, out.sea.buffer, out.normals.buffer, out.indices.buffer],
-    );
+    const transfer = [out.positions.buffer, out.uvs.buffer, out.sea.buffer, out.normals.buffer, out.indices.buffer];
+    if (out.morph) transfer.push(out.morph.buffer);
+    self.postMessage({ id: msg.id, ...out }, transfer);
   } catch (err) {
     self.postMessage({ id: msg.id, error: String(err) });
   }
@@ -420,6 +435,7 @@ function getWorker(): Worker | null {
         sea?: Float32Array;
         normals?: Int8Array;
         indices?: Uint16Array;
+        morph?: Float32Array;
         error?: string;
       }>,
     ) => {
@@ -435,6 +451,7 @@ function getWorker(): Worker | null {
           sea: e.data.sea,
           normals: e.data.normals,
           indices: e.data.indices,
+          ...(e.data.morph ? { morph: e.data.morph } : {}),
         });
       }
     };
@@ -501,20 +518,21 @@ export async function buildMountainSubTileMeshAsync(
   tx: number,
   ty: number,
   h20: Float32Array,
-  subGrid: 2 | 4,
+  subGrid: 2 | 4 | 8,
   qx: number,
   qy: number,
-  stride20: 1 | 2,
+  stride20: 1 | 2 | 4,
   baseHeight: (x: number, y: number) => number,
   shore: ShoreField | null = null,
+  src: SourceGrid = DETAIL_GRID,
 ): Promise<TileMeshData> {
-  const expected = DETAIL_POSTS * DETAIL_POSTS;
+  const expected = src.posts * src.posts;
   if (h20.length !== expected) {
     throw new Error(`Mountain sub-tile detail array size mismatch: expected ${expected}, got ${h20.length}`);
   }
   const w = getWorker();
   if (w) {
-    const { baseH, h20Slice, giMin, gjMin, sliceW } = sampleSubTileInputs(grid, tx, ty, h20, subGrid, qx, qy, stride20, baseHeight);
+    const { baseH, h20Slice, giMin, gjMin, sliceW } = sampleSubTileInputs(grid, tx, ty, h20, subGrid, qx, qy, stride20, baseHeight, src);
     const shoreCopy = shore ? shore.bytes.slice() : null;
     const transfer: Transferable[] = [baseH.buffer, h20Slice.buffer];
     if (shoreCopy) transfer.push(shoreCopy.buffer);
@@ -529,6 +547,8 @@ export async function buildMountainSubTileMeshAsync(
           qx,
           qy,
           stride20,
+          srcPosts: src.posts,
+          srcStepM: src.stepM,
           tileM: grid.tileM,
           west: grid.west(tx),
           north: grid.north(ty),
@@ -547,5 +567,5 @@ export async function buildMountainSubTileMeshAsync(
       );
     });
   }
-  return buildMountainSubTileMesh(grid, tx, ty, h20, subGrid, qx, qy, stride20, baseHeight, shore);
+  return buildMountainSubTileMesh(grid, tx, ty, h20, subGrid, qx, qy, stride20, baseHeight, shore, src);
 }

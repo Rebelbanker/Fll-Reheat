@@ -516,6 +516,81 @@
       "burns": true
     },
     {
+      "id": "t-55a",
+      "name": "T-55A Main Battle Tank",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        6.2,
+        3.27,
+        2.35
+      ],
+      "killKpa": 230,
+      "fragHitsToKill": null,
+      "presentedM2": 14,
+      "burns": true
+    },
+    {
+      "id": "btr-60pb",
+      "name": "BTR-60PB 8x8 APC",
+      "kind": "vehicle",
+      "faction": "soviet",
+      "sizeM": [
+        7.56,
+        2.83,
+        2.31
+      ],
+      "killKpa": 90,
+      "fragHitsToKill": 13,
+      "presentedM2": 14,
+      "burns": true
+    },
+    {
+      "id": "bmd-1",
+      "name": "BMD-1 Airborne IFV",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        5.4,
+        2.63,
+        1.97
+      ],
+      "killKpa": 105,
+      "fragHitsToKill": 17,
+      "presentedM2": 10,
+      "burns": true
+    },
+    {
+      "id": "spg-2s1",
+      "name": "2S1 Gvozdika 122mm SPG",
+      "kind": "armour",
+      "faction": "soviet",
+      "sizeM": [
+        7.26,
+        2.85,
+        2.73
+      ],
+      "killKpa": 120,
+      "fragHitsToKill": 20,
+      "presentedM2": 16,
+      "burns": true
+    },
+    {
+      "id": "btr-zd",
+      "name": "BTR-ZD with ZU-23 AA Gun",
+      "kind": "spaag",
+      "faction": "soviet",
+      "sizeM": [
+        5.88,
+        2.63,
+        2.6
+      ],
+      "killKpa": 80,
+      "fragHitsToKill": 10,
+      "presentedM2": 11,
+      "burns": true
+    },
+    {
       "id": "kamaz-fuel",
       "name": "KamAZ-4310 Fuel Tanker",
       "kind": "vehicle",
@@ -808,6 +883,28 @@
       "burns": true
     },
     {
+      "id": "ship-nato-transport",
+      "name": "NATO Sealift Ro-Ro Transport",
+      "kind": "ship",
+      "faction": "nato",
+      "sizeM": [166, 23, 24],
+      "killKpa": 130,
+      "fragHitsToKill": 95,
+      "presentedM2": 420,
+      "burns": true
+    },
+    {
+      "id": "ship-nato-frigate",
+      "name": "NATO Convoy Escort Frigate",
+      "kind": "ship",
+      "faction": "nato",
+      "sizeM": [131, 14.8, 22],
+      "killKpa": 165,
+      "fragHitsToKill": 140,
+      "presentedM2": 300,
+      "burns": true
+    },
+    {
       "id": "ship-krivak",
       "name": "Krivak I/II-class Frigate (Proj. 1135)",
       "kind": "ship",
@@ -880,6 +977,36 @@
       "killKpa": 65,
       "fragHitsToKill": 24,
       "presentedM2": 65,
+      "burns": true
+    },
+    {
+      "id": "civ-trawler",
+      "name": "Trawler",
+      "kind": "ship",
+      "faction": "neutral",
+      "sizeM": [
+        47,
+        9,
+        15
+      ],
+      "killKpa": 45,
+      "fragHitsToKill": 30,
+      "presentedM2": 110,
+      "burns": true
+    },
+    {
+      "id": "civ-coaster",
+      "name": "Coaster",
+      "kind": "ship",
+      "faction": "neutral",
+      "sizeM": [
+        82,
+        13,
+        17
+      ],
+      "killKpa": 65,
+      "fragHitsToKill": 45,
+      "presentedM2": 210,
       "burns": true
     },
     {

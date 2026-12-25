@@ -74,6 +74,21 @@ function parkedGearHeightM(aircraftId: string): number {
   return 2.0;
 }
 
+/** Simple tricycle landing gear, struts and tyres, under a parked jet whose middle stands `gearH` above the ramp. */
+export function addParkedGear(root: Group, gearH: number): void {
+  const nose = new Mesh(new CylinderGeometry(0.11, 0.11, gearH, 6), MAT.steel);
+  nose.position.set(0, gearH * 0.5, -4.0);
+  root.add(nose);
+  for (const sx of [-1.8, 1.8]) {
+    const main = new Mesh(new CylinderGeometry(0.14, 0.14, gearH, 6), MAT.steel);
+    main.position.set(sx, gearH * 0.5, 1.4);
+    root.add(main);
+    const wheel = new Mesh(new CylinderGeometry(0.45, 0.45, 0.3, 8).rotateZ(Math.PI / 2), MAT.dark);
+    wheel.position.set(sx, 0.45, 1.4);
+    root.add(wheel);
+  }
+}
+
 function buildParkedAircraft(p: ParkedAircraftPlacement): Group | null {
   const built = buildSimpleAircraftMesh(p.aircraftId);
   if (!built) return null;
@@ -87,18 +102,7 @@ function buildParkedAircraft(p: ParkedAircraftPlacement): Group | null {
       if ((o as Mesh).isMesh) (o as Mesh).material = MAT.char;
     });
   } else {
-    // Simple tricycle landing gear struts + tyres under the parked jet so it sits realistically on the ramp
-    const nose = new Mesh(new CylinderGeometry(0.11, 0.11, gearH, 6), MAT.steel);
-    nose.position.set(0, gearH * 0.5, -4.0);
-    root.add(nose);
-    for (const sx of [-1.8, 1.8]) {
-      const main = new Mesh(new CylinderGeometry(0.14, 0.14, gearH, 6), MAT.steel);
-      main.position.set(sx, gearH * 0.5, 1.4);
-      root.add(main);
-      const wheel = new Mesh(new CylinderGeometry(0.45, 0.45, 0.3, 8).rotateZ(Math.PI / 2), MAT.dark);
-      wheel.position.set(sx, 0.45, 1.4);
-      root.add(wheel);
-    }
+    addParkedGear(root, gearH);
   }
   root.add(built.group);
   root.rotation.y = -(p.headingDeg * Math.PI) / 180;

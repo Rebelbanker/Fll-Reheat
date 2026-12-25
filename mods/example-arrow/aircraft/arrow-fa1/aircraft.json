@@ -1,0 +1,6 @@
+{
+  "basedOn": "mig-29",
+  "name": "Arrow FA.1 (example)",
+  "mass": { "emptyKg": 9800 },
+  "propulsion": { "dryThrustSeaLevelN": 56000, "reheatThrustSeaLevelN": 92000 }
+}

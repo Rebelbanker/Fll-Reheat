@@ -1,5 +1,8 @@
 import type { CampaignState, GroundFormation, SovietCapZone } from './types';
+import { createOsloNatoSamFormations } from './osloTheater';
 import { frontPosition } from './state';
+import { kievJetsUp } from './sovietReaction';
+import { theaterPackById } from './theaterPacks';
 
 // Western NATO airfield SAM belt definitions and progressive Soviet CAP ring geometry.
 
@@ -96,12 +99,13 @@ export function createWesternNatoSamFormations(): GroundFormation[] {
 
 /** Ensure Western NATO airfield SAM batteries exist on both fresh and legacy saved campaigns. */
 export function ensureWesternNatoSamDefenses(c: CampaignState): void {
+  const pack = theaterPackById(c.packId);
   const existingIds = new Set(c.formations.map((f) => f.id));
-  const defaults = createWesternNatoSamFormations();
+  const defaults = pack.id === 'oslo-1986' ? createOsloNatoSamFormations() : createWesternNatoSamFormations();
   for (const fm of defaults) {
     if (existingIds.has(fm.id)) continue;
-    // Don't spawn BIAR or BIHN NATO detachments if Soviets have already captured that airfield
-    if ((fm.airfieldId === 'BIAR' || fm.airfieldId === 'BIHN') && c.airfields.find((a) => a.id === fm.airfieldId)?.owner === 'soviet') continue;
+    // Don't spawn siege/beachhead NATO detachments if Soviets have already captured that airfield
+    if ((fm.airfieldId === pack.siegeBase || fm.airfieldId === pack.beachheadBase) && c.airfields.find((a) => a.id === fm.airfieldId)?.owner === 'soviet') continue;
     c.formations.push(fm);
   }
 }
@@ -109,8 +113,8 @@ export function ensureWesternNatoSamDefenses(c: CampaignState): void {
 /**
  * Compute live Soviet CAP rings as the campaign progresses:
  *  - Start (offshore / pre-airhead): ONLY tight Yak-38M Forger CAP directly over carrier Kiev & the naval task force (~15–18 NM).
- *  - Supplying Eastern airhead: MiG-23MLD forward CAP (~36 NM) over East Iceland approaches.
- *  - Operational fighter airhead ('fighter-ops'): MiG-29 / Su-27S CAP expands & shifts westward ONLY as Soviet ground fronts
+ *  - Supplying Eastern airhead: MiG-23MLD forward CAP (~36 NM), in theaters that have them.
+ *  - Operational fighter airhead ('fighter-ops'): fighter CAP expands & shifts westward ONLY as Soviet ground fronts
  *    advance and air space becomes safe — always staying clear of live NATO Western MIM-23 I-HAWK SAM rings!
  *  - Captured Akureyri (BIAR 'fighter-ops'): adds MiG-31 Foxhound Northern high-altitude barrier CAP.
  *  - Sinking Kiev or cratering airheads immediately shrinks/removes the corresponding CAP rings!
@@ -152,7 +156,7 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
   // 1. Shipborne Yak-38M Forger-A CAP — tight right over carrier Kiev & the naval task force!
   const kpug = c.taskForces.find((t) => t.role === 'carrier' && t.ships.some((s) => s.typeId === 'ship-kiev' && !s.destroyed && !s.withdrawing));
   const yaksLeft = c.sovietAir ? (c.sovietAir['yak-38']?.available ?? 0) : 12;
-  if (kpug && yaksLeft > 0) {
+  if (kpug && yaksLeft > 0 && kievJetsUp(c) > 0) {
     const kug = c.taskForces.find((t) => t.role === 'kug' && t.ships.some((s) => !s.destroyed));
     const deso = c.taskForces.find((t) => t.role === 'amphibious' && t.ships.some((s) => !s.destroyed));
     // Pre-hostilities: centered tightly on Kiev (~15 NM). Hot amphibious phase: covers Kiev & adjacent task force (~18 NM).
@@ -180,15 +184,17 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
 
   if (!c.hostilitiesOpen) return zones;
 
+  const pack = theaterPackById(c.packId);
+
   // 2. Forward Land-Based Soviet CAP — ONLY when an Eastern airhead is operational at 'supplying' or 'fighter-ops'
   const eastOpsAfs = c.airfields.filter(
-    (a) => a.owner === 'soviet' && a.operational && a.id !== 'BIAR' && (a.airheadStage === 'supplying' || a.airheadStage === 'fighter-ops'),
+    (a) => a.owner === 'soviet' && a.operational && a.id !== pack.siegeBase && (a.airheadStage === 'supplying' || a.airheadStage === 'fighter-ops'),
   );
   const bestEast = eastOpsAfs.find((a) => a.airheadStage === 'fighter-ops') ?? eastOpsAfs[0] ?? null;
 
   if (bestEast) {
     const isFullOps = bestEast.airheadStage === 'fighter-ops';
-    const hasFullFighters = !c.sovietAir || (c.sovietAir['mig-29']?.available ?? 0) + (c.sovietAir['su-27s']?.available ?? 0) > 0;
+    const fighters = pack.airheadAir.fighterOps.filter(([id]) => !c.sovietAir || (c.sovietAir[id]?.available ?? 0) > 0).map(([id]) => c.sovietAir?.[id]?.label.split(' ')[0] ?? id);
     const hasFloggers = !c.sovietAir || (c.sovietAir['mig-23mld']?.available ?? 0) > 0;
 
     // Advance CAP center west ONLY as far as Soviet ground fronts have safely pushed & air superiority permits!
@@ -200,7 +206,7 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
     // Safety factor: higher NATO air superiority keeps Soviet CAP hugged closer to their SAM-protected airhead
     const airSafety = Math.max(0.25, Math.min(1.0, (82 - c.natoAirSuperiorityPct) / 55));
 
-    if (isFullOps && hasFullFighters) {
+    if (isFullOps && fighters.length > 0) {
       // Moves progressively westward as front advances safely (30%..65% from airhead toward leading front)
       const shiftFrac = Math.min(0.65, (0.20 + (maxProgress / 100) * 0.55) * airSafety);
       const rawX = leadPos ? bestEast.x + (leadPos.x - bestEast.x) * shiftFrac : bestEast.x - 28_000;
@@ -209,8 +215,8 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
       const radiusM = Math.round(88_000 + Math.min(32_000, maxProgress * 450 * airSafety));
       zones.push({
         id: `cap-forward-${bestEast.id.toLowerCase()}`,
-        label: 'MIG-29 / SU-27S CAP',
-        aircraftLabel: 'MiG-29 / Su-27S',
+        label: `${fighters.join(' / ').toUpperCase()} CAP`,
+        aircraftLabel: fighters.join(' / '),
         x: safe.x,
         y: safe.y,
         radiusM,
@@ -234,22 +240,22 @@ export function computeSovietCapZones(c: CampaignState): SovietCapZone[] {
     }
   }
 
-  // 3. Northern High-Altitude MiG-31 Barrier CAP — ONLY once Akureyri (BIAR) is Soviet 'fighter-ops'
-  const biar = c.airfields.find((a) => a.id === 'BIAR' && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops');
+  // 3. Northern/Approach High-Altitude MiG-31 Barrier CAP — ONLY once siege base (BIAR / ENKJ) is Soviet 'fighter-ops'
+  const siegeAf = c.airfields.find((a) => a.id === pack.siegeBase && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops');
   const foxhoundsLeft = !c.sovietAir || (c.sovietAir['mig-31']?.available ?? 0) > 0;
-  if (biar && foxhoundsLeft) {
+  if (siegeAf && foxhoundsLeft) {
     const northFront = c.fronts.find((f) => f.id === 'north' && f.active);
     const northPos = northFront ? frontPosition(northFront) : null;
-    const rawX = northPos ? biar.x * 0.6 + northPos.x * 0.4 - 18_000 : biar.x - 24_000;
-    const rawY = northPos ? biar.y * 0.6 + northPos.y * 0.4 - 10_000 : biar.y - 16_000;
+    const rawX = northPos ? siegeAf.x * 0.6 + northPos.x * 0.4 - 18_000 : siegeAf.x - 24_000;
+    const rawY = northPos ? siegeAf.y * 0.6 + northPos.y * 0.4 - 10_000 : siegeAf.y - 16_000;
     const safe = clampSafeFromNatoSams(rawX, rawY);
     zones.push({
-      id: 'cap-barrier-biar',
+      id: `cap-barrier-${pack.siegeBase.toLowerCase()}`,
       label: 'MIG-31 BARRIER CAP',
       aircraftLabel: 'MiG-31 Foxhound',
       x: safe.x,
       y: safe.y,
-      radiusM: 120_000,
+      radiusM: pack.isIceland ? 120_000 : 75_000,
       tier: 'barrier',
     });
   }
@@ -274,6 +280,7 @@ export interface AwacsOrbitPlan {
  * both AWACS stations shift dynamically to stay safely outside hostile SAM/CAP envelopes.
  */
 export function computeAwacsOrbits(c: CampaignState): { nato: AwacsOrbitPlan | null; soviet: AwacsOrbitPlan | null } {
+  const pack = theaterPackById(c.packId);
   const activeFronts = c.fronts.filter((f) => f.active);
   const frontXs = activeFronts.map((f) => frontPosition(f).x);
   const westFrontX = frontXs.length > 0 ? Math.min(...frontXs) : 340_000;
@@ -282,21 +289,33 @@ export function computeAwacsOrbits(c: CampaignState): { nato: AwacsOrbitPlan | n
   const sovietAh = c.airfields.find(
     (a) => a.owner === 'soviet' && a.operational && (a.airheadStage === 'supplying' || a.airheadStage === 'fighter-ops'),
   );
-  const biarFighterOps = c.airfields.some(
-    (a) => a.id === 'BIAR' && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops',
+  const siegeFighterOps = c.airfields.some(
+    (a) => a.id === pack.siegeBase && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops',
   );
 
   const natoAlive = (c.natoAir?.['e-3a']?.available ?? 1) > 0;
+  const sovietAlive = (c.phase >= 2 || siegeFighterOps) && (c.sovietAir?.['a-50']?.available ?? 1) > 0;
+
+  if (!pack.isIceland) {
+    return {
+      nato: natoAlive
+        ? { label: 'MAGIC 01 (E-3A)', x: -78_000, y: 18_000, headingDeg: 10, legM: 55_000, altM: 9_200, radiusM: 32_000 }
+        : null,
+      soviet: sovietAlive
+        ? { label: 'MAINSTAY 1 (A-50)', x: 88_000, y: -96_000, headingDeg: 25, legM: 55_000, altM: 9_400, radiusM: 40_000 }
+        : null,
+    };
+  }
+
   const natoX = Math.max(-85_000, Math.min(72_000, westFrontX - 185_000));
   const nato: AwacsOrbitPlan | null = natoAlive
     ? { label: 'MAGIC 01 (E-3A)', x: Math.round(natoX), y: 112_000, headingDeg: 15, legM: 70_000, altM: 9_200, radiusM: 35_000 }
     : null;
 
-  const sovietAlive = (c.phase >= 2 || biarFighterOps) && (c.sovietAir?.['a-50']?.available ?? 1) > 0;
   const kpug = c.taskForces.find((t) => t.role === 'carrier' && t.ships.some((s) => !s.destroyed && !s.withdrawing));
   const ahAnchorX = sovietAh ? sovietAh.x + 65_000 : kpug ? kpug.x + 55_000 : 410_000;
   const sovietX = Math.max(270_000, Math.min(540_000, Math.max(eastFrontX + 150_000, ahAnchorX)));
-  const sovietY = biarFighterOps ? 155_000 : 128_000;
+  const sovietY = siegeFighterOps ? 155_000 : 128_000;
   const soviet: AwacsOrbitPlan | null = sovietAlive
     ? { label: 'MAINSTAY 1 (A-50)', x: Math.round(sovietX), y: sovietY, headingDeg: 215, legM: 95_000, altM: 9_400, radiusM: 47_500 }
     : null;

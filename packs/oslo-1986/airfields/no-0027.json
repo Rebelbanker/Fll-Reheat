@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0027",
+  "name": "Torsnes Airfield",
+  "referencePoint": {
+    "lat": 59.195694,
+    "lon": 11.063719,
+    "elevationM": 2.4
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 558,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 59.197858,
+          "lon": 11.061253,
+          "xM": 25375.9,
+          "yM": -77669.0,
+          "elevationM": 2.4
+        },
+        {
+          "id": "33",
+          "lat": 59.193531,
+          "lon": 11.066186,
+          "xM": 25661.1,
+          "yM": -78149.2,
+          "elevationM": 2.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

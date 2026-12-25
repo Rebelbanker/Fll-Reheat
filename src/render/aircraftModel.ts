@@ -12,6 +12,7 @@ import { makeStore } from './sidewinder';
 import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { aircraftSkinMaps } from './pbrTextures';
+import { BrakeChute } from './brakeChute';
 import { AircraftDamageDecals } from './damageDecals';
 
 
@@ -308,6 +309,10 @@ export interface AircraftModel {
   setBayDoor(open: number): void;
   /** Exterior navigation, anti-collision strobe, and nose-gear landing lights mode. */
   setNavLights(mode: NavLightMode): void;
+  /** The nose landing lamp's switch: off, taxi (dimmer) or landing. It only shines with the wheels down. */
+  setLandingLamp(lamp: 'off' | 'taxi' | 'landing'): void;
+  /** The brake parachute behind the tail: 0 packed, 1 full. */
+  setBrakeChute(open: number): void;
   /** Project/update exterior conformal battle-damage decals (bullet holes, shrapnel, scorches) on the airframe. */
   syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined): void;
   /** Remove all exterior damage decals (e.g., on sortie restart). */
@@ -557,6 +562,11 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   body.add(landingLightGroup);
 
   let navLightMode: NavLightMode = 'flash';
+  let landingLamp: 'off' | 'taxi' | 'landing' = 'landing';
+  // The brake parachute streams from the foot of the fin.
+  const chute = new BrakeChute();
+  chute.group.position.set(0, 0.35, finTailZ + 0.2);
+  body.add(chute.group);
 
   const maxFlapDetent = Math.max(1, spec.aero.flaps.length - 1);
   const hasSpoilers = hinged.has('spoiler_l') || hinged.has('spoiler_r');
@@ -570,6 +580,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     root,
     setNavLights(mode: NavLightMode) {
       navLightMode = mode;
+    },
+    setLandingLamp(lamp: 'off' | 'taxi' | 'landing') {
+      landingLamp = lamp;
+    },
+    setBrakeChute(open: number) {
+      chute.set(open);
     },
     syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined) {
       decals.syncMarks(marks);
@@ -674,9 +690,10 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       finStrobe.grp.visible = whiteStrobeOn;
       strobePoint.intensity = redBeaconOn ? (navLightMode === 'flash' ? 3.2 : 1.4) : 0;
 
-      const ldgOn = navOn && s.gearPos > 0.65;
+      const ldgOn = landingLamp !== 'off' && s.gearPos > 0.65;
+      chute.sway(now);
       landingLightGroup.visible = ldgOn;
-      landingPoint.intensity = ldgOn ? 5.5 : 0;
+      landingPoint.intensity = ldgOn ? (landingLamp === 'taxi' ? 2.2 : 5.5) : 0;
       const dayDim = Math.max(0, Math.min(1, (sunElev - 0.02) / 0.28));
       uConeOpacity.value = 0.11 - 0.088 * dayDim;
     },

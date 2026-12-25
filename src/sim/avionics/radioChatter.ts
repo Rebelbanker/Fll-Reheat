@@ -65,6 +65,8 @@ export interface RadioChatterStepInput {
 
 const NM_M = 1852;
 const FT_M = 0.3048;
+/** Between two pieces of news about the war. */
+const NEWS_GAP_S = 25;
 
 function speakDigits(s: string): string {
   const w = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
@@ -211,6 +213,8 @@ function buildLiveChatterCandidates(
 
 export class RadioChatterDirector {
   private readonly queue: WsoCallout[] = [];
+  private readonly warNews: Array<{ text: string; big?: boolean }> = [];
+  private nextNewsAtS = 0;
   private departureCleared = false;
   private approachCleared = false;
   private touchdownCalled = false;
@@ -225,6 +229,8 @@ export class RadioChatterDirector {
 
   reset(): void {
     this.queue.length = 0;
+    this.warNews.length = 0;
+    this.nextNewsAtS = 0;
     this.departureCleared = false;
     this.approachCleared = false;
     this.touchdownCalled = false;
@@ -244,6 +250,13 @@ export class RadioChatterDirector {
     if (!urgent) this.lastTrafficAtcS = timeS;
     this.lastCallsignAtS.set(callsign, timeS);
     return true;
+  }
+
+  /** What NATO has just heard of the war. Said one at a time, and small news waits until nobody is shooting. */
+  hearWarNews(items: ReadonlyArray<{ text: string; big?: boolean }>): void {
+    this.warNews.push(...items);
+    this.warNews.sort((a, b) => Number(b.big ?? false) - Number(a.big ?? false));
+    this.warNews.splice(6);
   }
 
   /** Called when a live Western NATO MIM-23 I-HAWK or Rapier battery engages a Soviet raider. */
@@ -453,6 +466,13 @@ export class RadioChatterDirector {
       });
     }
     this.prevAirborne = !inp.playerWeightOnWheels;
+
+    if (this.warNews.length > 0 && inp.timeS >= this.nextNewsAtS && (this.warNews[0]!.big || !inp.inCombat)) {
+      this.nextNewsAtS = inp.timeS + NEWS_GAP_S;
+      this.nextAmbientAtS = Math.max(this.nextAmbientAtS, inp.timeS + NEWS_GAP_S);
+      const { text } = this.warNews.shift()!;
+      this.queue.push({ callsign: this.awacsCtrl, text, spoken: `${this.awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}. ${text}`, priority: 'normal', category: 'tactical' });
+    }
 
     // 4. Live Theater Radio Traffic (truthful live-flight chatter when `liveFlights` is provided; legacy fallback otherwise)
     if (!inp.playerWeightOnWheels && !inp.inCombat && inp.timeS >= this.nextAmbientAtS) {

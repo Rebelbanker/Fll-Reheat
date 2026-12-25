@@ -95,6 +95,18 @@ const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
     dmgVsArmour: 0.55,
     dmgVsSoft: 0.88,
   },
+  tsr2: {
+    weaponLabel: 'BL755 Cluster',
+    passes: 2,
+    attackSpeedMs: 230,
+    ingressAltM: 300,
+    runInDistM: 6_000,
+    releaseMinM: 1_200,
+    releaseMaxM: 2_700,
+    maxTurnDegS: 14,
+    dmgVsArmour: 0.85,
+    dmgVsSoft: 1.2,
+  },
 };
 
 const CAS_SEARCH_RADIUS_M = 45_000;
@@ -160,7 +172,9 @@ function steerCasFlight(
   const turnRate = dt > 1e-4 ? stepTurn / dt : 0;
   const bankRad = clamp(Math.atan((Math.max(curSpd, targetSpeedMs) * turnRate) / 9.81), -42 * DEG, 42 * DEG);
 
-  const spd = curSpd > 5 ? curSpd + (targetSpeedMs - curSpd) * clamp(dt * 0.9, 0, 1) : targetSpeedMs;
+  // With the climb in it: judged by the ground speed alone, a jet that climbed over a ridge crept along at 15 m/s for ever.
+  const airSpd = Math.hypot(vel.x, vel.y, vel.z);
+  const spd = airSpd > 5 ? airSpd + (targetSpeedMs - airSpd) * clamp(dt * 0.9, 0, 1) : targetSpeedMs;
   const dz = clamp((goal.z - pos.z) * 0.75, -maxDiveMs, maxClimbMs);
   const hSpd = Math.sqrt(Math.max(225, spd * spd - dz * dz));
   const nextVel = { x: Math.sin(newHdg) * hSpd, y: Math.cos(newHdg) * hSpd, z: dz };

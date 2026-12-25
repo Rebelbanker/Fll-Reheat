@@ -22,10 +22,10 @@ export const GRAPHICS_TIER_LABELS: Record<GraphicsTier, string> = {
 };
 
 export const GRAPHICS_TIER_HINTS: Record<GraphicsTier, string> = {
-  low: 'Apple M1 playable floor: 24-step clouds at 35% scale, 1-cascade shadows, low ocean/scenery & ground flora, 0.75x resolution scale with AgX HDR tone mapping.',
-  medium: 'Balanced 60 FPS on Apple M1: 44-step multi-scattered clouds, 2-cascade shadows, FFT ocean, textured trees & swaying meadow grass at native resolution.',
-  high: 'Apple M2 Max target (locked 60 FPS): 68-step 128³ volumetric clouds with crepuscular rays, 3-cascade 2048 px CSM shadows, high FFT ocean & lush sub-arctic flora.',
-  ultra: 'M2 Max showcase (30–45 FPS): 92-step 128³ volumetric clouds at 75% scale, 6-tap sun shadows, full crepuscular shafts, 4 km CSM & maximum-density Icelandic flora.',
+  low: 'For Apple M1 laptops (MacBook Air): 24-step clouds, 1-layer sun shadows, no mountain shadows or ground materials, low ocean and scenery, world drawn at 60% and sharpened.',
+  medium: 'In between: 44-step clouds, 2-layer sun shadows, mountain shadows, ground materials, FFT ocean, swaying grass, world drawn at 65% and sharpened.',
+  high: 'Made for the M2 Max MacBook Pro (30 fps or better), world drawn at 80% and sharpened: 68-step clouds with light shafts, 3-layer 2048 px sun shadows, high ocean, dense flora.',
+  ultra: 'For desktop gaming PCs with a high-end graphics card: 92-step clouds, 4 km sun shadows, full light shafts, maximum flora.',
 };
 
 export interface GraphicsOverrides {
@@ -100,13 +100,13 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier' | 'ao'>> = {
     ocean: 'low',
     scenery: 'low',
     foliage: 'low',
-    resolutionScale: 0.75,
+    resolutionScale: 0.6, // rebuilt by the upscaler (needs taa): R3 view 8.9 to 5.7 ms GPU on the M2 Max, target 6.5 or less (2026-12-22)
     post: true,
     bloom: false,
     detail: 1,
     airfx: 'low',
     maxDpr: 1.5,
-    taa: false,
+    taa: true,
     autoExposure: true,
     mountainShadows: false,
     fineTerrain: false,
@@ -121,7 +121,7 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier' | 'ao'>> = {
     ocean: 'medium',
     scenery: 'medium',
     foliage: 'medium',
-    resolutionScale: 1.0,
+    resolutionScale: 0.65, // rebuilt by the upscaler; at 0.67 only hair-thin far roads get fainter (M2 Max, 2026-12-22)
     post: true,
     bloom: true,
     detail: 1,
@@ -142,7 +142,7 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier' | 'ao'>> = {
     ocean: 'high',
     scenery: 'high',
     foliage: 'high',
-    resolutionScale: 1.0,
+    resolutionScale: 0.8, // rebuilt by the upscaler with no visible loss; R3 view 41 to 50 fps (M2 Max, 2026-12-22)
     post: true,
     bloom: true,
     detail: 1,
@@ -180,7 +180,7 @@ const TIER_BASE: Record<GraphicsTier, Omit<GraphicsProfile, 'tier' | 'ao'>> = {
   },
 };
 
-export const RESOLUTION_SCALES = [0.65, 0.75, 0.85, 1.0] as const;
+export const RESOLUTION_SCALES = [0.6, 0.65, 0.75, 0.8, 0.85, 1.0] as const;
 
 export function normalizeGraphicsTier(raw: unknown): GraphicsTier | null {
   if (typeof raw !== 'string') return null;

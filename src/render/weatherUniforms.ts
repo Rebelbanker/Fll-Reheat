@@ -1,5 +1,5 @@
 import { ClampToEdgeWrapping, Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType, Vector2, Vector3, Vector4, type IUniform } from 'three';
-import { CLOUD_LAYERS, CLOUD_TEX_SIZE, type WeatherMap, type WeatherSystem } from '../sim';
+import { CLOUD_LAYERS, CLOUD_TEX_SIZE, ORG_SCALE, lumpSpacingM, type WeatherMap, type WeatherSystem } from '../sim';
 import { getCloudVolumeTextures, type Cloud3DTexture } from './cloudVolumes';
 
 // The uniform values the weather shaders read (cloud layers, macro noise, 2D synoptic WeatherMap,
@@ -100,6 +100,9 @@ export function makeWeatherUniforms(noise: Uint8Array, weatherMap: WeatherMap | 
   };
 }
 
+/** Cirrus is drawn this much longer along the wind than across it (cloudShader.ts reads the same number). */
+export const CIRRUS_STRETCH = 0.2;
+
 const wrap01 = (v: number): number => ((v % 1) + 1) % 1;
 
 /**
@@ -113,20 +116,21 @@ export function setCloudLayers(u: WeatherUniforms, system: WeatherSystem, sunEnu
     const d = system.drift[i]!;
     const cs = Math.cos(l.alignRad);
     const sn = Math.sin(l.alignRad);
-    u.uWxD.value[i]!.set(d[0], d[1], cs, sn);
     const qx = camEast - d[0];
     const qy = camNorth - d[1];
     const cell = Math.max(l.cellM, 1);
     const u0 = wrap01(((cs * qx + sn * qy) / (1 + 5 * l.streak)) / cell);
     const v0 = wrap01((-sn * qx + cs * qy) / cell);
     u.uWxUv0.value[i]!.set(u0, v0);
+    // x, y: the same for the picture that arranges heaped cloud into streets and cells; z, w: the wind's direction at the layer.
+    u.uWxD.value[i]!.set(wrap01((cs * qx + sn * qy) / (cell * ORG_SCALE)), wrap01((-sn * qx + cs * qy) / (cell * ORG_SCALE)), cs, sn);
 
     // 3D volumetric shape & detail wrapped UV origins (must match wxShapeScale & wxCirrus in cloudShader.ts).
-    const shapeScale = Math.min(Math.max(cell * 0.28, 2200), 5800);
+    const shapeScale = lumpSpacingM(cell, l.thicknessM);
     const detScale = shapeScale * 0.25;
     u.uWxShape0.value[i]!.set(wrap01(qx / shapeScale), wrap01(qy / shapeScale));
     if (l.streak > 0.3) {
-      u.uWxDetail0.value[i]!.set(wrap01(((cs * qx + sn * qy) * 0.42) / 13500), wrap01((-sn * qx + cs * qy) / 13500));
+      u.uWxDetail0.value[i]!.set(wrap01(((cs * qx + sn * qy) * CIRRUS_STRETCH) / 13500), wrap01((-sn * qx + cs * qy) / 13500));
     } else {
       u.uWxDetail0.value[i]!.set(wrap01(qx / detScale), wrap01(qy / detScale));
     }

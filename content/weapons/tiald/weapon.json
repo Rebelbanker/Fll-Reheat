@@ -28,7 +28,7 @@
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "pod.daylightOnly"],
       "status": "cited",
-      "note": "GEC-Marconi TIALD (Thermal Imaging Airborne Laser Designator): ~210 kg, 2.9 m long, 305 mm diameter, dual thermal/TV day-night designator (accelerated into 1986 TSR-2 GR.2 service in this Cold War timeline)."
+      "note": "GEC-Marconi TIALD (Thermal Imaging Airborne Laser Designator): ~210 kg, 2.9 m long, 305 mm diameter, dual thermal/TV day-night designator (accelerated into 1986 TSR-2 GR.4 service in this Cold War timeline)."
     },
     {
       "fields": ["class", "inServiceYear", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "pod.gimbal.*", "pod.fovDeg.*", "pod.laserRangeM"],

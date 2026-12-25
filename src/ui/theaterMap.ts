@@ -1,10 +1,17 @@
+import { beaufortOf, describeSea } from '../render/seaField';
+import { surfaceWindOf } from '../render/seaWind';
 import { airfields } from '../data/airfields';
 import {
-  EAST_COAST_X_M, ENVELOPE_200NM_X_M, TERRITORIAL_12NM_M, computeAwacsOrbits, computeSovietCapZones, frontPosition,
-  type AwacsOrbitPlan, type CampaignState, type GeneratedMission,
+  EAST_COAST_X_M, ENVELOPE_200NM_X_M, OSLO_TERRITORIAL_LIMIT_Y_M, OSLOFJORD_COAST_POLYLINE,
+  TERRITORIAL_12NM_M, campaignWeatherSetup, computeAwacsOrbits, computeFrontAdvanceRate, computeSovietCapZones, frontCrossings, frontPosition, isBridgeDown, selectSovietQraTypeForAirhead, sovietAirLiveCounts,
+  theaterPackById,
+  type AwacsOrbitPlan, type CampaignState, type GeneratedMission, type TheaterPackId,
+  convoyPosition, convoyTransports,
+  natoPosition, REPORTED_WITHIN_M,
 } from '../campaign/engine';
 import type { QraAlertSnapshot } from '../sim/combat/qraDirector';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
+import type { WorldMapVectors } from '../world/loadWorld';
 import {
   FogOfWarTracker,
   type ExploredStamp,
@@ -12,11 +19,12 @@ import {
   type FogSnapshot,
   type RadarCone,
   type SensorCircle,
+  type FogContactState,
 } from '../mission/fogOfWar';
 import { bearingDegBetween, type PlannedWaypoint } from '../mission/routePlan';
 import type { RouteThreatReport } from '../mission/routeThreat';
 import type { AirborneRadar, CombatTarget, GroundTarget, RwrSystem, SimState, WeatherMap, WeatherSystem } from '../sim';
-import { ICELAND_BULLSEYE, ICELAND_GCI_SITES, SOVIET_VESSEL_SPECS, generateWeatherMap, sampleWeatherMap } from '../sim';
+import { ICELAND_BULLSEYE, ICELAND_GCI_SITES, SOVIET_VESSEL_SPECS, isCivilShip, isIdleBridge, sampleWeatherMap } from '../sim';
 
 // High-Detail NATO Tactical Operations Chart (Mission Briefing Interactive Planner + Command Screen + Shift+M In-Flight Map)
 // Covers Iceland and the 200 NM east offshore strike envelope (x: -150 km .. +900 km, y: -150 km .. +400 km from Keflavík).
@@ -28,13 +36,27 @@ export const THEATER_BOUNDS = {
   yMax: 400_000,
 } as const;
 
+export const OSLO_THEATER_BOUNDS = {
+  xMin: -150_000,
+  xMax: 150_000,
+  yMin: -210_000,
+  yMax: 145_000,
+} as const;
+
+export function theaterBoundsForPack(packId?: TheaterPackId | null): MapViewport {
+  return packId === 'oslo-1986' ? OSLO_THEATER_BOUNDS : THEATER_BOUNDS;
+}
+
 const X_MIN = THEATER_BOUNDS.xMin;
 const X_MAX = THEATER_BOUNDS.xMax;
 const Y_MIN = THEATER_BOUNDS.yMin;
 const Y_MAX = THEATER_BOUNDS.yMax;
 
 const NM_M = 1852;
-const MAJOR_AIRFIELDS = new Set(['BIKF', 'BIRK', 'BIAR', 'BIEG', 'BIHN', 'BIIS', 'BIVM']);
+const MAJOR_AIRFIELDS = new Set([
+  'BIKF', 'BIRK', 'BIAR', 'BIEG', 'BIHN', 'BIIS', 'BIVM',
+  'ENGM', 'ENFB', 'ENRY', 'ENTO', 'ENKJ', 'ENNO', 'ENSN',
+]);
 
 /** World-space rectangular viewport for interactive zoom & pan on the briefing map. */
 export interface MapViewport {
@@ -79,6 +101,8 @@ export interface StrategicMapOptions {
   holdLineXM?: number;
   /** True on the Mission Briefing map to highlight draggable waypoint handles and leg data. */
   interactive?: boolean;
+  /** Optional expansion pack map vectors (coastlines/inland lakes) from world/map_vectors.js. */
+  mapVectors?: WorldMapVectors | null;
 }
 
 /** Convert world metres (east, north of BIKF) into canvas pixels for a viewport. */
@@ -98,10 +122,11 @@ export function canvasToWorld(px: number, py: number, vp: MapViewport, W: number
 }
 
 /** Clamp a zoomed/panned viewport cleanly inside theater limits while preserving canvas aspect ratio. */
-export function clampViewport(vp: MapViewport, aspectWOverH: number): MapViewport {
-  const fullW = X_MAX - X_MIN;
-  const fullH = Y_MAX - Y_MIN;
-  let w = Math.max(60_000, Math.min(fullW, vp.xMax - vp.xMin));
+export function clampViewport(vp: MapViewport, aspectWOverH: number, bounds: MapViewport = THEATER_BOUNDS): MapViewport {
+  const fullW = bounds.xMax - bounds.xMin;
+  const fullH = bounds.yMax - bounds.yMin;
+  const minW = fullW >= 600_000 ? 60_000 : 40_000;
+  let w = Math.max(minW, Math.min(fullW, vp.xMax - vp.xMin));
   let h = w / aspectWOverH;
   if (h > fullH) {
     h = fullH;
@@ -109,16 +134,16 @@ export function clampViewport(vp: MapViewport, aspectWOverH: number): MapViewpor
   }
   let cx = (vp.xMin + vp.xMax) * 0.5;
   let cy = (vp.yMin + vp.yMax) * 0.5;
-  cx = Math.max(X_MIN + w * 0.5, Math.min(X_MAX - w * 0.5, cx));
-  cy = Math.max(Y_MIN + h * 0.5, Math.min(Y_MAX - h * 0.5, cy));
+  cx = Math.max(bounds.xMin + w * 0.5, Math.min(bounds.xMax - w * 0.5, cx));
+  cy = Math.max(bounds.yMin + h * 0.5, Math.min(bounds.yMax - h * 0.5, cy));
   return { xMin: cx - w * 0.5, xMax: cx + w * 0.5, yMin: cy - h * 0.5, yMax: cy + h * 0.5 };
 }
 
 /** Re-center a viewport on `(x, y)` while keeping its current zoom span. */
-export function centerViewportOn(vp: MapViewport, x: number, y: number, aspectWOverH: number): MapViewport {
+export function centerViewportOn(vp: MapViewport, x: number, y: number, aspectWOverH: number, bounds: MapViewport = THEATER_BOUNDS): MapViewport {
   const hw = (vp.xMax - vp.xMin) * 0.5;
   const hh = (vp.yMax - vp.yMin) * 0.5;
-  return clampViewport({ xMin: x - hw, xMax: x + hw, yMin: y - hh, yMax: y + hh }, aspectWOverH);
+  return clampViewport({ xMin: x - hw, xMax: x + hw, yMin: y - hh, yMax: y + hh }, aspectWOverH, bounds);
 }
 
 /** Pan a viewport by a canvas-pixel delta `(dxPx, dyPx)` (positive dxPx = pointer dragged right = view shifts left). */
@@ -129,17 +154,19 @@ export function panViewportByPixels(
   W: number,
   H: number,
   aspectWOverH: number,
+  bounds: MapViewport = THEATER_BOUNDS,
 ): MapViewport {
   const worldDx = -(dxPx / Math.max(1, W)) * (vp.xMax - vp.xMin);
   const worldDy = (dyPx / Math.max(1, H)) * (vp.yMax - vp.yMin);
   return clampViewport(
     { xMin: vp.xMin + worldDx, xMax: vp.xMax + worldDx, yMin: vp.yMin + worldDy, yMax: vp.yMax + worldDy },
     aspectWOverH,
+    bounds,
   );
 }
 
 /** Zoom a viewport around a world anchor point (`factor < 1` zooms in, `factor > 1` zooms out). */
-export function zoomViewport(vp: MapViewport, factor: number, anchorX: number, anchorY: number, aspectWOverH: number): MapViewport {
+export function zoomViewport(vp: MapViewport, factor: number, anchorX: number, anchorY: number, aspectWOverH: number, bounds: MapViewport = THEATER_BOUNDS): MapViewport {
   const w = vp.xMax - vp.xMin;
   const h = vp.yMax - vp.yMin;
   const tx = (anchorX - vp.xMin) / w;
@@ -149,12 +176,13 @@ export function zoomViewport(vp: MapViewport, factor: number, anchorX: number, a
   return clampViewport(
     { xMin: anchorX - tx * nw, xMax: anchorX + (1 - tx) * nw, yMin: anchorY - ty * nh, yMax: anchorY + (1 - ty) * nh },
     aspectWOverH,
+    bounds,
   );
 }
 
 /** Compute a comfortable viewport framing all mission waypoints with tactical padding. */
-export function fitViewportToWaypoints(wps: ReadonlyArray<{ x: number; y: number }>, aspectWOverH: number): MapViewport {
-  if (wps.length === 0) return { ...DEFAULT_VIEWPORT };
+export function fitViewportToWaypoints(wps: ReadonlyArray<{ x: number; y: number }>, aspectWOverH: number, bounds: MapViewport = THEATER_BOUNDS): MapViewport {
+  if (wps.length === 0) return { ...bounds };
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const w of wps) {
     if (w.x < minX) minX = w.x;
@@ -162,15 +190,15 @@ export function fitViewportToWaypoints(wps: ReadonlyArray<{ x: number; y: number
     if (w.y < minY) minY = w.y;
     if (w.y > maxY) maxY = w.y;
   }
-  const padX = Math.max(65_000, (maxX - minX) * 0.22);
-  const padY = Math.max(55_000, (maxY - minY) * 0.28);
+  const padX = Math.max(45_000, (maxX - minX) * 0.22);
+  const padY = Math.max(40_000, (maxY - minY) * 0.28);
   let w = (maxX - minX) + padX * 2;
   let h = (maxY - minY) + padY * 2;
   if (w / h < aspectWOverH) w = h * aspectWOverH;
   else h = w / aspectWOverH;
   const cx = (minX + maxX) * 0.5;
   const cy = (minY + maxY) * 0.5;
-  return clampViewport({ xMin: cx - w * 0.5, xMax: cx + w * 0.5, yMin: cy - h * 0.5, yMax: cy + h * 0.5 }, aspectWOverH);
+  return clampViewport({ xMin: cx - w * 0.5, xMax: cx + w * 0.5, yMin: cy - h * 0.5, yMax: cy + h * 0.5 }, aspectWOverH, bounds);
 }
 
 /** Detailed fallback coastline polygon of Iceland (game metres east/north of Keflavík) when DEM isn't loaded yet. */
@@ -200,11 +228,23 @@ const RING_ROAD: ReadonlyArray<[number, number]> = [
   [65_000, 122_000], [45_000, 68_000], [32_271, 18_183],
 ];
 
-// Cached high-resolution topographic relief bitmap keyed by groundAt function reference so dragging waypoints is 60 fps!
-const terrainCache = new WeakMap<(x: number, y: number) => number, HTMLCanvasElement>();
+// Cached high-resolution topographic relief bitmap keyed by bounds + groundAt reference so dragging waypoints is 60 fps!
+const terrainCaches = new Map<string, WeakMap<(x: number, y: number) => number, HTMLCanvasElement>>();
 
-function getTerrainBitmap(groundAt: (x: number, y: number) => number): HTMLCanvasElement | null {
+function projectLatLonLocal(lat: number, lon: number, originLat: number, originLon: number): [number, number] {
+  const mPerLat = 111_412;
+  const mPerLon = 111_320 * Math.cos((originLat * Math.PI) / 180);
+  return [(lon - originLon) * mPerLon, (lat - originLat) * mPerLat];
+}
+
+function getTerrainBitmap(groundAt: (x: number, y: number) => number, bounds: MapViewport = THEATER_BOUNDS): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
+  const bKey = `${bounds.xMin}:${bounds.xMax}:${bounds.yMin}:${bounds.yMax}`;
+  let terrainCache = terrainCaches.get(bKey);
+  if (!terrainCache) {
+    terrainCache = new WeakMap();
+    terrainCaches.set(bKey, terrainCache);
+  }
   const cached = terrainCache.get(groundAt);
   if (cached) return cached;
 
@@ -217,15 +257,15 @@ function getTerrainBitmap(groundAt: (x: number, y: number) => number): HTMLCanva
   if (!ctx) return null;
   const img = ctx.createImageData(cw, ch);
   const data = img.data;
-  const dxM = (X_MAX - X_MIN) / cw;
-  const dyM = (Y_MAX - Y_MIN) / ch;
+  const dxM = (bounds.xMax - bounds.xMin) / cw;
+  const dyM = (bounds.yMax - bounds.yMin) / ch;
 
   // Pre-sample height grid so hillshading and coastal shelf detection are super crisp
   const hGrid = new Float32Array(cw * ch);
   for (let py = 0; py < ch; py++) {
-    const y = Y_MAX - (py + 0.5) * dyM;
+    const y = bounds.yMax - (py + 0.5) * dyM;
     for (let px = 0; px < cw; px++) {
-      const x = X_MIN + (px + 0.5) * dxM;
+      const x = bounds.xMin + (px + 0.5) * dxM;
       hGrid[py * cw + px] = groundAt(x, y);
     }
   }
@@ -302,14 +342,18 @@ function getTerrainBitmap(groundAt: (x: number, y: number) => number): HTMLCanva
   return off;
 }
 
-function drawBaseTheater(
+export function drawBaseTheater(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
   vp: MapViewport,
   layers: MapLayerOptions,
   groundAt?: (x: number, y: number) => number,
+  bounds: MapViewport = THEATER_BOUNDS,
+  packId: TheaterPackId = 'iceland-1986',
+  mapVectors?: WorldMapVectors | null,
 ): void {
+  const pack = theaterPackById(packId);
   const pxOf = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * W;
   const pyOf = (y: number) => (1 - (y - vp.yMin) / (vp.yMax - vp.yMin)) * H;
   const pxPerM = W / (vp.xMax - vp.xMin);
@@ -322,17 +366,47 @@ function drawBaseTheater(
   ctx.fillStyle = seaGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Topographic relief (real Iceland DEM when available, detailed vector + glaciers fallback otherwise)
+  // Topographic relief (real DEM when available, detailed vector coastline fallback otherwise)
   if (layers.terrain) {
-    const bmp = groundAt ? getTerrainBitmap(groundAt) : null;
+    const bmp = groundAt ? getTerrainBitmap(groundAt, bounds) : null;
     if (bmp) {
-      const sx = ((vp.xMin - X_MIN) / (X_MAX - X_MIN)) * bmp.width;
-      const sy = ((Y_MAX - vp.yMax) / (Y_MAX - Y_MIN)) * bmp.height;
-      const sw = ((vp.xMax - vp.xMin) / (X_MAX - X_MIN)) * bmp.width;
-      const sh = ((vp.yMax - vp.yMin) / (Y_MAX - Y_MIN)) * bmp.height;
+      const sx = ((vp.xMin - bounds.xMin) / (bounds.xMax - bounds.xMin)) * bmp.width;
+      const sy = ((bounds.yMax - vp.yMax) / (bounds.yMax - bounds.yMin)) * bmp.height;
+      const sw = ((vp.xMax - vp.xMin) / (bounds.xMax - bounds.xMin)) * bmp.width;
+      const sh = ((vp.yMax - vp.yMin) / (bounds.yMax - bounds.yMin)) * bmp.height;
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, W, H);
-    } else {
+    } else if (mapVectors && mapVectors.coastlines.length > 0) {
+      ctx.save();
+      ctx.fillStyle = '#243e31';
+      ctx.strokeStyle = 'rgba(122,192,168,0.62)';
+      ctx.lineWidth = 1.5;
+      for (const ring of mapVectors.coastlines) {
+        if (ring.length < 3) continue;
+        ctx.beginPath();
+        ring.forEach(([la, lo], i) => {
+          const [lx, ly] = projectLatLonLocal(la, lo, mapVectors.origin.lat, mapVectors.origin.lon);
+          const px = pxOf(lx), py = pyOf(ly);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#092236';
+      for (const lake of mapVectors.inlandWaters) {
+        if (lake.length < 3) continue;
+        ctx.beginPath();
+        lake.forEach(([la, lo], i) => {
+          const [lx, ly] = projectLatLonLocal(la, lo, mapVectors.origin.lat, mapVectors.origin.lon);
+          const px = pxOf(lx), py = pyOf(ly);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (pack.isIceland) {
       ctx.save();
       ctx.fillStyle = '#243e31';
       ctx.strokeStyle = 'rgba(122,192,168,0.62)';
@@ -361,39 +435,65 @@ function drawBaseTheater(
         ctx.restore();
       }
       ctx.restore();
+    } else {
+      // Built-in Oslo & Skagerrak coastal fjord silhouette when DEM & map_vectors aren't loaded yet
+      ctx.save();
+      ctx.fillStyle = '#243e31';
+      ctx.fillRect(pxOf(bounds.xMin), pyOf(bounds.yMax), W, H);
+      ctx.fillStyle = '#071b2d';
+      ctx.strokeStyle = 'rgba(122,192,168,0.62)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      OSLOFJORD_COAST_POLYLINE.forEach(([la, lo], i) => {
+        const [lx, ly] = projectLatLonLocal(la, lo, pack.originLat, pack.originLon);
+        const px = pxOf(lx), py = pyOf(ly);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      const br = projectLatLonLocal(58.0, 12.6, pack.originLat, pack.originLon);
+      const bl = projectLatLonLocal(58.0, 8.2, pack.originLat, pack.originLon);
+      ctx.lineTo(pxOf(br[0]), pyOf(br[1]));
+      ctx.lineTo(pxOf(bl[0]), pyOf(bl[1]));
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // Subtle glacier labels when zoomed in or at theater scale
-    ctx.save();
-    ctx.font = 'italic 9px ui-monospace, monospace';
-    ctx.fillStyle = 'rgba(210, 232, 245, 0.62)';
-    for (const gl of ICELAND_GLACIERS) {
-      const gx = pxOf(gl.x), gy = pyOf(gl.y);
-      if (gx > 20 && gx < W - 60 && gy > 16 && gy < H - 16) {
-        ctx.fillText(gl.name, gx - 24, gy + 3);
+    if (pack.isIceland) {
+      // Subtle glacier labels when zoomed in or at theater scale
+      ctx.save();
+      ctx.font = 'italic 9px ui-monospace, monospace';
+      ctx.fillStyle = 'rgba(210, 232, 245, 0.62)';
+      for (const gl of ICELAND_GLACIERS) {
+        const gx = pxOf(gl.x), gy = pyOf(gl.y);
+        if (gx > 20 && gx < W - 60 && gy > 16 && gy < H - 16) {
+          ctx.fillText(gl.name, gx - 24, gy + 3);
+        }
       }
-    }
-    ctx.restore();
+      ctx.restore();
 
-    // Iceland Ring Road (Route 1)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(215, 188, 128, 0.30)';
-    ctx.lineWidth = 1.1;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    RING_ROAD.forEach(([x, y], i) => {
-      const px = pxOf(x), py = pyOf(y);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
-    ctx.restore();
+      // Iceland Ring Road (Route 1)
+      ctx.save();
+      ctx.strokeStyle = 'rgba(215, 188, 128, 0.30)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      RING_ROAD.forEach(([x, y], i) => {
+        const px = pxOf(x), py = pyOf(y);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
-  // Tactical 50 NM / 100 km grid + approximate lat/lon graticule ticks (BIKF ≈ 63.98°N, 22.61°W)
+  // Tactical 50 NM / 100 km grid + lat/lon graticule ticks anchored to pack origin
   if (layers.grid) {
     ctx.save();
     const spanM = vp.xMax - vp.xMin;
     const stepM = spanM < 450_000 ? 50_000 : 100_000;
+    const mPerLat = 111_132;
+    const mPerLon = 111_320 * Math.cos((pack.originLat * Math.PI) / 180);
     ctx.strokeStyle = 'rgba(130,192,232,0.13)';
     ctx.lineWidth = 1;
     ctx.font = '9px ui-monospace, monospace';
@@ -402,88 +502,141 @@ function drawBaseTheater(
     for (let x = xStart; x <= vp.xMax; x += stepM) {
       const xx = pxOf(x);
       ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, H); ctx.stroke();
-      const lonW = 22.61 - x / 48_800;
-      const lonLabel = lonW >= 0 ? `${lonW.toFixed(0)}°W` : `${Math.abs(lonW).toFixed(0)}°E`;
+      const lonDeg = pack.originLon + x / mPerLon;
+      const lonLabel = lonDeg < 0 ? `${Math.abs(lonDeg).toFixed(0)}°W` : `${lonDeg.toFixed(1)}°E`;
       if (xx > 34 && xx < W - 40) ctx.fillText(lonLabel, xx + 3, H - 6);
     }
     const yStart = Math.ceil(vp.yMin / stepM) * stepM;
     for (let y = yStart; y <= vp.yMax; y += stepM) {
       const yy = pyOf(y);
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(W, yy); ctx.stroke();
-      const latN = 63.98 + y / 111_132;
+      const latN = pack.originLat + y / mPerLat;
       if (yy > 18 && yy < H - 20) ctx.fillText(`${latN.toFixed(1)}°N`, 6, yy - 3);
     }
     ctx.restore();
   }
 
-  // 12 NM Icelandic Territorial Waters line
-  const x12 = pxOf(EAST_COAST_X_M + TERRITORIAL_12NM_M);
-  ctx.save();
-  ctx.strokeStyle = 'rgba(110,215,255,0.48)';
-  ctx.setLineDash([4, 4]);
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(x12, pyOf(275_000));
-  ctx.lineTo(x12, pyOf(95_000));
-  ctx.lineTo(pxOf(356_404 + TERRITORIAL_12NM_M), pyOf(26_000));
-  ctx.lineTo(pxOf(175_000), pyOf(-90_000));
-  ctx.stroke();
-  if (x12 > 10 && x12 < W - 120) {
-    ctx.fillStyle = 'rgba(124,224,255,0.82)';
-    ctx.font = 'bold 9px ui-monospace, monospace';
-    ctx.fillText('12 NM TERRITORIAL', x12 + 5, Math.max(24, pyOf(256_000)));
-  }
-  ctx.restore();
-
-  // 200 NM East engagement boundary
-  const x200 = pxOf(ENVELOPE_200NM_X_M);
-  if (x200 > 0 && x200 < W) {
+  if (pack.isIceland) {
+    // 12 NM Icelandic Territorial Waters line
+    const x12 = pxOf(EAST_COAST_X_M + TERRITORIAL_12NM_M);
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,190,74,0.58)';
-    ctx.setLineDash([7, 5]);
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(x200, 0); ctx.lineTo(x200, H); ctx.stroke();
-    ctx.fillStyle = '#ffd24a';
-    ctx.font = 'bold 10px ui-monospace, monospace';
-    ctx.fillText('200 NM OFFSHORE', Math.max(8, x200 - 118), 18);
+    ctx.strokeStyle = 'rgba(110,215,255,0.48)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x12, pyOf(275_000));
+    ctx.lineTo(x12, pyOf(95_000));
+    ctx.lineTo(pxOf(356_404 + TERRITORIAL_12NM_M), pyOf(26_000));
+    ctx.lineTo(pxOf(175_000), pyOf(-90_000));
+    ctx.stroke();
+    if (x12 > 10 && x12 < W - 120) {
+      ctx.fillStyle = 'rgba(124,224,255,0.82)';
+      ctx.font = 'bold 9px ui-monospace, monospace';
+      ctx.fillText('12 NM TERRITORIAL', x12 + 5, Math.max(24, pyOf(256_000)));
+    }
+    ctx.restore();
+
+    // 200 NM East engagement boundary
+    const x200 = pxOf(ENVELOPE_200NM_X_M);
+    if (x200 > 0 && x200 < W) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,190,74,0.58)';
+      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(x200, 0); ctx.lineTo(x200, H); ctx.stroke();
+      ctx.fillStyle = '#ffd24a';
+      ctx.font = 'bold 10px ui-monospace, monospace';
+      ctx.fillText('200 NM OFFSHORE', Math.max(8, x200 - 118), 18);
+      ctx.restore();
+    }
+
+    // NATO Bullseye anchor + fixed IADS GCI radar domes (H-1 Rockville, H-3 Stokksnes)
+    ctx.save();
+    const bx = pxOf(ICELAND_BULLSEYE.x);
+    const by = pyOf(ICELAND_BULLSEYE.y);
+    ctx.strokeStyle = 'rgba(102, 204, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    for (const ringNm of [50, 100]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, ringNm * NM_M * pxPerM, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(102, 204, 255, 0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(bx, by, 6, 0, Math.PI * 2);
+    ctx.moveTo(bx - 10, by); ctx.lineTo(bx + 10, by);
+    ctx.moveTo(bx, by - 10); ctx.lineTo(bx, by + 10);
+    ctx.stroke();
+    ctx.fillStyle = '#8ee0ff';
+    ctx.font = 'bold 9px ui-monospace, monospace';
+    ctx.fillText('BULLSEYE', bx + 9, by - 6);
+
+    for (const site of ICELAND_GCI_SITES) {
+      const sx = pxOf(site.pos.x);
+      const sy = pyOf(site.pos.y);
+      ctx.fillStyle = '#66ccff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '8.5px ui-monospace, monospace';
+      ctx.fillText(`GCI ${site.id}`, sx + 5, sy + 3);
+    }
+    ctx.restore();
+  } else {
+    // Oslo / Skagerrak 12 NM entrance line + Pack Bullseye & GCI Sites
+    const y12 = pyOf(OSLO_TERRITORIAL_LIMIT_Y_M);
+    if (y12 > 12 && y12 < H - 12) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(110,215,255,0.48)';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, y12); ctx.lineTo(W, y12); ctx.stroke();
+      ctx.fillStyle = 'rgba(124,224,255,0.82)';
+      ctx.font = 'bold 9px ui-monospace, monospace';
+      ctx.fillText('12 NM OSLOFJORD APPROACH', 14, y12 - 5);
+      ctx.restore();
+    }
+
+    ctx.save();
+    const [bxM, byM] = projectLatLonLocal(pack.bullseye.lat, pack.bullseye.lon, pack.originLat, pack.originLon);
+    const bx = pxOf(bxM);
+    const by = pyOf(byM);
+    ctx.strokeStyle = 'rgba(102, 204, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    for (const ringNm of [30, 60]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, ringNm * NM_M * pxPerM, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(102, 204, 255, 0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(bx, by, 6, 0, Math.PI * 2);
+    ctx.moveTo(bx - 10, by); ctx.lineTo(bx + 10, by);
+    ctx.moveTo(bx, by - 10); ctx.lineTo(bx, by + 10);
+    ctx.stroke();
+    ctx.fillStyle = '#8ee0ff';
+    ctx.font = 'bold 9px ui-monospace, monospace';
+    ctx.fillText(`BULL · ${pack.bullseye.label}`, bx + 9, by - 6);
+
+    for (const site of pack.gciSites) {
+      const [sxM, syM] = projectLatLonLocal(site.lat, site.lon, pack.originLat, pack.originLon);
+      const sx = pxOf(sxM);
+      const sy = pyOf(syM);
+      ctx.fillStyle = '#66ccff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '8.5px ui-monospace, monospace';
+      ctx.fillText(`GCI ${site.label}`, sx + 5, sy + 3);
+    }
     ctx.restore();
   }
-
-  // NATO Bullseye anchor + fixed IADS GCI radar domes (H-1 Rockville, H-3 Stokksnes)
-  ctx.save();
-  const bx = pxOf(ICELAND_BULLSEYE.x);
-  const by = pyOf(ICELAND_BULLSEYE.y);
-  ctx.strokeStyle = 'rgba(102, 204, 255, 0.28)';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
-  for (const ringNm of [50, 100]) {
-    ctx.beginPath();
-    ctx.arc(bx, by, ringNm * NM_M * pxPerM, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(102, 204, 255, 0.75)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(bx, by, 6, 0, Math.PI * 2);
-  ctx.moveTo(bx - 10, by); ctx.lineTo(bx + 10, by);
-  ctx.moveTo(bx, by - 10); ctx.lineTo(bx, by + 10);
-  ctx.stroke();
-  ctx.fillStyle = '#8ee0ff';
-  ctx.font = 'bold 9px ui-monospace, monospace';
-  ctx.fillText('BULLSEYE', bx + 9, by - 6);
-
-  for (const site of ICELAND_GCI_SITES) {
-    const sx = pxOf(site.pos.x);
-    const sy = pyOf(site.pos.y);
-    ctx.fillStyle = '#66ccff';
-    ctx.beginPath();
-    ctx.arc(sx, sy, 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.font = '8.5px ui-monospace, monospace';
-    ctx.fillText(`GCI ${site.id}`, sx + 5, sy + 3);
-  }
-  ctx.restore();
 }
 
 /** Draw soft translucent synoptic cloud decks and active rain/storm fronts onto the theater map. */
@@ -839,28 +992,33 @@ export function drawCampaignStrategicMap(
   fuelPlan?: MissionFuelPlan | null,
   options: StrategicMapOptions = {},
 ): void {
+  const pack = theaterPackById(c.packId);
+  const bounds = theaterBoundsForPack(pack.id);
   const ctx = canvas.getContext('2d')!;
   const W = canvas.width;
   const H = canvas.height;
-  const vp = options.viewport ?? DEFAULT_VIEWPORT;
+  const vp = options.viewport ?? bounds;
   const layers: MapLayerOptions = { ...DEFAULT_MAP_LAYERS, ...options.layers };
   const pxOf = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * W;
   const pyOf = (y: number) => (1 - (y - vp.yMin) / (vp.yMax - vp.yMin)) * H;
   const pxPerM = W / (vp.xMax - vp.xMin);
 
   ctx.clearRect(0, 0, W, H);
-  drawBaseTheater(ctx, W, H, vp, layers, options.groundAt);
+  drawBaseTheater(ctx, W, H, vp, layers, options.groundAt, bounds, pack.id, options.mapVectors);
 
-  // Overlay this turn's synoptic Iceland weather fronts (same seed as the 3D flight!)
+  const homeAf = c.airfields.find((a) => a.id === pack.homeBase);
+  const homeX = homeAf?.x ?? 0;
+  const homeY = homeAf?.y ?? 0;
+
+  // Overlay this turn's weather, the same map the flight uses
   if (layers.weather) {
-    const cmpWxMap = generateWeatherMap({ seed: c.seed + c.turn * 1013, anchorPreset: c.weather, anchorEastM: 0, anchorNorthM: 0 });
-    drawWeatherOverlay(ctx, W, H, vp, cmpWxMap);
+    drawWeatherOverlay(ctx, W, H, vp, campaignWeatherSetup(c).map);
   }
 
-  // Selected Aircraft Unrefueled Combat Radius Ring from Keflavík (BIKF)
+  // Selected Aircraft Unrefueled Combat Radius Ring from Main Home Airfield
   if (layers.fuelRing && fuelPlan && mission?.kind !== 'EVACUATION') {
-    const bx = pxOf(0);
-    const by = pyOf(0);
+    const bx = pxOf(homeX);
+    const by = pyOf(homeY);
     const rPx = fuelPlan.combatRadiusNm * NM_M * pxPerM;
     const ringCol = fuelPlan.verdict === 'insufficient'
       ? 'rgba(255, 92, 92, 0.78)'
@@ -907,8 +1065,10 @@ export function drawCampaignStrategicMap(
   // Active ground frontlines converging on Reykjavík (BIRK)
   for (const f of c.fronts) {
     if (!f.active || options.holdLineXM !== undefined) continue;
+    const fRate = computeFrontAdvanceRate(c, f, 0);
+    const counterPush = (fRate.counterPushPct ?? 0) > 0;
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,95,87,0.78)';
+    ctx.strokeStyle = counterPush ? 'rgba(94,212,255,0.78)' : 'rgba(255,95,87,0.78)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     const pos = frontPosition(f);
@@ -917,13 +1077,33 @@ export function drawCampaignStrategicMap(
       if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.stroke();
+    // Dropped bridges ahead on this road: a gap with a bar at each bank.
+    for (const x of frontCrossings(c, f.id as 'north' | 'south')) {
+      if (!isBridgeDown(c, x.site.id)) continue;
+      const bx = pxOf((x.site.x1 + x.site.x2) / 2), by = pyOf((x.site.y1 + x.site.y2) / 2);
+      ctx.fillStyle = '#0b1420';
+      ctx.fillRect(bx - 5, by - 5, 10, 10);
+      ctx.strokeStyle = '#ffc44d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx - 5, by - 6); ctx.lineTo(bx - 5, by + 6);
+      ctx.moveTo(bx + 5, by - 6); ctx.lineTo(bx + 5, by + 6);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc44d';
+      ctx.font = 'bold 9px ui-monospace, monospace';
+      ctx.fillText(`${x.site.river} BRIDGE DOWN`, bx + 9, by - 7);
+    }
     const fpx = pxOf(pos.x), fpy = pyOf(pos.y);
-    ctx.fillStyle = '#ff6b63';
+    ctx.fillStyle = counterPush ? '#5ed4ff' : '#ff6b63';
     ctx.beginPath();
     ctx.arc(fpx, fpy, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.font = 'bold 9.5px ui-monospace, monospace';
-    ctx.fillText(`FRONT: ${pos.sectorName} (${f.progressPct}%)`, fpx + 8, fpy + 3);
+    ctx.fillText(
+      counterPush ? `NATO COUNTER-PUSH ► ${pos.sectorName} (${Math.round(f.progressPct)}%)` : `FRONT: ${pos.sectorName} (${Math.round(f.progressPct)}%)`,
+      fpx + 8,
+      fpy + 3,
+    );
     ctx.restore();
   }
 
@@ -932,8 +1112,10 @@ export function drawCampaignStrategicMap(
   for (const af of c.airfields) {
     const ax = pxOf(af.x), ay = pyOf(af.y);
     ctx.fillStyle = af.owner === 'nato' ? '#5ed4ff' : af.owner === 'contested' ? '#ffd24a' : af.operational ? '#ff4040' : '#9aa4ad';
-    ctx.beginPath(); ctx.arc(ax, ay, af.id === 'BIRK' ? 5.2 : 4.2, 0, Math.PI * 2); ctx.fill();
-    const stageTag = af.owner === 'soviet'
+    ctx.beginPath(); ctx.arc(ax, ay, af.id === pack.capitalBase ? 5.2 : 4.2, 0, Math.PI * 2); ctx.fill();
+    const stageTag = af.owner === 'contested'
+      ? (af.siegeAttackerFaction === 'nato' ? 'LIBERATION SIEGE' : 'UNDER SIEGE')
+      : af.owner === 'soviet'
       ? af.airheadStage === 'fighter-ops'
         ? 'RED FIGHTERS'
         : af.airheadStage === 'supplying'
@@ -941,10 +1123,10 @@ export function drawCampaignStrategicMap(
           : af.airheadStage === 'seized'
             ? 'RED AIRHEAD'
             : af.repairCompleteHour !== null
-              ? `CRATERED (~${Math.max(1, af.repairCompleteHour - c.elapsedHours)}h)`
+              ? `CRATERED (~${Math.max(1, Math.round(af.repairCompleteHour - c.elapsedHours))}h)`
               : 'CRATERED'
-      : af.id === 'BIRK'
-        ? 'REYKJAVÍK'
+      : af.id === pack.capitalBase
+        ? pack.capitalName.toUpperCase()
         : '';
     const tag = stageTag ? `${af.id} (${stageTag})` : af.id;
     ctx.fillText(tag, ax + 7, ay + 4);
@@ -972,16 +1154,37 @@ export function drawCampaignStrategicMap(
     ctx.closePath();
     ctx.stroke();
     ctx.font = 'bold 9.5px ui-monospace, monospace';
-    const nm = Math.max(0, Math.round((tf.x - EAST_COAST_X_M) / NM_M));
-    const roleTag = tf.role === 'amphibious'
+    const nm = pack.isIceland
+      ? Math.max(0, Math.round((tf.x - EAST_COAST_X_M) / NM_M))
+      : Math.max(0, Math.round((OSLO_TERRITORIAL_LIMIT_Y_M - tf.y) / NM_M));
+    const roleTag = tf.role === 'supply'
+      ? (tf.landed ? 'SUPPLY SHIPS, EMPTY' : tf.anchored ? 'SUPPLY SHIPS, UNLOADING' : 'SUPPLY SHIPS')
+      : tf.role === 'amphibious'
       ? (tf.anchored ? 'DESO LANDING [ANCHORED]' : 'DESO/OKP')
       : tf.role === 'kug'
         ? (tf.anchored ? 'KUG SAM COVER' : 'KUG KIROV/SLAVA')
-        : 'CARRIER KIEV';
+        : (pack.isIceland ? 'CARRIER KIEV' : 'SKAGERRAK ASW');
     const label = c.hostilitiesOpen
       ? `${roleTag} (${alive})`
       : `? ${roleTag} (${nm} NM E)`;
     ctx.fillText(label, Math.max(8, tx - 72), ty - 11);
+  }
+
+  // NATO relief convoys, in blue
+  for (const v of c.natoConvoys ?? []) {
+    const p = convoyPosition(c, v);
+    const n = convoyTransports(v).length;
+    if (!p || n === 0) continue;
+    const vx = pxOf(p.x), vy = pyOf(p.y);
+    ctx.strokeStyle = '#5ed4ff';
+    ctx.fillStyle = '#5ed4ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(vx, vy - 7); ctx.lineTo(vx + 7, vy); ctx.lineTo(vx, vy + 7); ctx.lineTo(vx - 7, vy);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.font = 'bold 9.5px ui-monospace, monospace';
+    ctx.fillText(`RELIEF CONVOY (${n}) ${Math.max(1, Math.round(p.hoursOut))}h`, Math.max(8, vx - 50), vy - 11);
   }
 
   // Progressive Soviet CAP Rings (starts tight Yak-38M over carrier Kiev/TF -> expands safely west as airheads & fronts advance)
@@ -1029,8 +1232,8 @@ export function drawCampaignStrategicMap(
   if (layers.threats) {
     for (const af of c.airfields) {
       if (af.owner === 'soviet' && af.operational && (af.airheadStage === 'fighter-ops' || af.airheadStage === 'supplying')) {
-        const qTag = af.id === 'BIAR' && af.airheadStage === 'fighter-ops' ? 'QRA 2× MiG-31' : af.airheadStage === 'fighter-ops' ? 'QRA 2× MiG-29' : 'QRA 2× MiG-23';
-        drawQraBadge(ctx, pxOf(af.x), pyOf(af.y), qTag, 'ready', 'red');
+        const type = selectSovietQraTypeForAirhead(af, sovietAirLiveCounts(c), theaterPackById(c.packId).siegeBase);
+        if (type) drawQraBadge(ctx, pxOf(af.x), pyOf(af.y), `QRA 2× ${c.sovietAir[type].label.split(' ')[0]}`, 'ready', 'red');
       }
     }
   }
@@ -1039,7 +1242,8 @@ export function drawCampaignStrategicMap(
   for (const fm of c.formations) {
     const alive = fm.units.filter((u) => !u.destroyed).length;
     if (alive === 0) continue;
-    const fx = pxOf(fm.x), fy = pyOf(fm.y);
+    const at = natoPosition(c, fm);
+    const fx = pxOf(at.x), fy = pyOf(at.y);
     const isNato = fm.faction === 'nato';
     if (layers.threats && fm.kind === 'sam-battery') {
       if (isNato) {
@@ -1094,13 +1298,23 @@ export function drawCampaignStrategicMap(
       ctx.fillStyle = '#9ee9ff';
       ctx.fillText('NATO', fx + 6, fy + 3);
     } else {
-      ctx.fillStyle = isNato ? '#5ed4ff' : fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
-      ctx.fillRect(fx - 4, fy - 4, 8, 8);
+      if (at.located) {
+        ctx.fillStyle = isNato ? '#5ed4ff' : fm.kind === 'sam-battery' ? '#ff9f43' : '#ff4d4d';
+        ctx.fillRect(fx - 4, fy - 4, 8, 8);
+      } else {
+        // Somewhere in this circle, say the locals.
+        ctx.save();
+        ctx.setLineDash([2, 3]);
+        ctx.strokeStyle = '#ff9f43';
+        ctx.fillStyle = 'rgba(255, 159, 67, 0.16)';
+        ctx.beginPath(); ctx.arc(fx, fy, Math.max(5, REPORTED_WITHIN_M * pxPerM), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
       if (fm.kind === 'sam-battery' && layers.threats) {
         ctx.font = 'bold 8.5px ui-monospace, monospace';
         ctx.fillStyle = isNato ? '#88e3ff' : '#ffb86b';
         const hasHawk = isNato && fm.units.some((u) => !u.destroyed && u.typeId === 'ihawk-launcher');
-        ctx.fillText(isNato ? (hasHawk ? 'I-HAWK' : 'RAPIER') : 'SAM', fx + 6, fy + 3);
+        ctx.fillText(isNato ? (hasHawk ? 'I-HAWK' : 'RAPIER') : at.located ? 'SAM' : 'SAM reported', fx + 6, fy + 3);
       }
     }
   }
@@ -1133,7 +1347,7 @@ export function drawCampaignStrategicMap(
     if (mission.kind === 'EVACUATION') {
       ctx.fillText('← EVAC WEST TO GREENLAND', Math.max(8, tx - 105), ty - 14);
     } else {
-      ctx.fillText('IP (Shift+N)', ix - 22, iy + 16);
+      ctx.fillText('IP', ix - 5, iy + 16);
       ctx.fillStyle = '#ffd24a';
       ctx.fillText(mission.kind, tx + 13, ty + 4);
     }
@@ -1176,10 +1390,19 @@ export function drawCampaignStrategicMap(
   if (options.fogOfWar) {
     const stratCircles: SensorCircle[] = [];
     const sovietAfs = c.airfields.filter((af) => af.owner === 'soviet');
-    for (const site of ICELAND_GCI_SITES) {
-      const captured = sovietAfs.some((af) => Math.hypot(af.x - site.pos.x, af.y - site.pos.y) < 65_000);
-      if (captured) continue;
-      stratCircles.push({ x: site.pos.x, y: site.pos.y, radiusM: Math.min(145_000, site.maxRangeM), kind: 'gci', label: site.name });
+    if (pack.isIceland) {
+      for (const site of ICELAND_GCI_SITES) {
+        const captured = sovietAfs.some((af) => Math.hypot(af.x - site.pos.x, af.y - site.pos.y) < 65_000);
+        if (captured) continue;
+        stratCircles.push({ x: site.pos.x, y: site.pos.y, radiusM: Math.min(145_000, site.maxRangeM), kind: 'gci', label: site.name });
+      }
+    } else {
+      for (const site of pack.gciSites) {
+        const [sxM, syM] = projectLatLonLocal(site.lat, site.lon, pack.originLat, pack.originLon);
+        const captured = sovietAfs.some((af) => Math.hypot(af.x - sxM, af.y - syM) < 40_000);
+        if (captured) continue;
+        stratCircles.push({ x: sxM, y: syM, radiusM: 120_000, kind: 'gci', label: site.label });
+      }
     }
     for (const af of c.airfields) {
       if (af.owner === 'nato') {
@@ -1395,6 +1618,8 @@ export interface TheaterMapRenderOptions {
   authoritativeSensors?: boolean;
   /** Hostile air IDs held on live `NatoIads` / `AwacsController` tracks. */
   iadsAirIds?: ReadonlySet<string>;
+  /** Hostile aircraft given away by their condensation trails to the player or another NATO crew. */
+  trailAirIds?: ReadonlySet<string>;
   /** Effective daylight/twilight visual radius around the player jet (m). */
   playerVisualRadiusM?: number;
   /** Terrain height lookup for line-of-sight masking on player visual detection. */
@@ -1420,6 +1645,10 @@ export class TheaterMap {
   private readonly fogTracker = new FogOfWarTracker();
 
   visible = false;
+  private bounds: MapViewport = { ...THEATER_BOUNDS };
+  private packId: TheaterPackId = 'iceland-1986';
+  private mapVectors: WorldMapVectors | null = null;
+  private readonly titleSpan: HTMLElement;
   private viewport: MapViewport = { ...DEFAULT_VIEWPORT };
   private readonly MAP_W = 1020;
   private readonly MAP_H = 520;
@@ -1451,6 +1680,7 @@ export class TheaterMap {
     hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px;font-size:12.5px;letter-spacing:0.06em;';
     const titleSpan = document.createElement('strong');
     titleSpan.textContent = 'ICELAND TACTICAL THEATER CHART · GIUK GAP (1986)';
+    this.titleSpan = titleSpan;
     const hintSpan = document.createElement('span');
     hintSpan.style.cssText = 'color:#8aa8bd;font-size:11px;';
     hintSpan.textContent = 'Drag to Pan · Wheel / +− to Zoom · F Follow Jet · Shift+M or Esc Close';
@@ -1475,18 +1705,18 @@ export class TheaterMap {
       this.followJet = !this.followJet;
       if (this.followJet && this.lastOpts) {
         const p = this.lastOpts.state.pos;
-        if (this.viewport.xMax - this.viewport.xMin > 460_000) {
-          this.viewport = zoomViewport(this.viewport, 0.42, p.x, p.y, this.ASPECT);
+        if (this.viewport.xMax - this.viewport.xMin > (this.bounds.xMax - this.bounds.xMin) * 0.5) {
+          this.viewport = zoomViewport(this.viewport, 0.42, p.x, p.y, this.ASPECT, this.bounds);
         }
-        this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT);
+        this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT, this.bounds);
       }
       this.syncToolbar();
       this.rerenderLast();
     });
 
-    const fullBtn = mkBtn('Theater 1×', 'Reset to full Iceland & 200 NM offshore chart (R)', () => {
+    const fullBtn = mkBtn('Theater 1×', 'Reset to full theater chart (R)', () => {
       this.followJet = false;
-      this.viewport = { ...DEFAULT_VIEWPORT };
+      this.viewport = { ...this.bounds };
       this.syncToolbar();
       this.rerenderLast();
     });
@@ -1497,10 +1727,11 @@ export class TheaterMap {
       if (this.lastOpts?.routeWaypoints?.length) {
         for (const w of this.lastOpts.routeWaypoints) pts.push({ x: w.x, y: w.y });
       } else if (this.lastOpts?.mission) {
-        pts.push({ x: 0, y: 0 }, { x: this.lastOpts.mission.ipX, y: this.lastOpts.mission.ipY }, { x: this.lastOpts.mission.targetX, y: this.lastOpts.mission.targetY });
+        const homeAf = airfields().find((a) => a.id === this.lastOpts!.mission!.homeAirfield);
+        pts.push({ x: homeAf?.x ?? 0, y: homeAf?.y ?? 0 }, { x: this.lastOpts.mission.ipX, y: this.lastOpts.mission.ipY }, { x: this.lastOpts.mission.targetX, y: this.lastOpts.mission.targetY });
       }
       if (this.lastOpts) pts.push({ x: this.lastOpts.state.pos.x, y: this.lastOpts.state.pos.y });
-      this.viewport = pts.length >= 2 ? fitViewportToWaypoints(pts, this.ASPECT) : { ...DEFAULT_VIEWPORT };
+      this.viewport = pts.length >= 2 ? fitViewportToWaypoints(pts, this.ASPECT, this.bounds) : { ...this.bounds };
       this.syncToolbar();
       this.rerenderLast();
     });
@@ -1564,6 +1795,18 @@ export class TheaterMap {
     this.syncToolbar();
   }
 
+  /** Switch active theater pack bounds, map vectors, and chart title. */
+  setPack(packId: TheaterPackId, mapVectors?: WorldMapVectors | null): void {
+    this.packId = packId;
+    this.bounds = theaterBoundsForPack(packId);
+    this.mapVectors = mapVectors ?? null;
+    this.viewport = { ...this.bounds };
+    this.titleSpan.textContent = packId === 'oslo-1986'
+      ? 'OSLOFJORD TACTICAL THEATER CHART · SKAGERRAK (1986)'
+      : 'ICELAND TACTICAL THEATER CHART · GIUK GAP (1986)';
+    this.syncToolbar();
+  }
+
   /** Reset sortie exploration & Last-Known-Position contact memory (call on sortie restart). */
   resetFog(): void {
     this.fogTracker.reset();
@@ -1575,6 +1818,9 @@ export class TheaterMap {
     this.lastOpts = opts;
     this.computeFog(opts);
   }
+
+  /** The hostile units and aircraft the player's sensors hold, as of the last update. */
+  heldContacts(): ReadonlyArray<FogContactState> { return this.lastFogSnap?.visibleContacts ?? []; }
 
   private computeFog(opts: TheaterMapRenderOptions): {
     fogSnap: FogSnapshot;
@@ -1594,7 +1840,7 @@ export class TheaterMap {
     const contacts: FogContactInput[] = [];
     const groundById = new Map<string, GroundTarget>();
     for (const g of opts.groundTargets) {
-      if (g.destroyed || g.type.scoring) continue;
+      if (g.destroyed || g.type.scoring || isIdleBridge(g)) continue;
       groundById.set(g.uid, g);
       const isNato = g.type.faction === 'nato';
       const vessel = SOVIET_VESSEL_SPECS[g.type.id];
@@ -1666,6 +1912,7 @@ export class TheaterMap {
       contacts,
       authoritativeSensors: opts.authoritativeSensors,
       iadsAirIds: opts.iadsAirIds,
+      trailAirIds: opts.trailAirIds,
       playerVisualRadiusM: opts.playerVisualRadiusM,
       envLos: opts.envLos,
     });
@@ -1694,16 +1941,16 @@ export class TheaterMap {
     this.stylePill(this.wxBtn, this.showWeather, '#7cc4ff');
     this.stylePill(this.samBtn, this.showSams, '#ff7b6b');
     this.stylePill(this.coneBtn, this.showCones, '#7dff8e');
-    const zoomScale = (X_MAX - X_MIN) / Math.max(1, this.viewport.xMax - this.viewport.xMin);
+    const zoomScale = (this.bounds.xMax - this.bounds.xMin) / Math.max(1, this.viewport.xMax - this.viewport.xMin);
     this.zoomBadgeEl.textContent = `ZOOM ${zoomScale.toFixed(1)}×`;
   }
 
   private zoomBy(factor: number, anchor?: { x: number; y: number }): void {
     const ax = anchor ? anchor.x : (this.viewport.xMin + this.viewport.xMax) * 0.5;
     const ay = anchor ? anchor.y : (this.viewport.yMin + this.viewport.yMax) * 0.5;
-    this.viewport = zoomViewport(this.viewport, factor, ax, ay, this.ASPECT);
+    this.viewport = zoomViewport(this.viewport, factor, ax, ay, this.ASPECT, this.bounds);
     if (this.followJet && this.lastOpts) {
-      this.viewport = centerViewportOn(this.viewport, this.lastOpts.state.pos.x, this.lastOpts.state.pos.y, this.ASPECT);
+      this.viewport = centerViewportOn(this.viewport, this.lastOpts.state.pos.x, this.lastOpts.state.pos.y, this.ASPECT, this.bounds);
     }
     this.syncToolbar();
     this.rerenderLast();
@@ -1738,7 +1985,7 @@ export class TheaterMap {
         const dxPx = px - this.panStartPx.x;
         const dyPx = py - this.panStartPx.y;
         if (Math.hypot(dxPx, dyPx) > 3) this.followJet = false;
-        this.viewport = panViewportByPixels(this.panStartVp, dxPx, dyPx, this.MAP_W, this.MAP_H, this.ASPECT);
+        this.viewport = panViewportByPixels(this.panStartVp, dxPx, dyPx, this.MAP_W, this.MAP_H, this.ASPECT, this.bounds);
         this.syncToolbar();
         this.rerenderLast();
       }
@@ -1769,8 +2016,8 @@ export class TheaterMap {
       const { px, py } = toCanvasPx(ev);
       const anchor = canvasToWorld(px, py, this.viewport, this.MAP_W, this.MAP_H);
       this.followJet = false;
-      this.viewport = zoomViewport(this.viewport, 0.58, anchor.x, anchor.y, this.ASPECT);
-      this.viewport = centerViewportOn(this.viewport, anchor.x, anchor.y, this.ASPECT);
+      this.viewport = zoomViewport(this.viewport, 0.58, anchor.x, anchor.y, this.ASPECT, this.bounds);
+      this.viewport = centerViewportOn(this.viewport, anchor.x, anchor.y, this.ASPECT, this.bounds);
       this.syncToolbar();
       this.rerenderLast();
     });
@@ -1793,6 +2040,7 @@ export class TheaterMap {
         this.viewport = clampViewport(
           { xMin: this.viewport.xMin + dx, xMax: this.viewport.xMax + dx, yMin: this.viewport.yMin + dy, yMax: this.viewport.yMax + dy },
           this.ASPECT,
+          this.bounds,
         );
         this.syncToolbar();
         this.rerenderLast();
@@ -1802,7 +2050,7 @@ export class TheaterMap {
       } else if (e.code === 'KeyR' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault(); e.stopPropagation();
         this.followJet = false;
-        this.viewport = { ...DEFAULT_VIEWPORT };
+        this.viewport = { ...this.bounds };
         this.syncToolbar();
         this.rerenderLast();
       }
@@ -1813,11 +2061,13 @@ export class TheaterMap {
     if (!this.hoverWorld || !this.lastOpts) return;
     const { x, y } = this.hoverWorld;
     const p = this.lastOpts.state.pos;
+    const pack = theaterPackById(this.packId);
+    const mPerLon = 111_320 * Math.cos((pack.originLat * Math.PI) / 180);
     const eastNm = Math.round(x / NM_M);
     const northNm = Math.round(y / NM_M);
-    const latN = (63.98 + y / 111_132).toFixed(2);
-    const lonW = 22.61 - x / 48_800;
-    const lonTxt = lonW >= 0 ? `${lonW.toFixed(2)}°W` : `${Math.abs(lonW).toFixed(2)}°E`;
+    const latN = (pack.originLat + y / 111_132).toFixed(2);
+    const lonDeg = pack.originLon + x / mPerLon;
+    const lonTxt = lonDeg < 0 ? `${Math.abs(lonDeg).toFixed(2)}°W` : `${lonDeg.toFixed(2)}°E`;
     const brgFromJet = bearingDegBetween(p.x, p.y, x, y);
     const distFromJetNm = Math.round(Math.hypot(x - p.x, y - p.y) / NM_M);
     const elevFt = Math.round(Math.max(0, this.lastOpts.groundAt(x, y)) / 0.3048);
@@ -1859,7 +2109,7 @@ export class TheaterMap {
 
     const p = opts.state.pos;
     if (this.followJet) {
-      this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT);
+      this.viewport = centerViewportOn(this.viewport, p.x, p.y, this.ASPECT, this.bounds);
     }
 
     const ctx = this.ctx;
@@ -1871,7 +2121,7 @@ export class TheaterMap {
     const pxPerM = W / (vp.xMax - vp.xMin);
 
     ctx.clearRect(0, 0, W, H);
-    drawBaseTheater(ctx, W, H, vp, { ...DEFAULT_MAP_LAYERS, weather: this.showWeather }, opts.groundAt);
+    drawBaseTheater(ctx, W, H, vp, { ...DEFAULT_MAP_LAYERS, weather: this.showWeather }, opts.groundAt, this.bounds, this.packId, this.mapVectors);
     if (this.showWeather && opts.weather?.weatherMap) {
       drawWeatherOverlay(ctx, W, H, vp, opts.weather.weatherMap, opts.weather.mapDrift[0], opts.weather.mapDrift[1]);
     }
@@ -1909,7 +2159,8 @@ export class TheaterMap {
     if (opts.routeWaypoints && opts.routeWaypoints.length > 0) {
       drawPlannedRoute(ctx, W, H, vp, opts.routeWaypoints, { interactive: false });
     } else if (opts.mission) {
-      const bx = pxOf(0), by = pyOf(0);
+      const homeAf = allAfs.find((a) => a.id === opts.mission!.homeAirfield);
+      const bx = pxOf(homeAf?.x ?? 0), by = pyOf(homeAf?.y ?? 0);
       const ix = pxOf(opts.mission.ipX), iy = pyOf(opts.mission.ipY);
       const tx = pxOf(opts.mission.targetX), ty = pyOf(opts.mission.targetY);
       ctx.save();
@@ -2027,7 +2278,9 @@ export class TheaterMap {
           ctx.font = '9px ui-monospace, monospace';
           ctx.fillText(`? LKP ${Math.round(c.ageS)}s`, cx + 7, cy + 3);
         } else {
-          ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#5ed4ff' : c.kind === 'ship' ? '#ff8844' : '#ff5f57';
+          const held = groundById.get(c.id);
+          const civil = held !== undefined && isCivilShip(held);
+          ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#5ed4ff' : civil ? '#d6e0e6' : c.kind === 'ship' ? '#ff8844' : '#ff5f57';
           ctx.fillRect(cx - 3.5, cy - 3.5, 7, 7);
           if (des) {
             ctx.strokeStyle = '#ffd24a';
@@ -2035,7 +2288,7 @@ export class TheaterMap {
             ctx.strokeRect(cx - 7.5, cy - 7.5, 15, 15);
           }
           if (pxPerM > 0.0022 || des || c.kind === 'ship') {
-            ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#8de5ff' : '#ffb199';
+            ctx.fillStyle = des ? '#ffd24a' : isBlue ? '#8de5ff' : civil ? '#d6e0e6' : '#ffb199';
             ctx.font = '9px ui-monospace, monospace';
             const tag = c.source === 'rwr' ? `[RWR] ${c.name.slice(0, 14)}` : c.name.slice(0, 16);
             ctx.fillText(tag, cx + 7, cy + 3);
@@ -2112,7 +2365,9 @@ export class TheaterMap {
     const eastNm = (p.x / NM_M).toFixed(0);
     const northNm = (p.y / NM_M).toFixed(0);
     const altFt = Math.round(p.z / 0.3048).toLocaleString('en-US');
-    const wxWords = opts.weather ? ` · WX: ${opts.weather.localLabelAt(p.x, p.y)}` : '';
+    const wind = opts.weather ? surfaceWindOf(opts.weather)(p.x, p.y) : null;
+    const windMs = wind ? Math.hypot(wind.east, wind.north) : 0;
+    const wxWords = opts.weather ? ` · WX: ${opts.weather.localLabelAt(p.x, p.y)} · SEA: FORCE ${Math.round(beaufortOf(windMs))}, ${describeSea(windMs).toLowerCase()}` : '';
     const fogSummary = fogActive
       ? ` · PICTURE: ${fogSnap.liveHostileCount} LIVE / ${fogSnap.lkpHostileCount} LKP / ${fogSnap.hiddenHostileCount} UNSPOTTED`
       : ` · INTEL: ALL (${contacts.filter((c) => c.team === 'red').length} RED)`;

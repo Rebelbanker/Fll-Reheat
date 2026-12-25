@@ -17,6 +17,7 @@ import type { FriendlySamEvent, SamEvent } from './samSite';
 import type { FighterAiState } from './fighterAi';
 import type { AiCasState } from './aiCas';
 import type { AiBaseTrafficState, AiLandingState, AiRunwayRef, AiTakeoffState } from '../ai/runwayOps';
+import type { NavalRadarSpec } from './navalRadar';
 
 // Shared pure-sim types, constants, and stateless helpers for Engagement and its combat subsystems.
 
@@ -227,6 +228,10 @@ export interface CombatSetup {
   seed?: number;
   /** Operational runways available for AI 6-DOF RTB approach, landing, and ATC deconfliction. */
   runways?: ReadonlyArray<AiRunwayRef>;
+  /** Home operating base for blue escort RTB coordinates & radio callouts (defaults to Keflavik at origin). */
+  homeBase?: { name: string; x: number; y: number; elevationM?: number };
+  /** Optional theater-specific blue ground radar specs for NatoIads (defaults to 1986 Iceland NADGE / I-HAWK). */
+  blueRadarSpecs?: Readonly<Record<string, NavalRadarSpec>>;
   /** Every air-to-air missile works and none is blind to flares (for tests of guidance and decoy geometry). */
   perfectShots?: boolean;
 }

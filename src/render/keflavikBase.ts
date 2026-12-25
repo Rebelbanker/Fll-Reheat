@@ -1,13 +1,18 @@
 import {
-  AdditiveBlending, BoxGeometry, CircleGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, Vector3,
+  AddEquation, BoxGeometry, CircleGeometry, CustomBlending, CylinderGeometry, DstColorFactor, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, OneFactor, SphereGeometry, Vector3, ZeroFactor,
 } from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { dot, float, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { runwayFrame, type RunwaySpec, type World } from '../sim';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
+import { addParkedGear } from './theaterAtmosphere';
+import { bearingVector, type AirfieldLayout } from '../world/airfieldLayout';
 import { SKY_LIGHT } from './sky';
+import type { TslVal } from './tsl/noiseNodes';
 
 // Living 1986 NAS Keflavik Cold War NATO Air Base Scenery & Ambient Pattern Traffic.
 // Populates Keflavik (BIKF) with:
-//   - 6 Cold War NATO Hardened Aircraft Shelters (HAS) with open steel blast doors & dispersal aprons
+//   - Hardened Aircraft Shelters: with a layout the 13 of 1986 are drawn by airfieldBuildings.ts, without one 6 stand-ins are drawn here
 //   - Parked QRA & ramp aircraft: RAF Lightning F.6 and HH-3E; 57th FIS F-15Cs once NATO relief has arrived
 //   - Animated ATC Surveillance Radar Tower (rotating ASR-8 dish + IFF bar + blinking red aviation obstruction beacons)
 //   - High-visibility NATO Oshkosh P-19 Fire Crash Tenders with flashing red/amber lightbars + JP-4 fuel bowsers
@@ -149,12 +154,31 @@ function buildFuelBowser(oliveMat: MeshStandardMaterial, tankMat: MeshStandardMa
   return g;
 }
 
+const POOL_R_M = 26;
+
+/** A pool of floodlight. It multiplies the picture (as in lampGlow.ts), so pale concrete lights up and black asphalt hardly does. */
+function floodPoolMaterial(on: TslVal): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 });
+  m.blending = CustomBlending;
+  m.blendEquation = AddEquation;
+  m.blendSrc = DstColorFactor;
+  m.blendDst = OneFactor;
+  m.blendSrcAlpha = ZeroFactor;
+  m.blendDstAlpha = OneFactor;
+  const p = positionGeometry.xz.div(POOL_R_M);
+  const r2 = dot(p, p);
+  const fall = float(1).div(float(1).add(r2.mul(4)));
+  m.colorNode = vec4(vec3(1.0, 0.68, 0.34).mul(fall.mul(fall)).mul(float(1).sub(smoothstep(0.35, 1.0, r2))).mul(on).mul(6), 1);
+  return m;
+}
+
 /** Build a parked PBR static NATO aircraft standing cleanly on its undercarriage height. */
 function buildStaticAircraft(id: string, wheelLiftM: number): Group | null {
   const built = buildSimpleAircraftMesh(id);
   if (!built) return null;
   const g = new Group();
   built.group.position.y = wheelLiftM;
+  addParkedGear(g, wheelLiftM);
   g.add(built.group);
   return g;
 }
@@ -201,7 +225,7 @@ export interface KeflavikForce {
   lightnings: number;
 }
 
-export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force: KeflavikForce = { reliefArrived: false, lightnings: 10 }): KeflavikBaseRig {
+export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force: KeflavikForce = { reliefArrived: false, lightnings: 10 }, layout?: AirfieldLayout): KeflavikBaseRig {
   const group = new Group();
   const rw = runwayFrame(primaryRunway);
   const lx = -rw.uy;
@@ -224,21 +248,12 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const crashRedMat = new MeshBasicMaterial({ color: '#ff3428', toneMapped: false });
   const crashAmberMat = new MeshBasicMaterial({ color: '#ffb82e', toneMapped: false });
   const floodBulbMat = new MeshBasicMaterial({ color: '#ffb85c', toneMapped: false });
-  const floodPoolMat = new MeshBasicMaterial({
-    color: '#ff9e38',
-    transparent: true,
-    opacity: 0,
-    blending: AdditiveBlending,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    toneMapped: false,
-  });
+  const floodLight = uniform(0);
+  const floodPoolMat = floodPoolMaterial(floodLight as unknown as TslVal);
   const nightGroup = new Group();
   nightGroup.visible = false;
   group.add(nightGroup);
-  const floodPoolGeo = new CircleGeometry(22, 18);
+  const floodPoolGeo = new CircleGeometry(POOL_R_M, 24);
   floodPoolGeo.rotateX(-Math.PI / 2);
 
   const placeAt = (obj: Group | Mesh, along: number, across: number, yawRel = 0, yOffset = 0): void => {
@@ -251,11 +266,38 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
     group.add(obj);
   };
 
+  /** At a place on the map, nose along a compass heading. */
+  const placeOn = (obj: Group | Mesh, x: number, y: number, headingDeg: number, yOffset = 0): void => {
+    obj.position.set(x, world.groundHeight(x, y) + yOffset, -y);
+    obj.rotation.y = -(headingDeg * Math.PI) / 180;
+    group.add(obj);
+  };
+  const lightPool = (x: number, y: number, size: number): void => {
+    const pool = new Mesh(floodPoolGeo, floodPoolMat);
+    pool.renderOrder = 11;
+    pool.scale.set(size, 1, size);
+    pool.position.set(x, world.groundHeight(x, y) + 0.34, -y);
+    nightGroup.add(pool);
+  };
+
   // 1. QRA Hardened Aircraft Shelter (HAS) dispersal complex along the south-west alert apron
   const lightningsParked = Math.min(3, force.lightnings);
   const qraJetIds: Array<string | null> = Array.from({ length: 5 }, (_, i) =>
     i < lightningsParked ? 'lightning-f6' : force.reliefArrived && i >= 3 ? 'f-15c' : null);
-  for (let i = 0; i < 6; i++) {
+  const shelters = layout?.buildings.filter((b) => b.kind === 'shelter') ?? [];
+  // The shelters themselves are buildings of the layout; here is what stands in front of them.
+  shelters.forEach((s, i) => {
+    const [dx, dy] = bearingVector(s.doors ?? 0);
+    lightPool(s.x + dx * 32, s.y + dy * 32, 0.75);
+    const bulb = new Mesh(new BoxGeometry(1.6, 0.35, 0.45), floodBulbMat);
+    bulb.position.set(s.x + dx * 21.3, world.groundHeight(s.x, s.y) + 7.2, -(s.y + dy * 21.3));
+    bulb.rotation.y = -((s.doors ?? 0) * Math.PI) / 180;
+    nightGroup.add(bulb);
+    const jetId = i % 2 === 0 ? qraJetIds[i / 2] : null;
+    const jet = jetId ? buildStaticAircraft(jetId, 2.1) : null;
+    if (jet) placeOn(jet, s.x + dx * 34, s.y + dy * 34, s.doors ?? 0, 0.2);
+  });
+  for (let i = 0; i < (layout ? 0 : 6); i++) {
     const along = 360 + i * 74;
     const across = 275;
     const has = buildHasShelter(concrete, darkSteel, interior, berm);
@@ -289,13 +331,17 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const rampSpecs: Array<{ id: string; along: number; across: number; yaw: number; lift: number }> = [
     { id: 'hh-3e', along: 1180, across: -215, yaw: Math.PI * 0.25, lift: 2.0 },
   ];
-  for (const r of rampSpecs) {
+  for (const r of layout ? [] : rampSpecs) {
     const ac = buildStaticAircraft(r.id, r.lift);
     if (ac) placeAt(ac, r.along, r.across, r.yaw, 0.05);
   }
 
   // 2b. Night apron floodlight pools around NATO ramp & ATC tower
-  for (const [along, across, sc] of [[1040, -195, 1.35], [1180, -215, 1.25]] as const) {
+  for (const s of layout?.stands ?? []) {
+    const [ux, uy] = bearingVector(s.hdg);
+    lightPool(s.x + ux * 6, s.y + uy * 6, s.size === 'heavy' ? 1.5 : 1);
+  }
+  for (const [along, across, sc] of layout ? [] : ([[1040, -195, 1.35], [1180, -215, 1.25]] as const)) {
     const px = rw.x0 + rw.ux * along + lx * across;
     const py = rw.y0 + rw.uy * along + ly * across;
     const pz = world.groundHeight(px, py);
@@ -311,15 +357,15 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const radarTower = new Group();
   const baseShaft = new Mesh(new CylinderGeometry(3.8, 5.2, 24, 8), towerConcrete);
   baseShaft.position.y = 12;
-  radarTower.add(baseShaft);
+  if (!layout) radarTower.add(baseShaft);
 
   const cab = new Mesh(new CylinderGeometry(6.4, 5.1, 4.6, 8), towerGlass);
   cab.position.y = 26.2;
-  radarTower.add(cab);
+  if (!layout) radarTower.add(cab);
 
   const roofCap = new Mesh(new CylinderGeometry(6.8, 6.6, 0.9, 8), darkSteel);
   roofCap.position.y = 28.9;
-  radarTower.add(roofCap);
+  if (!layout) radarTower.add(roofCap);
 
   const radomeMast = new Mesh(new CylinderGeometry(0.9, 1.2, 4.2, 8), darkSteel);
   radomeMast.position.y = 31.3;
@@ -338,7 +384,10 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   obBeacon.position.set(0, 36.2, 0);
   radarTower.add(obBeacon);
 
-  placeAt(radarTower, 1020, -210, 0, -0.3);
+  // The layout's own tower takes the place of this one: only the mast and the turning dish go on its roof.
+  const tower = layout?.buildings.find((b) => b.kind === 'tower');
+  if (tower) placeOn(radarTower, tower.x, tower.y, 0, tower.h - 29.4);
+  else placeAt(radarTower, 1020, -210, 0, -0.3);
 
   // Secondary freestanding TACAN/ASR lattice radar dome on the QRA side
   const qraRadar = new Group();
@@ -352,18 +401,23 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
   const qraBeacon = new Mesh(new SphereGeometry(0.45, 8, 6), beaconRedMat);
   qraBeacon.position.set(0, 18.4, 0);
   qraRadar.add(qraBeacon);
-  placeAt(qraRadar, 860, 235, 0, -0.2);
+  if (layout) placeOn(qraRadar, -1240, -545, 0, -0.2);
+  else placeAt(qraRadar, 860, 235, 0, -0.2);
 
   // 4. Oshkosh P-19 Fire Crash Tenders & JP-4 Aviation Fuel Bowsers
   const tender1 = buildCrashTender(crashYellow, darkRubber, towerGlass, crashRedMat, crashAmberMat);
-  placeAt(tender1, 930, -145, Math.PI * 0.48, 0);
+  if (layout) placeOn(tender1, 726, -345, 250, 0.2);
+  else placeAt(tender1, 930, -145, Math.PI * 0.48, 0);
   const tender2 = buildCrashTender(crashYellow, darkRubber, towerGlass, crashRedMat, crashAmberMat);
-  placeAt(tender2, 420, 175, -Math.PI * 0.46, 0);
+  if (layout) placeOn(tender2, 738, -372, 250, 0.2);
+  else placeAt(tender2, 420, 175, -Math.PI * 0.46, 0);
 
   const bowser1 = buildFuelBowser(olive, tankYellow, darkRubber);
-  placeAt(bowser1, 560, 225, 0.2, 0);
+  if (layout) placeOn(bowser1, 868, -455, 20, 0.2);
+  else placeAt(bowser1, 560, 225, 0.2, 0);
   const bowser2 = buildFuelBowser(olive, tankYellow, darkRubber);
-  placeAt(bowser2, 1350, -205, -0.4, 0);
+  if (layout) placeOn(bowser2, 440, -1290, 110, 0.2);
+  else placeAt(bowser2, 1350, -205, -0.4, 0);
 
   // 5. Ambient NATO Pattern Traffic (wide visual racetrack circuits around NAS Keflavik)
   const traffic: TrafficActor[] = [];
@@ -399,7 +453,7 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
     const nightK = Math.max(0, Math.min(1, (rawNight - 0.08) / 0.57));
     nightGroup.visible = nightK > 0.01;
     if (nightGroup.visible) {
-      floodPoolMat.opacity = 0.34 * nightK;
+      floodLight.value = nightK;
       floodBulbMat.color.setRGB(1.4 * nightK, 0.92 * nightK, 0.42 * nightK);
     }
     towerGlass.emissiveIntensity = 0.15 + nightK * 1.45;

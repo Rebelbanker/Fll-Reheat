@@ -1,8 +1,8 @@
-import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
+import { CanvasTexture, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
 import { DEG, clamp, heatWarningText, overspeedWarning, type Vec3 } from '../../sim';
-import { FT, KT, NM, bearingTo, compass3, flightPathMarker, gearWarning, groundTrack, ladderRung, pointOnHud, pullUp, radarAltitudeFt, stallWarning } from '../../cockpit/avionics';
+import { FT, KT, NM, bearingTo, compass3, flightPathMarker, headingDelta, gearWarning, groundTrack, ladderRung, pointOnHud, pullUp, radarAltitudeFt, slowWarning, spinWarning, stallWarning } from '../../cockpit/avionics';
 import { approachPosition, chooseApproach, hitsBoxes, hitsCorners, hitsLabel, hitsLeadIndex, hitsReadout, hitsRunwayOutline, type HitsRunway } from '../../cockpit/hits';
-import { font, glow, glowOff, line, text } from './draw';
+import { font, glow, line, text } from './draw';
 import type { CockpitContext } from './mfd';
 
 // The wide-angle head-up display. Its symbols are drawn on a transparent picture that hangs square to the boresight a
@@ -13,15 +13,22 @@ import type { CockpitContext } from './mfd';
 /** Distance from the eye to the symbol picture (m) and the field of view it covers (degrees from the boresight). */
 export const HUD_DISTANCE_M = 0.68;
 export const HUD_FIELD = { left: -11, right: 11, up: 7, down: -12.5 };
+/** The TSR-2's glass reaches lower, so the flight path marker still shows on a slow, nose-high approach. As HUD_DOWN in build_gr4.py. */
+export const TSR2_HUD_DOWN = -15.5;
 
-const GREEN = 'rgba(80,255,130,0.96)';
-const GREEN_GLOW = 'rgba(60,255,110,0.7)';
+const GREEN = 'rgb(88,255,136)';
+const GREEN_GLOW = 'rgba(60,255,110,0.6)';
+/** The dark edge round every symbol, so that green still reads against snow, cloud and a low sun. */
+const EDGE = 'rgb(0,22,8)';
+const EDGE_PX = 2.5;
 
 export class HeadUpDisplay {
   readonly canvas: HTMLCanvasElement;
   readonly ctx: CanvasRenderingContext2D;
   readonly texture: CanvasTexture;
   readonly mesh: Mesh;
+  private readonly under: HTMLCanvasElement;
+  private readonly underCtx: CanvasRenderingContext2D;
   private ppm: number;
   private halfW: number;
   private top: number;
@@ -29,11 +36,11 @@ export class HeadUpDisplay {
   /** The approach drawn on the last frame, so the choice does not flicker between two runways about equally near. */
   private hitsShown: HitsRunway | null = null;
 
-  constructor(widthPx = 1024) {
+  constructor(widthPx = 1024, down = HUD_FIELD.down) {
     const D = HUD_DISTANCE_M;
     this.halfW = D * Math.tan(HUD_FIELD.right * DEG);
     this.top = D * Math.tan(HUD_FIELD.up * DEG);
-    this.bottom = D * Math.tan(HUD_FIELD.down * DEG);
+    this.bottom = D * Math.tan(down * DEG);
     const w = 2 * this.halfW;
     const h = this.top - this.bottom;
     this.ppm = widthPx / w;
@@ -41,14 +48,73 @@ export class HeadUpDisplay {
     this.canvas.width = widthPx;
     this.canvas.height = Math.round(h * this.ppm);
     this.ctx = this.canvas.getContext('2d')!;
+    this.under = document.createElement('canvas');
+    this.under.width = this.canvas.width;
+    this.under.height = this.canvas.height;
+    this.underCtx = this.under.getContext('2d')!;
     this.texture = new CanvasTexture(this.canvas);
     this.texture.colorSpace = SRGBColorSpace;
-    this.texture.minFilter = LinearFilter;
-    this.texture.generateMipmaps = false;
+    this.texture.minFilter = LinearMipmapLinearFilter;
+    this.texture.generateMipmaps = true;
     const mat = new MeshBasicMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
     this.mesh = new Mesh(new PlaneGeometry(w, h), mat);
     this.mesh.position.set(0, (this.top + this.bottom) / 2, -D);
     this.mesh.renderOrder = 1000;
+  }
+
+  /** The brightness knob: 1 is as delivered. */
+  setBrightness(k: number): void {
+    const mat = this.mesh.material as MeshBasicMaterial;
+    mat.color.setScalar(Math.max(1, k));
+    mat.opacity = Math.min(1, k);   // turned down, the symbols and their dark edges fade out together
+  }
+
+  /**
+   * The soft glow round the finished symbols, blurred once for the whole picture. Never set it while the symbols are drawn: the graphics chip then
+   * blurs every line on its own, and the hundred-odd lines of the landing tunnel halved the frame rate.
+   */
+  private halo(W: number): void {
+    const u = this.underCtx;
+    const ctx = this.ctx;
+    u.globalCompositeOperation = 'copy';
+    u.drawImage(this.canvas, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    glow(ctx, GREEN_GLOW, 3);
+    // The copy itself lands off the picture; only its glow falls on it.
+    ctx.shadowOffsetX = W + 16;
+    ctx.drawImage(this.under, -W - 16, 0);
+    ctx.restore();
+  }
+
+  /** What goes behind the finished symbols: their dark edges, then the night-vision picture. */
+  private backdrop(c: CockpitContext, W: number, H: number): void {
+    const u = this.underCtx;
+    const ctx = this.ctx;
+    u.globalCompositeOperation = 'copy';
+    u.drawImage(this.canvas, 0, 0);
+    u.globalCompositeOperation = 'source-in';
+    u.fillStyle = EDGE;
+    u.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) ctx.drawImage(this.under, x * EDGE_PX, y * EDGE_PX);
+    if (c.hudFlirOn && !c.s.crashed) {
+      u.globalCompositeOperation = 'source-over';
+      u.clearRect(0, 0, W, H);
+      this.drawHudFlir(u, c, W, H);
+      ctx.drawImage(this.under, 0, 0);
+    }
+    ctx.restore();
+  }
+
+  /** Clip to the symbol area, leaving out the places where figures and words stand, so that no line runs through them. */
+  private clipToField(W: number, H: number, words: ReadonlyArray<readonly [number, number, number, number]>): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.rect(8, 96, W - 16, H - 190);
+    for (const [x, y, w, h] of words) ctx.rect(x, y, w, h);
+    ctx.clip('evenodd');
   }
 
   /** Pixel position of a tangent-plane point (x right, y up, both as tangents of the angle from the boresight). */
@@ -76,17 +142,31 @@ export class HeadUpDisplay {
       }
     }
     ctx.save();
-    if (c.hudFlirOn && !s.crashed) {
-      this.drawHudFlir(c, W, H);
-    }
     ctx.strokeStyle = GREEN;
     ctx.fillStyle = GREEN;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    glow(ctx, GREEN_GLOW, 5);
     const ppd = this.ppd;
     const [bx, by] = this.px(0, 0);
+    // Where the speed and height figures stand, and the words above the bottom corners.
+    const clutter = c.hudDeclutter ?? 0;
+    const lx = bx - 8.2 * ppd;
+    const rx = bx + 8.2 * ppd;
+    const yRow = by + 10;
+    const damage = s.crashed ? [] : (c.damage ?? []).slice(0, 4);
+    const figuresH = clutter < 1 ? 194 : 132;
+    const damageY = yRow + 180;
+    const words: Array<readonly [number, number, number, number]> = [
+      [lx - 64, yRow - 62, 128, figuresH],
+      [rx - 76, yRow - 62, 152, clutter < 1 ? 132 : 90],
+      [56, H - (c.bomber?.masterMode === 'ag' ? 240 : 138), 160, c.bomber?.masterMode === 'ag' ? 146 : 44],
+    ];
+    // The weapon's name and settings, when they are shown, stand above the waypoint in the bottom right corner.
+    if (!d.weightOnWheels && ((c.bomber?.masterMode === 'ag' && (c.bomber.bomb || c.bomber.agMissile)) || (c.bomber?.masterMode === 'aa' && c.bomber.aaTarget?.weaponName))) words.push([W - 260, H - 194, 204, 100]);
+    const steers = Boolean(c.systems?.steer) && !d.weightOnWheels;
+    words.push(steers ? [bx - 200, 96, 400, 56] : [bx - 40, 96, 80, 24]);
+    if (damage.length > 0) words.push([56, damageY - 20, 330, damage.length * 34 + 6]);
 
     // Waterline (boresight) mark.
     ctx.beginPath();
@@ -107,9 +187,7 @@ export class HeadUpDisplay {
     const track = groundTrack(s);
     const pitchDeg = d.pitch / DEG;
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(8, 96, W - 16, H - 190);
-    ctx.clip();
+    this.clipToField(W, H, words);
     font(ctx, 26, 'bold');
     for (let e = -85; e <= 85; e += 5) {
       if (Math.abs(e - pitchDeg) > 28) continue;
@@ -139,16 +217,16 @@ export class HeadUpDisplay {
         line(ctx, qx, qy, qx + nx * tick, qy + ny * tick);
         const label = String(Math.abs(e));
         const off = 34;
-        ctx.save();
-        ctx.translate(ax - ux * off, ay - uy * off);
-        ctx.rotate(Math.atan2(uy, ux));
-        text(ctx, label, 0, 0);
-        ctx.restore();
-        ctx.save();
-        ctx.translate(qx + ux * off, qy + uy * off);
-        ctx.rotate(Math.atan2(uy, ux));
-        text(ctx, label, 0, 0);
-        ctx.restore();
+        for (const [x, y] of [[ax - ux * off, ay - uy * off], [qx + ux * off, qy + uy * off]] as const) {
+          // A number that would be cut by the figures is left out: half of one could be misread. So is one on the edge.
+          if (y < 112 || y > H - 110) continue;
+          if (words.some(([wx, wy, ww, wh]) => x > wx - 18 && x < wx + ww + 18 && y > wy - 16 && y < wy + wh + 16)) continue;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(Math.atan2(uy, ux));
+          text(ctx, label, 0, 0);
+          ctx.restore();
+        }
       }
     }
     // Approach: a -2.5 degree glide path reference line while the gear is down.
@@ -166,7 +244,7 @@ export class HeadUpDisplay {
     ctx.restore();
 
     // Highway in the sky: the approach as a tunnel of boxes (drawn under the flight path marker, which the pilot flies through the next box).
-    this.highway(c, W, H);
+    this.highway(c, W, H, words);
 
     // The flight path marker itself, with an X through it when it has been pinned to the edge or caged.
     ctx.lineWidth = 3.5;
@@ -198,9 +276,6 @@ export class HeadUpDisplay {
     this.headingScale(d.heading, W / 2, 62, 420);
 
     // Airspeed (left) and altitude (right) boxes, level with the waterline.
-    const lx = bx - 8.2 * ppd;
-    const rx = bx + 8.2 * ppd;
-    const yRow = by + 10;
     font(ctx, 34, 'bold');
     this.box(lx, yRow, 116, 46);
     text(ctx, String(Math.round(d.cas / KT)), lx, yRow + 1);
@@ -215,15 +290,15 @@ export class HeadUpDisplay {
     font(ctx, 25, 'bold');
     text(ctx, 'CAS', lx, yRow - 44);
     text(ctx, `M ${d.mach.toFixed(2)}`, lx - 50, yRow + 52, 'left');
-    text(ctx, `G ${d.nz.toFixed(1)}`, lx - 50, yRow + 84, 'left');
-    text(ctx, `α ${d.cas < 20 * KT ? '--' : (d.alpha / DEG).toFixed(1)}`, lx - 50, yRow + 116, 'left');
+    if (clutter < 1) text(ctx, `G ${d.nz.toFixed(1)}`, lx - 50, yRow + 84, 'left');
+    if (clutter < 1) text(ctx, `α ${d.cas < 20 * KT ? '--' : (d.alpha / DEG).toFixed(1)}`, lx - 50, yRow + 116, 'left');
     const ralt = radarAltitudeFt(s);
     text(ctx, ralt < 5000 ? `R ${Math.round(ralt / 10) * 10}` : 'BARO', rx + 64, yRow - 44, 'right');
     const vsFpm = Math.round(((d.verticalSpeed / FT) * 60) / 10) * 10;
-    text(ctx, `${vsFpm >= 0 ? '+' : ''}${vsFpm}`, rx + 64, yRow + 52, 'right');
+    if (clutter < 1) text(ctx, `${vsFpm >= 0 ? '+' : ''}${vsFpm}`, rx + 64, yRow + 52, 'right');
 
     // Bank scale at the bottom.
-    this.bankScale(d.roll, bx, H - 64, 120);
+    if (clutter < 1) this.bankScale(d.roll, bx, H - 64, 120);
 
     // Mode and steering text.
     font(ctx, 25, 'bold');
@@ -232,16 +307,17 @@ export class HeadUpDisplay {
     text(ctx, mode, 70, H - 90, 'left');
     if (c.hudFlirOn) text(ctx, 'FLIR', 70, 118, 'left');
     const limited = s.lastInput.assist && s.lastInput.throttle > s.throttleLimit + 0.01;
-    text(ctx, `${Math.round((limited ? s.throttleLimit : s.lastInput.throttle) * 100)}%${s.engines.some((e) => e.reheat > 0.05) ? ' RHT' : ''}${limited ? ' LIM' : ''}`, 70, H - 58, 'left');
+    if (clutter < 2) text(ctx, `${Math.round((limited ? s.throttleLimit : s.lastInput.throttle) * 100)}%${s.engines.some((e) => e.reheat > 0.05) ? ' RHT' : ''}${limited ? ' LIM' : ''}`, 70, H - 58, 'left');
     const wp = c.routeWaypoints && c.routeWaypoints.length > 0
       ? c.routeWaypoints[Math.min(c.activeWaypointIdx ?? 0, c.routeWaypoints.length - 1)]
       : null;
     const navTgt = wp ? { x: wp.x, y: wp.y, ident: wp.code } : { x: c.tacan.x, y: c.tacan.y, ident: c.tacan.ident };
     const brg = bearingTo(s.pos, navTgt);
-    text(ctx, `${navTgt.ident} ${compass3(brg.bearing)}`, W - 70, H - 90, 'right');
-    text(ctx, `${(brg.rangeM / NM).toFixed(1)} NM`, W - 70, H - 58, 'right');
+    if (clutter < 2) text(ctx, `${navTgt.ident} ${compass3(brg.bearing)}`, W - 70, H - 90, 'right');
+    if (clutter < 2) text(ctx, `${(brg.rangeM / NM).toFixed(1)} NM`, W - 70, H - 58, 'right');
 
     if (c.bomber) this.bomber(c, bx, by, fx, fy, W, H);
+    this.steering(c, bx, W, H);
 
     // Warnings: the break-X for ground collision, and words for stall and gear.
     const flash = Math.floor(c.now / 250) % 2 === 0;
@@ -252,26 +328,100 @@ export class HeadUpDisplay {
       font(ctx, 36, 'bold');
       text(ctx, 'PULL UP', bx, by - 150);
     }
+    // They stand above the waterline mark: below it the flight path marker would run through them.
     font(ctx, 32, 'bold');
-    if (stallWarning(s, c.spec) && flash) text(ctx, 'STALL', bx, by + 70);
-    else if (gearWarning(s) && flash) text(ctx, 'GEAR', bx, by + 70);
-    else if (overspeedWarning(s, c.spec) && flash) text(ctx, 'OVERSPEED', bx, by + 70);
+    if (spinWarning(s)) { if (flash) text(ctx, 'SPIN', bx, by - 50); }
+    else if (stallWarning(s, c.spec) && flash) text(ctx, 'STALL', bx, by - 50);
+    else if (slowWarning(s, c.spec) && flash) text(ctx, 'TOO SLOW', bx, by - 50);
+    else if (gearWarning(s) && flash) text(ctx, 'GEAR', bx, by - 50);
+    else if (overspeedWarning(s, c.spec) && flash) text(ctx, 'OVERSPEED', bx, by - 50);
     // Heat has its own line. The countdown stays lit so it can be read; it flashes in the last minute and while the limit is acting.
     const heat = s.crashed ? null : heatWarningText(c.spec.propulsion.heatSoak, s.heatSoak, s.heatMinutesLeft, s.heatLimited);
     const heatUrgent = s.heatLimited || (s.heatMinutesLeft !== null && s.heatMinutesLeft < 1);
-    if (heat && (flash || !heatUrgent)) text(ctx, heat, bx, by + 106);
-    // What damage has done: flashing words, the most urgent first (build D1).
-    if (c.damage && c.damage.length > 0 && !s.crashed) {
-      font(ctx, 28, 'bold');
-      c.damage.slice(0, 4).forEach((w, i) => { if (flash || i > 0) text(ctx, w, bx, by + (heat ? 142 : 110) + i * 34); });
-    }
+    if (heat && (flash || !heatUrgent)) text(ctx, heat, bx, by - 84);
+    // What damage has done, down the left side under the speed: the most urgent first, and flashing (build D1).
+    font(ctx, 28, 'bold');
+    damage.forEach((w, i) => { if (flash || i > 0) text(ctx, w, 70, damageY + i * 34, 'left'); });
     if (s.crashed) {
       font(ctx, 40, 'bold');
       text(ctx, 'NO DATA', bx, by + 120);
     }
-    glowOff(ctx);
     ctx.restore();
+    this.halo(W);
+    this.backdrop(c, W, H);
     this.texture.needsUpdate = true;
+  }
+
+  /**
+   * The way home: a round cue to put the flight path marker on (an arrow at the edge while it lies outside the glass), and the airfield, bearing and
+   * miles in words under the heading scale.
+   */
+  private steering(c: CockpitContext, bx: number, W: number, H: number): void {
+    const st = c.systems?.steer;
+    const s = c.s;
+    if (!st || s.crashed || s.data.weightOnWheels) return;
+    const ctx = this.ctx;
+    const far = 5000;
+    const h = Math.cos(st.gamma) * far;
+    const t = pointOnHud(s, { x: s.pos.x + Math.sin(st.heading) * h, y: s.pos.y + Math.cos(st.heading) * h, z: s.pos.z + Math.sin(st.gamma) * far });
+    const left = 60, right = W - 60, top = 150, bottom = H - 120;
+    const [cx, cy] = this.px(0, 0);
+    const side = headingDelta(s.data.heading, st.heading) >= 0 ? 1 : -1;
+    const [x, y] = t ? this.px(clamp(t.x, -6, 6), clamp(t.y, -6, 6)) : [cx + side * 1e4, cy];
+    if (x > left && x < right && y > top && y < bottom) {
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(x, y, 20, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const dx = x - cx;
+      const dy = y - cy;
+      const k = Math.min(dx === 0 ? Infinity : (dx > 0 ? right - cx : left - cx) / dx, dy === 0 ? Infinity : (dy > 0 ? bottom - cy : top - cy) / dy);
+      ctx.save();
+      ctx.translate(cx + dx * k, cy + dy * k);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-26, -18); ctx.lineTo(0, 0); ctx.lineTo(-26, 18);
+      ctx.moveTo(-50, -18); ctx.lineTo(-24, 0); ctx.lineTo(-50, 18);
+      ctx.stroke();
+      ctx.restore();
+    }
+    font(ctx, 26, 'bold');
+    const where = st.mode === 'runway' && st.runway ? `ILS ${st.ident} ${st.runway.id}` : `HOME ${st.ident}`;
+    text(ctx, `${where}  ${compass3(st.bearing)}  ${(st.rangeM / NM).toFixed(1)} NM`, bx, 134);
+  }
+
+  /** Toss bombing: a countdown to the pull-up, then the pull-up cue, then a countdown to the release, which is automatic. */
+  private tossCue(c: CockpitContext, bx: number, by: number, H: number, flash: boolean): void {
+    const b = c.bomber!;
+    if (!b.tossOn) return;
+    const ctx = this.ctx;
+    font(ctx, 25, 'bold');
+    const t = b.toss;
+    text(ctx, t ? 'TOSS' : b.target ? 'TOSS  NO BOMB' : 'TOSS  NO TARGET', 70, H - 218, 'left');
+    if (!t || t.phase === 'passed') return;
+    font(ctx, 34, 'bold');
+    const y = by - 150;
+    if (!t.armed && flash) text(ctx, 'ARM', bx, y + 38);
+    else if (!t.lined && flash) text(ctx, t.acrossM > 0 ? 'TURN RIGHT' : 'TURN LEFT', bx, y + 38);
+    if (t.phase === 'run') {
+      if (t.pullInS < 60) text(ctx, `PULL IN ${Math.max(0, Math.ceil(t.pullInS))}`, bx, y);
+    } else if (t.phase === 'pull') {
+      if (flash) {
+        text(ctx, 'PULL', bx, y);
+        ctx.lineWidth = 6;
+        for (const dy of [0, 22]) {
+          line(ctx, bx - 46, by - 60 - dy, bx, by - 88 - dy);
+          line(ctx, bx + 46, by - 60 - dy, bx, by - 88 - dy);
+        }
+      }
+    } else {
+      text(ctx, `RELEASE IN ${Math.max(0, t.releaseInS).toFixed(1)}`, bx, y);
+    }
   }
 
   /**
@@ -313,7 +463,7 @@ export class HeadUpDisplay {
       // Compact A-A seeker circle & SHOOT cue
       if (aa.locked && aa.inRange && flash) {
         font(ctx, 32, 'bold');
-        text(ctx, 'SHOOT', bx, by + 104);
+        text(ctx, 'SHOOT', bx, by - 118);
       }
       if (aa.weaponName) {
         font(ctx, 25, 'bold');
@@ -382,6 +532,7 @@ export class HeadUpDisplay {
       text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right');
       text(ctx, `${b.fuze === 'delay' ? 'DLY' : 'INST'}  ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, W - 70, H - 154, 'right');
     }
+    this.tossCue(c, bx, by, H, flash);
     // Terrain following: the switch, the mode, and the fly-up cue.
     const t = b.tfr;
     if (t.mode !== 'off') {
@@ -407,7 +558,7 @@ export class HeadUpDisplay {
    * are fainter and thinner; the ones the aircraft is heading for are brightest. Rails join the corners of neighbouring boxes so the tunnel reads as a
    * tunnel. Words give the runway, the range and how far off the centre line and the slope the aircraft is.
    */
-  private highway(c: CockpitContext, W: number, H: number): void {
+  private highway(c: CockpitContext, W: number, H: number, words: ReadonlyArray<readonly [number, number, number, number]>): void {
     const h = c.hits;
     if (!h || !h.on) return;
     const s = c.s;
@@ -430,9 +581,7 @@ export class HeadUpDisplay {
     };
     const shapes = boxes.map((b) => project(hitsCorners(b)));
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(8, 96, W - 16, H - 190);
-    ctx.clip();
+    this.clipToField(W, H, words);
     ctx.lineJoin = 'miter';
     // How bright a box is: the ones being flown to full, fading with distance beyond; those between the aircraft and the lead (off to one side or below) half.
     const bright = (i: number): number => (i < lead ? 0.5 : i === lead ? 1 : Math.max(0.35, 0.95 - (i - lead) * 0.07));
@@ -532,7 +681,7 @@ export class HeadUpDisplay {
     const pxPerDeg = width / 36;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(cx - width / 2, y - 40, width, 70);
+    ctx.rect(cx - width / 2, y - 52, width, 82);
     ctx.clip();
     ctx.lineWidth = 3;
     font(ctx, 26, 'bold');
@@ -583,8 +732,7 @@ export class HeadUpDisplay {
    * 1986 TSR.2 GR.4 Wide-Angle HUD Night-Vision FLIR Terrain Overlay (1:1 conformal green phosphor relief).
    * Projects live forward terrain ridges and thermal target hotspots directly onto the combiner glass.
    */
-  private drawHudFlir(c: CockpitContext, W: number, H: number): void {
-    const ctx = this.ctx;
+  private drawHudFlir(ctx: CanvasRenderingContext2D, c: CockpitContext, W: number, H: number): void {
     const s = c.s;
     const hdg = s.data.heading;
     const fx = Math.sin(hdg);

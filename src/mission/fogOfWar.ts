@@ -89,6 +89,8 @@ export interface FogSnapshotInput {
   authoritativeSensors?: boolean;
   /** Hostile air contact IDs confirmed by live `NatoIads` or `AwacsController`. */
   iadsAirIds?: ReadonlySet<string>;
+  /** Hostile aircraft given away by their condensation trails to the player or another NATO crew. */
+  trailAirIds?: ReadonlySet<string>;
   /** Effective player daylight/weather visual pickup radius (m). */
   playerVisualRadiusM?: number;
   /** Optional terrain height lookup / pyramid for mountain line-of-sight masking on visual checks. */
@@ -362,6 +364,7 @@ export class FogOfWarTracker {
     if (input.authoritativeSensors) {
       if (c.kind === 'air') {
         if (input.iadsAirIds?.has(c.id)) return 'gci';
+        if (input.trailAirIds?.has(c.id)) return 'visual';
         const friendlyVisR = Math.min(8_000, input.playerVisualRadiusM ?? 8_000);
         for (const fa of input.friendlyAircraft) {
           if (Math.hypot(c.x - fa.x, c.y - fa.y) <= friendlyVisR

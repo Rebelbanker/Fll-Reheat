@@ -1,7 +1,7 @@
 import {
   SIM_DT, WINGMAN, neutralInput, sovietBranchForGroundType, storesEffect, syncPlayer,
-  type AircraftSpec, type AwacsController, type AwacsStepInput, type Battlespace, type CarriedStore,
-  type ControlInput, type CruiseAutopilot, type EjectionSequence, type Engagement, type GroundWarSystem,
+  type AircraftSpec, type AutopilotTarget, type AwacsController, type AwacsStepInput, type Battlespace, type CarriedStore,
+  type ControlInput, type CruiseAutopilot, type EjectionSequence, type PathHold, type Engagement, type GroundWarSystem,
   type NavalGunSystem, type PackageTotSnapshot, type Simulation, type StrikePackageDirector,
   type TerrainFollower, type Vec3, type WingmanDirector,
 } from '../sim';
@@ -99,6 +99,8 @@ export interface SimulationTickContext {
   eng: Engagement;
   tfr: TerrainFollower;
   autopilot: CruiseAutopilot;
+  /** Automatic trim: keeps the climb angle and bank the pilot left the aircraft in. */
+  pathHold: PathHold;
   groundWar: GroundWarSystem;
   navalGuns: NavalGunSystem;
   wingman: WingmanDirector | null;
@@ -112,7 +114,8 @@ export interface SimulationTickContext {
   manual: ControlInput;
   demoActive: boolean;
   demoController: (s: Simulation) => ControlInput;
-  lastWaypointHeadingRad?: number;
+  /** What the autopilot's route hold follows: the next waypoint, or the way home. */
+  autopilotTarget: () => AutopilotTarget;
   hostilitiesOpen: boolean;
   initialStores: ReadonlyArray<CarriedStore>;
   groundAt: (x: number, y: number) => number;
@@ -129,9 +132,9 @@ export interface SimulationTickContext {
 /** Execute one deterministic `SIM_DT` tick of flight physics, combat, IADS, naval AAA, wingman, AWACS, and telemetry. */
 export function stepSimulationTick(ctx: SimulationTickContext): void {
   const {
-    sim, spec, eng, tfr, autopilot, groundWar, navalGuns, wingman, packageDirector,
+    sim, spec, eng, tfr, autopilot, pathHold, groundWar, navalGuns, wingman, packageDirector,
     awacs, ejection, battle, sortieLog, tacview, transport, manual, demoActive,
-    demoController, lastWaypointHeadingRad, hostilitiesOpen, initialStores, groundAt,
+    demoController, autopilotTarget, hostilitiesOpen, initialStores, groundAt,
     buildAwacsInput, state,
   } = ctx;
 
@@ -146,9 +149,13 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
   }
   const afterAp = demoActive || unmanned
     ? wanted
-    : autopilot.step(sim.state, wanted, { waypointHeadingRad: lastWaypointHeadingRad, tfrActive: tfr.mode === 'on' || tfr.mode === 'flyup' });
+    : autopilot.step(sim.state, wanted, { ...autopilotTarget(), tfrActive: tfr.mode === 'on' || tfr.mode === 'flyup' }, SIM_DT);
 
-  const finalInput = demoActive || unmanned ? wanted : tfr.step(sim.state, spec, groundAt, afterAp, SIM_DT);
+  const afterTfr = demoActive || unmanned ? wanted : tfr.step(sim.state, spec, groundAt, afterAp, SIM_DT);
+  if (demoActive || unmanned) pathHold.reset();
+  const finalInput = demoActive || unmanned
+    ? wanted
+    : pathHold.step(sim.state, spec, afterTfr, { climbTaken: tfr.active || autopilot.altitudeHold, bankTaken: autopilot.lateralHold || tfr.mode === 'flyup' }, SIM_DT);
   transport?.submitLocalInput(finalInput, sim.state.tick);
   sim.fx = eng.playerFx;
   sim.step(finalInput);
@@ -187,9 +194,10 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     state.prevGunRoundsLeft = eng.playerGunRounds;
   }
 
+  // Only NATO weapons: ships do not shoot at bombs and missiles from their own side.
   const incomingOrdnance = [
-    ...eng.strike.bombs.filter((b) => !b.safe).map((b) => ({ id: `bomb:${b.id}`, pos: b.st.pos, vel: b.st.vel })),
-    ...eng.missiles.filter((m) => !m.done && m.weapon.class !== 'aam-ir' && m.weapon.class !== 'aam-sarh').map((m) => ({
+    ...eng.strike.bombs.filter((b) => !b.safe && !(b.ownerId && eng.targets.some((t) => t.id === b.ownerId && t.team === 'red'))).map((b) => ({ id: `bomb:${b.id}`, pos: b.st.pos, vel: b.st.vel })),
+    ...eng.missiles.filter((m) => !m.done && m.team !== 'red' && m.weapon.class !== 'aam-ir' && m.weapon.class !== 'aam-sarh').map((m) => ({
       id: `msl:${m.id}`, pos: m.st.pos, vel: m.st.vel, visualCiwsOnly: m.weapon.class === 'ashm',
     })),
   ];
@@ -276,7 +284,10 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
   }
 
   if (wingman) {
-    wingman.step(SIM_DT, sim.state, eng, groundAt, hostilitiesOpen);
+    const wmAaaThreats = wingman.state.active && wingman.state.alive
+      ? navalGuns.activeAaaThreatsFor(WINGMAN, wingman.state.pos, eng.strike.ground)
+      : [];
+    wingman.step(SIM_DT, sim.state, eng, groundAt, hostilitiesOpen, wmAaaThreats);
   }
   if (packageDirector) {
     const seadPrefix = packageDirector.cfg.seadFlight?.callsign.split(' ')[0]?.toUpperCase();

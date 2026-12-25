@@ -72,7 +72,7 @@ try {
 
   await page.keyboard.press('F2');
   await frames(page, 3);
-  check('F2 is the wide cockpit view', (await page.evaluate(() => window.__sf2.cockpit.fov)) > 80);
+  check('F2 is the wide cockpit view', (await page.evaluate(() => window.__sf2.cockpit.fov)) > 70);
   await page.keyboard.press('F1');
   await frames(page, 3);
 

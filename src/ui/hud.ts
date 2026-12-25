@@ -1,4 +1,5 @@
 import { DEG, heatWarningText, overspeedWarning, type AircraftSpec, type SimState } from '../sim';
+import { slowWarning, spinWarning } from '../cockpit/avionics';
 import { formatKey } from '../input/keymap';
 import { sf2Keymap } from '../input/sf2Keymap';
 
@@ -75,30 +76,45 @@ export class Hud {
     this.canvas = root.querySelector('#h-adi') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.el.help!.innerHTML = this.helpHtml();
-    const tabCtrl = this.el.help!.querySelector<HTMLButtonElement>('#h-tab-controls');
-    const tabSet = this.el.help!.querySelector<HTMLButtonElement>('#h-tab-settings');
-    const paneCtrl = this.el.help!.querySelector<HTMLElement>('#h-pane-controls');
-    const paneSet = this.el.help!.querySelector<HTMLElement>('#h-pane-settings');
     const closeBtn = this.el.help!.querySelector<HTMLButtonElement>('#h-help-close');
-    const showTab = (which: 'controls' | 'settings') => {
-      const isSet = which === 'settings';
-      tabCtrl?.classList.toggle('on', !isSet);
-      tabCtrl?.setAttribute('aria-selected', String(!isSet));
-      tabSet?.classList.toggle('on', isSet);
-      tabSet?.setAttribute('aria-selected', String(isSet));
-      if (paneCtrl) paneCtrl.hidden = isSet;
-      if (paneSet) paneSet.hidden = !isSet;
-    };
-    tabCtrl?.addEventListener('click', () => showTab('controls'));
-    tabSet?.addEventListener('click', () => showTab('settings'));
-    closeBtn?.addEventListener('click', () => { this.toggleHelp(); });
+    const tabs = ['controls', 'joystick', 'settings'] as const;
+    for (const which of tabs) {
+      this.el.help!.querySelector(`#h-tab-${which}`)?.addEventListener('click', () => {
+        for (const t of tabs) {
+          const tab = this.el.help!.querySelector(`#h-tab-${t}`);
+          tab?.classList.toggle('on', t === which);
+          tab?.setAttribute('aria-selected', String(t === which));
+          const pane = this.el.help!.querySelector<HTMLElement>(`#h-pane-${t}`);
+          if (pane) pane.hidden = t !== which;
+        }
+      });
+    }
+    closeBtn?.addEventListener('click', () => { this.onHelpClose(); });
   }
+
+  /** What the Close button does. The app sets it to the same action as the help key, which also ends the pause. */
+  onHelpClose: () => void = () => { this.toggleHelp(); };
 
   /** Attach live graphics & simulator settings panel into the H menu's Settings tab. */
   setSettingsPanel(panelEl: HTMLElement): void {
     const mount = this.el.help?.querySelector('#h-settings-mount');
     if (!mount) return;
     mount.replaceChildren(panelEl);
+  }
+
+  /** Attach the joystick setup page into the H menu's Joystick tab. */
+  setJoystickPanel(panelEl: HTMLElement): void {
+    this.el.help?.querySelector('#h-joystick-mount')?.replaceChildren(panelEl);
+  }
+
+  /** Attach the flying lesson's on/off switch above the key list. */
+  setTutorialSwitch(el: HTMLElement): void {
+    this.el.help?.querySelector('#h-tutorial-mount')?.replaceChildren(el);
+  }
+
+  /** Whether the player is looking at the joystick setup page now. */
+  isJoystickTabOpen(): boolean {
+    return this.isHelpOpen() && this.el.help!.querySelector<HTMLElement>('#h-pane-joystick')?.hidden === false;
   }
 
   /** The key list shown with H: every key the sim already acts on, read from the Strike Fighters 2 key map. */
@@ -113,18 +129,21 @@ export class Hud {
         <h2>${esc(this.spec.name)} · Iceland 1986</h2>
         <div class="help-tabs" role="tablist">
           <button id="h-tab-controls" type="button" class="help-tab on" role="tab" aria-selected="true">Controls</button>
+          <button id="h-tab-joystick" type="button" class="help-tab" role="tab" aria-selected="false">Joystick</button>
           <button id="h-tab-settings" type="button" class="help-tab" role="tab" aria-selected="false">Settings &amp; Graphics</button>
         </div>
         <button id="h-help-close" type="button" class="help-close">Close (${k('help')})</button>
       </div>
       <div id="h-pane-controls">
+        <div id="h-tutorial-mount"></div>
         <table>${rows.join('')}</table>
-        <p><b>Flight, Lights & Autopilot:</b> release parking brake (${k('parkingBrake')}), ${k('throttleReheat')} full reheat, steer with ${k('rudderLeft')}/${k('rudderRight')}, rotate gently (${k('pitchUp')}) ~140 kt, then ${k('gearToggle')} gear & ${k('flapsRetract')} flaps. Use ${k('speedBrake')} for airbrakes, ${k('navLights')} (or the clickable cockpit NAV LTS switch) to cycle exterior nav/strobe/landing lights (Off / Flash / Steady), ${k('waypointNext')}/${k('waypointPrev')} to cycle route waypoints manually, ${k('autopilot')} for cruise heading/altitude hold, ${k('wingLeveler')} for wing leveler, ${k('tfrToggle')} for Terrain Following Radar, and ${k('eject')} to eject. USB joysticks / HOTAS work automatically.</p>
+        <p><b>Flight, Lights & Autopilot:</b> ${k('throttleReheat')} full reheat (the parking brake lets go by itself), steer with ${k('rudderLeft')}/${k('rudderRight')}, rotate gently (${k('pitchUp')}) ~140 kt, then ${k('gearToggle')} gear & ${k('flapsRetract')} flaps. Use ${k('speedBrake')} for airbrakes, ${k('navLights')} (or the clickable cockpit NAV LTS switch) to cycle exterior nav/strobe/landing lights (Off / Flash / Steady), ${k('waypointNext')}/${k('waypointPrev')} to cycle route waypoints manually, ${k('autopilot')} for cruise heading/altitude hold, ${k('wingLeveler')} for wing leveler, ${k('tfrToggle')} for Terrain Following Radar, and ${k('eject')} to eject. USB joysticks and game controllers work when plugged in; the Joystick tab above sets up axes and buttons.</p>
         <p><b>Views, External Cameras & Padlock:</b> ${k('viewCockpit')} cockpit, ${k('viewCockpitWide')} wide, ${k('viewCockpitNarrow')} gunsight, ${k('viewChase')} chase, ${k('viewRear')} rear nose-on, ${k('viewOrbit')}/${k('viewAircraftPrev')} orbit & cycle wingman/bandit aircraft, ${k('viewGroundNext')}/${k('viewGroundPrev')} cycle Soviet ships & ground targets, ${k('viewFlyby')} fly-by, ${k('viewLosTarget')} target LOS action cam, ${k('viewTargetEnlarged')} target zoom, ${k('viewWeapon')}/${k('viewLosWeapon')} missile & bomb weapon cam, ${k('viewTower')} nearest-airfield tower, ${k('cockpitArt')} HUD-only, and ${k('padlock')} padlock. You can also click any view directly in the bottom Camera Bar.</p>
         <p><b>WSO / RIO, AWACS / GCI, FLIR & Wingman:</b> your AI backseater automatically operates radar, TIALD/FLIR thermal tracking & lasing, ECM (${k('ecmJammer')}), and chaff/flares. Press ${k('radioMenu')} to task your WSO/RIO, AI wingman (VULCAN 2 / DEVIL 2), or press <b>${k('radioMenu')} → 0</b> for NATO AWACS / GCI UHF Radio (<b>MAGIC 01</b> E-3A Sentry / <b>LOKI</b> Rockville GCI: Bogey Dope BRAA, Bullseye Picture, Declare, Vector Home Plate, and Judy).</p>
         <p><b>Weapons:</b> ${k('weaponAaNext')} cycles A/A missiles, ${k('weaponAgNext')} cycles A/G weapons (bombs, Paveway II, Maverick, ALARM, Sea Eagle), ${k('fireWeapon')} fires/drops, and ${k('fireGun')} fires the F-4J's 20mm Vulcan gunpod. ${k('targetAirNext')}/${k('targetAirClosest')} air targets, ${k('targetGroundNext')}/${k('targetGroundClosest')} ground/ship targets, ${k('fuzeToggle')} instant/delay fuze, ${k('rippleNext')}/${k('rippleIntervalNext')} ripple, ${k('skipEncounter')} autopilot skip to IP/RTB, ${k('theaterMap')} theater map, ${k('pause')} pause.</p>
         <p>${k('help')} closes this window (the sim is paused while help is open).</p>
       </div>
+      <div id="h-pane-joystick" hidden><div id="h-joystick-mount"></div></div>
       <div id="h-pane-settings" hidden>
         <p class="help-settings-note">Adjust graphics fidelity, clouds, shadows, ocean, scenery, foliage density, or re-run the GPU hardware test. Changes apply live; close (${k('help')}) to resume flight.</p>
         <div id="h-settings-mount"></div>
@@ -210,17 +229,22 @@ export class Hud {
     flag('sbrk', s.speedBrakePos > 0.05, s.speedBrakePos > 0.8 ? 'AIRBRK OUT' : s.speedBrakePos > 0.05 ? 'AIRBRK ↔' : 'AIRBRK', s.speedBrakePos > 0.05);
     flag('brk', s.lastInput.parkingBrake || s.lastInput.brake > 0.1, s.lastInput.parkingBrake ? 'PARK BRAKE' : 'BRAKE');
     flag('ap', Boolean(ex.autopilot), ex.autopilot || 'AP OFF');
-    flag('ast', s.lastInput.assist, s.lastInput.assist ? 'ASSIST ON' : 'ASSIST OFF', !s.lastInput.assist);
+    flag('ast', s.lastInput.assist, s.lastInput.assist ? (s.lastInput.fullEnvelope ? 'ASSIST FULL' : 'ASSIST ON') : 'ASSIST OFF', !s.lastInput.assist);
     flag('ab', s.engines.some((e) => e.reheat > 0.05), 'REHEAT');
 
     const warns: string[] = [];
     if (!d.weightOnWheels) {
-      if (d.alpha / DEG > this.spec.aero.alphaStallDeg * 0.85) warns.push('STALL');
+      if (spinWarning(s)) warns.push('SPIN: LET GO OF THE STICK');
+      else if (d.alpha / DEG > this.spec.aero.alphaStallDeg * 0.85) warns.push('STALL');
+      else if (slowWarning(s, this.spec)) warns.push('TOO SLOW');
       if (s.gearPos < 0.5 && d.altitudeAgl < 300 && d.cas < 130) warns.push('GEAR');
       if (d.verticalSpeed < -12 && d.altitudeAgl < 250) warns.push('PULL UP');
     }
+    if (d.icingSeverity > 0.12 && !d.antiIceOn) {
+      warns.push(d.icingSeverity > 0.45 ? 'AIRFRAME ICE — ACCELERATE OR LOWER FLAPS (BLC)' : 'ICE ACCRETION');
+    }
     if (s.lastInput.assist && s.lastInput.throttle > s.throttleLimit + 0.01) warns.push('SPEED LIMITER');
-    if (overspeedWarning(s, this.spec)) warns.push(s.overstress > 0.02 ? `OVERSPEED  AIRFRAME ${Math.round(s.overstress * 100)}% USED` : 'OVERSPEED');
+    if (overspeedWarning(s, this.spec)) warns.push('OVERSPEED');
     const heat = heatWarningText(this.spec.propulsion.heatSoak, s.heatSoak, s.heatMinutesLeft, s.heatLimited);
     if (heat) warns.push(heat);
     if (ex.damage) warns.unshift(...ex.damage);
@@ -231,10 +255,14 @@ export class Hud {
     const banner = s.crashed ? `CRASHED — ${s.crashed}  ·  press ${k('endMission')} to end mission`
       : ex.paused ? `PAUSED  ·  ${k('pause')} to resume`
       : ex.demo ? 'DEMO take-off  ·  press any flight key to take over'
-      : parked ? `Click the view first.  ${k('parkingBrake')} = release parking brake  ·  ${k('throttleReheat')} = full reheat  ·  ${k('help')} = all controls` : '';
+      : parked ? `Click the view first.  ${k('throttleReheat')} = full power and go  ·  ${k('throttleUp')} = throttle up slowly  ·  ${k('help')} = all controls` : '';
     set('banner', banner);
     this.el.banner!.className = s.crashed ? 'crash' : '';
-    set('corner', `${ex.weather ? ex.weather + '  ·  ' : ''}${ex.cameraMode} cam  ·  ${ex.fps.toFixed(0)} fps  ·  sim ${ex.simRate.toFixed(1)}×${ex.warp !== 1 ? '  ·  warp ' + ex.warp : ''}  ·  ${ex.buildId}  ·  ${k('help')} = help`);
+    const rwyTag = (d.weightOnWheels || d.altitudeAgl < 300) && d.runwayCondition !== 'dry'
+      ? `  ·  RWY ${d.runwayCondition.toUpperCase()}`
+      : '';
+    const oatTag = `OAT ${d.oatC >= 0 ? '+' : ''}${d.oatC.toFixed(0)}°C`;
+    set('corner', `${ex.weather ? ex.weather + '  ·  ' : ''}${oatTag}${rwyTag}  ·  ${ex.cameraMode} cam  ·  ${ex.fps.toFixed(0)} fps  ·  sim ${ex.simRate.toFixed(1)}×${ex.warp !== 1 ? '  ·  warp ' + ex.warp : ''}  ·  ${ex.buildId}  ·  ${k('help')} = help`);
   }
 
   private drawAdi(s: SimState): void {

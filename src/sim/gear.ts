@@ -21,6 +21,38 @@ export interface GearUnitState {
   touchdownSink: number;
 }
 
+/** Operational condition of a paved or gravel runway/taxiway surface. */
+export type RunwaySurfaceCondition = 'dry' | 'wet' | 'slush' | 'icy';
+
+/** Weather-driven braking/steering friction & rolling drag modifiers for runway surfaces. */
+export interface RunwaySurfaceModifiers {
+  condition: RunwaySurfaceCondition;
+  frictionScale: number;
+  rollingExtra: number;
+}
+
+/**
+ * Derive runway surface braking/steering friction modifiers from precipitation rate,
+ * ambient surface temperature (°C), and standing wetness (0..1).
+ */
+export function runwaySurfaceFromWeather(
+  precipRate: number,
+  surfaceTempC: number,
+  standingWetness = 0,
+): RunwaySurfaceModifiers {
+  const wetness = clamp(Math.max(precipRate, standingWetness), 0, 1);
+  if (wetness < 0.08) {
+    return { condition: 'dry', frictionScale: 1.0, rollingExtra: 0 };
+  }
+  if (surfaceTempC < -1.5) {
+    return { condition: 'icy', frictionScale: 0.38, rollingExtra: 0.006 };
+  }
+  if (surfaceTempC <= 1.5) {
+    return { condition: 'slush', frictionScale: 0.54, rollingExtra: 0.014 };
+  }
+  return { condition: 'wet', frictionScale: 0.72, rollingExtra: 0.004 };
+}
+
 export interface GearInput {
   pos: Vec3;
   vel: Vec3;
@@ -32,6 +64,10 @@ export interface GearInput {
   brakeRight: number;
   /** Nose wheel angle in radians, positive = nose wheel points right. */
   steer: number;
+  /** Optional weather-driven runway surface friction multiplier (1 = dry). */
+  surfaceFrictionScale?: number;
+  /** Optional weather-driven rolling drag increment (0 = dry). */
+  surfaceRollingExtra?: number;
 }
 
 export interface GearResult {
@@ -120,13 +156,16 @@ export function computeGear(spec: AircraftSpec, world: World, inp: GearInput, pr
     const vS = dot(vc, sT);
 
     const surface = world.surfaceAt(full.x, full.y);
+    const applyRunwayWeather = surface.kind === 'asphalt' || surface.kind === 'gravel';
+    const wxFrictionScale = applyRunwayWeather ? (inp.surfaceFrictionScale ?? 1) : 1;
+    const wxRollingExtra = applyRunwayWeather ? (inp.surfaceRollingExtra ?? 0) : 0;
     const brake = u.brake === 'left' ? inp.brakeLeft : u.brake === 'right' ? inp.brakeRight : 0;
-    const muRoll = u.rollingResistance + surface.rollingExtra;
+    const muRoll = u.rollingResistance + surface.rollingExtra + wxRollingExtra;
     const muBrake = brake * spec.gear.wheelBrakeFriction;
-    const muLimit = u.lateralFriction * surface.frictionScale;
+    const muLimit = u.lateralFriction * surface.frictionScale * wxFrictionScale;
 
     // Longitudinal: rolling resistance plus braking, always opposing the motion. Smoothed near zero speed.
-    let fx = -fn * (muRoll + muBrake * surface.frictionScale) * Math.tanh(vL / 0.4);
+    let fx = -fn * (muRoll + muBrake * surface.frictionScale * wxFrictionScale) * Math.tanh(vL / 0.4);
     // Lateral: grows with slip angle and saturates at the friction limit.
     const slip = vS / Math.sqrt(vL * vL + 0.25);
     let fs = -fn * muLimit * Math.tanh(6 * slip);

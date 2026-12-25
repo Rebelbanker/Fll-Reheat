@@ -39,28 +39,29 @@ try {
     await page.waitForFunction('window.__sf2 && window.__sf2.ready', { timeout: 180000 });
     return page;
   };
+  const ownTrail = (page) => page.evaluate(() => window.__sf2.contrails.field.outlook('me')?.strength ?? 0);
   const shown = (page) => page.evaluate(() => window.__sf2.airfx());
 
   // 1. A trail at 30,000 ft in damp air.
   let page = await open('at=keflavik&alt=30000&weather=fair&warp=8&hud=0&cam=orbit&yaw=100&pitch=5&dist=230&fov=60');
   await sleep(14000);
-  let a = await shown(page);
-  check(a.contrail > 0.3, `a trail forms at 30,000 ft (strength ${a.contrail.toFixed(2)})`);
+  let trail = await ownTrail(page);
+  check(trail > 0.3, `a trail forms at 30,000 ft (strength ${trail.toFixed(2)})`);
   await page.screenshot({ path: `${OUT}/air-contrail.png` });
   await page.close();
 
   // 2. None low down.
   page = await open('at=keflavik&alt=1500&weather=overcast&warp=8&hud=0&cam=orbit&yaw=120&pitch=8&dist=60');
   await sleep(5000);
-  a = await shown(page);
-  check(a.contrail === 0, 'no trail at 1,500 ft');
+  trail = await ownTrail(page);
+  check(trail === 0, 'no trail at 1,500 ft');
   await page.close();
 
   // 3. Wingtip vapour in a hard turn, in damp air.
   page = await open('at=keflavik&alt=5000&weather=fair&warp=4&hud=0&cam=orbit&yaw=130&pitch=-8&dist=60&fov=60');
   await page.evaluate(() => window.__sf2.airfx.setDebug({ nz: 5.5, humidity: 0.95 }));
   await sleep(9000);
-  a = await shown(page);
+  let a = await shown(page);
   check(a.vortex > 0.5, `vapour streams from the wingtips at 5.5 g in damp air (${a.vortex.toFixed(2)})`);
   await page.screenshot({ path: `${OUT}/air-vortex.png` });
   await page.close();

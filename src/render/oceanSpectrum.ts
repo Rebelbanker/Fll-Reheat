@@ -32,27 +32,44 @@ export interface SeaState {
 /** Beaufort number -> middle of its wind-speed range in m/s (Bf 0 is calm, Bf 12 is hurricane). */
 export const BEAUFORT_MS = [0.1, 1.0, 2.4, 4.4, 6.7, 9.3, 12.5, 15.5, 19.0, 23.0, 27.5, 32.0, 36.0];
 
+export interface SeaStateOptions {
+  /** Angular offset of swell relative to local wind direction in degrees (default -35°). */
+  swellOffsetDeg?: number;
+  /** Minimum baseline ocean swell height in metres (default 0.7 m North Atlantic; 0 for enclosed seas). */
+  minSwellHsM?: number;
+  /** Multiplier on swell height (default 1.0; < 0.4 for sheltered seas like Persian Gulf / Baltic). */
+  swellScale?: number;
+}
+
 /**
- * A North Atlantic default for a given wind force: wind from the west-south-west (the prevailing direction round Iceland), and a
- * swell from a little north of that which grows with the wind but never vanishes, because an ocean swell outlives the wind that made it.
+ * Derive a sea state for a given wind force and prevailing wind bearing (default 250° WSW North Atlantic).
+ * Sheltered theaters can pass `opts` (e.g. `minSwellHsM: 0, swellScale: 0.35`) to avoid open-ocean Atlantic swell.
  */
-export function seaStateFromBeaufort(beaufort: number, windFromDeg = 250): SeaState {
+export function seaStateFromBeaufort(beaufort: number, windFromDeg = 250, opts?: SeaStateOptions): SeaState {
   const bf = Math.max(0, Math.min(12, beaufort));
   const lo = Math.floor(bf);
   const hi = Math.min(12, lo + 1);
   const windMs = BEAUFORT_MS[lo]! + (BEAUFORT_MS[hi]! - BEAUFORT_MS[lo]!) * (bf - lo);
+  const minSwell = opts?.minSwellHsM ?? 0.7;
+  const swellScale = opts?.swellScale ?? 1.0;
+  const swellOffset = opts?.swellOffsetDeg ?? -35;
   return {
     windMs,
     windFromDeg,
-    swellHsM: Math.min(6, 0.7 + 0.28 * bf),
+    swellHsM: Math.min(6, (minSwell + 0.28 * bf) * swellScale),
     swellPeriodS: 9 + Math.min(5, bf * 0.5),
-    swellFromDeg: windFromDeg - 35,
+    swellFromDeg: windFromDeg + swellOffset,
   };
 }
 
+/** Monahan's law for whitecaps, share = FOAM_LAW x wind^FOAM_POWER, and the most foam a sea is given. */
+export const FOAM_LAW = 3.84e-6;
+export const FOAM_POWER = 3.41;
+export const FOAM_COVER_MAX = 0.5;
+
 /** Share of the sea surface covered by foam (fresh whitecaps plus the foam they leave behind) at a wind speed. */
 export function foamCoverage(windMs: number): number {
-  return Math.min(0.3, 1.6 * 3.84e-6 * Math.pow(Math.max(windMs, 0), 3.41));
+  return Math.min(FOAM_COVER_MAX, 1.6 * FOAM_LAW * Math.pow(Math.max(windMs, 0), FOAM_POWER));
 }
 
 /** Foam left behind a breaking crest: how long ago a crest may have passed, and how much foam is still there. */
@@ -60,13 +77,8 @@ export const FOAM_TRAIL_S = [0, 0.9, 1.8] as const;
 export const FOAM_TRAIL_WEIGHT = [1, 0.6, 0.35] as const;
 /** Half-width of the foam edge, in Jacobian units. */
 export const FOAM_SOFT = 0.16;
-/** How the shader turns foam strength into visible foam: strength x (BASE + GAIN x bubble texture), then a soft cut between LO and HI. */
-export const FOAM_TEX_BASE = 0.5;
-export const FOAM_TEX_GAIN = 1.7;
-export const FOAM_GATE_LO = 0.1;
-export const FOAM_GATE_HI = 0.55;
-/** Typical value of the bubble texture, used where the model has no texture (tests, calibration). */
-export const FOAM_TEX_MEAN = 0.45;
+/** Foam strength is multiplied by this before it is drawn, so patches fill in instead of showing only their rims. */
+export const FOAM_BOOST = 2;
 
 export interface WaveTable {
   count: number;
@@ -299,14 +311,17 @@ export function foamFromJacobian(jac: readonly [number, number, number], thresho
   return foam;
 }
 
-/** The shader's last step: foam strength and the bubble texture's value (0..1) -> how white the pixel gets (0..1). */
-export function foamVisible(strength: number, tex: number): number {
-  return smoothstep(FOAM_GATE_LO, FOAM_GATE_HI, Math.min(Math.max(strength * (FOAM_TEX_BASE + FOAM_TEX_GAIN * tex), 0), 1.3));
+/**
+ * How much of the water a foam strength covers (0..1). The shader draws it by letting the foam picture through where it is brighter than
+ * 1 - strength; that picture has every brightness equally often, so on average exactly this share of the pixels turns white.
+ */
+export function foamVisible(strength: number): number {
+  return Math.min(Math.max(strength * FOAM_BOOST, 0), 1);
 }
 
-/** How white the sea is at a point (an average bubble texture stands in for the real one). */
+/** How white the sea is at a point (averaged over the foam picture). */
 export function foamAt(table: WaveTable, x: number, z: number, t: number): number {
-  return foamVisible(foamFromJacobian(waveField(table, x, z, t).jacobian, table.foamThreshold), FOAM_TEX_MEAN);
+  return foamVisible(foamFromJacobian(waveField(table, x, z, t).jacobian, table.foamThreshold));
 }
 
 /** Finds the Jacobian threshold at which the average visible foam over a patch of sea equals the target coverage. */
@@ -324,7 +339,7 @@ function calibrateFoam(table: WaveTable): number {
   for (let iter = 0; iter < 30; iter++) {
     const mid = (lo + hi) / 2;
     let mean = 0;
-    for (const j of samples) mean += foamVisible(foamFromJacobian(j, mid), FOAM_TEX_MEAN);
+    for (const j of samples) mean += foamVisible(foamFromJacobian(j, mid));
     mean /= samples.length;
     if (mean < table.foamTarget) lo = mid;
     else hi = mid;

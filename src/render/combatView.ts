@@ -22,6 +22,7 @@ import { StrikeView } from './strikeView';
 import { DamageView } from './damageView';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { MissileTrailSystem } from './missileTrail';
+import { AIRCRAFT_LOD, chooseUnitTier, dotRangeM, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
 import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 
 // What the engagement looks like (build W3 + documentary DCS VFX upgrade):
@@ -98,8 +99,65 @@ class FlareCores {
   }
 }
 
+const DOT_MAX = 128;
+
+/**
+ * Far aircraft drawn as dark specks (build U1): what a jet looks like a few km out, fading into the haze with distance.
+ * One instanced sprite for all of them, so far aircraft cost one draw call in total.
+ */
+class AircraftDots {
+  readonly points: Sprite;
+  private readonly pos = new Float32Array(DOT_MAX * 3);
+  private readonly alpha = new Float32Array(DOT_MAX);
+  private readonly posAttr: InstancedBufferAttribute;
+  private readonly alphaAttr: InstancedBufferAttribute;
+  private readonly mat: PointsNodeMaterial;
+
+  constructor() {
+    this.posAttr = new InstancedBufferAttribute(this.pos, 3);
+    this.alphaAttr = new InstancedBufferAttribute(this.alpha, 1);
+    const aPos = vec3(instancedBufferAttribute(this.posAttr));
+    const aAlpha = float(instancedBufferAttribute(this.alphaAttr));
+    this.mat = new PointsNodeMaterial({ sizeAttenuation: false, transparent: true, depthWrite: false, fog: false });
+    this.mat.positionNode = aPos;
+    this.mat.sizeNode = vec2(select(aAlpha.greaterThan(0.0), float(2.6), float(0.0)));
+    this.mat.fragmentNode = Fn(() => {
+      const c = uv().sub(0.5);
+      const d = dot(c, c).mul(4.0);
+      Discard(d.greaterThan(1.0).or(aAlpha.lessThanEqual(0.0)));
+      const edge = float(1.0).sub(smoothstep(0.35, 1.0, d));
+      return vec4(srgbToLinearNode(vec3(0.16, 0.17, 0.19)), aAlpha.mul(edge));
+    })();
+    this.points = new Sprite(this.mat);
+    this.points.count = DOT_MAX;
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 13;
+  }
+
+  set(items: ReadonlyArray<{ p: Vector3; alpha: number }>): void {
+    this.alpha.fill(0);
+    const n = Math.min(items.length, DOT_MAX);
+    for (let i = 0; i < n; i++) {
+      const it = items[i]!;
+      this.pos[i * 3] = it.p.x;
+      this.pos[i * 3 + 1] = it.p.y;
+      this.pos[i * 3 + 2] = it.p.z;
+      this.alpha[i] = it.alpha;
+    }
+    this.posAttr.needsUpdate = true;
+    this.alphaAttr.needsUpdate = true;
+  }
+}
+
 interface TargetDraw {
   root: Group;
+  /** The aircraft's own model (drawn up close). */
+  full: Object3D | null;
+  /** All its parts merged into one mesh (drawn at middle distance); null if it has none. */
+  low: Mesh | null;
+  /** Largest dimension (m), for the level choice. */
+  sizeM: number;
+  tier: UnitLodTier;
   crashedAt: number | null;
   /** Volumetric Mach-diamond afterburner plumes at each exhaust nozzle. */
   reheatPlumes: RocketMotorMesh[];
@@ -122,6 +180,8 @@ export class CombatView {
   private readonly flares = new FlareCores();
   /** Cannon tracers in flight (build D1). */
   private readonly tracers = new FlareCores();
+  private readonly dots = new AircraftDots();
+  private readonly dotItems: Array<{ p: Vector3; alpha: number }> = [];
   private readonly damageView = new DamageView({
     smoke: (p, nowS, life, size, shade) => (shade > 0.3 ? this.vapour : this.smoke).add(p, nowS, life, size, shade),
     vapour: (p, nowS, life, size, shade) => this.vapour.add(p, nowS, life, size, shade),
@@ -176,6 +236,7 @@ export class CombatView {
       this.sparks.mesh,
       this.flares.points,
       this.tracers.points,
+      this.dots.points,
       this.explosions.group,
       this.strikeView.group,
       this.ejectionView.group,
@@ -233,6 +294,15 @@ export class CombatView {
     this.resetTargets();
   }
 
+  setDrawnLift(fn: (x: number, y: number) => number): void {
+    this.strikeView.setDrawnLift(fn);
+  }
+
+  /** Provide the terrain elevation sampler for ground vehicle pitch/roll slope conformation. */
+  setGroundAt(fn: ((x: number, y: number) => number) | null): void {
+    this.strikeView.setGroundAt(fn);
+  }
+
   /** Update Soviet warship AAA/CIWS tracers and proximity-fuzed flak bursts. */
   updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
     this.strikeView.updateNavalFire(projectiles, bursts, nowS);
@@ -263,12 +333,15 @@ export class CombatView {
     if (d) return d;
     const root = new Group();
     const tpl = this.templates.get(t.data.id);
+    let full: Object3D | null = null;
     if (tpl) {
-      root.add(tpl.clone());
+      full = tpl.clone();
+      root.add(full);
     } else {
       const simple = buildSimpleAircraftMesh(t.data.id);
       if (simple) {
-        root.add(simple.group);
+        full = simple.group;
+        root.add(full);
       } else {
         // No model of its own (the drone): an orange dart the size of the target.
         const dart = new Mesh(new ConeGeometry(0.8, 7, 8), new MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.6 }));
@@ -277,6 +350,10 @@ export class CombatView {
       }
     }
     this.group.add(root);
+    // Distance levels (build U1): one merged mesh of the same model for middle distance, made once per aircraft kind.
+    const low = full ? makeLowMesh(`aircraft:${t.data.id}:${tpl ? 'model' : 'simple'}`, full) : null;
+    if (low) root.add(low);
+    const sizeM = full ? objectSizeM(full) : 8;
     // Attach additive supersonic afterburner reheat cones at each engine exhaust nozzle (body [fwd, right, down] -> model [right, -down, -fwd])
     const exhaustBody: Array<readonly [number, number, number]> =
       t.data.enginesM && t.data.enginesM.length > 0
@@ -293,7 +370,7 @@ export class CombatView {
       root.add(plume.group);
       reheatPlumes.push(plume);
     }
-    d = { root, crashedAt: null, reheatPlumes, exhaustBody };
+    d = { root, full, low, sizeM, tier: 'full', crashedAt: null, reheatPlumes, exhaustBody };
     this.drawn.set(t.id, d);
     return d;
   }
@@ -334,6 +411,7 @@ export class CombatView {
     if (emit) this.lastEmit = nowS;
     // Targets.
     const liveTargets = new Set<string>();
+    this.dotItems.length = 0;
     for (const t of eng.targets) {
       liveTargets.add(t.id);
       const d = this.targetRoot(t);
@@ -347,6 +425,20 @@ export class CombatView {
       const e = t.entity;
       toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
       this.curvePos(d.root.position);
+      // Distance level: full model, merged low mesh, a dot, or nothing (it is still simulated and sensed either way).
+      const distM = d.root.position.distanceTo(camera.position);
+      d.tier = chooseUnitTier(d.tier, pixelsAcross(d.sizeM, distM, pxScale), distM, d.sizeM, AIRCRAFT_LOD);
+      if (d.tier === 'low' && !d.low) d.tier = 'full';
+      if (d.full) d.full.visible = d.tier === 'full';
+      if (d.low) d.low.visible = d.tier === 'low';
+      if (d.tier === 'dot' || d.tier === 'hidden') {
+        d.root.visible = false;
+        if (d.tier === 'dot') {
+          const reach = dotRangeM(d.sizeM, AIRCRAFT_LOD);
+          const fade = Math.min(1, Math.max(0, (reach - distM) / (reach * 0.35)));
+          this.dotItems.push({ p: d.root.position.clone(), alpha: 0.85 * fade });
+        }
+      }
       modelOrientation(e.q, d.root.quaternion);
 
       // Supersonic volumetric Mach-diamond afterburner reheat plumes & smoky 1980s Soviet turbofan exhaust!
@@ -403,6 +495,7 @@ export class CombatView {
       tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: 0.5 });
     }
     this.tracers.set(tr, pxScale);
+    this.dots.set(this.dotItems);
     // Missiles (player, RAF escort & Soviet A/A + A/G missiles + SAMs): PBR airframe, volumetric Mach-diamond rocket motor plume,
     // blazing HDR nozzle star core, and continuous turbulent curling 1980s solid-propellant smoke ribbons!
     for (const [id, d] of this.drawn) {
@@ -560,7 +653,7 @@ export class CombatView {
     for (const id of this.chaffSeen.keys()) if (!liveChaff.has(id)) this.chaffSeen.delete(id);
     this.flares.set(cores, pxScale);
     this.explosions.update(nowS);
-    this.strikeView.update(nowS, ahead, this.lastCamX, this.lastCamZ);
+    this.strikeView.update(nowS, ahead, this.lastCamX, this.lastCamZ, { pos: camera.position, pxScale });
     this.missileTrails.update(nowS);
     this.smoke.update(nowS);
     this.vapour.update(nowS);

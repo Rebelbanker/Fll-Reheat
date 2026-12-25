@@ -25,7 +25,8 @@ export interface RwrThreat {
 }
 
 function emitterMeta(t: GroundTarget): { symbol: string; rangeM: number; lockRangeM: number } | null {
-  if (t.destroyed || t.burning || t.withdrawing || t.type.faction === 'nato') return null;
+  // Only Soviet radars are known to the receiver: not NATO's, and not the dummies on our own weapons range, which transmit nothing.
+  if (t.destroyed || t.burning || t.withdrawing || t.type.faction !== 'soviet') return null;
   const id = t.type.id;
   const ship = SOVIET_VESSEL_SPECS[id];
   if (ship) {
@@ -34,7 +35,8 @@ function emitterMeta(t: GroundTarget): { symbol: string; rangeM: number; lockRan
   }
   if (id === 'sa-13-telar') return null; // Passive IR SHORAD: zero RF emission!
   if (id === 'sa-10-radar' || id === 'sa-10-tel') return { symbol: '10', rangeM: 140_000, lockRangeM: 75_000 };
-  if (id === 'sa-11-radar' || id === 'sa-11-telar') return { symbol: '11', rangeM: 85_000, lockRangeM: 32_000 };
+  if (id === 'sa-11-radar') return { symbol: '11', rangeM: 85_000, lockRangeM: 0 }; // Snow Drift only searches; each launcher has its own radar to lock on with
+  if (id === 'sa-11-telar') return { symbol: '11', rangeM: 85_000, lockRangeM: 32_000 };
   if (id === 'sa-6-radar' || id === 'sa-6-tel') return { symbol: '6', rangeM: 70_000, lockRangeM: 24_000 };
   if (id === 'sa-8-telar') return { symbol: '8', rangeM: 35_000, lockRangeM: 12_000 };
   if (id === 'zsu-23-4') return { symbol: 'A', rangeM: 18_000, lockRangeM: 4_000 };

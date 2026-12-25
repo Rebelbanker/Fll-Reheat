@@ -169,6 +169,19 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       g.add(dish);
       return g;
     }
+    case 'btr-zd': {
+      // Paratroop BTR-D carrier with a twin ZU-23 on its roof
+      addTracks(g, W, H, L);
+      g.add(box(W * 0.86, H * 0.44, L * 0.90, hullMat, 0, H * 0.40, 0));
+      g.add(box(0.9, 0.35, 1.1, trimMat, 0, H * 0.70, 0.3));
+      for (const sx of [-0.22, 0.22]) {
+        const b = new Mesh(new CylinderGeometry(0.04, 0.05, 2.2, 6).rotateX(Math.PI / 2), M.dark);
+        b.position.set(sx, H * 0.88, -0.8);
+        b.rotation.x = 0.35;
+        g.add(b);
+      }
+      return g;
+    }
     case 'ewr-bar-lock':
     case 'ewr-spoon-rest': {
       // Strategic EWR radar site
@@ -241,6 +254,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
     // ---- Armor, IFVs, APCs, Artillery & Trucks ----
     case 't-80bv':
     case 't-72b':
+    case 't-55a':
     case 'scorpion': {
       addTracks(g, W, H, L);
       g.add(box(W * 0.86, H * 0.44, L * 0.88, hullMat, 0, H * 0.38, 0));
@@ -273,6 +287,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       g.add(barrel);
       return g;
     }
+    case 'bmd-1':
     case 'bmd-2':
     case 'bmp-2':
     case 'm113': {
@@ -299,6 +314,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       return g;
     }
     case 'btr-80':
+    case 'btr-60pb':
     case 'lav-25': {
       // 8x8 wheeled APC / recon
       g.add(box(W * 0.86, H * 0.52, L * 0.92, hullMat, 0, H * 0.46, 0));
@@ -309,6 +325,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
       g.add(gun);
       return g;
     }
+    case 'spg-2s1':
     case 'spg-2s3':
     case 'm109': {
       addTracks(g, W, H, L);

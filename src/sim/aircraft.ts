@@ -66,6 +66,29 @@ export interface CrashPoint {
   posM: Vec3Tuple;
 }
 
+/** One part of an aircraft in the part-by-part flight model (aeroParts.ts). Coefficients are on the whole aircraft's wing area. */
+export interface AeroPart {
+  name: string;
+  cl0: number;
+  cl0Mach?: Table;
+  /** Lift slope per radian, with an optional multiplier against Mach. */
+  clAlpha: number;
+  clAlphaMach?: Table;
+  clMax?: number;
+  alphaStallDeg?: number;
+  alphaMaxDeg?: number;
+  cd0: number;
+  cd0Mach?: Table;
+  /** Drag due to lift at 4 degrees of angle of attack, with optional multipliers against Mach and against angle of attack (degrees). */
+  cdLift: number;
+  cdLiftMach?: Table;
+  cdLiftAlpha?: Table;
+  cm0: number;
+  /** Where the part's lift acts, metres ahead of the centre of gravity (negative = behind), and the same against Mach. */
+  armM: number;
+  armMach?: Table;
+}
+
 export interface AircraftSpec {
   schemaVersion: 1;
   id: string;
@@ -87,12 +110,33 @@ export interface AircraftSpec {
     heightM: number;
   };
   aero: {
+    /** Part-by-part flight model, used for Strike Fighters 2 aircraft (aeroParts.ts). Missing = the whole-aircraft model below. */
+    parts?: AeroPart[];
     alphaZeroDeg: number;
     clAlphaPerRad: Table;
+    /** Vortex lift factor against Mach (slim deltas). Missing = none. */
+    vortexLift?: Table;
+    /** Blown flaps: the share of the flap lift (dCl) with the engines at idle and at full dry power. Missing = the same at any power. */
+    flapBlow?: { idle: number; full: number };
     alphaStallDeg: number;
     stallBlendDeg: number;
     cd0: Table;
     inducedK: Table;
+    /** Behaviour near and past the stall (departure.ts). Missing = the simple stall only. Angles of attack in degrees, clean of ice. */
+    highAlpha?: {
+      /** Shaking starts and reaches full strength. */
+      buffetDeg: [number, number];
+      /** The nose starts to lose its hold on the airflow, and has lost it. */
+      departDeg: [number, number];
+      /** Yaw rate a full spin settles at, degrees per second. */
+      spinRateDegPerS: number;
+      /** How strongly a spin holds the nose up, as a pitching moment coefficient. */
+      spinPitchUp: number;
+      /** Extra degrees of angle of attack the flight computer allows in full-envelope mode. */
+      fullEnvelopeExtraDeg: number;
+    };
+    /** Extra drag in hard turns: k times the square of the wing lift coefficient above fromCl. Missing = none. */
+    inducedHard?: { fromCl: number; k: number };
     cdGear: number;
     flaps: FlapSetting[];
     cyBetaPerRad: number;
@@ -112,6 +156,8 @@ export interface AircraftSpec {
     cnDeltaRPerRad: number;
   };
   propulsion: {
+    /** Strike Fighters 2 engine: sea-level thrust times a table against height (metres) and one against Mach, in place of the intake model. */
+    sf2Thrust?: { altitudeM: Table; dryMach: Table; wetMach: Table };
     engineCount: number;
     lateralOffsetM: number;
     dryThrustSeaLevelN: number;
@@ -173,7 +219,10 @@ export interface AircraftSpec {
     flapRatePerS: number;
   };
   assist: {
+    /** Most g with nothing carried, and (optional) with a heavy load; heavyStoresKg is the weight of stores that counts as heavy (gLoad.ts). */
     nzMax: number;
+    nzMaxHeavy?: number;
+    heavyStoresKg?: number;
     nzMin: number;
     alphaLimitDeg: number;
     rollRateMaxDegPerS: number;
@@ -200,10 +249,8 @@ export interface AircraftSpec {
   };
   limits: {
     machMax: number;
-    /** Structural speed limit, knots indicated (calibrated), the same at every height. A placard limit a pilot can exceed in an emergency (structure.ts). */
+    /** Speed limit, knots indicated (calibrated), the same at every height. Past it the OVERSPEED warning comes on; nothing breaks (structure.ts). */
     vmoKias: number;
-    /** What happens past vmoKias: the airframe breaks up in `failTimeS` seconds at `excessFrac` over the limit, faster the further over. */
-    overstress: { excessFrac: number; failTimeS: number };
     maxTouchdownSinkMs: number;
     maxGearSpeedMs: number;
   };

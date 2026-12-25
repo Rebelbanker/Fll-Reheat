@@ -27,6 +27,7 @@
     "type": "blast-frag",
     "totalMassKg": 200,
     "explosiveKgTnt": 95,
+    "submunitions": 147,
     "fragments": { "count": 14700, "massG": 8, "speedMs": 2200 }
   },
   "fuze": {

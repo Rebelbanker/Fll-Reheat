@@ -354,6 +354,14 @@ export class CrewComms {
     this.enqueueSpeech(callout);
   }
 
+  /** Say something on the intercom without a line of text, for words that already stand elsewhere on the screen. Silent unless all voices are on. */
+  speakOnly(callsign: string, spoken: string, nowMs: number): void {
+    if (!this.audioEnabled || this.voiceMode !== 'all') return;
+    const callout: WsoCallout = { callsign, text: '', spoken, priority: 'normal' };
+    this.playSquelch(classifyCallsignChannel(callsign), false, nowMs);
+    this.enqueueSpeech(callout);
+  }
+
   private playSquelch(ch: RadioChannel, urgent: boolean, nowMs: number): void {
     if (!urgent && nowMs - this.lastSquelchMs < 240) return;
     this.lastSquelchMs = nowMs;

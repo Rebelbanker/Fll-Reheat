@@ -21,7 +21,7 @@ export const NATO_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'nato-radome',
     radarName: 'AN/FPS-93A (Iceland IADS)',
     mastHeightM: 24,
-    maxRangeM: 320_000,
+    maxRangeM: 389_000,
     refRangeM: 160_000,
     scanPeriodS: 10.0,
     clutterElevDeg: 1.8,
@@ -36,12 +36,13 @@ export const NATO_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ihawk-radar',
     radarName: 'AN/MPQ-46/50 I-HAWK PAR',
     mastHeightM: 8,
-    maxRangeM: 75_000,
-    refRangeM: 52_000,
+    maxRangeM: 100_000,
+    refRangeM: 65_000,
+    // 2026-12-18 range review: refRangeM raised from 52 km to the published look-up figure; clutter losses raised 3.9 dB so low-level detection stays as before.
     scanPeriodS: 6.0,
     clutterElevDeg: 2.0,
-    seaClutterLossDb: 7,
-    groundClutterLossDb: 13,
+    seaClutterLossDb: 10.9,
+    groundClutterLossDb: 16.9,
     multipathAltM: 55,
     minAltM: 18,
     notchMs: 18,
@@ -162,6 +163,8 @@ export class NatoIads {
   private readonly contactSweeps = new Map<string, { hits: number; firstS: number; lastS: number }>();
   private scanAccumS = 0;
 
+  constructor(private readonly radarSpecs: Readonly<Record<string, NavalRadarSpec>> = NATO_RADAR_SPECS) {}
+
   reset(): void {
     this.channels.clear();
     this.sweepState.clear();
@@ -229,10 +232,10 @@ export class NatoIads {
       redAgl.set(ac.id, Math.max(0, ac.obj.pos.z - gnd));
     }
 
-    // 1. Fixed NATO Ground Radars (AN/FPS-93A Radomes + AN/MPQ-46/50 I-HAWK radars)
+    // 1. Fixed Blue Ground Radars (theater-configured radar specs; defaults to 1986 AN/FPS-93A + I-HAWK)
     for (const g of ground) {
       if (g.destroyed || g.burning || g.withdrawing || g.type.faction !== 'nato') continue;
-      const spec = NATO_RADAR_SPECS[g.type.id];
+      const spec = this.radarSpecs[g.type.id];
       if (!spec) continue;
 
       let sw = this.sweepState.get(g.uid);

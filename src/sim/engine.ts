@@ -81,6 +81,10 @@ export function intakeState(spec: AircraftSpec, air: AirState, mach: number): In
   };
 }
 
+/** Height in the standard atmosphere, metres, for a static pressure ratio. */
+export const pressureAltitudeM = (delta: number): number =>
+  delta > 0.22336 ? 44_330.8 * (1 - Math.pow(delta, 0.190263)) : 11_000 - 6_341.6 * Math.log(Math.max(delta, 1e-4) / 0.22336);
+
 /**
  * Fills in thrust and fuel flow for the current spool state. Call after stepEngine.
  *
@@ -95,8 +99,10 @@ export function computeEngineOutput(spec: AircraftSpec, e: EngineState, air: Air
   const drop = p.heatSoak.limiterDropK * clamp((heat - 0.9) / 0.1, 0, 1);
   const limiter = clamp((p.inletTempFadeEndK - drop - ik.totalTempK) / (p.inletTempFadeEndK - p.inletTempFadeStartK), p.inletTempFadeFloor, 1);
   const base = ik.deltaT2 * lapse * limiter;
-  const dryMax = p.dryThrustSeaLevelN * base * lookup(p.thrustPerPtDry, mach);
-  const reheatMax = p.reheatThrustSeaLevelN * base * lookup(p.thrustPerPtReheat, mach);
+  const t = p.sf2Thrust;
+  const thin = t ? lookup(t.altitudeM, pressureAltitudeM(air.delta)) * limiter : 0;
+  const dryMax = p.dryThrustSeaLevelN * (t ? thin * lookup(t.dryMach, mach) : base * lookup(p.thrustPerPtDry, mach));
+  const reheatMax = p.reheatThrustSeaLevelN * (t ? thin * lookup(t.wetMach, mach) : base * lookup(p.thrustPerPtReheat, mach));
   const spool = clamp((e.n - N_IDLE) / (1 - N_IDLE), 0, 1);
   const fraction = p.idleThrustFraction + (1 - p.idleThrustFraction) * Math.pow(spool, 1.5);
   const bleed = 1 - flapEffect(spec, flapPos).thrustLoss;

@@ -1,8 +1,73 @@
 import {
   DirectionalLight, PCFSoftShadowMap, type DirectionalLightShadow, type Material, type Mesh, type Object3D, type Vector3,
 } from 'three';
-import type { WebGPURenderer } from 'three/webgpu';
+import type { NodeBuilder, WebGPURenderer } from 'three/webgpu';
+import { Fn, type float, lightShadowMatrix, normalWorld, reference, renderGroup, shadowPositionWorld, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+
+/** The parts of three.js r180's ShadowNode and CSMShadowNode that its types leave out. */
+interface CascadeNode {
+  _node: unknown;
+  light: DirectionalLight;
+  shadow: DirectionalLightShadow;
+  depthLayer: number;
+  shadowMap: ShadowTarget;
+  setupShadowPosition(builder: NodeBuilder): void;
+  setupRenderTarget(shadow: DirectionalLightShadow, builder: NodeBuilder): { shadowMap: ShadowTarget; depthTexture: unknown };
+  setupShadowCoord(builder: NodeBuilder, position: unknown): unknown;
+  getShadowFilterFn(type: number): unknown;
+  setupShadowFilter(builder: NodeBuilder, inputs: Record<string, unknown>): unknown;
+  setup(builder: NodeBuilder): unknown;
+}
+type CsmInternals = { camera: unknown; _shadowNodes: CascadeNode[]; _init(builder: NodeBuilder): void };
+type ReceivedShadow = (shadow: unknown) => unknown;
+type ShadowTarget = NonNullable<DirectionalLightShadow['map']>;
+
+/**
+ * How much sun reaches a spot past one shadow map, from the map's depths alone.
+ *
+ * ShadowNode.setupShadow of three.js r180 also samples the map's colour picture, which only matters behind tinted glass. That costs every ground shader a
+ * second sampler per map. With three maps the ground at the Keflavik airfield needed 17, and a graphics chip allows 16: the whole world went black as soon
+ * as the sun was high enough for shadows.
+ */
+function depthOnlyShadow(c: CascadeNode, builder: NodeBuilder): unknown {
+  const { light, shadow, depthLayer } = c;
+  const { depthTexture, shadowMap } = c.setupRenderTarget(shadow, builder);
+  shadow.camera.updateProjectionMatrix();
+  const normalBias = (reference('normalBias', 'float', shadow) as unknown as { setGroup(g: unknown): ReturnType<typeof float> }).setGroup(renderGroup);
+  const position = lightShadowMatrix(light).mul(shadowPositionWorld.add(normalWorld.mul(normalBias)));
+  const shadowCoord = c.setupShadowCoord(builder, position);
+  const filterFn = c.getShadowFilterFn((builder.renderer as unknown as WebGPURenderer).shadowMap.type ?? PCFSoftShadowMap);
+  c.shadowMap = shadowMap;
+  shadow.map = shadowMap;
+  const open = c.setupShadowFilter(builder, { filterFn, shadowTexture: shadowMap.texture, depthTexture, shadowCoord, shadow, depthLayer });
+  return vec4(vec3(open as ReturnType<typeof float>), 1);
+}
+
+/**
+ * Cascaded sun shadows that also let the ground's own shading of the sun (clouds and hills, `material.receivedShadowNode`) work at every distance.
+ *
+ * In three.js r180 each cascade applies `receivedShadowNode` for itself and the cascade set never does. Past the last cascade (0.9 to 4 km out) nothing
+ * applied it, so all ground beyond stood in full sun: cloud and mountain shadows there showed only as a blue tint of the ground colour. Here the
+ * cascades return the bare shadow map and the set applies the material's node once, to the whole result.
+ */
+export class GroundAwareCsmNode extends CSMShadowNode {
+  override setup(builder: NodeBuilder): never {
+    const self = this as unknown as CsmInternals;
+    if (self.camera === null) self._init(builder);
+    for (const c of self._shadowNodes) {
+      c.setup = (b: NodeBuilder) =>
+        Fn(() => {
+          c.setupShadowPosition(b);
+          c._node ??= depthOnlyShadow(c, b);
+          return c._node as never;
+        })();
+    }
+    const mapped = (super.setup as unknown as (b: NodeBuilder) => unknown).call(this, builder);
+    const received = (builder as unknown as { material: { receivedShadowNode?: ReceivedShadow | null } }).material.receivedShadowNode;
+    return (received ? received(mapped) : mapped) as never;
+  }
+}
 
 /**
  * Cascaded shadow maps (CSMShadowNode) driven from the scene sun:
@@ -114,7 +179,7 @@ export class SunShadow {
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = quality === 'high' || quality === 'ultra' ? 2.2 : 1.5;
 
-    const csm = new CSMShadowNode(this.sun, {
+    const csm = new GroundAwareCsmNode(this.sun, {
       cascades: cfg.cascades,
       maxFar: cfg.maxFar,
       mode: 'practical',

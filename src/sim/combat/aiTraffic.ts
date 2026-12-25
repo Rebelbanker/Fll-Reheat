@@ -123,6 +123,8 @@ export function buildCampaignAirTraffic(opts: {
   playerAircraftId?: string;
   eastContested: boolean;
   kievAlive: boolean;
+  /** Kiev's jets in the air (2 when missing); four puts a second pair low over the landing side. */
+  kievJets?: number;
   fleetPos: { x: number; y: number } | null;
   sovietAirheadPos: { x: number; y: number } | null;
   sovietAirheadStage?: 'none' | 'seized' | 'supplying' | 'fighter-ops' | 'cratered';
@@ -403,6 +405,7 @@ export function buildCampaignAirTraffic(opts: {
     const cy = carrierCap ? carrierCap.y : opts.fleetPos.y + 1_500;
     add('yak-38', 'red', '279th OKShAP Fleet CAP Lead', 'FORGER 1', 325, cx - 2_200, cy + 2_200, 180, 12_000, 2900, 3000);
     add('yak-38', 'red', '279th OKShAP Fleet CAP Wing', 'FORGER 2', 325, cx - 3_200, cy + 1_200, 180, 12_000, 3050, 2400);
+    if ((opts.kievJets ?? 2) >= 4) addPair('yak-38', 'Landing Area CAP', 'FORGER', 325, cx - 9_000, cy + 6_000, 270, 12_000, 1800, 1000);
     add('ka-27', 'red', 'Kiev OTH Radar / ASW', 'HELIX 04', 110, opts.fleetPos.x - 8_000, opts.fleetPos.y - 3_500, 270, 16_000, 650, 2000);
   }
 
@@ -435,8 +438,8 @@ export function buildCampaignAirTraffic(opts: {
   }
 
   // 8. AIRFIELD-GATED & PROGRESSIVE CAP-ZONE Soviet Tactical Air:
-  //    Kola is 1,100 NM away! 'seized' has NO fighters yet; 'supplying' unlocks Su-25/Mi-24V/MiG-23MLD;
-  //    'fighter-ops' unlocks full Su-27S & MiG-29 CAP (+ MiG-31 Foxhound if Akureyri BIAR is held!)
+  //    Kola is 1,100 NM away! 'seized' has NO fighters yet; 'supplying' and
+  //    'fighter-ops' bring what the theater pack bases there (`airheadAir`; `sovietAir` holds the counts, and 0 never flies),
   //    advancing safely westward with the live Soviet CAP ring while staying clear of Western NATO I-HAWK belts.
   const stage = opts.sovietAirheadStage ?? 'fighter-ops';
   const ferryCap = opts.sovietCapZones?.find((z) => z.tier === 'ferry');
@@ -459,6 +462,8 @@ export function buildCampaignAirTraffic(opts: {
         const bx = barrierCap ? barrierCap.x : 185_000;
         const by = barrierCap ? barrierCap.y : 175_000;
         addPair('mig-31', 'BIAR High-Alt Interceptor', 'FOXHOUND', 440, bx, by, 240, 92_000, 8800, 12_000, 'BIAR');
+      } else if ((opts.sovietAir?.['mig-31'] ?? 0) > 0) {
+        addPair('mig-31', 'Airhead High-Alt CAP', 'FOXHOUND', 440, fx + 6_000, fy + 8_000, 250, 72_000, 8800, 12_000);
       }
     }
   }

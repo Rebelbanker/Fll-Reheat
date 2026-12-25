@@ -10,12 +10,17 @@ import sys
 import time
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from common import bbox_latlon  # noqa: E402
 from duck import BUILDINGS, connect  # noqa: E402
 
 out = sys.argv[1]
 con = connect()
 t0 = time.time()
-where = "bbox.xmin > -25 AND bbox.xmax < -12.9 AND bbox.ymin > 63.2 AND bbox.ymax < 66.7 AND coalesce(is_underground, false) = false"
+xmin, xmax, ymin, ymax = bbox_latlon()
+where = (
+    f"bbox.xmin > {xmin} AND bbox.xmax < {xmax} AND bbox.ymin > {ymin} AND bbox.ymax < {ymax} "
+    "AND coalesce(is_underground, false) = false"
+)
 try:
     geom = "ST_AsWKB(geometry)"
     con.execute(f"SELECT {geom} FROM read_parquet('{BUILDINGS}', hive_partitioning=1) LIMIT 1")

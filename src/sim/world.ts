@@ -277,14 +277,17 @@ export class RunwaySet {
   }
 }
 
-/** Real terrain from a height tile (or any height field), with each runway strip flattened to its published elevations. */
-export function makeTerrainWorld(source: Dem | HeightField, runways: RunwaySpec | readonly RunwaySpec[], wind: Vec3 | WindFunction = { x: 0, y: 0, z: 0 }): World {
+/**
+ * Real terrain from a height tile (or any height field), with each runway strip flattened to its published elevations.
+ * `pavingAt`: the hard ground beside the runways (taxiways and ramps).
+ */
+export function makeTerrainWorld(source: Dem | HeightField, runways: RunwaySpec | readonly RunwaySpec[], wind: Vec3 | WindFunction = { x: 0, y: 0, z: 0 }, pavingAt?: (x: number, y: number) => RunwaySurface | null): World {
   const set = new RunwaySet(Array.isArray(runways) ? (runways as readonly RunwaySpec[]) : [runways as RunwaySpec]);
   const field: HeightField = 'heightAt' in source ? source : demField(source);
   const height = (x: number, y: number): number => set.levelled(x, y, field.heightAt(x, y));
   const surfaceAt = (x: number, y: number): SurfaceProps => {
     if (height(x, y) <= 0.3 && field.heightAt(x, y) <= 0.3) return WATER;
-    const paving = set.pavingAt(x, y);
+    const paving = set.pavingAt(x, y) ?? pavingAt?.(x, y) ?? null;
     return paving ? runwaySurfaceProps(paving) : ROUGH;
   };
   const world: World = {

@@ -19,13 +19,19 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (  # noqa: E402
-    COARSE_CELLS, COARSE_M, H_OFFSET, H_STEP, IMG_BORDER, IMG_PX, ORIGIN_LAT, ORIGIN_LON, OV_PX, POST_M, POSTS, TILE_M, X0, Y1, NX, NY,
+    COARSE_CELLS, COARSE_M, H_OFFSET, H_STEP, IMG_BORDER, IMG_PX, ORIGIN_LAT, ORIGIN_LON, OV_PX, POST_M, POSTS, THEATER_ID, TILE_M, X0, Y1, NX, NY,
     read_blob, write_blob,
+)
+
+TERRAIN_CREDIT = (
+    "Terrain: IslandsDEM 20 m, National Land Survey of Iceland (Landmaelingar Islands), CC BY 4.0."
+    if THEATER_ID == "iceland-1986"
+    else "Terrain: Copernicus DEM GLO-30 (30 m), European Union / European Space Agency, Airbus Defence and Space."
 )
 
 CREDITS = [
     "Satellite imagery: Sentinel-2 cloudless 2024 by EOX IT Services GmbH (https://s2maps.eu), contains modified Copernicus Sentinel data 2024, CC BY-NC-SA 4.0.",
-    "Terrain: IslandsDEM 20 m, National Land Survey of Iceland (Landmaelingar Islands), CC BY 4.0.",
+    TERRAIN_CREDIT,
     "Buildings: Overture Maps Foundation buildings theme (OpenStreetMap contributors, Microsoft, Google Open Buildings and others), ODbL.",
     "Roads: Overture Maps Foundation transportation theme (OpenStreetMap contributors), ODbL.",
     "Ground cover: ESA WorldCover 10 m 2021 v200, CC BY 4.0 (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.",

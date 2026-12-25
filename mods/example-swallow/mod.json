@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "name": "Example: Swallow (Strike Fighters 2 layout)",
+  "author": "the game's own example",
+  "version": "1.0",
+  "description": "An invented jet written the way Strike Fighters 2 aircraft files are laid out, to show that they can be dropped in."
+}

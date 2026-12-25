@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENRY",
+  "name": "Moss Airport, Rygge",
+  "referencePoint": {
+    "lat": 59.378778,
+    "lon": 10.785455,
+    "elevationM": 50.1
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 45,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2441,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 59.383714,
+          "lon": 10.766286,
+          "xM": 8473.3,
+          "yM": -57040.0,
+          "elevationM": 50.9
+        },
+        {
+          "id": "30",
+          "lat": 59.37384,
+          "lon": 10.80462,
+          "xM": 10655.1,
+          "yM": -58134.4,
+          "elevationM": 49.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

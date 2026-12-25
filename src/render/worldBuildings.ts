@@ -3,7 +3,7 @@ import {
 } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  abs, attribute, cameraPosition, clamp, dot, float, floor, Fn, fract, length, max, mix, normalGeometry, positionGeometry, positionLocal, positionWorld,
+  abs, attribute, cameraPosition, clamp, dot, float, floor, Fn, fract, length, max, min, mix, normalGeometry, positionGeometry, positionWorld,
   sin, smoothstep, step, uniform, varyingProperty, vec2, vec3, vertexColor,
 } from 'three/tsl';
 import type { World } from '../sim';
@@ -15,6 +15,7 @@ import {
 import type { LoadedWorld } from '../world/loadWorld';
 import { SKY_LIGHT } from './sky';
 import { applyPlanetCurvatureInstancedNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
@@ -48,10 +49,15 @@ interface Batch {
   visible: boolean;
   /** 0 = near shadow-casting pool (inside CSM reach), 1 = far non-shadow pool. */
   shadowTier: 0 | 1;
+  /** Holds long buildings, which are fitted to the ground as drawn; `spacing` = the height spacing they were last fitted to. */
+  long: boolean;
+  spacing: number;
 }
 
 interface BuildingPool {
   mesh: InstancedMesh;
+  /** Chimneys, porches and roof plant of the near buildings: the same instances, but they throw no shadow (that would draw them four times a frame). */
+  parts: InstancedMesh | null;
   geo: BufferGeometry;
   cap: number;
   metaAttr: InstancedBufferAttribute;
@@ -63,12 +69,79 @@ interface Binned {
   batches: Batch[];
 }
 
+/** Paint, as linear colours: houses, sheds and halls, front doors, chimneys. The first entries are the common ones, so they are listed more than once. */
+const WHITE = [0.40, 0.40, 0.385] as const;
+const CREAM = [0.37, 0.33, 0.245] as const;
+const HOUSE_WALLS = [
+  WHITE, CREAM, [0.24, 0.24, 0.235], WHITE, [0.36, 0.28, 0.12], [0.15, 0.235, 0.32], WHITE, [0.19, 0.28, 0.215], [0.165, 0.045, 0.035], CREAM, [0.30, 0.19, 0.115], [0.09, 0.115, 0.15],
+] as const;
+const SHED_WALLS = [
+  [0.27, 0.28, 0.285], WHITE, [0.09, 0.165, 0.27], [0.20, 0.205, 0.21], CREAM, [0.14, 0.055, 0.045], [0.10, 0.18, 0.135], [0.115, 0.12, 0.13],
+] as const;
+const DOORS = [[0.20, 0.045, 0.03], [0.045, 0.09, 0.17], [0.11, 0.065, 0.035], [0.05, 0.12, 0.075], [0.38, 0.38, 0.37]] as const;
+const CHIMNEYS = [[0.20, 0.20, 0.195], [0.21, 0.09, 0.06], [0.34, 0.33, 0.31]] as const;
+
 export interface BuildingStats {
   tilesBinned: number;
   batches: number;
   batchesVisible: number;
   instancesVisible: number;
   trianglesVisible: number;
+}
+
+/**
+ * Small parts that make a building more than a box: chimneys, porches, dormers, plant on flat roofs. Each corner is an anchor on the unit building plus an
+ * offset in metres, so a chimney is a chimney's size on a cottage and on a barn. The shader leaves parts out by the building's size and its own number.
+ */
+export const PART = { body: 0, chimney: 1, porch: 2, dormer: 3, plant: 4 } as const;
+
+interface Part {
+  id: number;
+  /** Anchor in the unit building (x along, y up, z across). */
+  at: [number, number, number];
+  /** Metres: from, to. */
+  from: [number, number, number];
+  to: [number, number, number];
+  /** Top slopes down toward +z by this many metres. */
+  slope?: number;
+}
+
+const HOUSE_PARTS: readonly Part[] = [
+  { id: PART.chimney, at: [0.22, 1, 0.0], from: [-0.35, -0.7, -0.3], to: [0.35, 0.75, 0.3] },
+  { id: PART.porch, at: [-0.18, 0, 0.5], from: [-1.3, 0, -0.1], to: [1.3, 3.5, 1.5], slope: 0.5 },
+  { id: PART.dormer, at: [0.05, 0.8, 0.27], from: [-1.4, -0.9, -1.2], to: [1.4, 0.75, 1.1], slope: 0.25 },
+];
+const BOX_PARTS: readonly Part[] = [
+  { id: PART.plant, at: [-0.22, 1, 0.12], from: [-1.6, -0.5, -1.2], to: [1.6, 1.5, 1.2] },
+  { id: PART.plant, at: [0.27, 1, -0.16], from: [-1.0, -0.5, -1.0], to: [1.0, 1.0, 1.0] },
+  { id: PART.chimney, at: [0.05, 1, 0.22], from: [-2.2, -0.5, -1.4], to: [2.2, 2.5, 1.4] },
+];
+
+/** A building's own shape (or none) and small parts, in one geometry. */
+export function withParts(base: BufferGeometry | null, parts: readonly Part[]): BufferGeometry {
+  const get = (n: string): number[] => (base ? Array.from(base.getAttribute(n).array as Float32Array) : []);
+  const [pos, nor, col] = [get('position'), get('normal'), get('color')];
+  const own: number[] = new Array((pos.length / 3) * 4).fill(0);
+  for (const { id, at, from, to, slope = 0 } of parts) {
+    const p = (x: number, y: number, z: number): number[] => [x ? to[0] : from[0], (y ? to[1] : from[1]) - (y && z ? slope : 0), z ? to[2] : from[2]];
+    const face = (a: number[], b: number[], c: number[], d: number[], n: number[]): void => {
+      for (const v of [a, b, c, a, c, d]) {
+        pos.push(...at);
+        nor.push(...n);
+        col.push(1, 1, 1);
+        own.push(v[0]!, v[1]!, v[2]!, id);
+      }
+    };
+    const k = Math.hypot(slope, to[2] - from[2]);
+    face(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1), [0, 0, 1]);
+    face(p(1, 0, 0), p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), [0, 0, -1]);
+    face(p(1, 0, 1), p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), [1, 0, 0]);
+    face(p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0), [-1, 0, 0]);
+    face(p(0, 1, 1), p(1, 1, 1), p(1, 1, 0), p(0, 1, 0), [0, (to[2] - from[2]) / k, slope / k]);
+  }
+  const g = finish(pos, nor, col);
+  g.setAttribute('aPart', new BufferAttribute(new Float32Array(own), 4));
+  return g;
 }
 
 /** A unit box standing on y = 0 with a recessed flat roof deck and perimeter concrete parapet so roofs read with real architectural depth. */
@@ -164,9 +237,51 @@ export interface AirfieldZone {
   radiusM: number;
 }
 
+/** Buildings longer than this (metres) are fitted to the slope they stand on. */
+const SLOPE_FIT_M = 24;
+
+export interface DrawnGround {
+  /** Spacing in metres of the heights the tile is drawn from close up, 0 = the simulation's own ground. */
+  drawnSpacing(tileKey: number): number;
+  /** Height the ground is drawn at, null = the simulation's own ground. */
+  drawnHeight(x: number, y: number): number | null;
+}
+
+/** Visits points under a building `len` by `wid` metres at (x, y), its long side along (c, s): corners, sides and inside, some 10 m apart. */
+export function forFootprint(x: number, y: number, c: number, s: number, len: number, wid: number, visit: (x: number, y: number) => void): void {
+  const nu = Math.min(Math.max(Math.ceil(len / 10), 2), 16);
+  const nv = Math.min(Math.max(Math.ceil(wid / 10), 2), 16);
+  for (let i = 0; i <= nu; i++) {
+    for (let j = 0; j <= nv; j++) {
+      const u = i / nu - 0.5;
+      const v = j / nv - 0.5;
+      visit(x + c * len * u - s * wid * v, y + s * len * u + c * wid * v);
+    }
+  }
+}
+
+/**
+ * Lowest wall and wall height of a building on uneven ground: down to the lowest ground, the roof at least half a building above the highest.
+ * Heights further off than the building could stand on are ignored: they come from the coarse map while the fine one is still loading.
+ */
+export function fitToSlope(ground: number, height: number, around: readonly number[], len: number): { bottom: number; height: number } {
+  let low = ground;
+  let high = ground;
+  for (const h of around) {
+    if (!(Math.abs(h - ground) < len * 0.35)) continue;
+    low = Math.min(low, h);
+    high = Math.max(high, h);
+  }
+  const top = Math.max(ground + height, high + height * 0.5);
+  return { bottom: low, height: top - low };
+}
+
 export class WorldBuildings {
   readonly group = new Group();
-  private geometries: [BufferGeometry, BufferGeometry] = [buildingBoxGeometry(), buildingHouseGeometry()];
+  /** Box and house, then the small parts of each. */
+  private geometries: [BufferGeometry, BufferGeometry, BufferGeometry, BufferGeometry] = [
+    withParts(buildingBoxGeometry(), []), withParts(buildingHouseGeometry(), []), withParts(null, BOX_PARTS), withParts(null, HOUSE_PARTS),
+  ];
   private material: MeshStandardNodeMaterial;
   private nightUniform = uniform(0);
   private tilesByKey = new Map<number, BuildingTile>();
@@ -193,11 +308,25 @@ export class WorldBuildings {
 
     const bldMeta = attribute('aBldMeta', 'vec4');
     const bldXZ = attribute('aBldXZ', 'vec2');
-    const bldLocalM = positionGeometry.mul(bldMeta.xyz).toVarying('vBldLocalM');
+    const part = attribute('aPart', 'vec4') as unknown as TslVal;
+    const seedOf = (k: number): TslVal => fract(bldMeta.w.mul(k)) as unknown as TslVal;
+    // Which parts this building has: chimneys on most houses, porches and dormers on some, plant only on big flat roofs, stair heads on tall blocks.
+    const is = (id: number): TslVal => step(abs(part.w.sub(id)), 0.5) as unknown as TslVal;
+    const small = step(bldMeta.x, 24.0).mul(step(6.5, bldMeta.x)).mul(step(5.0, bldMeta.z));
+    const flatRoof = step(15.0, bldMeta.x).mul(step(9.0, bldMeta.z));
+    const has = is(PART.body)
+      .add(is(PART.chimney).mul(step(abs(positionGeometry.z), 0.01).mul(small).mul(step(seedOf(17.3), 0.7)).add(float(1).sub(step(abs(positionGeometry.z), 0.01)).mul(flatRoof).mul(step(9.0, bldMeta.y)))))
+      .add(is(PART.porch).mul(small).mul(step(seedOf(31.7), 0.45)))
+      .add(is(PART.dormer).mul(small).mul(step(5.5, bldMeta.y)).mul(step(seedOf(47.9), 0.35)))
+      .add(is(PART.plant).mul(flatRoof));
+    const bldUnit = mix(vec3(0, 0.3, 0), positionGeometry.add(part.xyz.div(bldMeta.xyz)), min(has, 1.0));
+    const vPart = part.w.toVarying('vBldPart');
+    const bldLocalM = positionGeometry.mul(bldMeta.xyz).add(part.xyz).toVarying('vBldLocalM');
     // Unscaled object-space normal keeps pitched roofs (~0.83) cleanly distinct from flat roofs (1.0) regardless of building width/height ratio.
     const bldNorm = normalGeometry.toVarying('vBldNorm');
     const bldY01 = positionGeometry.y.toVarying('vBldY01');
-    const bldSeed = bldMeta.w.toVarying('vBldSeed');
+    // Rounded: carried from the corners to a pixel the number changes in its last digits, and the random picks below would turn that into speckles.
+    const bldSeed = floor(bldMeta.w.toVarying('vBldSeed').mul(1024.0).add(0.5)).div(1024.0);
     const instCol = varyingProperty('vec3', 'vInstanceColor');
 
     const isRoof = smoothstep(0.30, 0.50, bldNorm.y);
@@ -214,18 +343,30 @@ export class WorldBuildings {
     const wallV = bldLocalM.y;
     const isPlinth = float(1.0).sub(smoothstep(0.45, 0.85, wallV));
     const wallWeather = mix(0.88, 1.08, gnoise2Node(vec2(wallU.div(3.8).add(bldSeed.mul(13.0)), wallV.div(3.2))));
+    const bldRel = positionWorld.sub(cameraPosition);
+    const bldDist = length(bldRel);
+    const isBody = step(vPart, 0.5);
+    /** Picks from a list by this building's own number. */
+    const pick = (list: ReadonlyArray<readonly [number, number, number]>, r: TslVal): TslVal => {
+      let c: TslVal = vec3(...list[0]!) as unknown as TslVal;
+      for (let i = 1; i < list.length; i++) c = mix(c, vec3(...list[i]!), step(i / list.length, r)) as unknown as TslVal;
+      return c;
+    };
+    const own = (k: number): TslVal => fract(bldSeed.mul(k)) as unknown as TslVal;
     const floorJoint = smoothstep(0.90, 0.98, abs(sin(wallV.mul(Math.PI / 3.0)))).mul(0.07);
-    const resWall = mix(
-      mix(vec3(0.22, 0.21, 0.195), vec3(0.18, 0.19, 0.195), smoothstep(0.15, 0.40, bldSeed)),
-      mix(vec3(0.20, 0.185, 0.16), mix(vec3(0.12, 0.13, 0.14), vec3(0.16, 0.13, 0.105), smoothstep(0.80, 0.95, bldSeed)), smoothstep(0.60, 0.80, bldSeed)),
-      smoothstep(0.40, 0.60, bldSeed),
-    );
-    const comWall = mix(
-      mix(vec3(0.15, 0.16, 0.17), vec3(0.195, 0.195, 0.205), smoothstep(0.25, 0.60, bldSeed)),
-      vec3(0.09, 0.10, 0.115),
-      smoothstep(0.68, 0.86, bldSeed),
-    );
-    const wallCol = mix(resWall, comWall, isLarge)
+    // Icelandic houses: painted concrete or corrugated iron, mostly white and cream, some in clear colours, with white corner boards.
+    const resWall = pick(HOUSE_WALLS, own(3.17));
+    const comWall = pick(SHED_WALLS, own(5.71));
+    const wallHalf = abs(bldNorm.x).greaterThan(0.5).select(bldMeta.z, bldMeta.x).mul(0.5);
+    const isIron = step(own(11.3), 0.5).mul(isBody);
+    const closeUp = float(1.0).sub(smoothstep(120.0, 420.0, bldDist));
+    const ironRib = sin(wallU.mul(26.0)).mul(0.10).mul(closeUp).mul(max(isIron, isLarge.mul(step(0.4, own(7.9)))));
+    const cornerBoard = step(wallHalf.sub(0.16), abs(wallU)).mul(isIron).mul(float(1.0).sub(isLarge));
+    // Dark under the eaves of a house and under the coping of a flat roof.
+    const underRoof = mix(1.0, 0.62, smoothstep(0.55, 0.0, bldMeta.y.mul(float(0.655)).sub(wallV).abs()).mul(step(bldY01, 0.66)));
+    const wallCol = mix(mix(resWall, vec3(0.40, 0.40, 0.385), cornerBoard), comWall, isLarge)
+      .mul(float(1.0).add(ironRib))
+      .mul(underRoof)
       .mul(mix(1.0, 0.58, isPlinth))
       .mul(float(1.0).sub(floorJoint))
       .mul(wallWeather)
@@ -233,52 +374,82 @@ export class WorldBuildings {
 
     // Pitched corrugated steel roofs: rich weathered Icelandic oxide-red, Nordic blue, slate, spruce green, galvanized grey
     const roofLuma = dot(instCol, vec3(0.299, 0.587, 0.114));
-    const roofMuted = mix(vec3(roofLuma), instCol, 0.68).mul(0.44);
+    const roofMuted = mix(vec3(roofLuma), instCol, 1.08).max(0.01).mul(0.50);
     const rib = sin(bldLocalM.x.mul(18.0)).mul(0.055).mul(isPitchedRoof);
     const pitchedRoofCol = roofMuted.mul(float(1.0).add(rib)).mul(mix(0.86, 1.06, gnoise2Node(bldLocalM.xz.div(4.5).add(bldSeed.mul(17.0)))));
 
     // Flat tar/EPDM/gravel decks with rooftop HVAC/skylight details inside recessed rim; concrete parapet rim above y = 0.975
     const roofCell = floor(bldLocalM.xz.div(5.5));
-    const roofPatchHash = fract(sin(dot(roofCell.add(vec2(bldSeed.mul(41.0), bldSeed.mul(17.0))), vec2(127.1, 311.7))).mul(43758.5453));
+    const roofPatchHash = fract(sin(dot(roofCell.add(vec2(bldSeed.mul(41.0), bldSeed.mul(17.0))), vec2(127.1, 311.7))).mul(437.585));
     const tarBase = mix(vec3(0.075, 0.080, 0.085), vec3(0.115, 0.115, 0.110), fract(bldSeed.mul(7.3)));
     const hvacPatch = mix(tarBase, vec3(0.17, 0.18, 0.185), smoothstep(0.84, 0.94, roofPatchHash));
     const isParapet = smoothstep(0.972, 0.985, bldY01);
     const flatRoofCol = mix(hvacPatch, vec3(0.21, 0.22, 0.21), isParapet).mul(mix(0.90, 1.08, gnoise2Node(bldLocalM.xz.div(3.2))));
 
     // Architectural window bays strictly on walls below eave/parapet, avoiding blank warehouse facades on ~55% of large sheds
-    const winUv = vec2(wallU.div(2.75), wallV.sub(0.95).div(2.95));
+    const winUv = vec2(wallU.div(mix(2.3, 3.7, own(9.1))).add(0.5), wallV.sub(0.95).div(2.95));
     const winCell = floor(winUv);
     const winF = fract(winUv);
     const maxWinY = mix(float(0.58), float(0.88), isTallBlock);
     const allowWarehouseWin = float(1.0).sub(isLarge.mul(step(0.45, bldSeed)));
     const winZone = step(1.0, wallV).mul(step(bldY01, maxWinY)).mul(isWall).mul(allowWarehouseWin);
-    const inFrame = step(0.24, winF.x).mul(step(winF.x, 0.76)).mul(step(0.22, winF.y)).mul(step(winF.y, 0.77)).mul(winZone);
-    const inPane = step(0.30, winF.x).mul(step(winF.x, 0.70)).mul(step(0.28, winF.y)).mul(step(winF.y, 0.72)).mul(winZone);
-    const winHash = fract(sin(dot(winCell.add(vec2(bldSeed.mul(53.0), bldSeed.mul(19.0))), vec2(127.1, 311.7))).mul(43758.5453));
+    const inFrame = isBody.mul(step(0.24, winF.x)).mul(step(winF.x, 0.76)).mul(step(0.22, winF.y)).mul(step(winF.y, 0.77)).mul(winZone);
+    const inPane = isBody.mul(step(0.30, winF.x)).mul(step(winF.x, 0.70)).mul(step(0.28, winF.y)).mul(step(winF.y, 0.72)).mul(winZone);
+    const winHash = fract(sin(dot(winCell.add(vec2(bldSeed.mul(53.0), bldSeed.mul(19.0))), vec2(127.1, 311.7))).mul(437.585));
+    // One cell in five on the ground floor of a house is its door; big sheds have wide roller doors.
+    const isDoorCell = step(0.8, fract(winHash.mul(7.7))).mul(step(winCell.y, 0.5)).mul(step(-0.5, winCell.y)).mul(float(1.0).sub(isLarge)).mul(isWall).mul(isBody);
+    const door = isDoorCell.mul(step(0.32, winF.x)).mul(step(winF.x, 0.68)).mul(step(winF.y, 0.72)).mul(step(0.4, wallV));
+    const gateU = fract(wallU.div(8.0).add(0.5));
+    const gate = isLarge.mul(isWall).mul(isBody).mul(step(0.45, bldSeed)).mul(step(0.24, gateU)).mul(step(gateU, 0.76)).mul(step(wallV, 5.0)).mul(step(0.55, fract(sin(floor(wallU.div(8.0).add(0.5)).add(bldSeed.mul(91.0)).mul(57.3)).mul(437.585))));
     const winLit = inPane.mul(step(0.52, winHash)).mul(nightU);
 
-    const facadeBase = mix(mix(wallCol, flatRoofCol, isFlatRoof), pitchedRoofCol, isPitchedRoof).mul(geoShade);
-    const withFrame = mix(facadeBase, vec3(0.72, 0.71, 0.68), inFrame.mul(0.85));
-    const paneCol = mix(vec3(0.08, 0.11, 0.15), vec3(0.11, 0.16, 0.21), winHash);
-    const withWinRgb = mix(withFrame, paneCol, inPane);
+    // Cold iron carries a little frost, so a dark roof is never a black hole at night.
+    const frosted = mix(pitchedRoofCol, vec3(0.80, 0.86, 0.93), climateTslUniforms.roofSnow.min(1.0).mul(0.06));
+    const facadeBase = mix(mix(wallCol, flatRoofCol, isFlatRoof), frosted, isPitchedRoof).mul(geoShade);
+    const doorCol = pick(DOORS, fract(winHash.mul(13.1)) as unknown as TslVal);
+    const gateCol = vec3(0.30, 0.31, 0.32).mul(float(1.0).sub(step(0.86, fract(wallV.mul(1.6))).mul(0.35)));
+    const withFrame = mix(facadeBase, vec3(0.46, 0.455, 0.44), inFrame.mul(0.85));
+    // Glass: dark inside, curtains in some, the top edge in the shade of the wall it is set into.
+    const curtain = step(0.62, winHash).mul(step(0.12, abs(winF.x.sub(0.5)))).mul(0.8);
+    const paneCol = mix(mix(vec3(0.020, 0.027, 0.036), vec3(0.055, 0.075, 0.095), winHash), vec3(0.26, 0.25, 0.23), curtain).mul(mix(1.0, 0.45, smoothstep(0.62, 0.72, winF.y)));
+    const partCol = mix(facadeBase, pick(CHIMNEYS, own(23.9)), step(abs(vPart.sub(PART.chimney)), 0.5).mul(isWall));
+    const withParts = mix(mix(mix(withFrame, partCol, float(1.0).sub(isBody)), doorCol, door), gateCol, gate);
+    const withWinRgb = mix(withParts, paneCol, inPane.mul(float(1.0).sub(door)).mul(float(1.0).sub(gate)));
     const rainWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
-    const desiredRgb = withWinRgb.mul(mix(1.0, 0.78, rainWet.mul(float(0.25).add(isRoof.mul(0.55)))));
+    const roofDrift = gnoise2Node(bldLocalM.xz.div(4.2).add(vec2(bldSeed.mul(19.0), bldSeed.mul(7.0))));
+    const roofSnowBias = mix(float(0.75), float(1.0), isFlatRoof).mul(mix(0.65, 1.0, roofDrift));
+    // Iron roofs over heated rooms shed their snow: some are bare, some keep patches low down, some are still white. Flat roofs keep it all.
+    // It slides off from the ridge down, in tongues a few metres wide, so what is left has a wavy edge across the roof, and one side often clears first.
+    const tongue = (metres: number, k: number): TslVal => {
+      const x = bldLocalM.x.div(metres).add(k);
+      const f = fract(x);
+      const at = (i: TslVal): TslVal => fract(sin(i.mul(12.9898).add(floor(bldSeed.mul(64.0)))).mul(437.585)) as unknown as TslVal;
+      return mix(at(floor(x)), at(floor(x).add(1.0)), f.mul(f).mul(float(3.0).sub(f.mul(2.0)))).sub(0.5) as unknown as TslVal;
+    };
+    const side = step(0.0, bldNorm.z).sub(0.5).mul(own(29.3).sub(0.5));
+    const keeps = own(19.7).mul(1.25).add(side.mul(0.7)).add(roofDrift.sub(0.5).mul(0.30)).add(tongue(2.6, 0).mul(0.16)).add(tongue(1.1, 40).mul(0.025)).add(float(0.83).sub(bldY01).mul(1.5));
+    const pitchedSnow = smoothstep(0.56, 0.60, keeps.mul(climateTslUniforms.roofSnow.add(0.22)));
+    const flatSnow = clamp(climateTslUniforms.roofSnow.mul(1.18).mul(roofSnowBias).sub(0.12), 0.0, 1.0);
+    const roofSnowAmt = isRoof.mul(mix(flatSnow, pitchedSnow.mul(step(0.01, climateTslUniforms.roofSnow)), isPitchedRoof));
+    const snowRoofCol = mix(vec3(0.72, 0.80, 0.90), vec3(0.90, 0.93, 0.97), roofDrift).mul(geoShade);
+    const wettedRgb = withWinRgb.mul(mix(1.0, 0.78, rainWet.mul(float(0.25).add(isRoof.mul(0.55)))));
+    const desiredRgb = mix(wettedRgb, snowRoofCol, roofSnowAmt);
     // Cancel automatic NodeMaterial vInstanceColor multiply so walls, flat roofs & muted pitched roofs render exact desired albedo
     this.material.colorNode = desiredRgb.div(max(instCol, vec3(0.02)));
-    this.material.roughnessNode = mix(
+    const baseRough = mix(
       mix(mix(float(0.84), float(0.48), isPitchedRoof).mul(mix(1.0, 1.80, isFlatRoof)), float(0.12), inPane),
       float(0.22),
       rainWet.mul(isRoof).mul(0.65),
     );
-    this.material.metalnessNode = mix(mix(float(0.04), float(0.36), isPitchedRoof), float(0.65), inPane);
-    const vOcRel = positionWorld.sub(cameraPosition);
-    const bldDist = length(vOcRel);
+    this.material.roughnessNode = mix(baseRough, float(0.54), roofSnowAmt);
+    this.material.metalnessNode = mix(mix(mix(float(0.04), float(0.36), isPitchedRoof), float(0.65), inPane), float(0.02), roofSnowAmt);
+    const vOcRel = bldRel;
     const winDetailFade = float(1.0).sub(smoothstep(1200.0, 4200.0, bldDist));
     const winHorizonFade = float(1.0).sub(smoothstep(6500.0, 14000.0, bldDist));
     this.material.emissiveNode = vec3(1.15, 0.82, 0.42).mul(mix(winZone.mul(0.14).mul(nightU), winLit, winDetailFade).mul(winHorizonFade).mul(1.25));
     const trueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
     const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueY);
-    this.material.positionNode = applyPlanetCurvatureInstancedNode(positionLocal, bldXZ, bldMeta.y);
+    this.material.positionNode = applyPlanetCurvatureInstancedNode(bldUnit, bldXZ, bldMeta.y);
     this.material.receivedShadowNode = Fn(([s]: [TslVal]) => s.mul(mix(0.20, 1.0, groundSun))) as never;
     for (const t of data.buildings) this.tilesByKey.set(data.grid.key(t.tx, t.ty), t);
     const palette = data.grid.index.palette;
@@ -296,6 +467,11 @@ export class WorldBuildings {
     ];
   }
 
+  /** The ground as it is drawn close up (WorldTerrain): finer than the simulation's ground, and what a long building has to fit. */
+  setDrawnGround(source: DrawnGround): void {
+    this.drawn = source;
+  }
+
   /** Set the CSM shadow distance limit so buildings beyond it move into the non-shadow-casting far pool. */
   setShadowRange(rangeM: number): void {
     const next = Math.max(0, rangeM);
@@ -305,15 +481,16 @@ export class WorldBuildings {
   }
 
   private createPool(shape: Shape, cap: number, castShadow: boolean): BuildingPool {
-    const srcGeo = this.geometries[shape];
-    const geo = new BufferGeometry();
-    geo.setAttribute('position', srcGeo.getAttribute('position'));
-    geo.setAttribute('normal', srcGeo.getAttribute('normal'));
-    geo.setAttribute('color', srcGeo.getAttribute('color'));
     const metaAttr = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     const worldXZAttr = new InstancedBufferAttribute(new Float32Array(cap * 2), 2);
-    geo.setAttribute('aBldMeta', metaAttr);
-    geo.setAttribute('aBldXZ', worldXZAttr);
+    const shaped = (srcGeo: BufferGeometry): BufferGeometry => {
+      const g = new BufferGeometry();
+      for (const name of ['position', 'normal', 'color', 'aPart']) g.setAttribute(name, srcGeo.getAttribute(name));
+      g.setAttribute('aBldMeta', metaAttr);
+      g.setAttribute('aBldXZ', worldXZAttr);
+      return g;
+    };
+    const geo = shaped(this.geometries[shape]!);
     const mesh = new InstancedMesh(geo, this.material, cap);
     mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     mesh.count = 0;
@@ -321,7 +498,17 @@ export class WorldBuildings {
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.visible = false;
-    return { mesh, geo, cap, metaAttr, worldXZAttr };
+    let parts: InstancedMesh | null = null;
+    if (castShadow) {
+      parts = new InstancedMesh(shaped(this.geometries[shape + 2]!), this.material, 1);
+      parts.instanceMatrix = mesh.instanceMatrix;
+      parts.instanceColor = mesh.instanceColor;
+      parts.count = 0;
+      parts.receiveShadow = true;
+      parts.frustumCulled = false;
+      mesh.add(parts);
+    }
+    return { mesh, parts, geo, cap, metaAttr, worldXZAttr };
   }
 
   private ensurePoolCap(poolIdx: number, shape: Shape, needed: number): BuildingPool {
@@ -329,6 +516,7 @@ export class WorldBuildings {
     if (needed <= cur.cap) return cur;
     this.group.remove(cur.mesh);
     cur.geo.dispose();
+    cur.parts?.geometry.dispose();
     cur.mesh.dispose();
     const next = this.createPool(shape, Math.max(cur.cap * 2, needed), poolIdx < 2);
     this.pools[poolIdx] = next;
@@ -376,12 +564,16 @@ export class WorldBuildings {
         data: null,
         visible: false,
         shadowTier: 1,
+        long: ids.some((i) => tile.l[i]! * 0.25 > SLOPE_FIT_M),
+        spacing: 0,
       });
     }
     const entry = { tile, batches };
     this.binned.set(key, entry);
     return entry;
   }
+
+  private drawn: DrawnGround | null = null;
 
   private fillData(batch: Batch): BuildingBatchData {
     const { tile, ids } = batch;
@@ -396,14 +588,17 @@ export class WorldBuildings {
     const meta = new Float32Array(n * 4);
     const worldXZ = new Float32Array(n * 2);
     const zones = this.zones;
+    batch.spacing = batch.long ? this.drawn?.drawnSpacing(g.key(tile.tx, tile.ty)) ?? 0 : 0;
     for (let k = 0; k < n; k++) {
       const i = ids[k]!;
       const x = west + tile.x[i]! * 0.2;
       const y = north - tile.y[i]! * 0.2;
       let ground = tile.z[i]! * hStep - hOffset;
+      let levelled = false;
       for (const zone of zones) {
         if (Math.abs(x - zone.x) < zone.radiusM && Math.abs(y - zone.y) < zone.radiusM && Math.hypot(x - zone.x, y - zone.y) < zone.radiusM) {
           ground = this.sim.groundHeight(x, y);
+          levelled = true;
           break;
         }
       }
@@ -412,7 +607,15 @@ export class WorldBuildings {
       const s = Math.sin(theta);
       const len = tile.l[i]! * 0.25;
       const wid = tile.w[i]! * 0.25;
-      const hh = tile.h[i]! * 0.5 + 1; // one metre of foundation below the ground, so a building on a slope has no gap under it
+      let height = tile.h[i]! * 0.5;
+      if (len > SLOPE_FIT_M && !levelled) {
+        const around: number[] = [];
+        forFootprint(x, y, c, s, len, wid, (px, py) => around.push(this.drawn?.drawnHeight(px, py) ?? this.sim.groundHeight(px, py)));
+        const fit = fitToSlope(ground, height, around, len);
+        ground = fit.bottom;
+        height = fit.height;
+      }
+      const hh = height + 1; // one metre of foundation below the ground, so a building on a slope has no gap under it
       const o = k * 16;
       // Rotation about the vertical axis. World y (north) is -z in three, so the long side points along (cos, 0, -sin).
       matrices[o] = c * len; matrices[o + 1] = 0; matrices[o + 2] = -s * len; matrices[o + 3] = 0;
@@ -481,6 +684,7 @@ export class WorldBuildings {
       }
       pool.mesh.position.set(ox, 0, -oy);
       pool.mesh.count = total;
+      if (pool.parts) pool.parts.count = total;
       pool.mesh.visible = total > 0;
       if (total > 0) {
         if (pool.mesh.parent !== this.group) this.group.add(pool.mesh);
@@ -536,6 +740,7 @@ export class WorldBuildings {
     let batches = 0;
     let instances = 0;
     let triangles = 0;
+    let refits = 0;
     for (const entry of this.binned.values()) {
       for (const b of entry.batches) {
         const dxRaw = b.cx - cx;
@@ -572,6 +777,14 @@ export class WorldBuildings {
         if (!b.data) {
           wanted.push({ batch: b, d, tier: nextTier });
           continue;
+        }
+        if (b.long && this.drawn && refits < 4) {
+          const spacing = this.drawn.drawnSpacing(g.key(b.tile.tx, b.tile.ty));
+          if (spacing !== 0 && spacing !== b.spacing) {
+            b.data = this.fillData(b);
+            refits++;
+            if (b.visible) dirtyMask |= 1 << (b.shadowTier * 2 + b.shape);
+          }
         }
         if (b.visible && b.shadowTier !== nextTier) {
           dirtyMask |= 1 << (b.shadowTier * 2 + b.shape);

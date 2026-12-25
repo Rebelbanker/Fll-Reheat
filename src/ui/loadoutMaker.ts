@@ -30,15 +30,26 @@ export interface LoadoutMakerOptions {
   weapons: ReadonlyMap<string, WeaponSpec>;
   initialLoadoutId: string;
   initialStores?: ReadonlyArray<StationAssignment>;
+  /** Optional initial Wingman #2 stores (defaults to matching Lead #1 until modified independently). */
+  initialWingmanStores?: ReadonlyArray<StationAssignment>;
+  /** Whether Wingman #2 is part of the flight (default false to keep single-ship UI unless opted in). */
+  wingmanEnabled?: boolean;
+  /** Unlimited Sandbox Mode bypasses Keflavik Ordnance Depot limits cleanly. */
+  sandboxUnlimited?: boolean;
   depot?: OrdnanceDepot;
-  /** Called on every station or preset edit with the live custom LoadoutSpec, summary, and preset ID (or 'custom'). */
+  /** Called on every station or preset edit with Lead #1's live LoadoutSpec, summary, and preset ID (or 'custom'). */
   onChange: (loadout: LoadoutSpec, summary: LoadoutPerformanceSummary, presetId: string) => void;
+  /** Called whenever Wingman #2's loadout or depot summary updates. */
+  onWingmanChange?: (loadout: LoadoutSpec, summary: LoadoutPerformanceSummary, presetId: string) => void;
 }
 
 export interface LoadoutMakerHandle {
   element: HTMLElement;
   getLoadout: () => LoadoutSpec;
+  getWingmanLoadout: () => LoadoutSpec;
   getSummary: () => LoadoutPerformanceSummary;
+  setWingmanEnabled: (enabled: boolean) => void;
+  setSandboxUnlimited: (unlimited: boolean) => void;
 }
 
 type Child = Node | string | null | false;
@@ -147,25 +158,35 @@ function stationPlanformPercent(spec: AircraftSpec, st: StationSpec): { leftPct:
 }
 
 export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMakerHandle {
-  const { spec, weapons, depot, onChange } = opts;
+  const { spec, weapons, depot, onChange, onWingmanChange } = opts;
   const stations = spec.stations ?? [];
   const flyablePresets = (spec.loadouts ?? []).filter((l) => !l.comingIn);
 
   const initialPreset = flyablePresets.find((l) => l.id === opts.initialLoadoutId) ?? flyablePresets[0] ?? null;
-  let activePresetId = opts.initialStores ? 'custom' : (initialPreset?.id ?? 'clean');
+  let wingmanEnabled = Boolean(opts.wingmanEnabled);
+  let sandboxUnlimited = Boolean(opts.sandboxUnlimited);
+  let activeShip: 'lead' | 'wingman' = 'lead';
+  let leadPresetId = opts.initialStores ? 'custom' : (initialPreset?.id ?? 'clean');
+  let wingPresetId = opts.initialWingmanStores ? 'custom' : leadPresetId;
+  let wingLinked = !opts.initialWingmanStores;
   let mirrorSymmetry = true;
   let selectedStationId: string = stations.find((s) => s.kind === 'pylon')?.id ?? stations[0]?.id ?? '';
 
-  const slotMap = new Map<string, { weapon: string; count: number }>();
+  const leadSlotMap = new Map<string, { weapon: string; count: number }>();
   const seedStores = opts.initialStores ?? initialPreset?.stores ?? [];
   for (const s of seedStores) {
-    slotMap.set(s.station, { weapon: s.weapon, count: Math.max(1, s.count ?? 1) });
+    leadSlotMap.set(s.station, { weapon: s.weapon, count: Math.max(1, s.count ?? 1) });
+  }
+  const wingSlotMap = new Map<string, { weapon: string; count: number }>();
+  const seedWingStores = opts.initialWingmanStores ?? seedStores;
+  for (const s of seedWingStores) {
+    wingSlotMap.set(s.station, { weapon: s.weapon, count: Math.max(1, s.count ?? 1) });
   }
 
-  const currentAssignments = (): StationAssignment[] => {
+  const slotAssignmentsFor = (map: ReadonlyMap<string, { weapon: string; count: number }>): StationAssignment[] => {
     const list: StationAssignment[] = [];
     for (const st of stations) {
-      const entry = slotMap.get(st.id);
+      const entry = map.get(st.id);
       if (entry) {
         list.push(entry.count > 1 ? { station: st.id, weapon: entry.weapon, count: entry.count } : { station: st.id, weapon: entry.weapon });
       }
@@ -173,32 +194,62 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     return list;
   };
 
-  const buildCurrentLoadout = (): LoadoutSpec => {
-    const presetMatch = flyablePresets.find((p) => p.id === activePresetId);
-    const assigns = currentAssignments();
-    if (presetMatch && activePresetId !== 'custom') {
+  const buildLoadoutFor = (map: ReadonlyMap<string, { weapon: string; count: number }>, presetId: string): LoadoutSpec => {
+    const presetMatch = flyablePresets.find((p) => p.id === presetId);
+    const assigns = slotAssignmentsFor(map);
+    if (presetMatch && presetId !== 'custom') {
       return { ...presetMatch, stores: assigns };
     }
     return makeCustomLoadoutSpec(assigns, 'custom', 'Custom Rack');
   };
 
-  let lastSummary = evaluateLoadoutPerformance(spec, currentAssignments(), weapons, depot);
+  const currentMap = (): Map<string, { weapon: string; count: number }> =>
+    activeShip === 'wingman' && wingmanEnabled ? wingSlotMap : leadSlotMap;
+  const currentPresetId = (): string => (activeShip === 'wingman' && wingmanEnabled ? wingPresetId : leadPresetId);
+  const effectiveDepot = (): OrdnanceDepot | undefined => (sandboxUnlimited ? undefined : depot);
+
+  const evalSummaryFor = (ship: 'lead' | 'wingman'): LoadoutPerformanceSummary => {
+    const dep = effectiveDepot();
+    const primary = slotAssignmentsFor(ship === 'lead' ? leadSlotMap : wingSlotMap);
+    const extra = wingmanEnabled
+      ? slotAssignmentsFor(ship === 'lead' ? wingSlotMap : leadSlotMap)
+      : undefined;
+    return evaluateLoadoutPerformance(spec, primary, weapons, dep, extra);
+  };
+
+  let lastSummary = evalSummaryFor('lead');
 
   // ---- Top Control Bar ----
+  const leadTabBtn = el('button', { type: 'button', class: 'mpill on' }, 'Lead (#1)') as HTMLButtonElement;
+  const wingTabBtn = el('button', { type: 'button', class: 'mpill', title: 'Customize Wingman (#2) independent ordnance' }, 'Wingman (#2)') as HTMLButtonElement;
+  const copyToWingBtn = el('button', { type: 'button', class: 'mpill', title: 'Copy Lead (#1) rack to Wingman (#2)' }, 'Copy #1 → #2') as HTMLButtonElement;
+
   const presetSelect = el('select', { class: 'wp-select', 'aria-label': 'Preset loadout template' }) as HTMLSelectElement;
   for (const p of flyablePresets) {
     const opt = el('option', { value: p.id }, p.name) as HTMLOptionElement;
-    if (p.id === activePresetId) opt.selected = true;
+    if (p.id === leadPresetId) opt.selected = true;
     presetSelect.append(opt);
   }
   const customOpt = el('option', { value: 'custom' }, '★ Custom Rack') as HTMLOptionElement;
-  if (activePresetId === 'custom') customOpt.selected = true;
+  if (leadPresetId === 'custom') customOpt.selected = true;
   presetSelect.append(customOpt);
 
   const mirrorBtn = el('button', { type: 'button', class: 'mpill on', title: 'Automatically mirror left/right wing & bay stations' }, '⇄ Mirror L/R: ON') as HTMLButtonElement;
-  const clearBtn = el('button', { type: 'button', class: 'mpill', title: 'Strip aircraft to Clean configuration' }, 'Clear All') as HTMLButtonElement;
+  const clearBtn = el('button', { type: 'button', class: 'mpill', title: 'Strip active aircraft to Clean configuration' }, 'Clear All') as HTMLButtonElement;
+
+  const syncShipButtons = (): void => {
+    wingTabBtn.hidden = !wingmanEnabled;
+    copyToWingBtn.hidden = !wingmanEnabled;
+    if (!wingmanEnabled && activeShip === 'wingman') activeShip = 'lead';
+    leadTabBtn.classList.toggle('on', activeShip === 'lead');
+    wingTabBtn.classList.toggle('on', activeShip === 'wingman' && wingmanEnabled);
+    presetSelect.value = currentPresetId();
+  };
 
   const topControls = el('div', { class: 'lm-toolbar' },
+    leadTabBtn,
+    wingTabBtn,
+    copyToWingBtn,
     el('span', { class: 'map-tb-lbl' }, 'PRESET:'),
     presetSelect,
     mirrorBtn,
@@ -216,13 +267,43 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     perfStrip,
     warnBar);
 
-  const emitChange = () => {
-    lastSummary = evaluateLoadoutPerformance(spec, currentAssignments(), weapons, depot);
-    renderAll();
-    onChange(buildCurrentLoadout(), lastSummary, activePresetId);
+  const syncLeadToWing = (): void => {
+    wingSlotMap.clear();
+    for (const [k, v] of leadSlotMap.entries()) wingSlotMap.set(k, { ...v });
+    wingPresetId = leadPresetId;
   };
 
+  const emitChange = (notifyParent = true) => {
+    if (wingLinked) syncLeadToWing();
+    const leadSummary = evalSummaryFor('lead');
+    const wingSummary = evalSummaryFor('wingman');
+    lastSummary = activeShip === 'wingman' && wingmanEnabled ? wingSummary : leadSummary;
+    syncShipButtons();
+    renderAll();
+    if (notifyParent) {
+      onChange(buildLoadoutFor(leadSlotMap, leadPresetId), leadSummary, leadPresetId);
+      onWingmanChange?.(buildLoadoutFor(wingSlotMap, wingPresetId), wingSummary, wingPresetId);
+    }
+  };
+
+  leadTabBtn.addEventListener('click', () => {
+    activeShip = 'lead';
+    emitChange(false);
+  });
+  wingTabBtn.addEventListener('click', () => {
+    if (!wingmanEnabled) return;
+    activeShip = 'wingman';
+    emitChange(false);
+  });
+  copyToWingBtn.addEventListener('click', () => {
+    if (!wingmanEnabled) return;
+    wingLinked = true;
+    syncLeadToWing();
+    emitChange(true);
+  });
+
   const setStationWeapon = (stationId: string, weaponId: string | null, requestedCount?: number) => {
+    const slotMap = currentMap();
     const st = stations.find((s) => s.id === stationId);
     const w = weaponId ? weapons.get(weaponId) : null;
     const prev = slotMap.get(stationId);
@@ -246,20 +327,30 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
         }
       }
     }
-    activePresetId = 'custom';
-    presetSelect.value = 'custom';
-    emitChange();
+    if (activeShip === 'wingman' && wingmanEnabled) {
+      wingLinked = false;
+      wingPresetId = 'custom';
+    } else {
+      leadPresetId = 'custom';
+    }
+    emitChange(true);
   };
 
   presetSelect.addEventListener('change', () => {
     const picked = flyablePresets.find((p) => p.id === presetSelect.value);
     if (!picked) return;
-    activePresetId = picked.id;
+    const slotMap = currentMap();
     slotMap.clear();
     for (const s of picked.stores) {
       slotMap.set(s.station, { weapon: s.weapon, count: Math.max(1, s.count ?? 1) });
     }
-    emitChange();
+    if (activeShip === 'wingman' && wingmanEnabled) {
+      wingLinked = false;
+      wingPresetId = picked.id;
+    } else {
+      leadPresetId = picked.id;
+    }
+    emitChange(true);
   });
 
   mirrorBtn.addEventListener('click', () => {
@@ -269,13 +360,20 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
   });
 
   clearBtn.addEventListener('click', () => {
+    const slotMap = currentMap();
     slotMap.clear();
-    activePresetId = flyablePresets.some((p) => p.id === 'clean') ? 'clean' : 'custom';
-    presetSelect.value = activePresetId;
-    emitChange();
+    const cleanId = flyablePresets.some((p) => p.id === 'clean') ? 'clean' : 'custom';
+    if (activeShip === 'wingman' && wingmanEnabled) {
+      wingLinked = false;
+      wingPresetId = cleanId;
+    } else {
+      leadPresetId = cleanId;
+    }
+    emitChange(true);
   });
 
   const renderPlanform = () => {
+    const slotMap = currentMap();
     planformStage.innerHTML = aircraftOutlineSvg(spec.id);
     const auxActive = lastSummary.bayAuxFuelKg > 0;
     for (const st of stations) {
@@ -304,6 +402,8 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
   };
 
   const renderPicker = () => {
+    const slotMap = currentMap();
+    const dep = effectiveDepot();
     const st = stations.find((s) => s.id === selectedStationId);
     if (!st) {
       pickerPanel.replaceChildren(el('div', { class: 'wp-note' }, 'Click any station on the aircraft planform to load weapons.'));
@@ -316,18 +416,23 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     const mirror = findMirrorStation(spec, st.id);
     const compat = compatibleWeaponsForStation(st, weapons, 'nato');
 
-    // Count how many of each weapon are already loaded across the rack (summing MER/TER counts)
+    // Count how many of each weapon are already loaded across the committed flight (#1 + #2 if wingman active)
     const usedCounts = new Map<string, number>();
-    for (const entry of slotMap.values()) {
-      const bucket = entry.weapon === 'mc-1000-ret' ? 'mc-1000' : entry.weapon;
-      usedCounts.set(bucket, (usedCounts.get(bucket) ?? 0) + entry.count);
-    }
+    const addCounts = (map: ReadonlyMap<string, { weapon: string; count: number }>) => {
+      for (const entry of map.values()) {
+        const bucket = entry.weapon === 'mc-1000-ret' ? 'mc-1000' : entry.weapon;
+        usedCounts.set(bucket, (usedCounts.get(bucket) ?? 0) + entry.count);
+      }
+    };
+    addCounts(leadSlotMap);
+    if (wingmanEnabled) addCounts(wingSlotMap);
 
     const merCapNote = (st.merMaxCount ?? 1) > 1
       ? ` · BRU-3/A MER up to ${st.merMaxCount}× (${st.merMaxKg ?? st.maxKg} kg)`
       : '';
+    const shipTag = wingmanEnabled ? `${activeShip === 'wingman' ? 'WINGMAN #2' : 'LEAD #1'} · ` : '';
     const head = el('div', { class: 'lm-pick-head' },
-      el('strong', {}, st.name),
+      el('strong', {}, `${shipTag}${st.name}`),
       el('span', { class: `lm-kind-badge kind-${st.kind}` }, kindLabel(st.kind)),
       el('span', { class: 'wp-note' }, `Max ${st.maxKg} kg${merCapNote}${mirror && mirrorSymmetry ? ` · Mirrors ${mirror.name}` : ''}`));
 
@@ -376,11 +481,13 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     emptyBtn.addEventListener('click', () => setStationWeapon(st.id, null));
 
     const wpnButtons = compat.map((w) => {
-      const stock = depotCountForWeapon(depot, w.id);
+      const stock = depotCountForWeapon(dep, w.id);
       const bucket = w.id === 'mc-1000-ret' ? 'mc-1000' : w.id;
       const used = usedCounts.get(bucket) ?? 0;
-      const outOfStock = stock !== null && stock <= 0 && curWid !== w.id;
-      const stockTxt = stock === null ? 'POD' : `${Math.max(0, stock - used)}/${stock} depot`;
+      const outOfStock = stock !== null && stock - used <= 0 && curWid !== w.id;
+      const stockTxt = stock === null
+        ? (sandboxUnlimited && w.class !== 'pod' ? '∞ SANDBOX' : 'POD')
+        : `${Math.max(0, stock - used)}/${stock} flight`;
       const maxMer = maxRackCountFor(st, w);
       const merTag = maxMer > 1 ? ` · up to ${maxMer}×` : '';
       const dragTag = st.kind === 'bay'
@@ -442,6 +549,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
   };
 
   const renderAll = () => {
+    syncShipButtons();
     renderPlanform();
     renderPicker();
     renderPerf();
@@ -451,7 +559,18 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
 
   return {
     element: root,
-    getLoadout: buildCurrentLoadout,
+    getLoadout: () => buildLoadoutFor(leadSlotMap, leadPresetId),
+    getWingmanLoadout: () => buildLoadoutFor(wingSlotMap, wingPresetId),
     getSummary: () => lastSummary,
+    setWingmanEnabled: (enabled: boolean) => {
+      if (wingmanEnabled === enabled) return;
+      wingmanEnabled = enabled;
+      emitChange(true);
+    },
+    setSandboxUnlimited: (unlimited: boolean) => {
+      if (sandboxUnlimited === unlimited) return;
+      sandboxUnlimited = unlimited;
+      emitChange(true);
+    },
   };
 }

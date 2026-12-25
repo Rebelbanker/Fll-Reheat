@@ -1,4 +1,5 @@
 import type { RunwaySpec, RunwaySurface } from '../sim';
+import type { AirfieldStand } from '../world/airfieldLayout';
 
 // Airfields as the game uses them: one file per airfield in content/airfields/<icao>.json, made by tools/world/build_airfields.py from open map
 // data (OpenStreetMap through Overture Maps, and OurAirports). Checked when the app starts, so a bad file says which one and what is wrong.
@@ -19,6 +20,8 @@ export interface Airfield {
   runways: RunwaySpec[];
   /** True when at least one runway is hard-surfaced and lit: somewhere an airliner could land. */
   airport: boolean;
+  /** Where aircraft park, from the airfield's layout. Absent where there is none. */
+  stands?: readonly AirfieldStand[];
 }
 
 const SURFACES: RunwaySurface[] = ['asphalt', 'gravel', 'grass'];

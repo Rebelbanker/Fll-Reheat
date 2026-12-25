@@ -7,7 +7,7 @@ import type { CampaignState, GeneratedMission, SovietCapZone } from './types';
 // "Quick Start with Combat": one fixed wartime picture of Iceland to fly a single sortie in.
 //
 // It borrows the campaign's own CampaignState so every campaign system (fleet, SAM sites, CAP, AI traffic, map, atmosphere) works on it
-// unchanged, but it is built fresh each time, never resolved into a next turn and never saved. Nothing in this file reads or writes storage.
+// unchanged, but it is built fresh each time and never saved; a flight is resolved only to judge it for the debrief. Nothing in this file reads or writes storage.
 // The picture is the same every time for a given difficulty, so the menu, the briefing and the flight each rebuild an identical copy.
 
 /** Mission ids of the combat quick start all begin with this; campaign mission ids begin `t<turn>-`, so the two can never collide. */
@@ -35,16 +35,21 @@ const isCampaignTime = (v: string | undefined): v is CampaignState['timeOfDay'] 
 
 /**
  * A fresh battlefield: the Northern Fleet off the south-east coast, Egilsstaðir and Höfn Soviet-held with their SAMs and columns,
- * a MiG-29 / Su-27 airhead patrol and a Yak-38 fleet patrol in the east, and the NATO I-HAWK and Rapier belts across the west.
+ * a MiG-31 / Su-27 airhead patrol and a Yak-38 fleet patrol in the east, and the NATO I-HAWK and Rapier belts across the west.
  */
 export function createQuickCombatTheatre(opts: QuickCombatOptions = {}): CampaignState {
   const c = createCampaignAtStage('stage-3-beachhead', opts.difficulty ?? 'normal', QUICK_COMBAT_SEED);
   // The Stokksnes radar dome stands beside Höfn, which is in Soviet hands here.
   c.formations = c.formations.filter((f) => !(f.faction === 'nato' && f.x > QUICK_COMBAT_FRONT_X_M));
-  if (opts.weather) c.weather = opts.weather;
+  if (opts.weather) {
+    c.weather = opts.weather;
+    c.weatherPicked = true;
+  }
   if (isCampaignTime(opts.timeOfDay)) c.timeOfDay = opts.timeOfDay;
   // A single sortie: the Keflavík depot never runs short.
   c.ordnanceDepot = { seaEagle: 99, alarm: 99, paveway: 99, maverick: 99, bl755: 99, mc1000: 99, skyflash: 99, aim9l: 99, redTop: 99 };
+  // One sortie on a picture that is already plotted: nothing to find first.
+  delete c.intel;
   c.lastDebrief = null;
   c.lastLuckNote = null;
   c.history = ['Combat quick start: Soviet forces hold East Iceland, NATO holds the West.'];

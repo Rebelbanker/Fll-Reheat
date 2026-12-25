@@ -4,7 +4,8 @@
 // module produces, which are the same URL options the game has always had (`weather=`, `clouds=`, `end=` and so on), so a link with
 // options in it and a click on the screen do exactly the same thing.
 import { airfieldById } from '../data/airfields';
-import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
+import { CAMPAIGN_TEMPO_PRESETS, DIFFICULTY_PRESETS, type CampaignTempoId, type DifficultyId } from '../campaign/theater';
+import type { TheaterPackId } from '../campaign/types';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
 import { DEFAULT_SEASON_ID } from '../sim/season';
 import { WEATHER_PRESETS, DEFAULT_WEATHER_ID, type WeatherState } from '../sim';
@@ -23,6 +24,8 @@ export interface AircraftChoice {
   name: string;
   /** One plain sentence on what it is. */
   blurb: string;
+  /** Free flight and combat quick start only. */
+  notInCampaign?: boolean;
 }
 export interface AircraftSkinChoice {
   id: string;
@@ -32,10 +35,11 @@ export interface AircraftSkinChoice {
 
 export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {};
 
+/** The aircraft on offer: ours first, then the player's mods. */
 export const AIRCRAFT_CHOICES: AircraftChoice[] = [
   {
     id: 'tsr2',
-    name: 'BAC TSR-2 GR.2',
+    name: 'BAC TSR-2 GR.4',
     blurb: 'Upgraded 1986 British supersonic strike-fighter: twin Olympus reheat engines, TFR, Blue Vixen radar, AI WSO backseat, 4 wing pylons, 2 cheek pod stations (TIALD & Sky Shadow), 6 internal bay stations, 2 wingtip AIM-9 rails, no gun.',
   },
   {
@@ -43,7 +47,23 @@ export const AIRCRAFT_CHOICES: AircraftChoice[] = [
     name: 'McDonnell Douglas F-4J Phantom II',
     blurb: 'USMC VMFA-232 Red Devils Phantom II: twin J79-GE-10B afterburning engines, Mach 2.23, AN/AWG-10 radar with AI RIO, 20mm Vulcan gunpod, 4 recessed Sparrow/Sky Flash wells, 4 AIM-9L rails and 5 strike pylons.',
   },
+  {
+    id: 'mig-29',
+    name: 'Mikoyan MiG-29 "Fulcrum"',
+    blurb: 'Fly the other side\'s fighter in free flight or a combat quick start: two RD-33 engines, 30 mm gun, heat-seeking and radar-guided missiles. Its cockpit is a plain stand-in.',
+    notInCampaign: true,
+  },
 ];
+
+const OUR_CHOICES = AIRCRAFT_CHOICES.length;
+
+/** Put the player's mods on offer, in place of the ones listed before. The campaign counts its own aircraft, so mods stay out of it. */
+export function setModAircraftChoices(cards: ReadonlyArray<Pick<AircraftChoice, 'id' | 'name' | 'blurb'>>): void {
+  AIRCRAFT_CHOICES.splice(OUR_CHOICES, AIRCRAFT_CHOICES.length, ...cards.map((c) => ({ ...c, notInCampaign: true })));
+}
+
+/** Aircraft that can be flown in the campaign. */
+export const inCampaign = (id: string): boolean => AIRCRAFT_CHOICES.some((a) => a.id === id && !a.notInCampaign);
 
 /**
  * Where the flight starts: 'auto' (a runway at the chosen airfield, the end facing the wind), 'air' (already flying, over a start place), or a
@@ -52,6 +72,8 @@ export const AIRCRAFT_CHOICES: AircraftChoice[] = [
 export type StartMode = string;
 /** The airfield a flight starts from unless the choice says another (Keflavik). */
 export const DEFAULT_AIRFIELD = 'BIKF';
+export const DEFAULT_PACK_ID: TheaterPackId = 'iceland-1986';
+export const isTheaterPackId = (v: unknown): v is TheaterPackId => v === 'iceland-1986' || v === 'oslo-1986';
 export type FuelChoice = 'light' | 'standard' | 'full';
 export type GraphicsChoice = GraphicsTier;
 
@@ -81,10 +103,14 @@ export interface MissionChoice {
   loadout: string;
   /** Something to shoot at (W3): 'none', or a target id and its height in feet, 'tu-95@10000'. */
   target: string;
-  /** Optional Operation Northern Watch campaign sortie id (when launched from the Campaign tab). */
+  /** Optional campaign theater pack id ('iceland-1986' | 'oslo-1986'). */
+  pack?: TheaterPackId;
+  /** Optional Operation Northern Watch / sequel campaign sortie id (when launched from the Campaign tab). */
   campaign?: string;
   /** Optional campaign difficulty preset ('cadet' | 'normal' | 'veteran' | 'ace'). */
   difficulty?: DifficultyId;
+  /** Optional strategic campaign tempo preset ('easy' | 'standard' | 'hard' | 'onslaught'). */
+  campaignTempo?: CampaignTempoId;
   /** Optional customizable Strike Fighters 2–style difficulty & realism levers. */
   realism?: RealismSettings;
   /** Optional alternate livery / squadron skin id (e.g. '617-arctic', '16-sqn', '41-sqn'). */
@@ -274,6 +300,7 @@ const WEATHER_BLURBS: Record<string, string> = {
   overcast: 'A grey lid of low cloud and drizzle.',
   rain: 'A front: steady rain, low cloud, a strong wind and a big sea.',
   storm: 'An Atlantic storm. Cloud to the ground, rain, gusts and a very rough sea.',
+  thunder: 'Tall thunderstorms with clear air between them. Fly round them: hail, ice, lightning and violent air inside.',
 };
 
 export interface WeatherCard {
@@ -296,7 +323,7 @@ export function weatherCards(): WeatherCard[] {
 // ---- Turning choices into options, and back ----
 
 /** The web-address options the quick-start choices are written as (main.ts removes them when going back to the screen). */
-export const CHOICE_PARAMS = ['ac', 'cmp', 'stage', 'diff', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'clouds', 'shadows', 'oceanq', 'scenery', 'resscale', 'bloom', 'pr', 'airfx', 'taa', 'autoexp', 'ao', 'mtnshadow', 'fineterrain', 'gmat', 'searefl', 'wetrefl', 'tod', 'load', 'target', 'skin'] as const;
+export const CHOICE_PARAMS = ['pack', 'ac', 'cmp', 'stage', 'diff', 'ctempo', 'realism', 'views', 'rhud', 'rtgt', 'rwp', 'rfm', 'weather', 'end', 'apt', 'at', 'alt', 'fuel', 'gfx', 'clouds', 'shadows', 'oceanq', 'scenery', 'resscale', 'bloom', 'pr', 'airfx', 'taa', 'autoexp', 'ao', 'mtnshadow', 'fineterrain', 'gmat', 'searefl', 'wetrefl', 'tod', 'load', 'target', 'skin'] as const;
 
 /** Names of the web-address options the choices map to; used to pick the choice out of a link and to leave other options alone. */
 /** A runway end's number as painted: two digits and, for parallel runways, L, R or C. */
@@ -308,11 +335,17 @@ const isFuel = (v: unknown): v is FuelChoice => v === 'light' || v === 'standard
 export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice()): MissionChoice {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const out = { ...base };
+  if (isTheaterPackId(r.pack)) {
+    if (r.pack === DEFAULT_PACK_ID) delete out.pack;
+    else out.pack = r.pack;
+  }
+  const allowPackAirfield = (id: unknown): id is string =>
+    typeof id === 'string' && (Boolean(airfieldById(id)) || (out.pack === 'oslo-1986' && /^(EN|ES)[A-Z0-9]{2}$|^(no|se)-[a-z0-9-]+$/i.test(id)));
   if (typeof r.aircraft === 'string' && AIRCRAFT_CHOICES.some((a) => a.id === r.aircraft)) out.aircraft = r.aircraft;
   if (typeof r.weather === 'string' && WEATHER_PRESETS.some((w) => w.id === r.weather)) out.weather = r.weather;
   if (isStart(r.start)) out.start = r.start;
-  if (typeof r.airfield === 'string' && airfieldById(r.airfield)) out.airfield = r.airfield;
-  if (typeof r.place === 'string' && placeById(r.place)) out.place = r.place;
+  if (allowPackAirfield(r.airfield)) out.airfield = r.airfield;
+  if (typeof r.place === 'string' && (placeById(r.place) || out.pack === 'oslo-1986')) out.place = r.place;
   if (typeof r.altitudeFt === 'number' && (START_ALTITUDES_FT as readonly number[]).includes(r.altitudeFt)) out.altitudeFt = r.altitudeFt;
   if (isFuel(r.fuel)) out.fuel = r.fuel;
   const gNorm = normalizeGraphicsTier(r.graphics);
@@ -326,6 +359,7 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
   if (typeof r.target === 'string' && (r.target === 'none' || parseTargetChoice(r.target))) out.target = r.target;
   if (typeof r.campaign === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(r.campaign)) out.campaign = r.campaign;
   if (typeof r.difficulty === 'string' && DIFFICULTY_PRESETS.some((d) => d.id === r.difficulty)) out.difficulty = r.difficulty as DifficultyId;
+  if (typeof r.campaignTempo === 'string' && CAMPAIGN_TEMPO_PRESETS.some((t) => t.id === r.campaignTempo)) out.campaignTempo = r.campaignTempo as CampaignTempoId;
   if (r.realism && typeof r.realism === 'object') {
     const baseR: RealismSettings = { ...DEFAULT_REALISM, enemySkill: out.difficulty ?? DEFAULT_REALISM.enemySkill };
     out.realism = sanitizeRealism(r.realism, baseR);
@@ -339,22 +373,26 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
 /** The choice a web address asks for (`?weather=storm&end=28&at=hekla&alt=5000&fuel=full&gfx=fast`), starting from `base` for anything it does not mention. */
 export function choiceFromParams(params: URLSearchParams, base: MissionChoice = defaultChoice()): MissionChoice {
   const raw: Record<string, unknown> = {};
+  const pack = params.get('pack');
+  if (isTheaterPackId(pack)) raw.pack = pack;
   const ac = params.get('ac');
   if (ac) raw.aircraft = ac;
   const cmp = params.get('cmp');
   if (cmp) raw.campaign = cmp;
   const diff = params.get('diff');
   if (diff) raw.difficulty = diff;
+  const ctempo = params.get('ctempo');
+  if (ctempo) raw.campaignTempo = ctempo;
   const weather = params.get('weather');
   if (weather) raw.weather = weather;
   const end = params.get('end');
   if (isRunwayEndId(end)) raw.start = end;
   const apt = params.get('apt');
-  if (apt && airfieldById(apt)) raw.airfield = apt;
+  if (apt && (airfieldById(apt) || (raw.pack === 'oslo-1986' && /^(EN|ES)[A-Z0-9]{2}$|^(no|se)-[a-z0-9-]+$/i.test(apt)))) raw.airfield = apt;
   const at = params.get('at');
   if (at === 'ip') {
     raw.start = 'ip';
-  } else if (at && placeById(at)) {
+  } else if (at && (placeById(at) || raw.pack === 'oslo-1986')) {
     raw.start = 'air';
     raw.place = at;
   }
@@ -423,12 +461,16 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
  */
 export function applyChoice(urlParams: URLSearchParams, choice: MissionChoice): URLSearchParams {
   const out = new URLSearchParams(urlParams);
+  if (choice.pack && choice.pack !== DEFAULT_PACK_ID) out.set('pack', choice.pack);
+  else out.delete('pack');
   if (choice.aircraft !== AIRCRAFT_CHOICES[0]!.id) out.set('ac', choice.aircraft);
   else out.delete('ac');
   if (choice.campaign) out.set('cmp', choice.campaign);
   else out.delete('cmp');
   if (choice.difficulty) out.set('diff', choice.difficulty);
   else out.delete('diff');
+  if (choice.campaignTempo && choice.campaignTempo !== 'standard') out.set('ctempo', choice.campaignTempo);
+  else out.delete('ctempo');
   if (choice.realism) {
     applyRealismParams(out, choice.realism);
   } else {
@@ -498,7 +540,7 @@ export function describeChoice(c: MissionChoice, loadoutName?: string, targetNam
     c.start === 'auto'
       ? `${here}runway, into the wind`
       : c.start === 'ip'
-        ? 'in-flight near objective (15 NM)'
+        ? 'in-flight near objective'
         : c.start === 'air'
           ? `${placeById(c.place)?.name ?? c.place}, ${c.altitudeFt.toLocaleString('en-US')} ft`
           : `${here}runway ${c.start}`;

@@ -1,11 +1,12 @@
 import { Color, Data3DTexture, DataTexture, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import {
-  cameraPosition, clamp, dot, exp, float, Fn, If, int, Loop, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
+  abs, cameraPosition, clamp, dot, exp, float, Fn, If, int, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
-import { CLOUD_LAYERS, CLOUD_SIGMA } from '../../sim';
+import { CLOUD_LAYERS, CLOUD_SIGMA, ORG_SCALE, ORG_SHARE } from '../../sim';
 import type { WeatherUniforms } from '../weatherUniforms';
 import { horizonVisNode } from '../horizonShadow';
 import { texSampleLod, type TslVal } from './noiseNodes';
+import { stormSunVisNode, stormTsl } from './stormNodes';
 
 // Shared TSL Weather & Cloud Shadow Nodes.
 // Keeps `WeatherUniforms` compatible with plain Three.js IUniforms while mirroring every value into reactive
@@ -117,7 +118,7 @@ export const wxLocalLayerNode = Fn(([i, relEn]: [TslVal, TslVal]) => {
       const dens = mix(0.52, 0.96, clamp(mp.r.mul(0.55).add(mp.g.mul(0.55)), 0.0, 1.0));
       out.assign(vec4(mp.r, mp.b, dens, mp.g));
     }).ElseIf(i.equal(1), () => {
-      const c1 = smoothstep(0.40, 0.92, mp.r).mul(0.78);
+      const c1 = max(smoothstep(0.40, 0.92, mp.r).mul(0.78), smoothstep(0.7, 0.95, mp.a).mul(0.92));
       out.assign(vec4(c1, mix(0.10, 0.28, mp.b), 0.36, mp.g.mul(0.35)));
     }).Else(() => {
       out.assign(vec4(mp.a, 0.0, 0.055, 0.0));
@@ -126,7 +127,37 @@ export const wxLocalLayerNode = Fn(([i, relEn]: [TslVal, TslVal]) => {
   return out;
 });
 
-export const wxNoisePuffNode = Fn(([i, relEn, lod, puff]: [TslVal, TslVal, TslVal, TslVal]) => {
+/** The arranging picture is ORG_SCALE times coarser, so it needs this many fewer mip levels for the same size on the ground. */
+const ORG_LOD = Math.log2(ORG_SCALE);
+
+/** Where the arranging picture (cloud streets, open cells; see `layerNoise` in sim/clouds.ts) is read: x its value (streets or cell walls), y how much to use it, z its share of the sum. */
+export const wxOrganisationNode = Fn(([i, relEn, lod, puff, precip]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
+  const org = smoothstep(0.45, 0.7, puff);
+  const out = vec3(0.5, 0.0, 0.5).toVar();
+  If(org.greaterThan(0.0), () => {
+    const d = wxTslUniforms.D.element(i);
+    const m = wxTslUniforms.M.element(i);
+    const rx = d.z.mul(relEn.x).add(d.w.mul(relEn.y));
+    const ry = d.w.negate().mul(relEn.x).add(d.z.mul(relEn.y));
+    const t = texSampleLod(wxTslUniforms.noiseTex, d.xy.add(vec2(rx, ry).div(m.x.mul(ORG_SCALE))), max(lod.sub(ORG_LOD), 0.0));
+    const k = smoothstep(0.1, 0.4, precip);
+    out.assign(vec3(mix(t.b, t.a, k), org, mix(1 - ORG_SHARE, ORG_SHARE, k)));
+  });
+  return out;
+});
+
+/** The same as `evenSpread` in sim/clouds.ts, for the fixed share ORG_SHARE. */
+const wxEvenSpreadNode = (x: TslVal): TslVal => {
+  const q = 1 - ORG_SHARE;
+  const k = 1 / (2 * ORG_SHARE * q);
+  const low = x.mul(x).mul(k);
+  const mid = x.sub(q / 2).div(ORG_SHARE);
+  const high = float(1.0).sub(float(1.0).sub(x).mul(float(1.0).sub(x)).mul(k));
+  return x.lessThan(q).select(low, x.lessThanEqual(ORG_SHARE).select(mid, high));
+};
+
+/** The layer's noise at a spot, with the arrangement `org` (from wxOrganisationNode) already read. */
+export const wxNoiseOrgNode = Fn(([i, relEn, lod, puff, org]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
   const d = wxTslUniforms.D.element(i);
   const m = wxTslUniforms.M.element(i);
   const uv0 = wxTslUniforms.uv0.element(i);
@@ -136,13 +167,18 @@ export const wxNoisePuffNode = Fn(([i, relEn, lod, puff]: [TslVal, TslVal, TslVa
   const ry = sn.negate().mul(relEn.x).add(cs.mul(relEn.y));
   const noiseUv = uv0.add(vec2(rx, ry).div(m.x));
   const t = texSampleLod(wxTslUniforms.noiseTex, noiseUv, lod).rgb;
-  const base = mix(t.r, t.g, puff);
-  return mix(base, t.b, m.z);
+  const heap = mix(t.r, t.g, puff);
+  const mixed = wxEvenSpreadNode(mix(heap, org.x, org.z));
+  return mix(mix(heap, mixed, org.y), t.b, m.z);
 });
 
-export const wxThickCovNode = Fn(([cover, n]: [TslVal, TslVal]) => {
+export const wxNoisePuffNode = Fn(([i, relEn, lod, puff, precip]: [TslVal, TslVal, TslVal, TslVal, TslVal]) =>
+  wxNoiseOrgNode(i, relEn, lod, puff, wxOrganisationNode(i, relEn, lod, puff, precip)),
+);
+
+export const wxThickCovNode = Fn(([cover, n, puff]: [TslVal, TslVal, TslVal]) => {
   const t = wxThresholdNode(cover);
-  return smoothstep(t, t.add(0.45), n).mul(smoothstep(0.0, 0.05, cover));
+  return smoothstep(t, t.add(mix(0.45, max(float(1.0).sub(t), 0.45), puff.mul(float(1.0).sub(smoothstep(0.7, 1.0, cover))))), n).mul(smoothstep(0.0, 0.05, cover));
 });
 
 export const wxTopPuffNode = Fn(([puff, th]: [TslVal, TslVal]) => {
@@ -155,24 +191,76 @@ export const wxOpticalLocalNode = Fn(([i, th, puff, dens]: [TslVal, TslVal, TslV
   return float(CLOUD_SIGMA).mul(dens).mul(l.y).mul(smoothstep(0.0, 0.25, th)).mul(max(wxTopPuffNode(puff, th).mul(0.85).sub(0.04), 0.0));
 });
 
-/** Direct sunlight visibility (0..1) reaching camera-relative ENU point (relEn.xy, worldZ). */
-export const wxSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) => {
-  const up = max(wxTslUniforms.sun.z, 0.05);
-  const t = float(1.0).toVar();
-  Loop(3, ({ i }) => {
-    const idx = int(i);
+/**
+ * Layers whose base is above this height (the 8 km cirrus) throw no shadow. Thin ice cloud scatters most of the light it takes from the beam forward,
+ * so its real shadow is faint; drawn as a hard 20 percent shadow it made long dark bands on the sea and across the sun glint when seen from high
+ * up, where the cirrus itself is not drawn, and every ground, sea, tree and road pixel paid for one more noise read to do it.
+ */
+const HIGH_LAYER_NO_SHADOW_M = 5500;
+
+/** The cloud-shadow picture's two parts (see cloudShadowMap.ts): pixels across, metres a pixel, and where the part starts in the picture. */
+export const NEAR_SHADOW = { size: 1536, texelM: 40, x: 0 };
+export const FAR_SHADOW = { size: 1024, texelM: 400, x: 1536 };
+export const SHADOW_ATLAS_W = NEAR_SHADOW.size + FAR_SHADOW.size;
+export const SHADOW_ATLAS_H = NEAR_SHADOW.size;
+/** A pixel of the cloud noise on the ground, about (14 km cells, 256 pixels). */
+export const SHADOW_LEVEL_M = 55;
+
+export const cloudShadowUniforms = {
+  tex: texture(dummyTex2D),
+  /** 0: no clouds, so the sun is out everywhere. */
+  ready: uniform(0),
+  /** Where the near (far) part was drawn: the camera's east and north then, and how far east and north the sun's ray runs per metre up. */
+  nearAt: uniform(new Vector4()),
+  farAt: uniform(new Vector4()),
+};
+
+/** Share of the sun that gets through cloud layer `idx` on its way to the camera-relative point `relEn` at sea level. */
+export const wxLayerSunNode = (layer: number, relEn: TslVal, lod: number): TslVal =>
+  Fn(() => {
+    const idx = int(layer);
+    const up = max(wxTslUniforms.sun.z, 0.05);
+    const t = float(1.0).toVar();
     const l = wxTslUniforms.L.element(idx);
     const skipStatic = wxTslUniforms.mapOn.lessThan(0.5).and(l.z.lessThan(0.001));
-    const aboveLayer = worldZ.greaterThan(l.x.add(l.y));
-    If(skipStatic.not().and(aboveLayer.not()), () => {
-      const k = l.x.add(l.y.mul(0.5)).sub(worldZ).div(up);
-      const sp = relEn.add(wxTslUniforms.sun.xy.mul(k));
+    If(skipStatic.not().and(l.x.lessThan(HIGH_LAYER_NO_SHADOW_M)), () => {
+      const sp = relEn.add(wxTslUniforms.sun.xy.mul(l.x.add(l.y.mul(0.5)).div(up)));
       const lp = wxLocalLayerNode(idx, sp);
       If(lp.x.greaterThanEqual(0.002), () => {
-        const th = wxThickCovNode(lp.x, wxNoisePuffNode(idx, sp, float(1.5), lp.y));
-        t.mulAssign(exp(wxOpticalLocalNode(idx, th, lp.y, lp.z).negate().div(clamp(up, 0.15, 1.0))));
+        const th = wxThickCovNode(lp.x, wxNoisePuffNode(idx, sp, float(lod), lp.y, lp.w), lp.y);
+        t.assign(exp(wxOpticalLocalNode(idx, th, lp.y, lp.z).negate().div(clamp(up, 0.15, 1.0))));
       });
     });
+    return t;
+  })();
+
+/** Direct sunlight visibility (0..1) reaching camera-relative ENU point (relEn.xy, worldZ). Reads the cloud-shadow picture (cloudShadowMap.ts). */
+export const wxSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) => {
+  const t = float(1.0).toVar();
+  If(cloudShadowUniforms.ready.greaterThan(0.5), () => {
+    // Follow the sunray down to sea level, then look there: on the near part, or on the far one.
+    const uvIn = (at: TslVal, level: typeof NEAR_SHADOW): TslVal => {
+      const en = relEn.add(wxTslUniforms.cam.sub(at.xy)).sub(at.zw.mul(worldZ)).div(level.size * level.texelM);
+      return vec2(en.x.add(0.5), float(0.5).sub(en.y));
+    };
+    const toAtlas = (p: TslVal, level: typeof NEAR_SHADOW): TslVal => {
+      const half = 0.5 / level.size;
+      return clamp(p, half, 1 - half).mul(level.size).add(vec2(level.x, 0)).div(vec2(SHADOW_ATLAS_W, SHADOW_ATLAS_H));
+    };
+    const pn = uvIn(cloudShadowUniforms.nearAt as unknown as TslVal, NEAR_SHADOW).toVar();
+    const isNear = max(abs(pn.x.sub(0.5)), abs(pn.y.sub(0.5))).lessThan(0.495);
+    const at = isNear.select(toAtlas(pn, NEAR_SHADOW), toAtlas(uvIn(cloudShadowUniforms.farAt as unknown as TslVal, FAR_SHADOW), FAR_SHADOW));
+    const lit = texSampleLod(cloudShadowUniforms.tex, at, 0).toVar();
+    // A layer whose top is below the point does not shade it.
+    const through = (layer: number, v: TslVal): TslVal => {
+      const l = wxTslUniforms.L.element(int(layer));
+      return worldZ.greaterThan(l.x.add(l.y)).select(float(1.0), v);
+    };
+    t.assign(through(0, lit.r).mul(through(1, lit.g)).mul(through(2, lit.b)));
+  });
+  // Storms last: under an overcast there is no sunlight left for them to take.
+  If(stormTsl.shadeCount.greaterThan(0).and(t.greaterThan(0.03)), () => {
+    t.mulAssign(stormSunVisNode(relEn, worldZ));
   });
   return t;
 });

@@ -177,10 +177,41 @@
         "cnDeltaRPerRad"
       ],
       "properties": {
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "cl0", "clAlpha", "cd0", "cdLift", "cm0", "armM"],
+            "properties": {
+              "name": { "type": "string" },
+              "cl0": { "$ref": "#/$defs/num" },
+              "cl0Mach": { "$ref": "#/$defs/table" },
+              "clAlpha": { "$ref": "#/$defs/num" },
+              "clAlphaMach": { "$ref": "#/$defs/table" },
+              "clMax": { "$ref": "#/$defs/pos" },
+              "alphaStallDeg": { "$ref": "#/$defs/pos" },
+              "alphaMaxDeg": { "$ref": "#/$defs/pos" },
+              "cd0": { "type": "number", "minimum": 0 },
+              "cd0Mach": { "$ref": "#/$defs/table" },
+              "cdLift": { "type": "number", "minimum": 0 },
+              "cdLiftMach": { "$ref": "#/$defs/table" },
+              "cdLiftAlpha": { "$ref": "#/$defs/table" },
+              "cm0": { "$ref": "#/$defs/num" },
+              "armM": { "$ref": "#/$defs/num" },
+              "armMach": { "$ref": "#/$defs/table" }
+            }
+          }
+        },
         "alphaZeroDeg": {
           "$ref": "#/$defs/num"
         },
         "clAlphaPerRad": {
+          "$ref": "#/$defs/table"
+        },
+        "vortexLift": {
           "$ref": "#/$defs/table"
         },
         "alphaStallDeg": {
@@ -194,6 +225,45 @@
         },
         "inducedK": {
           "$ref": "#/$defs/table"
+        },
+        "highAlpha": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["buffetDeg", "departDeg", "spinRateDegPerS", "spinPitchUp", "fullEnvelopeExtraDeg"],
+          "properties": {
+            "buffetDeg": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+            "departDeg": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+            "spinRateDegPerS": { "type": "number", "minimum": 0 },
+            "spinPitchUp": { "type": "number", "minimum": 0 },
+            "fullEnvelopeExtraDeg": { "type": "number", "minimum": 0 }
+          }
+        },
+        "flapBlow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["idle", "full"],
+          "properties": {
+            "idle": { "type": "number", "minimum": 0 },
+            "full": { "type": "number", "minimum": 0 }
+          }
+        },
+        "inducedHard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fromCl",
+            "k"
+          ],
+          "properties": {
+            "fromCl": {
+              "type": "number",
+              "minimum": 0
+            },
+            "k": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         },
         "cdGear": {
           "type": "number",
@@ -313,6 +383,16 @@
         "machLimiter"
       ],
       "properties": {
+        "sf2Thrust": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["altitudeM", "dryMach", "wetMach"],
+          "properties": {
+            "altitudeM": { "$ref": "#/$defs/table" },
+            "dryMach": { "$ref": "#/$defs/table" },
+            "wetMach": { "$ref": "#/$defs/table" }
+          }
+        },
         "engineCount": {
           "type": "integer",
           "minimum": 1,
@@ -669,6 +749,12 @@
         "nzMax": {
           "$ref": "#/$defs/pos"
         },
+        "nzMaxHeavy": {
+          "$ref": "#/$defs/pos"
+        },
+        "heavyStoresKg": {
+          "$ref": "#/$defs/pos"
+        },
         "nzMin": {
           "$ref": "#/$defs/num"
         },
@@ -737,7 +823,6 @@
       "required": [
         "machMax",
         "vmoKias",
-        "overstress",
         "maxTouchdownSinkMs",
         "maxGearSpeedMs"
       ],
@@ -747,22 +832,6 @@
         },
         "vmoKias": {
           "$ref": "#/$defs/pos"
-        },
-        "overstress": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "excessFrac",
-            "failTimeS"
-          ],
-          "properties": {
-            "excessFrac": {
-              "$ref": "#/$defs/pos"
-            },
-            "failTimeS": {
-              "$ref": "#/$defs/pos"
-            }
-          }
         },
         "maxTouchdownSinkMs": {
           "$ref": "#/$defs/pos"

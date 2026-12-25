@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0085",
+  "name": "Lier Airfield",
+  "referencePoint": {
+    "lat": 59.884187,
+    "lon": 10.280084,
+    "elevationM": 121.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 15.0,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 405,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 59.885922,
+          "lon": 10.279001,
+          "xM": -18936.3,
+          "yM": -1052.2,
+          "elevationM": 124.9
+        },
+        {
+          "id": "34",
+          "lat": 59.882452,
+          "lon": 10.281166,
+          "xM": -18817.1,
+          "yM": -1439.3,
+          "elevationM": 117.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

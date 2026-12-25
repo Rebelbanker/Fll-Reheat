@@ -143,6 +143,8 @@ export interface AiLandingState {
   speedI: number;
   goAroundS: number;
   holdDir: 1 | -1;
+  /** Flying away from the runway to have room to turn onto the approach. */
+  outbound?: boolean;
 }
 
 /** Construct a 6-DOF landing state machine aligned into the wind (or default runway direction). */
@@ -235,10 +237,16 @@ export function stepAiLanding(
     } else {
       // If coming from behind the threshold side, offset wide to avoid turning tightly inside 4 km.
       const onWrongSide = distToAim < 4_500;
+      // At the start of the approach but pointing the wrong way: fly out along it first. Turning on the spot there only makes a circle
+      // beside the centreline, round and round until the fuel is gone.
+      if (!onWrongSide && distIaf < 5_000 && Math.abs(headingErr) >= 40 * DEG) st.outbound = true;
+      if (onWrongSide || distToAim > 14_000) st.outbound = false;
       const lx = -uyApp * (signedAcross >= 0 ? 1 : -1);
       const ly = uxApp * (signedAcross >= 0 ? 1 : -1);
       const aim = onWrongSide
         ? { x: thr.x + lx * 5_500 - uxApp * 7_500, y: thr.y + ly * 5_500 - uyApp * 7_500, z: iafZ + 160 }
+        : st.outbound
+          ? { x: thr.x + lx * 3_000 - uxApp * 16_000, y: thr.y + ly * 3_000 - uyApp * 16_000, z: iafZ + 160 }
         : { x: iafX, y: iafY, z: distIaf > 12_000 ? thr.z + 1_100 : iafZ };
       const inp = flyHands(sim, { aim, maxG: 3.2, speedMs: vPattern, power: 1, hard: false, floorM: 200 }, st.hands, groundAt, dt);
       inp.gearDown = false;

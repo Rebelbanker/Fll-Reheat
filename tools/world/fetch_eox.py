@@ -18,10 +18,11 @@ import numpy as np
 import requests
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import IMG_BORDER, IMG_PX, TILE_M, to_latlon, tile_north, tile_west  # noqa: E402
+from common import IMG_BORDER, IMG_PX, TILE_M, theater_config, to_latlon, tile_north, tile_west  # noqa: E402
 
-Z = 13
-LAYER = "s2cloudless-2024_3857"
+_IMG_CFG = theater_config().get("imagery", {})
+Z = int(_IMG_CFG.get("zoom", 13))
+LAYER = str(_IMG_CFG.get("layer", "s2cloudless-2024_3857"))
 URL = "https://tiles.maps.eox.at/wmts/1.0.0/" + LAYER + "/default/g/{z}/{y}/{x}.jpg"
 
 
@@ -60,9 +61,10 @@ def fetch(args):
             r = requests.get(URL.format(z=Z, x=x, y=y), timeout=30)
             if r.status_code == 200 and len(r.content) > 100:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path + ".part", "wb") as f:
+                tmp = f"{path}.{os.getpid()}.part"
+                with open(tmp, "wb") as f:
                     f.write(r.content)
-                os.replace(path + ".part", path)
+                os.replace(tmp, path)
                 return len(r.content)
             if r.status_code == 404:
                 return -1

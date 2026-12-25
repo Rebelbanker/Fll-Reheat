@@ -29,6 +29,7 @@ export const PRESS_ACTIONS = [
   'weaponAgNext', 'weaponAgPrev', 'rippleNext', 'ripplePrev', 'rippleIntervalNext', 'rippleIntervalPrev', 'jettisonStores', 'jettisonTanks',
   'targetGroundNext', 'targetGroundPrev', 'targetGroundClosest', 'tfrToggle', 'tfrClearance', 'tfrRide', 'bayDoors', 'masterArm', 'fuzeToggle', 'hitsToggle',
   'masterModeCycle', 'cueWso', 'hudFlirToggle', 'cockpitNvisToggle', 'extinguishFire',
+  'steerCycle', 'brakeChute', 'tossToggle', 'antiIce', 'apSpeed',
   'radioMenu', 'theaterMap', 'skipEncounter', 'ecmJammer', 'radarOff', 'radarModeNext', 'radarModePrev', 'radarRangeNext', 'radarRangePrev', 'radarTargetNext', 'radarTargetPrev', 'radarLock', 'radarDeselect',
 ] as const;
 
@@ -43,6 +44,7 @@ export type KeyEvent =
   | 'weaponAgNext' | 'weaponAgPrev' | 'rippleNext' | 'ripplePrev' | 'rippleIntervalNext' | 'rippleIntervalPrev' | 'jettisonStores' | 'jettisonTanks'
   | 'targetGroundNext' | 'targetGroundPrev' | 'targetGroundClosest' | 'tfrToggle' | 'tfrClearance' | 'tfrRide' | 'bayDoors' | 'masterArm' | 'fuzeToggle' | 'hitsToggle'
   | 'masterModeCycle' | 'cueWso' | 'hudFlirToggle' | 'cockpitNvisToggle' | 'extinguishFire'
+  | 'steerCycle' | 'brakeChute' | 'tossToggle' | 'antiIce' | 'apSpeed'
   | 'radioMenu' | 'theaterMap' | 'skipEncounter' | 'ecmJammer' | 'radarOff' | 'radarModeNext' | 'radarModePrev' | 'radarRangeNext' | 'radarRangePrev' | 'radarTargetNext' | 'radarTargetPrev' | 'radarLock' | 'radarDeselect';
 
 export const sf2Keymap = parseKeymap(raw, { hold: HOLD_ACTIONS, press: PRESS_ACTIONS });

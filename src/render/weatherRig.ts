@@ -1,10 +1,14 @@
 import {
   Color, DataTexture, DirectionalLight, FogExp2, HalfFloatType, HemisphereLight, LinearFilter, Matrix4, Mesh, NearestFilter,
-  RGBAFormat, SphereGeometry, UnsignedByteType, Vector2, Vector3, Vector4, type PerspectiveCamera, type Scene,
+  RGBAFormat, SphereGeometry, UnsignedByteType, Vector2, Vector3, Vector4, type PerspectiveCamera, type Scene, type Texture,
 } from 'three';
+import { CloudShadowMap } from './cloudShadowMap';
 import { QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import { uniform } from 'three/tsl';
-import { BASE_HAZE_FOG, DEFAULT_WEATHER_ID, WeatherSystem, cloudThickness, cloudTop, layerNoise, nextWeatherId, smoothstep, weatherPreset, type WeatherMap, type WeatherState } from '../sim';
+import {
+  BASE_HAZE_FOG, DEFAULT_WEATHER_ID, WeatherSystem, airTemperatureC, cloneWeather, cloudThickness, cloudTop, layerNoise, lumpSpacingM,
+  nextWeatherId, precipSnowFraction, smoothstep, weatherPreset, type WeatherMap, type WeatherState,
+} from '../sim';
 import {
   createCloudCompositeMaterial, createCloudDenoiseMaterial, createCloudMarchMaterial,
   type CloudCompositeNodes, type CloudDenoiseNodes, type CloudMarchNodes,
@@ -13,20 +17,24 @@ import { getCloudVolumeTextures, sampleShapeVolume3D, upgradeCloudVolumesWebGPU,
 import type { Ocean } from './ocean';
 import type { SeaState } from './oceanSpectrum';
 import { Rain } from './rain';
-import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
+import { HORIZON, NIGHT_LIGHT, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
+import { setStormCells } from './tsl/stormNodes';
 import { syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
 import { makeWeatherUniforms, setCloudLayers, weatherMapTexture, type WeatherUniforms } from './weatherUniforms';
 
 const SUN_LIGHT_DAY = new Color('#fff0d8');
 const SUN_LIGHT_LOW = new Color('#ff9a55');
 const HEMI_SKY_DAY = new Color('#c3d6ee');
+/** Moonlight looks blue-white to an eye used to the dark. */
+const MOON_LIGHT = new Color(0.72, 0.85, 1.0);
+const AURORA_LIGHT = new Color(0.16, 0.95, 0.42);
 const HEMI_SKY_NIGHT = new Color('#27385a');
 const HEMI_SKY_DUSK = new Color('#e8b48e');
 const HEMI_GROUND_DAY = new Color('#2a2e32');
 const HEMI_GROUND_NIGHT = new Color('#14161c');
 const GRADE_LOW_SUN = new Color(1.0, 0.7, 0.48);
-const GRADE_NIGHT = new Color(0.55, 0.7, 1.0);
+const GRADE_NIGHT = new Color(0.63, 0.69, 0.83);
 const FLASH_COLOR = new Color('#cfe4ff');
 
 // The weather as the player sees it. The simulation owns the weather itself (src/sim/weather.ts: wind, cloud layers, rain); this module is the
@@ -46,10 +54,10 @@ interface CloudTierCfg {
 }
 
 const CLOUD_TIER_CFG: Record<Exclude<CloudQuality, 'off'>, CloudTierCfg> = {
-  low: { scale: 0.35, maxW: 640, maxH: 360, steps: 24, sunTaps: 2, crepuscular: 0.0, detail: 0.65 },
-  medium: { scale: 0.50, maxW: 960, maxH: 540, steps: 44, sunTaps: 4, crepuscular: 0.35, detail: 1.0 },
-  high: { scale: 0.65, maxW: 1280, maxH: 720, steps: 68, sunTaps: 5, crepuscular: 0.70, detail: 1.0 },
-  ultra: { scale: 0.75, maxW: 1600, maxH: 900, steps: 92, sunTaps: 6, crepuscular: 1.0, detail: 1.0 },
+  low: { scale: 0.35, maxW: 640, maxH: 360, steps: 22, sunTaps: 1, crepuscular: 0.0, detail: 0.65 },
+  medium: { scale: 0.50, maxW: 960, maxH: 540, steps: 40, sunTaps: 2, crepuscular: 0.35, detail: 1.0 },
+  high: { scale: 0.65, maxW: 1280, maxH: 720, steps: 50, sunTaps: 3, crepuscular: 0.70, detail: 1.0 },
+  ultra: { scale: 0.75, maxW: 1600, maxH: 900, steps: 92, sunTaps: 5, crepuscular: 1.0, detail: 1.0 },
 };
 
 /** Normal clear-day haze (the fog density the game has always had); weather scales it. */
@@ -66,6 +74,8 @@ DUMMY_BLACK.needsUpdate = true;
 export interface WeatherOptions {
   /** Which weather to start in (`showers` unless asked otherwise). */
   preset: string;
+  /** The weather itself, when it does not come from a preset (a campaign's moving weather). `preset` then names its nearest kind. */
+  state?: WeatherState | null;
   /** Overrides from the older sea options (`sea=`, `wind=`, `swell=`): the sea and the wind stay one thing, so these change both. */
   windMs?: number;
   windFromDeg?: number;
@@ -86,14 +96,17 @@ export function seaStateFromWeather(w: WeatherState): SeaState {
 }
 
 /** A weather ready to use: the chosen preset (or the default), with the old sea options laid over it and the cloud switched off if asked. */
-export function resolveWeather(opts: Pick<WeatherOptions, 'preset' | 'windMs' | 'windFromDeg' | 'swellHsM' | 'swellPeriodS' | 'swellFromDeg' | 'clouds'>): WeatherState {
-  const w = weatherPreset(opts.preset) ?? weatherPreset(DEFAULT_WEATHER_ID)!;
+export function resolveWeather(opts: Pick<WeatherOptions, 'preset' | 'state' | 'windMs' | 'windFromDeg' | 'swellHsM' | 'swellPeriodS' | 'swellFromDeg' | 'clouds'>): WeatherState {
+  const w = opts.state ? cloneWeather(opts.state) : weatherPreset(opts.preset) ?? weatherPreset(DEFAULT_WEATHER_ID)!;
   if (opts.windMs !== undefined && Number.isFinite(opts.windMs)) w.windMs = Math.max(0, opts.windMs);
   if (opts.windFromDeg !== undefined && Number.isFinite(opts.windFromDeg)) w.windFromDeg = opts.windFromDeg;
   if (opts.swellHsM !== undefined && Number.isFinite(opts.swellHsM)) w.swellHsM = Math.max(0, opts.swellHsM);
   if (opts.swellPeriodS !== undefined && Number.isFinite(opts.swellPeriodS)) w.swellPeriodS = Math.max(4, opts.swellPeriodS);
   if (opts.swellFromDeg !== undefined && Number.isFinite(opts.swellFromDeg)) w.swellFromDeg = opts.swellFromDeg;
-  if (opts.clouds === 'off') for (const l of w.layers) l.cover = 0;
+  if (opts.clouds === 'off') {
+    for (const l of w.layers) l.cover = 0;
+    w.storms = 0;
+  }
   return w;
 }
 
@@ -139,6 +152,10 @@ export class WeatherRig {
   private sunLight: DirectionalLight | null = null;
   private hemi: HemisphereLight | null = null;
   private fog: FogExp2 | null = null;
+  private groundGlow = 1;
+  /** Light of the northern lights on the ground, 0 to 1 (nightSky.ts). */
+  auroraLight = 0;
+  private groundBounceDay = new Color(HEMI_GROUND_DAY);
   private sunEnu = new Vector3(SUN_DIRECTION.x, -SUN_DIRECTION.z, SUN_DIRECTION.y);
   private camVel = new Vector3();
   private prevCam = new Vector3();
@@ -179,6 +196,7 @@ export class WeatherRig {
   private cloudHistRT: [RenderTarget, RenderTarget] | null = null;
   private cloudHistIdx = 0;
   private cloudHasHistory = false;
+  private shadowMap: CloudShadowMap | null = null;
   private cloudFrame = 0;
   private readonly prevViewRot = new Matrix4();
   private readonly prevProj = new Matrix4();
@@ -227,6 +245,12 @@ export class WeatherRig {
     this.localLabel = this.system.localLabelAt(0, 0);
   }
 
+  /** This frame's cloud picture and its distances (for what is drawn after the clouds and may be behind them); null when no cloud is drawn. */
+  get cloudPicture(): { colour: Texture; depth: Texture } | null {
+    if (!this.clouds.visible || !this.cloudHistRT) return null;
+    return { colour: this.cloudComposite.uCloudSmooth.value, depth: this.cloudComposite.uCloudDepth.value };
+  }
+
   get cloudQuality(): CloudQuality {
     return this.quality;
   }
@@ -244,7 +268,7 @@ export class WeatherRig {
       return;
     }
     if (wasOff) {
-      this.system.set(resolveWeather({ ...this.opts, preset: this.id, clouds: q }));
+      this.system.set(resolveWeather({ ...this.opts, preset: this.id, state: this.opts.state?.id === this.id ? this.opts.state : null, clouds: q }));
     }
     const tier = CLOUD_TIER_CFG[q];
     this.steps = tier.steps;
@@ -257,6 +281,8 @@ export class WeatherRig {
    * Call once per frame immediately before `renderer.render(scene, camera)`.
    */
   renderClouds(renderer: WebGPURenderer, camera: PerspectiveCamera): void {
+    this.shadowMap ??= new CloudShadowMap();
+    this.shadowMap.update(renderer, this.clouds.visible && this.quality !== 'off');
     if (!this.clouds.visible || this.quality === 'off') return;
     if (upgradeCloudVolumesWebGPU(renderer, this.volumes)) {
       this.uniforms.uWxShape3D.value = this.volumes.shape;
@@ -340,6 +366,8 @@ export class WeatherRig {
     this.cloudDenoise.uCloudTexel.value.set(1 / cw, 1 / ch);
     this.cloudDenoise.uFullSize.value.set(cw, ch);
     this.cloudDenoise.uCloudParity.value = parity;
+    this.cloudComposite.uCloudSize.value.set(cw, ch);
+    this.cloudComposite.uFrame.value = this.cloudFrame & 63;
     this.cloudComposite.uCloudSmooth.value = writeRT.textures[0]!;
     this.cloudComposite.uCloudDepth.value = writeRT.textures[1]!;
 
@@ -397,6 +425,17 @@ export class WeatherRig {
     return this.system.changing;
   }
 
+  /** Set theater daytime ground-bounce RGB (e.g. cool bright snow bounce for March Iceland vs dark earth). */
+  setGroundBounceColor(rgb: readonly [number, number, number]): void {
+    this.groundBounceDay.setRGB(rgb[0], rgb[1], rgb[2]);
+  }
+
+  /** How snowy the ground around the camera is, 0 to 1: over the sea and dark lava less light comes from below. */
+  setGroundGlow(k: number, dt: number): void {
+    // Never fully off: what is seen from over the sea may itself stand on snow.
+    this.groundGlow = smooth(this.groundGlow, 0.35 + 0.65 * k, dt, 1.5);
+  }
+
   /** Set transient lightning sky/sun ambient flash (0..1) from LightningSystem. */
   setLightningFlash(flash: number): void {
     this.lightningFlash = Math.max(0, Math.min(1, flash));
@@ -452,6 +491,16 @@ export class WeatherRig {
     };
   }
 
+  /** How much of the falling rain or snow is drawn at a height: none beside or above the upper half of the cloud it falls from, unless the camera is inside it. */
+  private fallsHere(camUp: number): number {
+    let best = this.system.storms.airAt(this.prevCam.x, -this.prevCam.z, camUp).rain;
+    for (const l of this.system.state.layers) {
+      if (l.precip <= 0.01) continue;
+      best = Math.max(best, 1 - smoothstep(0.3, 0.55, (camUp - l.baseM) / l.thicknessM));
+    }
+    return Math.max(best, Math.min(1, this.inCloud * 2));
+  }
+
   /**
    * Evaluates the ACTUAL sculpted 3D volumetric cloud density at the camera position (matching wxSampleDensityFast
    * in cloudShader.ts). Prevents premature grey in-cloud fog when flying in clear carved pockets beside/under clouds!
@@ -459,41 +508,42 @@ export class WeatherRig {
   private visualCloudDensityAt(camE: number, camN: number, camUp: number): number {
     if (!this.clouds.visible) return 0;
     const sys = this.system;
-    let best = 0;
+    let best = sys.storms.airAt(camE, camN, camUp).cloud;
     for (let i = 0; i < sys.state.layers.length; i++) {
       const l = sys.effectiveLayerAt(i, camE, camN);
       if (l.cover <= 0.01 || l.streak > 0.3 || camUp <= l.baseM || camUp >= l.baseM + l.thicknessM) continue;
       const d = sys.drift[i]!;
       const qx = camE - d[0];
       const qy = camN - d[1];
-      const th = cloudThickness(l, layerNoise(l, sys.noise, qx, qy));
-      if (th < 0.005) continue;
       const h01 = (camUp - l.baseM) / l.thicknessM;
-      const topPre = cloudTop(l, th);
-      if (h01 > topPre + 0.14) continue;
-
-      const shapeScale = Math.min(Math.max(l.cellM * 0.28, 2200), 5800);
+      const shapeScale = lumpSpacingM(l.cellM, l.thicknessM);
+      const swayM = Math.min(Math.max(l.thicknessM * 0.17, 100), 420) * smoothstep(0, 0.3, h01) * smoothstep(0.3, 0.65, l.puff);
+      const px = qx + swayM * Math.sin((qy / shapeScale) * Math.PI * 2 + h01 * 4.4);
+      const py = qy + swayM * Math.sin((qx / shapeScale) * Math.PI * 2 - h01 * 3.7);
       const shapeScaleZ = Math.min(Math.max(l.thicknessM * 1.15, 950), 2900);
       const cs = Math.cos(l.alignRad);
       const sn = Math.sin(l.alignRad);
       const sx = qx + cs * (h01 * l.thicknessM * 0.16);
       const sy = qy + sn * (h01 * l.thicknessM * 0.16);
-      const [sr, sg, sb, sa] = sampleShapeVolume3D(this.volumes, sx / shapeScale, sy / shapeScale, (h01 * l.thicknessM) / shapeScaleZ + i * 0.37);
+      const [, sg, sb] = sampleShapeVolume3D(this.volumes, sx / shapeScale, sy / shapeScale, (h01 * l.thicknessM) / shapeScaleZ + i * 0.37);
 
+      const lean = Math.min(Math.max(l.thicknessM * 1.9, 650), 2200) * lerp(0.55, 1, smoothstep(0.02, 0.35, h01)) * smoothstep(0.3, 0.65, l.puff);
+      const th = cloudThickness(l, layerNoise(l, sys.noise, px + Math.max(-0.2, Math.min(0.2, sg - 0.42)) * lean, py + Math.max(-0.2, Math.min(0.2, sb - 0.42)) * lean));
+      if (th < 0.005) continue;
+      const thB = Math.max(0, Math.min(1, th + (sg - 0.38) * lerp(0.25, 0.75, l.puff) * smoothstep(0.02, 0.35, h01) * smoothstep(0, 0.22, th)));
       const baseMod = (sg - 0.5) * 0.11 * (1 - smoothstep(0, 0.35, h01));
       const hEff = Math.max(0, Math.min(1, h01 + baseMod));
-      const topMod = Math.max(0.06, Math.min(1, topPre * lerp(0.82, 1.1, sg * 0.6 + sb * 0.4)));
-      const baseRound = smoothstep(0, lerp(0.24, 0.17, l.puff), hEff);
-      const topRound = 1 - smoothstep(topMod * lerp(0.6, 0.3, l.puff), Math.max(topMod, 0.05), hEff);
+      const topRaw = cloudTop(l, thB) * lerp(0.70, 1.12, sg * 0.6 + sb * 0.4);
+      const topMod = Math.max(0.06, Math.min(0.98, Math.min(topRaw, 0.72) + 0.25 * (1 - Math.exp(-Math.max(topRaw - 0.72, 0) / 0.25))));
+      const baseRound = smoothstep(0, lerp(0.24, 0.16, l.puff), hEff);
+      const topRound = 1 - smoothstep(topMod * lerp(0.6, 0.32, l.puff), Math.max(topMod, 0.05), hEff);
       const hGrad = baseRound * topRound;
       if (hGrad < 0.01) continue;
 
-      const lowFreqFbm = sg * 0.625 + sb * 0.25 + sa * 0.125;
-      const baseShape = Math.max(0, Math.min(1, (sr + (1 - lowFreqFbm)) / Math.max(2 - lowFreqFbm, 1e-4)));
-      const cov = smoothstep(0, lerp(0.45, 0.32, l.puff), th);
-      const lo = 1 - cov * lerp(0.92, 0.85, l.puff);
-      const sculpted = Math.max(0, Math.min(1, (baseShape * hGrad - lo) / Math.max(1 - lo, 1e-4)));
-      const dens = sculpted * cov * Math.min(1, l.density * 1.25);
+      const billow = Math.max(0, Math.min(1, (sg * 0.7 + sb * 0.3 - 0.2) * 2.6));
+      const inside = smoothstep(0, lerp(0.45, 0.3, l.puff), thB) * hGrad;
+      const bite = lerp(0.34, 0.5, l.puff) - 0.08 * Math.min(1, l.precip);
+      const dens = smoothstep(0, lerp(0.55, 0.24, l.puff), inside - (1 - billow) * bite) * Math.min(1, l.density * 1.25);
       if (dens > best) best = dens;
     }
     return best;
@@ -583,7 +633,8 @@ export class WeatherRig {
     if (this.sunLight) {
       this.sunLight.intensity = 4.25 * this.sunVis * (1 - 0.16 * this.wet) * light.beam + flashBoost * 1.6;
       const phys = physicalSkyRatio();
-      if (phys) {
+      if (NIGHT_LIGHT.beam > 0) this.sunLight.color.copy(MOON_LIGHT);
+      else if (phys) {
         // Build C5a: the daylight colour scaled by how the physical atmosphere reddens the sun (1 at the default afternoon).
         this.sunLight.color.setRGB(SUN_LIGHT_DAY.r * phys.sunTintRatio[0], SUN_LIGHT_DAY.g * phys.sunTintRatio[1], SUN_LIGHT_DAY.b * phys.sunTintRatio[2]);
       } else {
@@ -601,8 +652,13 @@ export class WeatherRig {
         this.hemi.color.setRGB(HEMI_SKY_DAY.r * physHemi.ambient[0], HEMI_SKY_DAY.g * physHemi.ambient[1], HEMI_SKY_DAY.b * physHemi.ambient[2]);
       }
       this.hemi.color.lerp(HEMI_SKY_NIGHT, 1 - light.day).lerp(HEMI_SKY_DUSK, light.twilight * (physHemi ? 0.2 : 0.35));
+      if (this.auroraLight > 0.01) {
+        // A great display lights snow a faint green.
+        this.hemi.color.lerp(AURORA_LIGHT, 0.018 * this.auroraLight);
+        this.hemi.intensity *= 1 + 0.25 * this.auroraLight;
+      }
       if (flashBoost > 0.01) this.hemi.color.lerp(FLASH_COLOR, Math.min(0.65, flashBoost * 0.65));
-      this.hemi.groundColor.copy(HEMI_GROUND_DAY).lerp(HEMI_GROUND_NIGHT, 1 - light.day);
+      this.hemi.groundColor.copy(HEMI_GROUND_DAY).lerp(this.groundBounceDay, this.groundGlow).lerp(HEMI_GROUND_NIGHT, 1 - light.day);
     }
     updateSkySunStrength(1 - 0.5 * this.wet);
 
@@ -610,6 +666,7 @@ export class WeatherRig {
     f.camera.getWorldDirection(this.forward);
     const u = this.uniforms;
     setCloudLayers(u, sys, this.sunEnu, camE, camN);
+    setStormCells(this.clouds.visible ? sys : null, camE, camN, this.sunEnu);
     u.uWxLight.value.set(0.36, (1 - 0.14 * this.overcast - 0.1 * this.wet) * lerp(0.13, 1, light.day), 0.4, this.wet);
     // The ground and sea go orange as the sun gets low, and blue-grey at night (the photo of the ground is a sunlit picture, so it is only tinted).
     u.uWxGrade.value.setRGB(1, 1, 1).lerp(GRADE_LOW_SUN, light.warmth * 0.75).lerp(GRADE_NIGHT, light.night * 0.9);
@@ -633,8 +690,10 @@ export class WeatherRig {
     if (this.opts.rain || wisp > 0.05) {
       const w = sys.meanWind(Math.max(camUp, 10));
       this.windVec.set(w.east, 0, -w.north);
-      const rainAmt = this.opts.rain ? this.rainNow : 0;
+      const rainAmt = this.opts.rain ? this.rainNow * this.fallsHere(camUp) : 0;
       const rainLight = Math.max(0.14, (0.45 + 0.55 * this.sunVisCam) * (0.16 + 0.84 * light.day) + flashBoost * 0.6);
+      const camTempC = airTemperatureC(Math.max(0, camUp), sys.seaLevelTempAt(camE, camN));
+      const snowFrac = precipSnowFraction(camTempC);
       this.rain.update(
         cam,
         this.windVec,
@@ -645,6 +704,7 @@ export class WeatherRig {
         (2 * Math.tan(fov / 2)) / Math.max(f.viewportPx, 1),
         rainLight,
         wisp,
+        snowFrac,
       );
     } else {
       this.rain.mesh.visible = false;

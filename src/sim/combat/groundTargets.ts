@@ -1,6 +1,7 @@
 import type { Rng } from '../battle/rng';
 import { blastKpa, fragmentSpeed, poisson, type WarheadSpec } from './damage';
 import type { Vec3 } from '../vec';
+import { alongBridgeM, type BridgeState } from './bridges';
 
 // Things on the ground to bomb (build W1): trucks, tanks, a radar van, a missile launcher, a bunker, a hangar, a runway section, and a bombing
 // circle that only measures where a bomb landed. Each is a box with a few numbers for how it dies:
@@ -10,7 +11,7 @@ import type { Vec3 } from '../vec';
 // A bomb that goes off buried (a delay fuze) is worth more against hard targets and much less against soft ones. These numbers are estimates made
 // for the game, not from any weapons-effects manual.
 
-export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'spaag' | 'bunker' | 'hangar' | 'runway' | 'infrastructure' | 'aircraft' | 'ship' | 'marker';
+export type GroundKind = 'vehicle' | 'armour' | 'radar' | 'sam' | 'spaag' | 'bunker' | 'hangar' | 'runway' | 'infrastructure' | 'aircraft' | 'ship' | 'bridge' | 'marker';
 export type GroundFaction = 'nato' | 'soviet' | 'neutral';
 export type GroundKiller = 'player' | 'wingman' | 'allied' | 'soviet';
 
@@ -45,6 +46,35 @@ export interface RangeLayout {
   entries: RangeEntry[];
 }
 
+export type GroundTacticalMode =
+  | 'disembarking'
+  | 'road-march'
+  | 'deploy-battle'
+  | 'in-battle'
+  | 'evade-air'
+  | 'rejoin-road';
+
+export interface GroundRoadTrack {
+  routeId: 'north' | 'south';
+  /** +1 = west toward Reykjavík (Soviet), -1 = east from Reykjavík (NATO). */
+  direction: 1 | -1;
+  /** Arc-length distance in metres along the route polyline (0 = east end, totalLen = Reykjavík). */
+  distM: number;
+  /** Right-hand-drive lane offset in metres (+2.2 m right of travel direction). */
+  laneOffsetM: number;
+  mode: GroundTacticalMode;
+  /** Validated dry low-slope off-road target coordinates during deploy-battle / in-battle reposition / evade-air. */
+  offroadX?: number;
+  offroadY?: number;
+  /** Extra distance to the right of the lane (m) while it drives past a queue at a dropped bridge or swims beside it. */
+  bypassM?: number;
+  /** Remaining hold time (seconds) off-road after an airstrike blast before rejoining Route 1. */
+  evadeTimerS?: number;
+  /** Optional dry-land beach/port feeder waypoints traversed during 'disembarking' before entering Route 1. */
+  feederPts?: Array<{ x: number; y: number }>;
+  feederIdx?: number;
+}
+
 export interface GroundTarget {
   uid: string;
   type: GroundTargetType;
@@ -54,12 +84,34 @@ export interface GroundTarget {
   /** 0 untouched, 1 destroyed. */
   damage: number;
   destroyed: boolean;
+  /** Speed of a ship under way (m/s), where it differs from a warship's cruise. */
+  speedMs?: number;
+  /** What an unidentified civilian ship turns out to be, once somebody has had a look at it. */
+  trueName?: string;
   /** True for ships anchored inside territorial waters (providing stationary air cover / beachhead offload; hides underway V-wake). */
   anchored?: boolean;
   /** True for mobile ground convoy units that advance along their campaign front route during flight. */
   mobile?: boolean;
   /** Campaign front axis for mobile ground columns ('north' | 'south'). */
   frontId?: 'north' | 'south';
+  /** Source campaign formation ID for accurate live debrief sync. */
+  formationId?: string;
+  /** True while actively translating along a road or off-road maneuver path (drives visual dust plumes). */
+  moving?: boolean;
+  /** True when deployed off the road shoulder (battle line, SAM scoot, or airstrike dispersal). */
+  offroad?: boolean;
+  /** Set on road bridges: which one it is, and where it broke. */
+  bridge?: BridgeState;
+  /** True for a bridge that is the mission's aim point or was picked by the pilot, so that crew and sensors take notice of it. */
+  tasked?: boolean;
+  /** Uid of the dropped bridge this vehicle is waiting at. */
+  heldAtBridge?: string;
+  /** Stands by the road with a mechanical fault: it neither drives nor gets in the way. */
+  brokenDown?: boolean;
+  /** True while afloat beside a dropped bridge. */
+  swimming?: boolean;
+  /** Per-vehicle arc-length road tracking and tactical off-road maneuver state. */
+  roadTrack?: GroundRoadTrack;
   /** True when a hit warship is on fire (smoke/flames active in 3D, main radars knocked offline). */
   burning?: boolean;
   /** True when a mission-killed capital ship has broken off combat and is steaming away from Iceland. */
@@ -104,7 +156,7 @@ export interface GroundTarget {
   };
 }
 
-const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'aircraft', 'ship', 'marker'];
+const KINDS: GroundKind[] = ['vehicle', 'armour', 'radar', 'sam', 'spaag', 'bunker', 'hangar', 'runway', 'infrastructure', 'aircraft', 'ship', 'bridge', 'marker'];
 const FACTIONS: GroundFaction[] = ['nato', 'soviet', 'neutral'];
 
 const num = (v: unknown, what: string, where: string, min = -Infinity): number => {
@@ -164,6 +216,9 @@ export function buildRange(layout: RangeLayout, types: GroundTargetType[], groun
   });
 }
 
+/** A fishing boat or a coaster: it shows on radar like any ship, but nothing on board ever picks it as a target by itself. */
+export const isCivilShip = (t: { type: GroundTargetType }): boolean => t.type.kind === 'ship' && t.type.faction === 'neutral';
+
 /** Distance (m) from a map point to the edge of the target's footprint (0 inside), and whether the point is inside. */
 export function footprintDistance(t: GroundTarget, x: number, y: number, margin = 0): number {
   // The target's own axes: along its heading (forward) and across it.
@@ -218,6 +273,12 @@ export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho:
     const attenuation = 1 / (1 + (standOff / 12) ** 2);
     const sapMult = buried ? 1.35 : 0.85;
     damage = (w.explosiveKgTnt * sapMult * attenuation) / Math.max(40, t.type.killKpa);
+  } else if (t.type.kind === 'bridge') {
+    // Like a hull: what counts is how much goes off on or in the structure. A few metres off, the blast has air all round it to go into, so
+    // near misses in the river do little, and a cluster bomb only peppers the deck.
+    const standOff = Math.hypot(flat, Math.max(0, burst.z - t.pos.z - t.type.sizeM[2]));
+    const charge = w.submunitions ? 0 : w.explosiveKgTnt * (buried ? 1.35 : 0.85);
+    damage = charge / (1 + (standOff / 4) ** 2) / t.type.killKpa;
   } else {
     damage = Math.min(3, (kpa / t.type.killKpa) ** 2);
   }
@@ -235,6 +296,7 @@ export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho:
   if (destroyedNow) {
     t.destroyed = true;
     t.burning = t.type.burns;
+    if (t.bridge) t.bridge.gapAtM = alongBridgeM(t.bridge.site, burst);
   } else if (t.type.kind === 'ship' && t.damage >= 0.22) {
     // Even a single Sea Eagle / heavy bomb hit sets a warship on fire and forces capital ships to break off & withdraw!
     t.burning = true;
@@ -249,7 +311,7 @@ export function canDeployTuchaSmoke(t: GroundTarget): boolean {
   if (t.destroyed || t.type.faction === 'nato') return false;
   const k = t.type.kind;
   const id = t.type.id;
-  return k === 'armour' || k === 'spaag' || id === 'sa-8-telar' || id === 'sa-11-telar' || id === 'sa-13-telar' || id === 't-80bv' || id === 't-72b' || id === 'bmp-2' || id === 'btr-80';
+  return k === 'armour' || k === 'spaag' || id === 'sa-8-telar' || id === 'sa-11-telar' || id === 'sa-13-telar' || id === 't-80bv' || id === 't-72b' || id === 'bmp-2' || id === 'btr-80' || id === 'btr-60pb';
 }
 
 /** True if `target` (or a nearby unit within `radiusM`) is actively screening with Tucha smoke. */

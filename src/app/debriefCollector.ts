@@ -1,13 +1,20 @@
 import type { GeneratedMission, SortieReport } from '../campaign/engine';
 import type { SortieEndReason } from '../mission/debrief';
 import { findNearestFriendlyAirfield, type FriendlyAirfieldRef } from '../mission/landing';
-import { PLAYER, WINGMAN, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type SimState } from '../sim';
+import { PLAYER, WINGMAN, isCivilShip, routeProgressFraction, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type RouteWaypoint, type SimState } from '../sim';
 
 // Pure sortie BDA & campaign report collector extracted from src/main.ts.
 // Computes persistent ground/naval/air kills, exact Keflavik depot ordnance expended, and airframe recovery status.
 
+export interface RoutePair {
+  north: ReadonlyArray<RouteWaypoint>;
+  south: ReadonlyArray<RouteWaypoint>;
+}
+
 export interface CollectSortieReportInput {
-  mission: Pick<GeneratedMission, 'id' | 'kind' | 'secondaryTarget'>;
+  mission: Pick<GeneratedMission, 'id' | 'kind' | 'secondaryTarget'> & Partial<Pick<GeneratedMission, 'focusId' | 'dmpiUid'>>;
+  /** Soviet units found by anybody in the air. */
+  sightings?: SortieReport['sightings'];
   simState: Pick<SimState, 'crashed' | 'pos' | 'data'>;
   endReason: SortieEndReason;
   landedAtOverride?: string | null;
@@ -26,6 +33,14 @@ export interface CollectSortieReportInput {
   wingmanAlive?: boolean;
   /** What the wingman fired, dropped, jettisoned or lost (see `WingmanDirector.expendedStores`). */
   wingmanExpended?: Readonly<Record<string, number>>;
+  /** Live sortie duration in simulated seconds. */
+  sortieDurationS?: number;
+  /** Freight/troop units physically disembarked onto shore mid-sortie from amphibious landing craft. */
+  disembarkedCargoUids?: ReadonlyArray<string>;
+  /** Route polylines used to convert live 3D coordinates into Route 1 progress percentages. */
+  routes?: RoutePair;
+  /** True when Unlimited Sandbox mode was enabled inside Campaign Briefing. */
+  sandboxUnlimited?: boolean;
 }
 
 /** Compute overall 0..100 airframe battle-damage percentage from live DamageState parts. */
@@ -43,14 +58,46 @@ export function computeAirframeDamagePct(dmg: DamageState | null | undefined): n
   return Math.round((totalLost / totalMax) * 100);
 }
 
+/** How far along the road the vehicles of the flight are, in percent. */
+export function liveRoadProgress(ground: ReadonlyArray<GroundTarget>, routes: RoutePair): Pick<SortieReport, 'liveFrontProgressPct' | 'liveUnitProgressPct' | 'liveNatoFrontProgressPct'> {
+  const sovMax: Partial<Record<'north' | 'south', number>> = {};
+  const natoMin: Partial<Record<'north' | 'south', number>> = {};
+  const byUnit: Record<string, number> = {};
+  for (const g of ground) {
+    if (g.destroyed || !g.mobile || g.supplyShuttle || g.brokenDown) continue;
+    const fId = g.frontId ?? g.roadTrack?.routeId;
+    if (fId !== 'north' && fId !== 'south') continue;
+    if (routes[fId].length < 2 || g.roadTrack?.mode === 'disembarking') continue;
+    const pct = routeProgressFraction(g.pos.x, g.pos.y, routes[fId]) * 100;
+    if (g.type.faction === 'soviet') {
+      byUnit[g.uid] = pct;
+      sovMax[fId] = Math.max(sovMax[fId] ?? pct, pct);
+    } else if (g.type.faction === 'nato') {
+      natoMin[fId] = Math.min(natoMin[fId] ?? pct, pct);
+    }
+  }
+  return {
+    liveUnitProgressPct: byUnit,
+    ...(Object.keys(sovMax).length > 0 ? { liveFrontProgressPct: sovMax } : {}),
+    ...(Object.keys(natoMin).length > 0 ? { liveNatoFrontProgressPct: natoMin } : {}),
+  };
+}
+
 /** Build the complete persistent SortieReport handed to resolveCampaignTurn() at the end of a sortie. */
 export function collectCampaignSortieReport(input: CollectSortieReportInput): SortieReport {
-  const destroyedUids = input.groundTargets.filter((g) => g.destroyed).map((g) => g.uid);
+  // Bridges are kept apart: the campaign knows them by site, and one that lay in the river at take-off has no killer.
+  // Civilian ships are not the campaign's units, and sinking one is no kill.
+  const destroyedUids = input.groundTargets.filter((g) => g.destroyed && !g.bridge && !isCivilShip(g)).map((g) => g.uid);
+  const civilShipsSunk = input.groundTargets.filter((g) => g.destroyed && isCivilShip(g) && g.killedBy !== 'allied' && g.killedBy !== 'soviet').map((g) => g.trueName ?? g.type.name);
+  const bridgesDropped = input.groundTargets
+    .filter((g) => g.bridge && g.destroyed && g.killedBy)
+    .map((g) => ({ id: g.bridge!.site.id, gapAtM: Math.round(g.bridge!.gapAtM), ...(g.killedBy === 'allied' || g.killedBy === 'soviet' ? { byAi: true } : {}) }));
+  const bridgeDamage = Object.fromEntries(input.groundTargets.filter((g) => g.bridge && !g.destroyed && g.damage > 0.02).map((g) => [g.bridge!.site.id, g.damage]));
   const aiDestroyedUids = input.groundTargets
-    .filter((g) => g.destroyed && (g.killedBy === 'allied' || g.killedBy === 'soviet'))
+    .filter((g) => g.destroyed && !g.bridge && (g.killedBy === 'allied' || g.killedBy === 'soviet'))
     .map((g) => g.uid);
   const damagedUnits = input.groundTargets
-    .filter((g) => !g.destroyed && g.damage >= 0.15)
+    .filter((g) => !g.destroyed && !g.bridge && !isCivilShip(g) && g.damage >= 0.15)
     .map((g) => ({ uid: g.uid, damage: g.damage, burning: Boolean(g.burning) }));
 
   // Persistent air-to-air kills: include every aircraft splashed (falling wreck, destroyed damage state, or crashed)
@@ -94,11 +141,18 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
   const wingmanTarget = input.airTargets.find((t) => t.id === WINGMAN);
   const wingmanSplashed = Boolean(wingmanTarget && (isSplashed(wingmanTarget) || wingmanTarget.limp));
 
+  const road = input.routes ? liveRoadProgress(input.groundTargets, input.routes) : {};
+
   return {
     missionId: input.mission.id,
     kind: input.mission.kind,
+    focusId: input.mission.focusId,
+    dmpiUid: input.mission.dmpiUid,
+    sightings: input.sightings,
     destroyedUids,
     damagedUnits,
+    bridgesDropped,
+    bridgeDamage,
     reconConfirmed: input.reconConfirmed,
     playerCrashed: input.simState.crashed !== null || input.endReason === 'ejected',
     landedAtAirfield,
@@ -113,8 +167,16 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
     wingmanAirKills,
     wingmanGroundKills: input.wingmanGroundKills,
     wingmanLost: input.wingmanAlive === undefined ? undefined : (!input.wingmanAlive || wingmanSplashed),
+    wingmanDamagePct: computeAirframeDamagePct(wingmanTarget?.damage),
     wingmanFlew: input.wingmanAlive !== undefined,
     secondaryTargetFocusId: input.mission.secondaryTarget?.focusId ?? null,
     aiDestroyedUids,
+    ...(civilShipsSunk.length > 0 ? { civilShipsSunk } : {}),
+    sortieDurationS: input.sortieDurationS,
+    ...road,
+    disembarkedCargoUids: input.disembarkedCargoUids && input.disembarkedCargoUids.length > 0
+      ? [...input.disembarkedCargoUids]
+      : undefined,
+    ...(input.sandboxUnlimited ? { sandboxUnlimited: true } : {}),
   };
 }

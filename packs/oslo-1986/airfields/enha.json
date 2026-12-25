@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "ENHA",
+  "name": "Hamar Lufthavn, Stavsberg",
+  "iata": "HMR",
+  "referencePoint": {
+    "lat": 60.818826,
+    "lon": 11.066939,
+    "elevationM": 220.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 939,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 60.822487,
+          "lon": 11.062669,
+          "xM": 24238.5,
+          "yM": 103331.7,
+          "elevationM": 218.0
+        },
+        {
+          "id": "33",
+          "lat": 60.815164,
+          "lon": 11.071208,
+          "xM": 24708.7,
+          "yM": 102518.9,
+          "elevationM": 222.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

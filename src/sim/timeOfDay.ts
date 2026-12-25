@@ -48,6 +48,12 @@ export function sunPosition(hour: number, latDeg = LATITUDE_DEG, decDeg = DECLIN
 /** The time on the 24-hour wheel, whatever number is given (25.5 is 1.5, -1 is 23). */
 export const wrapHour = (h: number): number => ((h % 24) + 24) % 24;
 
+/** Local solar hour offset from UTC/Zulu for a theater longitude in degrees east (+E / -W). */
+export const solarOffsetHoursForLon = (lonDeg: number): number => lonDeg / 15;
+
+/** Convert a UTC/Zulu hour (0..24) into local solar hour (0..24) for a theater longitude in degrees east. */
+export const zuluToLocalSolarHour = (zuluHour: number, lonDeg: number): number => wrapHour(zuluHour + solarOffsetHoursForLon(lonDeg));
+
 /** The solar time `seconds` after the start of the flight. `rate` makes the sun move faster than real time (a time-lapse; 1 is real time). */
 export const hourAfter = (startHour: number, seconds: number, rate = 1): number => wrapHour(startHour + (seconds * rate) / 3600);
 

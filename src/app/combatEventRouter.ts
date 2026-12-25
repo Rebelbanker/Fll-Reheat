@@ -1,9 +1,12 @@
-import { PLAYER, WINGMAN, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState } from '../sim';
+import { PLAYER, WINGMAN, footprintDistance, isCivilShip, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState } from '../sim';
 import type { SortieLog } from '../mission/debrief';
 import type { TacviewFlash } from '../mission/tacviewTape';
 
 const COMPASS_8 = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const compass8 = (deg: number): string => COMPASS_8[Math.round((((deg % 360) + 360) % 360) / 45) % 8]!;
+
+/** A burst this close to something already destroyed is reported as a hit on it (m). */
+const WRECK_HIT_M = 15;
 
 // Typed CombatEvent router extracted from src/main.ts.
 // Routes every simulation CombatEvent cleanly to audio, HUD flashes, crew/WSO radio comms, sortie logs, and crash triggers.
@@ -33,6 +36,8 @@ export interface CombatEventRouterContext {
     & Partial<Pick<RadioChatterDirector, 'notifyAiTakeoff' | 'notifyAiApproach' | 'notifyAiLanded'>>;
   sortieLog: SortieLog;
   onTacviewFlash?: (flash: TacviewFlash) => void;
+  /** Somebody's missile battery gave itself away. */
+  onSamLaunch?: (shooterUid: string, targetId: string | undefined) => void;
   addCockpitImpulse: (strength: number) => void;
   onPlayerAirKill: () => void;
   onPlayerMidAirBreakup: (reason: string) => void;
@@ -72,8 +77,22 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         parts.push(e.score.distM < 4 ? `Direct on the ${e.score.targetName}` : `${Math.round(e.score.distM)} m ${compass8(e.score.bearingDeg)} of the ${e.score.targetName}`);
       }
       for (const h of e.hits) if (!h.destroyedNow && h.damage > 0.2) parts.push(`${h.name} damaged`);
-      if (e.hits.length > 0) sortieLog.recordWeaponHit(simState.time, parts.join(' · ') || 'Ordnance impact on target');
-      hud.flash(parts.length ? parts.join(' · ') : `Bomb burst${e.buried ? ' (delay fuze)' : ''}: nothing hit`, now, 5000);
+      // What it destroyed was reported (and counted as a hit) by the 'groundKill' just before this event: say nothing over that message.
+      const killed = e.hits.filter((h) => h.destroyedNow);
+      if (killed.length > 0) {
+        if (parts.length > 0) hud.flash([...killed.map((h) => `${h.name} destroyed`), ...parts].join(' · '), now, 5000);
+        return;
+      }
+      if (e.hits.length > 0) {
+        const words = parts.join(' · ') || `${e.hits[0]!.name} lightly damaged`;
+        sortieLog.recordWeaponHit(simState.time, words);
+        hud.flash(words, now, 5000);
+        return;
+      }
+      // The next round of a salvo often arrives after the first has already sunk the ship.
+      const wreck = parts.length > 0 ? undefined : eng.strike.ground.find((g) => g.destroyed && !g.type.scoring && footprintDistance(g, e.pos.x, e.pos.y) <= WRECK_HIT_M);
+      if (wreck) parts.push(`${e.weapon} hit the ${wreck.type.name}, already ${wreck.type.kind === 'ship' ? 'sunk' : 'destroyed'}`);
+      hud.flash(parts.length ? parts.join(' · ') : `${e.weapon} burst${e.buried ? ' (delay fuze)' : ''}: nothing hit`, now, 5000);
       return;
     }
 
@@ -83,12 +102,18 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'groundKill': {
       const gt = eng.strike.ground.find((g) => g.uid === e.uid);
+      if (gt && isCivilShip(gt)) {
+        // No kill to anybody's name; the navigator says whose ship it was.
+        if (!e.byId) sortieLog.add(simState.time, 'HIT', 'Civilian ship sunk');
+        hud.flash('Civilian ship sunk', now, 6000);
+        return;
+      }
       const domain = gt?.type.kind === 'ship' ? 'naval' : 'ground';
       if (!e.byId) sortieLog.recordPlayerKill(simState.time, domain, e.name, 'Ordnance hit');
       else if (e.byId === WINGMAN) sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.name, false);
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'kill', label: `KILL ${e.name.slice(0, 14)}` });
       if (!e.byId || e.byId === WINGMAN || distTo(e.pos) <= 25_000) {
-        hud.flash(`${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
+        hud.flash(gt?.bridge ? `${e.name} is down` : `${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
       }
       return;
     }
@@ -218,6 +243,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'samLaunch': {
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'sam', label: e.systemName });
+      ctx.onSamLaunch?.(e.shooterUid, e.targetId);
       const aimedAtPlayer = !e.targetId || e.targetId === PLAYER;
       if (aimedAtPlayer) {
         const brg = Math.round(((e.relBearingDeg % 360) + 360) % 360);

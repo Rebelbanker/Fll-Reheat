@@ -2,7 +2,7 @@ import { BufferAttribute, Color, InstancedBufferAttribute, InstancedBufferGeomet
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   attribute, cameraPosition, clamp, cross, float, Fn, If, length, mix, mod, modelViewMatrix, normalize, positionGeometry, smoothstep, uniform,
-  varying, vec3, vec4, cameraProjectionMatrix,
+  varying, vec2, vec3, vec4, cameraProjectionMatrix,
 } from 'three/tsl';
 
 // Rain: thousands of streaks in a box round the camera. Each streak is a drop seen for a moment while the camera sweeps past it, so its
@@ -25,6 +25,7 @@ export class Rain {
   private uVel = uniform(new Vector3());
   private uParam = uniform(new Vector4(0, 0.001, 0, 0));
   private uWisp = uniform(0);
+  private uSnow = uniform(0);
   private uColour = uniform(new Color(0.78, 0.82, 0.9));
 
   constructor() {
@@ -53,6 +54,10 @@ export class Rain {
     const seedAttr = attribute('seed', 'vec4');
     const vAlpha = varying(float(0.0), 'vRainAlpha');
 
+    const vCorner = varying(corner, 'vRainCorner');
+    // A snowflake is a soft round spot (drawn out along its path), a raindrop a plain streak.
+    const spot = float(1.0).sub(smoothstep(0.25, 1.0, length(vec2(vCorner.x.mul(2.0).sub(1.0), vCorner.y))));
+
     const vertNode = Fn(() => {
       const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar();
       const alphaOut = float(0.0).toVar();
@@ -62,19 +67,26 @@ export class Rain {
           .add(this.uShift);
         const speed = length(this.uVel);
         const dir = this.uVel.div(speed.max(0.001));
-        const len = speed.mul(this.uParam.z).min(this.uParam.w);
+        const rawLen = speed.mul(this.uParam.z).min(this.uParam.w);
+        // Parked snow forms plump drifting flakes rather than long rain streaks; at jet speed flakes stream past the canopy cleanly
+        const snowSlow = float(1.0).sub(smoothstep(12.0, 55.0, speed));
+        const len = mix(rawLen, rawLen.mul(0.20).max(0.035), this.uSnow.mul(snowSlow));
         const dist = length(rel);
         const head = rel;
         const tail = rel.sub(dir.mul(len));
         const side = normalize(cross(dir, rel).add(vec3(0.0001)));
-        const width = dist.mul(this.uParam.y).mul(float(1.1).add(this.uWisp.mul(0.85))).max(0.018);
+        const width = dist
+          .mul(this.uParam.y)
+          .mul(float(1.1).add(this.uWisp.mul(0.85)).add(this.uSnow.mul(1.9)))
+          .max(mix(float(0.018), float(0.055), this.uSnow))
+          .toVar();
         const p = mix(head, tail, corner.x).add(side.mul(corner.y).mul(width).mul(0.5));
         const mv = modelViewMatrix.mul(vec4(cameraPosition.add(p), 1.0));
         clipOut.assign(cameraProjectionMatrix.mul(mv));
         const thin = clamp(float(0.018).div(width.max(0.018)), 0.35, 1.0);
         alphaOut.assign(
-          float(1.0).sub(corner.x.mul(0.8))
-            .mul(mix(thin, float(0.65), this.uWisp))
+          float(1.0).sub(corner.x.mul(mix(float(0.8), float(0.45), this.uSnow)))
+            .mul(mix(mix(thin, float(0.65), this.uWisp), float(0.82), this.uSnow))
             .mul(float(1.0).sub(smoothstep(25.0, 48.0, dist)))
             .mul(float(0.35).add(this.uParam.x.mul(0.65))),
         );
@@ -89,7 +101,7 @@ export class Rain {
       fog: false,
       vertexNode: vertNode,
       colorNode: this.uColour,
-      opacityNode: vAlpha.mul(mix(float(0.55), float(0.20), this.uWisp)),
+      opacityNode: vAlpha.mul(mix(float(1.0), spot, this.uSnow)).mul(mix(mix(float(0.55), float(0.92), this.uSnow), float(0.20), this.uWisp)),
       alphaTest: 0.005,
     });
     // Keep corner/positionGeometry referenced cleanly
@@ -101,11 +113,25 @@ export class Rain {
     this.mesh.visible = false;
   }
 
-  update(camera: Vector3, wind: Vector3, camVel: Vector3, time: number, intensity: number, forward: Vector3, pixelRad: number, light: number, wisp = 0): void {
-    const active = Math.min(1, Math.max(intensity, wisp * 0.68));
+  update(
+    camera: Vector3,
+    wind: Vector3,
+    camVel: Vector3,
+    time: number,
+    intensity: number,
+    forward: Vector3,
+    pixelRad: number,
+    light: number,
+    wisp = 0,
+    snowFrac = 0,
+  ): void {
+    const sf = Math.max(0, Math.min(1, snowFrac)) * (1 - Math.min(1, wisp) * 0.75);
+    // Snow falls slowly, so the same fall of water fills the air with far more flakes than drops.
+    const active = Math.min(1, Math.max(intensity * (1 + 1.2 * sf), wisp * 0.68));
     this.mesh.visible = active > 0.01;
     if (!this.mesh.visible) return;
-    const fall = RAIN_FALL_MS * (0.7 + 0.3 * Math.min(intensity * 1.5, 1));
+    const fallBase = RAIN_FALL_MS * (0.7 + 0.3 * Math.min(intensity * 1.5, 1));
+    const fall = fallBase * (1 - 0.74 * sf);
     const rv = new Vector3(wind.x, wind.y - fall * (1 - Math.min(1, wisp) * 0.75), wind.z);
     const wrap = (v: number, b: number) => ((v % b) + b) % b;
     this.frac.set(wrap(camera.x - rv.x * time, RAIN_BOX.x), wrap(camera.y - rv.y * time, RAIN_BOX.y), wrap(camera.z - rv.z * time, RAIN_BOX.z));
@@ -113,7 +139,11 @@ export class Rain {
     this.uVel.value.set(rv.x - camVel.x, rv.y - camVel.y, rv.z - camVel.z);
     this.uParam.value.set(active, pixelRad, EXPOSURE_S, MAX_STREAK_M);
     this.uWisp.value = Math.max(0, Math.min(1, wisp));
-    const bright = Math.min(1.15, light * (1 + wisp * 0.25));
-    this.uColour.value.setRGB(0.78 * bright, 0.82 * bright, 0.9 * bright);
+    this.uSnow.value = sf;
+    const bright = Math.min(1.2, light * (1 + wisp * 0.25 + sf * 0.14));
+    const rTint = 0.78 + sf * 0.17;
+    const gTint = 0.82 + sf * 0.15;
+    const bTint = 0.90 + sf * 0.10;
+    this.uColour.value.setRGB(rTint * bright, gTint * bright, bTint * bright);
   }
 }

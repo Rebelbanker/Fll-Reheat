@@ -1,39 +1,48 @@
 // The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic Cold War Iceland campaign),
 // Quick Start (free flight over Iceland) or Quick Start with Combat (one unsaved wartime sortie), pick your aircraft, and press Fly.
+import { refreshMods, type ModListing } from '../app/mods';
+import { buildModsPanel } from './modsPanel';
 import {
-  AIRCRAFT_CHOICES, AIRCRAFT_SKINS, FUEL_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES, defaultChoice, describeChoice, loadoutLine, parseTargetChoice,
-  realismForChoice, recommendedLoadoutForAircraft, sanitizeChoice, startSpeedKt, weatherCards,
+  AIRCRAFT_CHOICES, inCampaign, AIRCRAFT_SKINS, DEFAULT_PACK_ID, FUEL_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES,
+  defaultChoice, describeChoice, fuelKgFor, loadoutLine, parseTargetChoice, realismForChoice, recommendedLoadoutForAircraft,
+  sanitizeChoice, startSpeedKt, weatherCards,
   type FuelChoice, type LoadoutCard, type MissionChoice, type TargetCard,
 } from '../mission/mission';
 import type { GraphicsOverrides, GraphicsTier } from '../mission/graphics';
 import { getCachedBenchmark, runHardwareBenchmark, type GpuBenchmarkResult } from '../render/hardwareBenchmark';
 import { createGraphicsPanel } from './graphicsPanel';
 import {
-  ENEMY_SKILL_OPTIONS, FLIGHT_MODEL_OPTIONS, HUD_OPTIONS, REALISM_PRESETS, TARGETING_OPTIONS, VIEW_OPTIONS, WAYPOINT_OPTIONS,
+  CAMPAIGN_TEMPO_OPTIONS, ENEMY_SKILL_OPTIONS, FLIGHT_MODEL_OPTIONS, HUD_OPTIONS, REALISM_PRESETS, TARGETING_OPTIONS, VIEW_OPTIONS, WAYPOINT_OPTIONS,
   describeRealism, matchRealismPreset,
   type RealismOption, type RealismPresetId, type RealismSettings,
 } from '../mission/realism';
-import { airfieldById, airfields } from '../data/airfields';
+import { campaignTempoById, type CampaignTempoId } from '../campaign/theater';
+import { airfieldById, airfields, setActiveAirfields } from '../data/airfields';
 import {
-  DEV_CAMPAIGN_STAGES, advanceCampaignRest, advanceCampaignStandDown, buildStrategicForecast, buildTheaterAto,
-  createCampaignAtStage, formatCampaignClock, friendlyNatoAirfields, frontDistanceToReykjavikKm, generateMissions,
-  isQuickCombatMissionId, loadSavedCampaign, newCampaign, saveCampaign,
-  type AirfieldStatus, type CampaignState, type GeneratedMission, type TurnDebrief,
+  aboutCount,
+  DEV_CAMPAIGN_STAGES, THEATER_PACKS, buildStrategicForecast, buildTheaterAto,
+  campaignWeatherWords, createCampaignAtStage, formatCampaignClockForState, fragCustomCampaignMission, friendlyNatoAirfields, frontDistanceToCapitalKm,
+  generateMissions, isOsloUnlocked, isQuickCombatMissionId, listFraggableTargets, loadSavedCampaign, newCampaign, newCampaignForPack, saveCampaign, theaterPackById,
+  STEP_MIN, canQuickTurn, minutesToReady, missionKey, newsTime, quickTurn, runClock, skipToNextMission, takeoffHour, type ClockRun,
+  type AirfieldStatus, type CampaignState, type FragTargetCandidate, type GeneratedMission, type MissionKind, type TheaterPackId, 
 } from '../campaign/engine';
+import { isDarkAt } from '../campaign/daylight';
 import type { MissionFuelPlan } from '../campaign/fuelPlan';
 import { buildOrderOfBattle } from '../campaign/oob';
 import {
   cloneCampaignState, connectSaveDirectory, createCampaignSave, deleteBrowserSave, deleteDiskSave, disconnectSaveDir,
   exportSaveToFile, formatSaveTime, getConnectedSaveDir, listBrowserSaves, listDiskSaves, readUploadedSaveFiles,
   summarizeSave, supportsDirectorySync, upsertBrowserSave, writeDiskSave,
-  type CampaignSaveFile, type DiskCampaignSave,
+  type CampaignSaveFile, type DiskCampaignSave, warTime,
 } from '../campaign/saves';
+import type { WorldMapVectors } from '../world/loadWorld';
 import { runwayFrame } from '../sim';
 import { TIME_OF_DAY_PRESETS, clockText } from '../sim/timeOfDay';
 import { createCombatPanel } from './combatQuickPanel';
 import { MISSION_ART } from './missionArt';
 import {
-  DEFAULT_VIEWPORT, canvasToWorld, drawCampaignStrategicMap, fitViewportToWaypoints, panViewportByPixels, zoomViewport,
+  DEFAULT_VIEWPORT, canvasToWorld, drawCampaignStrategicMap, fitViewportToWaypoints, panViewportByPixels,
+  theaterBoundsForPack, worldToCanvas, zoomViewport,
   type MapViewport,
 } from './theaterMap';
 
@@ -44,10 +53,21 @@ export interface WorldInfo {
   groundAt?(x: number, y: number): number;
 }
 
+/** How often the running clock takes a five-minute step. */
+const CLOCK_RUN_MS = 500;
+const CLOCK_FAST_MS = 170;
+
+/** The light the next flight takes off in. */
+const lightNow = (c: CampaignState): string => (isDarkAt(c, takeoffHour(c)) ? 'night' : c.timeOfDay);
+
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 export const facingWords = (deg: number): string => `facing ${COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]}`;
 
 export interface MissionScreenOptions {
+  /** An aircraft's tanks, for the words on the fuel cards. */
+  fuelFor?: (aircraftId: string) => { fuelCapacityKg: number; defaultFuelKg: number };
+  /** The player's mods as read at the start; leave out to hide the Mods part. */
+  mods?: ModListing | null;
   initial: MissionChoice;
   worldReady: Promise<WorldInfo>;
   loadouts: LoadoutCard[];
@@ -60,6 +80,8 @@ export interface MissionScreenOptions {
   ) => MissionFuelPlan;
   targets: TargetCard[];
   targetName?: (id: string) => string | undefined;
+  /** Optional expansion pack world loader callback so switching packs updates strategic map vectors & airfields. */
+  loadPackWorld?: (packId: TheaterPackId) => Promise<{ info: WorldInfo; mapVectors?: WorldMapVectors | null }>;
 }
 
 type Child = Node | string | null | false;
@@ -108,6 +130,8 @@ interface Card<T extends string | number> {
 export interface MissionScreenResult extends MissionChoice {
   /** Combat quick start only: the player asked for the briefing room instead of flying straight away. */
   openBriefing?: boolean;
+  /** Falcon 4.0 Campaign Custom Fragging: generated custom mission if the player fragged a map target. */
+  customMission?: GeneratedMission | null;
 }
 
 export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionScreenResult> {
@@ -115,18 +139,33 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const choice = sanitizeChoice(opts.initial);
   if (!AIRCRAFT_CHOICES.some((a) => a.id === choice.aircraft)) choice.aircraft = AIRCRAFT_CHOICES[0]!.id;
   let world: WorldInfo | null = null;
+  let activePackId: TheaterPackId = choice.pack ?? DEFAULT_PACK_ID;
+  const initPack = theaterPackById(activePackId);
+  if (initPack.builtinAirfields) setActiveAirfields(initPack.builtinAirfields);
+  else setActiveAirfields(null);
+  let packBounds: MapViewport = theaterBoundsForPack(activePackId);
+  let activeMapVectors: WorldMapVectors | null = null;
   const refreshers: Array<() => void> = [];
 
-  // Load existing dynamic campaign or create a fresh Day 1 Turn 1 theater state with random Icelandic weather!
-  let campaign: CampaignState = loadSavedCampaign() ?? (() => {
-    const fresh = newCampaign(choice.difficulty ?? 'normal', Math.floor(Math.random() * 900_000) + 1000);
+  // Load existing dynamic campaign or create a fresh Day 1 Turn 1 theater state
+  const freshTempo: CampaignTempoId = opts.initial.campaignTempo ?? choice.campaignTempo ?? 'standard';
+  let campaign: CampaignState = loadSavedCampaign(activePackId) ?? (() => {
+    const prevIc = activePackId === 'oslo-1986' ? loadSavedCampaign('iceland-1986') : null;
+    const fresh = newCampaignForPack(activePackId, {
+      difficulty: choice.difficulty ?? 'normal',
+      seed: Math.floor(Math.random() * 900_000) + 1000,
+      tempo: freshTempo,
+      prevCampaign: prevIc,
+    });
     saveCampaign(fresh);
     return fresh;
   })();
+  choice.campaignTempo = opts.initial.campaignTempo ?? campaign.campaignTempo ?? freshTempo;
   const wasCombat = isQuickCombatMissionId(choice.campaign);
-  let mode: 'campaign' | 'quick' | 'combat' = choice.campaign || loadSavedCampaign() !== null ? 'campaign' : 'campaign';
+  const existingPackSave = loadSavedCampaign(activePackId);
+  let mode: 'campaign' | 'quick' | 'combat' = choice.campaign || existingPackSave !== null ? 'campaign' : 'campaign';
   // If user explicitly opened Quick Start previously with no saved campaign, honour quick mode unless ?cmp= was set
-  if (!choice.campaign && loadSavedCampaign() === null && opts.initial.target !== 'none') mode = 'quick';
+  if (!choice.campaign && existingPackSave === null && opts.initial.target !== 'none') mode = 'quick';
   if (wasCombat) mode = 'combat';
 
   const loadoutsForAircraft = (acId: string): LoadoutCard[] => (opts.loadoutsFor ? opts.loadoutsFor(acId) : opts.loadouts);
@@ -176,15 +215,16 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     el('section', {}, el('h2', {}, title), hint ? el('p', { class: 'shint' }, hint) : null, ...body);
 
   // ---- Top Mode Switcher ----
-  const modeCmpBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
-    el('span', { class: 'ctitle' }, 'Campaign · Operation Northern Watch (1986)'),
-    el('span', { class: 'cline' }, 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in your chosen aircraft.'));
+  const modeCmpTitle = el('span', { class: 'ctitle' }, 'Campaign · Operation Northern Watch (1986)');
+  const modeCmpDesc = el('span', { class: 'cline' }, 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, amphibious landings, SEAD & ground war in your chosen aircraft.');
+  const modeCmpBtn = el('button', { type: 'button', class: 'card', role: 'radio' }, modeCmpTitle, modeCmpDesc);
+  const modeQuickDesc = el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.');
   const modeQuickBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Quick Start / Free Flight'),
-    el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.'));
+    modeQuickDesc);
   const modeCombatBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Quick Start · Combat'),
-    el('span', { class: 'cline' }, 'One wartime sortie: Soviet fleet and East Iceland, NATO West. Pick a mission and loadout; nothing is saved.'));
+    el('span', { class: 'cline' }, 'One unsaved wartime sortie over Iceland: Soviet fleet and East Iceland, NATO West.'));
   const modeBar = section('Mode', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Game mode' }, modeCmpBtn, modeQuickBtn, modeCombatBtn));
 
   // ---- Dynamic Campaign Command Panel (Movable, Zoomable Strategic Chart + Fog of War) ----
@@ -193,20 +233,26 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const CMP_MAP_ASPECT = CMP_MAP_W / CMP_MAP_H;
   const cmpMapCanvas = el('canvas', { width: String(CMP_MAP_W), height: String(CMP_MAP_H) }) as HTMLCanvasElement;
   cmpMapCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:10px;border:1px solid rgba(124,196,255,0.28);background:#071828;margin-bottom:10px;cursor:grab;touch-action:none;';
-  let cmpMapVp: MapViewport = { ...DEFAULT_VIEWPORT };
+  let cmpMapVp: MapViewport = { ...packBounds };
   let cmpMapFog = true;
   let cmpMapPanning = false;
   let cmpPanStartPx = { x: 0, y: 0 };
-  let cmpPanStartVp: MapViewport = { ...DEFAULT_VIEWPORT };
+  let cmpPanStartVp: MapViewport = { ...packBounds };
   let lastCmpDraw: { mission: GeneratedMission | null; fuel: MissionFuelPlan | null } = { mission: null, fuel: null };
+  let activeFragMission: GeneratedMission | null = null;
+  let clickedFragCandidate: FragTargetCandidate | null = null;
+  let clickedFragKind: MissionKind | null = null;
+  let fragCampaignRef: CampaignState | null = null;
+  const cmpFragBar = el('div', { class: 'card', style: 'margin-bottom:10px;padding:8px 12px;' });
 
   const redrawCmpMap = (): void => {
     drawCampaignStrategicMap(cmpMapCanvas, campaign, lastCmpDraw.mission, lastCmpDraw.fuel, {
       groundAt: world?.groundAt,
       viewport: cmpMapVp,
       fogOfWar: cmpMapFog,
+      mapVectors: activeMapVectors,
     });
-    const zoomX = (DEFAULT_VIEWPORT.xMax - DEFAULT_VIEWPORT.xMin) / Math.max(1, cmpMapVp.xMax - cmpMapVp.xMin);
+    const zoomX = (packBounds.xMax - packBounds.xMin) / Math.max(1, cmpMapVp.xMax - cmpMapVp.xMin);
     cmpMapZoomLbl.textContent = `ZOOM ${zoomX.toFixed(1)}×`;
     cmpMapFogBtn.classList.toggle('on', cmpMapFog);
     cmpMapFogBtn.textContent = cmpMapFog ? '☁ Fog of War: ON' : '☁ Fog of War: OFF';
@@ -217,24 +263,25 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     return b;
   };
   const cmpMapFogBtn = mkCmpMapPill('☁ Fog of War: ON', () => { cmpMapFog = !cmpMapFog; redrawCmpMap(); });
-  const cmpMapFullBtn = mkCmpMapPill('Theater 1×', () => { cmpMapVp = { ...DEFAULT_VIEWPORT }; redrawCmpMap(); });
+  const cmpMapFullBtn = mkCmpMapPill('Theater 1×', () => { cmpMapVp = { ...packBounds }; redrawCmpMap(); });
   const cmpMapFitBtn = mkCmpMapPill('Fit Mission', () => {
     const m = lastCmpDraw.mission;
+    const homeAf = m ? airfieldById(m.homeAirfield) : undefined;
     cmpMapVp = m
-      ? fitViewportToWaypoints([{ x: 0, y: 0 }, { x: m.ipX, y: m.ipY }, { x: m.targetX, y: m.targetY }], CMP_MAP_ASPECT)
-      : { ...DEFAULT_VIEWPORT };
+      ? fitViewportToWaypoints([{ x: homeAf?.x ?? 0, y: homeAf?.y ?? 0 }, { x: m.ipX, y: m.ipY }, { x: m.targetX, y: m.targetY }], CMP_MAP_ASPECT, packBounds)
+      : { ...packBounds };
     redrawCmpMap();
   });
   const cmpMapZoomIn = mkCmpMapPill('+', () => {
     const cx = (cmpMapVp.xMin + cmpMapVp.xMax) * 0.5;
     const cy = (cmpMapVp.yMin + cmpMapVp.yMax) * 0.5;
-    cmpMapVp = zoomViewport(cmpMapVp, 0.68, cx, cy, CMP_MAP_ASPECT);
+    cmpMapVp = zoomViewport(cmpMapVp, 0.68, cx, cy, CMP_MAP_ASPECT, packBounds);
     redrawCmpMap();
   });
   const cmpMapZoomOut = mkCmpMapPill('−', () => {
     const cx = (cmpMapVp.xMin + cmpMapVp.xMax) * 0.5;
     const cy = (cmpMapVp.yMin + cmpMapVp.yMax) * 0.5;
-    cmpMapVp = zoomViewport(cmpMapVp, 1.45, cx, cy, CMP_MAP_ASPECT);
+    cmpMapVp = zoomViewport(cmpMapVp, 1.45, cx, cy, CMP_MAP_ASPECT, packBounds);
     redrawCmpMap();
   });
   const cmpMapZoomLbl = el('span', { class: 'map-tb-lbl', style: 'margin-left:auto;' }, 'ZOOM 1.0×');
@@ -264,7 +311,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   cmpMapCanvas.addEventListener('pointermove', (ev) => {
     if (!cmpMapPanning) return;
     const { px, py } = cmpCanvasPx(ev);
-    cmpMapVp = panViewportByPixels(cmpPanStartVp, px - cmpPanStartPx.x, py - cmpPanStartPx.y, CMP_MAP_W, CMP_MAP_H, CMP_MAP_ASPECT);
+    cmpMapVp = panViewportByPixels(cmpPanStartVp, px - cmpPanStartPx.x, py - cmpPanStartPx.y, CMP_MAP_W, CMP_MAP_H, CMP_MAP_ASPECT, packBounds);
     redrawCmpMap();
   });
   const endCmpPan = (ev: PointerEvent) => {
@@ -272,6 +319,23 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     cmpMapPanning = false;
     cmpMapCanvas.style.cursor = 'grab';
     try { cmpMapCanvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+    const { px, py } = cmpCanvasPx(ev);
+    if (Math.hypot(px - cmpPanStartPx.x, py - cmpPanStartPx.y) < 6) {
+      let best: FragTargetCandidate | null = null;
+      let bestDist = 28;
+      for (const cand of listFraggableTargets(campaign)) {
+        const pt = worldToCanvas(cand.x, cand.y, cmpMapVp, CMP_MAP_W, CMP_MAP_H);
+        const d = Math.hypot(pt.px - px, pt.py - py);
+        if (d < bestDist) {
+          bestDist = d;
+          best = cand;
+        }
+      }
+      clickedFragCandidate = best;
+      clickedFragKind = best?.defaultKind ?? null;
+      fragCampaignRef = campaign;
+      renderCmpFragBar();
+    }
   };
   cmpMapCanvas.addEventListener('pointerup', endCmpPan);
   cmpMapCanvas.addEventListener('pointercancel', endCmpPan);
@@ -279,10 +343,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     ev.preventDefault();
     const { px, py } = cmpCanvasPx(ev);
     const anchor = canvasToWorld(px, py, cmpMapVp, CMP_MAP_W, CMP_MAP_H);
-    cmpMapVp = zoomViewport(cmpMapVp, ev.deltaY < 0 ? 0.80 : 1.25, anchor.x, anchor.y, CMP_MAP_ASPECT);
+    cmpMapVp = zoomViewport(cmpMapVp, ev.deltaY < 0 ? 0.80 : 1.25, anchor.x, anchor.y, CMP_MAP_ASPECT, packBounds);
     redrawCmpMap();
   }, { passive: false });
   const cmpSf2Strip = el('div', { class: 'sf2-strip' });
+  const opsClock = el('div', { class: 'card ops-clock' });
   const cmpStatusBar = el('div', { class: 'card on' });
   const cmpAirfieldBar = el('div', { class: 'card' });
   const cmpOobBody = el('div', { class: 'oob-grid' });
@@ -304,21 +369,27 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const cmpAtoSummary = el('span', { class: 'cline dim' }, '');
   const cmpAtoDrawer = el('details', { class: 'dev-drawer oob-drawer' },
     el('summary', {},
-      el('span', {}, '3-Hour Theater ATO Schedule · NATO & Soviet Air Tasking + Ramp Targets'),
+      el('span', {}, 'Air Tasking · NATO Flights + Expected Soviet Air Activity'),
       cmpAtoSummary),
     cmpAtoBody);
   const cmpIntelBox = el('div', { class: 'card' });
   const cmpFuelBanner = el('div', { class: 'fuel-banner ok' });
   const newCmpBtn = el('button', { type: 'button', class: 'card' },
-    el('span', { class: 'ctitle' }, 'Start New Campaign (Day 1 · 200 NM Fleet)'),
-    el('span', { class: 'cline' }, 'Reset theater to Day 1 Turn 1 with Soviet Task Forces 200 NM east of Iceland.'));
+    el('span', { class: 'ctitle' }, 'Start New Campaign (Day 1)'),
+    el('span', { class: 'cline' }, 'Start the active theater campaign again from Day 1.'));
   newCmpBtn.addEventListener('click', () => {
-    campaign = newCampaign(realism.enemySkill, Math.floor(Date.now() % 100000));
+    const prevIc = activePackId === 'oslo-1986' ? loadSavedCampaign('iceland-1986') : null;
+    campaign = newCampaignForPack(activePackId, {
+      difficulty: realism.enemySkill,
+      seed: Math.floor(Date.now() % 100000),
+      tempo: choice.campaignTempo ?? 'standard',
+      prevCampaign: prevIc,
+    });
     saveCampaign(campaign);
     cmpMissions = generateMissions(campaign);
     pickedMissionId = cmpMissions[0]?.id ?? '';
     rebuildCampaignLoadouts(true);
-    setSaveStatus('Started a fresh Day 1 Turn 1 campaign. Your saved snapshots remain intact below.');
+    setSaveStatus(`Started a fresh ${theaterPackById(activePackId).shortTitle} campaign. Saved snapshots remain intact.`);
     refresh();
   });
 
@@ -330,11 +401,17 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       el('span', { class: 'cline' }, st.blurb));
     b.addEventListener('click', () => {
       campaign = createCampaignAtStage(st.id, realism.enemySkill, Math.floor(Date.now() % 100000));
+      if (choice.campaignTempo) campaign.campaignTempo = choice.campaignTempo;
+      activePackId = 'iceland-1986';
+      delete choice.pack;
+      setActiveAirfields(null);
+      packBounds = theaterBoundsForPack(activePackId);
+      cmpMapVp = { ...packBounds };
       saveCampaign(campaign);
       cmpMissions = generateMissions(campaign);
       pickedMissionId = cmpMissions[0]?.id ?? '';
       rebuildCampaignLoadouts(true);
-      setSaveStatus(`Developer Jump: Loaded "${st.label}" (${formatCampaignClock(campaign.elapsedHours).full}).`);
+      setSaveStatus(`Developer Jump: Loaded "${st.label}" (${formatCampaignClockForState(campaign).full}).`);
       refresh();
     });
     devGrid.append(b);
@@ -377,8 +454,24 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   const applyLoadedSave = (save: CampaignSaveFile, sourceLabel: string): void => {
     campaign = cloneCampaignState(save.campaign);
+    activePackId = campaign.packId ?? DEFAULT_PACK_ID;
+    choice.pack = activePackId === DEFAULT_PACK_ID ? undefined : activePackId;
+    const loadedPack = theaterPackById(activePackId);
+    setActiveAirfields(loadedPack.builtinAirfields ?? null);
+    rebuildAirfieldSelect?.();
+    packBounds = theaterBoundsForPack(activePackId);
+    cmpMapVp = { ...packBounds };
     campaign.difficulty = realism.enemySkill;
+    choice.campaignTempo = campaign.campaignTempo ?? 'standard';
     saveCampaign(campaign);
+    if (opts.loadPackWorld) {
+      void opts.loadPackWorld(activePackId).then((res) => {
+        world = res.info;
+        activeMapVectors = res.mapVectors ?? null;
+        rebuildAirfieldSelect?.();
+        refresh();
+      });
+    }
     cmpMissions = generateMissions(campaign);
     pickedMissionId = (save.missionId && cmpMissions.some((m) => m.id === save.missionId))
       ? save.missionId
@@ -416,7 +509,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     if (entries.length === 0) {
       saveListEl.append(
         el('div', { class: 'cline dim' },
-          'No saved campaign versions yet. Click Save Snapshot to store a checkpoint in this browser (or Export .json File into your savedmissions/ folder) so you can branch and replay turns in different aircraft.'),
+          'No saved campaign versions yet. Click Save Snapshot to store a checkpoint in this browser (or Export .json File into your savedmissions/ folder) so you can go back and fly it again in a different aircraft.'),
       );
       return;
     }
@@ -599,36 +692,207 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   const cmpLaunchRunwayBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Keflavik Runway Take-off'),
-    el('span', { class: 'cline' }, 'Launch from BIKF runway into the wind. Press Shift+N in flight to skip transit to the IP with real fuel burn.'));
+    el('span', { class: 'cline' }, 'Launch from BIKF runway into the wind. Press Shift+N in flight to skip ahead to a point out of missile range, with real fuel burn.'));
   const cmpLaunchAirBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
     el('span', { class: 'ctitle' }, 'Airborne Over Keflavik (5,000 ft)'),
-    el('span', { class: 'cline' }, 'Start already airborne heading east; press Shift+N anytime to jump straight to the mission IP.'));
+    el('span', { class: 'cline' }, 'Start already airborne heading east; press Shift+N anytime to skip ahead to a point out of missile range.'));
   const cmpLaunchIpBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
-    el('span', { class: 'ctitle' }, 'In-Flight Near Objective (15 NM)'),
-    el('span', { class: 'cline' }, 'Start trimmed and airborne 15 NM from the objective, pointed straight in with radar & WSO/RIO hot (fast testing).'));
+    el('span', { class: 'ctitle' }, 'In-Flight Near Objective'),
+    el('span', { class: 'cline' }, 'Start airborne just out of missile range, pointed at the objective with radar and navigator ready. The TSR-2 starts at 200 ft with terrain following on.'));
   cmpLaunchRunwayBtn.addEventListener('click', () => { cmpStartMode = 'auto'; refresh(); });
   cmpLaunchAirBtn.addEventListener('click', () => { cmpStartMode = 'air'; refresh(); });
   cmpLaunchIpBtn.addEventListener('click', () => { cmpStartMode = 'ip'; refresh(); });
 
+  // Campaign & Theater Picker (elevated at top of home screen: Iceland 1986 <-> Norway / Battle of Oslo 1986)
+  const theaterWrap = el('div', { class: 'group campaigns', role: 'radiogroup', 'aria-label': 'Campaign and theater' });
+  const theaterCards = new Map<TheaterPackId, { btn: HTMLButtonElement; badge: HTMLElement; carryover: HTMLElement }>();
+  const selectTheaterPack = (nextId: TheaterPackId): void => {
+    if (activePackId === nextId) return;
+    activePackId = nextId;
+    if (nextId === DEFAULT_PACK_ID) delete choice.pack;
+    else choice.pack = nextId;
+    if (nextId !== 'iceland-1986' && mode === 'combat') mode = 'campaign';
+    const tp = theaterPackById(nextId);
+    setActiveAirfields(tp.builtinAirfields ?? null);
+    rebuildAirfieldSelect?.();
+    packBounds = theaterBoundsForPack(nextId);
+    cmpMapVp = { ...packBounds };
+    activeMapVectors = null;
+    const prevIc = nextId === 'oslo-1986' ? loadSavedCampaign('iceland-1986') : null;
+    campaign = loadSavedCampaign(nextId) ?? newCampaignForPack(nextId, {
+      difficulty: realism.enemySkill,
+      seed: Math.floor(Math.random() * 900_000) + 1000,
+      tempo: choice.campaignTempo ?? 'standard',
+      prevCampaign: prevIc,
+    });
+    saveCampaign(campaign);
+    choice.airfield = tp.homeBase;
+    if (choice.start !== 'air') choice.start = 'auto';
+    buildStartCards();
+    cmpMissions = generateMissions(campaign);
+    pickedMissionId = cmpMissions[0]?.id ?? '';
+    rebuildCampaignLoadouts(true);
+    if (opts.loadPackWorld) {
+      void opts.loadPackWorld(nextId).then((res) => {
+        if (activePackId !== nextId) return;
+        world = res.info;
+        activeMapVectors = res.mapVectors ?? null;
+        rebuildAirfieldSelect?.();
+        buildStartCards();
+        refresh();
+      });
+    }
+    refresh();
+  };
+  for (const tp of THEATER_PACKS) {
+    const kickerText = tp.id === 'iceland-1986'
+      ? 'THEATER I · NORTH ATLANTIC · 14 MAR 1986'
+      : 'THEATER II · OSLOFJORD · 20 MAR 1986';
+    const opName = tp.title.split(' — ')[0] ?? tp.shortTitle;
+    const badgeEl = el('span', { class: 'cmp-badge' }, '');
+    const carryoverEl = el('span', {}, '');
+    const b = el('button', { type: 'button', class: 'card cmp-card', role: 'radio', 'data-pack': tp.id },
+      el('div', { class: 'cmp-card-top' },
+        el('span', { class: 'cmp-kicker' }, kickerText),
+        badgeEl),
+      el('span', { class: 'cmp-op' }, `${opName} · ${tp.shortTitle}`),
+      el('span', { class: 'cline' }, tp.subtitle),
+      el('span', { class: 'cline dim' }, tp.blurb),
+      el('div', { class: 'cmp-meta' },
+        el('span', {}, `Base: ${tp.homeBase}`),
+        el('span', {}, `Capital: ${tp.capitalName}`),
+        carryoverEl));
+    b.addEventListener('click', () => selectTheaterPack(tp.id));
+    theaterCards.set(tp.id, { btn: b, badge: badgeEl, carryover: carryoverEl });
+    theaterWrap.append(b);
+  }
+  const campaignPickerSection = section(
+    'Campaign & Theater',
+    'Pick your 1986 Cold War theater and dynamic campaign — progress saves independently per theater, and defending Iceland carries surviving 617 Sqn crews & medals into Norway.',
+    theaterWrap,
+  );
+  refreshers.push(() => {
+    const icelandVictory = isOsloUnlocked() || loadSavedCampaign('iceland-1986')?.status === 'victory';
+    for (const [id, ui] of theaterCards) {
+      const on = activePackId === id;
+      ui.btn.classList.toggle('on', on);
+      ui.btn.setAttribute('aria-checked', String(on));
+      const savedState = id === activePackId ? campaign : loadSavedCampaign(id);
+      let badgeText = `READY · DAY 1`;
+      let badgeKind: 'live' | 'done' | 'fail' | 'sequel' | 'ready' = 'ready';
+      if (savedState?.status === 'victory') {
+        badgeText = `VICTORY ✓ · DAY ${savedState.day}`;
+        badgeKind = 'done';
+      } else if (savedState?.status === 'stalemate') {
+        badgeText = `CEASEFIRE · DAY ${savedState.day}`;
+        badgeKind = 'ready';
+      } else if (savedState?.status === 'defeat') {
+        badgeText = `DEFEAT · DAY ${savedState.day}`;
+        badgeKind = 'fail';
+      } else if (savedState && (savedState.turn > 1 || savedState.elapsedHours > 0)) {
+        badgeText = `ACTIVE · ${formatCampaignClockForState(savedState).zuluTime} · DAY ${savedState.day}`;
+        badgeKind = 'live';
+      } else if (id === 'oslo-1986') {
+        badgeText = icelandVictory ? 'SEQUEL UNLOCKED ✓' : 'SEQUEL · PLAYABLE NOW';
+        badgeKind = icelandVictory ? 'done' : 'sequel';
+      }
+      ui.badge.className = `cmp-badge ${badgeKind}`;
+      ui.badge.textContent = badgeText;
+      ui.carryover.textContent = id === 'oslo-1986'
+        ? (icelandVictory ? 'Iceland 617 Sqn veterans & medals ready' : 'Standalone or post-Iceland sequel')
+        : 'Default campaign · Atlantic GIUK defense';
+    }
+  });
+
   const campaignPanel = el('div', {},
-    section('Theater Situation · Iceland & 200 NM Offshore Envelope',
-      'Strike Fighters 2–style dynamic campaign: 200 NM uncertain overflight → 12 NM breach & Egilsstaðir falls (HOT!) → high-tempo TSR-2 sorties defending Reykjavík with no tankers and zero initial NATO ground forces.',
-      cmpSf2Strip, cmpMapBar, cmpMapCanvas, cmpStatusBar, cmpAirfieldBar, cmpForecastPanel, cmpAtoDrawer, cmpRosterDrawer, cmpOobDrawer, cmpIntelBox),
-    section('Active Tasking (This Turn)', 'Generated from live fleet, airfield and frontline positions. Pick your aircraft & mission, check fuel feasibility (no tankers), then customize presets & per-station ordnance in Mission Briefing.', cmpFuelBanner, cmpMissionWrap, el('h3', {}, 'Mission Summary'), cmpBriefing),
+    section('Theater Situation · Live Operations Chart',
+      'Live tactical picture across fleets, airbases, road columns, AWACS orbits, and SAM rings.',
+      cmpSf2Strip, opsClock, cmpMapBar, cmpMapCanvas, cmpFragBar, cmpStatusBar, cmpAirfieldBar, cmpForecastPanel, cmpAtoDrawer, cmpRosterDrawer, cmpOobDrawer, cmpIntelBox),
+    section('Missions Now', 'These come and go with the war: a target that moves off, dies or is reached by the front drops out. Generated from live fleet, airfield and frontline positions. Pick your aircraft & mission, check fuel feasibility (no tankers), then customize presets & per-station ordnance in Mission Briefing.', cmpFuelBanner, cmpMissionWrap, el('h3', {}, 'Mission Summary'), cmpBriefing),
     section('Departure', null, el('div', { class: 'group row', role: 'radiogroup', 'aria-label': 'Departure' }, cmpLaunchRunwayBtn, cmpLaunchAirBtn, cmpLaunchIpBtn)),
     section('Campaign Saves, Versions & Developer Stage Jump',
       'Save named snapshots into savedmissions/, reset to Day 1, or use the Developer drawer to jump directly to any stage of the invasion.',
       savePanel, newCmpBtn, devDrawer),
   );
 
+  const renderCmpFragBar = (): void => {
+    if (fragCampaignRef !== campaign) {
+      clickedFragCandidate = null;
+      clickedFragKind = null;
+      activeFragMission = null;
+      fragCampaignRef = campaign;
+    }
+    if (!clickedFragCandidate) {
+      if (activeFragMission) {
+        const clearBtn = el('button', { type: 'button', class: 'mpill' }, 'Clear Custom Frag') as HTMLButtonElement;
+        clearBtn.addEventListener('click', () => {
+          activeFragMission = null;
+          refresh();
+        });
+        cmpFragBar.replaceChildren(
+          el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' },
+            el('span', { class: 'cline' }, `★ Custom Frag Active: ${activeFragMission.title}`),
+            clearBtn),
+        );
+      } else {
+        cmpFragBar.replaceChildren(
+          el('span', { class: 'cline dim' }, 'CUSTOM FRAG: Click any hostile fleet, airhead, SAM battery, column, convoy, or CAP ring on the chart to frag a custom campaign package.'),
+        );
+      }
+      return;
+    }
+    const cand = clickedFragCandidate;
+    const chosenKind = clickedFragKind && cand.allowedKinds.includes(clickedFragKind) ? clickedFragKind : cand.defaultKind;
+    const kindPills = cand.allowedKinds.map((k) => {
+      const b = el('button', { type: 'button', class: `mpill${k === chosenKind ? ' on' : ''}` }, k) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        clickedFragKind = k;
+        renderCmpFragBar();
+      });
+      return b;
+    });
+    const fragBtn = el('button', { type: 'button', class: 'mpill flank on' }, '⚡ Frag Custom Sortie') as HTMLButtonElement;
+    fragBtn.addEventListener('click', () => {
+      const created = fragCustomCampaignMission(campaign, cand.focusId, chosenKind);
+      if (!created) return;
+      activeFragMission = created;
+      fragCampaignRef = campaign;
+      pickedMissionId = created.id;
+      cmpLoadoutId = recommendedLoadoutForAircraft(created.kind, created.recommendedLoadout, loadoutsForAircraft(choice.aircraft));
+      refresh();
+    });
+    const dismissBtn = el('button', { type: 'button', class: 'mpill' }, '×') as HTMLButtonElement;
+    dismissBtn.addEventListener('click', () => {
+      clickedFragCandidate = null;
+      clickedFragKind = null;
+      renderCmpFragBar();
+    });
+    cmpFragBar.replaceChildren(
+      el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' },
+        el('div', {},
+          el('strong', { style: 'color:#ffd24a;margin-right:8px;' }, `TARGET: ${cand.label}`),
+          el('span', { class: 'cline dim' }, cand.detail)),
+        el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, ...kindPills, fragBtn, dismissBtn)),
+    );
+  };
+
   const rebuildCampaignMissions = (): void => {
-    cmpMissions = generateMissions(campaign);
+    if (fragCampaignRef !== campaign) {
+      activeFragMission = null;
+      clickedFragCandidate = null;
+      fragCampaignRef = campaign;
+    }
+    const picked = cmpMissions.find((m) => m.id === pickedMissionId);
+    const base = generateMissions(campaign);
+    cmpMissions = activeFragMission ? [activeFragMission, ...base.filter((m) => m.id !== activeFragMission!.id)] : base;
     if (!cmpMissions.some((m) => m.id === pickedMissionId)) {
-      pickedMissionId = cmpMissions[0]?.id ?? '';
-      rebuildCampaignLoadouts(true);
+      const same = picked && cmpMissions.find((m) => missionKey(m) === missionKey(picked));
+      pickedMissionId = (same ?? cmpMissions[0])?.id ?? '';
+      if (!same) rebuildCampaignLoadouts(true);
     }
     cmpMissionWrap.replaceChildren();
     for (const m of cmpMissions) {
+      const isFrag = Boolean(activeFragMission && m.id === activeFragMission.id);
       const priLine = m.primaryTarget
         ? el('span', { class: 'tgt-pri' }, `PRI: ${m.primaryTarget.name}`)
         : null;
@@ -636,7 +900,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         ? el('span', { class: 'tgt-sec' }, `2ND: ${m.secondaryTarget.name}`)
         : null;
       const b = el('button', { type: 'button', class: `card${m.id === pickedMissionId ? ' on' : ''}`, role: 'radio', 'aria-checked': String(m.id === pickedMissionId) },
-        el('span', { class: 'cline dim' }, `${m.kind} · Turn ${m.turn} · ${m.weather}, ${m.timeOfDay}`),
+        el('span', { class: 'cline dim' }, `${isFrag ? '★ CUSTOM FRAG · ' : ''}${newMissions.has(missionKey(m)) ? 'NEW · ' : ''}${m.kind} · ${m.weather}, ${lightNow(campaign)}`),
         el('span', { class: 'ctitle' }, m.title),
         el('span', { class: 'cline' }, m.summary),
         (priLine || secLine) ? el('div', { class: 'tgt-badges' }, priLine, secLine) : null);
@@ -648,6 +912,87 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       });
       cmpMissionWrap.append(b);
     }
+    renderCmpFragBar();
+  };
+
+  // ---- The war clock: run, faster, pause, skip to the next mission, sleep ----
+  const newMissions = new Set<string>();
+  let clockTimer: number | null = null;
+  let clockNote = '';
+  /** Take over a later state of the same war. */
+  const adoptWar = (next: CampaignState): void => {
+    const before = new Set(generateMissions(campaign).map(missionKey));
+    const frag = activeFragMission;
+    campaign = next;
+    const now = generateMissions(campaign);
+    for (const k of [...newMissions]) if (!now.some((m) => missionKey(m) === k)) newMissions.delete(k);
+    for (const m of now) if (!before.has(missionKey(m))) newMissions.add(missionKey(m));
+    // A mission picked on the map stays as long as its target does.
+    if (frag) {
+      const again = fragCustomCampaignMission(campaign, frag.focusId, frag.kind);
+      if (again && pickedMissionId === frag.id) pickedMissionId = again.id;
+      activeFragMission = again;
+      fragCampaignRef = campaign;
+      cmpMissions = again ? [again] : [];
+    }
+  };
+  const pauseClock = (note = ''): void => {
+    if (clockTimer !== null) window.clearInterval(clockTimer);
+    clockTimer = null;
+    clockNote = note;
+    saveCampaign(campaign);
+  };
+  const settleRun = (run: ClockRun, done: string): void => {
+    adoptWar(run.state);
+    pauseClock(run.stop ? `${newsTime(campaign, run.stop)}: ${run.stop.text}` : campaign.status !== 'active' ? campaign.statusReason ?? '' : done);
+    refresh();
+  };
+  const startClock = (everyMs: number): void => {
+    pauseClock();
+    clockTimer = window.setInterval(() => {
+      if (!opsClock.isConnected || mode !== 'campaign' || campaign.status !== 'active') { pauseClock(); refresh(); return; }
+      const run = runClock(campaign, campaign.elapsedHours + STEP_MIN / 60);
+      if (run.stop || run.state.status !== 'active') settleRun(run, '');
+      else { adoptWar(run.state); refresh(); }
+    }, everyMs);
+    clockSpeedMs = everyMs;
+    refresh();
+  };
+  let clockSpeedMs = 0;
+  const hm = (minutes: number): string => (minutes >= 60 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min` : `${minutes} min`);
+  const renderOpsClock = (): void => {
+    const live = campaign.status === 'active';
+    opsClock.hidden = !live;
+    if (!live) return;
+    const running = clockTimer !== null;
+    const btn = (label: string, tip: string, on: boolean, act: () => void): HTMLButtonElement => {
+      const b = el('button', { type: 'button', class: `save-btn sm${on ? ' primary' : ''}`, title: tip, 'aria-pressed': String(on) }, label) as HTMLButtonElement;
+      b.addEventListener('click', act);
+      return b;
+    };
+    const wait = minutesToReady(campaign);
+    const news = [...(campaign.war?.news ?? [])].slice(-5).reverse();
+    opsClock.replaceChildren(
+      el('div', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;' },
+        el('strong', { style: 'font-size:18px;letter-spacing:.04em;' }, formatCampaignClockForState(campaign).zuluTime),
+        el('span', { class: 'cline' }, wait > 0 ? `Your jet is ready in ${hm(wait)}` : 'Your jet is ready'),
+        el('span', { style: 'flex:1;' }),
+        btn('Pause', 'Stop the war clock', !running, () => { pauseClock(); refresh(); }),
+        btn('Run', 'Let the war go on: ten minutes every second', running && clockSpeedMs === CLOCK_RUN_MS, () => startClock(CLOCK_RUN_MS)),
+        btn('Fast', 'Let the war go on: an hour every two seconds', running && clockSpeedMs === CLOCK_FAST_MS, () => startClock(CLOCK_FAST_MS)),
+        btn('Skip to next mission', wait > 0 ? 'Go on until your jet is ready' : 'Go on until there is a new job', false, () => {
+          pauseClock();
+          settleRun(skipToNextMission(campaign), wait > 0 ? 'Your jet is ready.' : newMissions.size > 0 ? 'There is a new mission.' : 'Nothing new came up.');
+        }),
+        btn('Sleep 6 h', 'The crew sleeps while other crews fly. Big news wakes you.', false, () => {
+          pauseClock();
+          settleRun(runClock(campaign, campaign.elapsedHours + 6, { asleep: true }), 'The crew has slept.');
+        }),
+        ...(canQuickTurn(campaign)
+          ? [btn('Take another jet', 'Go sooner in a jet that is already armed. The crew gets more tired.', false, () => { pauseClock('Another jet is being readied for you.'); campaign = quickTurn(campaign); saveCampaign(campaign); refresh(); })]
+          : [])),
+      ...(clockNote ? [el('div', { class: 'cline', role: 'status', style: 'color:#ffd24a;margin-top:6px;' }, clockNote)] : []),
+      ...news.map((n) => el('div', { class: `cline${n.big ? '' : ' dim'}` }, `${newsTime(campaign, n)}  ${n.text}`)));
   };
 
   const applyCampaignToChoice = (): GeneratedMission | null => {
@@ -655,6 +1000,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     if (!m) return null;
     choice.campaign = m.id;
     choice.difficulty = campaign.difficulty;
+    choice.campaignTempo = campaign.campaignTempo ?? choice.campaignTempo ?? 'standard';
     choice.loadout = cmpLoadoutId;
     choice.weather = m.weather;
     choice.timeOfDay = m.timeOfDay;
@@ -668,7 +1014,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     return m;
   };
 
-  // ---- Quick Start Panel (Free Flight: TSR-2 GR.2 or F-4J Phantom II) ----
+  // ---- Quick Start Panel (Free Flight: TSR-2 GR.4 or F-4J Phantom II) ----
   const loadGroup = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Loadout' });
   const loadButtons = new Map<string, HTMLButtonElement>();
   const loadHint = el('p', { class: 'shint' }, 'What the aircraft carries. Stores count in weight, drag and balance.');
@@ -741,7 +1087,13 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const acWrap = el('div', { class: 'group wide', role: 'radiogroup', 'aria-label': 'Aircraft' });
   const acButtons = new Map<string, HTMLButtonElement>();
   const acFuelPills = new Map<string, HTMLElement>();
-  for (const ac of AIRCRAFT_CHOICES) {
+  const buildAircraftCards = (): void => {
+    acButtons.clear();
+    acFuelPills.clear();
+    acWrap.replaceChildren();
+    for (const ac of AIRCRAFT_CHOICES) addAircraftCard(ac);
+  };
+  const addAircraftCard = (ac: (typeof AIRCRAFT_CHOICES)[number]): void => {
     const pill = el('span', { class: 'fuel-pill ok', hidden: '' }, '');
     const b = el('button', { type: 'button', class: 'card', role: 'radio' },
       MISSION_ART[`a-${ac.id}`] ? thumb(`a-${ac.id}`) : null,
@@ -749,21 +1101,26 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       el('span', { class: 'cline' }, ac.blurb),
       pill);
     b.addEventListener('click', (ev) => {
-      choice.aircraft = ac.id;
-      rebuildSkins();
-      rebuildLoadouts();
-      rebuildCampaignLoadouts(true);
-      combat.resetLoadout();
+      pickAircraft(ac.id);
       refresh();
       if (ev.detail > 0) fly.focus({ preventScroll: true });
     });
     acButtons.set(ac.id, b);
     acFuelPills.set(ac.id, pill);
     acWrap.append(b);
-  }
+  };
+  const pickAircraft = (id: string): void => {
+    choice.aircraft = id;
+    rebuildSkins();
+    rebuildLoadouts();
+    rebuildCampaignLoadouts(true);
+    combat.resetLoadout();
+  };
+  buildAircraftCards();
   refreshers.push(() => {
     for (const [v, b] of acButtons) {
       const on = choice.aircraft === v;
+      b.hidden = mode === 'campaign' && !inCampaign(v);
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     }
@@ -779,15 +1136,22 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   const aptSelect = el('select', { class: 'aptselect', 'aria-label': 'Airfield' });
   const aptOptions = new Map<string, HTMLOptionElement>();
-  for (const [label, airport] of [['Airports', true], ['Airstrips and gravel strips', false]] as Array<[string, boolean]>) {
-    const og = el('optgroup', { label });
-    for (const a of airfields().filter((f) => f.airport === airport)) {
-      const o = el('option', { value: a.id }, `${a.name} · ${a.runways.length} runway${a.runways.length === 1 ? '' : 's'}, longest ${a.longestM.toLocaleString('en-US')} m`);
-      aptOptions.set(a.id, o);
-      og.append(o);
+  let rebuildAirfieldSelect: (() => void) | null = () => {
+    aptOptions.clear();
+    aptSelect.replaceChildren();
+    for (const [label, airport] of [['Airports', true], ['Airstrips and gravel strips', false]] as Array<[string, boolean]>) {
+      const list = airfields().filter((f) => f.airport === airport);
+      if (list.length === 0) continue;
+      const og = el('optgroup', { label });
+      for (const a of list) {
+        const o = el('option', { value: a.id }, `${a.name} · ${a.runways.length} runway${a.runways.length === 1 ? '' : 's'}, longest ${a.longestM.toLocaleString('en-US')} m`);
+        aptOptions.set(a.id, o);
+        og.append(o);
+      }
+      aptSelect.append(og);
     }
-    aptSelect.append(og);
-  }
+  };
+  rebuildAirfieldSelect();
   aptSelect.addEventListener('change', () => {
     choice.airfield = aptSelect.value;
     if (choice.start !== 'auto' && choice.start !== 'air') choice.start = 'auto';
@@ -808,7 +1172,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       cards.push({ value: rw.ends[0].id, title: `Runway ${rw.ends[0].id}`, lines: [`Parked, ${facingWords(headingDeg)}`, info] });
       cards.push({ value: rw.ends[1].id, title: `Runway ${rw.ends[1].id}`, lines: [`Parked, ${facingWords(headingDeg + 180)}`, info] });
     }
-    cards.push({ value: 'air', title: 'In the air', lines: ['Already flying, anywhere in Iceland'] });
+    cards.push({
+      value: 'air',
+      title: 'In the air',
+      lines: [activePackId === 'iceland-1986' ? 'Already flying, anywhere in Iceland' : 'Already flying over the selected airfield'],
+    });
     startGroup.replaceChildren();
     for (const c of cards) {
       const b = el('button', { type: 'button', class: 'card', role: 'radio' }, el('span', { class: 'ctitle' }, c.title),
@@ -834,9 +1202,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const placeButtons = Array.from(placeGroup.querySelectorAll('button'));
   const altGroup = group('Height', 'altitudeFt', START_ALTITUDES_FT.map((a) => ({ value: a as number, title: `${a.toLocaleString('en-US')} ft`, lines: [`about ${startSpeedKt(a)} kt`] })), 'row small');
   const naNote = el('p', { class: 'shint', hidden: '' }, 'Greyed-out places are not in this copy of the game. They need the full `world` folder next to the game file.');
-  const airBlock = el('div', { class: 'airblock' }, el('h3', {}, 'Where'), placeGroup, naNote, el('h3', {}, 'Height above the ground (raised if mountains lie ahead)'), altGroup);
+  const whereHeading = el('h3', {}, 'Where');
+  const airBlock = el('div', { class: 'airblock' }, whereHeading, placeGroup, naNote, el('h3', {}, 'Height above the ground (raised if mountains lie ahead)'), altGroup);
   const aptBlock = el('div', { class: 'aptblock' }, el('h3', {}, 'Airfield'), aptSelect, el('h3', {}, 'Start'));
   const start = section('Start', 'Every airport, airstrip and gravel strip in Iceland has a runway you can start from. Highway in the Sky (H) leads you in to any of them.', aptBlock, startGroup, airBlock);
+  const startHintEl = start.querySelector('.shint') as HTMLParagraphElement;
 
   rebuildLoadouts();
   const loadout = el('section', {}, el('h2', {}, 'Loadout'), loadHint, loadGroup);
@@ -851,6 +1221,14 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     { value: 'standard', title: 'Standard', lines: [FUEL_HINTS.standard] },
     { value: 'full', title: 'Full', lines: [FUEL_HINTS.full] },
   ], 'row'));
+
+  const fuelLines = [...fuel.querySelectorAll('.cline')];
+  refreshers.push(() => {
+    const mass = choice.aircraft === 'tsr2' ? undefined : opts.fuelFor?.(choice.aircraft);
+    (['light', 'standard', 'full'] as const).forEach((f, i) => {
+      fuelLines[i]!.textContent = mass ? `${fuelKgFor(f, mass).toLocaleString('en-US')} kg.` : FUEL_HINTS[f];
+    });
+  });
 
   const quickPanel = el('div', {}, weather, time, start, loadout, targets ?? '', fuel);
 
@@ -909,6 +1287,43 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     return el('div', { class: 'realism-lever' }, el('div', { class: 'realism-ltitle' }, title), pills, hintEl);
   }
 
+  function makeCampaignTempoLever(): HTMLElement {
+    const pills = el('div', { class: 'realism-pills', role: 'radiogroup', 'aria-label': 'Campaign Tempo' });
+    const hintEl = el('div', { class: 'realism-hint' }, '');
+    const btns = new Map<CampaignTempoId, HTMLButtonElement>();
+    for (const o of CAMPAIGN_TEMPO_OPTIONS) {
+      const b = el('button', { type: 'button', class: 'rpill', role: 'radio' }, o.label);
+      b.addEventListener('click', () => {
+        choice.campaignTempo = o.value;
+        if (!campaign.hostilitiesOpen && campaign.turn === 1) {
+          const prevIc = activePackId === 'oslo-1986' ? loadSavedCampaign('iceland-1986') : null;
+          campaign = newCampaignForPack(activePackId, { difficulty: campaign.difficulty, seed: campaign.seed, tempo: o.value, prevCampaign: prevIc });
+          cmpMissions = generateMissions(campaign);
+          pickedMissionId = cmpMissions[0]?.id ?? '';
+          rebuildCampaignLoadouts(true);
+        } else {
+          campaign.campaignTempo = o.value;
+        }
+        saveCampaign(campaign);
+        refresh();
+      });
+      btns.set(o.value, b);
+      pills.append(b);
+    }
+    refreshers.push(() => {
+      const cur: CampaignTempoId = mode === 'campaign'
+        ? (campaign.campaignTempo ?? choice.campaignTempo ?? 'standard')
+        : (choice.campaignTempo ?? 'standard');
+      for (const [v, b] of btns) {
+        const on = cur === v;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
+      hintEl.textContent = CAMPAIGN_TEMPO_OPTIONS.find((o) => o.value === cur)?.hint ?? '';
+    });
+    return el('div', { class: 'realism-lever', style: 'margin-top:10px;' }, el('div', { class: 'realism-ltitle' }, 'Campaign Tempo (Invasion Intensity)'), pills, hintEl);
+  }
+
   const realismGrid = el('div', { class: 'realism-grid' },
     makeLever('Enemy AI & Air Defence Skill', 'enemySkill', ENEMY_SKILL_OPTIONS),
     makeLever('Camera Views', 'views', VIEW_OPTIONS),
@@ -917,6 +1332,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     makeLever('Waypoints & Objectives', 'waypoints', WAYPOINT_OPTIONS),
     makeLever('Flight Control Model', 'flightModel', FLIGHT_MODEL_OPTIONS),
   );
+  const campaignTempoLever = makeCampaignTempoLever();
   refreshers.push(() => {
     const matched = matchRealismPreset(realism);
     realismBadge.textContent = matched === 'custom' ? 'Custom Realism' : REALISM_PRESETS.find((p) => p.id === matched)!.label;
@@ -931,6 +1347,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     el('p', { class: 'shint' }, 'Pick a Strike Fighters 2 preset or customize any lever independently — from Arcade 3D waypoints & target boxes to Full Realism cockpit-only instruments.'),
     presetWrap,
     realismGrid,
+    campaignTempoLever,
   );
 
   // ---- Quick Start · Combat panel (its own weather and time pickers stay in step with the free-flight ones) ----
@@ -1012,6 +1429,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   };
   modeCombatBtn.addEventListener('click', () => {
     leaveCampaignSky();
+    if (activePackId !== 'iceland-1986') selectTheaterPack('iceland-1986');
     mode = 'combat';
     rebuildSkins();
     refresh();
@@ -1036,16 +1454,28 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   // ---- Footer ----
   const summary = el('div', { class: 'summary' });
-  const fly = el('button', { type: 'button', class: 'fly', disabled: '' }, 'Loading Iceland…');
+  const fly = el('button', { type: 'button', class: 'fly', disabled: '' }, `Loading ${initPack.shortTitle}…`);
   const briefBtn = el('button', { type: 'button', class: 'card brief-btn', disabled: '', hidden: '' }, 'Briefing & custom loadout');
   const footer = el('footer', {}, summary, el('div', { class: 'brief-actions' }, briefBtn, fly));
 
-  const head = el('header', {},
-    el('div', { class: 'brand' }, 'STRIKE FIGHTERS 2 MODERN · ICELAND 1986'),
-    el('h1', {}, 'Operation Northern Watch'),
-    el('p', {}, 'Fly the BAC TSR-2 GR.2, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'));
+  const headBrand = el('div', { class: 'brand' }, 'STRIKE FIGHTERS 2 MODERN · ICELAND 1986');
+  const headTitle = el('h1', {}, 'Operation Northern Watch');
+  const headLead = el('p', {}, 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.');
+  const head = el('header', {}, headBrand, headTitle, headLead);
 
-  root.replaceChildren(el('div', { class: 'sheet' }, head, modeBar, aircraft, skinSection, campaignPanel, quickPanel, combat.element, realismSection, graphics), footer);
+  const mods = opts.mods
+    ? section('Mods', 'Aircraft and weapons made by other people. They fly in Quick Start and Quick Start · Combat, not in the campaign.', buildModsPanel({
+      listing: opts.mods,
+      refresh: refreshMods,
+      changed: () => {
+        buildAircraftCards();
+        pickAircraft(AIRCRAFT_CHOICES.some((a) => a.id === choice.aircraft) ? choice.aircraft : AIRCRAFT_CHOICES[0]!.id);
+        refresh();
+      },
+    }))
+    : null;
+
+  root.replaceChildren(el('div', { class: 'sheet' }, ...[head, campaignPickerSection, modeBar, aircraft, skinSection, campaignPanel, quickPanel, combat.element, mods, realismSection, graphics].filter((x) => x !== null)), footer);
   root.hidden = false;
 
   /** Live fuel feasibility badge right on each aircraft card, for the sortie picked in Campaign or Combat mode. */
@@ -1068,6 +1498,23 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   };
 
   const refresh = (): void => {
+    if (mode === 'campaign' && !inCampaign(choice.aircraft)) pickAircraft(AIRCRAFT_CHOICES[0]!.id);
+    const activePack = theaterPackById(activePackId);
+    const activeOpTitle = activePack.title.split(' — ')[0] ?? activePack.shortTitle;
+    headBrand.textContent = `STRIKE FIGHTERS 2 MODERN · ${activePack.isIceland ? 'ICELAND 1986' : 'NORWAY 1986'}`;
+    headTitle.textContent = activeOpTitle;
+    headLead.textContent = activePack.isIceland
+      ? 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'
+      : 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II out of Gardermoen (ENGM) in the Battle of Oslo sequel — stopping Baltic Fleet amphibious landings across Oslofjord, or pick Quick Start for free flight over Norway.';
+    modeCmpTitle.textContent = `Campaign · ${activeOpTitle} (1986)`;
+    modeCmpDesc.textContent = activePack.isIceland
+      ? 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in your chosen aircraft.'
+      : 'Dynamic Cold War campaign sequel: Skagerrak maritime strikes, Oslofjord air-assault & amphibious defense along E6/E18 corridors.';
+    modeQuickDesc.textContent = `Free flight and weapons range practice across ${activePack.isIceland ? 'Iceland' : 'Oslo & Eastern Norway'}.`;
+    startHintEl.textContent = activePack.isIceland
+      ? 'Every airport, airstrip and gravel strip in Iceland has a runway you can start from. Highway in the Sky (H) leads you in to any of them.'
+      : 'Start from any baked Oslo & Eastern Norway runway or launch airborne right over your chosen airfield.';
+
     modeCmpBtn.classList.toggle('on', mode === 'campaign');
     modeCmpBtn.setAttribute('aria-checked', String(mode === 'campaign'));
     modeQuickBtn.classList.toggle('on', mode === 'quick');
@@ -1081,6 +1528,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
     if (mode === 'campaign') {
       rebuildCampaignMissions();
+      renderOpsClock();
       const activeM = applyCampaignToChoice();
       const natoFields = friendlyNatoAirfields(campaign);
       const activeFuelPlan = activeM && opts.fuelEvaluator
@@ -1092,23 +1540,24 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       lastCmpDraw = { mission: activeM, fuel: activeFuelPlan };
       redrawCmpMap();
 
-      // SF2 Campaign Clock, Tempo, NATO Ground Forces, Squadron & Reykjavík Defense Strip
-      const clk = formatCampaignClock(campaign.elapsedHours);
-      const maxFront = Math.max(0, ...campaign.fronts.map((f) => f.progressPct));
+      // SF2 Campaign Clock, Tempo, NATO Ground Forces, Squadron & Capital Defense Strip
+      const pack = theaterPackById(activePackId);
+      const clk = formatCampaignClockForState(campaign);
+      const maxFront = Math.round(Math.max(0, ...campaign.fronts.map((f) => f.progressPct)));
       const nearestFront = campaign.fronts.filter((f) => f.active).sort((a, b) => b.progressPct - a.progressPct)[0];
-      const distRvkKm = nearestFront ? frontDistanceToReykjavikKm(nearestFront) : null;
+      const distRvkKm = nearestFront ? frontDistanceToCapitalKm(nearestFront, pack.id) : null;
       const natoGround = Math.max(0, ...campaign.fronts.map((f) => f.natoStrength));
       cmpSf2Strip.replaceChildren(
         el('div', { class: 'sf2-stat' },
           el('div', { class: 'sf2-stat-k' }, 'CAMPAIGN CLOCK'),
           el('div', { class: 'sf2-stat-v' }, `${clk.dateLabel} · ${clk.zuluTime}`),
-          el('div', { class: 'sf2-stat-s' }, `T+${campaign.elapsedHours}h · ${campaign.squadron.sortieTempo === 'surge' ? 'HIGH-TEMPO 3h SURGE' : 'ROUTINE SHADOWING'}`)),
+          el('div', { class: 'sf2-stat-s' }, `T+${Math.floor(campaign.elapsedHours)}h · ${campaign.squadron.sortieTempo === 'surge' ? 'HIGH TEMPO' : 'ROUTINE SHADOWING'} · ${campaignTempoById(campaign.campaignTempo).label.split(' (')[0]}`)),
         el('div', { class: 'sf2-stat' },
           el('div', { class: 'sf2-stat-k' }, 'NATO GROUND FORCES'),
           el('div', { class: 'sf2-stat-v', style: natoGround <= 0 ? 'color:#ffd24a;' : 'color:#7dff8e;' }, natoGround <= 0 ? 'NONE (AIR POWER ONLY)' : `${natoGround}% MARINE RELIEF`),
-          el('div', { class: 'sf2-stat-s' }, natoGround <= 0 ? 'TSR-2 sorties are sole defense' : 'Air-landed via Keflavík')),
+          el('div', { class: 'sf2-stat-s' }, natoGround <= 0 ? 'TSR-2 sorties are sole defense' : `Deployed via ${pack.homeBase}`)),
         el('div', { class: 'sf2-stat' },
-          el('div', { class: 'sf2-stat-k' }, 'REYKJAVÍK THREAT'),
+          el('div', { class: 'sf2-stat-k' }, `${pack.capitalName.toUpperCase()} THREAT`),
           el('div', { class: 'sf2-stat-v', style: maxFront >= 75 ? 'color:#ff6b63;' : '' }, campaign.status === 'defeat' ? 'CITY CAPTURED (100%)' : maxFront > 0 ? `${maxFront}% (${distRvkKm} km away)` : '0% (FLEET OFFSHORE)'),
           el('div', { class: 'sf2-bar', role: 'progressbar', 'aria-valuenow': String(maxFront), 'aria-valuemin': '0', 'aria-valuemax': '100' },
             el('div', { class: 'sf2-bar-fill', style: `width:${maxFront}%;` }))),
@@ -1121,25 +1570,25 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       );
 
       const phaseNames: Record<number, string> = {
-        1: campaign.hostilitiesOpen ? 'Phase 1 · 12 NM Breached & BIEG Taken (HOT!)' : 'Phase 1 · 200 NM Peacetime Shadowing (Weapons Hold)',
-        2: 'Phase 2 · Anchored Air Cover, Kiev Support & Landing Waves',
-        3: 'Phase 3 · Ring Road Battle for Reykjavík',
+        1: campaign.hostilitiesOpen ? `Phase 1 · ${pack.airheadBase} Taken (HOT!)` : `Phase 1 · Peacetime Shadowing (Weapons Hold)`,
+        2: 'Phase 2 · Anchored Air Cover & Landing Waves',
+        3: `Phase 3 · Battle for ${pack.capitalName}`,
         4: 'Phase 4 · Endgame',
       };
       const oob = buildOrderOfBattle(campaign);
       const shipsAlive = oob.totals.shipsAlive;
-      const groundAlive = oob.totals.groundAlive;
       cmpStatusBar.replaceChildren(
-        el('span', { class: 'ctitle' }, `Day ${campaign.day} · Turn ${campaign.turn} · ${phaseNames[campaign.phase]} · ${campaign.weather.toUpperCase()} / ${campaign.timeOfDay.toUpperCase()}`),
+        el('span', { class: 'ctitle' }, `Day ${campaign.day} · ${phaseNames[campaign.phase]} · ${campaignWeatherWords(campaign).toUpperCase()} / ${lightNow(campaign).toUpperCase()}`),
         el('span', { class: 'cline' },
           campaign.status === 'victory' ? `CAMPAIGN VICTORY — ${campaign.statusReason}`
-            : campaign.status === 'defeat' ? `REYKJAVÍK CAPTURED — ${campaign.statusReason}`
-            : `Soviet OOB Live: ${shipsAlive}/${oob.totals.shipsTotal} ships (${oob.totals.landingCraftAlive} landing craft) · ${groundAlive} ground/SAM units · ${oob.totals.airAvailable} aircraft (${oob.totals.airLost} lost) · ${oob.natoImpact.summaryLine}`),
+            : campaign.status === 'stalemate' ? campaign.statusReason ?? 'CEASEFIRE'
+            : campaign.status === 'defeat' ? `${pack.capitalName.toUpperCase()} CAPTURED — ${campaign.statusReason}`
+            : `Known Soviet forces: ${shipsAlive} of ${oob.totals.shipsTotal} ships afloat (${oob.totals.landingCraftAlive} landing craft) · ${oob.totals.groundLabel} vehicles ashore · ${oob.totals.airLabel} aircraft (${oob.totals.airLost} shot down or lost) · ${oob.natoImpact.summaryLine}`),
       );
 
       // Accurate SACLANT Order of Battle & Force Accounting Drawer
-      cmpOobSummary.textContent = `${shipsAlive}/${oob.totals.shipsTotal} Ships · ${oob.totals.airAvailable} Air (${oob.totals.airLost} lost) · NATO Air Sup ${oob.natoImpact.airSuperiorityPct}% ▾`;
-      const embarkedBadge = oob.totals.embarkedUnitsAfloat > 0 ? ` · ${oob.totals.embarkedUnitsAfloat} embarked` : '';
+      cmpOobSummary.textContent = `${shipsAlive}/${oob.totals.shipsTotal} Ships · ${oob.totals.airLabel} aircraft (${oob.totals.airLost} lost) · NATO Air Sup ${oob.natoImpact.airSuperiorityPct}% ▾`;
+      const embarkedBadge = oob.totals.loadedShips > 0 ? ` · ${oob.totals.loadedShips} STILL LOADED` : '';
       const navalSec = el('div', { class: 'oob-col' },
         el('div', { class: 'oob-head' }, `SOVIET NAVAL TASK FORCES (${shipsAlive}/${oob.totals.shipsTotal} AFLOAT${embarkedBadge})`),
         ...oob.naval.map((tf) => el('div', { class: 'oob-card' },
@@ -1152,31 +1601,29 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
             el('span', { class: `oob-ship${s.destroyed ? ' sunk' : ''}` },
               s.destroyed
                 ? `✕ ${s.name}`
-                : s.embarkedCount > 0
-                  ? `${s.name} [${s.embarkedCount} aboard: ${s.embarkedSummary}]`
-                  : s.name),
+                : s.loaded ? `${s.name} [loaded]` : s.name),
           )),
         )),
       );
       const airGroundSec = el('div', { class: 'oob-col' },
-        el('div', { class: 'oob-head' }, `SOVIET AIR FORCES (${oob.totals.airAvailable} LIVE · ${oob.totals.airLost} LOST)`),
+        el('div', { class: 'oob-head' }, `SOVIET AIR FORCES (${oob.totals.airLabel.toUpperCase()} LEFT · ${oob.totals.airLost} LOST)`),
         ...oob.air.map((ag) => el('div', { class: 'oob-card' },
           el('div', { class: 'oob-row' },
             el('strong', {}, ag.title),
-            el('span', { class: `oob-badge ${ag.availableTotal === 0 && ag.committedTotal > 0 ? 'dead' : ag.availableTotal > 0 ? 'hot' : 'dim'}` }, `${ag.availableTotal}/${ag.committedTotal} LIVE`)),
+            el('span', { class: `oob-badge ${ag.availableTotal === 0 && ag.committedTotal > 0 ? 'dead' : ag.availableTotal > 0 ? 'hot' : 'dim'}` }, ag.committedTotal === 0 ? 'NONE SEEN' : ag.strengthLabel.toUpperCase())),
           el('div', { class: 'oob-loc' }, ag.statusLabel),
           el('div', { class: 'oob-ships' }, ...ag.wings.map((w) =>
             el('span', { class: `oob-ship${w.committed > 0 && w.available === 0 ? ' sunk' : ''}` },
-              `${w.label}: ${w.available}/${w.committed}${w.lost > 0 ? ` (-${w.lost})` : ''}`),
+              `${w.label}: ${w.available === 0 ? 'none' : aboutCount(w.available)}${w.lost > 0 ? `, ${w.lost} lost` : ''}`),
           )),
         )),
-        el('div', { class: 'oob-head', style: 'margin-top:6px;' }, `SOVIET GROUND FORCES ON ICELAND (${groundAlive}/${oob.totals.groundTotal})`),
+        el('div', { class: 'oob-head', style: 'margin-top:6px;' }, `SOVIET GROUND FORCES (${oob.totals.groundLabel.toUpperCase()} VEHICLES · ${oob.totals.groundLost} DESTROYED)`),
         ...(oob.ground.length === 0
           ? [el('div', { class: 'oob-card' }, el('div', { class: 'oob-loc' }, 'No Soviet ground troops ashore yet (fleet still offshore).'))]
           : oob.ground.map((g) => el('div', { class: 'oob-card' },
             el('div', { class: 'oob-row' },
               el('strong', {}, g.name),
-              el('span', { class: `oob-badge ${g.aliveCount === 0 ? 'dead' : 'hot'}` }, `${g.aliveCount}/${g.totalCount}`)),
+              el('span', { class: `oob-badge ${g.shattered ? 'dead' : 'hot'}` }, g.countLabel.toUpperCase())),
             el('div', { class: 'oob-loc' }, `Location: ${g.locationLabel}`),
             el('div', { class: 'oob-note' }, g.statusNote),
           ))),
@@ -1188,15 +1635,15 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
       // Live Airfield Control & Safe Divert Bar
       cmpAirfieldBar.replaceChildren(
-        el('span', { class: 'ctitle' }, 'Iceland Airfield Control (Blue = Safe Friendly Divert · Red = Soviet Airhead)'),
+        el('span', { class: 'ctitle' }, `${pack.isIceland ? 'Iceland' : 'Oslofjord'} Airfield Control (Blue = Safe Friendly Divert · Red = Soviet Airhead)`),
         el('div', { class: 'af-pills' }, ...campaign.airfields.map((af) => {
           const cls = af.owner === 'nato' ? 'nato' : af.owner === 'contested' ? 'cratered' : af.airheadStage === 'cratered' ? 'cratered' : 'soviet';
           const status = af.owner === 'nato'
             ? 'NATO DIVERT'
             : af.owner === 'contested'
-              ? `UNDER SIEGE (~${Math.max(1, af.siegeHoursLeft ?? 3)}h)`
+              ? `UNDER SIEGE (~${Math.max(1, Math.round(af.siegeHoursLeft ?? 3))}h)`
               : af.airheadStage === 'cratered'
-                ? `CRATERED (~${Math.max(1, (af.repairCompleteHour ?? campaign.elapsedHours) - campaign.elapsedHours)}h)`
+                ? `CRATERED (~${Math.max(1, Math.round((af.repairCompleteHour ?? campaign.elapsedHours) - campaign.elapsedHours))}h)`
                 : af.airheadStage.toUpperCase();
           return el('span', { class: `af-pill ${cls}` }, `${af.id} · ${status}`);
         })),
@@ -1213,46 +1660,24 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       const fatiguePill = el('span', {
         class: 'oob-badge live',
         style: `margin-right:6px;${fatBadgeStyle}`,
-        title: 'Consecutive 3h surge sorties build crew fatigue and slow WSO/wingman reactions; Sleep (+6h/+9h) restores alertness while ATO crews fly.',
-      }, `CREW ${sq.fatigueStatus} · ${sq.fatiguePct}%`);
-
-      const makeRestBtn = (hours: 3 | 6 | 9, label: string, tip: string) => {
-        const sb = el('button', { type: 'button', class: 'save-btn sm', title: tip }, label) as HTMLButtonElement;
-        sb.addEventListener('click', () => {
-          campaign = advanceCampaignRest(campaign, hours);
-          saveCampaign(campaign);
-          cmpMissions = generateMissions(campaign);
-          if (!cmpMissions.some((m) => m.id === pickedMissionId)) pickedMissionId = cmpMissions[0]?.id ?? '';
-          rebuildCampaignLoadouts(true);
-          setSaveStatus(`Crew rested +${hours}h (fatigue ${campaign.squadron.fatiguePct ?? 0}%, ${formatCampaignClock(campaign.elapsedHours).full}).`);
-          refresh();
-        });
-        return sb;
-      };
-
-      const restControls = el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' },
-        fatiguePill,
-        ...(campaign.hostilitiesOpen && campaign.status === 'active'
-          ? [
-              makeRestBtn(3, '⏳ Stand Down +3h', 'Skip 1 surge cycle (+3h): repairs & resupply advance while NATO ATO sorties fly'),
-              makeRestBtn(6, '🛏 Sleep +6h', 'Crew sleep (+6h / 2 cycles): recover major fatigue while relief squadron crews fly ATO missions'),
-              makeRestBtn(9, '🛏 Rest +9h', 'Full crew rest (+9h / 3 cycles): reset fatigue to 0% while the war progresses'),
-            ]
-          : []));
+        title: 'Every flight tires the crew, and a tired WSO and wingman react more slowly. Time on the ground and sleep bring them back while other crews fly.',
+      }, `CREW ${sq.fatigueStatus} · ${Math.round(sq.fatiguePct)}%`);
 
       const frontCards = forecast.fronts.map((ff) => {
         const etaTxt = !ff.active
           ? 'Not yet landed'
-          : ff.spearheadUnits === 0
-            ? 'Spearhead shattered (halted)'
-            : ff.estimatedHoursToReykjavik !== null
-              ? `~${ff.estimatedPushPctPerTurn}%/turn · ETA Reykjavík ~${ff.estimatedHoursToReykjavik}h (${ff.estimatedTurnsToReykjavik}t)`
-              : 'Held by NATO Marines';
+          : (ff.counterPushPctPerTurn ?? 0) > 0
+            ? `NATO pushing east (about ${Math.round((ff.counterMarchKmPerTurn ?? 0) / 3)} km an hour)`
+            : ff.spearheadUnits === 0
+              ? 'Spearhead shattered (halted)'
+              : ff.estimatedHoursToReykjavik !== null
+                ? `${pack.capitalName} in ~${ff.estimatedHoursToReykjavik}h at this pace`
+                : 'Held by NATO Marines';
         return el('div', { class: `forecast-front ${ff.threatLevel}` },
           el('div', { class: 'oob-row' },
             el('strong', {}, ff.name),
             el('span', { class: `oob-badge ${ff.threatLevel === 'critical' ? 'hot' : ff.threatLevel === 'halted' || ff.threatLevel === 'inactive' ? 'dead' : 'live'}` }, `${ff.progressPct}% · ${ff.distanceToReykjavikKm} km`)),
-          el('div', { class: 'oob-loc' }, `${ff.sectorName} · ${ff.spearheadUnits} spearhead units · ${etaTxt}`),
+          el('div', { class: 'oob-loc' }, `${ff.sectorName} · ${ff.spearheadLabel} vehicles in front · ${etaTxt}`),
           ff.modifiers.length > 0 ? el('div', { class: 'oob-note' }, ff.modifiers.join(' · ')) : null);
       });
 
@@ -1273,8 +1698,24 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
           el('div', { class: 'forecast-title-wrap' },
             el('span', { class: 'ctitle', style: 'margin:0;' }, 'Strategic Situation Forecast'),
             el('span', { class: `forecast-posture ${forecast.theaterPosture}` }, forecast.theaterPosture)),
-          restControls),
+          fatiguePill),
         el('div', { class: `forecast-race ${forecast.reliefRace.verdict}` }, forecast.headline),
+        ...(forecast.toWin.length > 0
+          ? [el('div', { class: 'forecast-clocks' },
+              el('div', { class: 'oob-head' }, 'TO WIN THE WAR'),
+              ...forecast.toWin.map((w) =>
+                el('div', { class: `forecast-clock ${w.done ? 'info' : 'warn'}` },
+                  el('span', {}, w.text),
+                  el('strong', {}, w.done ? 'DONE' : 'TO DO'))))]
+          : []),
+        ...(forecast.supplies.length > 0
+          ? [el('div', { class: 'forecast-clocks' },
+              el('div', { class: 'oob-head' }, 'SUPPLIES'),
+              ...forecast.supplies.map((l) =>
+                el('div', { class: `forecast-clock ${l.side === 'nato' ? 'info' : 'warn'}` },
+                  el('span', {}, l.text),
+                  el('strong', {}, l.side === 'nato' ? 'NATO' : 'SOVIET'))))]
+          : []),
         el('div', { class: 'forecast-grid' }, ...frontCards),
         ...(forecast.upcomingClocks.length > 0
           ? [el('div', { class: 'forecast-clocks' },
@@ -1288,13 +1729,13 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
           : []),
       );
 
-      // 3-Hour Theater ATO Schedule & Destructible Ramp Aircraft Intel
+      // Air tasking & Destructible Ramp Aircraft Intel
       const activeAtoMission = cmpMissions.find((x) => x.id === pickedMissionId) ?? cmpMissions[0] ?? null;
       const ato = buildTheaterAto(campaign, activeAtoMission);
       const rampCount = ato.sovietRampAircraft.length;
-      cmpAtoSummary.textContent = `${ato.clockWindowLabel} · ${ato.natoFlights.length} NATO · ${ato.sovietFlights.length} Soviet · ${rampCount} Ramp Targets ▾`;
+      cmpAtoSummary.textContent = `${ato.clockWindowLabel} · ${ato.natoFlights.length} NATO · ${rampCount > 0 ? `${aboutCount(rampCount)} Soviet aircraft on the ground` : 'no Soviet aircraft on the ground'} ▾`;
       const natoAtoCol = el('div', { class: 'oob-col' },
-        el('div', { class: 'oob-head' }, `NATO 3H ATO (${ato.natoFlights.length} FLIGHTS)`),
+        el('div', { class: 'oob-head' }, `NATO FLIGHTS (${ato.natoFlights.length} FLIGHTS)`),
         ...ato.natoFlights.map((fl) => el('div', { class: 'oob-card' },
           el('div', { class: 'oob-row' },
             el('strong', {}, `${fl.callsign} (${fl.count}× ${fl.aircraftLabel})`),
@@ -1309,27 +1750,27 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         rampByBase.set(r.airfieldId, arr);
       }
       const sovAtoCol = el('div', { class: 'oob-col' },
-        el('div', { class: 'oob-head' }, `SOVIET 3H ATO & VULNERABLE RAMP AIRCRAFT (${rampCount} ON GROUND)`),
-        ...ato.sovietFlights.map((fl) => el('div', { class: 'oob-card' },
+        // NATO does not see the Soviet flying programme: only what they usually do, and roughly what stands on the captured fields.
+        el('div', { class: 'oob-head' }, 'SOVIET AIR ACTIVITY TO EXPECT'),
+        ...[...new Map(ato.sovietFlights.map((fl) => [`${fl.aircraftId}|${fl.role}|${fl.baseId}`, fl])).values()].map((fl) => el('div', { class: 'oob-card' },
           el('div', { class: 'oob-row' },
-            el('strong', {}, `${fl.callsign} (${fl.count}× ${fl.aircraftLabel})`),
-            el('span', { class: `oob-badge ${fl.status === 'qra-alert' ? 'warn' : 'hot'}` }, `${fl.role} · ${fl.windowLabel}`)),
-          el('div', { class: 'oob-loc' }, `Base: ${fl.baseId} · ${fl.status.toUpperCase()}`),
+            el('strong', {}, fl.aircraftLabel),
+            el('span', { class: `oob-badge ${fl.status === 'qra-alert' ? 'warn' : 'hot'}` }, fl.role)),
+          el('div', { class: 'oob-loc' }, `Base: ${fl.baseId}${fl.status === 'qra-alert' ? ' · on alert' : ''}`),
           el('div', { class: 'oob-note' }, fl.targetSummary),
         )),
         ...(rampCount > 0
           ? [...rampByBase.entries()].map(([afId, list]) => el('div', { class: 'oob-card' },
               el('div', { class: 'oob-row' },
                 el('strong', {}, `${afId} Ramp / Revetments (Bombable On Ground)`),
-                el('span', { class: 'oob-badge hot' }, `${list.length} PARKED`)),
-              el('div', { class: 'oob-ships' }, ...list.map((r) =>
-                el('span', { class: 'oob-ship' }, `${r.aircraftLabel} (${r.status})`),
-              ))))
-          : [el('div', { class: 'oob-card' }, el('div', { class: 'oob-loc' }, 'No non-QRA Soviet ramp aircraft exposed on Icelandic airfields right now.'))]));
+                el('span', { class: 'oob-badge hot' }, `${aboutCount(list.length).toUpperCase()} PARKED`)),
+              el('div', { class: 'oob-ships' }, ...[...new Set(list.map((r) => r.aircraftLabel))].map((label) =>
+                el('span', { class: 'oob-ship' }, label)))))
+          : [el('div', { class: 'oob-card' }, el('div', { class: 'oob-loc' }, 'No Soviet aircraft reported on the ground on captured airfields.'))]));
       cmpAtoBody.replaceChildren(natoAtoCol, sovAtoCol);
 
       // Squadron Roster, HAS Maintenance Queue & Low-Ordnance Depot Alerts
-      cmpRosterSummary.textContent = `${sq.airframesReady}/${sq.airframesMax} Ready · ${sq.airframesInMaintenance} Maint · Crew ${sq.fatigueStatus} · Resupply ~${sq.nextResupplyHours}h ▾`;
+      cmpRosterSummary.textContent = `${sq.airframesReady}/${sq.airframesMax} Ready · ${sq.airframesInMaintenance} Maint · Crew ${sq.fatigueStatus}${sq.nextResupplyHours === null ? '' : ` · Resupply ~${sq.nextResupplyHours}h`} ▾`;
       cmpRosterBody.replaceChildren(
         sq.maintenanceQueue.length > 0
           ? el('div', { class: 'forecast-clock warn', style: 'margin-bottom:6px;' },
@@ -1339,7 +1780,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         ...(sq.lowOrdnanceAlerts.length > 0
           ? [el('div', { class: 'forecast-clock critical', style: 'margin-bottom:6px;' },
               el('span', {}, `Low Depot Munitions: ${sq.lowOrdnanceAlerts.join(' · ')}`),
-              el('strong', {}, `RESUPPLY ~${sq.nextResupplyHours}h`))]
+              el('strong', {}, sq.nextResupplyHours === null ? 'NO MORE COMING' : `RESUPPLY ~${sq.nextResupplyHours}h`))]
           : []),
         el('table', { class: 'roster-table' },
           el('thead', {}, el('tr', {},
@@ -1356,7 +1797,9 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
           }))),
       );
 
-      const recent = campaign.history.slice(0, 4);
+      // The history keeps three lines a turn, so a story event of the last turn (it can cost weapons or aircraft) is put in front.
+      const story = (campaign.lastDebrief?.storyEventsTriggered ?? []).flatMap((e) => (e.theaterEvent ? [e.theaterEvent] : []));
+      const recent = [...story, ...campaign.history.filter((h) => !story.some((e) => h.endsWith(e)))].slice(0, Math.max(4, story.length));
       cmpIntelBox.replaceChildren(
         el('span', { class: 'ctitle' }, 'Theater Intelligence & Dynamic AI Log'),
         ...recent.map((line) => el('span', { class: 'cline' }, `• ${line}`)),
@@ -1381,11 +1824,15 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         const crewLabel = isF4 ? 'RIO' : 'WSO';
         const radarLabel = isF4 ? 'AWG-10' : isLightning ? 'AI.23B Airpass' : 'Blue Vixen';
         const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Sky Shadow ECM';
+        const homeName = pack.isIceland ? 'Keflavik' : 'Gardermoen';
+        (cmpLaunchRunwayBtn.querySelector('.ctitle') as HTMLElement).textContent = `${homeName} Runway Take-off`;
+        (cmpLaunchRunwayBtn.querySelector('.cline') as HTMLElement).textContent = `Launch from ${pack.homeBase} runway into the wind. Press Shift+N in flight to skip ahead to a point out of missile range, with real fuel burn.`;
+        (cmpLaunchAirBtn.querySelector('.ctitle') as HTMLElement).textContent = `Airborne Over ${homeName} (5,000 ft)`;
         cmpBriefing.replaceChildren(
           el('span', { class: 'ctitle' }, `${activeM.kind}: ${activeM.title}`),
           el('span', { class: 'cline' }, activeM.briefing),
           el('span', { class: 'cline dim' }, activeM.kind === 'EVACUATION'
-            ? 'Final Mission: Take off from BIKF runway, climb out, and turn West (225°-315°) out to sea — sortie auto-completes once feet-wet westbound!'
+            ? `Final Mission: Take off from ${pack.homeBase} runway, climb out, and steer westbound — sortie auto-completes once clear!`
             : `Keys: Shift+N Unrefueled Cruise Skip · Shift+M Theater Map · W Cycle Waypoints/Diverts · Tab AI ${crewLabel} Menu · Z ${ecmLabel} · PageUp ${radarLabel} Mode · \\ Weapons · E Designate`),
         );
       }
@@ -1416,20 +1863,30 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         if (!aptOk(id)) o.title = 'The scenery for this airfield is not in this copy of the game';
       }
       if (!aptOk(choice.airfield)) {
-        choice.airfield = 'BIKF';
+        choice.airfield = theaterPackById(activePackId).homeBase;
         if (choice.start !== 'air') choice.start = 'auto';
         buildStartCards();
       }
-      placeButtons.forEach((b, i) => {
-        const p = START_PLACES[i]!;
-        const ok = world!.placeAvailable(p.id);
-        b.disabled = !ok;
-        b.classList.toggle('na', !ok);
-        b.title = ok ? '' : 'The scenery for this place is not in this copy of the game';
-      });
-      naNote.hidden = START_PLACES.every((p) => world!.placeAvailable(p.id));
-      const picked = START_PLACES.find((p) => p.id === choice.place);
-      if (picked && !world.placeAvailable(picked.id)) choice.place = START_PLACES.find((p) => world!.placeAvailable(p.id))?.id ?? 'keflavik';
+      const isIcelandPack = activePackId === 'iceland-1986';
+      whereHeading.hidden = !isIcelandPack;
+      placeGroup.hidden = !isIcelandPack;
+      naNote.hidden = !isIcelandPack || START_PLACES.every((p) => world!.placeAvailable(p.id));
+      if (isIcelandPack) {
+        placeButtons.forEach((b, i) => {
+          const p = START_PLACES[i]!;
+          const ok = world!.placeAvailable(p.id);
+          b.disabled = !ok;
+          b.classList.toggle('na', !ok);
+          b.title = ok ? '' : 'The scenery for this place is not in this copy of the game';
+        });
+        const picked = START_PLACES.find((p) => p.id === choice.place);
+        if (picked && !world.placeAvailable(picked.id)) choice.place = START_PLACES.find((p) => world!.placeAvailable(p.id))?.id ?? 'keflavik';
+      }
+    } else {
+      const isIcelandPack = activePackId === 'iceland-1986';
+      whereHeading.hidden = !isIcelandPack;
+      placeGroup.hidden = !isIcelandPack;
+      if (!isIcelandPack) naNote.hidden = true;
     }
     const curLoadouts = opts.loadoutsFor ? opts.loadoutsFor(choice.aircraft) : opts.loadouts;
     if (!curLoadouts.some((l) => l.id === choice.loadout && !l.comingIn)) choice.loadout = curLoadouts.find((l) => !l.comingIn)?.id ?? choice.loadout;
@@ -1440,9 +1897,10 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     if (mode === 'campaign') {
       const activeM = cmpMissions.find((x) => x.id === pickedMissionId);
       const acName = aircraftNameOf(choice.aircraft);
+      const packOp = theaterPackById(activePackId).title.split(' — ')[0] ?? 'Campaign';
       summary.textContent = activeM
-        ? `Day ${campaign.day} T${campaign.turn} · ${acName} · ${activeM.kind}: ${activeM.title} · ${describeRealism(realism)}`
-        : `Operation Northern Watch · ${acName}`;
+        ? `${warTime(campaign)} · ${acName} · ${activeM.kind}: ${activeM.title} · ${describeRealism(realism)}`
+        : `${packOp} · ${acName}`;
     } else if (mode === 'combat') {
       const m = combat.apply();
       const loadName = curLoadouts.find((l) => l.id === choice.loadout)?.name ?? choice.loadout;
@@ -1459,8 +1917,21 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     let ready = false;
     const go = (openBriefing = false): void => {
       if (!ready) return;
+      let launchedCustomMission: GeneratedMission | null = null;
       if (mode === 'campaign') {
-        applyCampaignToChoice();
+        pauseClock();
+        // The jet has to be ready first. The war may bring something bigger in the meantime, or take the target away.
+        if (campaign.status === 'active' && minutesToReady(campaign) > 0) {
+          const wanted = cmpMissions.find((m) => m.id === pickedMissionId);
+          const run = runClock(campaign, takeoffHour(campaign));
+          settleRun(run, 'Your jet is ready.');
+          const still = cmpMissions.find((m) => m.id === pickedMissionId);
+          if (run.stop || !wanted || !still || missionKey(wanted) !== missionKey(still)) return;
+        }
+        const activeM = applyCampaignToChoice();
+        if (activeM && activeFragMission && activeM.id === activeFragMission.id) {
+          launchedCustomMission = activeFragMission;
+        }
         campaign.difficulty = realism.enemySkill;
         choice.difficulty = realism.enemySkill;
         choice.realism = { ...realism };
@@ -1474,14 +1945,21 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         choice.realism = { ...realism };
       }
       window.removeEventListener('keydown', onKey);
+      if (activePackId === DEFAULT_PACK_ID) delete choice.pack;
+      else choice.pack = activePackId;
       const final = sanitizeChoice(choice);
       saveChoice(final);
+      const result: MissionScreenResult = {
+        ...final,
+        ...(openBriefing ? { openBriefing: true } : {}),
+        ...(launchedCustomMission ? { customMission: launchedCustomMission } : {}),
+      };
       root.classList.add('leaving');
       window.setTimeout(() => {
         root.hidden = true;
         root.classList.remove('leaving');
         root.replaceChildren();
-        resolve(openBriefing ? { ...final, openBriefing: true } : final);
+        resolve(result);
       }, 180);
     };
     const onKey = (e: KeyboardEvent): void => {
@@ -1503,15 +1981,15 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   });
 }
 
-/** In flight: ask whether to end the flight (in Campaign mode, resolves the turn and opens the Debrief). */
+/** In flight: ask whether to end the flight (in Campaign mode, brings the flight home and opens the Debrief). */
 export function confirmEndMission(isCampaign = false): Promise<boolean> {
   const dialog = document.getElementById('endmission') as HTMLElement;
   const yes = el('button', { type: 'button', class: 'fly small' }, isCampaign ? 'End Sortie & Debrief' : 'End flight');
   const no = el('button', { type: 'button', class: 'card' }, 'Keep flying');
   dialog.replaceChildren(el('div', { class: 'box' },
-    el('h2', {}, isCampaign ? 'End sortie and advance campaign turn?' : 'End this flight?'),
+    el('h2', {}, isCampaign ? 'End the sortie?' : 'End this flight?'),
     el('p', {}, isCampaign
-      ? 'All ships, SAMs and vehicles you destroyed (and recon progress) will be recorded, the Soviet fleet & frontlines will advance, and you will see the debrief.'
+      ? 'All ships, SAMs and vehicles you destroyed (and recon progress) will be recorded. If you are still in the air, the crew flies home first and the war goes on meanwhile.'
       : 'You will go back to the home screen. Press Y to end the flight, or N or Esc to keep flying.'),
     el('div', { class: 'buttons' }, no, yes)));
   dialog.hidden = false;
@@ -1531,35 +2009,5 @@ export function confirmEndMission(isCampaign = false): Promise<boolean> {
     window.addEventListener('keydown', onKey, true);
     yes.addEventListener('click', () => close(true));
     no.addEventListener('click', () => close(false));
-  });
-}
-
-/** Show the Campaign Turn Debrief modal after a sortie completes, then return to the Campaign Command Screen. */
-export function showCampaignDebrief(debrief: TurnDebrief, nextState: CampaignState): Promise<void> {
-  const dialog = document.getElementById('endmission') as HTMLElement;
-  const cont = el('button', { type: 'button', class: 'fly small' }, `Continue to Day ${nextState.day} · Turn ${nextState.turn}`);
-  const box = el('div', { class: 'box', style: 'width:min(580px,94vw);' },
-    el('h2', {}, `Sortie Debrief · Day ${debrief.day} Turn ${debrief.turnCompleted} (${debrief.outcome})`),
-    el('p', { style: 'color:#e8f2f8;font-weight:600;' }, debrief.playerSummary),
-    ...debrief.theaterEvents.map((ev) => el('p', { style: 'margin:4px 0;font-size:12px;' }, `• ${ev}`)),
-    nextState.status !== 'active'
-      ? el('p', { style: 'color:#ffd24a;font-weight:700;margin-top:10px;' }, `${nextState.status.toUpperCase()}: ${nextState.statusReason ?? ''}`)
-      : null,
-    el('div', { class: 'buttons', style: 'margin-top:14px;' }, cont));
-  dialog.replaceChildren(box);
-  dialog.hidden = false;
-  cont.focus();
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      window.removeEventListener('keydown', onKey, true);
-      dialog.hidden = true;
-      dialog.replaceChildren();
-      resolve();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'Space') { e.preventDefault(); e.stopPropagation(); done(); }
-    };
-    window.addEventListener('keydown', onKey, true);
-    cont.addEventListener('click', done);
   });
 }

@@ -1,4 +1,4 @@
-import { DIFFICULTY_PRESETS, type DifficultyId } from '../campaign/theater';
+import { CAMPAIGN_TEMPO_PRESETS, DIFFICULTY_PRESETS, type CampaignTempoId, type DifficultyId } from '../campaign/theater';
 
 // Customizable Strike Fighters 2–style Difficulty & Realism settings.
 //
@@ -103,6 +103,12 @@ export const ENEMY_SKILL_OPTIONS: readonly RealismOption<DifficultyId>[] = DIFFI
   hint: d.blurb,
 }));
 
+export const CAMPAIGN_TEMPO_OPTIONS: readonly RealismOption<CampaignTempoId>[] = CAMPAIGN_TEMPO_PRESETS.map((t) => ({
+  value: t.id,
+  label: t.label,
+  hint: t.blurb,
+}));
+
 export const VIEW_OPTIONS: readonly RealismOption<ViewRealism>[] = [
   { value: 'all', label: 'All Views', hint: 'Cockpit (F1–F3), chase (F5), orbit (F6), tower (F11) and weapon cam (F9).' },
   { value: 'cockpit-only', label: 'Cockpit Only', hint: 'Starts in F1 cockpit and locks out external, tower and weapon cameras.' },
@@ -127,7 +133,7 @@ export const WAYPOINT_OPTIONS: readonly RealismOption<WaypointRealism>[] = [
 
 export const FLIGHT_MODEL_OPTIONS: readonly RealismOption<FlightModelRealism>[] = [
   { value: 'assisted', label: 'Stability Assist', hint: 'AFCS pitch/roll stability assist and overspeed throttle limiter enabled (U toggles).' },
-  { value: 'realistic', label: 'Raw Airframe', hint: 'Stability assist locked OFF — direct surface control, manual trim and real overspeed breakup.' },
+  { value: 'realistic', label: 'Raw Airframe', hint: 'Stability assist locked OFF — direct surface control, no angle-of-attack or speed limiter.' },
 ];
 
 export const DEFAULT_REALISM: RealismSettings = { ...REALISM_PRESETS[1]!.settings };

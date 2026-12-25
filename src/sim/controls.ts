@@ -50,11 +50,15 @@ export interface ControlInput {
   speedBrake?: boolean;
   /** Stability assist on or off. */
   assist: boolean;
+  /** Full-envelope flight computer (joystick players): it resists too much angle of attack but does not prevent a departure. Missing = guarded. */
+  fullEnvelope?: boolean;
   /**
    * AI pilots only: the load factor (g) wanted, in place of what the pitch stick would ask for. The g limits and the angle-of-attack
    * limiter still apply. Needs assist on. Leave undefined for a human pilot.
    */
   nzCommand?: number;
+  /** True while the autopilot holds a heading, height or attitude, so nothing else tries to hold the flight path as well. */
+  autopilotEngaged?: boolean;
 }
 
 export const neutralInput = (): ControlInput => ({
@@ -87,12 +91,18 @@ export interface FlightData {
   pitch: number;
   /** Measured load factor (g) along the body vertical axis. */
   nz: number;
+  /** The g limit with what is carried now (gLoad.ts). */
+  nzMax: number;
   massKg: number;
   thrustN: number;
   flapPos: number;
   /** Seconds since the wheels left the ground (0 while on the ground). */
   airTime: number;
   groundSpeed: number;
+  /** Share of the clean stall angle left with ice on the wing (1 = clean). */
+  iceScale: number;
+  /** Share of the flap lift the engines are blowing now (aero.ts flapBlow). */
+  flapBlow: number;
 }
 
 export interface SurfaceCommand {
@@ -106,8 +116,13 @@ export interface SurfaceCommand {
   nzInt: number;
 }
 
+/** The angle of attack (radians) the flight computer allows on a clean wing. In full-envelope mode a stick held well back gets a few degrees more. */
+const alphaLimit = (spec: AircraftSpec, input: ControlInput): number =>
+  (spec.assist.alphaLimitDeg + (input.fullEnvelope ? (spec.aero.highAlpha?.fullEnvelopeExtraDeg ?? 0) * smoothstep(0.5, 0.95, input.pitch) : 0)) * DEG;
+
 export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: ControlInput, nzInt: number, dt: number): SurfaceCommand {
   const as = spec.assist;
+  const nzMax = fd.nzMax;
   const c = spec.controls;
   const a = spec.aero;
   const g = spec.geometry;
@@ -132,22 +147,22 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
     // Load factor that holds the flight path level for the current bank angle (see holdLoadFactor).
     const nRef = holdLoadFactor(fd.roll, fd.gamma);
     const weight = fd.massKg * G0;
-    const aLim = as.alphaLimitDeg * DEG;
+    const aLim = alphaLimit(spec, input) * fd.iceScale;
     // At low speed, scale negative/positive g command smoothly to what the wing can sustain without wild AoA swings or rate-limit PIO,
     // while keeping full nominal g-scaling above ~340 kt (including TFR cruise and high-speed combat).
-    const clMax = liftCoefficient(spec, fd.mach, aLim, fd.flapPos);
+    const clMax = liftCoefficient(spec, fd.mach, aLim, fd.flapPos, 1, fd.flapBlow);
     const nAvailUp = (clMax * qS + fd.thrustN * Math.sin(aLim)) / weight;
-    const lowUp = Math.min(as.nzMax - nRef, Math.max(0.9, (nAvailUp - nRef) * 1.15));
-    const nUp = lerp(lowUp, as.nzMax - nRef, smoothstep(70, 175, V));
+    const lowUp = Math.min(nzMax - nRef, Math.max(0.9, (nAvailUp - nRef) * 1.15));
+    const nUp = lerp(lowUp, nzMax - nRef, smoothstep(70, 175, V));
     const nDown = Math.max(1.2, (nRef - as.nzMin) * lerp(0.32, 1, smoothstep(70, 185, V)));
     const nCmdPilot = input.nzCommand ?? (input.pitch >= 0 ? nRef + input.pitch * nUp : nRef + input.pitch * nDown);
-    const nCmd = clamp(nCmdPilot + nzInt, as.nzMin, as.nzMax);
+    const nCmd = clamp(nCmdPilot + nzInt, as.nzMin, nzMax);
     const liftNeeded = nCmd * weight - fd.thrustN * Math.sin(fd.alpha);
     const clCmd = liftNeeded / qS;
-    const alphaCmd = alphaForLift(spec, fd.mach, fd.flapPos, clCmd, ALPHA_MIN, aLim);
+    const alphaCmd = alphaForLift(spec, fd.mach, fd.flapPos, clCmd, ALPHA_MIN, aLim, fd.flapBlow);
     // Use the AoA-limited achievable load factor for qCmd so pitch-rate tracking never pulls past alphaLimitDeg.
-    const clLimited = liftCoefficient(spec, fd.mach, alphaCmd, fd.flapPos);
-    const nLimited = clamp((clLimited * qS + fd.thrustN * Math.sin(alphaCmd)) / weight, as.nzMin, as.nzMax);
+    const clLimited = liftCoefficient(spec, fd.mach, alphaCmd, fd.flapPos, 1, fd.flapBlow);
+    const nLimited = clamp((clLimited * qS + fd.thrustN * Math.sin(alphaCmd)) / weight, as.nzMin, nzMax);
     const cmdFlap = flapEffect(spec, fd.flapPos).dCm;
     const cmDe = lookup(a.cmDeltaEPerRad, fd.mach);
     const cmAlpha = lookup(a.cmAlphaPerRad, fd.mach);
@@ -198,14 +213,17 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   let eProtect = 0;
   if (input.assist) {
     const onGround = 1 - smoothstep(0, 1.5, fd.airTime);
-    const excess = Math.max(0, fd.pitch - as.groundPitchLimitDeg * DEG);
+    // A nose that is coming up fast is caught early, about three quarters of a second ahead of the limit.
+    const excess = Math.max(0, fd.pitch + 0.75 * Math.max(0, fd.q - 6 * DEG) - as.groundPitchLimitDeg * DEG);
     if (excess > 0) eProtect = onGround * (excess * 8 + Math.max(fd.q, 0) * 0.8);
   }
   const elevator = clamp(lerp(eDirect, eAssist, lam) + eProtect, -eMax, eMax);
 
   // ---- Roll ----
   const aDirect = input.roll * as.directAileronFraction * aMax - as.directRollDamper * fd.p;
-  const pCmd = input.roll * as.rollRateMaxDegPerS * DEG;
+  // Guarded: near the stall the computer slows the roll, because rolling while pulling hard is what throws the nose sideways.
+  const rollEase = a.highAlpha && !input.fullEnvelope ? 1 - 0.7 * smoothstep((as.alphaLimitDeg - 7) * DEG, as.alphaLimitDeg * DEG, Math.hypot(fd.alpha, fd.beta) / fd.iceScale) : 1;
+  const pCmd = input.roll * rollEase * as.rollRateMaxDegPerS * DEG;
   const pHatCmd = (pCmd * g.spanM) / (2 * Math.max(V, 20));
   const aFF = -(a.clP * pHatCmd) / a.clDeltaAPerRad;
   // Pole-placed roll-rate gain scheduled by actual roll control power L_da: crisp stop at low speed, zero actuator-lag bounce at high speed.

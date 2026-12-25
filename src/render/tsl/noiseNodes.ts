@@ -100,6 +100,16 @@ export function texSampleGrad(texNode: ReturnType<typeof texture>, uvNode: TslVa
   return (texNode.sample(uvNode) as unknown as ReturnType<typeof texture>).grad(dxNode, dyNode) as unknown as TslVal;
 }
 
+/**
+ * The same picture as texTrilinearNoSampler (same mip level, no anisotropy) in one read, for shaders with a sampler to spare. The texture in the slot
+ * when the shader is built must have linear filtering.
+ */
+export function texTrilinear(texNode: ReturnType<typeof texture>, uvNode: TslVal, uvDx: TslVal, uvDy: TslVal): TslVal {
+  const size0 = vec2((texNode as unknown as { size(level: TslVal): TslVal }).size(int(0))).toVar();
+  const texelsPerPixel = sqrt(max(length(uvDx.mul(size0)), 1.0e-4).mul(max(length(uvDy.mul(size0)), 1.0e-4)));
+  return texSampleLod(texNode, uvNode, log2(max(texelsPerPixel, 1.0)));
+}
+
 /** The parts of a three.js TextureNode and NodeBuilder that withArrayLayer() needs. */
 type SnippetBuilder = { renderer?: { backend?: { isWebGPUBackend?: boolean } } };
 type SnippetFn = (
@@ -123,7 +133,9 @@ function withArrayLayer(node: TslVal): TslVal {
   const original = n.generateSnippet;
   n.generateSnippet = function (this: unknown, builder, tex, uv, level, bias, layer, compare, grad, offset) {
     const wgsl = builder.renderer?.backend?.isWebGPUBackend === true; // the WebGL2 fallback leaves the material layers out (worldTerrain.ts)
-    const own = layer && wgsl ? arrayLayerSnippet(tex, uv, layer, level, grad) : null;
+    // three.js writes invalid GLSL for these reads (textureGradOffset, textureLodOffset on an array), so the WebGL2 text is written here too.
+    const glsl = layer ? (grad ? `textureGrad( ${tex}, vec3( ${uv}, float( ${layer} ) ), ${grad[0]}, ${grad[1]} )` : `textureLod( ${tex}, vec3( ${uv}, float( ${layer} ) ), ${level ?? '0.0'} )`) : null;
+    const own = layer ? (wgsl ? arrayLayerSnippet(tex, uv, layer, level, grad) : glsl) : null;
     return own ?? original.call(this, builder, tex, uv, level, bias, layer, compare, grad, offset);
   };
   return node;

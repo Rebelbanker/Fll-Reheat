@@ -48,7 +48,6 @@ function crossChecks(spec: AircraftSpec): string[] {
   const pp = spec.propulsion;
   if (pp.inletTempFadeEndK <= pp.inletTempFadeStartK) problems.push('"propulsion.inletTempFadeEndK" must be higher than "propulsion.inletTempFadeStartK".');
   if (pp.heatSoak.refTempK <= pp.heatSoak.soakStartK) problems.push('"propulsion.heatSoak.refTempK" must be higher than "propulsion.heatSoak.soakStartK".');
-  if (spec.limits.overstress.excessFrac >= 1) problems.push('"limits.overstress.excessFrac" is a fraction over the limit (0.1 = 10%), so it should be well under 1.');
   const nosewheels = spec.gear.units.filter((u) => u.steer).length;
   if (nosewheels > 1) problems.push('More than one gear unit is marked as steering. Only one is supported.');
   for (const t of ['clAlphaPerRad', 'cd0', 'inducedK', 'cmAlphaPerRad', 'cmDeltaEPerRad', 'cnBetaPerRad'] as const) {

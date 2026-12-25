@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "no-airstrip-near-lten-forest-airstrip-6065",
+  "name": "Airstrip near Løten Forest Airstrip",
+  "referencePoint": {
+    "lat": 60.648575,
+    "lon": 11.509622,
+    "elevationM": 466.9
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 533,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 60.650566,
+          "lon": 11.506921,
+          "xM": 48668.4,
+          "yM": 84421.4,
+          "elevationM": 462.2
+        },
+        {
+          "id": "33",
+          "lat": 60.646585,
+          "lon": 11.512323,
+          "xM": 48969.9,
+          "yM": 83981.9,
+          "elevationM": 471.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

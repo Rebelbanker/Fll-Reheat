@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NO-0097",
+  "name": "Haslemoen Flyplass",
+  "referencePoint": {
+    "lat": 60.653576,
+    "lon": 11.910294,
+    "elevationM": 175.3
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 594,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 60.656132,
+          "lon": 11.908765,
+          "xM": 70635.1,
+          "yM": 85404.4,
+          "elevationM": 174.5
+        },
+        {
+          "id": "34",
+          "lat": 60.651019,
+          "lon": 11.911822,
+          "xM": 70813.4,
+          "yM": 84838.1,
+          "elevationM": 176.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

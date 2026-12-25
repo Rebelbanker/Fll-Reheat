@@ -4,7 +4,7 @@ import urllib.parse as u
 
 import duckdb
 
-RELEASE = "2026-10-21.0"
+RELEASE = "2026-12-16.0"
 BUILDINGS = f"s3://overturemaps-us-west-2/release/{RELEASE}/theme=buildings/type=building/*"
 
 
@@ -22,4 +22,10 @@ def connect():
     ca = os.path.expanduser("~/.ccr/ca-bundle.crt")
     if os.path.exists(ca):
         con.execute(f"SET ca_cert_file='{ca}'")
+    else:
+        try:
+            import certifi
+            con.execute(f"SET ca_cert_file='{certifi.where()}'")
+        except Exception:
+            pass
     return con

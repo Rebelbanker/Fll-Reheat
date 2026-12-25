@@ -3,10 +3,13 @@ import {
 } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { float, uniform, vec3 } from 'three/tsl';
+import { flashGapS, type StormCell, type StormField } from '../sim';
 import { planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
 
 // Thunderstorm cloud-to-ground & in-cloud lightning (Build C6):
+//  - Strikes come out of the storm cells that stand there (sim/storms.ts): a thunderhead flashes every few seconds, mostly inside the cloud; a
+//    winter storm now and then. With no storm near there is no lightning.
 //  - Pure deterministic multi-stroke flicker envelope (initial bolt + restrike + fade)
 //  - One preallocated quad-ribbon BufferGeometry (main jagged trunk + 2 fork branches) so strikes cause zero heap churn or shader recompiles
 //  - Drives `wxTslUniforms.lightningPos` for internal cloud-sheet scatter (reflected cleanly in `seaReflection` & `wetReflection`).
@@ -46,6 +49,11 @@ export function thunderDelayS(distanceM: number): number {
   return Math.max(0.05, Math.min(18, Math.max(0, distanceM) / 343));
 }
 
+/** How far off a storm's lightning is shown. */
+const STORM_FLASH_REACH_M = 90_000;
+/** Share of a thunderhead's flashes that stay inside the cloud. */
+const INSIDE_SHARE = 0.65;
+
 export class LightningSystem {
   readonly group = new Group();
   flashIntensity = 0;
@@ -63,6 +71,7 @@ export class LightningSystem {
   private boltPeak = 1;
   private boltPos = new Vector3(); // relEast, relNorth, midAltM
   private seed = 1337;
+  private worldShare = 1;
 
   constructor(private readonly forceMode = false) {
     if (forceMode) this.cooldownS = 0.05;
@@ -142,13 +151,24 @@ export class LightningSystem {
     cloudBaseM: number,
     stormIntensity: number,
     groundHeightAt?: (eastM: number, northM: number) => number,
+    cell?: StormCell,
   ): number {
-    // Pick a strike point in the forward 110° arc, 2.2..13 km ahead of the camera
+    // Under a storm cell if there is one; else (test mode) in the forward 110° arc, 2.2..13 km ahead of the camera.
     const baseYaw = Math.atan2(camForward.x, camForward.z);
     const yaw = baseYaw + (this.rand() - 0.5) * 1.45;
-    const distM = this.forceMode ? 4800 + this.rand() * 3400 : 2400 + this.rand() * 10_500;
-    const sx = camPos.x + Math.sin(yaw) * distM;
-    const sz = camPos.z + Math.cos(yaw) * distM;
+    let distM = this.forceMode ? 4800 + this.rand() * 3400 : 2400 + this.rand() * 10_500;
+    let sx = camPos.x + Math.sin(yaw) * distM;
+    let sz = camPos.z + Math.cos(yaw) * distM;
+    let inside = false;
+    if (cell) {
+      const a = this.rand() * Math.PI * 2;
+      const r = cell.radiusM * 0.75 * Math.sqrt(this.rand());
+      sx = cell.eastM + Math.cos(a) * r;
+      sz = -(cell.northM + Math.sin(a) * r);
+      distM = Math.max(200, Math.hypot(sx - camPos.x, sz - camPos.z));
+      inside = this.rand() < INSIDE_SHARE;
+      cloudBaseM = cell.baseM;
+    }
     const drop = planetCurvatureDropM(sx - camPos.x, sz - camPos.z, true);
     const groundY = (groundHeightAt ? Math.max(0, groundHeightAt(sx, -sz)) : 0) - drop;
     const topY = Math.max(groundY + 750, Math.min(4800, cloudBaseM + 260) - drop);
@@ -207,9 +227,19 @@ export class LightningSystem {
     this.posAttr.needsUpdate = true;
     this.boltPeak = this.forceMode ? 1.0 : 0.72 + Math.min(0.45, stormIntensity * 0.45);
     this.boltPos.set(sx - camPos.x, -(sz - camPos.z), topY + drop);
+    if (cell && inside) {
+      // A flash inside the tower: no channel to see, the cloud lights up from within, somewhere in its middle third.
+      const up = 0.3 + this.rand() * 0.4;
+      const h = (cell.topM - cell.baseM) * up;
+      this.boltPos.x += cell.leanE * h;
+      this.boltPos.y += cell.leanN * h;
+      this.boltPos.z = cell.baseM + h;
+    }
     this.active = true;
     this.ageS = 0;
-    this.boltMesh.visible = true;
+    this.boltMesh.visible = !inside;
+    // The flash lights the world less the further off it is (the cloud itself is lit in full by the shader).
+    this.worldShare = cell ? Math.min(1, (9000 / Math.max(distM, 9000)) ** 1.5) : 1;
     return distM;
   }
 
@@ -222,7 +252,25 @@ export class LightningSystem {
     cloudBaseM: number,
     groundHeightAt?: (eastM: number, northM: number) => number,
     onThunder?: (distanceM: number, peak: number) => void,
+    storms?: StormField,
   ): void {
+    if (!this.active && storms && !this.forceMode) {
+      this.flashIntensity = 0;
+      this.uGain.value = 0;
+      this.boltMesh.visible = false;
+      wxTslUniforms.lightningPos.value.w = 0;
+      if (dt <= 0) return;
+      let perS = 0;
+      const cells = storms.near(camPos.x, -camPos.z, STORM_FLASH_REACH_M);
+      for (const c of cells) perS += 1 / flashGapS(c);
+      if (this.rand() >= perS * dt) return;
+      let pick = this.rand() * perS;
+      const cell = cells.find((c) => (pick -= 1 / flashGapS(c)) <= 0) ?? cells[0]!;
+      const distM = this.spawnStrike(camPos, camForward, cloudBaseM, cell.strength, groundHeightAt, cell);
+      // Thunder is not heard much beyond 20 km.
+      if (distM < 22_000) onThunder?.(distM, this.boltPeak);
+      return;
+    }
     const activeStorm = this.forceMode ? Math.max(0.85, stormIntensity) : stormIntensity;
     if (!this.active && activeStorm <= 0.32) {
       this.flashIntensity = 0;
@@ -245,7 +293,7 @@ export class LightningSystem {
         return;
       }
       const level = env * this.boltPeak;
-      this.flashIntensity = Math.min(1, level);
+      this.flashIntensity = Math.min(1, level) * this.worldShare;
       this.uGain.value = level;
       wxTslUniforms.lightningPos.value.set(this.boltPos.x, this.boltPos.y, this.boltPos.z, level * 1.15);
       return;

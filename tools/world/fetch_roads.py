@@ -10,6 +10,7 @@ import sys
 import time
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from common import bbox_latlon  # noqa: E402
 from duck import RELEASE, connect  # noqa: E402
 
 SEGMENTS = f"s3://overturemaps-us-west-2/release/{RELEASE}/theme=transportation/type=segment/*"
@@ -20,7 +21,8 @@ try:
     con.execute("LOAD spatial")
 except Exception:  # noqa: BLE001
     con.execute("INSTALL spatial; LOAD spatial;")
-where = ("bbox.xmin > -25 AND bbox.xmax < -12.9 AND bbox.ymin > 63.2 AND bbox.ymax < 66.7 AND subtype = 'road' "
+xmin, xmax, ymin, ymax = bbox_latlon()
+where = (f"bbox.xmin > {xmin} AND bbox.xmax < {xmax} AND bbox.ymin > {ymin} AND bbox.ymax < {ymax} AND subtype = 'road' "
          "AND class IN ('motorway','trunk','primary','secondary','tertiary','residential','unclassified','service','track','living_street')")
 cols = con.execute(f"DESCRIBE SELECT * FROM read_parquet('{SEGMENTS}', hive_partitioning=1) LIMIT 1").fetchall()
 print([c[0] for c in cols], flush=True)

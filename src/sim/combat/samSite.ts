@@ -40,6 +40,13 @@ export interface SamReliabilitySpec {
   fuzeFailProb: number;
 }
 
+export interface SamOpticalBackupSpec {
+  /** Typical steady pointing error of an operator following the target by hand, milliradians seen from the launcher. */
+  errorMrad: number;
+  /** How far behind a turning target the operator's aim trails, seconds. */
+  lagS: number;
+}
+
 export interface SamSystemSpec {
   id: string;
   name: string;
@@ -76,6 +83,18 @@ export interface SamSystemSpec {
   reactionCuedTimeS?: number;
   reloadS: number;
   ammo: number;
+  /**
+   * What the crew can still do through the daylight optical sight once jamming or chaff has spoilt the radar picture. Without this a
+   * 'command-eo' system tracks perfectly by eye.
+   */
+  opticalBackup?: SamOpticalBackupSpec;
+  /** Share of heat-seeking rounds no flare will fool, in daylight (as `flareProofChance` on the air-launched heat missiles). */
+  flareProofChance?: number;
+  /**
+   * Share of radar-guided rounds that follow the target's reflection in the sea when it flies at 60 m or lower, fading to none at 180 m.
+   * Estimated: Sea Dart hit with 2 of 19 rounds against low aircraft in 1982, against 4 of 5 higher up.
+   */
+  seaImageChance?: number;
   /** Half-angle engagement sector of this system's fire-control radar / phased array face (deg). */
   sectorHalfDeg?: number;
   /** Mechanical rotation / re-orientation speed of fire-control dish between sectors (deg/s). */
@@ -121,6 +140,9 @@ const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 205_0
  * S-300 5-7 s with a command post and 22 s alone (the later PMU1 version), Rapier about 6 s, I-Hawk about 30 s before its 1980s upgrades (20).
  * No figure found, so estimated: SA-N-1 30 s, SA-N-3 28 s, SA-N-4 as the SA-8.
  */
+/** Osa crew on the optical sight with the radar jammed or full of chaff. Estimated, set so the SA-8's results fit 1973-1999 combat records. */
+const OSA_OPTICAL: SamOpticalBackupSpec = { errorMrad: 1.8, lagS: 0.55 };
+
 /** A SAM's radar starts working a closing target this many times farther out than it can shoot. Estimated. */
 export const SAM_TRACK_RANGE_FACTOR = 2;
 
@@ -150,7 +172,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.3, refRangeM: 38_000,
       radar: { notchMs: 25, clutterElevDeg: 2.5, maxRangeM: 42_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 75, multipathNoiseDeg: 1.9, minAltM: 30 },
     },
-    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 72_000, boostTimeS: 5.5, sustainThrustN: 18_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.42], [1, 0.85], [3, 0.6]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
+    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
     proximityM: 18, warheadDamage: 80, warhead: samWarhead(70),
   },
   'sa-6-tel': {
@@ -170,7 +192,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   'sa-8-telar': {
     id: 'sa-8', name: 'SA-8 Gecko (9M33)', symbol: '8', guidanceMode: 'command-eo', eccmLevel: 0.58,
     channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_500, lengthM: 3.16, diameterM: 0.21, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, reactionTimeS: 26, lockTimeS: 4.5, reloadS: 12, ammo: 6,
+    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, opticalBackup: OSA_OPTICAL, reactionTimeS: 26, lockTimeS: 4.5, reloadS: 12, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 6.0, recedingRangeFloor: 0.38,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 1.5, settleS: 0.5,
@@ -183,7 +205,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   'sa-13-telar': {
     id: 'sa-13', name: 'SA-13 Gopher (9M37M)', symbol: '13', guidanceMode: 'ir', eccmLevel: 0.62,
     channels: 1, salvoSize: 2, salvoSpacingS: 1.8, maxAltM: 3_500, lengthM: 2.23, diameterM: 0.12, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 500, maxRangeM: 5_000, reactionTimeS: 6.5, lockTimeS: 3.0, reloadS: 10, ammo: 4,
+    requiresRadarType: null, minRangeM: 500, maxRangeM: 5_000, flareProofChance: 0.25, reactionTimeS: 6.5, lockTimeS: 3.0, reloadS: 10, ammo: 4,
     sectorHalfDeg: 35, dishSlewDegS: 45, coldSurpriseS: 3.5, recedingRangeFloor: 0.45,
     radar: {
       kind: 'ir', band: 'ir', fovDeg: 4.5, gimbalDeg: 75, trackRateDegS: 35, memoryS: 1.5, settleS: 0.3,
@@ -194,7 +216,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     proximityM: 5.5, warheadDamage: 32, warhead: samWarhead(3, 'expanding-rod'),
   },
   'ship-kirov': {
-    id: 'sa-n-6', name: 'Kirov S-300F Fort (SA-N-6)', symbol: 'KR', guidanceMode: 'tvm', eccmLevel: 0.85,
+    id: 'sa-n-6', name: 'Kirov S-300F Fort (SA-N-6)', symbol: 'KR', guidanceMode: 'tvm', eccmLevel: 0.85, seaImageChance: 0.55,
     verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
     requiresRadarType: null, minRangeM: 3500, maxRangeM: 72_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 10, ammo: 12,
@@ -208,7 +230,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'ship-slava': {
-    id: 'sa-n-6', name: 'Slava S-300F Fort (SA-N-6)', symbol: 'SL', guidanceMode: 'tvm', eccmLevel: 0.85,
+    id: 'sa-n-6', name: 'Slava S-300F Fort (SA-N-6)', symbol: 'SL', guidanceMode: 'tvm', eccmLevel: 0.85, seaImageChance: 0.55,
     verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
     requiresRadarType: null, minRangeM: 3500, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.8, reloadS: 11, ammo: 10,
@@ -222,7 +244,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'ship-sovremenny': {
-    id: 'sa-n-7', name: 'Sovremenny M-22 Uragan (SA-N-7)', symbol: 'SV', guidanceMode: 'sarh', eccmLevel: 0.68,
+    id: 'sa-n-7', name: 'Sovremenny M-22 Uragan (SA-N-7)', symbol: 'SV', guidanceMode: 'sarh', eccmLevel: 0.68, seaImageChance: 0.55,
     loft: { minRangeM: 10_000, apexAngleDeg: 24, diveRangeM: 7_500 },
     channels: 2, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 14_000, lengthM: 5.55, diameterM: 0.40, reliability: REL_MID,
     requiresRadarType: null, minRangeM: 2500, maxRangeM: 28_000, reactionTimeS: 18, lockTimeS: 4.5, reloadS: 12, ammo: 8,
@@ -232,7 +254,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.3, refRangeM: 35_000,
       radar: { notchMs: 25, clutterElevDeg: 2.2, maxRangeM: 38_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 65, multipathNoiseDeg: 1.8, minAltM: 18 },
     },
-    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 72_000, boostTimeS: 5.5, sustainThrustN: 18_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.42], [1, 0.85], [3, 0.6]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
+    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
     proximityM: 18, warheadDamage: 78, warhead: samWarhead(70),
   },
   'ship-kiev': {
@@ -284,7 +306,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     // Close-in Krivak I/II escort: M-4 Osa-M (SA-N-4 Gecko), 12 km range, 25 m floor, single-channel Pop Group
     id: 'sa-n-4', name: 'Krivak M-4 Osa-M (SA-N-4)', symbol: 'FK', guidanceMode: 'command-eo', eccmLevel: 0.58,
     channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_000, lengthM: 3.16, diameterM: 0.21, reliability: REL_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, reactionTimeS: 26, lockTimeS: 4.8, reloadS: 14, ammo: 6,
+    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, opticalBackup: OSA_OPTICAL, reactionTimeS: 26, lockTimeS: 4.8, reloadS: 14, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 5.0, recedingRangeFloor: 0.38,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 1.5, settleS: 0.5,
@@ -359,6 +381,14 @@ export interface HostileSamMissile {
   decoyedChaffId?: string | null;
   decoyedFlareId?: string | null;
   decoyedUntilS?: number;
+  /** A heat-seeking round that ignores flares. Rolled the first time a flare could fool it. */
+  flareProof?: boolean;
+  /** Decided once, close to a low target over the sea: does this round follow the reflection instead? */
+  seaImage?: boolean;
+  /** Hand-tracking error across and up, as multiples of the system's typical error. Rolled when the crew first goes to the optical sight. */
+  opticalErr?: { across: number; up: number };
+  /** The target's velocity as the operator's hand has caught up with it. */
+  opticalVel?: Vec3;
 }
 
 export interface FriendlySamMissile extends HostileSamMissile {
@@ -555,6 +585,9 @@ export function samNeedS(spec: SamSystemSpec, st: SamSiteState, targetId: string
   return cued && spec.reactionCuedTimeS !== undefined ? spec.reactionCuedTimeS : spec.reactionTimeS;
 }
 
+/** A normally distributed number, mean 0, spread 1. */
+const gauss = (rng: Rng): number => Math.sqrt(-2 * Math.log(Math.max(1e-9, 1 - rng.next()))) * Math.cos(2 * Math.PI * rng.next());
+
 export class SamDefenseDirector {
   readonly sites = new Map<string, SamSiteState>();
   readonly missiles: HostileSamMissile[] = [];
@@ -624,13 +657,23 @@ export class SamDefenseDirector {
     const disabled = new Set<string>();
     const managed = new Set<string>();
 
+    const batteryRadars = new Set(Object.values(SAM_CATALOG).map((spec) => spec.requiresRadarType));
     for (const g of ground) {
       if (g.destroyed || g.burning || g.withdrawing || g.type.faction === 'nato') continue;
+      if (batteryRadars.has(g.type.id)) managed.add(g.uid);
       const spec = SAM_CATALOG[g.type.id];
       if (!spec || spec.guidanceMode === 'ir') continue;
       managed.add(g.uid);
       if (!this.hasSupportingRadar(g, spec.requiresRadarType, ground) || isSamScooting(g)) {
         disabled.add(g.uid);
+      }
+      // The battery's fire-control radar locks on when one of its launchers does, never merely because the jet is near.
+      if (spec.requiresRadarType) {
+        for (const r of ground) {
+          if (r.destroyed || r.type.id !== spec.requiresRadarType || Math.hypot(r.pos.x - g.pos.x, r.pos.y - g.pos.y) >= 3500) continue;
+          if (locking.has(g.uid)) locking.add(r.uid);
+          if (launching.has(g.uid)) launching.add(r.uid);
+        }
       }
       // If a launcher is suppressed or its FCR radar is suppressed, mirror to matching nearby FCR radar / launcher
       if (spec.requiresRadarType && suppressed.has(g.uid)) {
@@ -1651,6 +1694,9 @@ export class SamDefenseDirector {
             if (flareObs.blocked !== null || flareObs.snr <= 0) continue;
             if (dot(det.obs.dir, flareObs.dir) < coneCos) continue;
             if (flareObs.snr / Math.max(0.5, irReject) >= targetIrSnr * 0.55) {
+              // The seeker's daylight photo-contrast channel is what sees past a flare, so at night this chance is halved.
+              m.flareProof ??= rng.chance((m.spec.flareProofChance ?? 0) * (dayF >= 0.5 ? 1 : 0.5));
+              if (m.flareProof) break;
               m.decoyedFlareId = d.id;
               m.decoyedUntilS = time + 2.0;
               aimPos = d.pos;
@@ -1688,6 +1734,26 @@ export class SamDefenseDirector {
         const multipathRaw = eoTracked ? 0 : (det.obs.multipathDeg ?? 0);
         jitterDeg = Math.hypot(m.spec.radar.noiseDeg, multipathRaw);
 
+        const optical = eoTracked ? m.spec.opticalBackup : undefined;
+        if (optical) {
+          // The operator's hand follows the target's movement all the time, a little late.
+          const a = Math.min(1, dt / optical.lagS);
+          const slow = m.opticalVel ?? targetObj.vel;
+          m.opticalVel = add(scale(slow, 1 - a), scale(targetObj.vel, a));
+          const radarSpoilt = det.obs.blocked !== null || (targetObj.ecmDb ?? 0) > 0
+            || decoys.some((d) => d.kind === 'chaff' && d.ageS >= 0.15 && d.ageS < 6.5 && length(sub(d.pos, targetObj.pos)) < 750);
+          if (radarSpoilt) {
+            m.opticalErr ??= { across: gauss(rng), up: gauss(rng) };
+            const sight = sub(targetObj.pos, origin);
+            const errM = length(sight) * optical.errorMrad * 1e-3;
+            const across = normalize({ x: sight.y, y: -sight.x, z: 0 });
+            aimPos = add(
+              add(targetObj.pos, scale(sub(m.opticalVel, targetObj.vel), optical.lagS)),
+              { x: across.x * m.opticalErr.across * errM, y: across.y * m.opticalErr.across * errM, z: m.opticalErr.up * errM },
+            );
+          }
+        }
+
         // Chaff seduction scaled by system ECCM level + optical EO immunity + beaming + ECM
         if (!eoTracked && m.decoyedChaffId && (m.decoyedUntilS ?? 0) > time) {
           const seduced = decoys.find((d) => d.id === m.decoyedChaffId && d.kind === 'chaff');
@@ -1718,6 +1784,12 @@ export class SamDefenseDirector {
               }
             }
           }
+        }
+
+        // Low over the water the radar also sees the target mirrored in the surface, and some rounds steer for the mirror image.
+        if (m.spec.seaImageChance && !eoTracked && !m.decoyedChaffId && length(sub(m.st.pos, targetObj.pos)) < 3_500) {
+          m.seaImage ??= rng.chance(m.spec.seaImageChance * clamp((180 - targetObj.pos.z) / 120, 0, 1));
+          if (m.seaImage && targetObj.pos.z < 180) aimPos = { ...aimPos, z: -aimPos.z };
         }
       } else {
         m.lostTrackS += dt;

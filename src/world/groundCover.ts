@@ -53,6 +53,10 @@ export interface CoverPatchInput {
   density?: number;
   /** Exclusion discs (airfields, aprons) kept completely clear of rocks and scrub. */
   exclusions?: readonly CoverExclusion[];
+  /** Optional climate snowline altitude (metres MSL, default 690 -> transition starts at 520 m). */
+  snowlineM?: number;
+  /** Bigger rocks get a few smaller ones that broke off beside them. */
+  companions?: boolean;
   /** Optional exact obstacle-clearance predicate (e.g. from AirfieldSurfaceMask). */
   isExcluded?: (x: number, y: number) => boolean;
 }
@@ -125,9 +129,11 @@ export function sampleLandByte(
 export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPlan {
   const { x0, y0, heightAt, landByteAt, exclusions, isExcluded } = input;
   const density = Math.max(0, input.density ?? 1);
+  const snowStartM = (input.snowlineM ?? 690) - 170;
   const cells = Math.round(COVER_PATCH_M / COVER_STEP_M);
   // Generous upper-bound scratch buffers (trimmed to exact count before returning).
-  const maxEach = Math.max(64, Math.ceil(cells * cells * 0.45 * Math.max(density, 0.5)));
+  const companions = input.companions ?? false;
+  const maxEach = Math.max(64, Math.ceil(cells * cells * (companions ? 0.9 : 0.45) * Math.max(density, 0.5)));
   const rock = new Float32Array(maxEach * COVER_STRIDE);
   const lavaMound = new Float32Array(maxEach * COVER_STRIDE);
   const scrub = new Float32Array(maxEach * COVER_STRIDE);
@@ -234,10 +240,10 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
       // Skip dense forest interior (already populated by WorldTrees)
       const forestMask = canopy >= 4 ? 0.15 : canopy >= 2 ? 0.45 : 1.0;
 
-      // Alpine snow dusting factor matching the shader's May-1986 snowline (~540..880 m)
+      // Alpine snow dusting factor matching the terrain shader's active climate snowline
       const snowNoise = coverNoise(wx, wy, 1400, 509);
       const snowElev = h + (snowNoise - 0.5) * 240;
-      const snowMix = cls === GROUND.snow ? 1.0 : Math.min(1, Math.max(0, (snowElev - 520) / 340));
+      const snowMix = cls === GROUND.snow ? 1.0 : Math.min(1, Math.max(0, (snowElev - snowStartM) / 340));
 
       // Organic per-kind clumping fields
       const cRock = coverCluster(wx, wy, 701);
@@ -266,6 +272,19 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
         const w = (1.1 + 3.1 * sSize * sSize) * (cls === GROUND.bare || slope > 0.18 ? 1.2 : 0.92);
         const ht = w * (0.42 + 0.34 * sAspect);
         nRock = push(rock, nRock, wx, wy, h, w, ht, yaw, tint, snowMix * (1 - Math.min(slope * 1.8, 0.85)));
+        if (companions && w > 1.5) {
+          const pieces = Math.floor(hash3(cxIdx, cyIdx, 557) * 5);
+          for (let k = 0; k < pieces; k++) {
+            const a = hash3(cxIdx, cyIdx, 563 + k * 7) * Math.PI * 2;
+            const d = w * (0.6 + 1.3 * hash3(cxIdx, cyIdx, 607 + k * 7));
+            const size = w * (0.16 + 0.34 * hash3(cxIdx, cyIdx, 659 + k * 7) ** 2);
+            const sx = wx + Math.cos(a) * d;
+            const sy = wy + Math.sin(a) * d;
+            const sh = heightAt(sx, sy);
+            if (sh <= 1.6 || isExcluded?.(sx, sy)) continue;
+            nRock = push(rock, nRock, sx, sy, sh, size, size * (0.5 + 0.35 * hash3(cxIdx, cyIdx, 701 + k * 7)), a * 3, tint, snowMix * 0.6);
+          }
+        }
         continue;
       }
 
@@ -335,4 +354,86 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
     tussock: tussock.subarray(0, nTussock * COVER_STRIDE),
     nTussock,
   };
+}
+
+/** Side length (metres) of one patch of the small cover close to the aircraft, and the spacing it is sown at. */
+export const NEAR_PATCH_M = 200;
+export const NEAR_STEP_M = 5;
+
+export interface NearCoverPlan {
+  /** Loose stones, 0.2 to 1 m. */
+  stone: Float32Array;
+  nStone: number;
+  /** Tufts of dead grass and sedge standing out of the snow. */
+  tuft: Float32Array;
+  nTuft: number;
+}
+
+/**
+ * The small things that make low flight look real and fast: loose stones and grass tufts, too small to see from more than a few hundred metres.
+ * They lie where the big rocks and tussocks of `generateGroundCoverPatch` lie, following the same clumps, so the two read as one landscape.
+ */
+export function generateNearCoverPatch(input: CoverPatchInput): NearCoverPlan {
+  const { x0, y0, heightAt, landByteAt, isExcluded, exclusions } = input;
+  const density = Math.max(0, input.density ?? 1);
+  const snowStartM = (input.snowlineM ?? 690) - 170;
+  const cells = Math.round(NEAR_PATCH_M / NEAR_STEP_M);
+  const stone = new Float32Array(cells * cells * COVER_STRIDE);
+  const tuft = new Float32Array(cells * cells * COVER_STRIDE);
+  let nStone = 0;
+  let nTuft = 0;
+  const bx = Math.round(x0 / NEAR_STEP_M);
+  const by = Math.round(y0 / NEAR_STEP_M);
+  // Slope, ground class and snow change slowly: one look for every 4 x 4 cells.
+  const BLOCK = 4;
+  for (let j = 0; j < cells; j += BLOCK) {
+    for (let i = 0; i < cells; i += BLOCK) {
+      const mx = (bx + i + BLOCK / 2) * NEAR_STEP_M;
+      const my = (by + j + BLOCK / 2) * NEAR_STEP_M;
+      const h = heightAt(mx, my);
+      const slope = Math.hypot(heightAt(mx + 8, my) - heightAt(mx - 8, my), heightAt(mx, my + 8) - heightAt(mx, my - 8)) / 16;
+      if (h <= 0 || slope > 0.6) continue;
+      const raw = landByteAt ? landByteAt(mx, my) : 0;
+      const cls = lcClass(raw) !== GROUND.none ? lcClass(raw) : inferProceduralGroundClass(mx, my, h, slope);
+      if (cls === GROUND.water || cls === GROUND.built || lcCover(raw) >= 4) continue;
+      const snowMix = cls === GROUND.snow ? 1 : Math.min(1, Math.max(0, (h + (coverNoise(mx, my, 1400, 509) - 0.5) * 240 - snowStartM) / 340));
+
+      let stones = cls === GROUND.bare ? 0.42 : cls === GROUND.moss ? 0.2 : cls === GROUND.snow ? (slope > 0.18 ? 0.16 : 0.012) : cls === GROUND.field ? 0.008 : 0.055;
+      if (slope > 0.13) stones += 0.3 * Math.min(1, (slope - 0.13) / 0.2);
+      if (h > 1.6 && h < 14 && slope > 0.03) stones += 0.12;
+      stones *= (0.1 + 1.9 * coverCluster(mx, my, 701)) * density;
+      let tufts = 0;
+      if (h < 380 && slope < 0.32) tufts = cls === GROUND.grass || cls === GROUND.wetland ? 0.5 : cls === GROUND.shrub ? 0.42 : cls === GROUND.moss ? 0.26 : cls === GROUND.field ? 0.1 : 0;
+      tufts *= (0.1 + 1.7 * coverCluster(mx, my, 809)) * density * (1 - snowMix);
+      if (stones + tufts <= 0) continue;
+
+      for (let v = 0; v < BLOCK; v++) {
+        for (let u = 0; u < BLOCK; u++) {
+          const cx = bx + i + u;
+          const cy = by + j + v;
+          const roll = hash3(cx, cy, 907);
+          const isStone = roll < stones;
+          if (!isStone && roll >= stones + tufts) continue;
+          const wx = (cx + hash3(cx, cy, 911)) * NEAR_STEP_M;
+          const wy = (cy + hash3(cx, cy, 919)) * NEAR_STEP_M;
+          if (isExcluded?.(wx, wy) || exclusions?.some((e) => Math.hypot(wx - e.x, wy - e.y) <= e.radiusM)) continue;
+          const g = heightAt(wx, wy);
+          if (g <= 1.6) continue;
+          const size = hash3(cx, cy, 929);
+          const buf = isStone ? stone : tuft;
+          const o = (isStone ? nStone++ : nTuft++) * COVER_STRIDE;
+          const w = isStone ? 0.22 + 0.75 * size ** 3 : 0.7 + 0.5 * size;
+          buf[o] = wx;
+          buf[o + 1] = wy;
+          buf[o + 2] = g;
+          buf[o + 3] = w;
+          buf[o + 4] = isStone ? w * (0.5 + 0.35 * hash3(cx, cy, 937)) : 0.22 + 0.34 * hash3(cx, cy, 937);
+          buf[o + 5] = hash3(cx, cy, 941) * Math.PI * 2;
+          buf[o + 6] = hash3(cx, cy, 947);
+          buf[o + 7] = snowMix * (isStone ? 0.5 : 0.3);
+        }
+      }
+    }
+  }
+  return { stone: stone.subarray(0, nStone * COVER_STRIDE), nStone, tuft: tuft.subarray(0, nTuft * COVER_STRIDE), nTuft };
 }

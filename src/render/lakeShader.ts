@@ -1,5 +1,6 @@
 import { clamp, dot, float, floor, Fn, If, max, mix, mod, normalize, pow, reflect, smoothstep, step, texture, vec2, vec3 } from 'three/tsl';
 import { LC_CELLS } from '../world/landcover';
+import { climateTslUniforms } from './tsl/climateNodes';
 import type { Ocean } from './ocean';
 import { groundReflectionNode } from './seaReflection';
 import { wetReflUniforms } from './wetReflection';
@@ -85,13 +86,29 @@ export function createLakeNodes(
       const g2y = vec2(dot(dWy, wd), dot(dWy, wn).mul(0.5)).div(1.9);
       const s1 = texSampleGrad(uNoiseTex, p1, g1x, g1y).rg.sub(0.5);
       const s2 = texSampleGrad(uNoiseTex, p2, g2x, g2y).gb.sub(0.5);
-      const amp = clamp(oceanTsl.uLake.x.mul(0.018), 0.012, 0.3);
+      // Slow noise sheet & wind-frosted margin pattern so winter lakes freeze from shorelines inward (0 extra samplers)
+      // Three looks at the noise at sizes and angles that never line up: one alone repeated every 260 m and drew a grid over a frozen lake.
+      const sheet = (m: number, turn: number, ch: 'r' | 'g' | 'b'): TslVal => {
+        const c = Math.cos(turn) / m;
+        const s = Math.sin(turn) / m;
+        const spin = (v: TslVal): TslVal => vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
+        return texSampleGrad(uNoiseTex, spin(wp), spin(dWx), spin(dWy))[ch];
+      };
+      const iceSheetN = clamp(sheet(1730.0, 0.5, 'r').mul(0.5).add(sheet(610.0, 1.9, 'g').mul(0.3)).add(sheet(233.0, 2.8, 'r').mul(0.2)).sub(0.5).mul(1.5).add(0.5), 0.0, 1.0).toVar();
+      const shoreFreeze = float(1.0).sub(smoothstep(0.45, 0.96, cover)).mul(0.45);
+      const freezeFrac = clamp(climateTslUniforms.lakeFreeze, 0.0, 1.0);
+      const iceCover = smoothstep(0.08, 0.72, freezeFrac.mul(1.05).add(iceSheetN.mul(0.52)).add(shoreFreeze).sub(0.48))
+        .mul(step(0.01, freezeFrac));
+      const amp = clamp(oceanTsl.uLake.x.mul(0.018), 0.012, 0.3).mul(mix(1.0, 0.14, iceCover));
       const sl = s1.add(s2.mul(0.7)).mul(amp.mul(2.2));
       const slEN = wd.mul(sl.x).add(wn.mul(sl.y));
       const N = normalize(vec3(slEN.x.negate(), 1.0, slEN.y));
       const V = normalize(toCam);
       const nv = clamp(dot(N, V), 0.03, 1.0);
-      const F = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(nv), 5.0))).mul(smoothstep(0.35, 1.0, cover));
+      const Fwater = float(0.02).add(float(0.98).mul(pow(float(1.0).sub(nv), 5.0)));
+      // Lake ice carries frost and blown snow: a pale sheen at a low angle, not a mirror.
+      const Fice = float(0.03).add(float(0.16).mul(pow(float(1.0).sub(nv), 4.0)));
+      const F = mix(Fwater, Fice, iceCover).mul(smoothstep(0.35, 1.0, cover));
       const R = reflect(V.negate(), N).toVar();
       R.y.assign(max(R.y, 0.02));
       const L = normalize(atmoUniforms.sunDir);
@@ -100,11 +117,13 @@ export function createLakeNodes(
       const sky = paintedSky.toVar();
       If(F.greaterThan(0.035).and(wetReflUniforms.on.greaterThan(0.5)), () => {
         const rf = groundReflectionNode(rel, R);
-        sky.assign(mix(paintedSky, rf.rgb, rf.a));
+        sky.assign(mix(paintedSky, rf.rgb, rf.a.mul(float(1.0).sub(iceCover.mul(0.8)))));
       });
       const day = mix(0.16, 1.0, smoothstep(-0.05, 0.3, L.y));
+      const lightScale = float(0.5).add(sunVis.mul(0.5));
       const glacialDeep = vec3(0.022, 0.075, 0.095);
-      const body = mix(photo, glacialDeep, 0.56).mul(float(0.5).add(sunVis.mul(0.5))).mul(day);
+      const iceGlaze = mix(vec3(0.52, 0.68, 0.80), vec3(0.84, 0.90, 0.96), smoothstep(0.42, 0.86, iceSheetN));
+      const body = mix(mix(photo, glacialDeep, 0.56), iceGlaze, iceCover.mul(0.88)).mul(lightScale).mul(day);
       const s = max(dot(R, L), 0.0);
       const glint = atmoUniforms.sunTint
         .mul(pow(s, 700.0).mul(14.0).add(pow(s, 70.0).mul(0.38)))
@@ -112,8 +131,9 @@ export function createLakeNodes(
         .mul(smoothstep(0.0, 0.08, L.y));
       const edgeFoam = smoothstep(0.36, 0.46, cover)
         .mul(float(1.0).sub(smoothstep(0.48, 0.64, cover)))
-        .mul(clamp(oceanTsl.uLake.x.div(10.0), 0.2, 0.9));
-      const waterCol = body.mul(float(1.0).sub(F)).add(sky.mul(F)).add(glint.mul(F).mul(1.4));
+        .mul(clamp(oceanTsl.uLake.x.div(10.0), 0.2, 0.9))
+        .mul(float(1.0).sub(iceCover));
+      const waterCol = body.mul(float(1.0).sub(F)).add(sky.mul(F)).add(glint.mul(F).mul(mix(1.4, 0.9, iceCover)));
       return mix(waterCol, vec3(0.76, 0.84, 0.88).mul(day).mul(float(0.55).add(sunVis.mul(0.45))), edgeFoam.mul(0.26));
     },
   );

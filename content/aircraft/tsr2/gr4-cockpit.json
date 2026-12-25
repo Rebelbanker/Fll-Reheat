@@ -1,0 +1,6946 @@
+{
+"note": "Made by tools/cockpit/build_gr4.py. Do not edit by hand: change gr4_layout.py. Eye frame, three.js axes (x right, y up, -z forward), metres.",
+"panels": {
+"ufc": {
+"center": [
+0,
+-0.272,
+-0.7
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.9703,
+-0.24192
+],
+"normal": [
+0.0,
+0.24192,
+0.9703
+],
+"w": 0.36,
+"h": 0.09,
+"dials": [
+{
+"name": "ufc",
+"u": 0.023,
+"v": 0.0245,
+"w": 0.112,
+"h": 0.028,
+"round": false,
+"glow": true
+}
+],
+"lamps": [
+{
+"id": "hudFlir",
+"u": -0.117,
+"v": 0.023,
+"w": 0.046,
+"h": 0.02,
+"ppm": 1600
+},
+{
+"id": "nvis",
+"u": -0.066,
+"v": 0.023,
+"w": 0.042,
+"h": 0.02,
+"ppm": 1600
+},
+{
+"id": "modeNav",
+"u": -0.155,
+"v": -0.018,
+"w": 0.043,
+"h": 0.021,
+"ppm": 1600
+},
+{
+"id": "modeAa",
+"u": -0.107,
+"v": -0.018,
+"w": 0.043,
+"h": 0.021,
+"ppm": 1600
+},
+{
+"id": "modeAg",
+"u": -0.059,
+"v": -0.018,
+"w": 0.043,
+"h": 0.021,
+"ppm": 1600
+},
+{
+"id": "cmds",
+"u": 0.023,
+"v": -0.018,
+"w": 0.112,
+"h": 0.021,
+"ppm": 1500
+},
+{
+"id": "bayMode",
+"u": 0.112,
+"v": -0.018,
+"w": 0.052,
+"h": 0.021,
+"ppm": 1600
+},
+{
+"id": "wsoCue",
+"u": 0.16,
+"v": -0.018,
+"w": 0.034,
+"h": 0.021,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"stripL": {
+"center": [
+-0.355,
+-0.315,
+-0.6075
+],
+"right": [
+0.77662,
+0.29511,
+-0.55657
+],
+"up": [
+-0.46034,
+0.86898,
+-0.18157
+],
+"normal": [
+0.43006,
+0.39723,
+0.81071
+],
+"w": 0.3863,
+"h": 0.07,
+"dials": [
+{
+"name": "mwarn",
+"u": 0.16,
+"v": 0.012,
+"w": 0.062,
+"h": 0.026,
+"round": false,
+"glow": true
+},
+{
+"name": "firel",
+"u": 0.094,
+"v": 0.012,
+"w": 0.056,
+"h": 0.026,
+"round": false,
+"glow": true
+},
+{
+"name": "aoa",
+"u": -0.15,
+"v": 0.0,
+"w": 0.05,
+"h": 0.05,
+"round": true,
+"glow": false,
+"flange": false,
+"proud": 0.004
+}
+],
+"lamps": [
+{
+"id": "exting",
+"u": 0.004,
+"v": 0.012,
+"w": 0.04,
+"h": 0.02,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"stripR": {
+"center": [
+0.355,
+-0.315,
+-0.6075
+],
+"right": [
+0.77662,
+-0.29511,
+0.55657
+],
+"up": [
+0.46034,
+0.86898,
+-0.18157
+],
+"normal": [
+-0.43006,
+0.39723,
+0.81071
+],
+"w": 0.3863,
+"h": 0.07,
+"dials": [
+{
+"name": "mcaution",
+"u": -0.16,
+"v": 0.012,
+"w": 0.062,
+"h": 0.026,
+"round": false,
+"glow": true
+},
+{
+"name": "gmeter",
+"u": 0.15,
+"v": 0.0,
+"w": 0.05,
+"h": 0.05,
+"round": true,
+"glow": false,
+"flange": false,
+"proud": 0.004
+}
+],
+"lamps": [
+{
+"id": "armFront",
+"u": -0.056,
+"v": 0.01,
+"w": 0.046,
+"h": 0.024,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"centre": {
+"center": [
+0,
+-0.526,
+-0.8
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.96126,
+-0.27564
+],
+"normal": [
+0.0,
+0.27564,
+0.96126
+],
+"w": 0.62,
+"h": 0.325,
+"dials": [
+{
+"name": "asi",
+"u": -0.262,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "sadi",
+"u": -0.188,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "alt",
+"u": -0.114,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "vvi",
+"u": 0.114,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "hdg",
+"u": 0.188,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "clock",
+"u": 0.262,
+"v": -0.082,
+"w": 0.058,
+"h": 0.058,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+}
+],
+"lamps": [],
+"displays": [
+{
+"id": "L",
+"u": -0.209,
+"v": 0.058,
+"size": 0.158,
+"screen": 0.122,
+"proud": 0.013
+},
+{
+"id": "C",
+"u": 0,
+"v": 0.054,
+"size": 0.19,
+"screen": 0.148,
+"proud": 0.02
+},
+{
+"id": "R",
+"u": 0.209,
+"v": 0.058,
+"size": 0.158,
+"screen": 0.122,
+"proud": 0.013
+}
+]
+},
+"wingL": {
+"center": [
+-0.40705,
+-0.562,
+-0.71936
+],
+"right": [
+0.84805,
+0.0,
+-0.52992
+],
+"up": [
+-0.10962,
+0.97837,
+-0.17543
+],
+"normal": [
+0.51846,
+0.20687,
+0.8297
+],
+"w": 0.21,
+"h": 0.235,
+"dials": [
+{
+"name": "gear",
+"u": -0.05,
+"v": 0.07,
+"w": 0.084,
+"h": 0.058,
+"round": false,
+"glow": true
+},
+{
+"name": "rwr",
+"u": 0.055,
+"v": 0.07,
+"w": 0.066,
+"h": 0.066,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+},
+{
+"name": "flap",
+"u": 0,
+"v": 0.006,
+"w": 0.18,
+"h": 0.032,
+"round": false,
+"glow": true
+}
+],
+"lamps": [
+{
+"id": "frontTfr",
+"u": 0,
+"v": -0.084,
+"w": 0.172,
+"h": 0.034,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"wingR": {
+"center": [
+0.40705,
+-0.562,
+-0.71936
+],
+"right": [
+0.84805,
+0.0,
+0.52992
+],
+"up": [
+0.10962,
+0.97837,
+-0.17543
+],
+"normal": [
+-0.51846,
+0.20687,
+0.8297
+],
+"w": 0.21,
+"h": 0.235,
+"dials": [
+{
+"name": "caution",
+"u": 0,
+"v": 0.045,
+"w": 0.194,
+"h": 0.076,
+"round": false,
+"glow": true
+},
+{
+"name": "emd",
+"u": 0,
+"v": -0.048,
+"w": 0.194,
+"h": 0.088,
+"round": false,
+"glow": true
+}
+],
+"lamps": [],
+"displays": []
+},
+"conL": {
+"center": [
+-0.4175,
+-0.6,
+-0.06
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.0,
+-1.0
+],
+"normal": [
+0.0,
+1.0,
+0.0
+],
+"w": 0.295,
+"h": 1.12,
+"dials": [],
+"lamps": [
+{
+"id": "tfr",
+"u": 0.098,
+"v": 0.32,
+"w": 0.08,
+"h": 0.028,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"conR": {
+"center": [
+0.4175,
+-0.6,
+-0.06
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.0,
+-1.0
+],
+"normal": [
+0.0,
+1.0,
+0.0
+],
+"w": 0.295,
+"h": 1.12,
+"dials": [],
+"lamps": [
+{
+"id": "arm",
+"u": 0,
+"v": 0.345,
+"w": 0.238,
+"h": 0.034,
+"ppm": 1400
+},
+{
+"id": "nav",
+"u": -0.05,
+"v": -0.054,
+"w": 0.084,
+"h": 0.02,
+"ppm": 1600
+}
+],
+"displays": []
+},
+"boxR": {
+"center": [
+0.417,
+-0.5665,
+-0.521
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.24192,
+-0.9703
+],
+"normal": [
+0.0,
+0.9703,
+0.24192
+],
+"w": 0.27,
+"h": 0.15,
+"dials": [
+{
+"name": "ins",
+"u": -0.06,
+"v": 0.008,
+"w": 0.118,
+"h": 0.068,
+"round": false,
+"glow": true
+}
+],
+"lamps": [],
+"displays": []
+},
+"quadrant": {
+"center": [
+-0.471,
+-0.5445,
+-0.25
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.0,
+-1.0
+],
+"normal": [
+0.0,
+1.0,
+0.0
+],
+"w": 0.118,
+"h": 0.4,
+"dials": [],
+"lamps": [],
+"displays": []
+},
+"wallL": {
+"center": [
+-0.53913,
+-0.47,
+0.01
+],
+"right": [
+0.05492,
+0.0,
+-0.99849
+],
+"up": [
+0.1174,
+0.99306,
+0.00646
+],
+"normal": [
+0.99157,
+-0.11758,
+0.05454
+],
+"w": 0.7,
+"h": 0.216,
+"dials": [],
+"lamps": [],
+"displays": []
+},
+"wallR": {
+"center": [
+0.53913,
+-0.47,
+0.01
+],
+"right": [
+0.05492,
+-0.0,
+0.99849
+],
+"up": [
+-0.1174,
+0.99306,
+0.00646
+],
+"normal": [
+-0.99157,
+-0.11758,
+0.05454
+],
+"w": 0.7,
+"h": 0.216,
+"dials": [],
+"lamps": [],
+"displays": []
+},
+"podL": {
+"center": [
+-0.466,
+-0.338,
+-0.3
+],
+"right": [
+0.61654,
+0.0,
+-0.78732
+],
+"up": [
+-0.44305,
+0.82664,
+-0.34694
+],
+"normal": [
+0.65084,
+0.56273,
+0.50966
+],
+"w": 0.12,
+"h": 0.11,
+"dials": [
+{
+"name": "fuel",
+"u": 0,
+"v": 0.008,
+"w": 0.07,
+"h": 0.07,
+"round": true,
+"glow": false,
+"flange": true,
+"proud": 0.004
+}
+],
+"lamps": [],
+"displays": []
+},
+"podR": {
+"center": [
+0.466,
+-0.338,
+-0.3
+],
+"right": [
+0.61654,
+-0.0,
+0.78732
+],
+"up": [
+0.44305,
+0.82664,
+-0.34694
+],
+"normal": [
+-0.65084,
+0.56273,
+0.50966
+],
+"w": 0.12,
+"h": 0.11,
+"dials": [],
+"lamps": [],
+"displays": []
+},
+"aoaIndexer": {
+"center": [
+-0.19204,
+-0.166,
+-0.775
+],
+"right": [
+1.0,
+0.0,
+-0.0
+],
+"up": [
+-0.0,
+0.9703,
+-0.24192
+],
+"normal": [
+0.0,
+0.24192,
+0.9703
+],
+"w": 0.03,
+"h": 0.062,
+"dials": [
+{
+"name": "aoaidx",
+"u": 0,
+"v": 0,
+"w": 0.024,
+"h": 0.048,
+"round": false,
+"glow": true
+}
+],
+"lamps": [],
+"displays": []
+}
+},
+"controls": [
+{
+"id": "hud_brt",
+"kind": "knob",
+"panel": "ufc",
+"u": -0.16,
+"v": 0.021,
+"label": "HUD brightness",
+"action": null,
+"states": [],
+"r": 0.0075,
+"h": 0.013,
+"angle": 60,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "btn_hudFlir",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": -0.117,
+"v": 0.023,
+"label": "HUD Night Vision FLIR [Shift+F]",
+"action": "do:hudFlirToggle",
+"states": [
+"PRESS"
+],
+"w": 0.046,
+"h": 0.02,
+"axis": "press"
+},
+{
+"id": "btn_nvis",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": -0.066,
+"v": 0.023,
+"label": "Cockpit Lighting: DAY/NVIS [Shift+G]",
+"action": "do:cockpitNvisToggle",
+"states": [
+"PRESS"
+],
+"w": 0.042,
+"h": 0.02,
+"axis": "press"
+},
+{
+"id": "ufc_com",
+"kind": "push",
+"panel": "ufc",
+"u": 0.105,
+"v": 0.0335,
+"label": "Up-front controller: Radio menu [Tab]",
+"action": "do:radioMenu",
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ufc_nav",
+"kind": "push",
+"panel": "ufc",
+"u": 0.131,
+"v": 0.0335,
+"label": "Up-front controller: Next waypoint [W]",
+"action": "do:waypointNext",
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ufc_iff",
+"kind": "push",
+"panel": "ufc",
+"u": 0.157,
+"v": 0.0335,
+"label": "Up-front controller: IFF",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ufc_tcn",
+"kind": "push",
+"panel": "ufc",
+"u": 0.105,
+"v": 0.0145,
+"label": "Up-front controller: TACAN, steer home [/]",
+"action": "do:steerHome",
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ufc_ils",
+"kind": "push",
+"panel": "ufc",
+"u": 0.131,
+"v": 0.0145,
+"label": "Up-front controller: ILS, steer to the runway [/]",
+"action": "do:steerRunway",
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ufc_ap",
+"kind": "push",
+"panel": "ufc",
+"u": 0.157,
+"v": 0.0145,
+"label": "Up-front controller: Autopilot [A]",
+"action": "do:autopilot",
+"states": [
+"PRESS"
+],
+"w": 0.022,
+"h": 0.015,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "btn_modeNav",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": -0.155,
+"v": -0.018,
+"label": "Master Mode: NAV [Shift+Z]",
+"action": "do:masterModeNav",
+"states": [
+"PRESS"
+],
+"w": 0.043,
+"h": 0.021,
+"axis": "press"
+},
+{
+"id": "btn_modeAa",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": -0.107,
+"v": -0.018,
+"label": "Master Mode: A-A [Shift+Z]",
+"action": "do:masterModeAa",
+"states": [
+"PRESS"
+],
+"w": 0.043,
+"h": 0.021,
+"axis": "press"
+},
+{
+"id": "btn_modeAg",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": -0.059,
+"v": -0.018,
+"label": "Master Mode: A-G [Shift+Z]",
+"action": "do:masterModeAg",
+"states": [
+"PRESS"
+],
+"w": 0.043,
+"h": 0.021,
+"axis": "press"
+},
+{
+"id": "btn_chaff",
+"kind": "pad",
+"panel": "ufc",
+"u": -0.006,
+"v": -0.018,
+"label": "Dispense Chaff [C]",
+"action": "do:dispenseChaff",
+"states": [
+"PRESS"
+],
+"w": 0.054,
+"h": 0.024,
+"axis": "press"
+},
+{
+"id": "btn_flare",
+"kind": "pad",
+"panel": "ufc",
+"u": 0.052,
+"v": -0.018,
+"label": "Dispense Flare [X]",
+"action": "do:dispenseFlare",
+"states": [
+"PRESS"
+],
+"w": 0.054,
+"h": 0.024,
+"axis": "press"
+},
+{
+"id": "btn_bayMode",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": 0.112,
+"v": -0.018,
+"label": "Internal Weapons Bay AUTO/OPEN [D]",
+"action": "do:bayDoors",
+"states": [
+"PRESS"
+],
+"w": 0.052,
+"h": 0.021,
+"axis": "press"
+},
+{
+"id": "btn_wsoCue",
+"kind": "lamp_push",
+"panel": "ufc",
+"u": 0.16,
+"v": -0.018,
+"label": "Cue AI WSO to HUD Boresight [Shift+C]",
+"action": "do:cueWso",
+"states": [
+"PRESS"
+],
+"w": 0.034,
+"h": 0.021,
+"axis": "press"
+},
+{
+"id": "fire_ext",
+"kind": "round_push",
+"panel": "stripL",
+"u": 0.045,
+"v": 0.012,
+"label": "Halon Fire Extinguisher [Shift+H]",
+"action": "do:extinguishFire",
+"states": [
+"PRESS"
+],
+"r": 0.0105,
+"col": "red",
+"collar": true,
+"axis": "press"
+},
+{
+"id": "ldg_lamp",
+"kind": "toggle",
+"panel": "stripL",
+"u": -0.032,
+"v": -0.002,
+"label": "Landing lamp",
+"action": "do:landingLamp",
+"states": [
+"OFF",
+"TAXI",
+"LAND"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "wipe",
+"kind": "toggle",
+"panel": "stripL",
+"u": -0.064,
+"v": -0.002,
+"label": "Windscreen rain clearance",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "demist",
+"kind": "toggle",
+"panel": "stripL",
+"u": -0.094,
+"v": -0.002,
+"label": "Windscreen demist",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "btn_mcaution",
+"kind": "lamp_push",
+"panel": "stripR",
+"u": -0.16,
+"v": 0.012,
+"label": "Reset Master Caution",
+"action": "mcaution",
+"states": [
+"PRESS"
+],
+"w": 0.062,
+"h": 0.026,
+"axis": "press"
+},
+{
+"id": "master_arm",
+"kind": "toggle",
+"panel": "stripR",
+"u": -0.098,
+"v": 0.01,
+"label": "Master Arm SAFE/ARM [M]",
+"action": "do:masterArm",
+"states": [
+"SAFE",
+"ARM"
+],
+"pos": -1,
+"guard": "red",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "jettison",
+"kind": "round_push",
+"panel": "stripR",
+"u": 0.0,
+"v": 0.01,
+"label": "Emergency Stores Jettison [Shift+J]",
+"action": "do:jettisonStores",
+"states": [
+"PRESS"
+],
+"r": 0.0115,
+"col": "red",
+"collar": true,
+"axis": "press"
+},
+{
+"id": "g_reset",
+"kind": "round_push",
+"panel": "stripR",
+"u": 0.042,
+"v": 0.008,
+"label": "Accelerometer reset",
+"action": null,
+"states": [
+"PRESS"
+],
+"r": 0.006,
+"col": "black",
+"collar": false,
+"axis": "press"
+},
+{
+"id": "hud_dec",
+"kind": "knob",
+"panel": "stripR",
+"u": 0.08,
+"v": 0.006,
+"label": "HUD declutter",
+"action": null,
+"states": [
+"N",
+"R",
+"M"
+],
+"r": 0.0075,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-50,
+0,
+50
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "osb_L_00",
+"kind": "osb",
+"panel": "centre",
+"u": -0.2505,
+"v": 0.128,
+"label": "TOP 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 0,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_01",
+"kind": "osb",
+"panel": "centre",
+"u": -0.2297,
+"v": 0.128,
+"label": "TOP 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 1,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_02",
+"kind": "osb",
+"panel": "centre",
+"u": -0.209,
+"v": 0.128,
+"label": "TOP 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 2,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_03",
+"kind": "osb",
+"panel": "centre",
+"u": -0.1883,
+"v": 0.128,
+"label": "TOP 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 3,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_04",
+"kind": "osb",
+"panel": "centre",
+"u": -0.1675,
+"v": 0.128,
+"label": "TOP 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 4,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_05",
+"kind": "osb",
+"panel": "centre",
+"u": -0.139,
+"v": 0.0995,
+"label": "RIGHT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 5,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_06",
+"kind": "osb",
+"panel": "centre",
+"u": -0.139,
+"v": 0.0787,
+"label": "RIGHT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 6,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_07",
+"kind": "osb",
+"panel": "centre",
+"u": -0.139,
+"v": 0.058,
+"label": "RIGHT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 7,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_08",
+"kind": "osb",
+"panel": "centre",
+"u": -0.139,
+"v": 0.0373,
+"label": "RIGHT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 8,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_09",
+"kind": "osb",
+"panel": "centre",
+"u": -0.139,
+"v": 0.0165,
+"label": "RIGHT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 9,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_10",
+"kind": "osb",
+"panel": "centre",
+"u": -0.2505,
+"v": -0.012,
+"label": "BOTTOM 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 10,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_11",
+"kind": "osb",
+"panel": "centre",
+"u": -0.2297,
+"v": -0.012,
+"label": "BOTTOM 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 11,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_12",
+"kind": "osb",
+"panel": "centre",
+"u": -0.209,
+"v": -0.012,
+"label": "BOTTOM 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 12,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_13",
+"kind": "osb",
+"panel": "centre",
+"u": -0.1883,
+"v": -0.012,
+"label": "BOTTOM 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 13,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_14",
+"kind": "osb",
+"panel": "centre",
+"u": -0.1675,
+"v": -0.012,
+"label": "BOTTOM 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 14,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_15",
+"kind": "osb",
+"panel": "centre",
+"u": -0.279,
+"v": 0.0995,
+"label": "LEFT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 15,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_16",
+"kind": "osb",
+"panel": "centre",
+"u": -0.279,
+"v": 0.0787,
+"label": "LEFT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 16,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_17",
+"kind": "osb",
+"panel": "centre",
+"u": -0.279,
+"v": 0.058,
+"label": "LEFT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 17,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_18",
+"kind": "osb",
+"panel": "centre",
+"u": -0.279,
+"v": 0.0373,
+"label": "LEFT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 18,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_L_19",
+"kind": "osb",
+"panel": "centre",
+"u": -0.279,
+"v": 0.0165,
+"label": "LEFT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "L",
+"index": 19,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_C_00",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0503,
+"v": 0.1385,
+"label": "TOP 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 0,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_01",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0252,
+"v": 0.1385,
+"label": "TOP 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 1,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_02",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0,
+"v": 0.1385,
+"label": "TOP 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 2,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_03",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0252,
+"v": 0.1385,
+"label": "TOP 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 3,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_04",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0503,
+"v": 0.1385,
+"label": "TOP 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 4,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_05",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0845,
+"v": 0.1043,
+"label": "RIGHT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 5,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_06",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0845,
+"v": 0.0792,
+"label": "RIGHT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 6,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_07",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0845,
+"v": 0.054,
+"label": "RIGHT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 7,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_08",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0845,
+"v": 0.0288,
+"label": "RIGHT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 8,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_09",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0845,
+"v": 0.0037,
+"label": "RIGHT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 9,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_10",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0503,
+"v": -0.0305,
+"label": "BOTTOM 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 10,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_11",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0252,
+"v": -0.0305,
+"label": "BOTTOM 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 11,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_12",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0,
+"v": -0.0305,
+"label": "BOTTOM 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 12,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_13",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0252,
+"v": -0.0305,
+"label": "BOTTOM 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 13,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_14",
+"kind": "osb",
+"panel": "centre",
+"u": 0.0503,
+"v": -0.0305,
+"label": "BOTTOM 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 14,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_15",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0845,
+"v": 0.1043,
+"label": "LEFT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 15,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_16",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0845,
+"v": 0.0792,
+"label": "LEFT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 16,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_17",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0845,
+"v": 0.054,
+"label": "LEFT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 17,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_18",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0845,
+"v": 0.0288,
+"label": "LEFT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 18,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_C_19",
+"kind": "osb",
+"panel": "centre",
+"u": -0.0845,
+"v": 0.0037,
+"label": "LEFT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "C",
+"index": 19,
+"pivotOut": 0.02,
+"axis": "press"
+},
+{
+"id": "osb_R_00",
+"kind": "osb",
+"panel": "centre",
+"u": 0.1675,
+"v": 0.128,
+"label": "TOP 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 0,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_01",
+"kind": "osb",
+"panel": "centre",
+"u": 0.1883,
+"v": 0.128,
+"label": "TOP 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 1,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_02",
+"kind": "osb",
+"panel": "centre",
+"u": 0.209,
+"v": 0.128,
+"label": "TOP 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 2,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_03",
+"kind": "osb",
+"panel": "centre",
+"u": 0.2297,
+"v": 0.128,
+"label": "TOP 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 3,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_04",
+"kind": "osb",
+"panel": "centre",
+"u": 0.2505,
+"v": 0.128,
+"label": "TOP 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 4,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_05",
+"kind": "osb",
+"panel": "centre",
+"u": 0.279,
+"v": 0.0995,
+"label": "RIGHT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 5,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_06",
+"kind": "osb",
+"panel": "centre",
+"u": 0.279,
+"v": 0.0787,
+"label": "RIGHT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 6,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_07",
+"kind": "osb",
+"panel": "centre",
+"u": 0.279,
+"v": 0.058,
+"label": "RIGHT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 7,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_08",
+"kind": "osb",
+"panel": "centre",
+"u": 0.279,
+"v": 0.0373,
+"label": "RIGHT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 8,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_09",
+"kind": "osb",
+"panel": "centre",
+"u": 0.279,
+"v": 0.0165,
+"label": "RIGHT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 9,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_10",
+"kind": "osb",
+"panel": "centre",
+"u": 0.1675,
+"v": -0.012,
+"label": "BOTTOM 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 10,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_11",
+"kind": "osb",
+"panel": "centre",
+"u": 0.1883,
+"v": -0.012,
+"label": "BOTTOM 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 11,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_12",
+"kind": "osb",
+"panel": "centre",
+"u": 0.209,
+"v": -0.012,
+"label": "BOTTOM 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 12,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_13",
+"kind": "osb",
+"panel": "centre",
+"u": 0.2297,
+"v": -0.012,
+"label": "BOTTOM 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 13,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_14",
+"kind": "osb",
+"panel": "centre",
+"u": 0.2505,
+"v": -0.012,
+"label": "BOTTOM 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 14,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_15",
+"kind": "osb",
+"panel": "centre",
+"u": 0.139,
+"v": 0.0995,
+"label": "LEFT 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 15,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_16",
+"kind": "osb",
+"panel": "centre",
+"u": 0.139,
+"v": 0.0787,
+"label": "LEFT 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 16,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_17",
+"kind": "osb",
+"panel": "centre",
+"u": 0.139,
+"v": 0.058,
+"label": "LEFT 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 17,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_18",
+"kind": "osb",
+"panel": "centre",
+"u": 0.139,
+"v": 0.0373,
+"label": "LEFT 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 18,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "osb_R_19",
+"kind": "osb",
+"panel": "centre",
+"u": 0.139,
+"v": 0.0165,
+"label": "LEFT 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"display": "R",
+"index": 19,
+"pivotOut": 0.013,
+"axis": "press"
+},
+{
+"id": "alt_baro",
+"kind": "knob",
+"panel": "centre",
+"u": -0.04,
+"v": -0.08,
+"label": "Altimeter pressure setting",
+"action": null,
+"states": [],
+"r": 0.0085,
+"h": 0.013,
+"angle": 20,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "hdg_set",
+"kind": "knob",
+"panel": "centre",
+"u": 0.04,
+"v": -0.08,
+"label": "Heading to hold: turn it 10 degrees left or right",
+"action": "do:heading",
+"states": [],
+"r": 0.0085,
+"h": 0.013,
+"angle": -30,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "sadi_cage",
+"kind": "push",
+"panel": "centre",
+"u": 0,
+"v": -0.08,
+"label": "Standby attitude: fast erect",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.026,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "btn_gear",
+"kind": "lamp_push",
+"panel": "wingL",
+"u": -0.05,
+"v": 0.07,
+"label": "Landing Gear UP/DOWN [G]",
+"action": "gear",
+"states": [
+"PRESS"
+],
+"w": 0.084,
+"h": 0.058,
+"axis": "press"
+},
+{
+"id": "btn_flap",
+"kind": "lamp_push",
+"panel": "wingL",
+"u": 0,
+"v": 0.006,
+"label": "Blown Flaps / BLC [F / V]",
+"action": "do:flapCycle",
+"states": [
+"PRESS"
+],
+"w": 0.18,
+"h": 0.032,
+"axis": "press"
+},
+{
+"id": "tfr_on",
+"kind": "push",
+"panel": "wingL",
+"u": -0.046,
+"v": -0.049,
+"label": "TFR Autopilot ON/OFF [K]",
+"action": "do:tfrToggle",
+"states": [
+"PRESS"
+],
+"w": 0.076,
+"h": 0.022,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "tfr_alt",
+"kind": "push",
+"panel": "wingL",
+"u": 0.046,
+"v": -0.049,
+"label": "TFR Clearance 100/200/500/1000 ft [Shift+K]",
+"action": "do:tfrClearance",
+"states": [
+"PRESS"
+],
+"w": 0.076,
+"h": 0.022,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "gear_lever",
+"kind": "lever_wheel",
+"panel": "conL",
+"u": 0.036,
+"v": 0.462,
+"label": "Landing Gear Lever [G]",
+"action": "gear",
+"states": [
+"UP",
+"DOWN"
+],
+"axis": "x",
+"travel": 0.5
+},
+{
+"id": "flap_lever",
+"kind": "lever_flap",
+"panel": "conL",
+"u": 0.118,
+"v": 0.462,
+"label": "Blown Flaps Lever (UP/T-O/LAND) [F / V]",
+"action": "do:flapCycle",
+"states": [
+"UP",
+"T-O",
+"LAND"
+],
+"axis": "x",
+"travel": 0.5
+},
+{
+"id": "antiskid",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.038,
+"v": 0.388,
+"label": "Anti-skid",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "nws",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.078,
+"v": 0.388,
+"label": "Nosewheel steering",
+"action": null,
+"states": [
+"LO",
+"HI"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "brake_chute",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.118,
+"v": 0.388,
+"label": "Brake parachute [Shift+Space]",
+"action": "do:brakeChute",
+"states": [
+"STOWED",
+"STREAM"
+],
+"pos": -1,
+"guard": "stripe",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "tfr_master",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.026,
+"v": 0.318,
+"label": "TFR Autopilot ON/OFF [K]",
+"action": "do:tfrToggle",
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "tfr_clearance",
+"kind": "knob",
+"panel": "conL",
+"u": 0.04,
+"v": 0.262,
+"label": "TFR Clearance [Shift+K]",
+"action": "do:tfrClearance",
+"states": [
+"100",
+"200",
+"500",
+"1000"
+],
+"r": 0.0095,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-90,
+-30,
+30,
+90
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "tfr_ride",
+"kind": "knob",
+"panel": "conL",
+"u": 0.118,
+"v": 0.262,
+"label": "TFR Ride Soft/Med/Hard [Shift+L]",
+"action": "do:tfrRide",
+"states": [
+"SOFT",
+"MED",
+"HARD"
+],
+"r": 0.0095,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-60,
+0,
+60
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "stab_pitch",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.034,
+"v": 0.164,
+"label": "Autostabiliser pitch",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "stab_roll",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.078,
+"v": 0.164,
+"label": "Autostabiliser roll",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "stab_yaw",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.122,
+"v": 0.164,
+"label": "Autostabiliser yaw",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "ap_hdg",
+"kind": "push",
+"panel": "conL",
+"u": 0.03,
+"v": 0.116,
+"label": "Autopilot heading hold",
+"action": "do:apHeading",
+"states": [
+"PRESS"
+],
+"w": 0.028,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ap_alt",
+"kind": "push",
+"panel": "conL",
+"u": 0.062,
+"v": 0.116,
+"label": "Autopilot height hold",
+"action": "do:apAltitude",
+"states": [
+"PRESS"
+],
+"w": 0.028,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ap_mach",
+"kind": "push",
+"panel": "conL",
+"u": 0.094,
+"v": 0.116,
+"label": "Autopilot speed hold [Shift+U]",
+"action": "do:apSpeed",
+"states": [
+"PRESS"
+],
+"w": 0.028,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ap_trk",
+"kind": "push",
+"panel": "conL",
+"u": 0.126,
+"v": 0.116,
+"label": "Autopilot route hold",
+"action": "do:apTrack",
+"states": [
+"PRESS"
+],
+"w": 0.028,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "pump_fwd",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.034,
+"v": 0.042,
+"label": "Fuel pump fwd",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "pump_aft",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.078,
+"v": 0.042,
+"label": "Fuel pump aft",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "pump_wing",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.122,
+"v": 0.042,
+"label": "Fuel pump wing",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "xfeed",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.034,
+"v": -0.014,
+"label": "Fuel crossfeed",
+"action": null,
+"states": [
+"SHUT",
+"OPEN"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "fuel_dump",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.078,
+"v": -0.014,
+"label": "Fuel dump",
+"action": null,
+"states": [
+"OFF",
+"DUMP"
+],
+"pos": -1,
+"guard": "red",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "bingo",
+"kind": "knob",
+"panel": "conL",
+"u": 0.122,
+"v": -0.014,
+"label": "Bingo fuel set",
+"action": null,
+"states": [
+"1",
+"3",
+"5"
+],
+"r": 0.0075,
+"h": 0.013,
+"angle": -20,
+"angles": [
+-90,
+0,
+90
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "trim_yaw",
+"kind": "knob",
+"panel": "conL",
+"u": -0.0815,
+"v": -0.075,
+"label": "Rudder trim",
+"action": null,
+"states": [
+"L",
+"R"
+],
+"r": 0.0095,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-60,
+60
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "trim_roll",
+"kind": "knob",
+"panel": "conL",
+"u": -0.0255,
+"v": -0.075,
+"label": "Aileron trim",
+"action": null,
+"states": [
+"L",
+"R"
+],
+"r": 0.0095,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-60,
+60
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "trim_stby",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.0535,
+"v": -0.112,
+"label": "Standby pitch trim",
+"action": null,
+"states": [
+"NU",
+"ND"
+],
+"pos": 0,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "uhf_f1",
+"kind": "knob",
+"panel": "conL",
+"u": -0.055,
+"v": -0.21,
+"label": "UHF frequency digit 1",
+"action": null,
+"states": [],
+"r": 0.0072,
+"h": 0.013,
+"angle": 0,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_f2",
+"kind": "knob",
+"panel": "conL",
+"u": -0.025,
+"v": -0.21,
+"label": "UHF frequency digit 2",
+"action": null,
+"states": [],
+"r": 0.0072,
+"h": 0.013,
+"angle": 50,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_f3",
+"kind": "knob",
+"panel": "conL",
+"u": 0.005,
+"v": -0.21,
+"label": "UHF frequency digit 3",
+"action": null,
+"states": [],
+"r": 0.0072,
+"h": 0.013,
+"angle": 100,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_f4",
+"kind": "knob",
+"panel": "conL",
+"u": 0.035,
+"v": -0.21,
+"label": "UHF frequency digit 4",
+"action": null,
+"states": [],
+"r": 0.0072,
+"h": 0.013,
+"angle": 150,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_mode",
+"kind": "knob",
+"panel": "conL",
+"u": -0.11,
+"v": -0.205,
+"label": "UHF mode",
+"action": null,
+"states": [
+"OFF",
+"T/R",
+"ADF",
+"GRD"
+],
+"r": 0.009,
+"h": 0.013,
+"angle": -30,
+"angles": [
+-90,
+-30,
+30,
+90
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_vol",
+"kind": "knob",
+"panel": "conL",
+"u": 0.108,
+"v": -0.205,
+"label": "UHF volume",
+"action": null,
+"states": [],
+"r": 0.008,
+"h": 0.013,
+"angle": 70,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "uhf_tone",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.07,
+"v": -0.246,
+"label": "UHF tone",
+"action": null,
+"states": [
+"OFF",
+"TONE"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "uhf_sql",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.03,
+"v": -0.246,
+"label": "UHF squelch",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "iff_m1",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.095,
+"v": -0.33,
+"label": "IFF mode 1",
+"action": null,
+"states": [
+"OUT",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "iff_m2",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.059,
+"v": -0.33,
+"label": "IFF mode 2",
+"action": null,
+"states": [
+"OUT",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "iff_m3a",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.023,
+"v": -0.33,
+"label": "IFF mode 3/A",
+"action": null,
+"states": [
+"OUT",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "iff_m4",
+"kind": "toggle",
+"panel": "conL",
+"u": 0.013,
+"v": -0.33,
+"label": "IFF mode 4",
+"action": null,
+"states": [
+"OUT",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "iff_master",
+"kind": "knob",
+"panel": "conL",
+"u": 0.092,
+"v": -0.33,
+"label": "IFF master",
+"action": null,
+"states": [
+"OFF",
+"SBY",
+"NORM",
+"EMER"
+],
+"r": 0.01,
+"h": 0.013,
+"angle": 30,
+"angles": [
+-90,
+-30,
+30,
+90
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "iff_ident",
+"kind": "push",
+"panel": "conL",
+"u": 0.06,
+"v": -0.39,
+"label": "IFF ident",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.04,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "cvr",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.08,
+"v": -0.492,
+"label": "Voice recorder",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "hudcam",
+"kind": "toggle",
+"panel": "conL",
+"u": -0.03,
+"v": -0.492,
+"label": "HUD camera",
+"action": null,
+"states": [
+"OFF",
+"AUTO",
+"ON"
+],
+"pos": 0,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "rec_event",
+"kind": "push",
+"panel": "conL",
+"u": 0.04,
+"v": -0.492,
+"label": "Event marker",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.04,
+"h": 0.022,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "trigger_mode",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.105,
+"v": 0.39,
+"label": "Trigger Mode A-A/A-G",
+"action": "do:triggerToggle",
+"states": [
+"A-A",
+"A-G"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "bay_doors",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.059,
+"v": 0.39,
+"label": "Internal Weapons Bay AUTO/OPEN [D]",
+"action": "do:bayDoors",
+"states": [
+"AUTO",
+"OPEN"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "fuze",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.013,
+"v": 0.39,
+"label": "Bomb Fuze Instant/Delay [Shift+D]",
+"action": "do:fuzeToggle",
+"states": [
+"INST",
+"DLY"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "toss",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.033,
+"v": 0.39,
+"label": "Toss bombing: automatic release [Shift+Enter]",
+"action": "do:tossToggle",
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "wpn_type",
+"kind": "push",
+"panel": "conR",
+"u": -0.104,
+"v": 0.304,
+"label": "Next weapon type",
+"action": "do:weaponAgNext",
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "wpn_ripple",
+"kind": "push",
+"panel": "conR",
+"u": -0.07,
+"v": 0.304,
+"label": "Ripple quantity",
+"action": "do:rippleNext",
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "wpn_intvl",
+"kind": "push",
+"panel": "conR",
+"u": -0.036,
+"v": 0.304,
+"label": "Ripple interval",
+"action": "do:rippleIntervalNext",
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "wpn_tgt",
+"kind": "push",
+"panel": "conR",
+"u": -0.002,
+"v": 0.304,
+"label": "Next ground target",
+"action": "do:targetGroundNext",
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "wpn_near",
+"kind": "push",
+"panel": "conR",
+"u": 0.032,
+"v": 0.304,
+"label": "Closest ground target",
+"action": "do:targetGroundClosest",
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.02,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "sel_jett",
+"kind": "round_push",
+"panel": "conR",
+"u": 0.103,
+"v": 0.304,
+"label": "Jettison the stores on the pylon picked by the PYLON knob",
+"action": "do:jettisonPylon",
+"states": [
+"PRESS"
+],
+"r": 0.0125,
+"col": "red",
+"collar": true,
+"axis": "press"
+},
+{
+"id": "pylon_sel",
+"kind": "knob",
+"panel": "conR",
+"u": 0.098,
+"v": 0.384,
+"label": "Pylon to jettison",
+"action": "do:pylonSelect",
+"states": [
+"LEFT OUTER",
+"LEFT INNER",
+"ALL",
+"RIGHT INNER",
+"RIGHT OUTER"
+],
+"r": 0.0085,
+"h": 0.013,
+"angle": 0,
+"angles": [
+-100,
+-50,
+0,
+50,
+100
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "rwr_pwr",
+"kind": "push",
+"panel": "conR",
+"u": -0.105,
+"v": 0.212,
+"label": "Radar warning pwr",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "rwr_test",
+"kind": "push",
+"panel": "conR",
+"u": -0.071,
+"v": 0.212,
+"label": "Radar warning test",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "rwr_mode",
+"kind": "push",
+"panel": "conR",
+"u": -0.037,
+"v": 0.212,
+"label": "Radar warning mode",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "rwr_pri",
+"kind": "push",
+"panel": "conR",
+"u": -0.003,
+"v": 0.212,
+"label": "Radar warning pri",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.03,
+"h": 0.018,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "jammer",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.095,
+"v": 0.166,
+"label": "Sky Shadow jammer: off, navigator, on [Z]",
+"action": "do:jammerSwitch",
+"states": [
+"OFF",
+"SBY",
+"JAM"
+],
+"pos": 0,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "cm_auto",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.045,
+"v": 0.166,
+"label": "Navigator drops chaff and flares",
+"action": "do:cmAuto",
+"states": [
+"MAN",
+"AUTO"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "cm_jett",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.005,
+"v": 0.166,
+"label": "Flare jettison: six flares at once",
+"action": "do:flareJettison",
+"states": [
+"OFF",
+"JETT"
+],
+"pos": -1,
+"guard": "red",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "cm_prog",
+"kind": "knob",
+"panel": "conR",
+"u": 0.085,
+"v": 0.172,
+"label": "Chaff and flares per press",
+"action": "do:cmProgram",
+"states": [
+"1",
+"2",
+"3",
+"4"
+],
+"r": 0.01,
+"h": 0.013,
+"angle": -30,
+"angles": [
+-90,
+-30,
+30,
+90
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "lt_panel",
+"kind": "knob",
+"panel": "conR",
+"u": -0.11,
+"v": 0.058,
+"label": "Panel lighting",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": -90,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "lt_console",
+"kind": "knob",
+"panel": "conR",
+"u": -0.06,
+"v": 0.058,
+"label": "Console lighting",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": -37,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "lt_flood",
+"kind": "knob",
+"panel": "conR",
+"u": -0.01,
+"v": 0.058,
+"label": "Flood lighting",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": 16,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "lt_warn",
+"kind": "knob",
+"panel": "conR",
+"u": 0.04,
+"v": 0.058,
+"label": "Warning lamp dimmer",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": 69,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "cab_temp",
+"kind": "knob",
+"panel": "conR",
+"u": -0.11,
+"v": 0.014,
+"label": "Cabin temperature",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": -68,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "cab_flow",
+"kind": "knob",
+"panel": "conR",
+"u": -0.06,
+"v": 0.014,
+"label": "Cabin air flow",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": -15,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "suit_temp",
+"kind": "knob",
+"panel": "conR",
+"u": -0.01,
+"v": 0.014,
+"label": "Air-ventilated suit temperature",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": 38,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "g_suit",
+"kind": "knob",
+"panel": "conR",
+"u": 0.04,
+"v": 0.014,
+"label": "Anti-g suit valve",
+"action": null,
+"states": [],
+"r": 0.0088,
+"h": 0.013,
+"angle": 91,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "nav_lights",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.11,
+"v": -0.052,
+"label": "Navigation Lights [N]",
+"action": "do:navLights",
+"states": [
+"OFF",
+"FLASH",
+"STEADY"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "anticoll",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.022,
+"v": -0.052,
+"label": "Anti-collision lights",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "formation",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.052,
+"v": -0.052,
+"label": "Formation lights",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "intake_l",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.108,
+"v": -0.148,
+"label": "Left intake cone",
+"action": null,
+"states": [
+"MAN",
+"AUTO"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "intake_r",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.054,
+"v": -0.148,
+"label": "Right intake cone",
+"action": null,
+"states": [
+"MAN",
+"AUTO"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "anti_ice",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.0,
+"v": -0.148,
+"label": "Ice protection [Shift+I]",
+"action": "do:antiIce",
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "pitot",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.054,
+"v": -0.148,
+"label": "Pitot heat",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "ram_air",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.108,
+"v": -0.148,
+"label": "Ram air",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "gen_l",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.108,
+"v": -0.198,
+"label": "Left alternator",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "gen_r",
+"kind": "toggle",
+"panel": "conR",
+"u": -0.054,
+"v": -0.198,
+"label": "Right alternator",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "batt",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.0,
+"v": -0.198,
+"label": "Battery",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "apu",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.054,
+"v": -0.198,
+"label": "Auxiliary power unit",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "hyd",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.108,
+"v": -0.198,
+"label": "Hydraulic pumps",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "oxy_main",
+"kind": "handwheel",
+"panel": "conR",
+"u": -0.075,
+"v": -0.325,
+"label": "Oxygen main valve",
+"action": null,
+"states": [
+"SHUT",
+"OPEN"
+],
+"r": 0.03,
+"axis": "z"
+},
+{
+"id": "oxy_100",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.01,
+"v": -0.3,
+"label": "Oxygen air mix",
+"action": null,
+"states": [
+"AIRMIX",
+"100%"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "oxy_emerg",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.06,
+"v": -0.3,
+"label": "Oxygen emergency",
+"action": null,
+"states": [
+"NORM",
+"EMERG"
+],
+"pos": -1,
+"guard": "red",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "oxy_test",
+"kind": "toggle",
+"panel": "conR",
+"u": 0.108,
+"v": -0.3,
+"label": "Oxygen flow test",
+"action": null,
+"states": [
+"OFF",
+"TEST"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "canopy_release",
+"kind": "bar_handle",
+"panel": "conR",
+"u": -0.1575,
+"v": 0.185,
+"label": "Canopy emergency release bar",
+"action": null,
+"states": [
+"STOWED",
+"PULL"
+],
+"length": 0.24,
+"axis": "pull"
+},
+{
+"id": "ins_1",
+"kind": "push",
+"panel": "boxR",
+"u": 0.032,
+"v": 0.04,
+"label": "INS key 1",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_2",
+"kind": "push",
+"panel": "boxR",
+"u": 0.057,
+"v": 0.04,
+"label": "INS key 2",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_3",
+"kind": "push",
+"panel": "boxR",
+"u": 0.082,
+"v": 0.04,
+"label": "INS key 3",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_4",
+"kind": "push",
+"panel": "boxR",
+"u": 0.032,
+"v": 0.0195,
+"label": "INS key 4",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_5",
+"kind": "push",
+"panel": "boxR",
+"u": 0.057,
+"v": 0.0195,
+"label": "INS key 5",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_6",
+"kind": "push",
+"panel": "boxR",
+"u": 0.082,
+"v": 0.0195,
+"label": "INS key 6",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_7",
+"kind": "push",
+"panel": "boxR",
+"u": 0.032,
+"v": -0.001,
+"label": "INS key 7",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_8",
+"kind": "push",
+"panel": "boxR",
+"u": 0.057,
+"v": -0.001,
+"label": "INS key 8",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_9",
+"kind": "push",
+"panel": "boxR",
+"u": 0.082,
+"v": -0.001,
+"label": "INS key 9",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_clr",
+"kind": "push",
+"panel": "boxR",
+"u": 0.032,
+"v": -0.0215,
+"label": "INS key CLR",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_0",
+"kind": "push",
+"panel": "boxR",
+"u": 0.057,
+"v": -0.0215,
+"label": "INS key 0",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_ent",
+"kind": "push",
+"panel": "boxR",
+"u": 0.082,
+"v": -0.0215,
+"label": "INS key ENT",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.0205,
+"h": 0.0165,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_mode",
+"kind": "knob",
+"panel": "boxR",
+"u": 0.11,
+"v": 0.02,
+"label": "INS mode",
+"action": null,
+"states": [
+"ALN",
+"NAV"
+],
+"r": 0.0085,
+"h": 0.013,
+"angle": 30,
+"angles": [
+-30,
+30
+],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "ins_pos",
+"kind": "push",
+"panel": "boxR",
+"u": -0.106,
+"v": -0.047,
+"label": "INS page POS",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.027,
+"h": 0.017,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_wpt",
+"kind": "push",
+"panel": "boxR",
+"u": -0.075,
+"v": -0.047,
+"label": "INS page WPT",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.027,
+"h": 0.017,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_wind",
+"kind": "push",
+"panel": "boxR",
+"u": -0.044,
+"v": -0.047,
+"label": "INS page WIND",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.027,
+"h": 0.017,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "ins_fix",
+"kind": "push",
+"panel": "boxR",
+"u": -0.013,
+"v": -0.047,
+"label": "INS page FIX",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.027,
+"h": 0.017,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "throttle_friction",
+"kind": "knob",
+"panel": "quadrant",
+"u": -0.044,
+"v": -0.165,
+"label": "Throttle friction",
+"action": null,
+"states": [],
+"r": 0.008,
+"h": 0.013,
+"angle": 0,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "start_l",
+"kind": "push",
+"panel": "wallL",
+"u": 0.185,
+"v": 0.03,
+"label": "Engine start L",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.036,
+"h": 0.024,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "hp_cock_l",
+"kind": "toggle",
+"panel": "wallL",
+"u": 0.185,
+"v": -0.026,
+"label": "HP fuel cock L",
+"action": null,
+"states": [
+"SHUT",
+"OPEN"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "start_r",
+"kind": "push",
+"panel": "wallL",
+"u": 0.231,
+"v": 0.03,
+"label": "Engine start R",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.036,
+"h": 0.024,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "hp_cock_r",
+"kind": "toggle",
+"panel": "wallL",
+"u": 0.231,
+"v": -0.026,
+"label": "HP fuel cock R",
+"action": null,
+"states": [
+"SHUT",
+"OPEN"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "ignition",
+"kind": "toggle",
+"panel": "wallL",
+"u": 0.292,
+"v": -0.026,
+"label": "Ignition",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "start_master",
+"kind": "toggle",
+"panel": "wallL",
+"u": 0.292,
+"v": 0.032,
+"label": "Start master",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": "red",
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "emerg_gear",
+"kind": "pull",
+"panel": "wallL",
+"u": 0.065,
+"v": 0.01,
+"label": "Emergency gear lowering [G when the gear is jammed]",
+"action": "do:emergencyGear",
+"states": [
+"IN",
+"PULL"
+],
+"w": 0.06,
+"axis": "pull"
+},
+{
+"id": "ics_vol",
+"kind": "knob",
+"panel": "wallL",
+"u": -0.15,
+"v": 0.01,
+"label": "Intercom volume",
+"action": null,
+"states": [],
+"r": 0.01,
+"h": 0.013,
+"angle": 40,
+"angles": [],
+"axis": "z",
+"pivotOut": 0
+},
+{
+"id": "ics_mode",
+"kind": "toggle",
+"panel": "wallL",
+"u": -0.105,
+"v": 0.01,
+"label": "Intercom",
+"action": null,
+"states": [
+"PTT",
+"HOT"
+],
+"pos": 1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "telebrief",
+"kind": "push",
+"panel": "wallL",
+"u": -0.06,
+"v": 0.012,
+"label": "Telebrief",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.034,
+"h": 0.024,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "canopy_jett",
+"kind": "pull",
+"panel": "wallL",
+"u": -0.275,
+"v": -0.01,
+"label": "Canopy jettison",
+"action": null,
+"states": [
+"IN",
+"PULL"
+],
+"w": 0.06,
+"axis": "pull"
+},
+{
+"id": "cb_hud",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.3,
+"v": 0.046,
+"label": "Circuit breaker HUD",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_mfd_l",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.257,
+"v": 0.046,
+"label": "Circuit breaker MFD L",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_mfd_c",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.214,
+"v": 0.046,
+"label": "Circuit breaker MFD C",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_mfd_r",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.171,
+"v": 0.046,
+"label": "Circuit breaker MFD R",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_rwr",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.128,
+"v": 0.046,
+"label": "Circuit breaker RWR",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_ins",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.3,
+"v": 0.0,
+"label": "Circuit breaker INS",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_tfr",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.257,
+"v": 0.0,
+"label": "Circuit breaker TFR",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_uhf",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.214,
+"v": 0.0,
+"label": "Circuit breaker UHF",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_iff",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.171,
+"v": 0.0,
+"label": "Circuit breaker IFF",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_bay",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.128,
+"v": 0.0,
+"label": "Circuit breaker BAY",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_flap",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.3,
+"v": -0.046,
+"label": "Circuit breaker FLAP",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_gear",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.257,
+"v": -0.046,
+"label": "Circuit breaker GEAR",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_trim",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.214,
+"v": -0.046,
+"label": "Circuit breaker TRIM",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_pump",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.171,
+"v": -0.046,
+"label": "Circuit breaker PUMP",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cb_lamp",
+"kind": "breaker",
+"panel": "wallR",
+"u": -0.128,
+"v": -0.046,
+"label": "Circuit breaker LAMP",
+"action": null,
+"states": [
+"OUT",
+"IN"
+],
+"axis": "press"
+},
+{
+"id": "cwp_test",
+"kind": "push",
+"panel": "wallR",
+"u": -0.03,
+"v": 0.01,
+"label": "Warning lamp test",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.042,
+"h": 0.026,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "cwp_dim",
+"kind": "push",
+"panel": "wallR",
+"u": 0.03,
+"v": 0.01,
+"label": "Warning lamp dim",
+"action": null,
+"states": [
+"PRESS"
+],
+"w": 0.042,
+"h": 0.026,
+"depth": 0.004,
+"axis": "press"
+},
+{
+"id": "hold_temp",
+"kind": "toggle",
+"panel": "wallR",
+"u": 0.01,
+"v": -0.04,
+"label": "Intake temperature caption",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"pos": -1,
+"guard": null,
+"pivotOut": 0.005,
+"axis": "x",
+"travel": 0.42
+},
+{
+"id": "canopy_switch",
+"kind": "round_push",
+"panel": "podR",
+"u": 0.034,
+"v": 0.0,
+"label": "Canopy open / close",
+"action": null,
+"states": [
+"PRESS"
+],
+"r": 0.0125,
+"col": "red",
+"collar": true,
+"axis": "press"
+},
+{
+"id": "stick_trim",
+"kind": "stick",
+"panel": null,
+"label": "Pitch and roll trim",
+"action": null,
+"states": [
+"PRESS"
+],
+"parent": "mv_stick",
+"axis": "press"
+},
+{
+"id": "stick_release",
+"kind": "stick",
+"panel": null,
+"label": "Weapon release",
+"action": null,
+"states": [
+"PRESS"
+],
+"parent": "mv_stick",
+"axis": "press"
+},
+{
+"id": "stick_tdc",
+"kind": "stick",
+"panel": null,
+"label": "Display cursor",
+"action": null,
+"states": [
+"PRESS"
+],
+"parent": "mv_stick",
+"axis": "press"
+},
+{
+"id": "stick_ap_cut",
+"kind": "stick",
+"panel": null,
+"label": "Autopilot cut-out",
+"action": null,
+"states": [
+"PRESS"
+],
+"parent": "mv_stick",
+"axis": "press"
+},
+{
+"id": "stick_trigger",
+"kind": "stick",
+"panel": null,
+"label": "Trigger",
+"action": null,
+"states": [
+"PRESS"
+],
+"parent": "mv_stick",
+"axis": "press"
+},
+{
+"id": "stick_brake",
+"kind": "stick",
+"panel": null,
+"label": "Wheel brake lever",
+"action": null,
+"states": [
+"OFF",
+"ON"
+],
+"parent": "mv_stick",
+"axis": "x"
+}
+],
+"mask": [
+[
+[
+-0.17,
+-0.3064,
+-0.6935
+],
+[
+0.17,
+-0.3064,
+-0.6935
+],
+[
+0.17,
+-0.2385,
+-0.7104
+],
+[
+-0.17,
+-0.2385,
+-0.7104
+]
+],
+[
+[
+-0.4866,
+-0.3916,
+-0.5026
+],
+[
+-0.2021,
+-0.2835,
+-0.7065
+],
+[
+-0.2251,
+-0.24,
+-0.7156
+],
+[
+-0.5096,
+-0.3481,
+-0.5117
+]
+],
+[
+[
+0.2021,
+-0.2835,
+-0.7065
+],
+[
+0.4866,
+-0.3916,
+-0.5026
+],
+[
+0.5096,
+-0.3481,
+-0.5117
+],
+[
+0.2251,
+-0.24,
+-0.7156
+]
+],
+[
+[
+-0.3,
+-0.6731,
+-0.7599
+],
+[
+0.3,
+-0.6731,
+-0.7599
+],
+[
+0.3,
+-0.38,
+-0.844
+],
+[
+-0.3,
+-0.38,
+-0.844
+]
+],
+[
+[
+-0.4769,
+-0.6676,
+-0.6518
+],
+[
+-0.3157,
+-0.6676,
+-0.7525
+],
+[
+-0.3393,
+-0.4572,
+-0.7902
+],
+[
+-0.5004,
+-0.4572,
+-0.6895
+]
+],
+[
+[
+0.3157,
+-0.6676,
+-0.7525
+],
+[
+0.4769,
+-0.6676,
+-0.6518
+],
+[
+0.5004,
+-0.4572,
+-0.6895
+],
+[
+0.3393,
+-0.4572,
+-0.7902
+]
+],
+[
+[
+-0.555,
+-0.602,
+0.49
+],
+[
+-0.28,
+-0.602,
+0.49
+],
+[
+-0.28,
+-0.602,
+-0.61
+],
+[
+-0.555,
+-0.602,
+-0.61
+]
+],
+[
+[
+0.28,
+-0.602,
+0.49
+],
+[
+0.555,
+-0.602,
+0.49
+],
+[
+0.555,
+-0.602,
+-0.61
+],
+[
+0.28,
+-0.602,
+-0.61
+]
+],
+[
+[
+0.292,
+-0.5842,
+-0.4584
+],
+[
+0.542,
+-0.5842,
+-0.4584
+],
+[
+0.542,
+-0.5527,
+-0.5846
+],
+[
+0.292,
+-0.5527,
+-0.5846
+]
+],
+[
+[
+-0.197,
+-0.1869,
+-0.7719
+],
+[
+-0.187,
+-0.1869,
+-0.7719
+],
+[
+-0.187,
+-0.1461,
+-0.782
+],
+[
+-0.197,
+-0.1461,
+-0.782
+]
+],
+[
+[
+-0.5615,
+-0.395,
+0.5
+],
+[
+-0.545,
+-0.395,
+0.2
+],
+[
+-0.575,
+-1.12,
+0.2
+],
+[
+-0.5915,
+-1.12,
+0.5
+]
+],
+[
+[
+-0.545,
+-0.395,
+0.2
+],
+[
+-0.523,
+-0.395,
+-0.2
+],
+[
+-0.553,
+-1.12,
+-0.2
+],
+[
+-0.575,
+-1.12,
+0.2
+]
+],
+[
+[
+-0.523,
+-0.395,
+-0.2
+],
+[
+-0.509,
+-0.395,
+-0.34
+],
+[
+-0.539,
+-1.12,
+-0.34
+],
+[
+-0.553,
+-1.12,
+-0.2
+]
+],
+[
+[
+-0.509,
+-0.395,
+-0.34
+],
+[
+-0.512,
+-0.395,
+-0.42
+],
+[
+-0.542,
+-1.12,
+-0.42
+],
+[
+-0.539,
+-1.12,
+-0.34
+]
+],
+[
+[
+-0.512,
+-0.395,
+-0.42
+],
+[
+-0.512,
+-0.395,
+-0.7
+],
+[
+-0.542,
+-1.12,
+-0.7
+],
+[
+-0.542,
+-1.12,
+-0.42
+]
+],
+[
+[
+-0.512,
+-0.395,
+-0.7
+],
+[
+-0.392,
+-0.395,
+-1.0
+],
+[
+-0.422,
+-1.12,
+-1.0
+],
+[
+-0.542,
+-1.12,
+-0.7
+]
+],
+[
+[
+-0.392,
+-0.395,
+-1.0
+],
+[
+-0.32,
+-0.395,
+-1.18
+],
+[
+-0.35,
+-1.12,
+-1.18
+],
+[
+-0.422,
+-1.12,
+-1.0
+]
+],
+[
+[
+0.5615,
+-0.395,
+0.5
+],
+[
+0.545,
+-0.395,
+0.2
+],
+[
+0.575,
+-1.12,
+0.2
+],
+[
+0.5915,
+-1.12,
+0.5
+]
+],
+[
+[
+0.545,
+-0.395,
+0.2
+],
+[
+0.523,
+-0.395,
+-0.2
+],
+[
+0.553,
+-1.12,
+-0.2
+],
+[
+0.575,
+-1.12,
+0.2
+]
+],
+[
+[
+0.523,
+-0.395,
+-0.2
+],
+[
+0.509,
+-0.395,
+-0.34
+],
+[
+0.539,
+-1.12,
+-0.34
+],
+[
+0.553,
+-1.12,
+-0.2
+]
+],
+[
+[
+0.509,
+-0.395,
+-0.34
+],
+[
+0.512,
+-0.395,
+-0.42
+],
+[
+0.542,
+-1.12,
+-0.42
+],
+[
+0.539,
+-1.12,
+-0.34
+]
+],
+[
+[
+0.512,
+-0.395,
+-0.42
+],
+[
+0.512,
+-0.395,
+-0.7
+],
+[
+0.542,
+-1.12,
+-0.7
+],
+[
+0.542,
+-1.12,
+-0.42
+]
+],
+[
+[
+0.512,
+-0.395,
+-0.7
+],
+[
+0.392,
+-0.395,
+-1.0
+],
+[
+0.422,
+-1.12,
+-1.0
+],
+[
+0.542,
+-1.12,
+-0.7
+]
+],
+[
+[
+0.392,
+-0.395,
+-1.0
+],
+[
+0.32,
+-0.395,
+-1.18
+],
+[
+0.35,
+-1.12,
+-1.18
+],
+[
+0.422,
+-1.12,
+-1.0
+]
+],
+[
+[
+-0.56,
+-1.14,
+0.5
+],
+[
+0.56,
+-1.14,
+0.5
+],
+[
+0.56,
+-1.14,
+-1.18
+],
+[
+-0.56,
+-1.14,
+-1.18
+]
+],
+[
+[
+-0.33,
+-1.14,
+-1.19
+],
+[
+0.33,
+-1.14,
+-1.19
+],
+[
+0.33,
+-0.5,
+-1.19
+],
+[
+-0.33,
+-0.5,
+-1.19
+]
+],
+[
+[
+-0.4855,
+-0.4694,
+-0.36
+],
+[
+-0.4857,
+-0.4411,
+-0.36
+],
+[
+-0.5157,
+-0.4413,
+-0.36
+],
+[
+-0.5155,
+-0.4697,
+-0.36
+]
+],
+[
+[
+-0.4857,
+-0.4411,
+-0.36
+],
+[
+-0.486,
+-0.4129,
+-0.36
+],
+[
+-0.516,
+-0.4131,
+-0.36
+],
+[
+-0.5157,
+-0.4413,
+-0.36
+]
+],
+[
+[
+-0.486,
+-0.4129,
+-0.36
+],
+[
+-0.4861,
+-0.3852,
+-0.36
+],
+[
+-0.5161,
+-0.3851,
+-0.36
+],
+[
+-0.516,
+-0.4131,
+-0.36
+]
+],
+[
+[
+-0.4861,
+-0.3852,
+-0.36
+],
+[
+-0.4859,
+-0.3576,
+-0.36
+],
+[
+-0.5159,
+-0.3572,
+-0.36
+],
+[
+-0.5161,
+-0.3851,
+-0.36
+]
+],
+[
+[
+-0.4859,
+-0.3576,
+-0.36
+],
+[
+-0.4853,
+-0.3297,
+-0.36
+],
+[
+-0.5153,
+-0.3291,
+-0.36
+],
+[
+-0.5159,
+-0.3572,
+-0.36
+]
+],
+[
+[
+-0.4853,
+-0.3297,
+-0.36
+],
+[
+-0.4847,
+-0.3015,
+-0.36
+],
+[
+-0.5147,
+-0.3009,
+-0.36
+],
+[
+-0.5153,
+-0.3291,
+-0.36
+]
+],
+[
+[
+-0.4847,
+-0.3015,
+-0.36
+],
+[
+-0.4841,
+-0.2733,
+-0.36
+],
+[
+-0.5141,
+-0.2726,
+-0.36
+],
+[
+-0.5147,
+-0.3009,
+-0.36
+]
+],
+[
+[
+-0.4841,
+-0.2733,
+-0.36
+],
+[
+-0.4834,
+-0.2455,
+-0.36
+],
+[
+-0.5134,
+-0.2446,
+-0.36
+],
+[
+-0.5141,
+-0.2726,
+-0.36
+]
+],
+[
+[
+-0.4834,
+-0.2455,
+-0.36
+],
+[
+-0.4825,
+-0.218,
+-0.36
+],
+[
+-0.5124,
+-0.2167,
+-0.36
+],
+[
+-0.5134,
+-0.2446,
+-0.36
+]
+],
+[
+[
+-0.4825,
+-0.218,
+-0.36
+],
+[
+-0.4811,
+-0.191,
+-0.36
+],
+[
+-0.511,
+-0.1891,
+-0.36
+],
+[
+-0.5124,
+-0.2167,
+-0.36
+]
+],
+[
+[
+-0.4811,
+-0.191,
+-0.36
+],
+[
+-0.4792,
+-0.1649,
+-0.36
+],
+[
+-0.5091,
+-0.1621,
+-0.36
+],
+[
+-0.511,
+-0.1891,
+-0.36
+]
+],
+[
+[
+-0.4792,
+-0.1649,
+-0.36
+],
+[
+-0.4762,
+-0.1397,
+-0.36
+],
+[
+-0.5059,
+-0.1356,
+-0.36
+],
+[
+-0.5091,
+-0.1621,
+-0.36
+]
+],
+[
+[
+-0.4762,
+-0.1397,
+-0.36
+],
+[
+-0.4723,
+-0.1153,
+-0.36
+],
+[
+-0.5018,
+-0.1096,
+-0.36
+],
+[
+-0.5059,
+-0.1356,
+-0.36
+]
+],
+[
+[
+-0.4723,
+-0.1153,
+-0.36
+],
+[
+-0.4671,
+-0.0925,
+-0.36
+],
+[
+-0.496,
+-0.0846,
+-0.36
+],
+[
+-0.5018,
+-0.1096,
+-0.36
+]
+],
+[
+[
+-0.4671,
+-0.0925,
+-0.36
+],
+[
+-0.4599,
+-0.0697,
+-0.36
+],
+[
+-0.4883,
+-0.0599,
+-0.36
+],
+[
+-0.496,
+-0.0846,
+-0.36
+]
+],
+[
+[
+-0.4599,
+-0.0697,
+-0.36
+],
+[
+-0.451,
+-0.046,
+-0.36
+],
+[
+-0.4789,
+-0.035,
+-0.36
+],
+[
+-0.4883,
+-0.0599,
+-0.36
+]
+],
+[
+[
+-0.451,
+-0.046,
+-0.36
+],
+[
+-0.441,
+-0.0221,
+-0.36
+],
+[
+-0.4685,
+-0.01,
+-0.36
+],
+[
+-0.4789,
+-0.035,
+-0.36
+]
+],
+[
+[
+-0.441,
+-0.0221,
+-0.36
+],
+[
+-0.4302,
+0.0016,
+-0.36
+],
+[
+-0.4572,
+0.0146,
+-0.36
+],
+[
+-0.4685,
+-0.01,
+-0.36
+]
+],
+[
+[
+-0.4302,
+0.0016,
+-0.36
+],
+[
+-0.4186,
+0.0249,
+-0.36
+],
+[
+-0.4452,
+0.0388,
+-0.36
+],
+[
+-0.4572,
+0.0146,
+-0.36
+]
+],
+[
+[
+-0.4186,
+0.0249,
+-0.36
+],
+[
+-0.4062,
+0.0476,
+-0.36
+],
+[
+-0.4323,
+0.0624,
+-0.36
+],
+[
+-0.4452,
+0.0388,
+-0.36
+]
+],
+[
+[
+-0.4062,
+0.0476,
+-0.36
+],
+[
+-0.3934,
+0.0693,
+-0.36
+],
+[
+-0.4187,
+0.0853,
+-0.36
+],
+[
+-0.4323,
+0.0624,
+-0.36
+]
+],
+[
+[
+-0.3934,
+0.0693,
+-0.36
+],
+[
+-0.3796,
+0.0898,
+-0.36
+],
+[
+-0.404,
+0.1072,
+-0.36
+],
+[
+-0.4187,
+0.0853,
+-0.36
+]
+],
+[
+[
+-0.3796,
+0.0898,
+-0.36
+],
+[
+-0.3645,
+0.1098,
+-0.36
+],
+[
+-0.3881,
+0.1284,
+-0.36
+],
+[
+-0.404,
+0.1072,
+-0.36
+]
+],
+[
+[
+-0.3645,
+0.1098,
+-0.36
+],
+[
+-0.3483,
+0.1295,
+-0.36
+],
+[
+-0.3711,
+0.149,
+-0.36
+],
+[
+-0.3881,
+0.1284,
+-0.36
+]
+],
+[
+[
+-0.3483,
+0.1295,
+-0.36
+],
+[
+-0.3311,
+0.1487,
+-0.36
+],
+[
+-0.3531,
+0.1691,
+-0.36
+],
+[
+-0.3711,
+0.149,
+-0.36
+]
+],
+[
+[
+-0.3311,
+0.1487,
+-0.36
+],
+[
+-0.3132,
+0.1674,
+-0.36
+],
+[
+-0.3345,
+0.1886,
+-0.36
+],
+[
+-0.3531,
+0.1691,
+-0.36
+]
+],
+[
+[
+-0.3132,
+0.1674,
+-0.36
+],
+[
+-0.2952,
+0.1849,
+-0.36
+],
+[
+-0.3154,
+0.207,
+-0.36
+],
+[
+-0.3345,
+0.1886,
+-0.36
+]
+],
+[
+[
+-0.2952,
+0.1849,
+-0.36
+],
+[
+-0.2767,
+0.2007,
+-0.36
+],
+[
+-0.2956,
+0.2241,
+-0.36
+],
+[
+-0.3154,
+0.207,
+-0.36
+]
+],
+[
+[
+-0.2767,
+0.2007,
+-0.36
+],
+[
+-0.257,
+0.2158,
+-0.36
+],
+[
+-0.2746,
+0.2401,
+-0.36
+],
+[
+-0.2956,
+0.2241,
+-0.36
+]
+],
+[
+[
+-0.257,
+0.2158,
+-0.36
+],
+[
+-0.2357,
+0.2305,
+-0.36
+],
+[
+-0.2524,
+0.2554,
+-0.36
+],
+[
+-0.2746,
+0.2401,
+-0.36
+]
+],
+[
+[
+-0.2357,
+0.2305,
+-0.36
+],
+[
+-0.2126,
+0.2454,
+-0.36
+],
+[
+-0.2309,
+0.2692,
+-0.36
+],
+[
+-0.2524,
+0.2554,
+-0.36
+]
+],
+[
+[
+-0.2126,
+0.2454,
+-0.36
+],
+[
+-0.2063,
+0.2528,
+-0.36
+],
+[
+-0.2156,
+0.2813,
+-0.36
+],
+[
+-0.2309,
+0.2692,
+-0.36
+]
+],
+[
+[
+-0.2063,
+0.2528,
+-0.36
+],
+[
+-0.1962,
+0.2507,
+-0.36
+],
+[
+-0.1948,
+0.2807,
+-0.36
+],
+[
+-0.2156,
+0.2813,
+-0.36
+]
+],
+[
+[
+-0.1962,
+0.2507,
+-0.36
+],
+[
+-0.1693,
+0.2512,
+-0.36
+],
+[
+-0.1696,
+0.2812,
+-0.36
+],
+[
+-0.1948,
+0.2807,
+-0.36
+]
+],
+[
+[
+-0.1693,
+0.2512,
+-0.36
+],
+[
+-0.1416,
+0.2513,
+-0.36
+],
+[
+-0.1416,
+0.2813,
+-0.36
+],
+[
+-0.1696,
+0.2812,
+-0.36
+]
+],
+[
+[
+-0.1416,
+0.2513,
+-0.36
+],
+[
+-0.1136,
+0.2512,
+-0.36
+],
+[
+-0.1135,
+0.2812,
+-0.36
+],
+[
+-0.1416,
+0.2813,
+-0.36
+]
+],
+[
+[
+-0.1136,
+0.2512,
+-0.36
+],
+[
+-0.0854,
+0.251,
+-0.36
+],
+[
+-0.0852,
+0.281,
+-0.36
+],
+[
+-0.1135,
+0.2812,
+-0.36
+]
+],
+[
+[
+-0.0854,
+0.251,
+-0.36
+],
+[
+-0.0572,
+0.2508,
+-0.36
+],
+[
+-0.057,
+0.2808,
+-0.36
+],
+[
+-0.0852,
+0.281,
+-0.36
+]
+],
+[
+[
+-0.0572,
+0.2508,
+-0.36
+],
+[
+-0.0288,
+0.2506,
+-0.36
+],
+[
+-0.0286,
+0.2806,
+-0.36
+],
+[
+-0.057,
+0.2808,
+-0.36
+]
+],
+[
+[
+-0.0288,
+0.2506,
+-0.36
+],
+[
+0.0,
+0.2504,
+-0.36
+],
+[
+0.0,
+0.2804,
+-0.36
+],
+[
+-0.0286,
+0.2806,
+-0.36
+]
+],
+[
+[
+0.0,
+0.2504,
+-0.36
+],
+[
+0.0288,
+0.2506,
+-0.36
+],
+[
+0.0286,
+0.2806,
+-0.36
+],
+[
+0.0,
+0.2804,
+-0.36
+]
+],
+[
+[
+0.0288,
+0.2506,
+-0.36
+],
+[
+0.0572,
+0.2508,
+-0.36
+],
+[
+0.057,
+0.2808,
+-0.36
+],
+[
+0.0286,
+0.2806,
+-0.36
+]
+],
+[
+[
+0.0572,
+0.2508,
+-0.36
+],
+[
+0.0854,
+0.251,
+-0.36
+],
+[
+0.0852,
+0.281,
+-0.36
+],
+[
+0.057,
+0.2808,
+-0.36
+]
+],
+[
+[
+0.0854,
+0.251,
+-0.36
+],
+[
+0.1136,
+0.2512,
+-0.36
+],
+[
+0.1135,
+0.2812,
+-0.36
+],
+[
+0.0852,
+0.281,
+-0.36
+]
+],
+[
+[
+0.1136,
+0.2512,
+-0.36
+],
+[
+0.1416,
+0.2513,
+-0.36
+],
+[
+0.1416,
+0.2813,
+-0.36
+],
+[
+0.1135,
+0.2812,
+-0.36
+]
+],
+[
+[
+0.1416,
+0.2513,
+-0.36
+],
+[
+0.1693,
+0.2512,
+-0.36
+],
+[
+0.1696,
+0.2812,
+-0.36
+],
+[
+0.1416,
+0.2813,
+-0.36
+]
+],
+[
+[
+0.1693,
+0.2512,
+-0.36
+],
+[
+0.1962,
+0.2507,
+-0.36
+],
+[
+0.1948,
+0.2807,
+-0.36
+],
+[
+0.1696,
+0.2812,
+-0.36
+]
+],
+[
+[
+0.1962,
+0.2507,
+-0.36
+],
+[
+0.2063,
+0.2528,
+-0.36
+],
+[
+0.2156,
+0.2813,
+-0.36
+],
+[
+0.1948,
+0.2807,
+-0.36
+]
+],
+[
+[
+0.2063,
+0.2528,
+-0.36
+],
+[
+0.2126,
+0.2454,
+-0.36
+],
+[
+0.2309,
+0.2692,
+-0.36
+],
+[
+0.2156,
+0.2813,
+-0.36
+]
+],
+[
+[
+0.2126,
+0.2454,
+-0.36
+],
+[
+0.2357,
+0.2305,
+-0.36
+],
+[
+0.2524,
+0.2554,
+-0.36
+],
+[
+0.2309,
+0.2692,
+-0.36
+]
+],
+[
+[
+0.2357,
+0.2305,
+-0.36
+],
+[
+0.257,
+0.2158,
+-0.36
+],
+[
+0.2746,
+0.2401,
+-0.36
+],
+[
+0.2524,
+0.2554,
+-0.36
+]
+],
+[
+[
+0.257,
+0.2158,
+-0.36
+],
+[
+0.2767,
+0.2007,
+-0.36
+],
+[
+0.2956,
+0.2241,
+-0.36
+],
+[
+0.2746,
+0.2401,
+-0.36
+]
+],
+[
+[
+0.2767,
+0.2007,
+-0.36
+],
+[
+0.2952,
+0.1849,
+-0.36
+],
+[
+0.3154,
+0.207,
+-0.36
+],
+[
+0.2956,
+0.2241,
+-0.36
+]
+],
+[
+[
+0.2952,
+0.1849,
+-0.36
+],
+[
+0.3132,
+0.1674,
+-0.36
+],
+[
+0.3345,
+0.1886,
+-0.36
+],
+[
+0.3154,
+0.207,
+-0.36
+]
+],
+[
+[
+0.3132,
+0.1674,
+-0.36
+],
+[
+0.3311,
+0.1487,
+-0.36
+],
+[
+0.3531,
+0.1691,
+-0.36
+],
+[
+0.3345,
+0.1886,
+-0.36
+]
+],
+[
+[
+0.3311,
+0.1487,
+-0.36
+],
+[
+0.3483,
+0.1295,
+-0.36
+],
+[
+0.3711,
+0.149,
+-0.36
+],
+[
+0.3531,
+0.1691,
+-0.36
+]
+],
+[
+[
+0.3483,
+0.1295,
+-0.36
+],
+[
+0.3645,
+0.1098,
+-0.36
+],
+[
+0.3881,
+0.1284,
+-0.36
+],
+[
+0.3711,
+0.149,
+-0.36
+]
+],
+[
+[
+0.3645,
+0.1098,
+-0.36
+],
+[
+0.3796,
+0.0898,
+-0.36
+],
+[
+0.404,
+0.1072,
+-0.36
+],
+[
+0.3881,
+0.1284,
+-0.36
+]
+],
+[
+[
+0.3796,
+0.0898,
+-0.36
+],
+[
+0.3934,
+0.0693,
+-0.36
+],
+[
+0.4187,
+0.0853,
+-0.36
+],
+[
+0.404,
+0.1072,
+-0.36
+]
+],
+[
+[
+0.3934,
+0.0693,
+-0.36
+],
+[
+0.4062,
+0.0476,
+-0.36
+],
+[
+0.4323,
+0.0624,
+-0.36
+],
+[
+0.4187,
+0.0853,
+-0.36
+]
+],
+[
+[
+0.4062,
+0.0476,
+-0.36
+],
+[
+0.4186,
+0.0249,
+-0.36
+],
+[
+0.4452,
+0.0388,
+-0.36
+],
+[
+0.4323,
+0.0624,
+-0.36
+]
+],
+[
+[
+0.4186,
+0.0249,
+-0.36
+],
+[
+0.4302,
+0.0016,
+-0.36
+],
+[
+0.4572,
+0.0146,
+-0.36
+],
+[
+0.4452,
+0.0388,
+-0.36
+]
+],
+[
+[
+0.4302,
+0.0016,
+-0.36
+],
+[
+0.441,
+-0.0221,
+-0.36
+],
+[
+0.4685,
+-0.01,
+-0.36
+],
+[
+0.4572,
+0.0146,
+-0.36
+]
+],
+[
+[
+0.441,
+-0.0221,
+-0.36
+],
+[
+0.451,
+-0.046,
+-0.36
+],
+[
+0.4789,
+-0.035,
+-0.36
+],
+[
+0.4685,
+-0.01,
+-0.36
+]
+],
+[
+[
+0.451,
+-0.046,
+-0.36
+],
+[
+0.4599,
+-0.0697,
+-0.36
+],
+[
+0.4883,
+-0.0599,
+-0.36
+],
+[
+0.4789,
+-0.035,
+-0.36
+]
+],
+[
+[
+0.4599,
+-0.0697,
+-0.36
+],
+[
+0.4671,
+-0.0925,
+-0.36
+],
+[
+0.496,
+-0.0846,
+-0.36
+],
+[
+0.4883,
+-0.0599,
+-0.36
+]
+],
+[
+[
+0.4671,
+-0.0925,
+-0.36
+],
+[
+0.4723,
+-0.1153,
+-0.36
+],
+[
+0.5018,
+-0.1096,
+-0.36
+],
+[
+0.496,
+-0.0846,
+-0.36
+]
+],
+[
+[
+0.4723,
+-0.1153,
+-0.36
+],
+[
+0.4762,
+-0.1397,
+-0.36
+],
+[
+0.5059,
+-0.1356,
+-0.36
+],
+[
+0.5018,
+-0.1096,
+-0.36
+]
+],
+[
+[
+0.4762,
+-0.1397,
+-0.36
+],
+[
+0.4792,
+-0.1649,
+-0.36
+],
+[
+0.5091,
+-0.1621,
+-0.36
+],
+[
+0.5059,
+-0.1356,
+-0.36
+]
+],
+[
+[
+0.4792,
+-0.1649,
+-0.36
+],
+[
+0.4811,
+-0.191,
+-0.36
+],
+[
+0.511,
+-0.1891,
+-0.36
+],
+[
+0.5091,
+-0.1621,
+-0.36
+]
+],
+[
+[
+0.4811,
+-0.191,
+-0.36
+],
+[
+0.4825,
+-0.218,
+-0.36
+],
+[
+0.5124,
+-0.2167,
+-0.36
+],
+[
+0.511,
+-0.1891,
+-0.36
+]
+],
+[
+[
+0.4825,
+-0.218,
+-0.36
+],
+[
+0.4834,
+-0.2455,
+-0.36
+],
+[
+0.5134,
+-0.2446,
+-0.36
+],
+[
+0.5124,
+-0.2167,
+-0.36
+]
+],
+[
+[
+0.4834,
+-0.2455,
+-0.36
+],
+[
+0.4841,
+-0.2733,
+-0.36
+],
+[
+0.5141,
+-0.2726,
+-0.36
+],
+[
+0.5134,
+-0.2446,
+-0.36
+]
+],
+[
+[
+0.4841,
+-0.2733,
+-0.36
+],
+[
+0.4847,
+-0.3015,
+-0.36
+],
+[
+0.5147,
+-0.3009,
+-0.36
+],
+[
+0.5141,
+-0.2726,
+-0.36
+]
+],
+[
+[
+0.4847,
+-0.3015,
+-0.36
+],
+[
+0.4853,
+-0.3297,
+-0.36
+],
+[
+0.5153,
+-0.3291,
+-0.36
+],
+[
+0.5147,
+-0.3009,
+-0.36
+]
+],
+[
+[
+0.4853,
+-0.3297,
+-0.36
+],
+[
+0.4859,
+-0.3576,
+-0.36
+],
+[
+0.5159,
+-0.3572,
+-0.36
+],
+[
+0.5153,
+-0.3291,
+-0.36
+]
+],
+[
+[
+0.4859,
+-0.3576,
+-0.36
+],
+[
+0.4861,
+-0.3852,
+-0.36
+],
+[
+0.5161,
+-0.3851,
+-0.36
+],
+[
+0.5159,
+-0.3572,
+-0.36
+]
+],
+[
+[
+0.4861,
+-0.3852,
+-0.36
+],
+[
+0.486,
+-0.4129,
+-0.36
+],
+[
+0.516,
+-0.4131,
+-0.36
+],
+[
+0.5161,
+-0.3851,
+-0.36
+]
+],
+[
+[
+0.486,
+-0.4129,
+-0.36
+],
+[
+0.4857,
+-0.4411,
+-0.36
+],
+[
+0.5157,
+-0.4413,
+-0.36
+],
+[
+0.516,
+-0.4131,
+-0.36
+]
+],
+[
+[
+0.4857,
+-0.4411,
+-0.36
+],
+[
+0.4855,
+-0.4694,
+-0.36
+],
+[
+0.5155,
+-0.4697,
+-0.36
+],
+[
+0.5157,
+-0.4413,
+-0.36
+]
+]
+]
+}

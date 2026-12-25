@@ -25,7 +25,12 @@ const F0_WET = 0.05;
  *  `mirror`: 0 to 1, how much of this pixel is standing water or a wet film.
  * Returns vec4(colour to add, replace weight 0 to 1). The colour is already scaled by the Fresnel term and `mirror`.
  */
-export const wetGroundReflection = Fn(([rel, n, mirror]: [TslVal, TslVal, TslVal]) => {
+export const wetGroundReflection = Fn(([relIn, nIn, mirrorIn]: [TslVal, TslVal, TslVal]) => {
+  // Work the inputs out here, before the `If`. three.js writes a shared value where it is first needed: left to the block below, the surface
+  // normal was only ever set on wet ground, and the rest of the material's lighting read an unset one on dry ground (blotchy runways).
+  const rel = relIn.toVar();
+  const n = nIn.toVar();
+  const mirror = mirrorIn.toVar();
   const out = vec4(0.0).toVar();
   If(wetReflUniforms.on.greaterThan(0.5).and(seaReflUniforms.on.greaterThan(0.5)).and(mirror.greaterThan(0.02)), () => {
     const v = normalize(rel);

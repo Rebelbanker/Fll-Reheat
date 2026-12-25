@@ -47,6 +47,8 @@ export class InstrumentAtlas {
   gMin = 1;
   /** The master caution lamp latches on when a new caution appears, until it is pressed. */
   masterCaution = false;
+  /** Lamp test: every warning light shines until this time (ms). */
+  lampTestUntil = -1;
   private litBefore = new Set<string>();
   private primed = false;
   lights: Light[] = [];
@@ -83,7 +85,7 @@ export class InstrumentAtlas {
       this.gMax = Math.max(this.gMax, s.data.nz);
       this.gMin = Math.min(this.gMin, s.data.nz);
     }
-    this.lights = cautionLights(s, c.spec);
+    this.lights = cautionLights(s, c.spec, c.systems?.faults);
     // A caution that comes on lights the master caution; the ones already on when the flight starts do not.
     if (this.primed) {
       for (const l of this.lights) {
@@ -119,15 +121,15 @@ export class InstrumentAtlas {
     region('ins', (w, h) => this.ins(c, w, h));
     region('gear', (w, h) => this.gear(c, w, h));
     region('flap', (w, h) => this.flap(c, w, h));
-    region('mcaution', (w, h) => this.lamp(w, h, ['MASTER', 'CAUTION'], '#ffb020', this.masterCaution && Math.floor(c.now / 400) % 2 === 0));
+    region('mcaution', (w, h) => this.lamp(w, h, ['MASTER', 'CAUTION'], '#ffb020', c.now < this.lampTestUntil || (this.masterCaution && Math.floor(c.now / 400) % 2 === 0)));
     const anyFire = Boolean(c.bomber?.anyFire);
     const fireFlash = anyFire && Math.floor(c.now / 260) % 2 === 0;
     const rwrLaunch = Boolean(c.avionicsData?.rwr.threats.some((th) => th.level === 'launch'));
     const warn = this.lights.some((l) => l.on && l.level === 'warning') || anyFire || rwrLaunch;
-    region('mwarn', (w, h) => this.lamp(w, h, ['MASTER', 'WARNING'], '#ff3a2a', warn && Math.floor(c.now / 300) % 2 === 0));
+    region('mwarn', (w, h) => this.lamp(w, h, ['MASTER', 'WARNING'], '#ff3a2a', c.now < this.lampTestUntil || (warn && Math.floor(c.now / 300) % 2 === 0)));
     region('aoaidx', (w, h) => this.aoaIndexer(c, w, h));
-    region('firel', (w, h) => this.lamp(w, h, [c.spec.id === 'tsr2' ? 'ENG FIRE' : 'L FIRE'], '#ff3a2a', fireFlash));
-    region('firer', (w, h) => this.lamp(w, h, ['R FIRE'], '#ff3a2a', fireFlash));
+    region('firel', (w, h) => this.lamp(w, h, [c.spec.id === 'tsr2' ? 'ENG FIRE' : 'L FIRE'], '#ff3a2a', fireFlash || c.now < this.lampTestUntil));
+    region('firer', (w, h) => this.lamp(w, h, ['R FIRE'], '#ff3a2a', fireFlash || c.now < this.lampTestUntil));
     this.texture.needsUpdate = true;
   }
 
@@ -511,33 +513,43 @@ export class InstrumentAtlas {
     const tfrOffLow = Boolean(b && !b.tfr.switchOn && !c.s.data.weightOnWheels && c.s.data.altitudeAgl < 450);
     const tfrFlyUp = b?.tfr.mode === 'flyup';
     const bayOpen = Boolean(b && (b.bayDoor > 0.05 || b.bayCommand === 'open'));
-    const damaged = Boolean(c.damage && c.damage.length > 0);
     const blcOn = c.s.flapPos >= 0.4 && c.s.engines.some((e) => e.thrustN > 2000);
     const isTsr2 = c.spec.id === 'tsr2';
-    const ecmOn = Boolean(c.avionicsData?.rwr.ecmOn);
-    const radarStt = c.avionicsData?.radar.mode === 'STT';
+    const icingSev = c.s.data.icingSeverity;
+    const fault = (id: string): boolean => Boolean(c.systems?.faults.has(id));
+    const test = c.now < this.lampTestUntil;
+    // Top: what to act on now. Then what is broken, a row for each: engines and fuel, hydraulics and gear, displays and ice. Bottom: switches left on.
     const tiles: Array<{ label: string; on: boolean; tone: 'red' | 'amber' | 'green'; blink?: boolean }> = [
-      { label: 'ENG FIRE', on: Boolean(b?.anyFire), tone: 'red', blink: true },
-      { label: 'LOW FUEL', on: lowFuel, tone: c.s.fuelKg < 900 ? 'red' : 'amber', blink: c.s.fuelKg < 900 },
+      { label: 'FIRE', on: Boolean(b?.anyFire), tone: 'red', blink: true },
+      { label: rwrLaunch ? 'MISSILE' : 'RWR LOCK', on: rwrLock, tone: 'red', blink: rwrLaunch },
       isTsr2
         ? { label: tfrFlyUp ? 'FLY UP' : 'TFR OFF', on: tfrFlyUp || tfrOffLow, tone: tfrFlyUp ? 'red' : 'amber', blink: tfrFlyUp }
-        : { label: 'ECM JAM', on: ecmOn, tone: 'amber' },
-      { label: rwrLaunch ? 'MSL LNCH' : 'RWR LOCK', on: rwrLock, tone: 'red', blink: rwrLaunch },
+        : { label: 'ECM JAM', on: Boolean(c.avionicsData?.rwr.ecmOn), tone: 'amber' },
+      { label: 'L ENGINE', on: fault('eng_l'), tone: 'red' },
+      { label: 'R ENGINE', on: fault('eng_r'), tone: 'red' },
+      { label: fault('leak') ? 'FUEL LEAK' : 'LOW FUEL', on: fault('leak') || lowFuel, tone: c.s.fuelKg < 900 ? 'red' : 'amber', blink: c.s.fuelKg < 900 },
+      { label: 'HYD 1', on: fault('hyd_1'), tone: 'amber' },
+      { label: 'HYD 2', on: fault('hyd_2'), tone: 'amber' },
+      { label: 'GEAR JAM', on: fault('gear_jam'), tone: 'red' },
+      { label: 'DISPLAY', on: fault('display'), tone: 'amber' },
+      { label: 'CONTROLS', on: Boolean(c.damage?.some((w) => w.startsWith('CONTROLS'))), tone: 'amber' },
+      icingSev > 0.08
+        ? { label: 'ICE', on: true, tone: icingSev > 0.45 ? 'red' : 'amber', blink: icingSev > 0.45 }
+        : { label: 'ICE PROT', on: Boolean(c.systems?.iceProtection), tone: 'green' },
       isTsr2
         ? { label: 'BAY OPEN', on: bayOpen, tone: 'amber' }
-        : { label: 'RADAR STT', on: radarStt, tone: 'green' },
-      { label: 'DAMAGE', on: damaged, tone: 'red', blink: damaged },
+        : { label: 'RADAR STT', on: c.avionicsData?.radar.mode === 'STT', tone: 'green' },
+      { label: 'MSTR ARM', on: Boolean(b?.armed), tone: 'amber' },
       { label: 'BLC ON', on: blcOn, tone: 'green' },
-      { label: b?.armed ? 'MSTR ARM' : 'SAFE', on: Boolean(b?.armed), tone: 'amber' },
     ];
-    const cols = 2;
-    const rows = 4;
+    const cols = 3;
+    const rows = 5;
     const cw = W / cols;
     const ch = H / rows;
     tiles.forEach((t, i) => {
       const x = (i % cols) * cw;
       const y = Math.floor(i / cols) * ch;
-      const lit = t.on && (!t.blink || flash);
+      const lit = test || (t.on && (!t.blink || flash));
       const col = t.tone === 'red' ? '#ff3a2a' : t.tone === 'green' ? '#42f57b' : '#ffb627';
       ctx.fillStyle = lit ? col : '#1d2024';
       ctx.fillRect(x + 5, y + 5, cw - 10, ch - 10);
@@ -545,7 +557,7 @@ export class InstrumentAtlas {
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
       ctx.fillStyle = lit ? '#140800' : '#616970';
-      font(ctx, 24, 'bold', SANS);
+      font(ctx, 21, 'bold', SANS);
       text(ctx, t.label, x + cw / 2, y + ch / 2 + 2);
     });
   }

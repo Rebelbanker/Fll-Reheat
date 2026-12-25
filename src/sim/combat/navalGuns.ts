@@ -298,6 +298,18 @@ const AZP_23_SHILKA: Omit<NavalGunMountSpec, 'mounts'> = {
   surpriseDelayS: 3.5,
 };
 
+/** Twin ZU-23 on a paratroop BTR-ZD: the Shilka's gun with two barrels, aimed by eye. */
+const ZU_23: Omit<NavalGunMountSpec, 'mounts'> = {
+  ...AZP_23_SHILKA,
+  weapon: 'ZU-23',
+  maxRangeM: 2_500,
+  maxAltM: 1_500,
+  radarGuided: false,
+  salvoIntervalS: 0.17,
+  cooldownS: 3.0,
+  spreadRad: 0.024,
+};
+
 /** NATO M163 VADS 20mm M61 Vulcan SPAAG (optical lead + range-only AN/VPS-2 radar). */
 const M163_VADS_20MM: Omit<NavalGunMountSpec, 'mounts'> = {
   weapon: 'M61 Vulcan 20mm (VADS)',
@@ -328,6 +340,11 @@ export const GROUND_AAA_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
     shipClass: 'ZSU-23-4 Shilka SPAAG',
     summary: '4x 23mm AZP-23 autocannon (1RL33 Gun Dish radar)',
     batteries: [{ ...AZP_23_SHILKA, mounts: 1 }],
+  },
+  'btr-zd': {
+    shipClass: 'BTR-ZD with ZU-23',
+    summary: '2x 23mm ZU-23 autocannon (optical sight)',
+    batteries: [{ ...ZU_23, mounts: 1 }],
   },
   'm163-vads': {
     shipClass: 'M163 VADS 20mm SPAAG',
@@ -531,6 +548,18 @@ export interface NavalFireOutcome {
   newBursts: number;
 }
 
+export interface AaaThreatCue {
+  sourceUid: string;
+  sourcePos: Vec3;
+  sourceName: string;
+  /** Distance from target to the gun emitter (m). */
+  rangeM: number;
+  /** True if radar-guided AAA (e.g. ZSU-23-4 Gun Dish / shipboard fire control) is actively tracking this target. */
+  radarLocked: boolean;
+  /** True if flak bursts or live hostile AAA shells are currently passing near this target. */
+  underFire: boolean;
+}
+
 /** Instantaneous line-of-sight angular crossing rate (deg/s) of a target relative to an origin. */
 export function computeCrossingRateDegS(origin: Vec3, targetPos: Vec3, targetVel: Vec3): number {
   const rel = sub(targetPos, origin);
@@ -551,6 +580,42 @@ export function acousticWarningRangeM(mach: number): number {
   if (mach <= 0.72) return 4_000;
   if (mach >= 0.92) return 0;
   return 4_000 * (1 - (mach - 0.72) / 0.20);
+}
+
+/** A friendly or civilian ship is kept this far clear of a shell's possible path (m). */
+const SAFE_MARGIN_M = 30;
+
+/**
+ * Whether shells fired from `origin` along `dir` could reach another ship on their way out, past the target and down to the sea.
+ * Real fire control has the same rule: a mount holds fire while one of its own side is in the way.
+ */
+export function shipInLineOfFire(
+  origin: Vec3, dir: Vec3, muzzleVelMs: number, lifeS: number, spreadRad: number, burstM: number,
+  shooterUid: string, ships: ReadonlyArray<GroundTarget>,
+): boolean {
+  const horiz = Math.hypot(dir.x, dir.y);
+  if (horiz < 0.05) return false; // straight up
+  const ux = dir.x / horiz, uy = dir.y / horiz, slope = dir.z / horiz, vh = muzzleVelMs * horiz;
+  const reachM = vh * lifeS;
+  for (const s of ships) {
+    if (s.uid === shooterUid || s.destroyed || s.type.kind !== 'ship' || s.type.faction === 'nato') continue;
+    const dx = s.pos.x - origin.x, dy = s.pos.y - origin.y;
+    const halfL = s.type.sizeM[0] / 2, halfB = s.type.sizeM[1] / 2;
+    const along = dx * ux + dy * uy;
+    if (along < -halfL || along - halfL > reachM + burstM) continue;
+    // The hull's half extent across and along the line of fire.
+    const fwd = Math.abs(Math.sin(s.headingRad) * ux + Math.cos(s.headingRad) * uy);
+    const side = Math.sqrt(Math.max(0, 1 - fwd * fwd));
+    const halfAcross = halfL * side + halfB * fwd, halfAlong = halfL * fwd + halfB * side;
+    const near = Math.max(0, along - halfAlong), far = Math.min(reachM, along + halfAlong);
+    if (Math.abs(dx * uy - dy * ux) > halfAcross + SAFE_MARGIN_M + burstM + far * spreadRad * Math.SQRT2) continue;
+    // Highest and lowest a shell can be as it passes: over the masts, or already in the sea, is safe.
+    const drop = (m: number): number => 0.5 * 9.81 * (m / vh) ** 2;
+    const highest = origin.z + near * (slope + 1.5 * spreadRad) - drop(near);
+    const lowest = Math.min(origin.z + near * (slope - 1.5 * spreadRad) - drop(near), origin.z + far * (slope - 1.5 * spreadRad) - drop(far));
+    if (highest > 0 && lowest < s.pos.z + s.type.sizeM[2] + 10 + burstM) return true;
+  }
+  return false;
 }
 
 function slewDirection(cur: Vec3, target: Vec3, maxStepRad: number): Vec3 {
@@ -666,6 +731,81 @@ export class NavalGunSystem {
     return new Set(this.activeRadarLockedMap.get(targetId));
   }
 
+  /**
+   * Read-only query returning active hostile AAA/flak threats tracking or firing near `pos`.
+   * Used by friendly AI pilots (Wingman) to jink out-of-plane and exit lethal AAA/SPAAG envelopes.
+   */
+  activeAaaThreatsFor(targetId: string, pos: Vec3, ground: ReadonlyArray<GroundTarget>): AaaThreatCue[] {
+    const lockedSet = this.activeRadarLockedMap.get(targetId);
+    const byUid = new Map<string, { gt: GroundTarget; radarLocked: boolean; underFire: boolean }>();
+    const groundByUid = new Map<string, GroundTarget>();
+    for (const g of ground) {
+      if (!g.destroyed && g.type.faction !== 'nato' && g.type.faction !== 'neutral') {
+        groundByUid.set(g.uid, g);
+      }
+    }
+
+    const ensureEntry = (gt: GroundTarget) => {
+      let cur = byUid.get(gt.uid);
+      if (!cur) {
+        cur = { gt, radarLocked: Boolean(lockedSet?.has(gt.uid)), underFire: false };
+        byUid.set(gt.uid, cur);
+      }
+      return cur;
+    };
+
+    if (lockedSet) {
+      for (const uid of lockedSet) {
+        const gt = groundByUid.get(uid);
+        if (gt) ensureEntry(gt).radarLocked = true;
+      }
+    }
+
+    for (const [key, rt] of this.runtime) {
+      if (rt.targetId !== targetId || rt.lostS >= 1.2) continue;
+      const colonIdx = key.lastIndexOf(':');
+      const uid = colonIdx >= 0 ? key.slice(0, colonIdx) : key;
+      const gt = groundByUid.get(uid);
+      if (!gt) continue;
+      if (rt.acquireS >= Math.max(0.35, rt.lastAcquireRequiredS * 0.85) && rt.burstLeftS > 0 && rt.cooldownLeftS <= 0) {
+        ensureEntry(gt).underFire = true;
+      }
+    }
+
+    for (const b of this.bursts) {
+      if (b.ageS > 2.2) continue;
+      const gt = groundByUid.get(b.shipUid);
+      if (!gt) continue;
+      if (length(sub(pos, b.pos)) <= 750) {
+        ensureEntry(gt).underFire = true;
+      }
+    }
+
+    for (const p of this.projectiles) {
+      if (p.faction === 'nato' || p.targetOrdnanceId) continue;
+      const gt = groundByUid.get(p.shipUid);
+      if (!gt) continue;
+      const toTgt = sub(pos, p.pos);
+      if (length(toTgt) <= 600 && dot(toTgt, p.vel) > 0) {
+        ensureEntry(gt).underFire = true;
+      }
+    }
+
+    const cues: AaaThreatCue[] = [];
+    for (const entry of byUid.values()) {
+      cues.push({
+        sourceUid: entry.gt.uid,
+        sourcePos: { ...entry.gt.pos },
+        sourceName: entry.gt.type.name,
+        rangeM: length(sub(pos, entry.gt.pos)),
+        radarLocked: entry.radarLocked,
+        underFire: entry.underFire,
+      });
+    }
+    cues.sort((a, b) => (a.underFire === b.underFire ? a.rangeM - b.rangeM : a.underFire ? -1 : 1));
+    return cues;
+  }
+
   private rand(): number {
     // Fast deterministic xorshift32
     let x = this.rngState | 0;
@@ -686,6 +826,7 @@ export class NavalGunSystem {
     this.runtime.clear();
     this.unitAlertS.clear();
     this.spotCooldownS.clear();
+    this.activeRadarLockedMap.clear();
   }
 
   /** Whether `shipUid` is currently on combat alert (true when no IADS surprise tracking has been triggered yet is false). */
@@ -954,8 +1095,11 @@ export class NavalGunSystem {
           const rel = sub(tgt.pos, upos);
           const dist = length(rel);
           const closingMs = dist > 1 ? -dot(tgt.vel, rel) / dist : 0;
+          // Too far to be heard, whatever lies between: no need to look at the ground (this ran for every gun and aircraft at 100 Hz).
+          const openWarnM = acousticWarningRangeM(mach);
+          if (dist > openWarnM && dist > 900) continue;
           const acousticLosClear = !los || lineOfSight(los, { x: upos.x, y: upos.y, z: upos.z + 6 }, tgt.pos, { k: K_OPTICAL }).clear;
-          const warnM = acousticWarningRangeM(mach) * (acousticLosClear ? 1.0 : 0.25);
+          const warnM = openWarnM * (acousticLosClear ? 1.0 : 0.25);
           if (dist <= warnM || (acousticLosClear && dist <= 900 && closingMs <= 60)) {
             this.alertUnitAndSiblings(u.ship.uid, upos, armedUnits.filter((x) => x.faction === u.faction), 180);
             break;
@@ -1266,7 +1410,8 @@ export class NavalGunSystem {
         const along = !isShip ? 0 : bat.kind === 'ciws'
           ? (mountIdx % 2 === 0 ? 0.12 : -0.18) * shipLen
           : (mountIdx % 2 === 0 ? 0.3 : -0.28) * shipLen;
-        const side = !isShip ? 0 : (mountIdx % 2 === 0 ? 1 : -1) * (bat.kind === 'ciws' ? shipBeam * 0.42 : 0);
+        // The mounts on the side facing the target fire, never those that would shoot across their own deck.
+        const side = !isShip || bat.kind !== 'ciws' ? 0 : (rt.aimDir.x * rightX + rt.aimDir.y * rightY >= 0 ? 1 : -1) * shipBeam * 0.42;
         const origin: Vec3 = {
           x: ship.pos.x + fwdX * along + rightX * side,
           y: ship.pos.y + fwdY * along + rightY * side,
@@ -1282,14 +1427,17 @@ export class NavalGunSystem {
         const visSpreadMult = !bat.radarGuided ? 1 + (1 - visClarity) * 0.85 : 1.0;
         const spread = bat.spreadRad * crossingSpreadMult * maneuverPenalty * ecmSpreadMult * visSpreadMult;
 
+        const maxLife = bat.flakRadiusM > 0
+          ? Math.min(tof * (0.94 + this.rand() * 0.14), (bat.maxRangeM * 1.15) / bat.muzzleVelMs)
+          : Math.min(5.2, (bat.maxRangeM * 1.25) / bat.muzzleVelMs);
+
+        // Hold fire while another ship could be hit; the mount keeps following the target.
+        if (isShip && shipInLineOfFire(origin, rt.aimDir, bat.muzzleVelMs, Math.max(0.4, maxLife), spread, bat.flakRadiusM, ship.uid, ships)) continue;
+
         const ux = rt.aimDir.x + this.randSigned() * spread;
         const uy = rt.aimDir.y + this.randSigned() * spread;
         const uz = rt.aimDir.z + this.randSigned() * spread;
         const norm = Math.max(1e-4, Math.hypot(ux, uy, uz));
-
-        const maxLife = bat.flakRadiusM > 0
-          ? Math.min(tof * (0.94 + this.rand() * 0.14), (bat.maxRangeM * 1.15) / bat.muzzleVelMs)
-          : Math.min(5.2, (bat.maxRangeM * 1.25) / bat.muzzleVelMs);
 
         this.projectiles.push({
           id: this.nextId++,

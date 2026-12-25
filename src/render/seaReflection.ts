@@ -6,6 +6,7 @@ import { NodeMaterial, RenderTarget } from 'three/webgpu';
 import {
   Break, clamp, floor, float, Fn, mix, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, texture, uniform, vec2, vec3, vec4, viewportUV,
 } from 'three/tsl';
+import { atmoUniforms } from './tsl/atmosphereNodes';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { retireTarget } from './retireTargets';
 
@@ -32,8 +33,19 @@ const GROUND_GROWTH = 1.74;
 /** A surface must stand this much above the wet plane (plus a share of the distance, for the half-size copy's depth error) to be mirrored. */
 const GROUND_RISE_M = 0.3;
 const GROUND_RISE_SLOPE = 0.003;
+/** Extra looks at the sky for far water: how much higher (sine of the angle), how far to the side (radians), and the share of the colour. */
+const WAVE_STRIP: ReadonlyArray<readonly [number, number, number]> = [
+  [0.03, 0.05, 0.2], [0.07, -0.07, 0.2], [0.12, 0.025, 0.17], [0.18, -0.04, 0.14], [0.26, 0.065, 0.11],
+];
+const WAVE_STRIP_BASE = 0.18;
+/** The share that far land keeps of its own place in the mirror. */
+const LAND_STRIP_BASE = 0.2;
 /** A camera that has jumped further than this in one frame (metres) makes the old picture useless. */
 const CUT_M = 600;
+/** Depth below this is not the world: it is the cockpit's mask (CockpitView.renderOcclusionMask writes 0.0001), where the world was never shaded. */
+const MASK_DEPTH = 0.0003;
+/** How far to the side (share of the picture's width) the copy looks for real picture to put under the mask: past an arch, not across the whole panel. */
+const MASK_FILL_STEPS: ReadonlyArray<number> = [0.01, 0.02, 0.035, 0.055, 0.08, 0.12];
 
 const DUMMY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
 DUMMY.needsUpdate = true;
@@ -76,6 +88,16 @@ const smoothColour = Fn(([uv]: [TslVal]) => {
 });
 
 /**
+ * The brightest that bare sky may be in the mirror, for a direction with sine of elevation `up`. By day 3 (no limit in practice). As night falls it closes
+ * in on the sky dome's own night colour there (the same blend of horizon and zenith as `evalSkyRadianceNode`), which cuts the stars and nothing else.
+ */
+const starlessCap = (up: TslVal): TslVal => {
+  const night = atmoUniforms.skyLight.z;
+  const dome = mix(atmoUniforms.horizon, atmoUniforms.zenith, pow(clamp(up, 0.0, 1.0), 0.5));
+  return mix(vec3(3.0), dome.mul(mix(float(3.0), float(1.04), smoothstep(0.5, 0.97, night))), smoothstep(0.0, 0.3, night));
+};
+
+/**
  * What a ray from a point `p` on the sea (metres, relative to the current camera) in unit direction `r` sees in the old picture.
  * Returns vec4(colour, weight): weight 0 means "use the painted sky", 1 means "use this colour".
  */
@@ -84,7 +106,25 @@ const smoothColour = Fn(([uv]: [TslVal]) => {
  * Flat wet ground seen at a low angle has a depth that one texel of the half-size copy cannot resolve far away, so without this the mirror would find the
  * far ground itself and smear it over the sky; real mirror images are of things that stand up (aircraft, buildings, hills, lights close by).
  */
-const makeReflectionNode = (steps: number, firstStepM: number, growth: number, riseM = 0, riseSlope = 0) => Fn(([p, r]: [TslVal, TslVal]) => {
+/**
+ * The tall strip of the old picture that a patch of rough water mirrors round direction `d`: `own` (the colour already found there) with the share `base`, and the
+ * rest from looks further up (WAVE_STRIP).
+ */
+const waveStrip = Fn(([d, own, base]: [TslVal, TslVal, TslVal]) => {
+  const strip = own.mul(base).toVar();
+  const rest = float(1.0).sub(base).div(1 - WAVE_STRIP_BASE).toVar();
+  for (const [lift, side, weight] of WAVE_STRIP) {
+    const dir = normalize(vec3(d.x.sub(d.z.mul(side)), d.y.add(lift), d.z.add(d.x.mul(side))));
+    const at = getScreenPosition(seaReflUniforms.rotT.mul(vec4(dir, 0.0)).xyz.mul(100000.0), seaReflUniforms.proj);
+    const look = texSampleLod(seaReflUniforms.tex, clamp(at, vec2(0.012), vec2(0.988)), 0.0).toVar();
+    // Something close (the cockpit's black mask, the aircraft itself) is not sky: keep the colour already found for that share.
+    const isNear = look.a.greaterThan(0.5).and(look.a.lessThan(250.0));
+    strip.addAssign(min(isNear.select(own, look.rgb), look.a.lessThan(0.5).select(starlessCap(dir.y), vec3(3.0))).mul(rest.mul(weight)));
+  }
+  return strip;
+});
+
+const makeReflectionNode = (steps: number, firstStepM: number, growth: number, riseM = 0, riseSlope = 0, waves = false) => Fn(([p, r]: [TslVal, TslVal]) => {
   const out = vec4(0.0).toVar();
   If(seaReflUniforms.on.greaterThan(0.5), () => {
     const pd = p.add(seaReflUniforms.delta).toVar();
@@ -125,7 +165,32 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
     });
 
     If(hit.greaterThan(0.5), () => {
-      out.assign(vec4(smoothColour(hitUv), hit.mul(hitFade)));
+      // The strides grow with distance, so the crossing found above can lie anywhere in the last one, and the mirror image of a coast or a ship came out in
+      // steps. Halve that last stride five times to land on the crossing itself (only pixels that hit something pay for it).
+      const tHit = t.div(growth).toVar();
+      const lo = tHit.div(growth).toVar();
+      const hi = tHit.toVar();
+      Loop(5, () => {
+        const m = lo.add(hi).mul(0.5).toVar();
+        const v = pdView.add(rView.mul(m)).toVar();
+        const uv = getScreenPosition(v, seaReflUniforms.proj);
+        const s = texSampleLod(seaReflUniforms.tex, clamp(uv, vec2(0.002), vec2(0.998)), 0.0);
+        If(v.z.lessThan(-1.0).and(s.a.greaterThan(0.5)).and(v.z.negate().greaterThan(s.a)), () => {
+          hi.assign(m);
+          hitUv.assign(uv);
+        }).Else(() => {
+          lo.assign(m);
+        });
+      });
+      const found = smoothColour(hitUv).toVar();
+      if (waves) {
+        // Land mirrored in open water is not a second mountain standing on its head. Even a light breeze tilts the water by several degrees, so each patch
+        // mixes the hillside with the sky above it, the more so the further away the land is and the lower the look. Only something close by keeps its shape.
+        const far = smoothstep(30.0, 500.0, tHit);
+        const smear = float(1.0).sub(smoothstep(0.12, 0.70, r.y).mul(0.55));
+        found.assign(mix(found, waveStrip(r, found, mix(float(0.55), float(LAND_STRIP_BASE), far)), smear));
+      }
+      out.assign(vec4(found, hit.mul(hitFade)));
     });
 
     // No hit: the ray is looking at the sky, at cloud, or at something too far to step to. Take the pixel that lies in that direction in the old picture;
@@ -149,8 +214,24 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
           const by = float(1.25).div(seaReflUniforms.res.y);
           const blur = smoothColour(uv.add(vec2(bx, by)))
             .add(smoothColour(uv.sub(vec2(bx, by))))
-            .mul(0.5);
-          out.assign(vec4(blur, float(1.0).sub(smoothstep(0.0, 0.55, over))));
+            .mul(0.5)
+            .toVar();
+          // Stars are points of a few texels, much brighter than the night sky round them, and smeared over a wave's height each one stood on the far sea as a
+          // pale column. So bare sky (no distance recorded) may not be brighter than the starless night sky in that direction (`starlessCap`).
+          If(s.a.lessThan(0.5), () => {
+            blur.assign(min(blur, starlessCap(rl.y)));
+          });
+          const sky = blur.toVar();
+          if (waves) {
+            // Far water is seen almost edge-on, and what shows of it is the sides of waves that lean towards the camera: each patch mirrors a tall, narrow
+            // strip of sky, from the horizon to some 20 degrees up. Read at one height only, every wisp of cloud there became a full-height vertical band.
+            const graze = float(1.0).sub(smoothstep(0.05, 0.30, r.y)).toVar();
+            If(graze.greaterThan(0.01), () => {
+              const strip = waveStrip(rl, blur, float(WAVE_STRIP_BASE));
+              sky.assign(mix(sky, strip, graze));
+            });
+          }
+          out.assign(vec4(sky, float(1.0).sub(smoothstep(0.0, 0.55, over))));
           why.assign(over.greaterThan(0.55).select(float(2.0), float(0.0)));
         }).Else(() => {
           why.assign(3.0);
@@ -186,7 +267,7 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
 });
 
 /** The sea's lookup: long reach, coarse start (the sea has no small things standing on it). */
-export const seaReflectionNode = makeReflectionNode(STEPS, FIRST_STEP_M, GROWTH);
+export const seaReflectionNode = makeReflectionNode(STEPS, FIRST_STEP_M, GROWTH, 0, 0, true);
 /** Wet ground's lookup (Build G3): the same march from a finer first stride (1.2 m) so aircraft, lights and buildings close to the wet surface are found; 20 strides reach about 4 km, further things read as sky. */
 export const groundReflectionNode = makeReflectionNode(GROUND_STEPS, GROUND_FIRST_STEP_M, GROUND_GROWTH, GROUND_RISE_M, GROUND_RISE_SLOPE);
 
@@ -301,8 +382,30 @@ export class SeaReflection {
   private makeCapture(): NodeMaterial {
     const frag = Fn(() => {
       const uv = viewportUV.toVar();
+      const depth = this.tDepth.sample(uv).r.toVar();
+      // The land and sky behind the cockpit are masked out before the world is drawn, so they are black here, and the sea beside a windscreen arch would
+      // mirror that black as a dark strip. Put the nearest real picture to the left or right there instead. (Two pixels of margin: the edge is anti-aliased.)
+      const margin = float(2.0).div(seaReflUniforms.res.x).toVar();
+      const isMask = (u: TslVal): TslVal => this.tDepth.sample(u).r.lessThan(MASK_DEPTH);
+      const found = float(1.0).toVar();
+      If(depth.lessThan(MASK_DEPTH).or(isMask(uv.add(vec2(margin, 0.0)))).or(isMask(uv.sub(vec2(margin, 0.0)))), () => {
+        found.assign(0.0);
+        const from = uv.toVar();
+        for (const step of MASK_FILL_STEPS) {
+          for (const side of [step, -step]) {
+            If(found.lessThan(0.5), () => {
+              const at = from.add(vec2(side, 0.0)).toVar();
+              const beyond = at.add(vec2(margin.mul(Math.sign(side) * 2), 0.0)).toVar();
+              If(beyond.x.greaterThan(0.0).and(beyond.x.lessThan(1.0)).and(isMask(at).not()).and(isMask(beyond).not()), () => {
+                uv.assign(beyond);
+                found.assign(1.0);
+              });
+            });
+          }
+        }
+        depth.assign(this.tDepth.sample(uv).r);
+      });
       const col = texSampleLod(this.tColour, uv, 0.0).rgb;
-      const depth = this.tDepth.sample(uv).r;
       const posV = getViewPosition(uv, depth, this.uProjInv);
       // Distance in front of the camera (metres); 0 means sky, the far sea sheet or nothing drawn.
       const dist = depth.greaterThan(0.99999).select(float(0.0), posV.z.negate());

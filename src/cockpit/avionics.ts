@@ -184,28 +184,41 @@ export function stallWarning(s: SimState, spec: AircraftSpec): boolean {
   return !s.data.weightOnWheels && s.data.alpha / DEG > spec.aero.alphaStallDeg * 0.85;
 }
 
+/** Spinning, or about to: let go of the stick, then pull out of the dive. */
+export function spinWarning(s: SimState): boolean {
+  return Math.abs(s.departure.spin) > 0.25;
+}
+
+/** Too slow: with the stability assist holding the nose down short of the stall, this much angle of attack at about 1 g means she is running out of lift. */
+export function slowWarning(s: SimState, spec: AircraftSpec): boolean {
+  const d = s.data;
+  return s.lastInput.assist && !d.weightOnWheels && d.nz < 1.5 && d.cas < 230 * KT && d.alpha / DEG > spec.assist.alphaLimitDeg - 4.5;
+}
+
+const NO_FAULTS: ReadonlySet<string> = new Set();
+
 /**
- * The 24 lamps of the caution and warning panel, always in the same order (four across, six down). Lamps for systems
- * the sim does not model yet (generators, hydraulics, oxygen and so on) are there and stay dark.
+ * The 24 lamps of the caution and warning panel, always in the same order (four across, six down). `faults` is what battle damage has broken
+ * (app/flightSystems.ts). Lamps for things that never fail in this game (the canopy, oxygen, cabin air) are there and stay dark.
  */
-export function cautionLights(s: SimState, spec: AircraftSpec): Light[] {
+export function cautionLights(s: SimState, spec: AircraftSpec, faults: ReadonlySet<string> = NO_FAULTS): Light[] {
   const d = s.data;
   const input = s.lastInput;
   const L = (id: string, label: string, level: LightLevel, on: boolean): Light => ({ id, label, level, on });
   return [
     L('gen_l', 'L GEN', 'caution', s.engines[0] ? s.engines[0].n < 0.2 : false),
     L('gen_r', 'R GEN', 'caution', s.engines[1] ? s.engines[1].n < 0.2 : false),
-    L('hyd_1', 'HYD 1', 'caution', false),
-    L('hyd_2', 'HYD 2', 'caution', false),
-    L('oil_l', 'L OIL', 'caution', false),
-    L('oil_r', 'R OIL', 'caution', false),
+    L('hyd_1', 'HYD 1', 'caution', faults.has('hyd_1')),
+    L('hyd_2', 'HYD 2', 'caution', faults.has('hyd_2')),
+    L('eng_l', 'L ENGINE', 'caution', faults.has('eng_l')),
+    L('eng_r', 'R ENGINE', 'caution', faults.has('eng_r')),
     L('fuel_low', 'FUEL LOW', 'caution', s.fuelKg < FUEL_LOW_KG),
     L('bingo', 'BINGO', 'caution', s.fuelKg < BINGO_KG),
     L('reheat_l', 'L REHEAT', 'advisory', (s.engines[0]?.reheat ?? 0) > 0.05),
     L('reheat_r', 'R REHEAT', 'advisory', (s.engines[1]?.reheat ?? 0) > 0.05),
     L('overspeed', 'OVERSPEED', 'warning', overspeedWarning(s, spec)),
     L('stall', 'STALL', 'warning', stallWarning(s, spec)),
-    L('gear', 'GEAR', 'warning', (s.gearPos > 0.01 && s.gearPos < 0.99) || gearWarning(s)),
+    L('gear', 'GEAR', 'warning', (s.gearPos < 0.99 && faults.has('gear_jam') && d.cas < 230 * KT) || (s.gearPos > 0.01 && s.gearPos < 0.99) || gearWarning(s)),
     L('flaps', 'FLAPS', 'caution', s.flapPos > 0.05 && d.cas > 230 * KT),
     L('brakes', 'BRAKES', 'caution', !input.parkingBrake && input.brake > 0.1),
     L('park_brk', 'PARK BRK', 'caution', input.parkingBrake),
@@ -214,9 +227,9 @@ export function cautionLights(s: SimState, spec: AircraftSpec): Light[] {
     L('canopy', 'CANOPY', 'warning', false),
     L('oxy', 'OXY', 'caution', false),
     L('pull_up', 'PULL UP', 'warning', pullUp(s)),
-    L('ins', 'INS', 'caution', false),
-    L('rad_alt', 'RAD ALT', 'caution', false),
-    L('ecs', 'ECS', 'caution', false),
+    L('display', 'DISPLAY', 'caution', faults.has('display')),
+    L('ice', 'ICE', 'caution', d.icingSeverity > 0.08),
+    L('leak', 'FUEL LEAK', 'caution', faults.has('leak')),
   ];
 }
 

@@ -1,21 +1,43 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { join, normalize, resolve } from 'node:path';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import { join, normalize, relative, resolve, sep } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-// The whole-country world data lives in ./world (too big to bundle). While developing or previewing, serve it from there.
+// Whole-country world data lives in ./world and expansion packs live in ./packs/<id>/world (too large to bundle).
 function serveWorld(): Plugin {
-  const root = resolve(process.env.SF2_WORLD ?? 'world');
+  const modsRoot = resolve(process.env.SF2_MODS ?? 'mods');
+  const roots: Array<[string, string]> = [
+    ['/world/', resolve(process.env.SF2_WORLD ?? 'world')],
+    ['/packs/', resolve(process.env.SF2_PACKS ?? 'packs')],
+    ['/mods/', modsRoot],
+  ];
+  const listMods = (): string => JSON.stringify({
+    files: existsSync(modsRoot)
+      ? readdirSync(modsRoot, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => {
+        const full = join(d.parentPath, d.name);
+        return { path: relative(modsRoot, full).split(sep).join('/'), size: statSync(full).size };
+      })
+      : [],
+  });
   const handler = (req: { url?: string }, res: { statusCode: number; setHeader(k: string, v: string): void; end(): void } & NodeJS.WritableStream, next: () => void) => {
     const url = (req.url ?? '').split('?')[0] ?? '';
-    if (!url.startsWith('/world/')) return next();
-    const file = normalize(join(root, decodeURIComponent(url.slice('/world/'.length))));
+    const match = roots.find(([prefix]) => url.startsWith(prefix));
+    if (!match) return next();
+    if (url === '/mods/index.json') {
+      res.setHeader('Content-Type', 'application/json');
+      res.write(listMods());
+      res.end();
+      return;
+    }
+    const [prefix, root] = match;
+    const file = normalize(join(root, decodeURIComponent(url.slice(prefix.length))));
     if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
       res.statusCode = 404;
       res.end();
       return;
     }
-    res.setHeader('Content-Type', 'text/javascript');
+    res.setHeader('Content-Type', file.endsWith('.json') ? 'application/json' : 'text/javascript');
     createReadStream(file).pipe(res);
   };
   return {
@@ -46,7 +68,8 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 15_000,
     poolOptions: {
-      forks: { maxForks: 4 },
+      // Four at a time, or up to eight on a machine with cores to spare (an M2 Max has 12).
+      forks: { maxForks: Math.max(4, Math.min(8, availableParallelism() - 4)) },
     },
   },
 });

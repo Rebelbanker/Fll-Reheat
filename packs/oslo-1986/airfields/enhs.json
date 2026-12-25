@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "ENHS",
+  "name": "Hokksund Airfield",
+  "referencePoint": {
+    "lat": 59.759932,
+    "lon": 9.919635,
+    "elevationM": 6.2
+  },
+  "frame": "local tangent plane at 59.8958, 10.6172 (Operation Skagerrak Shield — Oslo 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 30,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 672,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 59.760637,
+          "lon": 9.91382,
+          "xM": -39531.1,
+          "yM": -14848.6,
+          "elevationM": 6.5
+        },
+        {
+          "id": "28",
+          "lat": 59.759226,
+          "lon": 9.92545,
+          "xM": -38879.1,
+          "yM": -15012.6,
+          "elevationM": 5.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}
