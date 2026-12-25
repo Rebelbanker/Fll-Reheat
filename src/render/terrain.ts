@@ -1,20 +1,21 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, Mesh,
-  RepeatWrapping, SRGBColorSpace,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, Group, LinearFilter, Mesh,
+  RepeatWrapping, RGBAFormat, SRGBColorSpace, Texture, UnsignedByteType,
 } from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  cameraPosition, clamp, float, Fn, length, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
-  transformNormalToView, uv, vec2, vec3, vertexColor,
+  cameraPosition, clamp, dot, float, Fn, length, mix, normalWorldGeometry, normalize, positionLocal, positionWorld, smoothstep, texture,
+  transformNormalToView, uv, vec2, vec3, vec4, vertexColor,
 } from 'three/tsl';
 import { clamp as mathClamp, smoothstep as mathSmoothstep, type ClimatePreset, type World } from '../sim';
 import { groundNoiseTexture, groundNormalTexture } from './groundDetail';
 import { fbm } from './noise';
 import { buildOceanDiscGeometry } from './ocean';
+import { getEnvTexture } from './textureLoader';
 import type { WeatherUniforms } from './weatherUniforms';
 import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
-import type { TslVal } from './tsl/noiseNodes';
+import { stochasticTileNode, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 
 export interface TerrainMeta {
@@ -66,7 +67,9 @@ function landColour(out: Color, h: number, slope: number, x: number, y: number, 
   return out;
 }
 
-export function detailTexture(): CanvasTexture {
+export function detailTexture(): Texture {
+  const preloaded = getEnvTexture('standalone-terrain-detail');
+  if (preloaded) return preloaded;
   // Truly periodic torus-mapped value fBM (zero bilinear corner variance drop or tile seam).
   const n = 256;
   const canvas = document.createElement('canvas');
@@ -195,6 +198,16 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
   void _weatherUniforms;
   const noiseTexNode = texture(noiseMap);
   const puddleNrmNode = texture(normalMap);
+  const preloadedStandalone = getEnvTexture('standalone-terrain-detail');
+  // Linear value matching sRGB 0.74 (0.74^2.2 = 0.515) so fallback ratio = 1.0 exactly.
+  const fallbackStandalone = new DataTexture(new Uint8Array([189, 189, 189, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  fallbackStandalone.wrapS = RepeatWrapping;
+  fallbackStandalone.wrapT = RepeatWrapping;
+  fallbackStandalone.minFilter = LinearFilter;
+  fallbackStandalone.magFilter = LinearFilter;
+  fallbackStandalone.needsUpdate = true;
+  const standaloneTexNode = texture(preloadedStandalone ?? fallbackStandalone);
+  const hasStandalone = preloadedStandalone ? 1.0 : 0.0;
   const vMapUv = uv();
 
   // Four rotated world-space detail scales (1 UV unit = 60 m): 2.6 m micro, 11 m fine, 46 m meso, 210 m macro
@@ -238,7 +251,16 @@ export function buildTerrain(world: World, meta: TerrainMeta, _weatherUniforms?:
     clamp(nFine.a.mul(0.60).add(nMeso.g.mul(0.40)), 0.0, 1.0),
   ).toVar();
 
-  const baseCol = vertexColor().rgb.mul(tussockTint).mul(macroTone).mul(grain).mul(clumpTone).mul(cavityAo).toVar();
+  const vCol = vertexColor().rgb;
+  const vLum = dot(vCol, vec3(0.299, 0.587, 0.114));
+  const preSnow = smoothstep(0.42, 0.74, vLum);
+  // Linearized sRGB 0.74 mean is ~0.515; transfer pure luminance micro-relief contrast cleanly without shifting winter frost hues.
+  const nbSample = stochasticTileNode(standaloneTexNode, positionWorld.xz, 55.0, 163.0, vec4(0.515, 0.515, 0.515, 1.0)).rgb;
+  const nbLum = dot(nbSample, vec3(0.299, 0.587, 0.114));
+  const nbBare = vec3(clamp(nbLum.div(0.515), 0.72, 1.28));
+  const nbSnow = vec3(clamp(nbLum.div(0.515), 0.90, 1.12));
+  const nbDetailRatio = mix(vec3(1.0), mix(nbBare, nbSnow, preSnow), hasStandalone);
+  const baseCol = vCol.mul(nbDetailRatio).mul(tussockTint).mul(macroTone).mul(grain).mul(clumpTone).mul(cavityAo).toVar();
   const basaltTex = vec3(0.64, 0.66, 0.70).mul(mix(0.84, 1.16, nFine.b));
   const cliffTint = mix(baseCol, baseCol.mul(basaltTex), slopeBasalt.mul(0.70)).toVar();
 

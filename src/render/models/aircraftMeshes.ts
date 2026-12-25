@@ -274,11 +274,9 @@ function buildSwingWing(id: string, L: number, S: number, H: number): Procedural
   const g = new Group();
   const tails: Group[] = [];
   const cg = L * 0.48;
-  const isTornado = id.startsWith('tornado');
   const isBackfire = id === 'tu-22m3';
   const isFlogger = id === 'mig-23mld';
-  const bodyMat = id === 'tornado-gr1' ? MAT.rafCamoGreen : id === 'tornado-f3' ? MAT.rafGrey : isBackfire ? MAT.sovietWhite : MAT.sovietLightGrey;
-  const badgeMat = isTornado ? MAT.blue : MAT.red;
+  const bodyMat = isBackfire ? MAT.sovietWhite : MAT.sovietLightGrey;
 
   const rMax = isBackfire ? 1.55 : id === 'su-24m' ? 1.12 : 0.88;
   g.add(latheFuselage([[0, 0], [L * 0.12, rMax * 0.55], [L * 0.32, rMax * 0.92], [L * 0.72, rMax], [L * 0.96, rMax * 0.72]], cg, bodyMat, 0.86, id === 'su-24m' ? 1.25 : 1.0));
@@ -292,7 +290,7 @@ function buildSwingWing(id: string, L: number, S: number, H: number): Procedural
   // Swept variable-geometry wings (mid-sweep combat silhouette)
   addWingPair(g, cg, L * 0.36, L * 0.64, L * 0.62, L * 0.73, rMax * 0.95, S / 2, rMax * 0.35, rMax * 0.22, isBackfire ? 0.38 : 0.22, bodyMat);
   // Tall single swept vertical fin
-  addFin(g, cg, L * 0.66, L * 0.96, L * 0.84, L * 0.98, rMax * 0.65, H * 0.68, isBackfire ? 0.32 : 0.20, bodyMat, 0, 0, badgeMat);
+  addFin(g, cg, L * 0.66, L * 0.96, L * 0.84, L * 0.98, rMax * 0.65, H * 0.68, isBackfire ? 0.32 : 0.20, bodyMat, 0, 0, MAT.red);
   if (isFlogger) {
     // Ventral folding strake on MiG-23
     addFin(g, cg, L * 0.72, L * 0.93, L * 0.78, L * 0.92, -rMax * 0.7, -rMax * 1.45, 0.12, bodyMat);
@@ -499,7 +497,7 @@ export function buildSimpleAircraftMesh(aircraftId: string, spec?: Pick<Aircraft
   if (id === 'f-4j') return buildF4jPhantom();
   if (id === 'lightning-f6' || id === 'tsr2') return buildLightning(L, S, H);
   if (id === 'f-15c' || id === 'su-27s' || id === 'mig-29' || id === 'mig-31') return buildTwinFinFighter(id, L, S, H);
-  if (id === 'tornado-gr1' || id === 'tornado-f3' || id === 'tu-22m3' || id === 'su-24m' || id === 'mig-23mld') return buildSwingWing(id, L, S, H);
+  if (id === 'tu-22m3' || id === 'su-24m' || id === 'mig-23mld') return buildSwingWing(id, L, S, H);
   if (id === 'sea-harrier' || id === 'yak-38' || id === 'su-25' || id === 'tu-16k') return buildSubsonicJet(id, L, S, H);
   if (id === 'c-130h' || id === 'c-141b' || id === 'vc10-c1' || id === 'e-3a' || id === 'p-3c' || id === 'tu-95' || id === 'il-76md' || id === 'an-12' || id === 'an-22' || id === 'a-50') {
     return buildHeavyTransportOrAwacs(id, L, S, H);
@@ -514,8 +512,6 @@ const FALLBACK_DIMS: Record<string, [number, number, number]> = {
   'tsr2': [27.13, 11.27, 6.31],
   'f-4j': [17.76, 11.71, 5.02],
   'f-15c': [19.43, 13.05, 5.63],
-  'tornado-gr1': [16.72, 13.91, 5.95],
-  'tornado-f3': [18.68, 13.91, 5.95],
   'sea-harrier': [14.50, 7.70, 3.71],
   'c-130h': [29.79, 40.41, 11.66],
   'c-141b': [51.29, 48.74, 11.96],

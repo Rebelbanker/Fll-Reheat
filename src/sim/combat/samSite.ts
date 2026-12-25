@@ -1,6 +1,7 @@
 import { DEG, G0, add, clamp, cross, dot, length, normalize, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import { K_OPTICAL, K_RADAR, lineOfSight } from '../sensors/lineOfSight';
 import { daylightVisualFactor, observeFlare, observeHeat, observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
+import { jammingLossDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
 import { effectiveIrDecoyRejection, type SeekerSpec } from '../sensors/seeker';
 import type { DamageSpec, WarheadSpec } from './damage';
@@ -132,8 +133,17 @@ const REL_MODERN: SamReliabilitySpec = { ignitionFailProb: 0.02, guidanceFailPro
 const REL_MID: SamReliabilitySpec = { ignitionFailProb: 0.035, guidanceFailProb: 0.05, fuzeFailProb: 0.04 };
 const REL_EARLY: SamReliabilitySpec = { ignitionFailProb: 0.05, guidanceFailProb: 0.08, fuzeFailProb: 0.06 };
 
-/** 5V55R round, ashore and afloat. Solid motor at about 220 s specific impulse; drag set so it keeps useful speed to about 55 km head-on. Estimated. */
-const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 205_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.3], [1, 0.5], [4, 0.3]] as Array<[number, number]>, cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 90, minSpeedMs: 260 };
+/**
+ * 5V55R round, ashore and afloat. Solid motor at about 235 s specific impulse and drag set so that, climbing steeply into thin air first, it
+ * reaches a jet at medium height about 58 km out in 65 s (published: reach 75 km, top speed 1,900 to 2,000 m/s). Estimated.
+ */
+const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 220_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.26], [1, 0.43], [4, 0.26]] as Array<[number, number]>, cnAlphaPerRad: 22, cnMax: 12, maxG: 20, navGain: 3.8, maxFlightS: 90, minSpeedMs: 260 };
+
+/**
+ * V-611M round of the Shtorm-M. Published: 1,844 kg, 0.6 m across, top speed 1,200 m/s, 650 to 800 m/s on average, reach 55 km. Propellant,
+ * thrust and drag set to give those speeds. Estimated.
+ */
+const SHTORM_FLIGHT = { launchMassKg: 1844, propellantKg: 1000, boostThrustN: 240_000, boostTimeS: 4.0, sustainThrustN: 67_000, sustainTimeS: 18, refAreaM2: 0.283, cdMach: [[0, 0.3], [1, 0.5], [3, 0.3]] as Array<[number, number]>, cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 80, minSpeedMs: 210 };
 
 /*
  * Reaction times (detection to launch). Published: SA-6 22-28 s (24 used), SA-8 about 26 s, SA-11 22 s, SA-13 6.5 s, SA-N-7 16-19 s (18),
@@ -143,20 +153,36 @@ const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 205_0
 /** Osa crew on the optical sight with the radar jammed or full of chaff. Estimated, set so the SA-8's results fit 1973-1999 combat records. */
 const OSA_OPTICAL: SamOpticalBackupSpec = { errorMrad: 1.8, lagS: 0.55 };
 
+/** Jamming this strong (dB) spoils the radar picture enough that an SA-8 crew has to follow the target through the optical sight. Estimated. */
+const JAM_SPOILS_DB = 3;
+/** Jamming this strong (dB) helps chaff as much as jamming can. Estimated. */
+const JAM_FULL_CHAFF_DB = 9;
+
+
+/**
+ * How well chaff works for a jet that holds its course towards or away from the radar. Low down the radar already has the surface behind the
+ * jet to deal with; high in clear air the chaff just drops behind and the tracker stays on the jet, unless the jet also turns. Estimated.
+ */
+const steadyChaff = (altM: number): number => 0.75 - 0.6 * clamp((altM - 1_000) / 2_000, 0, 1);
+
 /** A SAM's radar starts working a closing target this many times farther out than it can shoot. Estimated. */
 export const SAM_TRACK_RANGE_FACTOR = 2;
 
+/*
+ * `jamFactor`: how badly a jammer hurts each radar. The 1960s sets (SA-N-1, SA-N-3, SA-6) suffer most; the single-pulse trackers of the
+ * SA-11 and SA-10 families were designed to resist it. Estimated: no real figures are public.
+ */
 export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   'sa-10-tel': {
     id: 'sa-10', name: 'SA-10 Grumble (5V55R)', symbol: '10', guidanceMode: 'tvm', eccmLevel: 0.85,
-    verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
+    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
     requiresRadarType: 'sa-10-radar', minRangeM: 3000, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 14, ammo: 4,
     sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 65_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 80_000, dopplerGateMs: 18, clutterLossDb: 7, multipathAltM: 60, multipathNoiseDeg: 1.6, minAltM: 25 },
+      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 80_000, dopplerGateMs: 18, clutterLossDb: 7, multipathAltM: 60, multipathNoiseDeg: 1.6, minAltM: 25, jamFactor: 0.4 },
     },
     flight: S300_FLIGHT,
     proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
@@ -170,7 +196,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 35, memoryS: 2.0, settleS: 0.5,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.3, refRangeM: 38_000,
-      radar: { notchMs: 25, clutterElevDeg: 2.5, maxRangeM: 42_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 75, multipathNoiseDeg: 1.9, minAltM: 30 },
+      radar: { notchMs: 25, clutterElevDeg: 2.5, maxRangeM: 42_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 75, multipathNoiseDeg: 1.9, minAltM: 30, jamFactor: 0.6 },
     },
     flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
     proximityM: 18, warheadDamage: 80, warhead: samWarhead(70),
@@ -184,7 +210,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 1.8, settleS: 0.6,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 30_000,
-      radar: { notchMs: 30, clutterElevDeg: 3.0, maxRangeM: 34_000, dopplerGateMs: 20, clutterLossDb: 11, multipathAltM: 95, multipathNoiseDeg: 2.2, minAltM: 45 },
+      radar: { notchMs: 30, clutterElevDeg: 3.0, maxRangeM: 34_000, dopplerGateMs: 20, clutterLossDb: 11, multipathAltM: 95, multipathNoiseDeg: 2.2, minAltM: 45, jamFactor: 1.1 },
     },
     flight: { launchMassKg: 599, propellantKg: 249, boostThrustN: 58_000, boostTimeS: 4.5, sustainThrustN: 16_000, sustainTimeS: 14, refAreaM2: 0.088, cdMach: [[0, 0.45], [1, 0.85], [2.8, 0.62]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 40, minSpeedMs: 210 },
     proximityM: 16, warheadDamage: 72, warhead: samWarhead(59),
@@ -197,7 +223,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 1.5, settleS: 0.5,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 18_000,
-      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25 },
+      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25, jamFactor: 1.0 },
     },
     flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 18, navGain: 3.5, maxFlightS: 24, minSpeedMs: 170 },
     proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
@@ -217,28 +243,28 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   },
   'ship-kirov': {
     id: 'sa-n-6', name: 'Kirov S-300F Fort (SA-N-6)', symbol: 'KR', guidanceMode: 'tvm', eccmLevel: 0.85, seaImageChance: 0.55,
-    verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
+    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
     requiresRadarType: null, minRangeM: 3500, maxRangeM: 72_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 10, ammo: 12,
     sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 74_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 88_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25 },
+      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 88_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25, jamFactor: 0.4 },
     },
     flight: S300_FLIGHT,
     proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
   },
   'ship-slava': {
     id: 'sa-n-6', name: 'Slava S-300F Fort (SA-N-6)', symbol: 'SL', guidanceMode: 'tvm', eccmLevel: 0.85, seaImageChance: 0.55,
-    verticalLaunch: true, loft: { minRangeM: 14_000, apexAngleDeg: 32, diveRangeM: 10_000 },
+    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
     channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_MODERN,
     requiresRadarType: null, minRangeM: 3500, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.8, reloadS: 11, ammo: 10,
     sectorHalfDeg: 60, dishSlewDegS: 28, coldSurpriseS: 4.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.25, refRangeM: 70_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 84_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25 },
+      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 84_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 1.7, minAltM: 25, jamFactor: 0.4 },
     },
     flight: S300_FLIGHT,
     proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
@@ -252,7 +278,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.0, settleS: 0.5,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.3, refRangeM: 35_000,
-      radar: { notchMs: 25, clutterElevDeg: 2.2, maxRangeM: 38_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 65, multipathNoiseDeg: 1.8, minAltM: 18 },
+      radar: { notchMs: 25, clutterElevDeg: 2.2, maxRangeM: 38_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 65, multipathNoiseDeg: 1.8, minAltM: 18, jamFactor: 0.6 },
     },
     flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 18, navGain: 3.6, maxFlightS: 45, minSpeedMs: 220 },
     proximityM: 18, warheadDamage: 78, warhead: samWarhead(70),
@@ -260,46 +286,47 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
   'ship-kiev': {
     // Authentic 1986 M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor — TSR-2 TFR sea-skimming under-flies it!
     id: 'sa-n-3', name: 'Kiev M-11 Shtorm (SA-N-3)', symbol: 'KV', guidanceMode: 'command', eccmLevel: 0.46,
-    loft: { minRangeM: 10_000, apexAngleDeg: 22, diveRangeM: 7_000 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 14_000, lengthM: 6.1, diameterM: 0.45, reliability: REL_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, reactionTimeS: 28, lockTimeS: 5.5, reloadS: 16, ammo: 8,
+    loft: { minRangeM: 18_000, apexAngleDeg: 38, diveRangeM: 14_000 },
+    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 25_000, lengthM: 6.1, diameterM: 0.60, reliability: REL_EARLY,
+    requiresRadarType: null, minRangeM: 3000, maxRangeM: 55_000, reactionTimeS: 28, lockTimeS: 5.5, reloadS: 16, ammo: 8,
     sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 40_000,
-      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 44_000, clutterLossDb: 11, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100 },
+      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 60_000,
+      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 70_000, clutterLossDb: 18, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100, jamFactor: 1.15 },
     },
-    flight: { launchMassKg: 550, propellantKg: 240, boostThrustN: 60_000, boostTimeS: 4.5, sustainThrustN: 15_000, sustainTimeS: 12, refAreaM2: 0.10, cdMach: [[0, 0.44], [1, 0.85], [2.8, 0.6]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 42, minSpeedMs: 210 },
+    flight: SHTORM_FLIGHT,
     proximityM: 18, warheadDamage: 75, warhead: samWarhead(150),
   },
   'ship-kresta2': {
     // Authentic 1986 Kresta II M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor, 2 channels
     id: 'sa-n-3', name: 'Kresta II M-11 Shtorm (SA-N-3)', symbol: 'K2', guidanceMode: 'command', eccmLevel: 0.46,
-    loft: { minRangeM: 10_000, apexAngleDeg: 22, diveRangeM: 7_000 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 14_000, lengthM: 6.1, diameterM: 0.45, reliability: REL_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 34_000, reactionTimeS: 28, lockTimeS: 5.8, reloadS: 17, ammo: 6,
+    loft: { minRangeM: 18_000, apexAngleDeg: 38, diveRangeM: 14_000 },
+    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 25_000, lengthM: 6.1, diameterM: 0.60, reliability: REL_EARLY,
+    requiresRadarType: null, minRangeM: 3000, maxRangeM: 55_000, reactionTimeS: 28, lockTimeS: 5.8, reloadS: 17, ammo: 6,
     sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 38_000,
-      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 42_000, clutterLossDb: 11, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100 },
+      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 58_000,
+      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 68_000, clutterLossDb: 18, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100, jamFactor: 1.15 },
     },
-    flight: { launchMassKg: 550, propellantKg: 240, boostThrustN: 60_000, boostTimeS: 4.5, sustainThrustN: 15_000, sustainTimeS: 12, refAreaM2: 0.10, cdMach: [[0, 0.44], [1, 0.85], [2.8, 0.6]], cnAlphaPerRad: 18, cnMax: 10, maxG: 15, navGain: 3.4, maxFlightS: 42, minSpeedMs: 210 },
+    flight: SHTORM_FLIGHT,
     proximityM: 18, warheadDamage: 75, warhead: samWarhead(150),
   },
   'ship-kashin': {
-    // Forward radar picket Kashin: M-1 Volna (SA-N-1 Goa), 100 m floor, single-channel Peel Group
+    // Forward radar picket Kashin: M-1 Volna (SA-N-1 Goa), 100 m floor, single-channel Peel Group. V-601 round, published: 980 kg, 730 m/s,
+    // 14 km ceiling, 22 km reach; thrust and drag set to give that speed. Estimated.
     id: 'sa-n-1', name: 'Kashin M-1 Volna (SA-N-1)', symbol: 'KN', guidanceMode: 'command', eccmLevel: 0.38,
     loft: { minRangeM: 9_000, apexAngleDeg: 18, diveRangeM: 6_000 },
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.7, maxAltM: 12_000, lengthM: 5.9, diameterM: 0.42, reliability: REL_EARLY,
+    channels: 1, salvoSize: 2, salvoSpacingS: 2.7, maxAltM: 14_000, lengthM: 5.9, diameterM: 0.42, reliability: REL_EARLY,
     requiresRadarType: null, minRangeM: 2800, maxRangeM: 22_000, reactionTimeS: 30, lockTimeS: 6.2, reloadS: 19, ammo: 4,
     sectorHalfDeg: 22, dishSlewDegS: 20, coldSurpriseS: 6.0,
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 26, memoryS: 1.6, settleS: 0.6,
       acquireSnr: 1.0, loseSnr: 0.55, noiseDeg: 0.42, refRangeM: 28_000,
-      radar: { notchMs: 30, clutterElevDeg: 3.2, maxRangeM: 30_000, clutterLossDb: 12, multipathAltM: 120, multipathNoiseDeg: 2.5, minAltM: 100 },
+      radar: { notchMs: 30, clutterElevDeg: 3.2, maxRangeM: 30_000, clutterLossDb: 12, multipathAltM: 120, multipathNoiseDeg: 2.5, minAltM: 100, jamFactor: 1.2 },
     },
-    flight: { launchMassKg: 953, propellantKg: 420, boostThrustN: 95_000, boostTimeS: 4.0, sustainThrustN: 18_000, sustainTimeS: 12, refAreaM2: 0.14, cdMach: [[0, 0.48], [1, 0.9], [2.6, 0.65]], cnAlphaPerRad: 16, cnMax: 9, maxG: 14, navGain: 3.2, maxFlightS: 36, minSpeedMs: 200 },
+    flight: { launchMassKg: 980, propellantKg: 415, boostThrustN: 140_000, boostTimeS: 3.5, sustainThrustN: 20_000, sustainTimeS: 20, refAreaM2: 0.14, cdMach: [[0, 0.4], [1, 0.72], [2.6, 0.5]], cnAlphaPerRad: 16, cnMax: 9, maxG: 14, navGain: 3.2, maxFlightS: 36, minSpeedMs: 200 },
     proximityM: 16, warheadDamage: 72, warhead: samWarhead(60),
   },
   'ship-krivak': {
@@ -311,7 +338,7 @@ export const SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 1.5, settleS: 0.5,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.35, refRangeM: 18_000,
-      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25 },
+      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 1.8, minAltM: 25, jamFactor: 1.0 },
     },
     flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 18, navGain: 3.5, maxFlightS: 24, minSpeedMs: 170 },
     proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
@@ -337,7 +364,7 @@ export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.2, settleS: 0.45,
       acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.18, refRangeM: 44_000,
-      radar: { notchMs: 22, clutterElevDeg: 2.0, maxRangeM: 46_000, dopplerGateMs: 14, clutterLossDb: 7, multipathAltM: 55, multipathNoiseDeg: 1.5, minAltM: 35 },
+      radar: { notchMs: 22, clutterElevDeg: 2.0, maxRangeM: 46_000, dopplerGateMs: 14, clutterLossDb: 7, multipathAltM: 55, multipathNoiseDeg: 1.5, minAltM: 35, jamFactor: 0.6 },
     },
     flight: { launchMassKg: 627, propellantKg: 345, boostThrustN: 74_000, boostTimeS: 5.5, sustainThrustN: 18_500, sustainTimeS: 16.0, refAreaM2: 0.108, cdMach: [[0, 0.40], [1, 0.78], [2.7, 0.55]], cnAlphaPerRad: 22, cnMax: 14, maxG: 20, navGain: 3.8, maxFlightS: 48, minSpeedMs: 220 },
     proximityM: 28, warheadDamage: 110, warhead: samWarhead(74),
@@ -350,7 +377,7 @@ export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
     radar: {
       kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 45, memoryS: 1.5, settleS: 0.35,
       acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.3, refRangeM: 12_000,
-      radar: { notchMs: 18, clutterElevDeg: 1.5, maxRangeM: 12_000, clutterLossDb: 6, multipathAltM: 25, multipathNoiseDeg: 1.2, minAltM: 15 },
+      radar: { notchMs: 18, clutterElevDeg: 1.5, maxRangeM: 12_000, clutterLossDb: 6, multipathAltM: 25, multipathNoiseDeg: 1.2, minAltM: 15, jamFactor: 0.8 },
     },
     flight: { launchMassKg: 45, propellantKg: 21, boostThrustN: 14_000, boostTimeS: 2.2, sustainThrustN: 3400, sustainTimeS: 6.5, refAreaM2: 0.015, cdMach: [[0, 0.44], [1, 0.85], [2.4, 0.62]], cnAlphaPerRad: 22, cnMax: 14, maxG: 22, navGain: 3.8, maxFlightS: 18, minSpeedMs: 180 },
     proximityM: 6, warheadDamage: 85, warhead: { totalMassKg: 1.4, explosiveKgTnt: 0.5, fragments: { count: 260, massG: 4, speedMs: 1300 }, sprayHalfAngleDeg: 45, internal: true }, contactFuzed: true,
@@ -1734,13 +1761,14 @@ export class SamDefenseDirector {
         const multipathRaw = eoTracked ? 0 : (det.obs.multipathDeg ?? 0);
         jitterDeg = Math.hypot(m.spec.radar.noiseDeg, multipathRaw);
 
+        const jamDb = jammingLossDb(targetObj.ecmDb, targetObj.pos, targetObj.vel, origin, m.spec.radar.radar?.jamFactor);
         const optical = eoTracked ? m.spec.opticalBackup : undefined;
         if (optical) {
           // The operator's hand follows the target's movement all the time, a little late.
           const a = Math.min(1, dt / optical.lagS);
           const slow = m.opticalVel ?? targetObj.vel;
           m.opticalVel = add(scale(slow, 1 - a), scale(targetObj.vel, a));
-          const radarSpoilt = det.obs.blocked !== null || (targetObj.ecmDb ?? 0) > 0
+          const radarSpoilt = det.obs.blocked !== null || jamDb >= JAM_SPOILS_DB
             || decoys.some((d) => d.kind === 'chaff' && d.ageS >= 0.15 && d.ageS < 6.5 && length(sub(d.pos, targetObj.pos)) < 750);
           if (radarSpoilt) {
             m.opticalErr ??= { across: gauss(rng), up: gauss(rng) };
@@ -1772,8 +1800,8 @@ export class SamDefenseDirector {
               const toOrigin = normalize(sub(origin, targetObj.pos));
               const pSpeed = Math.max(1, length(targetObj.vel));
               const radialFrac = Math.abs(dot(targetObj.vel, toOrigin)) / pSpeed;
-              const beamBonus = radialFrac < 0.35 ? 2.2 : radialFrac < 0.65 ? 1.35 : 0.75;
-              const ecmBonus = (targetObj.ecmDb ?? 0) > 0 ? 1.85 : 1.0;
+              const beamBonus = radialFrac < 0.35 ? 2.2 : radialFrac < 0.65 ? 1.35 : steadyChaff(targetObj.pos.z);
+              const ecmBonus = 1 + 0.85 * clamp(jamDb / JAM_FULL_CHAFF_DB, 0, 1);
               const eccmReject = 1 - clamp(m.spec.eccmLevel, 0.2, 0.85) * 0.50;
               const ratePerS = 0.58 * beamBonus * ecmBonus * eccmReject;
               if (rng.chance(1 - Math.exp(-ratePerS * dt))) {

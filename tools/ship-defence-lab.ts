@@ -19,7 +19,7 @@ function trial(seed: number, salvo: number, rangeM: number, off: number) {
   const opts = { x: -rangeM, y: off, altitudeMslM: alt, headingRad: Math.PI / 2, speedMs: V, fuelKg: 6000 };
   const sim = startAirborne(tsr2, world, { ...opts, throttle: trimThrottle(tsr2, world, opts) });
   const stores = resolveLoadout(tsr2.loadouts!.find((l) => l.id === 'maritime-strike')!, tsr2.stations!, weapons);
-  const eng = new Engagement({ env, player: sim.state, playerSignatures: tsr2.signatures ?? null, playerStoresRcsM2: 2, stores, groundAt: () => 0, playerDamage: tsr2.damage, playerCountermeasures: fitFor(tsr2.countermeasures, 'TSR-2'), playerEngineCount: 2, playerAircraftId: 'tsr2', hostileWeapons: weapons, hostilitiesOpen: true, seed } as any);
+  const eng = new Engagement({ env, player: sim.state, playerSignatures: tsr2.signatures ?? null, playerStoresRcsM2: 2, stores, groundAt: () => 0, playerDamage: tsr2.damage, playerCountermeasures: fitFor(tsr2.countermeasures, 'TSR-2'), playerEngineCount: 2, playerAircraftId: 'tsr2', playerAircraftSpec: tsr2, hostileWeapons: weapons, hostilitiesOpen: true, seed } as any);
   eng.samDefense.enabled = true; eng.samDefense.holdFire = false; eng.strike.masterArm = true; eng.trigger = 'ground'; eng.selectedAgMissile = 'sea-eagle';
   if (def) eng.rwr.ecmOn = true;
   const ships: GroundTarget[] = (GROUPS[g] ?? [[g, 0, 0]]).map(([t, x, y], i) => ({ uid: `${t}-${i}`, type: groundContent().types.find((q) => q.id === `ship-${t}`)!, pos: { x, y, z: 0 }, headingRad: Math.PI * 1.5, damage: 0, destroyed: false } as GroundTarget));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aircraftById } from '../src/data/aircraft';
+import { aircraftById, aircraftLibrary } from '../src/data/aircraft';
 import {
   DEG, SIM_DT, flatRunwayWorld, neutralInput, startAirborne, startOnRunway, trimThrottle,
   type AircraftSpec,
@@ -9,7 +9,7 @@ import { KT, runway } from './helpers';
 const ALL_AIRCRAFT_IDS = [
   'tsr2',
   // NATO combat
-  'f-4j', 'lightning-f6', 'f-15c', 'tornado-gr1', 'tornado-f3', 'sea-harrier',
+  'f-4j', 'lightning-f6', 'f-15c', 'sea-harrier',
   // NATO support & transport
   'c-130h', 'c-141b', 'vc10-c1', 'e-3a', 'p-3c', 'hh-3e',
   // Soviet combat
@@ -30,7 +30,11 @@ function cruisePoint(spec: AircraftSpec): { altitudeMslM: number; speedMs: numbe
 }
 
 describe('campaign aircraft library and flight models', () => {
-  it('settles cleanly on Keflavik runway for all 29 aircraft without crashing', () => {
+  it('has no Tornado: it was never built in this world (ADR-075)', () => {
+    expect([...aircraftLibrary().keys()].filter((id) => id.includes('tornado'))).toEqual([]);
+  });
+
+  it('settles cleanly on Keflavik runway for every aircraft without crashing', () => {
     for (const id of ALL_AIRCRAFT_IDS) {
       const spec = aircraftById(id);
       const sim = startOnRunway(spec, world, runway);

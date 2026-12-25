@@ -68,7 +68,7 @@ import { SCENERY_PROFILES, type SceneryProfile } from '../world/scenery';
 import { meshHeightAt } from '../world/tileMesh';
 import { ATLAS_UV, getFloraAtlas } from './floraAtlas';
 import { GroundShade, SHADE_FLOATS } from './groundShade';
-import { MATERIAL_LAYERS, MATERIAL_LAYER_COUNT, placeholderMaterialArray } from './materialArray';
+import { MATERIAL_LAYERS, MATERIAL_SLOT_COUNT, placeholderMaterialArray } from './materialArray';
 import { travelDirection } from './oceanSpectrum';
 import { ROCK_SHAPES, buildRockShape, shapeRandom } from './rockShapes';
 import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull';
@@ -498,7 +498,7 @@ function makeCoverMaterial(
     const top = step(max(n.x, n.z), n.y).toVar();
     const side = step(n.z, n.x).toVar(); // 1 = seen along x
     const pick = (v: TslVal): TslVal => mix(mix(v.xy, v.zy, side), v.xz, top) as unknown as TslVal;
-    const layer = int(mix(float(layers.layer), float(layers.topLayer), top).add(packed ? MATERIAL_LAYER_COUNT + 0.5 : 0.5));
+    const layer = int(mix(float(layers.layer), float(layers.topLayer), top).add(packed ? MATERIAL_SLOT_COUNT + 0.5 : 0.5));
     return { t: texArrayGrad(tex as never, pick(p as unknown as TslVal), layer as unknown as TslVal, pick(px as unknown as TslVal), pick(py as unknown as TslVal)).toVar(), top, side };
   };
   if (photo) {

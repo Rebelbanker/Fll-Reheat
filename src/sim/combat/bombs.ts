@@ -33,6 +33,10 @@ export interface BombInFlight {
   armed: boolean;
   /** Set when a delay-fuzed bomb has hit and is buried, waiting to go off (seconds left). */
   buriedLeftS: number | null;
+  /** How fast it came down on what it hit (m/s). */
+  impactMs?: number;
+  /** Which bomblet of a runway dispenser this is; the others are whole bombs. */
+  bomblet?: { dud: boolean };
   /** The AI aircraft that dropped it (unset for the player's own bombs). */
   ownerId?: string;
   /** What an AI aircraft dropped it at. */

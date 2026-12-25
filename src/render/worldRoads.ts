@@ -14,6 +14,7 @@ import { buildRoadMesh, decodeRoads, isMajorRoad, ROAD, type RoadLine } from '..
 import { meshHeightAt } from '../world/tileMesh';
 import { chainLines, waterCrossings } from '../world/roadLines';
 import { GROUND, lcClass, type LandCoverField } from '../world/landcover';
+import { getEnvImage } from './textureLoader';
 import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
@@ -42,7 +43,10 @@ interface RoadTextures {
 }
 
 function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
-  const size = 512;
+  const nbColor = getEnvImage(kind === 'gravel' ? 'road-gravel-color' : 'road-asphalt-color');
+  const nbDetail = getEnvImage(kind === 'gravel' ? 'road-gravel-detail' : 'road-asphalt-detail');
+  const size = nbColor ? 1024 : 512;
+  const s = size / 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -52,6 +56,25 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
   const height = new Float32Array(size * size);
   const roughBytes = new Uint8Array(size * size * 4);
 
+  let nbColorData: Uint8ClampedArray | null = null;
+  let nbDetailData: Uint8ClampedArray | null = null;
+  if (nbColor) {
+    const tmp = document.createElement('canvas');
+    tmp.width = size;
+    tmp.height = size;
+    const tc = tmp.getContext('2d')!;
+    tc.drawImage(nbColor, 0, 0, size, size);
+    nbColorData = tc.getImageData(0, 0, size, size).data;
+  }
+  if (nbDetail) {
+    const tmp = document.createElement('canvas');
+    tmp.width = size;
+    tmp.height = size;
+    const tc = tmp.getContext('2d')!;
+    tc.drawImage(nbDetail, 0, 0, size, size);
+    nbDetailData = tc.getImageData(0, 0, size, size).data;
+  }
+
   let seed = kind === 'marked' ? 12345 : kind === 'plain' ? 54321 : 98765;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 
@@ -60,11 +83,13 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
     return t * t * (3 - 2 * t);
   };
 
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
+  for (let py = 0; py < size; py++) {
+    const y = py / s;
+    const v = py / size;
     const seamWave = Math.sin(v * Math.PI * 2);
-    for (let x = 0; x < size; x++) {
-      const idx = y * size + x;
+    for (let px = 0; px < size; px++) {
+      const x = px / s;
+      const idx = py * size + px;
       const o = idx * 4;
       const grain = (rnd() - 0.5) * 2 + (Math.sin(x * 0.43 + y * 0.37) + Math.cos(x * 0.21 - y * 0.59)) * 0.35;
       const coarse = Math.sin(x * 0.08 + y * 0.05) * Math.cos(x * 0.04 - y * 0.09);
@@ -85,15 +110,23 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
         if (onRoad) {
           const rutFactor = tracks;
           const crown = Math.exp(-Math.pow((x - 256) / 26, 2));
-          const speckle = (rnd() - 0.5) * 28 + coarse * 8;
-          const base = 76 + crown * 12 - rutFactor * 16 + speckle;
-          r = base * 1.05;
-          g = base * 0.96;
-          b = base * 0.84;
-          hVal = 0.55 - rutFactor * 0.24 + grain * 0.14 + crown * 0.10;
-          rough = 242 - rutFactor * 20;
+          if (nbColorData) {
+            const shade = 0.92 + crown * 0.14 - rutFactor * 0.18;
+            r = nbColorData[o]! * shade * 1.05;
+            g = nbColorData[o + 1]! * shade * 0.98;
+            b = nbColorData[o + 2]! * shade * 0.90;
+          } else {
+            const speckle = (rnd() - 0.5) * 28 + coarse * 8;
+            const base = 76 + crown * 12 - rutFactor * 16 + speckle;
+            r = base * 1.05;
+            g = base * 0.96;
+            b = base * 0.84;
+          }
+          const detH = nbDetailData ? nbDetailData[o + 3]! / 255 : 0.5;
+          const detR = nbDetailData ? nbDetailData[o + 2]! : 242;
+          hVal = 0.55 - rutFactor * 0.24 + (detH - 0.5) * 0.28 + crown * 0.10;
+          rough = Math.max(170, Math.min(255, detR - rutFactor * 20));
         } else {
-          // Dusty basalt-earth verge transitioning outward
           const distEdge = x < 128 ? 128 - x : x - 384;
           const edgeBlend = smooth01(0, 64, distEdge);
           const speckle = (rnd() - 0.5) * 20;
@@ -105,23 +138,31 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
         }
       } else if (kind === 'plain') {
         if (onRoad) {
-          const speckle = (rnd() - 0.5) * 12 + coarse * 4;
-          const base = 42 + tracks * 8 + speckle;
-          r = base * 0.98;
-          g = base * 1.00;
-          b = base * 1.04;
-          hVal = 0.46 - tracks * 0.05 + grain * 0.05;
-          rough = Math.round(218 - tracks * 32);
+          if (nbColorData) {
+            const shade = 0.54 + tracks * 0.10;
+            r = nbColorData[o]! * shade;
+            g = nbColorData[o + 1]! * shade;
+            b = nbColorData[o + 2]! * shade * 1.03;
+          } else {
+            const speckle = (rnd() - 0.5) * 12 + coarse * 4;
+            const base = 42 + tracks * 8 + speckle;
+            r = base * 0.98;
+            g = base * 1.00;
+            b = base * 1.04;
+          }
+          const detH = nbDetailData ? nbDetailData[o + 3]! / 255 : 0.5;
+          const detR = nbDetailData ? nbDetailData[o + 2]! : 218;
+          hVal = 0.46 - tracks * 0.05 + (detH - 0.5) * 0.14;
+          rough = Math.round(detR - tracks * 30);
         } else if ((x >= 88 && x < 128) || (x >= 384 && x < 424)) {
-          // Urban concrete curb (120..128 & 384..392) + concrete sidewalk (88..120 & 392..424)
           const isCurb = (x >= 119 && x < 128) || (x >= 384 && x < 393);
-          const slabJoint = y % 64 < 2 ? -14 : 0;
+          const slabJoint = (y % 64) < 2 ? -14 : 0;
           const speckle = (rnd() - 0.5) * 10;
           const base = (isCurb ? 114 : 92) + slabJoint + speckle;
           r = base * 1.01;
           g = base * 1.00;
           b = base * 0.97;
-          hVal = isCurb ? 0.85 : 0.78 + (y % 64 < 2 ? -0.15 : 0) + grain * 0.03;
+          hVal = isCurb ? 0.85 : 0.78 + ((y % 64) < 2 ? -0.15 : 0) + grain * 0.03;
           rough = 228;
         } else {
           const speckle = (rnd() - 0.5) * 14;
@@ -132,31 +173,36 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
           rough = 242;
         }
       } else {
-        // Marked Route 1 / arterial Icelandic basalt-aggregate asphalt
         if (onRoad) {
-          const speckle = (rnd() - 0.5) * 14 + coarse * 5;
-          // Subtle longitudinal dark bitumen tar crack seams
           const crackPos = 224 + seamWave * 4;
           const onCrack = Math.abs(x - crackPos) < 1.3 ? 1 : 0;
-          const base = (38 + tracks * 9 + speckle) * (onCrack ? 0.68 : 1);
-          r = base * 0.97;
-          g = base * 0.99;
-          b = base * 1.04;
-          hVal = 0.48 - tracks * 0.04 + grain * 0.06 - onCrack * 0.08;
-          rough = Math.round(218 - tracks * 38);
+          if (nbColorData) {
+            const shade = (0.48 + tracks * 0.11) * (onCrack ? 0.68 : 1);
+            r = nbColorData[o]! * shade * 0.98;
+            g = nbColorData[o + 1]! * shade * 1.00;
+            b = nbColorData[o + 2]! * shade * 1.04;
+          } else {
+            const speckle = (rnd() - 0.5) * 14 + coarse * 5;
+            const base = (38 + tracks * 9 + speckle) * (onCrack ? 0.68 : 1);
+            r = base * 0.97;
+            g = base * 0.99;
+            b = base * 1.04;
+          }
+          const detH = nbDetailData ? nbDetailData[o + 3]! / 255 : 0.5;
+          const detR = nbDetailData ? nbDetailData[o + 2]! : 218;
+          hVal = 0.48 - tracks * 0.04 + (detH - 0.5) * 0.16 - onCrack * 0.08;
+          rough = Math.round(detR - tracks * 34);
 
-          // Narrow crisp weathered white edge lines (5 px) & dashed centerline (5 px, ~38% duty)
           const edgeLine = (x >= 137 && x <= 141) || (x >= 371 && x <= 375);
           const centerDash = x >= 254 && x <= 258 && v >= 0.06 && v <= 0.42;
           if (edgeLine || centerDash) {
-            const paintWear = 0.80 + 0.20 * Math.max(-1, Math.min(1, coarse + (rnd() - 0.5) * 0.4));
+            const paintWear = (0.80 + 0.20 * Math.max(-1, Math.min(1, coarse + (rnd() - 0.5) * 0.4))) * (1.0 - Math.max(0, detH - 0.58) * 0.45);
             r = r + (214 - r) * paintWear;
             g = g + (212 - g) * paintWear;
             b = b + (205 - b) * paintWear;
             rough = Math.round(205);
           }
         } else {
-          // Crushed-basalt gravel shoulder fading into dark volcanic verge
           const distEdge = x < 128 ? 128 - x : x - 384;
           const sh = 1 - smooth01(10, 56, distEdge);
           const speckle = (rnd() - 0.5) * 22;
@@ -181,7 +227,6 @@ function makeRoadTextures(kind: Kind, anisotropy: number): RoadTextures {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Tangent-space normal map derived from road aggregate & curbs/ruts heightfield
   const nrmBytes = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;

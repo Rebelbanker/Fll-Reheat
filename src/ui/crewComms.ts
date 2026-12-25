@@ -70,7 +70,7 @@ export function isRafFlightCallsign(cs: string): boolean {
     || u.startsWith('SWORD')
     || u.startsWith('LIGHTNING')
     || u.startsWith('ASCOT')
-    || u.startsWith('TORNADO')
+    || u.startsWith('DAGGER')
     || u.startsWith('HARRIER')
     || u.startsWith('JAGUAR')
     || u.startsWith('BUCCANEER')

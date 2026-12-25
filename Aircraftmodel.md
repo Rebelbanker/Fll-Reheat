@@ -184,7 +184,6 @@ AI interceptors and escorts do **not** share generic range sliders; every airfra
 | Aircraft (`id`) | Onboard Radar (Ref / Max) | Look-Down Clutter / Multipath | Notch / ECCM | IRST (`minElDeg`) | Cockpit Belly / Blind-Six / Crew Dwell |
 | --- | --- | --- | --- | --- | --- |
 | `f-15c` | **AN/APG-63** (`76 / 120 km`) | `2.5 dB` / `+2.5 dB` | `18 m/s` · `0.65×` | None | `-24°` / `±22°` / `1.0×` |
-| `tornado-f3` | **AI.24 Foxhunter** (`64 / 110 km`) | `5.0 dB` / `+4.5 dB` | `22 m/s` · `0.78×` | None | `-20°` / `±30°` / `0.70×` |
 | `f-4j` | **AN/AWG-10** (`38 / 60 km`) | `7.5 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
 | `sea-harrier` | **Ferranti Blue Fox** (`22 / 35 km`) | `12.5 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
 | `lightning-f6` | **AI.23B Airpass** (`18 / 28 km`) | `15.0 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |

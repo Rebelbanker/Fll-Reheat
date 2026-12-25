@@ -52,8 +52,18 @@ export interface ReliefInputs {
 }
 
 /** Mip level of a `size` px texture whose uv changes by dx, dy per pixel. The middle of the long and the short axis, or a low view would blur the relief away. */
-export function reliefLod(dx: TslVal, dy: TslVal, size: number): TslVal {
-  return max(log2(max(dot(dx, dx).mul(dot(dy, dy)), 1e-20)).mul(0.25).add(Math.log2(size)), 0.0);
+export function reliefLod(dx: TslVal, dy: TslVal, size: TslVal | number): TslVal {
+  const s = typeof size === 'number' ? float(size) : size;
+  return max(log2(max(dot(dx, dx).mul(dot(dy, dy)), 1e-20)).mul(0.25).add(log2(s)), 0.0);
+}
+
+/**
+ * Deterministic organic contour patch ID (0..12) from a slow 0..1 noise field.
+ * Shared between `patchShift` UV randomization and multi-variant biome layer selection.
+ */
+export function patchIdNode(noise: TslVal, tile: TslVal): TslVal {
+  const clod = hash21Node(floor(tile.div(0.45)).add(4096.0));
+  return floor(noise.mul(13.0).add(clod.sub(0.5).mul(0.3)));
 }
 
 /**
@@ -62,8 +72,7 @@ export function reliefLod(dx: TslVal, dy: TslVal, size: number): TslVal {
  * It costs no extra picture reads. `noise` is 0 to 1 and changes over some 70 m; `tile` is the position in metres.
  */
 export function patchShift(noise: TslVal, tile: TslVal): TslVal {
-  const clod = hash21Node(floor(tile.div(0.45)).add(4096.0));
-  const id = floor(noise.mul(13.0).add(clod.sub(0.5).mul(0.3)));
+  const id = patchIdNode(noise, tile);
   return hash22Node(vec2(id.add(3.0), id.mul(7.0).add(11.0)));
 }
 

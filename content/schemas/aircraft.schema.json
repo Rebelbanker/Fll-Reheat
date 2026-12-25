@@ -1100,6 +1100,11 @@
         "hasRwr": {
           "type": "boolean"
         },
+        "jammerDb": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 30
+        },
         "crewCount": {
           "enum": [1, 2]
         },

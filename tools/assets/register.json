@@ -17,7 +17,7 @@
       },
       "layer": "moss-lava",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Grey-green mossy rock with a lumpy, billowing height map; the site's moss materials are saturated forest green. Moss shows mostly as tone and in the cracks.",
       "sha256": {
         "Rock059_1K-PNG.zip": "82e37975999f6e818747b952c9b9dc65393541b885da989febaed491e4b20b5e"
@@ -40,7 +40,7 @@
       },
       "layer": "basalt",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Dark grey ropey rock, lumpy height, like weathered lava.",
       "sha256": {
         "Rock014_1K-PNG.zip": "5001a59962b959b00a1df10626ca56093dc77fc8faae36a23945015db84a8521"
@@ -63,7 +63,7 @@
       },
       "layer": "black-sand",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Stand-in: the site has no black or volcanic sand. Fine dark grey grain, no road markings or patches; faint cracks in the height map.",
       "sha256": {
         "Asphalt010_1K-PNG.zip": "92a0043aedf8f60f36d8724a375bb3e20536138a297645b37f8d8c759ceb948e"
@@ -86,7 +86,7 @@
       },
       "layer": "gravel",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Mixed grey-brown angular gravel, even, no large repeating stones.",
       "sha256": {
         "Gravel033_1K-PNG.zip": "70f2742fc761dbfe49f22bd5f7ce2d35faca20b99c8971e9f1c4cd870572b612"
@@ -109,7 +109,7 @@
       },
       "layer": "cliff",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Dark grey rock in horizontal strata, the closest to layered basalt.",
       "sha256": {
         "Rock022_1K-PNG.zip": "19c1c9f1326aee8c255a145bf9c7e57db3ac40c58870143c4a6200606f569f3f"
@@ -132,7 +132,7 @@
       },
       "layer": "grass",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "The most olive and muted of the site's grasses; fairly dark, fine-grained height.",
       "sha256": {
         "Grass003_1K-PNG.zip": "a04f5f2a7271b49123ac9a9758da96e937675aad60461625daae14f334bbdcb9"
@@ -155,7 +155,7 @@
       },
       "layer": "heath",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Olive moss and russet litter on lumpy ground. Large patches may show repeats.",
       "sha256": {
         "Ground068_1K-PNG.zip": "4d99a250785ddf896d9ec686eeef3042577c3a0b502e774a1c70e541adb5ff8b"
@@ -201,7 +201,7 @@
       },
       "layer": "ice",
       "usedBy": "C4",
-      "status": "in repo",
+      "status": "removed",
       "notes": "Stand-in: the site has no glacier ice. Dull off-white compacted icy snow with a dimpled height map; almost no cracks and no blue tint.",
       "sha256": {
         "Snow006_1K-PNG.zip": "f993019a7e2a59bfdf3ddeb9b4e692bc2a734a5fb71f17581234f24065dbdac5"
@@ -276,6 +276,126 @@
         "Rock062_1K-PNG.zip": "16a2a9c2e536a6242e254bcbb7b55521aa66fd42f5a1244fd57cffdb28dea815"
       },
       "downloaded": "2026-12-13"
+    },
+    {
+      "id": "nb-basalt",
+      "name": "Icelandic Volcanic Basalt Clinker",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-basalt",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "basalt",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "4cf2531114063326327077cc86f84b72eb69190b855f5f0c09c9b782e17e2825" }
+    },
+    {
+      "id": "nb-black-sand",
+      "name": "Icelandic Black Basalt Sand",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-black-sand",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "black-sand",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "1c11bc8982af6c4c8608dcb0b6c8032f1ba4bde98ec1e44005a79690183887be" }
+    },
+    {
+      "id": "nb-cliff",
+      "name": "Icelandic Flood-Basalt Cliff",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-cliff",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "cliff",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "b4162d92a3db2825357e6581f699ad5a9ce879feaa5306c44cbb5421714036c0" }
+    },
+    {
+      "id": "nb-grass",
+      "name": "Icelandic Tussock Meadow Grass",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-grass",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "grass",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "1d59a718fb59ce0b608f33686b448aa425081b65309be93a5324d1cd37ce1ed9" }
+    },
+    {
+      "id": "nb-gravel",
+      "name": "Icelandic Volcanic Scree Gravel",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-gravel",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "gravel",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "5e83be770a388108275e3e7c8e21fcd7a71814651f2bfc7580c0c0ed19b656ea" }
+    },
+    {
+      "id": "nb-heath",
+      "name": "Icelandic Tundra Heath",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-heath",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "heath",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "7e3a380b43fce66b305205858984ef15fe86fa473c78cb47a8931a01d058e52e" }
+    },
+    {
+      "id": "nb-moss-lava",
+      "name": "Icelandic Woolly Fringe Moss Lava",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-moss-lava",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "moss-lava",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "ff47c798811271915a0697c5ac735df2dbc407bcfbfde3c050ec766cd010124c" }
+    },
+    {
+      "id": "nb-ice",
+      "name": "Vatnajokull Glacial Ablation Ice",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-ice",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "ice",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P1",
+      "status": "in repo",
+      "sha256": { "Color.png": "68bcba0b8c1017b858ce53d52c9efdb0b841930b8576cc140016fcec260792c9" }
     }
   ]
 }

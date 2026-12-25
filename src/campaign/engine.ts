@@ -11,6 +11,7 @@
 //   - warNews.ts      : What NATO hears of it, for the radio, the ops room and the debrief
 //   - opsRoom.ts      : The clock between flights: run, skip, sleep, and when the jet is ready
 //   - turnResolver.ts : Brings a flight home: losses, kills, the squadron's books and the debrief
+//   - scars.ts        : Craters and wrecks that stay on the ground between flights
 //   - intel.ts        : What NATO knows of the Soviet side: located batteries, rough counts, sightings kept between missions
 //   - sortieResult.ts : Judges a sortie on its briefed target and writes the before-and-after lines of the debrief
 //   - presets.ts      : Developer stage jump presets & localStorage persistence
@@ -21,12 +22,15 @@ export * from './state';
 export * from './campaignWeather';
 export * from './placement';
 export * from './bridges';
+export * from './scars';
 export * from './supply';
 export * from './samSites';
 export * from './sovietReaction';
 export * from './intel';
 export * from './sortieResult';
 export * from './ato';
+export * from './airheadAircraft';
+export * from './rampAircraft';
 export * from './capZones';
 export * from './missions';
 export * from './packages';

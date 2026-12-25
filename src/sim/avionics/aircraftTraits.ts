@@ -34,7 +34,7 @@ const DEFAULT_GUNS: Readonly<Record<string, AircraftGunSpec>> = {
   },
 };
 
-const DEFAULT_TWO_SEAT_IDS = new Set(['tsr2', 'f-4j', 'tornado-gr1', 'tornado-f3', 'mig-31']);
+const DEFAULT_TWO_SEAT_IDS = new Set(['tsr2', 'f-4j', 'mig-31']);
 
 /** Whether the airframe carries an integrated radar warning receiver (RWR). */
 export function resolveAircraftHasRwr(aircraftId: string, spec?: AircraftSpec): boolean {

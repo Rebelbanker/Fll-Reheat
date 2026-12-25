@@ -1,12 +1,14 @@
 import { DEG, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensorEnvironment } from '../sensors/observe';
+import { jammerAboardDb } from '../sensors/jamming';
+import type { AircraftSpec } from '../aircraft';
 import type { CarriedStore } from '../weapons';
 import type { GroundTarget } from '../combat/groundTargets';
 import { SOVIET_VESSEL_SPECS } from '../combat/navalSpecs';
 import { NAVAL_RADAR_SPECS } from '../combat/navalRadar';
 
-// Sky Guardian 200 Radar Warning Receiver (RWR) & Marconi Sky Shadow ECM Jammer (pure sim, deterministic).
+// Sky Guardian 200 Radar Warning Receiver (RWR) and the switch of the radar jammer, built in or in a pod (pure sim, deterministic).
 // Detects active hostile ground SAM/EWR radars and radar-equipped hostile aircraft within radar line-of-sight.
 
 export type RwrThreatLevel = 'search' | 'lock' | 'launch';
@@ -51,38 +53,35 @@ export class RwrSystem {
   ecmOn = false;
   private accumS = 0;
 
-  /** Highest dB jamming power among carried ECM pods (0 if no Sky Shadow pod is mounted). */
-  podEcmDb(stores: ReadonlyArray<CarriedStore>): number {
-    let best = 0;
-    for (const s of stores) {
-      const db = s.weapon.pod?.ecmDb ?? 0;
-      if (db > best) best = db;
-    }
-    return best;
+  /** `spec`: the aircraft it is fitted to, whose built-in jammer it switches. */
+  constructor(private readonly spec?: AircraftSpec) {}
+
+  /** Jamming power aboard, dB: the built-in jammer and any pod (0 if there is neither). */
+  jammerDb(stores: ReadonlyArray<CarriedStore>): number {
+    return jammerAboardDb(this.spec, stores);
   }
 
-  /** Current active ECM attenuation in dB (0 when off or no ECM pod is carried). */
+  /** Jamming power being sent out now, dB (0 when off or when there is no jammer). */
   activeEcmDb(stores: ReadonlyArray<CarriedStore>): number {
-    return this.ecmOn ? this.podEcmDb(stores) : 0;
+    return this.ecmOn ? this.jammerDb(stores) : 0;
   }
 
-  toggleEcm(stores: ReadonlyArray<CarriedStore>, ecmName = 'Sky Shadow'): { ok: boolean; on: boolean; message: string } {
-    const db = this.podEcmDb(stores);
-    if (db <= 0) {
+  toggleEcm(stores: ReadonlyArray<CarriedStore>, ecmName = 'Jammer'): { ok: boolean; on: boolean; message: string } {
+    if (this.jammerDb(stores) <= 0) {
       this.ecmOn = false;
-      return { ok: false, on: false, message: `No ${ecmName} ECM pod fitted on current loadout` };
+      return { ok: false, on: false, message: 'No jammer fitted' };
     }
     this.ecmOn = !this.ecmOn;
     return {
       ok: true,
       on: this.ecmOn,
-      message: this.ecmOn ? `${ecmName} ECM: TRANSMITTING (-${db} dB X-band)` : `${ecmName} ECM: STANDBY`,
+      message: `${ecmName}: ${this.ecmOn ? 'ON' : 'STANDBY'}`,
     };
   }
 
-  /** Activate ECM if fitted and currently standby (used by WSO/RIO Auto-Defense). Returns true if newly switched ON. */
+  /** Switch the jammer on if there is one and it is off (used by WSO/RIO Auto-Defense). Returns true if newly switched ON. */
   ensureEcmOn(stores: ReadonlyArray<CarriedStore>): boolean {
-    if (this.ecmOn || this.podEcmDb(stores) <= 0) return false;
+    if (this.ecmOn || this.jammerDb(stores) <= 0) return false;
     this.ecmOn = true;
     return true;
   }
@@ -143,12 +142,12 @@ export class RwrSystem {
       activeGunLocks?: ReadonlySet<string>;
     },
   ): void {
-    if (this.podEcmDb(stores) <= 0) this.ecmOn = false;
+    if (this.jammerDb(stores) <= 0) this.ecmOn = false;
     this.accumS += dt;
     if (!force && this.accumS < 0.2) return;
     this.accumS = 0;
 
-    const ecmScale = this.ecmOn ? 0.62 : 1.0; // Sky Shadow reduces hostile lock range significantly
+    const ecmScale = this.ecmOn ? 0.62 : 1.0; // the jammer shortens the range they can lock on from
     const out: RwrThreat[] = [];
 
     for (const g of groundTargets) {

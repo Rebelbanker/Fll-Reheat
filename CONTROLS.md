@@ -1,6 +1,6 @@
 # SF2 Modern: Controls and keyboard map
 
-Last updated: 2026-12-22. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
+Last updated: 2026-12-25. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 
 This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 25 of our own, 153 in all. **114** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
 
@@ -151,7 +151,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+[` | Previous ripple interval | press | Sim has it | Added with build W1. |
 | `;` | Next gun group | press | Reserved |  |
 | `Shift+;` | Previous gun group | press | Reserved |  |
-| `Z` | Sky Shadow ECM jammer (toggle) | press | Sim has it |  |
+| `Z` | Radar jammer (toggle) | press | Sim has it |  |
 | `X` | Drop flare | press | Sim has it | Added with build CM1: one MJU-7 flare from the next of the TSR-2's two flare dispensers (30 in all). It pulls a heat-seeker off you if it is brighter than your engines: at dry power yes, from dead astern in full reheat usually not. |
 | `C` | Drop chaff | press | Sim has it | Added with build CM1: one RR-170 chaff cartridge (60 in all). A Doppler radar sorts chaff out unless you fly across its beam; a few cartridges then pull it off you. |
 
@@ -259,4 +259,4 @@ Still open:
 
 - The pitch arrows: the manual does not say which is which. Alex found the first guess (Up = nose up) backwards, so the default is now Down = nose up (pull back) and Up = nose down (push forward). Press I in the sim to swap them.
 - Browser-level keys (F5, F6, F11, Ctrl+L, Tab) were not tested on a real keyboard, only with simulated key events.
-- Joystick axes and buttons are set up in the Joystick tab of the H menu and saved in the browser. Later (Phase 13): remapping the keyboard.
+- Later (Phase 13): remapping, gamepad axes, and saving settings in the browser.

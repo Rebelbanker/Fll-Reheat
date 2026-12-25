@@ -39,7 +39,7 @@ const unzip = (file: string, dir: string) => {
 let changed = false;
 let failed = 0;
 for (const a of reg.assets) {
-  if (a.status === 'removed') continue;
+  if (a.status === 'removed' || a.origin === 'generated' || !a.download) continue;
   if (only.length && !only.includes(a.id)) continue;
   const dir = join('assets', 'src', a.id);
   const target = join(dir, a.download.file);

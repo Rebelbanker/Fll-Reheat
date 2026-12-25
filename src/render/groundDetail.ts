@@ -2,12 +2,12 @@ import { snowDriftNode, snowDriftUniforms } from './tsl/snowDrift';
 import { renderScaleUniforms } from './tsl/renderScale';
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import {
-  abs, clamp, dFdx, dFdy, dot, float, floor, Fn, fract, If, int, max, min, mix, mod, normalize, pow, sin, smoothstep, step, struct, texture, vec2, vec3, vec4,
+  abs, clamp, dFdx, dFdy, dot, float, floor, Fn, fract, If, int, max, min, mix, mod, normalize, pow, sin, smoothstep, sqrt, step, struct, texture, vec2, vec3, vec4,
 } from 'three/tsl';
 import { DETAIL_REACH as R, FAR_DETAIL, MAT_VARY } from '../world/detailReach';
 import { LC_CELLS } from '../world/landcover';
-import { MATERIAL_LAYERS, MATERIAL_LAYER_COUNT } from './materialArray';
-import { HUMP_METRES, HUMP_SETS, RELIEF_METRES, humpsNode, patchShift, reliefLod, reliefNode } from './groundRelief';
+import { MATERIAL_LAYERS, MATERIAL_SLOT_COUNT, VARIANT_SLOT_BY_BASE } from './materialArray';
+import { HUMP_METRES, HUMP_SETS, RELIEF_METRES, humpsNode, patchIdNode, patchShift, reliefLod, reliefNode } from './groundRelief';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, hash21Node, hash22Node, texArrayGrad, texArrayLevel, texSampleGrad, texSampleLod, type TslVal } from './tsl/noiseNodes';
@@ -54,9 +54,9 @@ export const DETAIL_SCALES = [
   { metres: 18.0, angle: 0.83 },
   { metres: 76.0, angle: 1.94 },
   { metres: 0.85, angle: 0.52 },
-  // Build C3: base layer (2.6 m) stays unrotated so normal maps align with world axes; blend octave (23.7 m) rotates 37° to break orthogonal grid beating.
-  { metres: 2.6, angle: 0.0 },
-  { metres: 23.7, angle: 0.6457718 },
+  // 2K material layers allow 5.2 m fine + 41.7 m @ 37° macro spans at identical close-up texel density (4x less tile repeat).
+  { metres: 5.2, angle: 0.0 },
+  { metres: 41.7, angle: 0.6457718 },
 ] as const;
 
 /** Where on the base lattice (0..1 each way) a point east / south of the origin falls for scale `k`, in double precision. */
@@ -330,6 +330,8 @@ export interface GroundDetailBindings {
   /** Build C3: the ground material array (materialArray.ts) and whether it is loaded and switched on (0 or 1). Omitted: no material layer. */
   uMatTex?: TslTexNode;
   uMatOn?: TslVal;
+  uMatSize?: TslVal;
+  uMatAvgMip?: TslVal;
   /** Build C4: the altitude in metres where snow half covers the ground (the season sets it). Omitted: 715, early autumn. */
   uSnowline?: TslVal;
   /** Build C4: how drab snow-free ground looks, 0 = the summer photo .. 1 = deep winter. Omitted: 0. */
@@ -632,8 +634,10 @@ export function createGroundDetailNode(
       .toVar();
     // Solid snow: `alpineSnow` below is exactly 1 here whatever the two noise terms in it say (their largest effect is 8 and 5 percent of the base).
     const snowSolid = alpineBase.mul(0.87).greaterThan(mix(float(0.84), float(0.36), lowFlat)).toVar();
+    const patchPick = float(0.0).toVar();
     if (uvBaseMatA && uvBaseMatB && MAT_VARY > 0) {
       const own = patchShift(mesoW, tile).toVar();
+      patchPick.assign(mod(patchIdNode(mesoW, tile), 2.0));
       uvBaseMatA.addAssign(own);
       uvBaseMatB.addAssign(own.yx);
     }
@@ -707,8 +711,8 @@ export function createGroundDetailNode(
               uvB: uvBaseMatB.add(b.uNoiseOff[6]!),
               toUvA: (v) => scaleTileUv(v, 5),
               toUvB: (v) => scaleTileUv(v, 6),
-              lodA: reliefLod(ddxMatA, ddyMatA, 1024),
-              lodB: reliefLod(ddxMatB, ddyMatB, 1024),
+              lodA: reliefLod(ddxMatA, ddyMatA, b.uMatSize ?? 1024),
+              lodB: reliefLod(ddxMatB, ddyMatB, b.uMatSize ?? 1024),
               normal: N,
               toCam: b.toCam!,
               toSun: normalize(atmoUniforms.sunDir),
@@ -916,15 +920,26 @@ export function createGroundDetailNode(
         .toVar();
       If(matBlend.greaterThan(0.01), () => {
         const half = vec2(0.5);
+        const avgMip = b.uMatAvgMip ?? float(9.0);
         const decode = (v: TslVal): TslVal => pow(v, vec3(2.2));
+        const variantIdx = (baseIdx: TslVal, pickBit: TslVal): TslVal => {
+          let out = baseIdx;
+          for (const [bIdxStr, vIdx] of Object.entries(VARIANT_SLOT_BY_BASE)) {
+            const bIdx = Number(bIdxStr);
+            const isBase = step(bIdx - 0.5, baseIdx).mul(step(baseIdx, bIdx + 0.5));
+            out = mix(out, float(vIdx), isBase.mul(pickBit));
+          }
+          return out;
+        };
         // One layer: [linear albedo, height centred on the layer's own average, normal east, normal south, roughness, occlusion, average colour].
         const layer = (idx: TslVal) => {
-          const iA = int(idx);
-          const iB = int(idx.add(float(MATERIAL_LAYER_COUNT)));
+          const iA = int(variantIdx(idx, patchPick));
+          const iA2 = int(variantIdx(idx, float(1.0).sub(patchPick)));
+          const iB = int(variantIdx(idx, patchPick).add(float(MATERIAL_SLOT_COUNT)));
           const a1 = texArrayGrad(matTex, uvBaseMatA.add(b.uNoiseOff[5]!), iA, ddxMatA, ddyMatA);
-          const a2 = texArrayGrad(matTex, uvBaseMatB.add(b.uNoiseOff[6]!), iA, ddxMatB, ddyMatB);
+          const a2 = texArrayGrad(matTex, uvBaseMatB.add(b.uNoiseOff[6]!), iA2, ddxMatB, ddyMatB);
           const nb = texArrayGrad(matTex, uvBaseMatA.add(b.uNoiseOff[5]!), iB, ddxMatA, ddyMatA);
-          const avg = texArrayLevel(matTex, half, iA, 9.0);
+          const avg = texArrayLevel(matTex, half, iA, avgMip);
           const albedo = decode(a1.rgb.mul(0.68).add(a2.rgb.mul(0.32)));
           const h = a1.a.mul(0.68).add(a2.a.mul(0.32)).sub(avg.a);
           const avgLin = decode(avg.rgb);
@@ -998,7 +1013,7 @@ export function createGroundDetailNode(
         if (b.uReliefReach) {
           const broadW = float(1.0).sub(smoothstep(900.0, 3500.0, depth)).mul(step(1.0, float(b.uReliefReach))).mul(t1).mul(amt).toVar();
           If(broadW.greaterThan(0.01), () => {
-            const g = texArrayGrad(matTex, uvBaseMatB.add(b.uNoiseOff[6]!), int(i1.add(float(MATERIAL_LAYER_COUNT))), ddxMatB, ddyMatB).rg.mul(2.0).sub(1.0).toVar();
+            const g = texArrayGrad(matTex, uvBaseMatB.add(b.uNoiseOff[6]!), int(variantIdx(i1, float(1.0).sub(patchPick)).add(float(MATERIAL_SLOT_COUNT))), ddxMatB, ddyMatB).rg.mul(2.0).sub(1.0).toVar();
             const c = Math.cos(DETAIL_SCALES[6].angle);
             const sn = Math.sin(DETAIL_SCALES[6].angle);
             const gu = g.x;
@@ -1058,8 +1073,8 @@ export function createGroundDetailNode(
         If(iceMat.greaterThan(0.01), () => {
           const uvI = uvBaseMatA.add(b.uNoiseOff[5]!);
           const iA = texArrayGrad(matTex, uvI, int(ICE_LAYER), ddxMatA, ddyMatA);
-          const iN = texArrayGrad(matTex, uvI, int(MATERIAL_LAYER_COUNT + ICE_LAYER), ddxMatA, ddyMatA);
-          const iAvg = texArrayLevel(matTex, vec2(0.5), int(ICE_LAYER), 9.0);
+          const iN = texArrayGrad(matTex, uvI, int(MATERIAL_SLOT_COUNT + ICE_LAYER), ddxMatA, ddyMatA);
+          const iAvg = texArrayLevel(matTex, vec2(0.5), int(ICE_LAYER), b.uMatAvgMip ?? float(9.0));
           const ratio = clamp(pow(iA.rgb, vec3(2.2)).div(max(pow(iAvg.rgb, vec3(2.2)), vec3(0.01))), vec3(0.55), vec3(1.6));
           // The layer is a low-contrast stand-in, so its variation is stretched (squared) to show from the air.
           iceGrain.assign(mix(vec3(1.0), clamp(ratio.mul(ratio), vec3(0.4), vec3(1.8)), iceMat.mul(0.9)));
@@ -1161,9 +1176,10 @@ export function createGroundDetailNode(
         const snowMat = float(b.uMatOn).mul(float(1.0).sub(smoothstep(700.0 * R, 2200.0 * R, depth))).toVar();
         If(snowMat.greaterThan(0.01), () => {
           const uvS = uvBaseMatA.add(b.uNoiseOff[5]!);
-          const sA = texArrayGrad(matTex, uvS, int(SNOW_LAYER), ddxMatA, ddyMatA);
-          const sN = texArrayGrad(matTex, uvS, int(MATERIAL_LAYER_COUNT + SNOW_LAYER), ddxMatA, ddyMatA);
-          const sAvg = texArrayLevel(matTex, vec2(0.5), int(SNOW_LAYER), 9.0);
+          const snowSlot = int(mix(float(SNOW_LAYER), float(VARIANT_SLOT_BY_BASE[SNOW_LAYER]!), patchPick));
+          const sA = texArrayGrad(matTex, uvS, snowSlot, ddxMatA, ddyMatA);
+          const sN = texArrayGrad(matTex, uvS, int(mix(float(SNOW_LAYER), float(VARIANT_SLOT_BY_BASE[SNOW_LAYER]!), patchPick).add(float(MATERIAL_SLOT_COUNT))), ddxMatA, ddyMatA);
+          const sAvg = texArrayLevel(matTex, vec2(0.5), snowSlot, b.uMatAvgMip ?? float(9.0));
           const ratio = clamp(pow(sA.rgb, vec3(2.2)).div(max(pow(sAvg.rgb, vec3(2.2)), vec3(0.01))), vec3(0.7), vec3(1.35));
           snowGrain.assign(mix(vec3(1.0), ratio, snowMat.mul(0.6)));
           const sxy = sN.rg.mul(2.0).sub(1.0);
@@ -1268,7 +1284,14 @@ export function createGroundDetailNode(
       .toVar();
     const totalWet = clamp(max(max(rainWet.mul(0.78), coastalWet.mul(float(1.0).sub(snowMask.mul(0.8)))), puddle), 0.0, 1.0).toVar();
 
-    colour.mulAssign(mix(float(1.0), float(0.74), rainWet.mul(0.52).add(puddle.mul(0.48)).add(coastalWet.mul(0.28))));
+    // Porosity-aware wetness darkening: porous volcanic ground (rock, black sand, moss, wetland) darkens nonlinearly as pores fill.
+    const porosity = clamp(
+      rockWeight.mul(0.95).add(mossWeight.mul(0.85)).add(wetWeight.mul(0.90)).add(grassWeight.mul(0.65)).mul(float(1.0).sub(snowMask.mul(0.92))),
+      0.0,
+      1.0,
+    ).toVar();
+    const wetDark = pow(max(colour, vec3(0.001)), vec3(float(1.0).add(totalWet.mul(porosity).mul(0.42))));
+    colour.assign(mix(colour, wetDark, totalWet.mul(0.82)).mul(mix(float(1.0), float(0.76), rainWet.mul(0.48).add(puddle.mul(0.44)).add(coastalWet.mul(0.24)))));
     if (GROUND_DEBUG === 'layer') {
       const dbg = vec3(0.0).toVar();
       MATERIAL_LAYERS.forEach((name, k) => {
@@ -1330,7 +1353,11 @@ export function createGroundDetailNode(
     // Preserve snow & glacial ice gloss (bare ground matGloss must never wipe out icy specular highlights)
     gloss.assign(mix(gloss, matGloss, matGlossAmt.mul(0.85).mul(bareLandVis)));
     const effGloss = clamp(max(gloss, totalWet.mul(0.74).add(puddle.mul(0.24))), 0.0, 0.96).toVar();
-    const roughness = clamp(float(1.0).sub(effGloss).mul(mix(1.0, 0.16, puddle)), 0.06, 0.95).toVar();
+    // In-shader Toksvig distance roughness widening prevents micro-faceted ridges and slopes from sparkling at range.
+    const rawRough = float(1.0).sub(effGloss).mul(mix(1.0, 0.16, puddle));
+    const toksvigDist = smoothstep(350.0, 5000.0, depth).mul(float(1.0).sub(snowMask.mul(0.7))).mul(float(1.0).sub(puddle));
+    const slopeVar = clamp(dot(nSlope, nSlope).mul(0.06), 0.0, 0.18).mul(toksvigDist);
+    const roughness = clamp(sqrt(rawRough.mul(rawRough).add(slopeVar)), 0.06, 0.96).toVar();
     const specWeight = clamp(
       float(0.04).add(effGloss.mul(0.68)).add(puddle.mul(0.50)).add(snowMask.mul(0.26)).add(iceCrust.mul(0.18)),
       0.0,

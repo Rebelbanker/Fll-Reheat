@@ -1,7 +1,7 @@
-import type { GeneratedMission, SortieReport } from '../campaign/engine';
+import { RELIEF_TSR2_ID, type GeneratedMission, type SortieReport } from '../campaign/engine';
 import type { SortieEndReason } from '../mission/debrief';
 import { findNearestFriendlyAirfield, type FriendlyAirfieldRef } from '../mission/landing';
-import { PLAYER, WINGMAN, isCivilShip, routeProgressFraction, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type RouteWaypoint, type SimState } from '../sim';
+import { PLAYER, WINGMAN, isCivilShip, repairHours, routeProgressFraction, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type RouteWaypoint, type SimState } from '../sim';
 
 // Pure sortie BDA & campaign report collector extracted from src/main.ts.
 // Computes persistent ground/naval/air kills, exact Keflavik depot ordnance expended, and airframe recovery status.
@@ -109,7 +109,7 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
   ];
   // The wingman is reported on his own (wingmanLost).
   const destroyedBlueAirIds = [
-    ...input.airTargets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && isSplashed(t)).map((t) => t.data.id),
+    ...input.airTargets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && isSplashed(t)).map((t) => (t.data.id === 'tsr2' && t.data.name.startsWith('DAGGER') ? RELIEF_TSR2_ID : t.data.id)),
     ...input.groundTargets.filter((g) => g.destroyed && g.qraAircraftId && g.type.faction === 'nato').map((g) => g.qraAircraftId!),
   ];
   // Kills go to whoever did the damage, or was fighting him when he went in.
@@ -153,6 +153,7 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
     damagedUnits,
     bridgesDropped,
     bridgeDamage,
+    runwayRepairH: Object.fromEntries(input.groundTargets.filter((g) => g.runway && g.destroyed).map((g) => [g.uid, repairHours(g.runway!)])),
     reconConfirmed: input.reconConfirmed,
     playerCrashed: input.simState.crashed !== null || input.endReason === 'ejected',
     landedAtAirfield,

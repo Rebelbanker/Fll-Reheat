@@ -105,7 +105,7 @@ export interface CombatTarget {
   takeoff?: AiTakeoffState | null;
   /** Visual-range kinematic runway arrival/departure state for transport/airlift aircraft. */
   baseTraffic?: AiBaseTrafficState | null;
-  /** Active Close Air Support state machine (Su-25, Mi-24V, post-relief Tornado GR.1). */
+  /** Active Close Air Support state machine (Su-25, Mi-24V, TSR-2). */
   cas?: AiCasState | null;
   /** Preferred recovery airfield ID for RTB landing. */
   rtbAirfieldId?: string;

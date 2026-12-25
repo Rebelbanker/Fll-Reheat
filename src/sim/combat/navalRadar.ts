@@ -4,6 +4,7 @@ import {
   type LosResult, type LosTerrain,
 } from '../sensors/lineOfSight';
 import type { SensedObject, SensorEnvironment } from '../sensors/observe';
+import { jammingLossDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
 import { DEG, clamp, dot, length, normalize, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import type { GroundTarget } from './groundTargets';
@@ -15,7 +16,7 @@ import type { GroundTarget } from './groundTargets';
 //  - Ground clutter & coastal mountain backdrop attenuation (heavy loss against low-level overland raiders)
 //  - Sea clutter & multipath fade against 200 ft TFR sea-skimmers (worsening in rain/squalls)
 //  - Mechanical MTI Doppler notch when beaming inside clutter
-//  - Active ECM attenuation (Sky Shadow / ALQ-101 barrage jamming until burn-through)
+//  - The target's jammer, against a missile battery's own radar only (jamming.ts)
 //  - Fleet-wide track fusion, 20 s coasting track memory, and GCI barrier/lead-intercept fighter vectoring.
 // Pure simulation module — zero Three.js or DOM imports.
 
@@ -48,6 +49,8 @@ export interface NavalRadarSpec {
   notchMs: number;
   /** Whether this ship carries a fighter-direction / GCI control suite (Kiev, Kirov, Slava, destroyers/frigates). */
   canVectorFighters: boolean;
+  /** How badly a jammer hurts it (as `jamFactor` on a seeker). None given: a long-range search radar, not affected. */
+  jamFactor?: number;
 }
 
 export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
@@ -268,6 +271,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'sa-6-radar': {
     shipTypeId: 'sa-6-radar',
     radarName: '1S91 Straight Flush TAR',
+    jamFactor: 1.1,
     branch: 'army',
     mastHeightM: 9,
     maxRangeM: 75_000,
@@ -422,8 +426,6 @@ export const NAVAL_GCI_TRACK_MEMORY_S = 20.0;
 export const NAVAL_GCI_CONFIRM_S = 1.5;
 /** Default shipborne GCI scan interval (seconds). */
 const SCAN_STEP_S = 0.5;
-/** Sky Shadow / ALQ-101 X-band pods partially degrade S-band ship air-search radars (~55% of X-band dB). */
-const S_BAND_ECM_FACTOR = 0.55;
 /** Sample distances behind a target to check for coastal mountains / fjord walls creating a ground-clutter backdrop. */
 const BACKDROP_SAMPLES_M = [2_500, 6_000, 12_000] as const;
 
@@ -593,12 +595,9 @@ export function evaluateShipRadar(
     snr *= 1 - 0.72 * mp * mp;
   }
 
-  // 9. Active ECM Jamming (Sky Shadow / ALQ-101)
-  let ecmLossDb = 0;
-  if (target.ecmDb && target.ecmDb > 0) {
-    ecmLossDb = target.ecmDb * S_BAND_ECM_FACTOR;
-    snr *= 10 ** (-ecmLossDb / 10);
-  }
+  // 9. The target's jammer. Long-range search radars work below the frequencies it covers, so only a battery's own radar feels it.
+  const ecmLossDb = jammingLossDb(target.ecmDb, target.pos, target.vel, mastPos, spec.jamFactor ?? 0);
+  if (ecmLossDb > 0) snr *= 10 ** (-ecmLossDb / 10);
 
   const detected = snr >= 1.0;
   return {

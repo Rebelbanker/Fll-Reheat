@@ -16,7 +16,7 @@ import { canDeployTuchaSmoke, isTargetObscuredBySmoke, type GroundTarget, type G
 //     salvos deal real persistent damage/kills, deploy 81mm Tucha smoke screens, and emit aimed tracers & muzzle flashes.
 //  3. Ambient Battlefield Tracers & Shore Bombardment: Stage-gated gunfire arcs, Murmansk 152mm shore bombardment,
 //     and Keflavík QRA scramble flares.
-//  4. AI CAS Salvo Visualization: Glowing rocket/cannon tracer streaks triggered by live Su-25/Mi-24V/Tornado GR.1 runs.
+//  4. AI CAS Salvo Visualization: Glowing rocket/cannon tracer streaks triggered by live Su-25/Mi-24V/TSR-2 runs.
 //  5. Persistent Smoke Plumes & Battlefield Fires: Stage-accurate smoke/fire sites culled by distance.
 
 export interface RouteWaypoint {

@@ -252,6 +252,8 @@ export function buildWeatherBrief(opts: {
   }
   const windy = all.reduce((a, b) => (b.windKt > a.windKt ? b : a));
   if (windy.windKt >= 30) hazards.push(`Strong wind near ${windy.name}: ${Math.round(windy.windKt)} kt with gusts to ${Math.round(windy.gustKt)} kt, rough at low level.`);
+  const overHills = meanWindAt(state, 1000);
+  if (overHills.speed * KT >= 28) hazards.push(`${Math.round(overHills.speed * KT)} kt over the hills from ${String(round10(overHills.fromDeg)).padStart(3, '0')}: calmer low down behind mountains, but rough along the edge of the shelter, with sinking air on the lee slopes.`);
   if (hazards.length === 0) hazards.push('None of note along this route.');
 
   const outlook = [3, 6, 12, 24].map((hoursAhead) => {

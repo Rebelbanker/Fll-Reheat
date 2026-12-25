@@ -1823,7 +1823,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
         const isLightning = choice.aircraft === 'lightning-f6';
         const crewLabel = isF4 ? 'RIO' : 'WSO';
         const radarLabel = isF4 ? 'AWG-10' : isLightning ? 'AI.23B Airpass' : 'Blue Vixen';
-        const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Sky Shadow ECM';
+        const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Jammer';
         const homeName = pack.isIceland ? 'Keflavik' : 'Gardermoen';
         (cmpLaunchRunwayBtn.querySelector('.ctitle') as HTMLElement).textContent = `${homeName} Runway Take-off`;
         (cmpLaunchRunwayBtn.querySelector('.cline') as HTMLElement).textContent = `Launch from ${pack.homeBase} runway into the wind. Press Shift+N in flight to skip ahead to a point out of missile range, with real fuel burn.`;

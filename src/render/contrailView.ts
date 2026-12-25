@@ -41,6 +41,10 @@ const sigmaNode = (age: TslVal, spread: TslVal, size: TslVal): TslVal => {
   return vec2(wake.add(max(age.sub(60.0), 0.0).mul(spread.mul(0.17))), wake.mul(float(1.0).sub(twoWakes(age).mul(0.3))).add(max(age.sub(180.0), 0.0).mul(0.013))) as unknown as TslVal;
 };
 
+/** How far a trail that is running out has shrunk, 1 to about a third. A short trail draws in to a thread; an old wide one mostly tears instead. `k01`: its age as a share of its life. */
+const shrinkNode = (k01: TslVal, life: TslVal): TslVal =>
+  float(1.0).sub(smoothstep(0.3, 1.0, k01).mul(mix(0.66, 0.2, smoothstep(120.0, 900.0, life)))) as unknown as TslVal;
+
 /** Error function, good to 0.0005. */
 const erfNode = Fn(([x]: [TslVal]) => {
   const a = abs(x);
@@ -189,21 +193,34 @@ export class ContrailView {
       const best = clamp(dot(s, o).negate().div(max(dot(s, s), 1e-7)), near, far).toVar();
       const t = clamp(dot(d.mul(best).sub(a), ab).div(len2), 0.0, 1.0).toVar();
       const age = max(mix(vA.w, vB.w, t), 0.0).toVar();
-      const real = sigmaNode(age as unknown as TslVal, mix(vTa.w, vMisc.w, t) as unknown as TslVal, vMisc.y as unknown as TslVal).toVar();
+      const life = max(mix(vLife.x, vLife.y, t), 1.0).toVar();
+      const k01 = clamp(age.div(life), 0.0, 1.0).toVar();
+      const real = sigmaNode(age as unknown as TslVal, mix(vTa.w, vMisc.w, t) as unknown as TslVal, vMisc.y as unknown as TslVal)
+        .mul(shrinkNode(k01 as unknown as TslVal, life as unknown as TslVal)).toVar();
       const drawn = max(real, vec2(best.div(this.uPxScale).mul(0.55))).toVar();
       const ks = s.div(drawn);
       const ko = o.div(drawn);
       best.assign(clamp(dot(ks, ko).negate().div(max(dot(ks, ks), 1e-9)), near, far));
-      return { d, axis, side, up, near, far, best, t, age, real, drawn, ks, ko };
+      return { d, axis, side, up, near, far, best, t, age, life, k01, real, drawn, ks, ko };
     };
 
     const colour = Fn(() => {
-      const { d, axis, side, up, near, far, best, t, age, real, drawn, ks, ko } = ray();
-      const life = mix(vLife.x, vLife.y, t);
-      const k01 = clamp(age.div(max(life, 1.0)), 0.0, 1.0);
+      const { d, axis, side, up, near, far, best, t, age, life, k01, real, drawn, ks, ko } = ray();
+      // Where along the trail this is, in metres that never change for a given bit of mist.
+      const along = vTb.w.add(vMisc.x.mul(t)).toVar();
+      const seed = vMisc.z;
+      // The ice does not run out everywhere at once: some stretches go early and leave gaps, others hang on as shreds. Short trails tear
+      // every hundred metres or so, lasting ones over kilometres. Coarser noise where a pixel covers more of the trail, so that nothing sparkles.
+      const perPixel = best.div(this.uPxScale).div(max(sqrt(max(float(1.0).sub(pow(dot(d, axis), 2.0)), 0.0)), 0.03)).toVar();
+      // The noise repeats: moving sideways through it as well keeps the gaps from coming at even distances.
+      const tear = (period: number, row: number): TslVal => tex3DSampleLod(wxTslUniforms.shape3D, vec3(along.div(period), seed.mul(0.173).add(row).add(along.div(period * 6.7)), along.div(period * 11.3)) as unknown as TslVal,
+        clamp(log2(max(perPixel.mul(128.0 / period), 1.0)), 0.0, 6.0) as unknown as TslVal).y as unknown as TslVal;
+      const patch = smoothstep(0.15, 0.85, mix(mix(tear(1500.0, 0.1), tear(370.0, 0.4), 0.4), mix(tear(17000.0, 0.6), tear(4300.0, 0.8), 0.4), smoothstep(150.0, 900.0, life)));
+      const dying = clamp(k01.add(float(0.5).sub(patch).mul(0.6).mul(smoothstep(0.2, 0.65, k01))), 0.0, 1.0).toVar();
+      const fray = smoothstep(0.3, 1.0, dying).toVar();
       // How thick it is through the middle: solid white behind the aircraft, a half-clear band after some minutes. The ice needs a third of a second to form.
       const thick = float(4.2).mul(pow(max(age, 8.0).div(8.0), -0.4))
-        .mul(mix(vLife.z, vLife.w, t)).mul(smoothstep(0.12, 0.7, age)).mul(float(1.0).sub(smoothstep(0.35, 1.0, k01)));
+        .mul(mix(vLife.z, vLife.w, t)).mul(smoothstep(0.12, 0.7, age)).mul(float(1.0).sub(smoothstep(0.58, 1.0, dying))).mul(float(1.0).sub(smoothstep(0.88, 1.0, k01)));
       const kk = max(dot(ks, ks), 1e-12);
       const k = sqrt(kk);
       const mid = clamp(dot(ks, ko).negate().div(kk), -1.0e6, 1.0e6);
@@ -217,9 +234,8 @@ export class ContrailView {
       const paler = min(thin.x, thin.y);
       tau.mulAssign(max(thin.x, thin.y));
 
-      // Where along the trail this is, in metres that never change for a given bit of mist.
-      const along = vTb.w.add(vMisc.x.mul(t)).toVar();
-      const seed = vMisc.z;
+      // What the fraying below takes away, where the trail is too far off to show it.
+      tau.mulAssign(float(1.0).sub(fray.mul(0.75)));
       // Old trails are uneven: thicker and thinner stretches, and streaks of falling ice.
       const uneven = tex3DSampleLod(wxTslUniforms.shape3D, vec3(along.div(5200.0), seed.mul(0.137), ko.add(ks.mul(best)).x.mul(0.06)) as unknown as TslVal, 0.0).y;
       tau.mulAssign(mix(1.0, uneven.mul(1.7).add(0.25), smoothstep(20.0, 400.0, age)));
@@ -261,15 +277,18 @@ export class ContrailView {
             const here = along.add(at.sub(best).mul(dot(d, axis)));
             const m = q.mul(real.y);
             // The noise repeats every m0 metres: moving slowly sideways through it as well keeps the trail from repeating.
-            const roll = vec2(seed.mul(0.37).add(here.div(m0.mul(5.3))), age.mul(0.0006).add(here.div(m0.mul(8.7)))).toVar();
+            // Each size has its own, or one size does not go over into the next and the trail shows a cut there.
+            const slow = vec2(seed.mul(0.37), age.mul(0.0006));
+            const roll = slow.add(vec2(here.div(m0.mul(5.3)), here.div(m0.mul(8.7)))).toVar();
+            const roll2 = slow.add(vec2(here.div(m0.mul(10.6)), here.div(m0.mul(17.4)))).toVar();
             const n0 = tex3DSampleLod(wxTslUniforms.shape3D, vec3(here.div(m0), m.x.div(m0).add(roll.x), m.y.div(m0).add(roll.y)) as unknown as TslVal, lod as unknown as TslVal);
-            const n1 = tex3DSampleLod(wxTslUniforms.shape3D, vec3(here.div(m0.mul(2.0)), m.x.div(m0.mul(2.0)).add(roll.x), m.y.div(m0.mul(2.0)).add(roll.y)) as unknown as TslVal, max(lod.sub(1.0), 0.0) as unknown as TslVal);
+            const n1 = tex3DSampleLod(wxTslUniforms.shape3D, vec3(here.div(m0.mul(2.0)), m.x.div(m0.mul(2.0)).add(roll2.x), m.y.div(m0.mul(2.0)).add(roll2.y)) as unknown as TslVal, max(lod.sub(1.0), 0.0) as unknown as TslVal);
             const n = smoothstep(0.12, 0.88, mix(n0.y.mul(0.65).add(n0.z.mul(0.35)), n1.y.mul(0.65).add(n1.z.mul(0.35)), lf)).toVar();
             const qa = q.sub(vec2(0.9, 0.0));
             const qb = q.add(vec2(0.9, 0.0));
             const twin = exp(dot(qa, qa).mul(-0.85)).add(exp(dot(qb, qb).mul(-0.85))).mul(0.9);
             const body = mix(exp(dot(q, q).mul(-0.5)), twin, two.mul(0.85));
-            const dens = clamp(body.mul(mix(1.0, 1.45, bite)).sub(mix(0.06, float(1.0).sub(n).mul(0.72).add(0.1), bite)), 0.0, 1.0).mul(mix(1.0, 1.9, bite));
+            const dens = clamp(body.mul(mix(1.0, 1.45, bite)).sub(mix(0.06, float(1.0).sub(n).mul(0.72).add(0.1).add(fray.mul(float(1.0).sub(n.mul(0.55)).mul(0.62))), bite)), 0.0, 1.0).mul(mix(1.0, 1.9, bite));
             const part = dens.mul(step).mul(perM).toVar();
             const share = exp(sum.negate()).mul(float(1.0).sub(exp(part.negate()))).toVar();
             sum.addAssign(part);

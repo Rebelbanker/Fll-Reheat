@@ -3,13 +3,14 @@ import {
   Rng, createAiBaseTrafficState, targetDataFromAircraft,
   type AiFlightSpawn, type AircraftSpec, type CombatTarget, type Engagement,
 } from '../sim';
+import type { SovietRamp } from './sovietRamp';
 
 // The sky on a timetable (ADR-066). Flights do their job, go home and are followed by the next one, as long as the campaign has jets for it.
 // A new flight takes off from its runway, or comes in from far outside the player's radar. One more crew of the squadron flies a strike of
 // its own, and a pair of Backfires may go for the home runway.
 
 /** How long a flight without a fuel gauge of its own stays (minutes). Types left out stay on station, or go round by themselves. */
-const STAY_MIN: Readonly<Record<string, number>> = { 'tu-22m3': 30, 'tu-16k': 50, 'su-25': 35, 'mi-24v': 45, 'tornado-gr1': 40, tsr2: 45 };
+const STAY_MIN: Readonly<Record<string, number>> = { 'tu-22m3': 30, 'tu-16k': 50, 'su-25': 35, 'mi-24v': 45, tsr2: 45 };
 /** Minutes before the next flight takes the place of one that went home, or of one that was lost. */
 const NEXT_MIN = 10;
 const NEXT_AFTER_LOSS_MIN = 25;
@@ -66,6 +67,8 @@ export class SkyTimetable {
     private readonly home: { id: string; x: number; y: number },
     private readonly aircraft: (id: string) => AircraftSpec | undefined,
     seed: number,
+    /** Where the Soviet jets in Iceland stand. A new flight of theirs takes one from here. */
+    private readonly ramp: SovietRamp | null = null,
   ) {
     this.rng = new Rng(seed);
     this.strikeAtS = 60 * (4 + 12 * this.rng.next());
@@ -107,10 +110,12 @@ export class SkyTimetable {
       const old = this.slots.get(name);
       if (f.escortPlayer || f.role.startsWith('Package') || up >= MOST_IN_THE_AIR) continue;
       if (old && (old.goneAtS === null || ctx.timeS - old.goneAtS < (old.lost ? NEXT_AFTER_LOSS_MIN : NEXT_MIN) * 60)) continue;
+      const parked = this.ramp?.ready(f.data.id, f.rtbAirfieldId, ctx.timeS);
       const n = left.get(f.data.id);
-      if (n !== undefined && n <= 0) continue;
-      const t = this.launch(f, ctx);
+      if (parked === null || (parked === undefined && n !== undefined && n <= 0)) continue;
+      const t = this.launch(parked ? { ...f, rtbAirfieldId: parked.qraAirfieldId } : f, ctx);
       if (!t) continue;
+      if (parked) this.ramp!.remove(parked);
       this.enter(name, t, ctx.timeS);
       if (n !== undefined) left.set(f.data.id, n - 1);
       up++;
@@ -144,7 +149,7 @@ export class SkyTimetable {
         runwayLaunch: { runway: ref.runway, airfieldId: ref.airfieldId, releaseDelayS: second ? 26 : 20, alongM: second ? 45 : 90, offsetM: second ? 9 : -9 },
       });
     }
-    if (f.casRole && ref && f.data.id !== 'tornado-gr1') {
+    if (f.casRole && ref && !f.role.startsWith('Allied CAS')) {
       return this.eng.addTarget(f.data, f.track, 0, f.team, { ...opts, baseOps: { airfieldId: ref.airfieldId, mode: 'departure', startDelayS: ctx.timeS + 15 } });
     }
     if (!far(from, OUT_OF_SIGHT_M)) return null;

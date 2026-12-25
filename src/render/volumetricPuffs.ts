@@ -9,13 +9,19 @@ import {
   vec3, vec4,
 } from 'three/tsl';
 import type { VelocityPuffEmitter } from './explosionFx';
+import type { SmokeWind } from './smokeWind';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { fbm2Node, srgbToLinearNode, type TslVal } from './tsl/noiseNodes';
 
 // Documentary / DCS-style instanced volumetric pyroclastic billows, 3D-sunlit smoke clouds, and ballistic spark streaks (TSL).
 
+/** Puffs slow down as they age (see driftT below); this makes up for it, so that over its life a puff goes as far as the wind does. */
+const WIND_SHARE = 1.25;
+
 export class VolumetricPuffPool implements VelocityPuffEmitter {
   readonly mesh: InstancedMesh;
+  /** The wind that carries the puffs along. Without it they hang where they were made. */
+  wind: SmokeWind | null = null;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly timing: Float32Array;
@@ -228,6 +234,11 @@ export class VolumetricPuffPool implements VelocityPuffEmitter {
     vy = 0,
     vz = 0,
   ): void {
+    if (this.wind) {
+      const w = this.wind.at(p.x, -p.z, p.y);
+      vx += w.x * WIND_SHARE;
+      vz -= w.y * WIND_SHARE;
+    }
     const i = this.next;
     this.next = (this.next + 1) % this.maxCount;
     this.pos[i * 3] = p.x;

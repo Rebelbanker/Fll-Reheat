@@ -25,11 +25,13 @@ export interface FighterStyle {
   dashBurnKgS: number;
   /** Patrols forward, toward where the enemy was last reported. */
   sweeps: boolean;
+  /** With no long-range missile of his own, he goes in low against a fighter that has them, and pulls up under it to shoot. */
+  snapUp: boolean;
 }
 
 const BASE: FighterStyle = {
   closeFight: 'turn', breakAwayM: 2400, breakAwayS: 12, passes: Infinity, fuelMargin: 1, prefers: { fighter: 0.9, highValue: 0.9, other: 1 },
-  oddsLimit: 2, bvrRangeFrac: 1, controlled: false, shelters: false, dashBurnKgS: 5, sweeps: false,
+  oddsLimit: 2, bvrRangeFrac: 1, controlled: false, shelters: false, dashBurnKgS: 5, sweeps: false, snapUp: false,
 };
 
 const style = (o: Partial<FighterStyle>): FighterStyle => ({ ...BASE, ...o });
@@ -46,12 +48,11 @@ export const FIGHTER_STYLES: Record<string, FighterStyle> = {
   // High and far back: big and high targets, never dogfights.
   'mig-31': style({ closeFight: 'standoff', breakAwayM: 9500, breakAwayS: 18, prefers: { fighter: 1.25, highValue: 0.55, other: 1 }, oddsLimit: 1, controlled: true, dashBurnKgS: 9 }),
   // Needs vectors, one sprint and pass, home early.
-  'lightning-f6': style({ closeFight: 'slash', breakAwayM: 1600, passes: 1, fuelMargin: 1.25, prefers: { fighter: 0.85, highValue: 0.75, other: 1 }, oddsLimit: 3, dashBurnKgS: 6 }),
+  'lightning-f6': style({ closeFight: 'slash', breakAwayM: 1600, passes: 1, fuelMargin: 1.25, prefers: { fighter: 0.85, highValue: 0.75, other: 1 }, oddsLimit: 3, dashBurnKgS: 6, snapUp: true }),
   // Radar missiles first, then slash.
   'f-4j': style({ closeFight: 'slash', breakAwayM: 2000, passes: 2, oddsLimit: 2, dashBurnKgS: 8 }),
   // Sees and shoots first, and stays.
   'f-15c': style({ closeFight: 'turn', prefers: { fighter: 0.7, highValue: 0.8, other: 1 }, oddsLimit: 3, dashBurnKgS: 8 }),
-  'tornado-f3': style({ closeFight: 'standoff', breakAwayM: 4000, oddsLimit: 1.5, dashBurnKgS: 5 }),
   'sea-harrier': style({ closeFight: 'turn', fuelMargin: 1.15, oddsLimit: 1.5, dashBurnKgS: 3 }),
 };
 

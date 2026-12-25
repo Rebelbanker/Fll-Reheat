@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "jp233",
+  "name": "JP233 runway dispenser",
+  "class": "cluster",
+  "inServiceYear": 1985,
+  "physical": { "massKg": 390, "lengthM": 2.1, "diameterM": 0.6, "spanM": 0.6, "carriageDragAreaM2": 0.2, "rcsM2": 0.5, "drawing": "bomb" },
+  "carriage": { "stations": ["bay"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
+  "aero": { "refAreaM2": 0.34, "cdMach": [[0, 1.0], [2.0, 1.0]], "maxG": 0 },
+  "warhead": {
+    "type": "blast-frag",
+    "totalMassKg": 26,
+    "explosiveKgTnt": 6,
+    "submunitions": 5,
+    "fragments": { "count": 300, "massG": 8, "speedMs": 1200 }
+  },
+  "fuze": { "type": "impact", "armingS": 1.4 },
+  "runwayDispenser": { "bomblets": 5, "bombletKg": 26, "mines": 36 },
+  "provenance": [
+    {
+      "fields": ["runwayDispenser.*", "physical.massKg", "class"],
+      "status": "cited",
+      "note": "Each JP233 pod held 30 SG-357 cratering submunitions (26 kg) and 215 HB-876 mines; about 5,150 lb. The Tornado carried two pods under its belly and dropped from about 160 ft. Here one pod's load is split over the six places in the TSR-2's bomb bay, and a pair of jets carries what one Tornado did.",
+      "url": "https://en.wikipedia.org/wiki/JP233"
+    },
+    {
+      "fields": ["inServiceYear", "physical.lengthM", "physical.diameterM", "physical.spanM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
+      "status": "estimated",
+      "note": "Sources give 1985 to 1987 for its entry into service. Fitting it in the TSR-2's bay is a what-if. Parachute drag and bomblet warhead estimated."
+    }
+  ]
+}

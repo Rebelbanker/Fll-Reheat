@@ -5,6 +5,7 @@ import { refreshCampaignWeather } from './campaignWeather';
 import { firstLight, sovietPace } from './daylight';
 import { applyEnding } from './endings';
 import { breakDowns } from './roadMarch';
+import { standing, stepScars } from './scars';
 import { orderAirlift, stepBatteries } from './samSites';
 import { closeUpFleet, sendEmptyShipsHome, sovietFightersUp } from './sovietReaction';
 import {
@@ -114,7 +115,9 @@ export function advanceWar(c: CampaignState, toHour: number, out: WarNotes, opts
     const m = Math.round(c.elapsedHours * 60);
     const next = Math.min(end, (Math.floor(m / STEP_MIN) + 1) * STEP_MIN);
     const before = warDigest(c);
+    const stood = standing(c);
     step(c, m / 60, next / 60, out, opts);
+    stepScars(c, stood);
     war.news = [...war.news, ...newsSince(before, c)].slice(-NEWS_KEPT);
   }
   settle(c);
@@ -243,9 +246,13 @@ function airfieldsAndReliefs(c: CampaignState, zulu: string, out: WarNotes): voi
     if (af.owner !== 'soviet') continue;
     if (af.airheadStage === 'cratered' && af.repairCompleteHour !== null && c.elapsedHours >= af.repairCompleteHour) {
       const frontId: 'north' | 'south' = af.id === pack.beachheadBase ? 'south' : 'north';
-      spawnCapturedAirfieldFacilities(c, af, frontId, 'supplying');
+      // The fighters that were caught there fly again at once. Without fuel it starts over with the transports.
+      const again = af.stageBeforeCut === 'fighter-ops';
+      delete af.stageBeforeCut;
+      spawnCapturedAirfieldFacilities(c, af, frontId, again ? 'fighter-ops' : 'supplying');
       orderAirlift(c, af);
-      out.events.push(`RUNWAY REPAIRED (${zulu}): Soviet BAO engineers patched ${af.name} (${af.id})! VTA airlift & ${pack.airheadAir.supplyingText} ops resumed — re-strike to crater again!`);
+      if (again) out.events.push(`RUNWAY REPAIRED (${zulu}): Soviet engineers have cleared a strip at ${af.name} (${af.id}). The ${pack.airheadAir.fighterText} fighters that sat there are flying again.`);
+      else out.events.push(`RUNWAY REPAIRED (${zulu}): Soviet BAO engineers patched ${af.name} (${af.id})! VTA airlift & ${pack.airheadAir.supplyingText} ops resumed — re-strike to crater again!`);
     } else if (af.operational && af.stageNextHour !== null && c.elapsedHours >= af.stageNextHour) {
       if (af.airheadStage === 'seized') {
         af.airheadStage = 'supplying';
@@ -380,6 +387,7 @@ function turnJetsRound(c: CampaignState, out: WarNotes): void {
         d.paveway = addD(d.paveway, 32, 8);
         d.maverick = addD(d.maverick, 56, 16);
         d.bl755 = addD(d.bl755, 64, 16);
+        d.jp233 = addD(d.jp233 ?? 0, 24, 6);
         d.mc1000 = addD(d.mc1000, 80, 20);
         d.skyflash = addD(d.skyflash, 32, 8);
         d.aim9l = addD(d.aim9l, 48, 12);
@@ -387,7 +395,7 @@ function turnJetsRound(c: CampaignState, out: WarNotes): void {
         // With transports lost, less gets through.
         const share = airliftShare(c);
         if (share < 1) {
-          for (const k of Object.keys(d) as Array<keyof OrdnanceDepot>) d[k] = Math.round(before[k] + (d[k] - before[k]) * share);
+          for (const k of Object.keys(d) as Array<keyof OrdnanceDepot>) d[k] = Math.round((before[k] ?? 0) + ((d[k] ?? 0) - (before[k] ?? 0)) * share);
         }
         out.events.push(
           share > 0

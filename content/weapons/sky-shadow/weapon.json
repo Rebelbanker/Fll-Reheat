@@ -34,7 +34,7 @@
     {
       "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "pod.*"],
       "status": "estimated",
-      "note": "9 dB X-band deception/noise jamming effectiveness (halves enemy radar burn-through range) and drag/RCS estimated."
+      "note": "9 dB of jamming against missile, gun and fighter radars, added to the power of any built-in jammer (sim/sensors/jamming.ts), and drag/RCS estimated."
     }
   ]
 }

@@ -17,7 +17,7 @@ import { Switchgear, type SwitchSpec } from '../../cockpit/switchgear';
 import { SKY_LIGHT } from '../sky';
 
 // The TSR-2 GR.4 front cockpit modelled in Blender (tools/cockpit/build_gr4.py): the real aircraft's windscreen, sloping
-// coaming strips and consoles, with an invented 1986 fit in the style of the F-15E and the Tornado GR.1.
+// coaming strips and consoles, with an invented 1986 fit in the style of the F-15E and other strike aircraft of the time.
 //
 // The model file holds everything solid. This file adds what the game draws: the three displays, the dials and lamps
 // (InstrumentAtlas), the worded windows (LiveText), the head-up display and the glass, and turns the moving parts.

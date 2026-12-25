@@ -9,6 +9,7 @@ import {
 import { loseCargo, reportConvoyLosses } from './supply';
 import { applyBridgeStrikes, frontCrossings, isBridgeDown } from './bridges';
 import { aboutCount, recordSightings } from './intel';
+import { recordScars } from './scars';
 import { debriefFacts, judgeSortie, type SortieFacts } from './sortieResult';
 import { applyEnding } from './endings';
 import { theaterPackById } from './theaterPacks';
@@ -16,7 +17,7 @@ import { campaignTempoById } from './theater';
 import { HOT_HOUR, WATCH_H, advanceWar, settle, warOf } from './warClock';
 import { fine, holdAtBridges, marchFronts, toMinute, type WarNotes } from './warMarch';
 import {
-  LANDING_SHIP_IDS,
+  LANDING_SHIP_IDS, RELIEF_TSR2_ID,
   type CampaignState, type NatoAirEntry, type OrdnanceDepot, type PersistentUnit, type SortieReport, type TurnDebrief,
 } from './types';
 
@@ -404,28 +405,23 @@ function resolveSortie(prev: CampaignState, live: CampaignState, report: SortieR
           af.airheadStage = 'cratered';
           af.stageNextHour = null;
           const vtaAlive = c.sovietAir['il-76md'].available + c.sovietAir['an-22'].available + c.sovietAir['an-12'].available;
-          const baseRepairHours = (infraDead >= 2 ? 15 : 9) + (vtaAlive <= 4 ? 3 : 0);
+          // A runway is shut for as long as it takes to clear a strip through the holes. Knocking out the rest of the field takes longer to put right.
+          const runway = fm.units.find((u) => u.typeId === 'runway' && u.destroyed);
+          const strip = runway ? report.runwayRepairH?.[runway.uid] ?? 9 : 0;
+          const others = fm.units.filter((u) => u.typeId !== 'runway' && u.typeId !== 'zsu-23-4' && u.typeId !== 'btr-zd' && u.destroyed).length;
+          const baseRepairHours = Math.max(strip, others >= 2 ? 15 : 0) + (vtaAlive <= 4 ? 3 : 0);
           const repairHours = Math.max(4, Math.round(baseRepairHours * tp.sovietClockScale));
           af.repairCompleteHour = c.elapsedHours + repairHours;
+          if (prevStage === 'fighter-ops' && !fm.units.some((u) => u.typeId === 'fuel-tank' && u.destroyed)) af.stageBeforeCut = prevStage;
+          else delete af.stageBeforeCut;
           airfieldsDisabledNow++;
           airfieldsDisabled.push(af.id);
           c.score.airfieldsDisabled++;
-          adjustReliefEta(-3);
-          // Destroy parked Soviet aircraft caught on the ramp during the OCA strike (avoiding double-count with explicit ramp target kills)
-          const rampDestroyed: string[] = [];
-          const explicitAirSet = new Set(report.destroyedAirIds ?? []);
-          if (prevStage === 'fighter-ops' || prevStage === 'supplying') {
-            const { supplying, fighterOps, siege } = pack.airheadAir;
-            const parked = prevStage === 'supplying' ? supplying : af.id === pack.siegeBase ? [...fighterOps, ...siege] : fighterOps;
-            parked.forEach(([id], i) => {
-              // The main fighter type is parked in pairs.
-              const lost = explicitAirSet.has(id) ? 0 : deductSovietAircraft(c, id, prevStage === 'fighter-ops' && i === 0 ? 2 : 1);
-              if (lost > 0) rampDestroyed.push(`${lost}× ${c.sovietAir[id].label}`);
-            });
-          }
-          const rampNote = rampDestroyed.length > 0 ? ` Destroyed on ramp: ${rampDestroyed.join(', ')}.` : '';
-          events.push(`AIRFIELD CRATERED: ${af.name} (${af.id}) knocked offline!${rampNote} VTA supply halted & staged fighters grounded (repair est. ~${repairHours}h).`);
-          strategicImpacts.push(`${af.id} cratered → VTA airlift halted, forward fighters grounded for ~${repairHours}h${rampNote} NATO Relief ETA -3h!`);
+          const reliefH = Math.min(3, Math.max(1, Math.round(repairHours / 5)));
+          adjustReliefEta(-reliefH);
+          // The jets on the ramp are stuck there until the strip is clear, but only the ones that were really hit are lost.
+          events.push(`AIRFIELD CRATERED: ${af.name} (${af.id}) knocked offline! VTA supply halted & staged fighters grounded (repair est. ~${repairHours}h).`);
+          strategicImpacts.push(`${af.id} cratered → VTA airlift halted, forward fighters grounded for ~${repairHours}h, NATO Relief ETA -${reliefH}h!`);
         }
       }
     }
@@ -514,7 +510,7 @@ function resolveSortie(prev: CampaignState, live: CampaignState, report: SortieR
   if (c.ordnanceDepot && report.expendedWeapons && !report.sandboxUnlimited) {
     const dep = c.ordnanceDepot;
     const dec = (k: keyof OrdnanceDepot, n: number) => {
-      dep[k] = Math.max(0, dep[k] - Math.max(0, Math.round(n)));
+      dep[k] = Math.max(0, (dep[k] ?? 0) - Math.max(0, Math.round(n)));
     };
     for (const [wid, count] of Object.entries(report.expendedWeapons)) {
       if (count <= 0) continue;
@@ -523,6 +519,7 @@ function resolveSortie(prev: CampaignState, live: CampaignState, report: SortieR
       else if (wid === 'paveway-ii-1000') dec('paveway', count);
       else if (wid === 'agm-65d') dec('maverick', count);
       else if (wid === 'bl755') dec('bl755', count);
+      else if (wid === 'jp233') dec('jp233', count);
       else if (wid === 'mc-1000' || wid === 'mc-1000-ret') dec('mc1000', count);
       else if (wid === 'skyflash') dec('skyflash', count);
       else if (wid === 'aim-9l') dec('aim9l', count);
@@ -550,7 +547,7 @@ function resolveSortie(prev: CampaignState, live: CampaignState, report: SortieR
       events.push(`SQUADRON LOSS: ${n}× package TSR-2 lost (${c.squadron.airframesAvailable}/${c.squadron.airframesMax} airframes left).`);
     } else {
       const ALLIED_LABELS: Record<string, string> = {
-        'tornado-gr1': 'RAF Tornado GR.1',
+        [RELIEF_TSR2_ID]: 'RAF relief squadron TSR-2',
         'f-15c': 'USAF F-15C Eagle',
         'p-3c': 'USN P-3C Orion',
         'hh-3e': 'USAF HH-3E Jolly Green',
@@ -658,6 +655,7 @@ function resolveSortie(prev: CampaignState, live: CampaignState, report: SortieR
   const counterOffensiveWon = ending === 'victory' && c.natoReliefArrived && c.airfields.every((a) => a.owner === 'nato');
 
   recordSightings(c, report);
+  if (report.scars) recordScars(c, report.scars, prev.elapsedHours);
   // A flown sortie is judged on its briefed target. A report that names no target falls back on what was hit.
   const facts: SortieFacts = { crippledUids, airfieldsDisabled, bridgesDropped: bridgesNow.filter((b) => !aiBridges.has(b.id)).map((b) => b.id) };
   const judged = judgeSortie(prev, report, facts);

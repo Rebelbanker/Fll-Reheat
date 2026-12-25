@@ -181,7 +181,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
           const nearPt = add(s.prevPos, scale(seg, tNear));
           if (nearPt.z <= hTop && nearPt.z >= gt.pos.z - 2 && Math.hypot(nearPt.x - gt.pos.x, nearPt.y - gt.pos.y) <= hr) {
             hitSomething = true;
-            const dmg = (gt.type.kind === 'vehicle' || gt.type.kind === 'radar' || gt.type.kind === 'sam' || gt.type.kind === 'spaag')
+            const dmg = (gt.type.kind === 'vehicle' || gt.type.kind === 'radar' || gt.type.kind === 'sam' || gt.type.kind === 'spaag' || gt.type.kind === 'aircraft')
               ? 0.24
               : gt.type.kind === 'ship'
                 ? 0.025

@@ -15,7 +15,7 @@ import type { RwrSystem } from './rwr';
 // Performs backseat duties automatically without requiring the pilot to toggle tasks on/off, communicating via
 // concise Cold War cockpit brevity callouts (both visual popup & intercom speech):
 // He talks as the crews of the time did: the order first, then the reason; plain words; nothing the pilot can't use. Route, fuel and stores: navigatorCalls.ts.
-//  - TSR-2 GR.4  (RAF WSO): Blue Vixen radar, TIALD pod, Sky Shadow ECM, auto-lase, auto bomb-bay doors, target handoff.
+//  - TSR-2 GR.4  (RAF WSO): Blue Vixen radar, TIALD pod, built-in jammer, auto-lase, auto bomb-bay doors, target handoff.
 //  - TSR-2 GR.3A (RAF WSO): Ferranti Nav-Attack radar, Recon/TIALD pod, ALQ-101 ECM, internal bay & maritime strike.
 //  - F-4J Phantom (USN/USMC RIO): AN/AWG-10 radar, BVR Sparrow/Sky Flash STT lock & gimbal guard, bandit BRA & check-six.
 
@@ -112,7 +112,7 @@ export function wsoProfileFor(aircraftId?: string | null, crewCount: 1 | 2 = 1):
     accent: 'en-GB',
     menuTitle: 'WSO · TSR-2 GR.4 NAV-ATTACK',
     radarName: 'Blue Vixen',
-    ecmName: 'Sky Shadow',
+    ecmName: 'Jammer',
     tialdLabel: 'TIALD',
     hasBombBay: true,
     primaryRole: 'strike',
@@ -436,6 +436,8 @@ export class WsoDirector {
   notifyWeaponRelease(weaponClass: WeaponClass, weaponName?: string): void {
     if (weaponClass === 'lgb') {
       this.say('Bomb gone, lasing. Turn away gently.', 'rel:bomb', 2.5);
+    } else if (weaponName?.startsWith('JP233')) {
+      this.say('Running. Hold it straight, then home. We only get one pass.', 'rel:bomb', 15);
     } else if (weaponClass === 'bomb' || weaponClass === 'bomb-retarded' || weaponClass === 'cluster') {
       this.say('Bombs gone.', 'rel:bomb', 2.5);
     } else if (weaponClass === 'aam-ir') {
@@ -981,7 +983,8 @@ export class WsoDirector {
       const name = plainName(designated.type.name);
       if (toGoS <= 60 && toGoS > 25 && this.minuteCalledUid !== designated.uid) {
         this.minuteCalledUid = designated.uid;
-        const check = isCivilShip(designated) ? ' Hold your fire until we know who it is.' : safe ? ' Master arm to live.' : '';
+        const lowRun = !!designated.runway && !!opts.selectedAgWeapon?.runwayDispenser;
+        const check = isCivilShip(designated) ? ' Hold your fire until we know who it is.' : lowRun ? ` Line up along it and get down below 300 feet.${safe ? ' Master arm to live.' : ''}` : safe ? ' Master arm to live.' : '';
         this.say(`One minute. ${name}, ${clockFromDeg(rel.relBearingDeg)}.${check}`, `minute:${designated.uid}`, 20.0);
       }
       if (toGoS <= 12 && this.tenCalledUid !== designated.uid) {

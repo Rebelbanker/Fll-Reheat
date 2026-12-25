@@ -52,6 +52,7 @@ export function createInitialOrdnanceDepot(): OrdnanceDepot {
     paveway: 24,
     maverick: 48,
     bl755: 48,
+    jp233: 12,
     mc1000: 64,
     skyflash: 24,
     aim9l: 36,
@@ -61,7 +62,7 @@ export function createInitialOrdnanceDepot(): OrdnanceDepot {
 
 /** Everything the Iceland squadrons will have for the whole war: they were filled up before it began. */
 export function createWarStock(): OrdnanceDepot {
-  return { seaEagle: 72, alarm: 72, paveway: 96, maverick: 144, bl755: 144, mc1000: 192, skyflash: 96, aim9l: 144, redTop: 40 };
+  return { seaEagle: 72, alarm: 72, paveway: 96, maverick: 144, bl755: 144, jp233: 36, mc1000: 192, skyflash: 96, aim9l: 144, redTop: 40 };
 }
 
 /** Convert continuous `elapsedHours` (from 14 MAR 1986 06:00Z) into date, Zulu clock, day, and local solar lighting.
@@ -442,7 +443,7 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
     loadLandingStores(c);
     if (!pack.timedDeliveries) {
       const full = createWarStock();
-      for (const k of Object.keys(full) as Array<keyof OrdnanceDepot>) c.ordnanceDepot[k] = Math.max(c.ordnanceDepot[k], full[k]);
+      for (const k of Object.keys(full) as Array<keyof OrdnanceDepot>) c.ordnanceDepot[k] = Math.max(c.ordnanceDepot[k] ?? 0, full[k] ?? 0);
     }
   }
   if (!c.natoConvoys) {
@@ -967,7 +968,7 @@ export function newCampaignForPack(
   const depot = createInitialOrdnanceDepot();
   if (tp.depotScale !== 1) {
     for (const k of Object.keys(depot) as Array<keyof OrdnanceDepot>) {
-      depot[k] = Math.max(4, Math.round(depot[k] * tp.depotScale));
+      depot[k] = Math.max(4, Math.round((depot[k] ?? 0) * tp.depotScale));
     }
   }
   const manifests = createOsloShipManifests();

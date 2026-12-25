@@ -8,18 +8,18 @@ import { atmoUniforms } from './tsl/atmosphereNodes';
 import { srgbToLinearNode } from './tsl/noiseNodes';
 
 // Gun tracers from ships and anti-aircraft vehicles. A real tracer is a small burning pellet in the base of the shell; the eye and
-// the camera smear it into a short thin streak. So the streak is as wide as the glow (a hand's breadth or two) and as long as the
+// the camera smear it into a short thin streak. So the streak is as wide as the shell and as long as the
 // shell flies in about a hundredth of a second, never a beam. Far away it is held at about one pixel.
 
 /** How long the eye or a camera frame smears the light (s): 8 to 10 m at 890 to 1,020 m/s. */
 const SMEAR_S = 0.01;
-/** Thinnest streak drawn (pixels), so far tracers do not flicker between pixels. */
-const MIN_PX = 1.3;
+/** Thinnest streak drawn, edge to edge (pixels): less would break up into dashes. */
+const MIN_PX = 1.15;
 
 /** Shells of 76 mm and up carry no tracer; the 57 mm UOP-281 and the smaller guns do. */
 export const hasTracer = (caliberMm: number): boolean => caliberMm <= 57;
-/** Width of the glow (m). */
-export const tracerWidthM = (caliberMm: number): number => 0.08 + caliberMm * 0.003;
+/** Width of the glow (m): the burning base of the shell, so its calibre. */
+export const tracerWidthM = (caliberMm: number): number => caliberMm * 0.001;
 
 export class GunTracers {
   readonly mesh: InstancedMesh;
@@ -62,10 +62,10 @@ export class GunTracers {
         const side = mix(vec3(1.0, 0.0, 0.0), rawSide.div(max(sideLen, 1e-4)), smoothstep(0.0, 0.002, sideLen));
         const pxM = dist.div(cameraProjectionMatrix.element(int(1)).y.mul(0.5).mul(screenSize.y));
         const width = max(aHead.w, pxM.mul(MIN_PX));
-        // Not dimmed when thinner than a pixel: see-through streaks let the blue sea in and turned pink by day.
+        // Not dimmed when thinner than a pixel: see-through streaks let the blue sea in and turn pink by day.
         glow.assign(aTail.w);
         const len = max(spanLen, width);
-        const world = mid.add(side.mul(positionGeometry.x.mul(width).mul(2.0))).add(dir.mul(positionGeometry.y.mul(len)));
+        const world = mid.add(side.mul(positionGeometry.x.mul(width))).add(dir.mul(positionGeometry.y.mul(len)));
         out.assign(cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(world, 1.0)));
       });
       vGlow.assign(glow);
@@ -75,7 +75,7 @@ export class GunTracers {
       Discard(vGlow.lessThanEqual(0.003));
       const across = abs(vUv.x.sub(0.5)).mul(2.0);
       const ends = smoothstep(0.0, 0.35, vUv.y).mul(float(1.0).sub(smoothstep(0.9, 1.0, vUv.y)));
-      const core = exp(across.mul(across).mul(-9.0));
+      const core = exp(across.mul(across).mul(-2.0));
       const col = mix(vec3(1.0, 0.26, 0.0), vec3(1.0, 0.46, 0.04), core.mul(vUv.y));
       const lin = srgbToLinearNode(col).mul(mix(1.0, atmoUniforms.hdrGain.mul(0.5), core));
       return vec4(lin, clamp(vGlow.mul(core).mul(ends), 0.0, 1.0));

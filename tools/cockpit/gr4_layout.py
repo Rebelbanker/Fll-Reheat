@@ -376,7 +376,7 @@ def build():
     pr.knob('pylon_sel', .098, .384, 'Pylon to jettison', [(-100, 'LO'), (-50, 'LI'), (0, 'ALL'), (50, 'RI'), (100, 'RO')], r=.0085, angle=0, action='do:pylonSelect', states=['LEFT OUTER', 'LEFT INNER', 'ALL', 'RIGHT INNER', 'RIGHT OUTER'], below=False, size=.0030)
     pr.plate(0, .180, w - .02, .125, 'ELECTRONIC  WARFARE')
     for i, k in enumerate(('PWR', 'TEST', 'MODE', 'PRI')): pr.push('rwr_' + k.lower(), -.105 + i * .034, .212, .030, .018, k, 'Radar warning ' + k.lower())
-    pr.toggle('jammer', -.095, .166, 'Sky Shadow jammer: off, navigator, on [Z]', 'do:jammerSwitch', ('OFF', 'SBY', 'JAM'), pos=0, text='JAM')
+    pr.toggle('jammer', -.095, .166, 'Jammer: off, navigator, on [Z]', 'do:jammerSwitch', ('OFF', 'SBY', 'JAM'), pos=0, text='JAM')
     pr.toggle('cm_auto', -.045, .166, 'Navigator drops chaff and flares', 'do:cmAuto', ('MAN', 'AUTO'), pos=-1, text='CMDS')
     pr.toggle('cm_jett', .005, .166, 'Flare jettison: six flares at once', 'do:flareJettison', ('OFF', 'JETT'), guard='red', text='FLR JETT', names=False)
     pr.knob('cm_prog', .085, .172, 'Chaff and flares per press', [(-90, '1'), (-30, '2'), (30, '3'), (90, '4')], r=.010, angle=-30, action='do:cmProgram', text='PROGRAM')

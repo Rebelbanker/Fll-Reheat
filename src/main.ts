@@ -19,17 +19,17 @@ import {
   DEV_CAMPAIGN_STAGES, NORTH_ROUTE, OSLO_EAST_E6_ROUTE, OSLO_WEST_E18_ROUTE, REYKJAVIK_PORT_FEEDER, SOUTH_BEACH_FEEDER, SOUTH_ROUTE, activeSovietAirhead, activeSovietFighterAirhead, buildSortieDisembarkQueues, buildStrikePackage, buildTheaterAto,
   campaignWeatherSetup, computeAwacsOrbits, computeSovietCapZones, QUICK_COMBAT_FRONT_X_M, createCampaignAtStage, createQuickCombatTheatre,
   friendlyNatoAirfields, generateMissions, generateQuickCombatMissions, isKievAlive, kievJetsUp, isQuickCombatFlight,
-  isQuickCombatMissionId, campaignBridges, loadSavedCampaign, markOsloUnlocked, mergePackAirfields, natoAirLiveCounts, newCampaign, newCampaignForPack, recomputePackageTot, landSortie, resolveCampaignTurn, saveCampaign,
-  selectSovietQraTypeForAirhead, sovietAirLiveCounts, spawnCampaignRampAircraft, spawnCampaignWorldTargets, squadronCanFlyWingman, theaterPackById,
+  isCrater, isQuickCombatMissionId, campaignBridges, loadSavedCampaign, markOsloUnlocked, mergePackAirfields, natoAirLiveCounts, newCampaign, newCampaignForPack, recomputePackageTot, landSortie, resolveCampaignTurn, saveCampaign,
+  sovietAirLiveCounts, sovietAlertPairs, spawnCampaignWorldTargets, squadronCanFlyWingman, theaterPackById,
   type AwacsOrbitPlan, type CampaignState, type DevCampaignStageId, type GeneratedMission, type SortieReport, type StrikePackagePlan, type TheaterPackId,
 } from './campaign/engine';
 import { ICELAND_BRIDGES } from './campaign/bridgeSites';
 import { calculateLegFuelBurnKg, evaluateMissionFuel, missionFuelCapacityKg } from './campaign/fuelPlan';
-import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan, keepPavingClear } from './campaign/atmospherePlan';
+import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan, clearRoundParked, isClearOfAirfieldRunways, keepPavingClear } from './campaign/atmospherePlan';
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, stepGreyOut, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld,
+  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, stepGreyOut, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, TFR_CLEARANCES_FT, storesToDraw, sub, syncPlayer, tasFromKias,
   qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap, StormHazards,
   type AiRunwayRef, type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type QraBaseConfig, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
@@ -37,6 +37,8 @@ import {
   ContrailField,
   trailAirAt,
   trailBands,
+  MountainWind,
+  routeAdvanceBearing,
 } from './sim';
 import { CREW_ALERTNESS, type CrewAlertnessId } from './sim/ai/senses';
 import { daylightVisualFactor } from './sim/sensors/observe';
@@ -73,6 +75,8 @@ import { airfieldLayouts } from './data/airfieldLayouts';
 import { CameraRig, type CameraMode, type CameraSubject } from './render/cameras';
 import { CockpitView, cockpitLayoutFor, type CockpitPreset } from './render/cockpit/cockpitView';
 import { gr4CockpitReady, preloadGr4Cockpit } from './render/cockpit/tsr2Gr4Cockpit';
+import { upgradePbrSurfaceTextures } from './render/pbrTextures';
+import { preloadEnvironmentTextures } from './render/textureLoader';
 import type { CockpitContext, NavLightMode } from './render/cockpit/mfd';
 import { loadHull } from './render/hull';
 import { preloadWeaponModels } from './render/weaponModels';
@@ -83,6 +87,7 @@ import { darkAtSolarHour } from './sim/nightMarch';
 import { isDarkAt, solarHourAt } from './campaign/daylight';
 import { LiveWar, callForHelp } from './app/liveWar';
 import { SkyTimetable, slotName } from './app/skyTimetable';
+import { SovietRamp } from './app/sovietRamp';
 import type { AiFlightSpawn } from './sim';
 import type { WarNews } from './campaign/engine';
 import { roadPace } from './campaign/roadMarch';
@@ -95,7 +100,7 @@ import { WeatherRig, seaStateFromWeather, type CloudQuality } from './render/wea
 import { buildTerrain } from './render/terrain';
 import { Ocean, type OceanQuality } from './render/ocean';
 import { SeaSpray } from './render/seaSpray';
-import { SeaWind, surfaceWindOf } from './render/seaWind';
+import { SeaWind, shelteredWindOf, surfaceWindOf } from './render/seaWind';
 import { HAZE_STRENGTH, createGroundHazeFogNode, installGroundHaze } from './render/groundHaze';
 import { runwayApproaches } from './cockpit/hits';
 import { seaStateFromBeaufort } from './render/oceanSpectrum';
@@ -115,7 +120,7 @@ import { WorldTrees } from './render/worldTrees';
 import { WorldGroundCover } from './render/worldGroundCover';
 import { GrassCarpet } from './render/grassCarpet';
 import { buildAirfieldSurfaceMask } from './world/airfieldMask';
-import { LayoutIndex, alertStands, roadOutside, withoutBuildings } from './world/airfieldLayout';
+import { LayoutIndex, alertStands, halfSpanM, roadOutside, withoutBuildings } from './world/airfieldLayout';
 import { sceneryFromParams } from './world/scenery';
 import { groundReliefReach } from './render/groundRelief';
 import { WorldTerrain } from './render/worldTerrain';
@@ -158,6 +163,9 @@ import {
   resolveDesignatedSubject as findDesignatedSubject,
 } from './app/cameraSubjects';
 import { SortieIntel } from './app/sortieIntel';
+import { collectScars } from './app/battleScars';
+import { ScarView } from './render/scarView';
+import { SmokeWind } from './render/smokeWind';
 import { collectCampaignSortieReport } from './app/debriefCollector';
 import { routeCombatEvent } from './app/combatEventRouter';
 import { FlightSystems } from './app/flightSystems';
@@ -344,6 +352,11 @@ async function boot(): Promise<void> {
   weather.system.setSeaLevelTempC(activeClimate.seaLevelTempC);
   weather.setGroundBounceColor(activeClimate.groundBounceColor);
   const windSim = params.get('windsim') !== '0';
+  if (loadedWorld && params.get('windshelter') !== '0') {
+    const { x0, y1, index } = loadedWorld.heights.grid;
+    const { data, cols, rows } = loadedWorld.heights.coarseGrid;
+    weather.system.mountains = new MountainWind({ data, cols, rows, stepM: index.coarseM, westM: x0, northM: y1 });
+  }
   const windFn = windSim ? (x: number, y: number, z: number, t: number, g: { aglM: number; land: boolean }) => weather.system.windAt(x, y, z, t, g) : undefined;
 
   // ---- Airfield and world ----
@@ -446,6 +459,8 @@ async function boot(): Promise<void> {
   renderer.info.autoReset = false;
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('view').appendChild(renderer.domElement);
+  await preloadEnvironmentTextures(renderer.getMaxAnisotropy());
+  upgradePbrSurfaceTextures(renderer.getMaxAnisotropy());
   // The graphics profile (tier plus the H-menu choices) decides; an address option of 0 still forces a feature off.
   const aoParam = params.get('ao');
   const initAoQuality: AoQuality = aoParam === '0' || aoParam === 'off'
@@ -511,6 +526,7 @@ async function boot(): Promise<void> {
   const seaWind = new SeaWind();
   const seaSpray = new SeaSpray(scene, ocean, oceanQuality);
   const seaWindAt = surfaceWindOf(weather.system);
+  const seaFieldWindAt = shelteredWindOf(weather.system);
   const oceanFrozen = params.has('seat') ? Number(params.get('seat')) : null;
   // How much scenery to draw: the graphics level picks a tier; `?scenery=low|medium|high` overrides it.
   const scenery = sceneryFromParams(params);
@@ -804,6 +820,8 @@ async function boot(): Promise<void> {
   /** The war as it goes on during this flight. `activeCampaign` stays as it was at take-off. */
   let liveWar: LiveWar | null = null;
   let traffic: SkyTimetable | null = null;
+  let ramp: SovietRamp | null = null;
+  let rampWatchedS = 0;
   let skyWatchedS = 0;
   /** Send up what the war has ready now (set when the flight's world is built). */
   let nextFlights: (war: CampaignState, player: { x: number; y: number }) => void = () => {};
@@ -825,6 +843,8 @@ async function boot(): Promise<void> {
       runway: longestRw,
     };
   });
+  /** A runway that was cut on this flight is shut at once; the campaign only books it when the jet is home. */
+  const cutThisFlight = (ref: AiRunwayRef): boolean => eng.strike.ground.some((g) => g.runway && g.destroyed && onRunway(g.runway, runwayFrame(ref.runway).x0 + runwayFrame(ref.runway).ux * 50, runwayFrame(ref.runway).y0 + runwayFrame(ref.runway).uy * 50).inside);
   const configureWingman = (): void => {
     if (!wingman) return;
     wingman.setRunways(simRunways, homeAirfield.id);
@@ -1257,8 +1277,18 @@ async function boot(): Promise<void> {
   combatView.setGroundAt(groundAtFn);
   if (bridgeView) combatView.setDrawnLift((x, y) => bridgeView!.lift(x, y));
   scene.add(combatView.group);
-  const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn);
+  // All smoke goes with the game's own wind at its place and height (ADR-082).
+  const smokeWind = new SmokeWind((x, y, z) => {
+    if (!windSim) return { x: 0, y: 0 };
+    const g = groundAtFn(x, y);
+    return weather.system.smokeWindAt(x, y, z, z - Math.max(0, g), g > 0);
+  });
+  combatView.setSmokeWind(smokeWind, groundAtFn);
+  const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn, smokeWind);
   scene.add(theaterAtmosphere.group);
+  // Craters and wrecks of earlier flights (?scars=0 leaves them out).
+  const scarView = new ScarView(combatView.effects, (x, y) => worldTerrain?.drawnHeight(x, y) ?? groundAtFn(x, y), smokeWind);
+  scene.add(scarView.group);
   // Steam over the geothermal sites (Build C4b): only when the active theater pack has geothermal sites and world is loaded.
   const steamPlumes = loadedWorld && activePack.hasGeothermalSteam ? new SteamPlumes() : null;
   if (steamPlumes) scene.add(steamPlumes.group);
@@ -1370,6 +1400,7 @@ async function boot(): Promise<void> {
       const worldTargets = spawnCampaignWorldTargets(activeCampaign, groundAtFn, groundContent().types);
       const aimPoint = worldTargets.find((g) => g.uid === activeMission.dmpiUid);
       if (aimPoint?.bridge) aimPoint.tasked = true;
+      eng.strike.runways = (loadedWorld ? airfields() : [homeAirfield]).flatMap((a) => a.runways);
       eng.strike.addGround(worldTargets);
       if (activePack.isIceland && !quickCombat) {
         eng.strike.addGround(spawnCivilShips({
@@ -1477,11 +1508,6 @@ async function boot(): Promise<void> {
 
       activeAwacsOrbits = computeAwacsOrbits(activeCampaign);
       const useExternalQra = Boolean(!quickCombat && loadedWorld);
-      const activeAto = !quickCombat ? buildTheaterAto(activeCampaign, activeMission) : null;
-      if (activeAto && loadedWorld) {
-        const rampTargets = spawnCampaignRampAircraft(activeAto, airfields(), groundContent().types, groundAtFn);
-        if (rampTargets.length > 0) eng.strike.addGround(rampTargets);
-      }
       const frag = activeMission;
       /** The flights this state of the war has up. */
       const flightsFor = (c: CampaignState, pkg: typeof packageSpawns): AiFlightSpawn[] => {
@@ -1523,7 +1549,8 @@ async function boot(): Promise<void> {
       };
       const aiFlights = flightsFor(activeCampaign, packageSpawns);
       // In the combat quick start the West is NATO's: no Soviet flight begins out there.
-      traffic = quickCombat || !loadedWorld ? null : new SkyTimetable(eng, homeAirfield, (id) => aircraft.get(id), activeCampaign.seed + Math.round(activeCampaign.elapsedHours * 60) * 31);
+      ramp = loadedWorld ? new SovietRamp(eng, airfields(), { types: groundContent().types, groundAt: groundAtFn, surfaceAt: (x, y) => paving?.at(x, y) ?? null, wrecks: (activeCampaign.scars ?? []).filter((s) => !isCrater(s)) }) : null;
+      traffic = quickCombat || !loadedWorld ? null : new SkyTimetable(eng, homeAirfield, (id) => aircraft.get(id), activeCampaign.seed + Math.round(activeCampaign.elapsedHours * 60) * 31, ramp);
       for (const fl of quickCombat ? aiFlights.filter(isQuickCombatFlight) : aiFlights) {
         const flight = eng.addTarget(fl.data, fl.track, fl.s0, fl.team, {
           escortPlayer: fl.escortPlayer,
@@ -1561,13 +1588,10 @@ async function boot(): Promise<void> {
             });
           }
         }
-        for (const af of c.airfields) {
-          if (af.owner !== 'soviet' || !af.operational) continue;
-          if (af.airheadStage !== 'fighter-ops' && af.airheadStage !== 'supplying') continue;
-          const rwRef = simRunways.find((r) => r.airfieldId === af.id);
+        for (const { airfieldId, aircraftId: redId } of sovietAlertPairs(c)) {
+          const af = c.airfields.find((x) => x.id === airfieldId)!;
+          const rwRef = simRunways.find((r) => r.airfieldId === airfieldId);
           if (!rwRef) continue;
-          const redId = selectSovietQraTypeForAirhead(af, sovietAirLiveCounts(c), theaterPackById(c.packId).siegeBase);
-          if (!redId) continue;
           qraConfigs.push({
             airfieldId: af.id,
             airfieldName: af.name,
@@ -1592,6 +1616,7 @@ async function boot(): Promise<void> {
         }, more);
       };
       if (useExternalQra) alertPairs(qraFor(activeCampaign), false);
+      ramp?.fill(activeCampaign, buildTheaterAto(activeCampaign, activeMission));
       nextFlights = (c, player) => {
         traffic?.refill({ war: c, timeS: sim.state.time, player, wanted: () => flightsFor(c, []) });
         if (useExternalQra) {
@@ -1600,20 +1625,23 @@ async function boot(): Promise<void> {
             return !qraBases.has(q.airfieldId) && Math.hypot(e0.xM - player.x, e0.yM - player.y) > 40_000;
           }), true);
         }
+        ramp?.sync(c, player);
       };
     } else {
       activeAwacsOrbits = null;
       traffic = null;
+      ramp = null;
       nextFlights = () => {};
     }
     combatView.setStrike(eng.strike);
     const atmoAirfields = loadedWorld ? airfields() : [homeAirfield];
     const atmoPlan = activeCampaign
       ? buildCampaignAtmospherePlan(activeCampaign, atmoAirfields, {
-          skipSovietRampAircraft: Boolean(!quickCombat && loadedWorld),
+          skipSovietRampAircraft: Boolean(loadedWorld),
         })
       : buildFreeFlightAtmospherePlan(atmoAirfields);
     if (paving) keepPavingClear(atmoPlan, atmoAirfields, (x, y) => paving!.distance(x, y) > 15 && world.groundHeight(x, y) > 1);
+    if (ramp) clearRoundParked(atmoPlan, eng.strike.ground.flatMap((g) => (g.qraAircraftId ? [{ x: g.pos.x, y: g.pos.y, half: halfSpanM(g.qraAircraftId) }] : [])));
     groundWar = new GroundWarSystem({
       zones: atmoPlan.battleZones,
       routes: atmoPlan.routes,
@@ -1631,8 +1659,10 @@ async function boot(): Promise<void> {
     });
     theaterAtmosphere.setPlan(atmoPlan);
     theaterAtmosphere.prime(startX, startY);
+    scarView.set(activeCampaign && params.get('scars') !== '0' ? activeCampaign.scars ?? [] : [], activeCampaign?.elapsedHours ?? 0, groundContent().types);
     liveWar = activeCampaign && !quickCombat ? new LiveWar(activeCampaign, groundContent().types, groundAtFn) : null;
     skyWatchedS = 0;
+    rampWatchedS = 0;
     if (liveWar && traffic) liveWar.strikesFlown = true;
     sortLandingFields();
     if (targetSpec && targetChoice) {
@@ -1646,6 +1676,11 @@ async function boot(): Promise<void> {
       }, track, s0);
     }
   }
+  /** The airfield on whose ramps or runways this point lies, or null. */
+  const pavedField = (x: number, y: number): string | null => {
+    const af = (loadedWorld ? airfields() : [homeAirfield]).find((a) => Math.hypot(a.x - x, a.y - y) < 5000);
+    return af && ((paving?.distance(x, y) ?? 1) <= 0 || !isClearOfAirfieldRunways(af.runways, x, y, 3)) ? af.id : null;
+  };
   const roadRoutes = activePack.isIceland ? { north: NORTH_ROUTE, south: SOUTH_ROUTE } : { north: OSLO_EAST_E6_ROUTE, south: OSLO_WEST_E18_ROUTE };
   /** Let the war catch up with the flight, and bring what has changed far away into the flight's world. */
   const stepLiveWar = (): void => {
@@ -1664,7 +1699,7 @@ async function boot(): Promise<void> {
       const af = war.airfields.find((a) => a.id === ref.airfieldId);
       if (!af) continue;
       ref.faction = af.owner === 'soviet' ? 'soviet' : 'nato';
-      ref.operational = af.operational && af.owner !== 'contested' && !(af.id === homeAirfield.id && liveWar.homeShut());
+      ref.operational = af.operational && af.owner !== 'contested' && !(af.id === homeAirfield.id && liveWar.homeShut()) && !cutThisFlight(ref);
     }
     nextFlights(war, sim.state.pos);
     hearNews(news);
@@ -2363,6 +2398,10 @@ async function boot(): Promise<void> {
       }
       stepLiveWar();
       report.sortieDurationS = sim.state.time;
+      report.scars = collectScars({
+        ground: eng.strike.ground, craters: eng.strike.craters, aircraft: eng.targets,
+        playerCrash: sim.state.crashed ? sim.state.pos : null, groundAt: groundAtFn, fieldAt: pavedField,
+      });
       const nextState = liveWar ? landSortie(activeCampaign, liveWar.campaign, report) : resolveCampaignTurn(activeCampaign, report);
       if (quickCombat) {
         single = nextState.lastDebrief;
@@ -2502,7 +2541,23 @@ async function boot(): Promise<void> {
       return { t: sim.state.time, cas: d.cas / KT_MS, aglM: d.altitudeAgl, altM: d.altitudeMsl, gamma: d.gamma, nz: d.nz, mode: tfr.mode, crashed: sim.state.crashed };
     },
     /** For the check tools: the war during this flight, its air traffic, and the log for the debrief. */
-    war: () => ({ live: liveWar, traffic, log: sortieLog }),
+    war: () => ({ live: liveWar, traffic, ramp, log: sortieLog }),
+    /** `n` places along the road nearest to here, `gapM` apart, with the compass heading of the road. */
+    scarRoad: (x: number, y: number, n: number, gapM: number) => {
+      const near = [...roadRoutes.north, ...roadRoutes.south].reduce((a, b) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b));
+      const route = roadRoutes.north.includes(near) ? roadRoutes.north : roadRoutes.south;
+      const out: Array<{ x: number; y: number; a: number }> = [];
+      for (let p: { x: number; y: number } = near; out.length < n;) {
+        const b = routeAdvanceBearing(p.x, p.y, route);
+        out.push({ ...p, a: (b.headingRad * 180) / Math.PI });
+        p = { x: p.x + b.ux * gapM, y: p.y + b.uy * gapM };
+      }
+      return out;
+    },
+    /** Put these craters and wrecks on the ground, as they look at campaign hour `hour`. */
+    /** The wind that carries smoke at a place and height (m/s east and north), for checking pictures. */
+    smokeWind: (x: number, y: number, z: number) => smokeWind.at(x, y, z),
+    setScars: (scars: Parameters<typeof scarView.set>[0], hour: number) => scarView.set(scars, hour, groundContent().types),
     /** Weapon camera state, for the check tools. */
     /** For the check tools: hold the camera at `offset` (metres, the target's forward, right, down) from target `index`, looking at it; null gives it back. */
     checkCam: (index: number, offset: [number, number, number] | null) => {
@@ -2945,6 +3000,10 @@ async function boot(): Promise<void> {
           baseOpsPhase: t.baseTraffic?.phase,
           rtb: t.fighterAi?.mode === 'rtb',
         }));
+      if (ramp && sim.state.time - rampWatchedS >= 1) {
+        rampWatchedS = sim.state.time;
+        ramp.watch(sim.state.time, sim.state.pos);
+      }
       if (liveWar?.due(sim.state.time)) stepLiveWar();
       watchSky();
       radioChatter.step({
@@ -3526,7 +3585,7 @@ async function boot(): Promise<void> {
       worldTerrain.update(camera.position);
       ocean.follow(
         seaWind.update(weather.system, seaWindAt(camera.position.x, -camera.position.z), dt), camera.position, dt,
-        { windAt: seaWindAt, groundAt: (x, y) => world.groundHeight(x, y) },
+        { windAt: seaFieldWindAt, groundAt: (x, y) => world.groundHeight(x, y) },
       );
       ocean.update(camera.position, oceanFrozen ?? now / 1000);
       seaSpray.update(camera.position);
@@ -3585,6 +3644,7 @@ async function boot(): Promise<void> {
       groundWar.tracers,
       groundWar.bursts,
     );
+    scarView.update(camera.position.x, -camera.position.z, now / 1000);
     combatView.updateEjection(ejection.state, now / 1000);
     sunShadow.update(drawPos, Math.max(drawPos.y - groundHeight(drawPos.x, -drawPos.z), 0), SUN_DIRECTION);
     if (post && airfxLevel !== 'off') {

@@ -7,7 +7,7 @@ import {
 } from '../../src/sim';
 import { kt } from './common';
 
-export const FIGHTER_TYPES = ['yak-38', 'mig-23mld', 'mig-29', 'su-27s', 'mig-31', 'lightning-f6', 'f-15c', 'f-4j', 'tornado-f3', 'sea-harrier'];
+export const FIGHTER_TYPES = ['yak-38', 'mig-23mld', 'mig-29', 'su-27s', 'mig-31', 'lightning-f6', 'f-15c', 'f-4j', 'sea-harrier'];
 
 function fighter(typeId: string, pos: Vec3, speedMs: number): FighterAiState {
   return createFighterAi({ ...pos }, 0, speedMs, { ...pos }, false, fighterAiSpecFor(typeId)!, aircraftById(typeId));

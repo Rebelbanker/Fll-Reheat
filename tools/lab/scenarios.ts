@@ -10,6 +10,8 @@ export interface LabElement {
   altM: number;
   headingDeg: number;
   speedKt: number;
+  /** Flies as the TSR-2's top cover. */
+  escort?: boolean;
 }
 
 /** The TSR-2, flown by a script: straight and level at a set height and speed, no manoeuvres, no countermeasures. */
@@ -72,4 +74,10 @@ export const SCENARIOS: LabScenario[] = [
     id: 'meet-yak38', title: '2 Yak-38 meeting a TSR-2 head-on (TSR-2 at 200 ft, 600 kt)', durationS: 240,
     tsr2: run(-25_000, 0), elements: [el('red', 'yak-38', 0, 15_000, 1500, 180, 360)], redPost: { x: 8000, y: -5000 },
   },
+  // Two fighters after a TSR-2 at 200 ft, with and without two Lightnings over it.
+  ...['mig-23mld', 'mig-29', 'mig-31', 'su-27s'].flatMap((red) => [false, true].map((cover): LabScenario => ({
+    id: `${cover ? 'cover' : 'alone'}-${red}`, title: `2 ${red} after a TSR-2 at 200 ft, 500 kt, ${cover ? 'with 2 Lightnings over it' : 'alone'}`, durationS: 300,
+    tsr2: { ...run(0, 0), speedKt: 500 }, elements: [...(cover ? [{ ...el('blue', 'lightning-f6', 0, -1500, 3000, 0, 480), escort: true }] : []), el('red', red, 30_000, 45_000, 5000, 215, 450)],
+    redPost: { x: 8000, y: 30_000 },
+  }))),
 ];

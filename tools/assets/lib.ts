@@ -39,14 +39,16 @@ export interface RegisterEntry {
   kind: 'material' | 'model';
   /** Site name, e.g. ambientCG or Poly Haven. */
   source: string;
-  /** The asset's own page, where its licence was read. */
-  page: string;
+  /** Asset origin: external (downloaded) or first-party generated. */
+  origin?: 'external' | 'generated';
+  /** The asset's own page, where its licence was read (external assets). */
+  page?: string;
   /** The site's id for the asset. */
   assetId: string;
   licence: Licence;
   author: string;
-  /** What to download. `file` is the name it is saved under. */
-  download: { url: string; file: string; unzip?: boolean };
+  /** What to download (external assets). `file` is the name it is saved under. */
+  download?: { url: string; file: string; unzip?: boolean };
   /** SHA-256 of each downloaded file, filled in by `fetch.ts --record` on first download, checked after. */
   sha256?: Record<string, string>;
   /** Material layer name in the game (materials only), e.g. moss-lava. */
@@ -89,9 +91,14 @@ export function validateRegister(reg: unknown): string[] {
     if (a.kind !== 'material' && a.kind !== 'model') errs.push(`${at}: kind must be material or model`);
     if (!ALLOWED_LICENCES.includes(a.licence)) errs.push(`${at}: licence "${String(a.licence)}" is not allowed (only ${ALLOWED_LICENCES.join(', ')}; see ASSETS-LICENSES.md)`);
     if (!STATUSES.includes(a.status)) errs.push(`${at}: status must be one of ${STATUSES.join(', ')}`);
-    if (typeof a.page !== 'string' || !a.page.startsWith('https://')) errs.push(`${at}: page must be an https:// address`);
-    if (!a.download || typeof a.download.url !== 'string' || !a.download.url.startsWith('https://')) errs.push(`${at}: download.url must be an https:// address`);
-    if (!a.download || typeof a.download.file !== 'string' || !/^[A-Za-z0-9._-]+$/.test(a.download.file)) errs.push(`${at}: download.file must be a plain file name`);
+    if (a.origin !== undefined && a.origin !== 'external' && a.origin !== 'generated') {
+      errs.push(`${at}: origin must be external or generated`);
+    }
+    if (a.origin !== 'generated') {
+      if (typeof a.page !== 'string' || !a.page.startsWith('https://')) errs.push(`${at}: page must be an https:// address`);
+      if (!a.download || typeof a.download.url !== 'string' || !a.download.url.startsWith('https://')) errs.push(`${at}: download.url must be an https:// address`);
+      if (!a.download || typeof a.download.file !== 'string' || !/^[A-Za-z0-9._-]+$/.test(a.download.file)) errs.push(`${at}: download.file must be a plain file name`);
+    }
     if (a.sha256) {
       for (const [f, h] of Object.entries(a.sha256)) if (!/^[0-9a-f]{64}$/.test(h)) errs.push(`${at}: sha256 of ${f} is not a SHA-256 hex string`);
     }
@@ -133,10 +140,10 @@ export function sourceText(a: RegisterEntry, isoDate: string): string {
   return [
     `Asset: ${a.name}`,
     `Source: ${a.source}`,
-    `Page: ${a.page}`,
+    `Page: ${a.page ?? 'local'}`,
     `Asset ID: ${a.assetId}`,
     `Author: ${a.author}`,
-    `Downloaded from: ${a.download.url}`,
+    `Downloaded from: ${a.download?.url ?? 'local'}`,
     `Downloaded on: ${isoDate}`,
     `Register id: ${a.id} (tools/assets/register.json)`,
     '',
@@ -146,12 +153,12 @@ export function sourceText(a: RegisterEntry, isoDate: string): string {
 /** The text saved as LICENSE.txt beside a download. */
 export function licenceText(a: RegisterEntry): string {
   const lines = [
-    `${a.name} by ${a.author}, from ${a.source} (${a.page}).`,
+    `${a.name} by ${a.author}, from ${a.source}${a.page ? ` (${a.page})` : ''}.`,
     `Licence: ${LICENCE_NAME[a.licence]}.`,
     `Licence text: ${LICENCE_URL[a.licence]}`,
   ];
   if (a.licence === 'CC0-1.0') lines.push('The author has dedicated this work to the public domain. Credit is given as a courtesy.');
-  else lines.push(`Credit required: "${a.name}" by ${a.author} (${a.page}), ${LICENCE_NAME[a.licence]}. Changes: resized, channels packed and compressed to KTX2 for SF2 Modern.`);
+  else lines.push(`Credit required: "${a.name}" by ${a.author}${a.page ? ` (${a.page})` : ''}, ${LICENCE_NAME[a.licence]}. Changes: resized, channels packed and compressed to KTX2 for SF2 Modern.`);
   lines.push('Read on the asset page at download time; check the page again if in doubt.', '');
   return lines.join('\n');
 }
@@ -169,7 +176,10 @@ export function attributionSection(reg: Register): string {
     lines.push('| What | Where it is used | Source and licence |', '| --- | --- | --- |');
     for (const a of live) {
       const where = a.kind === 'material' ? `Terrain material layer \`${a.layer}\` (\`world/mat/\`), ${a.usedBy}` : `${a.usedBy}`;
-      lines.push(`| ${a.name} (${a.assetId}) | ${where} | ${a.author}, ${a.source}, ${a.page} . ${LICENCE_NAME[a.licence]}${a.licence === 'CC-BY-4.0' ? '. Resized, channels packed and compressed to KTX2.' : '.'} |`);
+      const srcCol = a.origin === 'generated'
+        ? `${a.author}, ${a.source} . ${LICENCE_NAME[a.licence]}.`
+        : `${a.author}, ${a.source}, ${a.page ?? ''} . ${LICENCE_NAME[a.licence]}${a.licence === 'CC-BY-4.0' ? '. Resized, channels packed and compressed to KTX2.' : '.'}`;
+      lines.push(`| ${a.name} (${a.assetId}) | ${where} | ${srcCol} |`);
     }
   }
   lines.push('', 'Textures are converted to KTX2 with the Basis Universal encoder (Apache 2.0, Binomial LLC) through the `ktx2-encoder` package (MIT).', ATTRIBUTION_END);

@@ -276,6 +276,8 @@ export class WorldTerrain implements TerrainMeshSource {
     /** 1 when the material array is loaded and switched on. */
     uMatOn: ReturnType<typeof uniform<number>>;
     uMatTex: ReturnType<typeof texture>;
+    uMatSize: ReturnType<typeof uniform<number>>;
+    uMatAvgMip: ReturnType<typeof uniform<number>>;
     uSnowline: ReturnType<typeof uniform<number>>;
     uDrab: ReturnType<typeof uniform<number>>;
     uReliefReach: ReturnType<typeof uniform<number>>;
@@ -339,12 +341,16 @@ export class WorldTerrain implements TerrainMeshSource {
       uReliefReach: uniform(ground.reliefReachM ?? 0),
       // The stand-in has the real array's shape (a 2D array texture with a sampler), so the shader never needs recompiling when it arrives.
       uMatTex: texture(placeholderMaterialArray()),
+      uMatSize: uniform(1024),
+      uMatAvgMip: uniform(9.0),
     };
     this.materialsWanted = (ground.materials ?? 1) > 0;
     this.materialsSupported = ground.materialsSupported ?? true;
     if (this.materialsSupported) void loadMaterialArray(this.data.source, Math.min(anisotropy, 8)).then((m) => {
       if (!m) return;
       this.ground.uMatTex.value = m.texture;
+      this.ground.uMatSize.value = m.size;
+      this.ground.uMatAvgMip.value = Math.max(0, Math.log2(m.size) - 1);
       this.materialsLoaded = true;
       this.ground.uMatOn.value = this.materialsWanted ? 1 : 0;
     }, () => undefined);
@@ -555,7 +561,14 @@ export class WorldTerrain implements TerrainMeshSource {
       uDrab: this.ground.uDrab as unknown as TslVal,
       tileDx,
       tileDy,
-      ...(this.materialsSupported ? { uMatTex: this.ground.uMatTex, uMatOn: this.ground.uMatOn as unknown as TslVal, toCam, uReliefReach: this.ground.uReliefReach as unknown as TslVal } : {}),
+      ...(this.materialsSupported ? {
+        uMatTex: this.ground.uMatTex,
+        uMatOn: this.ground.uMatOn as unknown as TslVal,
+        uMatSize: this.ground.uMatSize as unknown as TslVal,
+        uMatAvgMip: this.ground.uMatAvgMip as unknown as TslVal,
+        toCam,
+        uReliefReach: this.ground.uReliefReach as unknown as TslVal,
+      } : {}),
     });
     const lakeNodes = withWater ? createLakeNodes(this.data.grid.tileM, landTexNode, this.ground.uNoiseTex, this.ocean.tsl) : null;
 

@@ -38,6 +38,16 @@
     }
   },
   "properties": {
+    "runwayDispenser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bomblets", "bombletKg", "mines"],
+      "properties": {
+        "bomblets": { "type": "integer", "minimum": 1 },
+        "bombletKg": { "type": "number", "exclusiveMinimum": 0 },
+        "mines": { "type": "integer", "minimum": 0 }
+      }
+    },
     "schemaVersion": {
       "const": 1
     },

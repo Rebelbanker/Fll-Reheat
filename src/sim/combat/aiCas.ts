@@ -7,7 +7,7 @@ import { canDeployTuchaSmoke, isTargetObscuredBySmoke, type GroundTarget } from 
 //
 // Drives low-level CAS runs for:
 //  - Soviet Forward Ground Attack (Su-25 Frogfoot) & Assault Gunship (Mi-24V Hind-E) against NATO blocking/garrison units
-//  - Post-relief Allied CAS Strikes (RAF Tornado GR.1) against advancing Soviet Route 1 armour & supply columns
+//  - Post-relief Allied CAS Strikes (RAF TSR-2) against advancing Soviet Route 1 armour & supply columns
 // Transitions gracefully: search -> ingress -> attack-run -> egress -> search, returning to patrol racetrack once
 // passes are expended or no opposing combat ground targets remain within the engagement sector.
 
@@ -82,18 +82,6 @@ const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
     maxTurnDegS: 28,
     dmgVsArmour: 0.48,
     dmgVsSoft: 0.72,
-  },
-  'tornado-gr1': {
-    weaponLabel: 'BL755 Cluster / 27mm Mauser',
-    passes: 4,
-    attackSpeedMs: 195,
-    ingressAltM: 420,
-    runInDistM: 5_200,
-    releaseMinM: 1_200,
-    releaseMaxM: 2_700,
-    maxTurnDegS: 18,
-    dmgVsArmour: 0.55,
-    dmgVsSoft: 0.88,
   },
   tsr2: {
     weaponLabel: 'BL755 Cluster',
@@ -187,7 +175,7 @@ function steerCasFlight(
 }
 
 /**
- * Step an active 3D Close Air Support aircraft (`Su-25`, `Mi-24V`, or post-relief `Tornado GR.1`).
+ * Step an active 3D Close Air Support aircraft (`Su-25`, `Mi-24V`, or `TSR-2`).
  * Returns `active: false` while waiting between passes or when no opposing ground targets remain in sector.
  */
 export function stepAiCas(
@@ -333,7 +321,7 @@ export function stepAiCas(
         active: true,
         ...res,
         power: 0.96,
-        reheat: st.aircraftId === 'tornado-gr1' ? 0.5 : 0,
+        reheat: 0,
         attack: {
           targetUid: target.uid,
           targetName: target.type.name,
@@ -370,6 +358,6 @@ export function stepAiCas(
     active: true,
     ...res,
     power: 1.0,
-    reheat: st.aircraftId === 'tornado-gr1' ? 0.65 : 0,
+    reheat: 0,
   };
 }

@@ -57,7 +57,7 @@ export const SOVIET_VESSEL_SPECS: Record<string, SovietVesselSpec> = {
     airWing: '12x Yak-38M Forger (279th OKShAP), 19x Ka-27PL / Ka-25Ts helicopters',
     surfaceWeapons: '8x P-500 Bazalt (SS-N-12 Sandbox), 2x2 76mm AK-726',
     aaArmament: {
-      primarySam: { system: 'M-11 Shtorm', nato: 'SA-N-3 Goblet', radar: '4R60 Grom (Head Lights)', maxRangeM: 34_000, minAltM: 100, channels: 2, missiles: 72 },
+      primarySam: { system: 'M-11 Shtorm', nato: 'SA-N-3 Goblet', radar: '4R60 Grom (Head Lights)', maxRangeM: 55_000, minAltM: 100, channels: 2, missiles: 72 },
       secondarySam: { system: 'M-4 Osa-M', nato: 'SA-N-4 Gecko', radar: '4R33 (Pop Group)', maxRangeM: 12_000, minAltM: 25, channels: 1, missiles: 40 },
       ciwsGuns: '8x AK-630 30mm rotary CIWS (Bass Tilt)',
       manpads: false,
@@ -66,7 +66,7 @@ export const SOVIET_VESSEL_SPECS: Record<string, SovietVesselSpec> = {
     },
     rwrSymbol: 'KV',
     searchRadarRangeM: 165_000,
-    lockRadarRangeM: 35_000,
+    lockRadarRangeM: 55_000,
   },
   'ship-kirov': {
     id: 'ship-kirov',
@@ -129,7 +129,7 @@ export const SOVIET_VESSEL_SPECS: Record<string, SovietVesselSpec> = {
     airWing: '1x Ka-25PL helicopter',
     surfaceWeapons: '8x URK-3 Metel (SS-N-14 Silex), 2x2 57mm AK-725',
     aaArmament: {
-      primarySam: { system: 'M-11 Shtorm', nato: 'SA-N-3 Goblet', radar: '4R60 Grom (Head Lights)', maxRangeM: 34_000, minAltM: 100, channels: 2, missiles: 48 },
+      primarySam: { system: 'M-11 Shtorm', nato: 'SA-N-3 Goblet', radar: '4R60 Grom (Head Lights)', maxRangeM: 55_000, minAltM: 100, channels: 2, missiles: 48 },
       secondarySam: null,
       ciwsGuns: '4x AK-630 30mm rotary CIWS (Bass Tilt)',
       manpads: false,
@@ -138,7 +138,7 @@ export const SOVIET_VESSEL_SPECS: Record<string, SovietVesselSpec> = {
     },
     rwrSymbol: 'K2',
     searchRadarRangeM: 145_000,
-    lockRadarRangeM: 34_000,
+    lockRadarRangeM: 55_000,
   },
   'ship-sverdlov': {
     id: 'ship-sverdlov',

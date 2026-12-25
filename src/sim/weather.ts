@@ -6,15 +6,18 @@ import { StormField } from './storms';
 import { classifySynoptic, sampleSynoptic, synopticScene, type SynopticModel } from './synoptic';
 import { MIN_BASE_WIND_MS, describeLocalWeather, sampleWeatherMap, type WeatherMap, type WeatherMapSample } from './weatherMap';
 import { DEG, Vec3, clamp, lerp, smoothstep } from './vec';
+import type { MountainWind } from './mountainWind';
+import { THERMAL_REACH_M, columnWindAt, jetStreamWind } from './windLayers';
 
 // Weather for the North Atlantic around Iceland: one state that says what the wind is doing, what the sea is doing, where the clouds are
 // and whether it is raining. The sea shader, the sky shader and the flight model all read this one state, so the waves, the cloud shadows
 // and the wind that pushes the jet always agree. No graphics and no clock in here (the caller says how much time has passed), so it runs
 // in tests and could run on a server.
 //
-// What is modelled: a wind that blows faster and turns clockwise with height, gusts that ride along with it, cloud layers that drift at
+// What is modelled: a wind in layers that changes speed and direction with height (windLayers.ts), shelter, rough air and slope winds round
+// mountains (mountainWind.ts), gusts that ride along with it, cloud layers that drift at
 // the wind of their own height, and rain that falls from the thick parts of the cloud. Lows and fronts
-// come from synoptic.ts by way of weatherMap.ts and single storms from storms.ts. What is not: mountain waves and rotors.
+// come from synoptic.ts by way of weatherMap.ts and single storms from storms.ts. What is not: standing mountain waves.
 
 export interface WeatherState {
   /** Short key used in the address (`?weather=showers`) and a plain-English name for the screen. */
@@ -23,9 +26,11 @@ export interface WeatherState {
   /** Wind 10 m above the sea (m/s) and the compass bearing it blows FROM (degrees). */
   windMs: number;
   windFromDeg: number;
-  /** Degrees the wind has turned clockwise by 1,500 m up (friction turns it back near the ground), and its speed at about 9,000 m (m/s). */
+  /** Degrees the wind has turned clockwise by the top of the friction layer (friction turns it back near the ground). */
   veerDeg: number;
+  /** The jet-stream wind (at JET_CORE_M): speed (m/s), and the bearing it blows FROM if that is not simply a little farther clockwise. */
   upperWindMs: number;
+  upperWindFromDeg?: number;
   /** 0..1: how much stronger the gusts and lulls are than usual for that wind. */
   gustiness: number;
   /** 0..1: general bumpiness of the air. */
@@ -170,13 +175,18 @@ export function weatherPresetForTheater(
  * place's own wind, rain and haze, and the swell that the winds of the last day have sent.
  */
 export function weatherStateFromSynoptic(model: SynopticModel, hour: number, x: number, y: number): WeatherState {
-  const s = sampleSynoptic(synopticScene(model, hour), x, y);
+  const scene = synopticScene(model, hour);
+  const s = sampleSynoptic(scene, x, y);
   const w = weatherPreset(classifySynoptic(s))!;
   const wind = Math.hypot(s.windE, s.windN);
   w.label = describeLocalWeather(s);
   w.windMs = Math.max(MIN_BASE_WIND_MS, wind);
   w.windFromDeg = ((Math.atan2(-s.windE, -s.windN) / DEG) % 360 + 360) % 360;
-  w.upperWindMs = clamp(16 + wind * 1.3, 18, 55);
+  // The same sum as the weather map's, so the wind over the airfield is the same in both.
+  const temp = (e: number, n: number) => sampleSynoptic(scene, x + e * THERMAL_REACH_M, y + n * THERMAL_REACH_M).tempC;
+  const jet = jetStreamWind(s.windE, s.windN, (temp(1, 0) - temp(-1, 0)) / (2 * THERMAL_REACH_M), (temp(0, 1) - temp(0, -1)) / (2 * THERMAL_REACH_M));
+  w.upperWindMs = Math.hypot(jet.east, jet.north);
+  w.upperWindFromDeg = ((Math.atan2(-jet.east, -jet.north) / DEG) % 360 + 360) % 360;
   w.gustiness = clamp(0.15 + wind * 0.028 + s.puff * 0.2, 0.2, 1);
   w.turbulence = clamp(0.25 + wind * 0.04 + s.puff * 0.15, 0.3, 1.3);
   w.rain = s.precip;
@@ -245,6 +255,7 @@ export function blendWeather(a: WeatherState, b: WeatherState, t: number): Weath
     windFromDeg: lerpBearing(a.windFromDeg, b.windFromDeg, t),
     veerDeg: n(a.veerDeg, b.veerDeg),
     upperWindMs: n(a.upperWindMs, b.upperWindMs),
+    upperWindFromDeg: lerpBearing(upperFromDeg(a), upperFromDeg(b), t),
     gustiness: n(a.gustiness, b.gustiness),
     turbulence: n(a.turbulence, b.turbulence),
     swellHsM: n(a.swellHsM, b.swellHsM),
@@ -277,22 +288,15 @@ export function windVector(speed: number, fromDeg: number): { east: number; nort
   return { east: -speed * Math.sin(r), north: -speed * Math.cos(r) };
 }
 
-/** Wind speed profile: the surface layer follows a power law, then a smooth climb to the jet-stream wind, then back down above the tropopause. */
-export function windSpeedAt(w: WeatherState, zMsl: number): number {
-  const z = Math.max(zMsl, 10);
-  const surface = w.windMs * Math.pow(Math.min(z, 900) / 10, 0.11);
-  const atTop = w.windMs * Math.pow(90, 0.11);
-  const aloft = lerp(atTop, Math.max(w.upperWindMs, atTop), smoothstep(900, 9000, z));
-  return z <= 900 ? surface : aloft * (1 - 0.45 * smoothstep(11000, 16000, z));
-}
+/** Bearing the wind at the height of the jet stream blows from, degrees. */
+const upperFromDeg = (w: WeatherState): number => w.upperWindFromDeg ?? w.windFromDeg + w.veerDeg + 12;
 
-/** The wind that is blowing at a height, without gusts. */
+/** The wind that is blowing at a height over the take-off airfield, without gusts: the layers of windLayers.ts. */
 export function meanWindAt(w: WeatherState, zMsl: number): Wind {
-  const z = Math.max(zMsl, 10);
-  const from = w.windFromDeg + w.veerDeg * smoothstep(10, 1500, z) + 12 * smoothstep(1500, 9000, z);
-  const speed = windSpeedAt(w, z);
-  const v = windVector(speed, from);
-  return { ...v, speed, fromDeg: ((from % 360) + 360) % 360 };
+  const surf = windVector(w.windMs, w.windFromDeg);
+  const up = windVector(w.upperWindMs, upperFromDeg(w));
+  const v = columnWindAt({ surfE: surf.east, surfN: surf.north, upE: up.east, upN: up.north, veerDeg: w.veerDeg, puff: w.layers[0]?.puff ?? 0.5 }, zMsl);
+  return { ...v, speed: Math.hypot(v.east, v.north), fromDeg: ((Math.atan2(-v.east, -v.north) / DEG) % 360 + 360) % 360 };
 }
 
 /** A wind turned clockwise (seen from above) by `deg`. */
@@ -353,6 +357,8 @@ export class WeatherSystem {
   readonly mapDrift: [number, number] = [0, 0];
   /** The storm cells; they drift with the weather map, so they stay in their front or shower belt. */
   readonly storms: StormField;
+  /** What the mountains do to the wind; null over a flat world. */
+  mountains: MountainWind | null = null;
   private from: WeatherState;
   private to: WeatherState;
   private blendS = 1;
@@ -563,21 +569,45 @@ export class WeatherSystem {
     return { east, north, speed, fromDeg: ((from % 360) + 360) % 360 };
   }
 
+  /** The same wind with the shelter of the mountains: calm water in the lee of a coast. */
+  shelteredSurfaceWindAt(x: number, y: number): Wind {
+    const w = this.surfaceWindAt(x, y);
+    const m = this.mountains?.at(x, y, 10, w.east, w.north);
+    return m ? { east: w.east * m.factor, north: w.north * m.factor, speed: w.speed * m.factor, fromDeg: w.fromDeg } : w;
+  }
+
   /**
-   * The steady wind at a height, with the weather map's changes from place to place: calmer in clear high-pressure ridges and stronger in fronts.
-   * High up it differs less from place to place than at the surface.
+   * The steady wind at a height, with the weather map's changes from place to place: calmer in clear high-pressure ridges and stronger in fronts,
+   * and aloft the jet stream along the edge of the cold air.
    */
   private flowAt(m: WeatherMapSample | null, z: number): { east: number; north: number } {
-    const mean = meanWindAt(this.state, z);
-    const windMul = this.windScale(m);
-    const aloft = smoothstep(1500, 6000, z);
-    const flowMul = lerp(windMul, clamp(windMul, 0.7, 1.4), aloft);
-    return turnWind(mean.east * flowMul, mean.north * flowMul, (m?.veerDeg ?? 0) * (1 - 0.6 * aloft));
+    const s = this.state;
+    if (!m) return meanWindAt(s, z);
+    const k = this.windScale(m);
+    const surf = windVector(s.windMs * k, s.windFromDeg + m.veerDeg);
+    // Near the airfield the picked weather decides the wind aloft too; elsewhere the map does.
+    const up = windVector(s.upperWindMs, upperFromDeg(s));
+    const near = m.anchorShare;
+    return columnWindAt({
+      surfE: surf.east, surfN: surf.north, upE: lerp(m.jetE, up.east, near), upN: lerp(m.jetN, up.north, near),
+      veerDeg: s.veerDeg, puff: lerp(m.puff, s.layers[0]?.puff ?? 0.5, near),
+    }, z);
   }
 
   /** The steady wind at a place and height, without gusts, storms or the ground's drag: what carries smoke and trails along. */
   steadyWindAt(x: number, y: number, z: number): { east: number; north: number } {
     return this.flowAt(this.sampleMapAt(x, y), z);
+  }
+
+  /**
+   * The steady wind that carries smoke: like `windAt` with its mountains, storms and the ground's drag, without the gusts.
+   * `aglM` is the height above the ground or the sea.
+   */
+  smokeWindAt(x: number, y: number, z: number, aglM: number, land: boolean): { x: number; y: number } {
+    const flow = this.steadyWindAt(x, y, z);
+    const storm = this.storms.airAt(x, y, z);
+    const k = (this.mountains?.at(x, y, z, flow.east, flow.north)?.factor ?? 1) * (land ? 1 - 0.35 * Math.exp(-Math.max(aglM, 0) / 160) : 1);
+    return { x: flow.east * k + storm.windE, y: flow.north * k + storm.windN };
   }
 
   /**
@@ -589,32 +619,35 @@ export class WeatherSystem {
     const localMap = this.sampleMapAt(x, y);
     const windMul = this.windScale(localMap);
     const flow = this.flowAt(localMap, z);
+    const hill = this.mountains?.at(x, y, z, flow.east, flow.north) ?? null;
     const storm = this.storms.airAt(x, y, z);
-    let drag = 1;
+    let drag = hill?.factor ?? 1;
     let rough = 1;
     if (ground) {
       // Friction slows the wind close to land and makes it rougher; the sea is smooth.
       const near = Math.exp(-Math.max(ground.aglM, 0) / 160);
       if (ground.land) {
-        drag = 1 - 0.35 * near;
+        drag *= 1 - 0.35 * near;
         rough = 1 + 0.5 * near;
       }
     }
-    const surface = windSpeedAt(s, 10) * windMul;
+    const surface = s.windMs * windMul;
     const localTurb = localMap ? clamp(s.turbulence * (0.75 + 0.35 * Math.min(windMul, 2)), 0.25, 1.35) : s.turbulence;
     const sigma = localTurb * (0.15 + 0.1 * surface) * rough * (1 - 0.5 * smoothstep(2000, 8000, z)) * (0.35 + 0.65 * s.gustiness);
     const inCloud = this.cloudDensityAt(x, y, z);
     const heaped = 1 + 1.4 * inCloud * (0.4 + 0.6 * this.heapedShareAt(z, x, y));
     const sv = this.meanWind(10);
     const u = turbulenceUnit(x, y, z, t, sv.east * windMul, sv.north * windMul);
-    const gain = Math.hypot(sigma * heaped, storm.gustMs);
-    const gainUp = Math.hypot(sigma * heaped * 0.6, storm.gustMs);
+    const hillGust = hill?.gustMs ?? 0;
+    const gain = Math.hypot(sigma * heaped, storm.gustMs, hillGust);
+    const gainUp = Math.hypot(sigma * heaped * 0.6, storm.gustMs, hillGust * 0.7);
     // No draught goes through the ground.
     const free = ground ? smoothstep(0, 400, ground.aglM) : smoothstep(0, 400, z);
     return {
       x: flow.east * drag + storm.windE + u.x * gain,
       y: flow.north * drag + storm.windN + u.y * gain,
-      z: storm.windUp * free + u.z * gainUp,
+      // The air on a slope runs along the ground right down to it, slowed like the rest of the wind.
+      z: storm.windUp * free + (hill ? hill.up * (0.35 + 0.65 * free) : 0) + u.z * gainUp,
     };
   }
 

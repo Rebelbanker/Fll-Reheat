@@ -6,6 +6,7 @@ import {
   abs, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cameraWorldMatrix, clamp, cross, Discard, dot, exp,
   float, Fn, int, length, max, mix, normalize, positionLocal, pow, select, sin, smoothstep, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import type { SmokeWind } from './smokeWind';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { fbm2Node, srgbToLinearNode } from './tsl/noiseNodes';
 
@@ -33,6 +34,9 @@ interface TrailNode {
   width0M: number;
   motor: number;
   arcM: number;
+  /** The wind that carries this piece off (drawing axes). */
+  wx: number;
+  wz: number;
 }
 
 interface ActiveTrail {
@@ -46,6 +50,7 @@ interface ActiveTrail {
   sideAttr: BufferAttribute;
   paramsAttr: BufferAttribute;
   arcAttr: BufferAttribute;
+  windAttr: BufferAttribute;
   headArcM: number;
   seed: number;
   orphanedAtS: number | null;
@@ -76,6 +81,7 @@ export class MissileTrailSystem {
   readonly group = new Group();
   private readonly trails = new Map<string, ActiveTrail>();
   private readonly tmpDir = new Vector3();
+  wind: SmokeWind | null = null;
 
   private createTrail(style: MissileTrailStyle): ActiveTrail {
     const vCount = MAX_NODES * 2;
@@ -99,6 +105,8 @@ export class MissileTrailSystem {
     geo.setAttribute('aSide', sideAttr);
     geo.setAttribute('aParams', paramsAttr);
     geo.setAttribute('aArc', arcAttr);
+    const windAttr = new BufferAttribute(new Float32Array(vCount * 2), 2).setUsage(DynamicDrawUsage);
+    geo.setAttribute('aWind', windAttr);
     geo.setIndex(new BufferAttribute(SHARED_INDICES, 1));
     geo.setDrawRange(0, 0);
 
@@ -110,6 +118,7 @@ export class MissileTrailSystem {
     const aSide = attribute('aSide', 'float');
     const aParams = attribute('aParams', 'vec4');
     const aArc = attribute('aArc', 'vec2');
+    const aWind = attribute('aWind', 'vec2');
 
     const vAlpha = varying(float(0), 'vMslAlpha');
     const vCross = varying(float(0), 'vMslCross');
@@ -139,7 +148,7 @@ export class MissileTrailSystem {
 
       const curl = sin(aArc.x.mul(0.11).add(aArc.y.mul(6.28))).mul(k).mul(1.45);
       const rise = age.mul(float(0.65).add(aParams.w.mul(0.55))).mul(float(1.0).sub(k.mul(0.35)));
-      const center = positionLocal.add(vec3(curl.mul(0.55), rise, curl.mul(0.45)));
+      const center = positionLocal.add(vec3(curl.mul(0.55).add(aWind.x.mul(age)), rise, curl.mul(0.45).add(aWind.y.mul(age))));
 
       const toCam = cameraPosition.sub(center);
       const camDist = max(length(toCam), 1.0);
@@ -222,6 +231,7 @@ export class MissileTrailSystem {
       sideAttr,
       paramsAttr,
       arcAttr,
+      windAttr,
       headArcM: 0,
       seed: Math.random(),
       orphanedAtS: null,
@@ -259,12 +269,15 @@ export class MissileTrailSystem {
       this.tmpDir.set(0, 0, -1);
     }
 
+    const w = this.wind?.at(pos.x, -pos.z, pos.y);
+    const wx = w ? w.x : 0;
+    const wz = w ? -w.y : 0;
     const last = tr.nodes[tr.nodes.length - 1];
     if (!last) {
       tr.nodes.push({
         x: pos.x, y: pos.y, z: pos.z,
         dx: this.tmpDir.x, dy: this.tmpDir.y, dz: this.tmpDir.z,
-        birthS: nowS, lifeS, width0M, motor: motorOn ? 1 : 0, arcM: 0,
+        birthS: nowS, lifeS, width0M, motor: motorOn ? 1 : 0, arcM: 0, wx, wz,
       });
       tr.dirty = true;
       return;
@@ -287,7 +300,7 @@ export class MissileTrailSystem {
     tr.nodes.push({
       x: pos.x, y: pos.y, z: pos.z,
       dx: this.tmpDir.x, dy: this.tmpDir.y, dz: this.tmpDir.z,
-      birthS: nowS, lifeS, width0M, motor: motorOn ? 1 : 0, arcM: tr.headArcM,
+      birthS: nowS, lifeS, width0M, motor: motorOn ? 1 : 0, arcM: tr.headArcM, wx, wz,
     });
     if (tr.nodes.length > MAX_NODES) tr.nodes.shift();
     tr.dirty = true;
@@ -338,6 +351,7 @@ export class MissileTrailSystem {
         const dir = tr.dirAttr.array as Float32Array;
         const params = tr.paramsAttr.array as Float32Array;
         const arc = tr.arcAttr.array as Float32Array;
+        const wind = tr.windAttr.array as Float32Array;
         for (let i = 0; i < count; i++) {
           const nd = tr.nodes[i]!;
           for (let s = 0; s < 2; s++) {
@@ -354,12 +368,15 @@ export class MissileTrailSystem {
             params[v * 4 + 3] = nd.motor;
             arc[v * 2] = nd.arcM;
             arc[v * 2 + 1] = tr.seed;
+            wind[v * 2] = nd.wx;
+            wind[v * 2 + 1] = nd.wz;
           }
         }
         tr.posAttr.needsUpdate = true;
         tr.dirAttr.needsUpdate = true;
         tr.paramsAttr.needsUpdate = true;
         tr.arcAttr.needsUpdate = true;
+        tr.windAttr.needsUpdate = true;
         tr.mesh.geometry.setDrawRange(0, count >= 2 ? (count - 1) * 6 : 0);
         tr.dirty = false;
       }

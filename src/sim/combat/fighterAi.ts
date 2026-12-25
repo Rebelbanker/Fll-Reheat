@@ -8,6 +8,7 @@ import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler, bodyAxes } from '../attitude';
 import { K_OPTICAL, K_RADAR, horizonDistanceM, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import { daylightVisualFactor, visualSizeFactor } from '../sensors/observe';
+import { jammingLossDb } from '../sensors/jamming';
 import { DEG, G0, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
 import type { AirframeFx } from './airframeFx';
 import type { NavalGciVector } from './navalRadar';
@@ -72,7 +73,7 @@ export interface FighterRadarSpec {
   lowAltMultipathDb?: number;
   /** Zero-Doppler notch blind speed when looking down into surface clutter (m/s). */
   notchMs: number;
-  /** Susceptibility to Western X-band ECM (Sky Shadow / ALQ-101): 1.0 = full dB loss, 0.7 = better ECCM. */
+  /** Susceptibility to Western X-band ECM (Sky Shadow / ALQ-101) and built-in jammers: 1.0 = full dB loss, 0.7 = better ECCM. */
   ecmVulnScale: number;
   /**
    * Soviet GCI "Lazur" EMCON snap-on range (m): while vectored by GCI beyond this distance, the fighter keeps
@@ -482,48 +483,6 @@ export const F15C_FIGHTER_SPEC: FighterAiSpec = {
   gunDamagePoints: 40,
 };
 
-export const TORNADO_F3_FIGHTER_SPEC: FighterAiSpec = {
-  aircraftId: 'tornado-f3',
-  // 1986 RAF Tornado F.3 ADV: AI.24 Foxhunter Stage 1 PD radar + two-crew Pilot/Navigator lookout (0.70 dwell scale),
-  // 4x Skyflash SARH + 4x AIM-9L + 27mm BK-27.
-  maxG: 7.0,
-  maxMach: 2.0,
-  startFuelKg: 5400,
-  bingoFuelKg: 1200,
-  gciAlertRadiusM: 220_000,
-  maxLeashM: 185_000,
-  visualRangeM: 17_500,
-  doctrine: 'bvr-barrier',
-  patrolAltM: 8200,
-  patrolMach: 0.72,
-  interceptMach: [0.95, 1.3],
-  radar: {
-    name: 'AI.24 Foxhunter',
-    rwrSymbol: 'F3',
-    refRangeM: 95_000,
-    maxRangeM: 160_000,
-    fovDeg: 60,
-    elFovDeg: 45,
-    lookDownClutterDb: 10.5, // low-level look-down range over land kept where it was before the 2026-12 range review
-    trackSnrDb: 4.5,
-    tailAspectLossDb: 5.0,
-    lowAltMultipathDb: 4.5,
-    notchMs: 22,
-    ecmVulnScale: 0.78,
-  },
-  irst: null,
-  cockpit: { rearBlindHalfAngleDeg: 30, sideLookFactor: 0.90, visualReactionDelayS: 1.0, bellyBlindDeg: -20, crewVisualDwellScale: 0.70 },
-  missiles: 4,
-  missileWeaponId: 'aim-9l',
-  bvrMissiles: 4,
-  bvrWeaponId: 'skyflash',
-  bvrMinRangeM: 6_500,
-  bvrMaxRangeM: 38_000,
-  gunRounds: 180,
-  gunMuzzleMs: 1025,
-  gunDamagePoints: 58,
-};
-
 export const F4J_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'f-4j',
   // 1986 USMC VMFA-232 F-4J Phantom II: AN/AWG-10 analog PD radar + Pilot/RIO two-crew scan (0.72 dwell scale),
@@ -612,7 +571,6 @@ export function fighterAiSpecFor(aircraftId: string): FighterAiSpec | null {
   if (aircraftId === 'mig-31') return MIG31_FIGHTER_SPEC;
   if (aircraftId === 'lightning-f6') return LIGHTNING_F6_FIGHTER_SPEC;
   if (aircraftId === 'f-15c') return F15C_FIGHTER_SPEC;
-  if (aircraftId === 'tornado-f3') return TORNADO_F3_FIGHTER_SPEC;
   if (aircraftId === 'f-4j') return F4J_FIGHTER_SPEC;
   if (aircraftId === 'sea-harrier') return SEA_HARRIER_FIGHTER_SPEC;
   return null;
@@ -725,11 +683,9 @@ export function evaluateFighterRadar(
     }
   }
 
-  // Western X-band ECM (Sky Shadow / ALQ-101) & standoff barrage jammers (Tu-16K Badger-H)
-  if (opts.targetEcmDb && opts.targetEcmDb > 0) {
-    const lossDb = opts.targetEcmDb * radar.ecmVulnScale;
-    snr *= 10 ** (-lossDb / 10);
-  }
+  // The target's own jammer, and standoff barrage jammers (Tu-16K Badger-H)
+  const jamDb = jammingLossDb(opts.targetEcmDb, targetPos, targetVel, fighterPos, radar.ecmVulnScale);
+  if (jamDb > 0) snr *= 10 ** (-jamDb / 10);
   if (opts.jammers && opts.jammers.length > 0) {
     const jamCos = Math.cos(18 * DEG);
     for (const jm of opts.jammers) {
@@ -884,9 +840,6 @@ export function evaluateFighterVisual(
   if (horiz > horizonDistanceM(Math.max(0, fighterPos.z), Math.max(0, targetPos.z), K_OPTICAL)) {
     return { detected: false, rangeM: R, maxRangeM: 0, offNoseDeg, bodyElDeg, lookDownCamo: false, blockedBy: 'horizon' };
   }
-  if (opts.los && !lineOfSight(opts.los, fighterPos, targetPos, { k: K_OPTICAL }).clear) {
-    return { detected: false, rangeM: R, maxRangeM: 0, offNoseDeg, bodyElDeg, lookDownCamo: false, blockedBy: 'terrain' };
-  }
 
   const targetGround = Math.max(0, opts.los ? opts.los.heightAt(targetPos.x, targetPos.y) : (opts.groundAt ? opts.groundAt(targetPos.x, targetPos.y) : 0));
   const targetAgl = Math.max(0, targetPos.z - targetGround);
@@ -927,6 +880,10 @@ export function evaluateFighterVisual(
       lookDownCamo,
       blockedBy: sunGlare ? 'glare' : (visClarity < 0.7 ? 'weather' : 'range'),
     };
+  }
+  // The sight line over the ground is the costly check, so it comes last.
+  if (opts.los && !lineOfSight(opts.los, fighterPos, targetPos, { k: K_OPTICAL }).clear) {
+    return { detected: false, rangeM: R, maxRangeM: 0, offNoseDeg, bodyElDeg, lookDownCamo: false, blockedBy: 'terrain' };
   }
   return { detected: true, rangeM: R, maxRangeM, offNoseDeg, bodyElDeg, lookDownCamo, blockedBy: null };
 }
@@ -1077,6 +1034,10 @@ export interface FighterAiState {
   lastOrder?: { pos: Vec3; ageS: number } | null;
   /** How long the controller has had the shot set up, towards his order to fire. */
   fireOrderS?: number;
+  /** Turning side-on to a fighter's radar that locked him: which way, and how much longer. */
+  beam?: { from: Vec3; side: 1 | -1; leftS: number } | null;
+  /** Running from an enemy he will not meet head-on: seconds more to run. */
+  dragS?: number;
   /** Where he is hiding from a radar, and how long since he picked it. */
   mask?: { pos: Vec3 | null; ageS: number } | null;
 }
@@ -1094,6 +1055,8 @@ export interface FighterTargetCandidate {
   rcsM2: number;
   ecmDb: number;
   isFighter: boolean;
+  /** A type that carries long-range radar missiles. */
+  bvrArmed?: boolean;
   /** False only when an opposing fighter is known/seen to be unarmed; defaults to armed. */
   armed?: boolean;
   isPlayer: boolean;
@@ -1506,6 +1469,12 @@ export interface FighterAiStepInput {
   playerContrail?: number;
   /** Where a sweeping fighter's controller last reported the enemy, when there is nothing to intercept yet. */
   sweepToward?: Vec3 | null;
+  /** The target is a type that carries long-range radar missiles. */
+  playerBvrArmed?: boolean;
+  /** ... and that stays to turn in a close fight. */
+  playerDogfighter?: boolean;
+  /** An enemy fighter whose radar his own warning receiver hears locked on him: where it is. */
+  spikeFrom?: Vec3 | null;
 }
 
 export interface FighterAiStepOutput {
@@ -1604,6 +1573,25 @@ export const FIRE_ORDER_S = 3;
 const IR_ORDER_RANGE_M = 8_000;
 /** How far a sweeping fighter moves his patrol forward (estimated). */
 export const SWEEP_AHEAD_M = 40_000;
+/** A Lightning stays low until this close, over the ground, to a fighter with long-range missiles, then pulls up at it (estimated). */
+const SNAP_UP_M = 7_500;
+/** How far under his height he aims, 5 km ahead, on the way down: about 25 degrees. */
+const DIVE_M = 2_300;
+/**
+ * Against a better dogfighter with long-range missiles a Lightning does not fight at all: he shows himself, turns away low and flat out,
+ * and draws the enemy after him. He turns when an enemy that is pointing at him has his radar locked on him inside the first range, and
+ * inside the second whichever way the enemy is going (estimated).
+ */
+const DRAG_LOCKED_M = 50_000;
+const DRAG_M = 36_000;
+/** He keeps running this long after the reason has gone, s (estimated). */
+const DRAG_HOLD_S = 10;
+/** An enemy this close behind is chasing him (estimated). */
+const CHASED_M = 12_000;
+/** Closer than this he presses on instead of turning side-on to a lock (estimated). */
+const BEAM_MIN_M = 8_000;
+/** He stays side-on this long after the lock breaks (estimated). */
+const BEAM_HOLD_S = 5;
 /** Above this height there is no ground to hide behind (estimated). */
 const MASK_BELOW_AGL_M = 2_500;
 
@@ -1790,7 +1778,9 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
   const avoidsTurnfight = style.closeFight !== 'turn';
   if (avoidsTurnfight && canEngage && !inp.sarhMissileInFlight) {
     const tooClose = distToPlayer < style.breakAwayM;
-    const passingAbeam = distToPlayer < Math.max(5_000, style.breakAwayM) && dot(curFwd, normalize(toPlayer)) < 0.05;
+    // An enemy coming at him from the side gets a missile in the face, not a tail to chase.
+    const turnIn = style.snapUp && irOp && st.missilesLeft > 0 && distToPlayer > 2_500 && threatens(st.pos, inp.playerPos, inp.playerVel);
+    const passingAbeam = !turnIn && distToPlayer < Math.max(5_000, style.breakAwayM) && dot(curFwd, normalize(toPlayer)) < 0.05;
     if (tooClose || passingAbeam) {
       if (st.extendTimerS <= 0 && st.firedSincePass) {
         st.passesDone = (st.passesDone ?? 0) + 1;
@@ -1937,6 +1927,12 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
       y: st.pos.y + Math.cos(awayHdg) * 18_000,
       z: Math.max(spec.patrolAltM ?? 5500, st.pos.z + (doctrine === 'escort-bnz' ? 1200 : 600)),
     };
+    // With an enemy close behind, climbing only lets him catch up: down and flat out instead.
+    if (style.snapUp && hasTarget && distToPlayer < CHASED_M) {
+      targetPos.x = st.pos.x + Math.sin(awayHdg) * 5_000;
+      targetPos.y = st.pos.y + Math.cos(awayHdg) * 5_000;
+      targetPos.z = Math.max(Math.max(0, inp.groundAt(targetPos.x, targetPos.y)) + floorAgl, st.pos.z - 1_200);
+    }
     throttle = 1.0;
     desiredMaxG = 3.2;
   } else if (st.mode === 'rtb') {
@@ -1944,6 +1940,13 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     targetPos = { x: rtb.x, y: rtb.y, z: 2200 };
     throttle = 0.74;
     desiredMaxG = 2.4;
+    // Going home with an enemy fighter still near: low as well as fast.
+    if (style.snapUp && hasTarget && distToPlayer < FULL_POWER_RANGE_M && Math.hypot(rtb.x - st.pos.x, rtb.y - st.pos.y) > 5_000) {
+      const h = Math.atan2(rtb.x - st.pos.x, rtb.y - st.pos.y);
+      const x = st.pos.x + Math.sin(h) * 5_000;
+      const y = st.pos.y + Math.cos(h) * 5_000;
+      targetPos = { x, y, z: Math.max(Math.max(0, inp.groundAt(x, y)) + floorAgl, st.pos.z - 1_200) };
+    }
   } else if (st.mode === 'cap' && st.escortPlayer && inp.escortAnchorPos && inp.escortAnchorVel
     && Math.hypot(inp.escortAnchorVel.x, inp.escortAnchorVel.y) > 110) {
     // Escort station on a moving aircraft: just behind and well above it, weaving from side to side to stay near its speed.
@@ -2060,8 +2063,46 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     desiredMaxG = spec.maxG * clamp(inp.skill, 0.75, 1.05) * (chase.easeG ? 0.75 : 1);
   }
 
+  // Against radar missiles that outrange his own: side-on and low to break a lock, low all the way in, then up from underneath.
+  let dragging = false;
+  if (style.snapUp && st.mode === 'intercept') {
+    if (inp.spikeFrom && length(sub(inp.spikeFrom, st.pos)) > BEAM_MIN_M) {
+      const brg = Math.atan2(inp.spikeFrom.x - st.pos.x, inp.spikeFrom.y - st.pos.y);
+      const side = st.beam?.side ?? (Math.abs(Math.sin(st.headingRad - brg)) < 0.5 ? st.breakSign : Math.sin(st.headingRad - brg) >= 0 ? 1 : -1);
+      st.beam = { from: { ...inp.spikeFrom }, side, leftS: BEAM_HOLD_S };
+    } else if (st.beam) {
+      st.beam.leftS -= dt;
+      if (st.beam.leftS <= 0) st.beam = null;
+    }
+    const over = (x: number, y: number) => Math.max(0, inp.groundAt(x, y)) + floorAgl;
+    if (inp.playerBvrArmed && inp.playerDogfighter
+      && (distToPlayer < DRAG_M || (inp.spikeFrom && threatens(st.pos, inp.playerPos, inp.playerVel, DRAG_LOCKED_M, 30)))) st.dragS = DRAG_HOLD_S;
+    else st.dragS = Math.max(0, (st.dragS ?? 0) - dt);
+    if (st.dragS > 0) {
+      const p = awayFrom(st.pos, inp.playerPos, 5_000);
+      targetPos = { x: p.x, y: p.y, z: Math.max(over(p.x, p.y), st.pos.z - DIVE_M) };
+      desiredMaxG = 5;
+      dragging = true;
+    } else if (st.beam) {
+      const h = Math.atan2(st.beam.from.x - st.pos.x, st.beam.from.y - st.pos.y) + st.beam.side * (Math.PI / 2);
+      const x = st.pos.x + Math.sin(h) * 5_000;
+      const y = st.pos.y + Math.cos(h) * 5_000;
+      targetPos = { x, y, z: Math.max(over(x, y), st.pos.z - DIVE_M) };
+      desiredMaxG = 5;
+    } else if (inp.playerBvrArmed && Math.hypot(toPlayer.x, toPlayer.y) > SNAP_UP_M) {
+      // The near end of the line to him, so that he gets down quickly instead of drifting down all the way there.
+      const h = Math.atan2(targetPos.x - st.pos.x, targetPos.y - st.pos.y);
+      const x = st.pos.x + Math.sin(h) * 5_000;
+      const y = st.pos.y + Math.cos(h) * 5_000;
+      targetPos = { x, y, z: Math.max(over(x, y), st.pos.z - DIVE_M) };
+    }
+  } else {
+    st.beam = null;
+    st.dragS = 0;
+  }
+
   // Two on one: the one further off swings wide so the target cannot turn on both.
-  if (inp.pairSupport && st.mode === 'intercept' && !st.illuminating && distToPlayer > 4_000 && distToPlayer < 30_000) {
+  if (inp.pairSupport && !dragging && st.mode === 'intercept' && !st.illuminating && distToPlayer > 4_000 && distToPlayer < 30_000) {
     const ux = toPlayer.x / distToPlayer;
     const uy = toPlayer.y / distToPlayer;
     const off = Math.min(3_000, distToPlayer * 0.3) * st.breakSign;
@@ -2088,8 +2129,8 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     }
   }
   // Leaving with an enemy still close: flat out, not at cruise.
-  const fleeing = st.mode === 'rtb' && Boolean(st.leaving) && hasTarget && distToPlayer < FULL_POWER_RANGE_M;
-  if (st.mode === 'defensive' || fleeing) holdSpeedMs = null;
+  const fleeing = st.mode === 'rtb' && (Boolean(st.leaving) || style.snapUp) && hasTarget && distToPlayer < FULL_POWER_RANGE_M;
+  if (st.mode === 'defensive' || fleeing || dragging) holdSpeedMs = null;
   const hard = st.mode === 'intercept' || st.mode === 'dogfight' || st.mode === 'extend' || st.mode === 'defensive';
   let aim = targetPos;
   if (thrustFrac <= 0) {

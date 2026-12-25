@@ -158,6 +158,35 @@ export function tex3DSampleLod(texNode: ReturnType<typeof texture3D>, uvwNode: T
   return (texNode.sample(uvwNode) as unknown as ReturnType<typeof texture3D>).level(lodNode as TslVal) as unknown as TslVal;
 }
 
+/**
+ * Variance-preserving dual-scale stochastic tiling (Heitz-style contrast preservation):
+ * samples `texNode` at `tileM` (unrotated) and `macroTileM` (rotated 37° with organic phase shift),
+ * blending high-frequency deviation around `meanVal` by `1 / sqrt(w1^2 + w2^2)` so contrast never washes out.
+ */
+export function stochasticTileNode(
+  texNode: ReturnType<typeof texture>,
+  worldXZ: TslVal,
+  tileM: number,
+  macroTileM: number,
+  meanVal: TslVal,
+): TslVal {
+  const c = Math.cos(0.6457718);
+  const s = Math.sin(0.6457718);
+  const uvA = worldXZ.div(tileM);
+  const uvB = vec2(
+    worldXZ.x.mul(c).sub(worldXZ.y.mul(s)),
+    worldXZ.x.mul(s).add(worldXZ.y.mul(c)),
+  ).div(macroTileM).add(vec2(0.37, 0.61));
+  const sA = texNode.sample(uvA);
+  const sB = texNode.sample(uvB);
+  const wA = float(0.64);
+  const wB = float(0.36);
+  const invNorm = float(1.0 / Math.hypot(0.64, 0.36));
+  const dA = sA.sub(meanVal);
+  const dB = sB.sub(meanVal);
+  return clamp(meanVal.add(dA.mul(wA).add(dB.mul(wB)).mul(invNorm)), 0.0, 1.0);
+}
+
 /** Dave Hoskins 3->1 hash (precision-safe across large world coordinates). */
 export const hash13Node = Fn(([pIn]: [TslVal]) => {
   const p = fract(pIn.mul(0.1031)).toVar();

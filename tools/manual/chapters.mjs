@@ -115,7 +115,7 @@ ${p.shot('home', 'Steering home. HOME BIKF and the miles stand under the heading
       ['Radar warning', 'The round screen on the left lower panel shows who has you on radar. Up is ahead. A tone and MISSILE on the warning panel mean one is on its way.'],
       ['Chaff and flares', `${K('C')} for chaff, against radar. ${K('X')} for flares, against heat. The PROGRAM knob sets 1 to 4 for each press. You carry 60 and 30. Come out of reheat before you use flares.`],
       ['CMDS switch', 'AUTO: the navigator drops them for you. MAN: only you do.'],
-      ['Jammer', `OFF, SBY or JAM. In SBY, where it starts, he switches it on when a radar locks on. ${K('Z')} switches it by hand. It needs a Sky Shadow pod, which the longer weapon loads carry.`],
+      ['Jammer', `OFF, SBY or JAM. In SBY, where it starts, he switches it on when a radar locks on. ${K('Z')} switches it by hand. It is built in, so you always have it. It hides you from missile, gun and fighter radars, best when they are ahead or behind and half as well from the side. Old missiles like the SA-6 suffer most, the SA-10 and SA-11 least. Long-range search radars do not notice it. A Sky Shadow pod adds power.`],
       ['Flare jettison', 'The guarded FLR JETT switch throws out six flares at once.'],
       ['Threat circles', 'On the map, a red circle round each known missile site shows how far it can reach you <i>at the height you fly now</i>. Its line is thick, and the inside tinted, once you are in it. Ships and moving launchers appear once your radar warning has heard them.']])
       + p.shot('threats', 'Threat circles on the centre screen. Go lower and they shrink.'),
@@ -136,6 +136,11 @@ ${p.shot('home', 'Steering home. HOME BIKF and the miles stand under the heading
 <ol><li>${K('\\')} picks the bomb, ${K('E')} the target. A box marks it on the head-up display.</li><li>${K(']')} sets how many bombs go with one press.</li>
 <li>Fly at the box. The bomb sight, a circle at the end of a line, shows where a bomb would land if you let go now.</li><li>When the sight touches the target, press ${K('Enter')}. The bay doors open and shut by themselves.</li></ol>
 <p>${K('Shift+D')} sets the fuze: instant for vehicles and buildings, delay for runways, bunkers and bridges.</p>
+<h3 id="s-runway">Shutting a runway</h3>
+<p>A runway is shut while no clear strip long enough is left on it. Engineers then mend it.</p>
+<ol><li><b>Paveways</b>, the safer way: hit it near the middle from height. Shut for about 5 hours.</li>
+<li><b>JP233</b>, the longer-lasting way, 8 to 12 hours: take the Runway Attack load and pick the runway with ${K('E')}. Line up along it 8 km out, below 300 feet, press ${K('Enter')} and hold straight. It releases by itself.</li>
+<li>Make one pass and go home. The first one surprises the guns, the second does not.</li></ol>
 <h3 id="s-toss">Toss bombing</h3>
 <p>Throw the bombs from kilometres away and never fly over the target.</p>
 <ol><li>Pick a bomb and a target, then press ${K('Shift+Enter')}, or the TOSS switch.</li><li>Fly level at the target, low and fast. PULL IN counts down the seconds. TURN LEFT or RIGHT lines you up.</li>

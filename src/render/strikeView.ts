@@ -1,3 +1,5 @@
+import { SmokeColumns, type Fire } from './smokeColumns';
+import type { SmokeWind } from './smokeWind';
 import { GunTracers, hasTracer } from './gunTracers';
 import { GROUND_LOD, chooseUnitTier, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
 import {
@@ -6,6 +8,7 @@ import {
 import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
+import { PAVED_UP_M, makeCrater } from './craterMesh';
 import { DamageView } from './damageView';
 import type { ExplosionPreset } from './explosionFx';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
@@ -21,9 +24,13 @@ import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 /** Where the effects go: the combat view's smoke, glow, and unified documentary explosion system. */
 export interface EffectSink {
   glow(p: Vector3, nowS: number, lifeS: number, size: number, intensity: number): void;
-  smoke(p: Vector3, nowS: number, lifeS: number, size: number, shade: number): void;
+  /** `riseMs`: how fast it climbs; the wind takes it along by itself. */
+  smoke(p: Vector3, nowS: number, lifeS: number, size: number, shade: number, riseMs?: number): void;
   detonate?(p: Vector3, nowS: number, radiusM: number, water: boolean, onGround: boolean, preset: ExplosionPreset): void;
 }
+
+/** The most wrecks of this flight that smoke at once. */
+const MAX_COLUMNS = 16;
 
 const mat = (c: string) => new MeshLambertMaterial({ color: c });
 const OLIVE = mat('#4f5638');
@@ -141,6 +148,8 @@ export function makeGroundTarget(t: GroundTargetType): Group {
       break;
     }
     case 'runway': {
+      // The real runway is there already; only the range's stretch of concrete is drawn here.
+      if (L > 500) break;
       g.add(box(W, 0.3, L, ASPHALT, 0, 0.15, 0));
       for (let z = -L / 2 + 6; z < L / 2 - 4; z += 14) g.add(box(0.5, 0.05, 6, WHITE, 0, 0.33, z));
       break;
@@ -233,6 +242,10 @@ export class StrikeView {
   /** Fireballs, debris and smoke columns for what is destroyed (build D1); the same shapes as an aircraft blowing up. */
   private readonly boom: DamageView;
 
+  private columns: SmokeColumns | null = null;
+  private readonly fires: Fire[] = [];
+  private laidAt = -1e9;
+
   constructor(private readonly fx: EffectSink) {
     this.group.add(this.craterGroup, this.gunTracers.mesh);
     this.boom = new DamageView({
@@ -240,6 +253,22 @@ export class StrikeView {
       vapour: (p, t, life, size, shade) => fx.smoke(p, t, life, size, shade),
       glow: (p, t, life, size, k) => fx.glow(p, t, life, size, k),
     });
+  }
+
+  /** Smoke over what was destroyed on this flight. */
+  setSmokeWind(wind: SmokeWind, groundAt: (x: number, y: number) => number): void {
+    this.columns = new SmokeColumns(MAX_COLUMNS, wind, groundAt);
+    this.group.add(this.columns.mesh);
+  }
+
+  /** The nearest fires get their columns; laid again twice a second, as the smoke of a new one still has to spread. */
+  private layColumns(nowS: number): void {
+    if (!this.columns) return;
+    this.columns.update(nowS);
+    if (nowS - this.laidAt < 0.5 && nowS >= this.laidAt) return;
+    this.laidAt = nowS;
+    const far = (f: Fire): number => Math.hypot(f.x - this.lastCamX, f.y + this.lastCamZ);
+    this.columns.set(this.fires.sort((a, b) => far(a) - far(b)).slice(0, MAX_COLUMNS).reverse(), nowS);
   }
 
   /** About how big a fireball a destroyed thing gives (metres across): a hangar the most, a radar van the least. */
@@ -387,7 +416,11 @@ export class StrikeView {
   }
 
   onEvent(e: CombatEvent, nowS: number): void {
-    if (e.kind === 'bombBurst') {
+    if (e.kind === 'bombBurst' && e.bomblet && !e.water) {
+      const p = toThree(e.pos, new Vector3());
+      this.fx.glow(this.tmp.set(p.x, p.y + 1, p.z), nowS, 0.35, 7, 0.8);
+      for (let i = 0; i < 4; i++) this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 3, p.y + 1 + i * 1.6, p.z + (Math.random() - 0.5) * 3), nowS + i * 0.03, 3 + Math.random() * 2, 5 + Math.random() * 3, 0.4);
+    } else if (e.kind === 'bombBurst') {
       const p = toThree(e.pos, new Vector3());
       if (this.fx.detonate) {
         const isWater = Boolean(e.water);
@@ -478,6 +511,7 @@ export class StrikeView {
     const st = this.strike;
     if (!st) return;
     updateShipWakes(nowS);
+    this.fires.length = 0;
     // Prune any ground objects removed dynamically (e.g., scrambled QRA aircraft vacating the apron)
     const liveGround = new Set<string>(st.ground.map((g) => g.uid));
     for (const [uid, d] of this.targets) {
@@ -636,14 +670,23 @@ export class StrikeView {
           this.boom.explosion(popPos, nowS, R);
         }
       }
-      if (d.dead && gt.type.burns && nowS - d.deadAt < 150 && nowS >= d.nextSmoke) {
-        d.nextSmoke = nowS + 0.24;
+      // What burned out here goes on smoking, a sunken ship until the water has it.
+      if (d.dead && gt.type.burns) {
+        const age = nowS - d.deadAt;
         const p = d.group.position;
         const isShip = gt.type.kind === 'ship';
-        const big = gt.type.kind === 'hangar' || isShip ? 2.8 : 1;
-        const spread = isShip ? Math.min(24, gt.type.sizeM[0] * 0.16) : 3;
-        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * spread, p.y + (isShip ? 4 : 2), p.z + (Math.random() - 0.5) * spread), nowS, 11, 6.5 * big, 0.08 + Math.random() * 0.09);
-        if (nowS - d.deadAt < 44) {
+        const large = isShip || gt.type.kind === 'hangar' || gt.type.kind === 'infrastructure';
+        const heat = isShip ? Math.min(1, (150 - age) / 40) : 1;
+        if (heat > 0) {
+          this.fires.push({
+            key: gt.uid, x: gt.pos.x, y: gt.pos.y, z: gt.pos.z, drawnY: p.y + (isShip ? 4 : 1), mw: (isShip ? 200 : large ? 100 : 25) * (0.25 + 0.75 * heat),
+            heat, footM: large ? 4 : 2.8, ageS: age,
+          });
+        }
+        if (age < 44 && nowS >= d.nextSmoke) {
+          d.nextSmoke = nowS + 0.24;
+          const big = gt.type.kind === 'hangar' || isShip ? 2.8 : 1;
+          const spread = isShip ? Math.min(24, gt.type.sizeM[0] * 0.16) : 3;
           this.fx.glow(this.tmp.set(p.x + (Math.random() - 0.5) * spread * 0.5, p.y + (isShip ? 4.5 : 1.5), p.z + (Math.random() - 0.5) * spread * 0.5), nowS, 0.55, 4.0 * big, 0.65 + Math.random() * 0.4);
         }
       }
@@ -661,6 +704,7 @@ export class StrikeView {
             heavy ? 15 : 10,
             (heavy ? 16 : 10) + Math.random() * 6,
             heavy ? 0.07 + Math.random() * 0.07 : 0.16 + Math.random() * 0.08,
+            heavy ? 5 : 3.5,
           );
           if (heavy) {
             this.fx.glow(
@@ -689,9 +733,10 @@ export class StrikeView {
         const p = d.group.position;
         const funnelH = Math.max(12, gt.type.sizeM[2] * 0.62);
         const shade = gt.type.id === 'ship-kiev' || gt.type.id === 'ship-sverdlov' || gt.type.id === 'ship-roro' ? 0.26 : 0.38;
-        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 2, p.y + funnelH, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade);
+        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 2, p.y + funnelH, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade, 2.5);
       }
     }
+    this.layColumns(nowS);
     // Distance levels (build U1): full model up close, one merged mesh further out, nothing once it is under a pixel or two.
     // Hidden units stay in the simulation (radar, SAM fire, the ground war); only the drawing stops.
     if (cam) {
@@ -740,15 +785,16 @@ export class StrikeView {
         s.mat.opacity = 0.72 * (1 - t) * (1 - t);
       }
     }
-    // Craters: a dark disc where each land bomb went off.
+    // Craters, as the next flights will still see them (scarView.ts).
     while (this.craters < st.craters.length) {
       const c = st.craters[this.craters++]!;
-      const disc = new Mesh(new CircleGeometry(c.r, 20), new MeshBasicMaterial({ color: '#2a251d', transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-      disc.rotation.x = -Math.PI / 2;
-      toThree(c.pos, disc.position);
-      this.curvePos(disc.position);
-      disc.position.y += 0.12;
-      this.craterGroup.add(disc);
+      const h = (x: number, y: number): number => (this.groundAt?.(x, y) ?? c.pos.z) + (this.drawnLift?.(x, y) ?? 0);
+      const e = c.r * 1.5;
+      const up = new Vector3(h(c.pos.x - e, c.pos.y) - h(c.pos.x + e, c.pos.y), 2 * e, h(c.pos.x, c.pos.y + e) - h(c.pos.x, c.pos.y - e)).normalize();
+      const crater = makeCrater(c.r, c.pos.x + c.pos.y, up, c.paved);
+      this.curvePos(toThree({ x: c.pos.x, y: c.pos.y, z: h(c.pos.x, c.pos.y) }, crater.position));
+      crater.position.y += c.paved ? PAVED_UP_M : 0.08;
+      this.craterGroup.add(crater);
     }
   }
 

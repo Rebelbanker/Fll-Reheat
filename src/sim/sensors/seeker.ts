@@ -63,6 +63,8 @@ export interface SeekerSpec {
     multipathAltM?: number;
     multipathNoiseDeg?: number;
     minAltM?: number;
+    /** How badly a jammer hurts this radar: 1 = the jammer's full strength (default), less for radars that resist it, 0 = not at all. */
+    jamFactor?: number;
   };
 }
 

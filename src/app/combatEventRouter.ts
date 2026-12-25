@@ -67,8 +67,19 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       sortieLog.recordBombReleased(simState.time, e.weapon, 1);
       return;
 
+    case 'runwayState': {
+      if (e.byId && e.byId !== WINGMAN) return;
+      const words = e.holes === 0
+        ? `${e.name}: only scarred. Bombs must fall steeply with a delay fuze to go through`
+        : e.cut ? `${e.name} is cut: ${e.holes} hole${e.holes > 1 ? 's' : ''}, ${e.clearM} m clear, they need ${e.needM}` : `${e.name} still usable: ${e.clearM} m clear, they need ${e.needM}`;
+      sortieLog.add(simState.time, 'HIT', words);
+      hud.flash(words, now, 7000);
+      return;
+    }
+
     case 'bombBurst': {
       sound.boom(distTo(e.pos));
+      if (e.bomblet) return;
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'explosion', label: e.hits.length > 0 ? 'HIT' : undefined });
       // Somebody else's bomb or missile (the wingman's): he reports it himself, and it is not the player's hit.
       if (e.byId) return;
@@ -113,7 +124,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       else if (e.byId === WINGMAN) sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.name, false);
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'kill', label: `KILL ${e.name.slice(0, 14)}` });
       if (!e.byId || e.byId === WINGMAN || distTo(e.pos) <= 25_000) {
-        hud.flash(gt?.bridge ? `${e.name} is down` : `${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
+        hud.flash(gt?.bridge ? `${e.name} is down` : gt?.runway ? `${e.name} is cut` : `${e.name} destroyed${e.burns ? ' and burning' : ''}`, now, 5000);
       }
       return;
     }

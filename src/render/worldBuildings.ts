@@ -1,10 +1,10 @@
 import {
-  BufferAttribute, BufferGeometry, Color, Group, InstancedBufferAttribute, InstancedMesh,
+  BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, RGBAFormat, UnsignedByteType,
 } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  abs, attribute, cameraPosition, clamp, dot, float, floor, Fn, fract, length, max, min, mix, normalGeometry, positionGeometry, positionWorld,
-  sin, smoothstep, step, uniform, varyingProperty, vec2, vec3, vertexColor,
+  abs, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, floor, Fn, fract, length, max, min, mix, normalGeometry, positionGeometry, positionWorld,
+  sin, smoothstep, step, texture, uniform, varyingProperty, vec2, vec3, vertexColor,
 } from 'three/tsl';
 import type { World } from '../sim';
 import type { BuildingTile } from '../world/buildingData';
@@ -14,9 +14,10 @@ import {
 } from '../world/lod';
 import type { LoadedWorld } from '../world/loadWorld';
 import { SKY_LIGHT } from './sky';
+import { getEnvTexture } from './textureLoader';
 import { applyPlanetCurvatureInstancedNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
-import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
+import { gnoise2Node, texSampleGrad, type TslVal } from './tsl/noiseNodes';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
 
@@ -305,6 +306,19 @@ export class WorldBuildings {
     void _weatherUniforms;
     const nightU = this.nightUniform;
     this.material = new MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.08, envMapIntensity: 0.75 });
+    const archColorTex = getEnvTexture('arch-atlas-color');
+    const archDetailTex = getEnvTexture('arch-atlas-detail');
+    const fallbackArchCol = new DataTexture(new Uint8Array([199, 199, 199, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+    fallbackArchCol.minFilter = LinearFilter;
+    fallbackArchCol.magFilter = LinearFilter;
+    fallbackArchCol.needsUpdate = true;
+    const fallbackArchDet = new DataTexture(new Uint8Array([128, 128, 200, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+    fallbackArchDet.minFilter = LinearFilter;
+    fallbackArchDet.magFilter = LinearFilter;
+    fallbackArchDet.needsUpdate = true;
+    const archColNode = texture(archColorTex ?? fallbackArchCol);
+    const archDetNode = texture(archDetailTex ?? fallbackArchDet);
+    const hasArch = archColorTex && archDetailTex ? 1.0 : 0.0;
 
     const bldMeta = attribute('aBldMeta', 'vec4');
     const bldXZ = attribute('aBldXZ', 'vec2');
@@ -343,9 +357,28 @@ export class WorldBuildings {
     const wallV = bldLocalM.y;
     const isPlinth = float(1.0).sub(smoothstep(0.45, 0.85, wallV));
     const wallWeather = mix(0.88, 1.08, gnoise2Node(vec2(wallU.div(3.8).add(bldSeed.mul(13.0)), wallV.div(3.2))));
+    const isBody = step(vPart, 0.5);
+    // Foundation ground-splash damp/mud weathering (0..1.5 m) + eave drip darkening
+    const groundSplash = float(1.0).sub(smoothstep(0.0, 1.5, wallV.add(wallWeather.sub(0.98).mul(1.8)))).mul(isWall).mul(isBody);
+    const splashShade = float(1.0).sub(groundSplash.mul(0.28));
     const bldRel = positionWorld.sub(cameraPosition);
     const bldDist = length(bldRel);
-    const isBody = step(vPart, 0.5);
+
+    const archWallUv = vec2(wallU.add(bldSeed.mul(29.0)), wallV).div(6.0);
+    const archRoofUv = bldLocalM.xz.add(vec2(bldSeed.mul(23.0), bldSeed.mul(37.0))).div(6.0);
+    const archWallDx = dFdx(archWallUv).mul(0.46);
+    const archWallDy = dFdy(archWallUv).mul(0.46);
+    const archRoofDx = dFdx(archRoofUv).mul(0.46);
+    const archRoofDy = dFdy(archRoofUv).mul(0.46);
+    const sampleArchWall = (texNode: ReturnType<typeof texture>, qx: number, qy: number): TslVal =>
+      texSampleGrad(texNode, vec2(qx * 0.5 + 0.02, qy * 0.5 + 0.02).add(fract(archWallUv).mul(0.46)), archWallDx, archWallDy);
+    const sampleArchRoof = (texNode: ReturnType<typeof texture>, qx: number, qy: number): TslVal =>
+      texSampleGrad(texNode, vec2(qx * 0.5 + 0.02, qy * 0.5 + 0.02).add(fract(archRoofUv).mul(0.46)), archRoofDx, archRoofDy);
+    const archIronCol = sampleArchWall(archColNode, 0, 0).rgb;
+    const archConcCol = sampleArchWall(archColNode, 1, 0).rgb;
+    const archSidingCol = sampleArchWall(archColNode, 0, 1).rgb;
+    const archRoofCol = sampleArchRoof(archColNode, 1, 1).rgb;
+    const archRoofDet = sampleArchRoof(archDetNode, 1, 1);
     /** Picks from a list by this building's own number. */
     const pick = (list: ReadonlyArray<readonly [number, number, number]>, r: TslVal): TslVal => {
       let c: TslVal = vec3(...list[0]!) as unknown as TslVal;
@@ -364,19 +397,25 @@ export class WorldBuildings {
     const cornerBoard = step(wallHalf.sub(0.16), abs(wallU)).mul(isIron).mul(float(1.0).sub(isLarge));
     // Dark under the eaves of a house and under the coping of a flat roof.
     const underRoof = mix(1.0, 0.62, smoothstep(0.55, 0.0, bldMeta.y.mul(float(0.655)).sub(wallV).abs()).mul(step(bldY01, 0.66)));
-    const wallCol = mix(mix(resWall, vec3(0.40, 0.40, 0.385), cornerBoard), comWall, isLarge)
+    const ironAtlas = mix(vec3(1.0), clamp(archIronCol.div(0.78), vec3(0.60), vec3(1.38)), hasArch);
+    const sidingAtlas = mix(vec3(1.0), clamp(archSidingCol.div(0.82), vec3(0.65), vec3(1.32)), hasArch);
+    const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(0.76), vec3(0.60), vec3(1.35)), hasArch);
+    const resAtlas = mix(sidingAtlas, ironAtlas, isIron);
+    const wallCol = mix(mix(resWall.mul(resAtlas), vec3(0.40, 0.40, 0.385), cornerBoard), comWall.mul(concAtlas), isLarge)
       .mul(float(1.0).add(ironRib))
       .mul(underRoof)
       .mul(mix(1.0, 0.58, isPlinth))
       .mul(float(1.0).sub(floorJoint))
       .mul(wallWeather)
+      .mul(splashShade)
       .mul(wallAo);
 
     // Pitched corrugated steel roofs: rich weathered Icelandic oxide-red, Nordic blue, slate, spruce green, galvanized grey
     const roofLuma = dot(instCol, vec3(0.299, 0.587, 0.114));
     const roofMuted = mix(vec3(roofLuma), instCol, 1.08).max(0.01).mul(0.50);
     const rib = sin(bldLocalM.x.mul(18.0)).mul(0.055).mul(isPitchedRoof);
-    const pitchedRoofCol = roofMuted.mul(float(1.0).add(rib)).mul(mix(0.86, 1.06, gnoise2Node(bldLocalM.xz.div(4.5).add(bldSeed.mul(17.0)))));
+    const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(0.74), vec3(0.60), vec3(1.38)).mul(mix(0.85, 1.08, archRoofDet.a)), hasArch);
+    const pitchedRoofCol = roofMuted.mul(roofAtlas).mul(float(1.0).add(rib)).mul(mix(0.86, 1.06, gnoise2Node(bldLocalM.xz.div(4.5).add(bldSeed.mul(17.0)))));
 
     // Flat tar/EPDM/gravel decks with rooftop HVAC/skylight details inside recessed rim; concrete parapet rim above y = 0.975
     const roofCell = floor(bldLocalM.xz.div(5.5));
@@ -384,7 +423,7 @@ export class WorldBuildings {
     const tarBase = mix(vec3(0.075, 0.080, 0.085), vec3(0.115, 0.115, 0.110), fract(bldSeed.mul(7.3)));
     const hvacPatch = mix(tarBase, vec3(0.17, 0.18, 0.185), smoothstep(0.84, 0.94, roofPatchHash));
     const isParapet = smoothstep(0.972, 0.985, bldY01);
-    const flatRoofCol = mix(hvacPatch, vec3(0.21, 0.22, 0.21), isParapet).mul(mix(0.90, 1.08, gnoise2Node(bldLocalM.xz.div(3.2))));
+    const flatRoofCol = mix(hvacPatch.mul(roofAtlas), vec3(0.21, 0.22, 0.21), isParapet).mul(mix(0.90, 1.08, gnoise2Node(bldLocalM.xz.div(3.2))));
 
     // Architectural window bays strictly on walls below eave/parapet, avoiding blank warehouse facades on ~55% of large sheds
     const winUv = vec2(wallU.div(mix(2.3, 3.7, own(9.1))).add(0.5), wallV.sub(0.95).div(2.95));

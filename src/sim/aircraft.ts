@@ -283,6 +283,8 @@ export interface AircraftGunSpec {
 
 export interface AircraftAvionicsSpec {
   hasRwr?: boolean;
+  /** Strength of the radar jammer it always has aboard, dB (see sim/sensors/jamming.ts). None given: only a pod can jam. */
+  jammerDb?: number;
   crewCount?: 1 | 2;
   radarProfileId?: string;
   cockpitId?: string;

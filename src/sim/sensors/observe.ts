@@ -1,6 +1,7 @@
 import { chaffRcs, flareHeat, type Decoy } from '../countermeasures';
 import { heatFrom, rcsAt, rcsFlicker, type EngineHeat, type RadarBand, type Signatures } from '../signatures';
 import { DEG, Quat, Vec3, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale, sub } from '../vec';
+import { jammingLossDb } from './jamming';
 import { K_OPTICAL, K_RADAR, lineOfSight, type LosResult, type LosTerrain } from './lineOfSight';
 import type { SeekerObservation, SeekerSpec } from './seeker';
 import { transmission, type AtmosphereField, type Band, type TransmissionResult } from './transmission';
@@ -40,7 +41,7 @@ export interface SensedObject {
   bayOpen: number;
   /** Radar cross section added by external stores (square metres). */
   storesRcsM2: number;
-  /** Active ECM jamming power against X-band radars (dB SNR reduction when pod is transmitting). */
+  /** Strength of its radar jammer while it is switched on, dB (see jamming.ts). */
   ecmDb?: number;
   /** Seed for the radar echo's flicker (so each object flickers in its own way). */
   seed: number;
@@ -182,9 +183,10 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
   }
   const rr = R / spec.refRangeM;
   obs.snr = (sigma * trans.t * trans.t) / Math.max(rr * rr * rr * rr, 1e-12);
-  // Active ECM jamming (Sky Shadow pod): degrades X-band tracking/search radars until burn-through at close range.
-  if (target.ecmDb && target.ecmDb > 0 && spec.band === 'radar-x') {
-    obs.snr *= 10 ** (-target.ecmDb / 10);
+  // The target's jammer (jamming.ts). It cuts the range the radar works at; close in, the echo still comes through.
+  if (spec.band === 'radar-x') {
+    const lossDb = jammingLossDb(target.ecmDb, target.pos, target.vel, from, radar.jamFactor);
+    if (lossDb > 0) obs.snr *= 10 ** (-lossDb / 10);
   }
   // Surface clutter loss (1980s SAMs & ship radars lose range against low-flying targets in land/sea clutter, worse in rain/storms).
   if (againstGround && radar.clutterLossDb && radar.clutterLossDb > 0) {

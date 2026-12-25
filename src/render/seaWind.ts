@@ -19,6 +19,11 @@ export function surfaceWindOf(system: WeatherSystem): (eastM: number, northM: nu
   };
 }
 
+/** The same, calmed where mountains shelter the water: for the map of the sea, not for the sea state at the camera, which stays that of the open water. */
+export function shelteredWindOf(system: WeatherSystem): (eastM: number, northM: number) => SurfaceWind {
+  return (x, y) => system.shelteredSurfaceWindAt(x, y);
+}
+
 /** Seconds the sea takes to answer most of a change of wind (as the aircraft flies into it; the real sea is slower but the aircraft is fast). */
 const SETTLE_S = 5;
 

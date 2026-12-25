@@ -71,6 +71,7 @@ function shortWeaponTag(w: WeaponSpec): string {
   if (id === 'paveway-ii-1000') return 'GBU-16';
   if (id === 'agm-65d') return 'MAV-D';
   if (id === 'bl755') return 'BL755';
+  if (id === 'jp233') return 'JP233';
   if (id === 'mc-1000') return '1000lb';
   if (id === 'mc-1000-ret') return '1000R';
   if (id === 'skyflash') return 'SKYFL';

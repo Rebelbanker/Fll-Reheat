@@ -73,6 +73,7 @@ export function depotCountForWeapon(depot: OrdnanceDepot | undefined, weaponId: 
     case 'paveway-ii-1000': return depot.paveway;
     case 'agm-65d': return depot.maverick;
     case 'bl755': return depot.bl755;
+    case 'jp233': return depot.jp233 ?? 0;
     case 'mc-1000':
     case 'mc-1000-ret': return depot.mc1000;
     case 'skyflash': return depot.skyflash;

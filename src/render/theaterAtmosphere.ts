@@ -1,3 +1,4 @@
+import { plumePath, type PlumePoint, type SmokeWind } from './smokeWind';
 import {
   BoxGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material, type Object3D,
@@ -278,6 +279,7 @@ export class TheaterAtmosphereView {
   readonly group = new Group();
   private airbases: BuiltAirbase[] = [];
   private zones: BattleZone[] = [];
+  private readonly lines = new Map<string, { line: PlumePoint[]; at: number }>();
   private readonly zoneNextEmit = new Map<string, number>();
   private readonly tracerMeshes = new Map<number, Mesh>();
   private readonly seenBursts = new Set<number>();
@@ -289,6 +291,7 @@ export class TheaterAtmosphereView {
   constructor(
     private readonly fx: EffectSink,
     private readonly groundAt: (x: number, y: number) => number,
+    private readonly wind: SmokeWind,
   ) {}
 
   /** Load a new stage-specific CampaignAtmospherePlan (replaces any previous base props & zones). */
@@ -305,9 +308,21 @@ export class TheaterAtmosphereView {
     }));
     this.zones = plan.battleZones;
     this.zoneNextEmit.clear();
+    this.lines.clear();
     for (const m of this.tracerMeshes.values()) this.group.remove(m);
     this.tracerMeshes.clear();
     this.seenBursts.clear();
+  }
+
+  /** The way the smoke of a burning town or battlefield goes, worked out again as the wind changes. */
+  private lineOf(z: BattleZone, nowS: number): PlumePoint[] {
+    const old = this.lines.get(z.id);
+    if (old && nowS >= old.at && nowS - old.at < 20) return old.line;
+    const g = Math.max(0, this.groundAt(z.x, z.y));
+    // The puffs drift on by themselves once made, so the line is only as long as the first part of the way.
+    const line = plumePath(z.kind === 'burning-city' ? 900 : 120, z.plumeHeightM, 50, 12, (up) => this.wind.at(z.x, z.y, g + up));
+    this.lines.set(z.id, { line, at: nowS });
+    return line;
   }
 
   private buildAirbase(entry: BuiltAirbase): void {
@@ -396,11 +411,17 @@ export class TheaterAtmosphereView {
       const isCity = z.kind === 'burning-city';
       const isAftermath = z.kind === 'aftermath';
       const puffs = isCity ? 3 : 2;
+      const line = this.lineOf(z, nowS);
       for (let k = 0; k < puffs; k++) {
         const frac = (k + Math.random()) / puffs;
-        const h = 10 + frac * z.plumeHeightM;
-        const driftX = h * 0.28 + (Math.random() - 0.5) * (18 + frac * 55);
-        const driftZ = -h * 0.12 + (Math.random() - 0.5) * (18 + frac * 55);
+        // Along the line the wind carries this fire's smoke.
+        const at = frac * (line.length - 1.001);
+        const a = line[Math.floor(at)]!;
+        const b = line[Math.floor(at) + 1]!;
+        const part = at - Math.floor(at);
+        const h = 10 + a.up + (b.up - a.up) * part;
+        const driftX = a.e + (b.e - a.e) * part + (Math.random() - 0.5) * (18 + frac * 55);
+        const driftZ = -(a.n + (b.n - a.n) * part) + (Math.random() - 0.5) * (18 + frac * 55);
         const size = (isCity ? 34 : 14) + frac * (isCity ? 82 : 28) * z.smokeIntensity;
         const shade = isAftermath
           ? 0.48 + Math.random() * 0.16

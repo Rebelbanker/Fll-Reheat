@@ -1,3 +1,5 @@
+import type { RunwayState } from './runwayCuts';
+import { DISPENSE_S } from './strike';
 import type { AircraftSpec } from '../aircraft';
 import {
   createAiAirframe,
@@ -27,6 +29,7 @@ import { trailSightFactor } from '../contrails';
 import type { CountermeasureFit, DecoyKind } from '../countermeasures';
 import { K_OPTICAL, K_RADAR, lineOfSight } from '../sensors/lineOfSight';
 import { daylightVisualFactor, visualSizeFactor } from '../sensors/observe';
+import { jammerAboardDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
 import type { SimState } from '../sim';
 import { clamp, DEG, dot, length, qRotate, sub, type Vec3 } from '../vec';
@@ -40,7 +43,7 @@ import { WINGMAN, type TargetData } from './engagementTypes';
 import type { GroundTarget } from './groundTargets';
 import { isTargetObscuredBySmoke } from './groundTargets';
 import type { AaaThreatCue } from './navalGuns';
-import { avoidSamThreatRings } from './samSite';
+import { SAM_CATALOG, avoidSamThreatRings } from './samSite';
 
 // Pure AI Wingman flight & tactical director (VULCAN 2 for TSR-2 GR.4/GR.3A, DEVIL 2 for F-4J Phantom II, LIGHTNING 2 for Lightning F.6).
 // - He is a real aircraft: the same flight model as the player's (ai/airframe.ts), the same fuel, and the stores he carries weigh
@@ -170,17 +173,48 @@ interface WingmanThreat {
 const FT_TO_M = 0.3048;
 
 /**
- * Jumped: a fighter's missile is coming at him, or a fighter he knows about is closing inside the first range, or is inside the
+ * Jumped: a fighter's missile is coming at him, or a fighter he knows about is coming straight at him inside the first range, or is inside the
  * second whichever way it is going. A fighter merely somewhere about makes him run, but not throw the attack away.
  */
 const JUMP_CLOSING_RANGE_M = 15_000;
 const JUMP_CLOSE_RANGE_M = 5_000;
+/** Closing at this much of his own speed, he is pointing at the wingman and not at somebody else (estimated). */
+const JUMP_POINTING_FRAC = 0.8;
+/** How near a fighter without long-range missiles has to be to worry him, as a share of the distance for one with them (estimated). */
+const SHORT_REACH_FRAC = 0.6;
+/** Chased this far from his leader, he does not go on to the target alone (m, estimated). */
+const CUT_OFF_M = 30_000;
+
+/** Height of the run in to a target, and how far from it he starts the climb to aim a guided bomb or a TV missile (m). */
+const LOW_RUN_M = 75;
+/** How far a long-range missile ship or battery is a danger to him at that height (m): from 50 km a low TSR-2 comes home, from 40 half do. */
+const LOW_RING_M = 45_000;
+/** Below this height he presses on through a radar lock from farther than this (m, estimated). */
+const LOW_LOCK_AGL_M = 180;
+const LOW_LOCK_M = 15_000;
+/** A bridge this near the target waypoint is what the strike was sent to drop (m). */
+const BRIEFED_BRIDGE_M = 500;
+const POP_LGB_M = 14_000;
+const POP_TV_M = 15_500;
+/** The smallest ship worth a Sea Eagle, by length (m). */
+const SEA_EAGLE_MIN_SHIP_M = 55;
+/** After his first attack he takes a second target only if it lies this near his nose and this little beyond his weapon's reach. */
+const SECOND_PASS_NOSE_RAD = 75 * DEG;
+const SECOND_PASS_EXTRA_M = 10_000;
+/** Sea Eagles leave in pairs at one ship, this far apart (s). */
+const PAIR_GAP_S = 2;
 
 /** Bombs in one stick, and the time between them (s). */
 const STICK_BOMBS: Partial<Record<WeaponClass, number>> = { bomb: 4, 'bomb-retarded': 4, cluster: 2, lgb: 1 };
 const STICK_GAP_S = 0.08;
+/** A JP233 run: how far out it starts, and how low it is flown (m). */
+const RUNWAY_RUN_M = 9_000;
+const RUNWAY_RUN_AGL_M = 62;
 /** Height he counts on gaining per metre flown when reading the ground ahead in terrain following (about 5 degrees). */
 const CLIMB_CREDIT = 0.09;
+/** How far ahead he reads the ground (s), and how far round into a turn. */
+const TFR_LOOK_S = [0.8, 1.8, 3.2, 5.0, 7.2, 10, 13];
+const TFR_TURN_LOOK_RAD = 35 * DEG;
 /** In terrain following he will still push over until this far above his floor (m). */
 const TFR_PUSH_BAND_M = 60;
 /** How far off to the side the sight may be when he lets a bomb go (m). */
@@ -208,7 +242,7 @@ function isBombClass(c: WeaponClass): boolean {
 function weaponProfileFor(cls: WeaponClass): WeaponProfile {
   switch (cls) {
     case 'ashm':
-      return { minRangeM: 7_000, maxRangeM: 62_000, releaseRangeM: 46_000, approachAglM: 120, approachSpeedMs: 285, tfrApproach: true, maxOffBoresightRad: 35 * DEG };
+      return { minRangeM: 7_000, maxRangeM: 62_000, releaseRangeM: 54_000, approachAglM: 75, approachSpeedMs: 285, tfrApproach: true, maxOffBoresightRad: 35 * DEG };
     case 'agm-arm':
       return { minRangeM: 5_000, maxRangeM: 40_000, releaseRangeM: 34_000, approachAglM: 480, approachSpeedMs: 280, tfrApproach: false, maxOffBoresightRad: 32 * DEG };
     case 'agm-tv':
@@ -235,8 +269,10 @@ function weaponSuitability(cls: WeaponClass, gt: GroundTarget): number {
   const k = gt.type.kind;
   switch (cls) {
     case 'ashm':
-      return k === 'ship' ? 120 : 0; // Sea Eagle is strictly anti-ship!
+      // Strictly anti-ship, and not to be wasted on boats and landing craft.
+      return k === 'ship' && Math.max(...gt.type.sizeM) >= SEA_EAGLE_MIN_SHIP_M ? 120 : 0;
     case 'agm-arm':
+      if (k === 'sam' && SAM_CATALOG[gt.type.id]?.guidanceMode === 'ir') return 0; // no radar to home on
       if (k === 'sam' || k === 'radar') return 115;
       if (k === 'spaag') return 85;
       if (k === 'ship') return 70; // Soviet warships carry heavy search/SAM radars
@@ -303,7 +339,7 @@ export class WingmanDirector {
   private jumped = false;
   /** He has dumped stores this sortie. */
   private jettisoned = false;
-  /** His jamming pod is transmitting. */
+  /** His jammer is transmitting. */
   private jamming = false;
   /** The engagement he is one of the aircraft in. */
   private attached: Engagement | null = null;
@@ -333,6 +369,8 @@ export class WingmanDirector {
   private nextAaaCallS = -100;
   private attackPhase: 'ingress' | 'popup' | 'delivery' | 'lase-orbit' | 'breakaway' = 'ingress';
   private breakawayUntilS = -100;
+  private runwayRunDir: 1 | -1 = 1;
+  private onePassDone = false;
   private breakawayHdgRad = 0;
   private breakawayLow = true;
   private laseTargetUid: string | null = null;
@@ -355,6 +393,7 @@ export class WingmanDirector {
   private lastThreat: WingmanThreat | null = null;
   private readonly announcedWaypoints = new Set<number>();
   private readonly callouts: WsoCallout[] = [];
+  private leaderDistM = 0;
 
   constructor(kit: WingmanKit) {
     this.kit = kit;
@@ -452,6 +491,7 @@ export class WingmanDirector {
 
   /** Mirror the flight's chosen stores loadout onto the wingman. */
   setLoadout(stores: ReadonlyArray<CarriedStore>): void {
+    this.onePassDone = false;
     this.carried = stores.slice();
     this.loadedStores = stores.slice();
     this.fittedStations = stores.map((s) => s.station);
@@ -840,6 +880,7 @@ export class WingmanDirector {
   ): void {
     this.time += dt;
     this.lastGroundAt = groundAt;
+    this.leaderDistM = Math.hypot(player.pos.x - this.state.pos.x, player.pos.y - this.state.pos.y);
     if (!player.data.weightOnWheels && player.data.altitudeAgl > 60) {
       this.playerHasBeenAirborne = true;
     }
@@ -948,7 +989,7 @@ export class WingmanDirector {
 
     if (!this.jamming && this.jammerDb() > 0 && this.isPainted(eng, aaaThreats)) {
       this.jamming = true;
-      this.pushCallout('Sky Shadow on — jamming.', 'normal');
+      this.pushCallout('Jammer on.', 'normal');
     }
 
     // Maintain or blank active self-lase spot depending on evasion, gimbal & optical LOS
@@ -1057,9 +1098,15 @@ export class WingmanDirector {
       // Proactively detour around known unsuppressed Soviet SAM threat rings unless explicitly pressing a SEAD/strike run on that site or final TGT overflight
       const rawZones = eng.samDefense.liveThreatZones(eng.strike.ground, eng.time);
       const curWp = this.state.order === 'fly-route' ? this.route[clamp(this.state.waypointIndex, 0, Math.max(0, this.route.length - 1))] : undefined;
-      const zones = curWp?.kind === 'target'
+      const heard = this.isStrikeJet() ? rawZones.some((z) => Math.hypot(z.pos.x - this.state.pos.x, z.pos.y - this.state.pos.y) < z.maxRangeM) : false;
+      // In reach of missiles he comes down as low as he can hold.
+      if (heard && goal.tfr) goal.clearanceM = Math.min(goal.clearanceM, LOW_RUN_M);
+      const low = this.isStrikeJet() && goal.tfr;
+      const zones = (curWp?.kind === 'target'
         ? rawZones.filter((z) => Math.hypot(z.pos.x - curWp.x, z.pos.y - curWp.y) > 6_000)
-        : rawZones;
+        : rawZones
+      // Down there the big missiles reach no farther than their radar sees him, so there is no need to leave his leader for more than that.
+      ).map((z) => (low && z.maxRangeM > LOW_RING_M ? { ...z, maxRangeM: LOW_RING_M } : z));
       if (zones.length > 0) {
         const ignoreUid = this.state.targetKind === 'ground' ? (this.state.targetId ?? undefined) : undefined;
         goal.pos = avoidSamThreatRings(this.state.pos, goal.pos, zones, groundAt, {
@@ -1317,7 +1364,7 @@ export class WingmanDirector {
     if (goal.tfr) {
       const hdg = horiz > 25 ? Math.atan2(dx, dy) : s.headingRad;
       const ahead = clamp(s.speedMs * 4, 900, 2_000);
-      const aim = { x: s.pos.x + Math.sin(hdg) * ahead, y: s.pos.y + Math.cos(hdg) * ahead, z: this.sampleTerrainEnvelope(groundAt, goal.clearanceM) };
+      const aim = { x: s.pos.x + Math.sin(hdg) * ahead, y: s.pos.y + Math.cos(hdg) * ahead, z: this.sampleTerrainEnvelope(groundAt, goal.clearanceM, hdg) };
       intent = { aim, maxG: goal.maxG, speedMs: goal.speedMs, power: pwr, hard: true, floorM: Math.max(45, goal.clearanceM * 0.75), pushBandM: TFR_PUSH_BAND_M };
     } else {
       const floorZ = Math.max(0, groundAt(goal.pos.x, goal.pos.y)) + 90;
@@ -1605,7 +1652,7 @@ export class WingmanDirector {
       const maxSearch = Math.max(this.maxCarriedGroundRangeM() + 10_000, 35_000);
       const distToTgtArea = Math.hypot(tgtWp.x - this.state.pos.x, tgtWp.y - this.state.pos.y);
       if (distToTgtArea <= maxSearch && this.time >= this.nextWeaponS) {
-        const picked = this.pickBestGroundTarget(eng, { x: tgtWp.x, y: tgtWp.y, z: 0 }, 38_000);
+        const picked = this.pickBestGroundTarget(eng, { x: tgtWp.x, y: tgtWp.y, z: 0 }, 38_000, this.targetPassesDone > 0);
         if (picked) {
           this.state.targetId = picked.target.uid;
           this.state.targetKind = 'ground';
@@ -1618,6 +1665,7 @@ export class WingmanDirector {
           );
           return this.steerGroundAttack(eng, player, groundAt, weaponsFree, dt);
         }
+        if (this.targetPassesDone > 0 && this.turnForHome('Nothing more in reach')) return this.steerMissionRoute(player, eng, groundAt, weaponsFree, dt);
       }
     }
 
@@ -1686,13 +1734,15 @@ export class WingmanDirector {
     weaponsFree: boolean,
     dt: number,
   ): Goal {
-    const gt = eng.strike.ground.find((g) => g.uid === this.state.targetId && !g.destroyed);
+    const gt = eng.strike.ground.find((g) => g.uid === this.state.targetId && (!g.destroyed || (!!g.runway && this.attackPhase === 'delivery')));
     const stock = gt ? this.pickBestWeaponForGround(gt, this.state.order === 'attack-target') : null;
     const spec = stock ? this.weaponSpec(stock) : null;
     if (!gt || !stock || !spec || !weaponsFree) {
       this.finishGroundAttack();
       return this.steerFormation(player, groundAt, weaponsFree);
     }
+
+    if (spec.runwayDispenser && gt.runway) return this.steerRunwayRun(eng, spec, stock, gt, gt.runway, groundAt);
 
     const prof = weaponProfileFor(stock.weaponClass);
     const dx = gt.pos.x - this.state.pos.x;
@@ -1723,7 +1773,7 @@ export class WingmanDirector {
       // Slick iron: stay low TFR until 7.2 km, pop-up to ~820 m AGL, then roll in at 4.6 km for stabilized dive-toss delivery
       if (d > 7_200) {
         this.attackPhase = 'ingress';
-        approachAglM = 190;
+        approachAglM = LOW_RUN_M;
         tfrApproach = true;
       } else if (d > 4_600 && agl < 580 && this.attackPhase !== 'delivery') {
         this.attackPhase = 'popup';
@@ -1737,10 +1787,17 @@ export class WingmanDirector {
         approachSpeedMs = 285;
         tfrApproach = false;
       }
+    } else if (stock.weaponClass === 'lgb' || stock.weaponClass === 'agm-tv') {
+      // Both need height to see the target, and height is where the missiles are: come in low and climb only at the end.
+      if (d > (stock.weaponClass === 'lgb' ? POP_LGB_M : POP_TV_M)) {
+        approachAglM = LOW_RUN_M;
+        approachSpeedMs = 285;
+        tfrApproach = true;
+      }
     } else if (stock.weaponClass === 'agm-arm') {
       // ALARM SEAD: skim TFR outside 35 km, then pop-up climb inside 34 km for loft energy before standoff launch
       if (d > 34_500) {
-        approachAglM = 180;
+        approachAglM = LOW_RUN_M;
         tfrApproach = true;
       } else {
         approachAglM = 480;
@@ -1772,6 +1829,12 @@ export class WingmanDirector {
       }
     }
 
+    if (released && stock.weaponClass === 'ashm' && this.state.agmLeft > 0 && this.inFlightAt(eng, gt.uid) < 2) {
+      // The second of the pair: hold the run a moment longer, a lone missile is easily shot down.
+      this.nextWeaponS = this.time + PAIR_GAP_S;
+      this.pushCallout(this.groundLaunchBrevity(stock.weaponClass, stock.name, gt.type.name), 'urgent');
+      released = false;
+    }
     if (released) {
       this.nextWeaponS = this.time + (prof.maxRangeM > 10_000 ? 14 : 9);
       this.targetPassesDone += 1;
@@ -1816,6 +1879,56 @@ export class WingmanDirector {
     };
   }
 
+  /** The low run along a runway with JP233: line up from one end, stay down, and fly straight until the last module is empty. */
+  private steerRunwayRun(eng: Engagement, spec: WeaponSpec, stock: WingmanWeaponStock, gt: GroundTarget, r: RunwayState, groundAt: (x: number, y: number) => number): Goal {
+    const s = this.state;
+    const dx = s.pos.x - gt.pos.x;
+    const dy = s.pos.y - gt.pos.y;
+    // Come in from whichever end he is nearer to; once on the run he keeps to it.
+    if (this.attackPhase !== 'delivery') this.runwayRunDir = dx * r.ux + dy * r.uy <= 0 ? 1 : -1;
+    const ux = r.ux * this.runwayRunDir;
+    const uy = r.uy * this.runwayRunDir;
+    const toGo = -(dx * ux + dy * uy);
+    const off = dx * uy - dy * ux;
+    const offHdg = Math.abs(wrapRad(Math.atan2(ux, uy) - s.headingRad));
+    if (this.attackPhase !== 'delivery' && toGo > RUNWAY_RUN_M * 0.6 && Math.abs(off) < toGo * 0.12 && offHdg < 40 * DEG) this.attackPhase = 'delivery';
+    if (this.attackPhase === 'delivery') {
+      const due = eng.strike.untilDispense(gt, s, spec, stock.count);
+      if (due.inS <= 0 && due.crossM < r.widthM / 2 + 15 && offHdg < 8 * DEG) {
+        const n = stock.count;
+        const from = () => (s.alive ? { pos: s.pos, vel: s.vel } : null);
+        for (let i = 0; i < n; i++) {
+          eng.strike.dispense(spec, from, (i * DISPENSE_S) / 6, WINGMAN);
+          this.consumeWeapon(stock.weaponId);
+        }
+        this.pushCallout(`${stock.name} running on ${gt.type.name}!`, 'urgent');
+        this.nextWeaponS = this.time + 14;
+        this.targetPassesDone += 1;
+        // Straight on until they are all gone, then home.
+        this.breakawayHdgRad = Math.atan2(ux, uy);
+        this.breakawayUntilS = this.time + (n * DISPENSE_S) / 6 + 1;
+        this.breakawayLow = true;
+        this.attackPhase = 'breakaway';
+        this.finishGroundAttack();
+        return this.steerBreakaway(groundAt);
+      }
+      if (toGo < -300) {
+        // Missed it. The guns are awake now and a second pass is how jets are lost, so he takes the load home.
+        this.pushCallout('Missed the runway. Not going round again.', 'urgent');
+        this.targetPassesDone = 2;
+        this.startBreakaway(gt.pos, eng, 8, true);
+        this.finishGroundAttack();
+        this.onePassDone = true;
+        return this.steerBreakaway(groundAt);
+      }
+    }
+    // On the run he chases a point ahead on the centreline; before it, the gate where the run starts.
+    const at = this.attackPhase === 'delivery' ? toGo - 1_500 : RUNWAY_RUN_M;
+    const x = gt.pos.x - ux * at;
+    const y = gt.pos.y - uy * at;
+    return { pos: { x, y, z: Math.max(0, groundAt(x, y)) + RUNWAY_RUN_AGL_M }, speedMs: 285, tfr: true, clearanceM: RUNWAY_RUN_AGL_M, maxG: 4.2, hard: true };
+  }
+
   /**
    * The bomb sight: where a bomb let go now would fall, how to steer to put that on the target, and whether it is time.
    * `releaseInS` is how far into this step the impact point reaches the target (null if not yet, or not lined up).
@@ -1858,7 +1971,7 @@ export class WingmanDirector {
     for (let i = 0; i < n; i++) {
       const t = inS + (i - (n - 1) / 2) * STICK_GAP_S;
       const pos = { x: s.pos.x + s.vel.x * t, y: s.pos.y + s.vel.y * t, z: s.pos.z + s.vel.z * t - 1.5 };
-      eng.strike.dropFrom(spec, pos, { ...s.vel }, WINGMAN, gt.uid, 'instant', buddyLase);
+      eng.strike.dropFrom(spec, pos, { ...s.vel }, WINGMAN, gt.uid, gt.runway ? 'delay' : 'instant', buddyLase);
       this.consumeWeapon(stock.weaponId);
     }
   }
@@ -1894,6 +2007,22 @@ export class WingmanDirector {
     this.attackPhase = 'breakaway';
   }
 
+  /** Still on the way to the target. */
+  private inbound(): boolean {
+    const kind = this.route[clamp(this.state.waypointIndex, 0, this.route.length - 1)]?.kind;
+    return kind !== undefined && kind !== 'egress' && kind !== 'rtb';
+  }
+
+  /** Skip to the way out. False if the route has none left ahead of him. */
+  private turnForHome(why: string): boolean {
+    const egrIdx = this.route.findIndex((w, i) => i > this.state.waypointIndex && (w.kind === 'egress' || w.kind === 'rtb'));
+    if (egrIdx < 0) return false;
+    this.state.waypointIndex = egrIdx;
+    this.state.activeWaypointCode = this.route[egrIdx]!.code;
+    this.pushCallout(`${why} — turning egress via ${this.route[egrIdx]!.code}!`, 'normal');
+    return true;
+  }
+
   private finishGroundAttack(): void {
     this.state.targetId = null;
     this.state.targetKind = null;
@@ -1906,12 +2035,7 @@ export class WingmanDirector {
       // Advance past IP/TGT onto Egress once ordnance is expended or 2 strike passes completed
       const cur = this.route[clamp(this.state.waypointIndex, 0, this.route.length - 1)];
       if (cur && (cur.kind === 'ip' || cur.kind === 'target') && (this.state.agmLeft === 0 || this.targetPassesDone >= 2)) {
-        const egrIdx = this.route.findIndex((w, i) => i > this.state.waypointIndex && (w.kind === 'egress' || w.kind === 'rtb'));
-        if (egrIdx >= 0) {
-          this.state.waypointIndex = egrIdx;
-          this.state.activeWaypointCode = this.route[egrIdx]!.code;
-          this.pushCallout(`Off target — turning egress via ${this.route[egrIdx]!.code}!`, 'normal');
-        }
+        this.turnForHome('Off target');
       }
     } else if (this.state.order === 'attack-target') {
       this.state.order = this.route.length > 0 ? 'fly-route' : 'rejoin';
@@ -2063,7 +2187,12 @@ export class WingmanDirector {
       const d = Math.hypot(dx, dy);
       if (d > 26_000) continue;
       const closingMs = d > 1 ? (t.entity.vel.x * dx + t.entity.vel.y * dy) / d : 0;
-      const dangerous = d < 16_000 || (d < 22_000 && closingMs > 30) || (this.state.evading && d < 26_000);
+      // One going the other way, or busy with somebody else well off, is no reason to give up the attack.
+      const onHim = t.fighterAi.targetId === WINGMAN && t.fighterAi.radarLocked;
+      // A fighter with only short-range missiles has to come much closer to be a danger.
+      const reach = t.fighterAi.spec.bvrMissiles ? 1 : SHORT_REACH_FRAC;
+      const dangerous = d < 7_000 || (d < 16_000 * reach && closingMs > 0) || (d < 22_000 * reach && closingMs > 30) || onHim
+        || (this.state.evading && d < 26_000 * reach && closingMs > 0);
       if (!dangerous) continue;
 
       // Require real sensor awareness: emitting fighter radar (RWR + clear radar LOS), forward radar cone, optical visual, NATO IADS, or recent 30s contact memory
@@ -2078,7 +2207,7 @@ export class WingmanDirector {
         if (!knownUntil || knownUntil < this.time) continue;
       }
 
-      if (d < JUMP_CLOSE_RANGE_M || (d < JUMP_CLOSING_RANGE_M && closingMs > 0)) this.jumped = true;
+      if (d < JUMP_CLOSE_RANGE_M || (d < JUMP_CLOSING_RANGE_M && (onHim || closingMs > JUMP_POINTING_FRAC * length(t.entity.vel)))) this.jumped = true;
       if (!bestFighter || d < bestFighter.d) {
         // Hearing his radar is not a spike: only a lock on us is.
         bestFighter = { t, d, closingMs, spiked: radarEmitting && t.fighterAi.radarLocked && t.fighterAi.targetId === WINGMAN };
@@ -2151,7 +2280,9 @@ export class WingmanDirector {
           if (!z.uid || !locking.has(z.uid)) continue;
           if (this.state.targetKind === 'ground' && this.state.targetId === z.uid) continue;
           const d = Math.hypot(z.pos.x - this.state.pos.x, z.pos.y - this.state.pos.y);
-          if (d < z.maxRangeM * 0.85 && agl > Math.max(70, z.minAltM * 1.15)) {
+          // Already right down and far from a big battery, its radar alone is no reason to break off: a launch is.
+          const reachM = this.isStrikeJet() && agl < LOW_LOCK_AGL_M ? Math.min(z.maxRangeM * 0.85, LOW_LOCK_M) : z.maxRangeM * 0.85;
+          if (d < reachM && agl > Math.max(70, z.minAltM * 1.15)) {
             if (!closestMissile || d < closestMissile.d) {
               closestMissile = {
                 kind: 'sam-lock',
@@ -2287,6 +2418,8 @@ export class WingmanDirector {
         // Nothing left to attack with: a wingman's place is on his leader.
         this.state.order = 'rejoin';
         this.pushCallout('Clear of bandit — I have nothing left to attack with, rejoining you.', 'normal');
+      } else if (this.state.order === 'fly-route' && !this.goingHome && this.leaderDistM > CUT_OFF_M && this.inbound() && this.turnForHome('Clear, but too far from you to press on alone')) {
+        // turnForHome says it.
       } else if (fighterWord) {
         this.pushCallout('Clear of bandit — coming out of reheat and resuming briefed track.', 'normal');
       } else {
@@ -2433,21 +2566,25 @@ export class WingmanDirector {
    * Multi-point forward terrain lookahead along current heading & speed.
    * Ensures TFR smoothly climbs ahead of upcoming Icelandic mountains and settles cleanly into valleys after crests.
    */
-  private sampleTerrainEnvelope(groundAt: (x: number, y: number) => number, clearanceM: number): number {
-    const sh = Math.sin(this.state.headingRad);
-    const ch = Math.cos(this.state.headingRad);
+  private sampleTerrainEnvelope(groundAt: (x: number, y: number) => number, clearanceM: number, goalHdg: number): number {
     const spd = Math.max(160, this.state.speedMs);
     const localG = groundAt(this.state.pos.x, this.state.pos.y);
     let requiredZ = localG + clearanceM;
-    // Look ahead 0.8 s, 1.8 s, 3.2 s, 5.0 s, 7.2 s (up to ~3 km ahead at Mach 1.2). Ground further off only counts for what he
-    // could not climb on the way to it, so that he settles into the valleys instead of riding along the tops.
-    const times = [0.8, 1.8, 3.2, 5.0, 7.2];
-    for (const t of times) {
-      const dist = spd * t;
-      const g = groundAt(this.state.pos.x + sh * dist, this.state.pos.y + ch * dist);
-      // Slightly tighter margin on far lookahead so we start climbing smoothly ahead of steep ridges
-      const need = g + clearanceM + (t >= 3.0 ? 18 : 6) - spd * Math.max(0, t - 1.8) * CLIMB_CREDIT;
-      if (need > requiredZ) requiredZ = need;
+    // Look ahead 0.8 s to 13 s (4 km at Mach 1), straight on and, in a turn, where the turn is taking him: a mountainside that comes
+    // round the corner is seen too late otherwise. Ground further off only counts for what he could not climb on the way to it, so
+    // that he settles into the valleys instead of riding along the tops.
+    const turn = clamp(wrapRad(goalHdg - this.state.headingRad), -TFR_TURN_LOOK_RAD, TFR_TURN_LOOK_RAD);
+    const looks = Math.abs(turn) > 0.05 ? [0, turn / 2, turn] : [0];
+    for (const off of looks) {
+      const sh = Math.sin(this.state.headingRad + off);
+      const ch = Math.cos(this.state.headingRad + off);
+      for (const t of TFR_LOOK_S) {
+        const dist = spd * t;
+        const g = groundAt(this.state.pos.x + sh * dist, this.state.pos.y + ch * dist);
+        // Slightly tighter margin on far lookahead so we start climbing smoothly ahead of steep ridges
+        const need = g + clearanceM + (t >= 3.0 ? 18 : 6) - spd * Math.max(0, t - 1.8) * CLIMB_CREDIT;
+        if (need > requiredZ) requiredZ = need;
+      }
     }
     return Math.max(requiredZ, clearanceM);
   }
@@ -2479,9 +2616,9 @@ export class WingmanDirector {
 
   // ---- Weapon & Target Selection Helpers ----
 
-  /** How hard the jamming pod he carries can transmit (dB). 0 if he has none. */
+  /** How hard his jammer can transmit, built-in and pod together (dB). 0 if he has none. */
   private jammerDb(): number {
-    return this.carried.reduce((best, c) => Math.max(best, c.weapon.pod?.ecmDb ?? 0), 0);
+    return jammerAboardDb(this.kit.spec, this.carried);
   }
 
   /**
@@ -2543,12 +2680,18 @@ export class WingmanDirector {
       + (eng.strike.bombs.some((b) => b.ownerId === WINGMAN && b.aimUid === uid) ? 2 : 0);
   }
 
+  /** A runway dispenser is for runways and nothing else. */
+  private suitability(w: WingmanWeaponStock, gt: GroundTarget): number {
+    if (this.weaponSpec(w)?.runwayDispenser) return gt.runway && !this.onePassDone ? 130 : 0;
+    return weaponSuitability(w.weaponClass, gt);
+  }
+
   private pickBestWeaponForGround(gt: GroundTarget, allowFallback = false): WingmanWeaponStock | null {
     let best: WingmanWeaponStock | null = null;
     let bestScore = 0;
     for (const w of this.state.weapons) {
       if (w.count <= 0 || !isGroundClass(w.weaponClass)) continue;
-      const sc = weaponSuitability(w.weaponClass, gt);
+      const sc = this.suitability(w, gt);
       if (sc > bestScore) {
         bestScore = sc;
         best = w;
@@ -2556,7 +2699,7 @@ export class WingmanDirector {
     }
     if (best) return best;
     if (allowFallback) {
-      return this.state.weapons.find((w) => w.count > 0 && isGroundClass(w.weaponClass) && w.weaponClass !== 'ashm') ?? null;
+      return this.state.weapons.find((w) => w.count > 0 && isGroundClass(w.weaponClass) && w.weaponClass !== 'ashm' && !this.weaponSpec(w)?.runwayDispenser) ?? null;
     }
     return null;
   }
@@ -2565,9 +2708,11 @@ export class WingmanDirector {
     eng: Engagement,
     near: Vec3,
     maxRadiusM: number,
+    secondPass = false,
   ): { target: GroundTarget; weapon: WingmanWeaponStock } | null {
     const hostiles = eng.strike.ground.filter(
-      (g) => !g.destroyed && g.type.kind !== 'marker' && !g.type.scoring && g.type.faction !== 'nato' && g.type.faction !== 'neutral',
+      (g) => !g.destroyed && g.type.kind !== 'marker' && !g.type.scoring && g.type.faction !== 'nato'
+        && (g.type.faction !== 'neutral' || (g.type.kind === 'bridge' && Math.hypot(g.pos.x - near.x, g.pos.y - near.y) < BRIEFED_BRIDGE_M)),
     );
     if (hostiles.length === 0) return null;
 
@@ -2585,7 +2730,12 @@ export class WingmanDirector {
       const w = this.pickBestWeaponForGround(gt, false);
       if (!w) continue;
       const dSelf = Math.hypot(gt.pos.x - this.state.pos.x, gt.pos.y - this.state.pos.y);
-      let score = weaponSuitability(w.weaponClass, gt) * 2.0 - dSelf / 900;
+      // Turning round over the defences for one more is how attackers are lost: take what lies ahead, or go home.
+      if (secondPass) {
+        const off = Math.abs(wrapRad(Math.atan2(gt.pos.x - this.state.pos.x, gt.pos.y - this.state.pos.y) - this.state.headingRad));
+        if (off > SECOND_PASS_NOSE_RAD || dSelf > weaponProfileFor(w.weaponClass).maxRangeM + SECOND_PASS_EXTRA_M) continue;
+      }
+      let score = this.suitability(w, gt) * 2.0 - dSelf / 900;
       // Strongly prefer combat-effective (non-burning, non-withdrawing) warships & actively emitting SAM sites!
       if (!gt.burning && !gt.withdrawing) score += 65;
       if (gt.type.kind === 'sam' || gt.type.kind === 'radar') score += 20;

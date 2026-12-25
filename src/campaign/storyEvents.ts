@@ -198,7 +198,7 @@ export function evaluateStoryEvents(
       for (const [key, rawDelta] of Object.entries(eff.depotDelta)) {
         const k = key as keyof OrdnanceDepot;
         if (typeof rawDelta === 'number' && k in dep) {
-          dep[k] = Math.max(0, dep[k] + Math.round(rawDelta));
+          dep[k] = Math.max(0, (dep[k] ?? 0) + Math.round(rawDelta));
         }
       }
     }

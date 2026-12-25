@@ -1,4 +1,5 @@
 import type { Rng } from '../sim';
+import { AIRHEAD_TYPES, stationAircraft } from './airheadAircraft';
 import { difficultyById } from './theater';
 import {
   formatCampaignClock, formatCampaignClockForState, isKievAlive, liveCount,
@@ -10,10 +11,9 @@ import type { AirfieldStatus, CampaignState, GeneratedMission, SovietAirTypeId }
 // Pure-TypeScript 3-Hour Theater Air Tasking Order (ATO) & Ramp Aircraft Inventory Planner (zero DOM / Three.js).
 //
 // Enforces 1-to-1 aircraft conservation across the entire theater for each 3-hour cycle:
-//   airborneATO + qraAlert + parkedOnRamp <= persistentAvailableOOB
+//   airborneATO + qraAlert + parkedOnRamp == persistentAvailableOOB, for the types stationed in Iceland (airheadAircraft.ts)
 //
-// Any Soviet airframes NOT currently airborne or sitting in QRA shelters are physically spawned on
-// operational Soviet airhead ramps/revetments so deep OCA strikes can catch and destroy them on the ground!
+// Every one that is not in the air or on alert is parked on its airfield as a target, also where the runway is cut.
 
 export interface AtoFlightEntry {
   id: string;
@@ -44,7 +44,7 @@ export interface TheaterAtoPlan {
   natoFlights: AtoFlightEntry[];
   sovietFlights: AtoFlightEntry[];
   sovietRampAircraft: ParkedRampAircraftEntry[];
-  /** Maximum airborne counts per Soviet type after reserving QRA & parked ramp slots. */
+  /** Maximum airborne counts per Soviet type after reserving the alert pairs. */
   airborneSovietBudgets: Record<string, number>;
 }
 
@@ -73,9 +73,7 @@ const AIRCRAFT_DISPLAY: Record<string, string> = {
   'mig-31': 'MiG-31 Foxhound',
 };
 
-const MAX_RAMP_SLOTS_PER_AIRFIELD = 8;
-
-function labelOf(id: string): string {
+export function aircraftLabelOf(id: string): string {
   return AIRCRAFT_DISPLAY[id] ?? id.toUpperCase();
 }
 
@@ -91,7 +89,7 @@ function windowStr(startHourOffset: number, minStart: number, minEnd: number): s
   return `${fmt(minStart)}–${fmt(minEnd)}`;
 }
 
-/** Pick the primary QRA interceptor type for a Soviet operational airhead (also used by main.ts to place them). */
+/** Pick the primary QRA interceptor type for a Soviet operational airhead. */
 export function selectSovietQraTypeForAirhead(
   af: AirfieldStatus,
   avail: Readonly<Record<string, number>>,
@@ -106,6 +104,24 @@ export function selectSovietQraTypeForAirhead(
   if ((avail['mig-23mld'] ?? 0) >= 2) return 'mig-23mld';
   return null;
 }
+
+/** The alert pair of each open airfield, from the fighters stationed there. */
+export function sovietAlertPairs(c: CampaignState): Array<{ airfieldId: string; aircraftId: SovietAirTypeId }> {
+  const siegeBase = theaterPackById(c.packId).siegeBase;
+  const stationed = stationAircraft(c);
+  return c.airfields.flatMap((af) => {
+    const aircraftId = selectSovietQraTypeForAirhead(af, stationed.get(af.id) ?? {}, siegeBase);
+    return aircraftId ? [{ airfieldId: af.id, aircraftId }] : [];
+  });
+}
+
+/** Transports that stand on a captured airfield, by the stage it is in. */
+const UNLOADING: Partial<Record<AirfieldStatus['airheadStage'], readonly SovietAirTypeId[]>> = {
+  seized: ['il-76md', 'an-12', 'an-22'],
+  supplying: ['an-22', 'il-76md'],
+  'fighter-ops': ['il-76md', 'an-12'],
+  cratered: ['il-76md'],
+};
 
 /**
  * Build the complete 3-hour Theater ATO schedule for both NATO and Soviet air forces,
@@ -142,7 +158,7 @@ export function buildTheaterAto(
       role: activeMission ? activeMission.kind : 'STRIKE',
       callsign: 'VULCAN 1-2',
       aircraftId: 'tsr2',
-      aircraftLabel: labelOf('tsr2'),
+      aircraftLabel: aircraftLabelOf('tsr2'),
       count: playerCount,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 110),
@@ -157,7 +173,7 @@ export function buildTheaterAto(
         role: 'SEAD',
         callsign: 'BANSHEE 1-2',
         aircraftId: 'tsr2',
-        aircraftLabel: labelOf('tsr2'),
+        aircraftLabel: aircraftLabelOf('tsr2'),
         count: 2,
         baseId: home,
         windowLabel: windowStr(c.elapsedHours, 5, 105),
@@ -176,7 +192,7 @@ export function buildTheaterAto(
       role: 'ESCORT',
       callsign: 'SWORD 1-2',
       aircraftId: 'lightning-f6',
-      aircraftLabel: labelOf('lightning-f6'),
+      aircraftLabel: aircraftLabelOf('lightning-f6'),
       count: 2,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 10, 100),
@@ -192,7 +208,7 @@ export function buildTheaterAto(
       role: 'QRA',
       callsign: 'LIGHTNING QRA',
       aircraftId: 'lightning-f6',
-      aircraftLabel: labelOf('lightning-f6'),
+      aircraftLabel: aircraftLabelOf('lightning-f6'),
       count: 2,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 180),
@@ -207,7 +223,7 @@ export function buildTheaterAto(
       role: 'CAP',
       callsign: 'EAGLE 1-2',
       aircraftId: 'f-15c',
-      aircraftLabel: labelOf('f-15c'),
+      aircraftLabel: aircraftLabelOf('f-15c'),
       count: 2,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 180),
@@ -222,7 +238,7 @@ export function buildTheaterAto(
       role: 'CAP',
       callsign: 'LIGHTNING 5-6',
       aircraftId: 'lightning-f6',
-      aircraftLabel: labelOf('lightning-f6'),
+      aircraftLabel: aircraftLabelOf('lightning-f6'),
       count: 2,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 150),
@@ -237,7 +253,7 @@ export function buildTheaterAto(
       role: 'AEW',
       callsign: 'MAGIC 01',
       aircraftId: 'e-3a',
-      aircraftLabel: labelOf('e-3a'),
+      aircraftLabel: aircraftLabelOf('e-3a'),
       count: 1,
       baseId: pack.awacsOrbitBase,
       windowLabel: windowStr(c.elapsedHours, 0, 180),
@@ -252,7 +268,7 @@ export function buildTheaterAto(
       role: 'AIRLIFT',
       callsign: 'REACH 41',
       aircraftId: 'c-141b',
-      aircraftLabel: labelOf('c-141b'),
+      aircraftLabel: aircraftLabelOf('c-141b'),
       count: 1,
       baseId: 'CONUS/UK',
       windowLabel: windowStr(c.elapsedHours, 20, 140),
@@ -267,7 +283,7 @@ export function buildTheaterAto(
       role: 'AIRLIFT',
       callsign: 'HERKY 12',
       aircraftId: 'c-130h',
-      aircraftLabel: labelOf('c-130h'),
+      aircraftLabel: aircraftLabelOf('c-130h'),
       count: 1,
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 30, 150),
@@ -282,7 +298,7 @@ export function buildTheaterAto(
       role: 'AIRLIFT',
       callsign: 'ASCOT 07',
       aircraftId: 'vc10-c1',
-      aircraftLabel: labelOf('vc10-c1'),
+      aircraftLabel: aircraftLabelOf('vc10-c1'),
       count: 1,
       baseId: 'RAF BRIZE',
       windowLabel: windowStr(c.elapsedHours, 40, 160),
@@ -315,7 +331,7 @@ export function buildTheaterAto(
       role: 'RECON',
       callsign: 'BEAR-D 01',
       aircraftId: 'tu-95',
-      aircraftLabel: labelOf('tu-95'),
+      aircraftLabel: aircraftLabelOf('tu-95'),
       count: bearN,
       baseId: 'KOLA',
       windowLabel: windowStr(c.elapsedHours, 0, 165),
@@ -332,7 +348,7 @@ export function buildTheaterAto(
         role: 'MARITIME STRIKE',
         callsign: 'BACKFIRE 1',
         aircraftId: 'tu-22m3',
-        aircraftLabel: labelOf('tu-22m3'),
+        aircraftLabel: aircraftLabelOf('tu-22m3'),
         count: backfireN,
         baseId: 'KOLA',
         windowLabel: windowStr(c.elapsedHours, 25, 130),
@@ -348,7 +364,7 @@ export function buildTheaterAto(
         role: 'STANDOFF EW',
         callsign: 'BADGER-H 1',
         aircraftId: 'tu-16k',
-        aircraftLabel: labelOf('tu-16k'),
+        aircraftLabel: aircraftLabelOf('tu-16k'),
         count: badgerN,
         baseId: 'KOLA',
         windowLabel: windowStr(c.elapsedHours, 15, 145),
@@ -366,7 +382,7 @@ export function buildTheaterAto(
           role: 'AEW',
           callsign: 'MAINSTAY 1',
           aircraftId: 'a-50',
-          aircraftLabel: labelOf('a-50'),
+          aircraftLabel: aircraftLabelOf('a-50'),
           count: a50N,
           baseId: 'KOLA',
           windowLabel: windowStr(c.elapsedHours, 0, 180),
@@ -387,7 +403,7 @@ export function buildTheaterAto(
         role: 'FLEET CAP',
         callsign: yakN > 2 ? 'FORGER 1-4' : 'FORGER 1-2',
         aircraftId: 'yak-38',
-        aircraftLabel: labelOf('yak-38'),
+        aircraftLabel: aircraftLabelOf('yak-38'),
         count: yakN,
         baseId: 'TAKR KIEV',
         windowLabel: windowStr(c.elapsedHours, 0, 120),
@@ -403,7 +419,7 @@ export function buildTheaterAto(
         role: 'ASW / OTH',
         callsign: 'HELIX 04',
         aircraftId: 'ka-27',
-        aircraftLabel: labelOf('ka-27'),
+        aircraftLabel: aircraftLabelOf('ka-27'),
         count: kaN,
         baseId: 'TAKR KIEV',
         windowLabel: windowStr(c.elapsedHours, 0, 150),
@@ -413,28 +429,38 @@ export function buildTheaterAto(
     }
   }
 
-  // (c) Operational Soviet Forward Airheads on Iceland (Airborne Sorties + QRA Alert + Grounded Ramp Targets!)
+  // (c) The captured airfields: every aircraft stationed there is on alert, in the air, or parked as a target.
   const opAirheads = c.airfields.filter((a) => a.owner === 'soviet' && a.operational);
-  if (c.hostilitiesOpen && opAirheads.length > 0) {
-    // 1. Reserve QRA pairs FIRST so QRA + Airborne + Ramp never exceed sovietAir[id].available
+  const stationed = stationAircraft(c);
+  /** Takes up to `wanted` off the open fields, the first one first; a shut runway keeps what stands there. */
+  const takeStationed = (id: SovietAirTypeId, wanted: number): number => {
+    let n = 0;
     for (const af of opAirheads) {
-      const qraType = selectSovietQraTypeForAirhead(af, sovPool, pack.siegeBase);
-      if (qraType) {
-        sovPool[qraType] = Math.max(0, (sovPool[qraType] ?? 0) - 2);
-        sovietFlights.push({
-          id: `ato-t${c.turn}-red-qra-${af.id.toLowerCase()}`,
-          side: 'soviet',
-          role: 'QRA',
-          callsign: qraType === 'mig-31' ? 'FOXTROT QRA' : qraType === 'su-27s' ? 'FLANKER QRA' : 'FULCRUM QRA',
-          aircraftId: qraType,
-          aircraftLabel: labelOf(qraType),
-          count: 2,
-          baseId: af.id,
-          windowLabel: windowStr(c.elapsedHours, 0, 180),
-          status: 'qra-alert',
-          targetSummary: `Parked on ${af.id} alert apron (scrambles on IADS radar track)`,
-        });
-      }
+      const here = stationed.get(af.id);
+      const k = Math.min(wanted - n, here?.[id] ?? 0);
+      if (k > 0) { here![id] = here![id]! - k; n += k; }
+    }
+    if (n > 0) airborneSovietBudgets[id] = (airborneSovietBudgets[id] ?? 0) + n;
+    return n;
+  };
+  if (c.hostilitiesOpen && opAirheads.length > 0) {
+    // 1. The alert pairs come first.
+    for (const { airfieldId, aircraftId: qraType } of sovietAlertPairs(c)) {
+      const here = stationed.get(airfieldId)!;
+      here[qraType] = here[qraType]! - 2;
+      sovietFlights.push({
+        id: `ato-t${c.turn}-red-qra-${airfieldId.toLowerCase()}`,
+        side: 'soviet',
+        role: 'QRA',
+        callsign: qraType === 'mig-31' ? 'FOXTROT QRA' : qraType === 'su-27s' ? 'FLANKER QRA' : 'FULCRUM QRA',
+        aircraftId: qraType,
+        aircraftLabel: aircraftLabelOf(qraType),
+        count: 2,
+        baseId: airfieldId,
+        windowLabel: windowStr(c.elapsedHours, 0, 180),
+        status: 'qra-alert',
+        targetSummary: `Parked on ${airfieldId} alert apron (scrambles on IADS radar track)`,
+      });
     }
 
     // 2. Allocate airborne VTA & tactical sorties (strictly ~35-45% sortie rate)
@@ -450,7 +476,7 @@ export function buildTheaterAto(
         role: 'VTA AIRLIFT',
         callsign: 'CANDID 21',
         aircraftId: 'il-76md',
-        aircraftLabel: labelOf('il-76md'),
+        aircraftLabel: aircraftLabelOf('il-76md'),
         count: 1,
         baseId: opAirheads[0]!.id,
         windowLabel: windowStr(c.elapsedHours, 10, 140),
@@ -466,7 +492,7 @@ export function buildTheaterAto(
         role: 'VTA AIRLIFT',
         callsign: 'ANTEI 09',
         aircraftId: 'an-22',
-        aircraftLabel: labelOf('an-22'),
+        aircraftLabel: aircraftLabelOf('an-22'),
         count: 1,
         baseId: opAirheads[0]!.id,
         windowLabel: windowStr(c.elapsedHours, 20, 150),
@@ -482,7 +508,7 @@ export function buildTheaterAto(
         role: 'VTA AIRLIFT',
         callsign: 'CUB 04',
         aircraftId: 'an-12',
-        aircraftLabel: labelOf('an-12'),
+        aircraftLabel: aircraftLabelOf('an-12'),
         count: 1,
         baseId: opAirheads[0]!.id,
         windowLabel: windowStr(c.elapsedHours, 15, 130),
@@ -492,7 +518,7 @@ export function buildTheaterAto(
     }
 
     if (anyStage) {
-      const su25N = takeAirborne('su-25', 1);
+      const su25N = takeStationed('su-25', 1);
       if (su25N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-su25`,
@@ -500,7 +526,7 @@ export function buildTheaterAto(
           role: 'CAS',
           callsign: 'FROGFOOT 1',
           aircraftId: 'su-25',
-          aircraftLabel: labelOf('su-25'),
+          aircraftLabel: aircraftLabelOf('su-25'),
           count: 1,
           baseId: opAirheads[0]!.id,
           windowLabel: windowStr(c.elapsedHours, 15, 120),
@@ -508,7 +534,7 @@ export function buildTheaterAto(
           targetSummary: 'Close air support over leading Route 1 column',
         });
       }
-      const mi24N = takeAirborne('mi-24v', 1);
+      const mi24N = takeStationed('mi-24v', 1);
       if (mi24N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-mi24`,
@@ -516,7 +542,7 @@ export function buildTheaterAto(
           role: 'GUNSHIP',
           callsign: 'HIND 1',
           aircraftId: 'mi-24v',
-          aircraftLabel: labelOf('mi-24v'),
+          aircraftLabel: aircraftLabelOf('mi-24v'),
           count: 1,
           baseId: opAirheads[0]!.id,
           windowLabel: windowStr(c.elapsedHours, 10, 115),
@@ -527,7 +553,7 @@ export function buildTheaterAto(
     }
 
     if (anyStage && !anyFighterOps) {
-      const mig23N = takeAirborne('mig-23mld', 2);
+      const mig23N = takeStationed('mig-23mld', 2);
       if (mig23N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-mig23`,
@@ -535,7 +561,7 @@ export function buildTheaterAto(
           role: 'FERRY CAP',
           callsign: 'FLOGGER 1-2',
           aircraftId: 'mig-23mld',
-          aircraftLabel: labelOf('mig-23mld'),
+          aircraftLabel: aircraftLabelOf('mig-23mld'),
           count: mig23N,
           baseId: opAirheads[0]!.id,
           windowLabel: windowStr(c.elapsedHours, 0, 140),
@@ -544,7 +570,7 @@ export function buildTheaterAto(
         });
       }
     } else if (anyFighterOps) {
-      const mig29N = takeAirborne('mig-29', 2);
+      const mig29N = takeStationed('mig-29', 2);
       if (mig29N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-mig29`,
@@ -552,7 +578,7 @@ export function buildTheaterAto(
           role: 'FORWARD CAP',
           callsign: 'FULCRUM 1-2',
           aircraftId: 'mig-29',
-          aircraftLabel: labelOf('mig-29'),
+          aircraftLabel: aircraftLabelOf('mig-29'),
           count: mig29N,
           baseId: opAirheads[0]!.id,
           windowLabel: windowStr(c.elapsedHours, 0, 150),
@@ -560,7 +586,7 @@ export function buildTheaterAto(
           targetSummary: 'Forward Iceland air-superiority CAP',
         });
       }
-      const su27N = takeAirborne('su-27s', 2);
+      const su27N = takeStationed('su-27s', 2);
       if (su27N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-su27`,
@@ -568,7 +594,7 @@ export function buildTheaterAto(
           role: 'ESCORT CAP',
           callsign: 'FLANKER 1-2',
           aircraftId: 'su-27s',
-          aircraftLabel: labelOf('su-27s'),
+          aircraftLabel: aircraftLabelOf('su-27s'),
           count: su27N,
           baseId: opAirheads[0]!.id,
           windowLabel: windowStr(c.elapsedHours, 0, 160),
@@ -576,7 +602,7 @@ export function buildTheaterAto(
           targetSummary: 'Deep fighter sweep & airhead cover',
         });
       }
-      const mig31N = takeAirborne('mig-31', 2);
+      const mig31N = takeStationed('mig-31', 2);
       if (mig31N > 0) {
         sovietFlights.push({
           id: `ato-t${c.turn}-red-mig31`,
@@ -584,7 +610,7 @@ export function buildTheaterAto(
           role: siegeFighterOps ? 'BARRIER CAP' : 'FORWARD CAP',
           callsign: 'FOXHOUND 1-2',
           aircraftId: 'mig-31',
-          aircraftLabel: labelOf('mig-31'),
+          aircraftLabel: aircraftLabelOf('mig-31'),
           count: mig31N,
           baseId: siegeFighterOps ? pack.siegeBase : opAirheads.find((a) => a.airheadStage === 'fighter-ops')!.id,
           windowLabel: windowStr(c.elapsedHours, 0, 175),
@@ -593,56 +619,25 @@ export function buildTheaterAto(
         });
       }
     }
-
-    // 3. Distribute remaining grounded forward-staged & unloading VTA airframes onto operational ramps!
-    //    Each operational airhead receives up to MAX_RAMP_SLOTS_PER_AIRFIELD destructible ramp aircraft.
-    const perBaseSlots = new Map<string, number>();
-    for (const af of opAirheads) perBaseSlots.set(af.id, 0);
-
-    const placeOnRamp = (
-      af: AirfieldStatus,
-      acId: SovietAirTypeId,
-      status: ParkedRampAircraftEntry['status'],
-      maxTake: number,
-    ) => {
-      for (let i = 0; i < maxTake; i++) {
-        const used = perBaseSlots.get(af.id) ?? 0;
-        if (used >= MAX_RAMP_SLOTS_PER_AIRFIELD) return;
-        const left = sovPool[acId] ?? 0;
-        if (left <= 0) return;
-        sovPool[acId] = left - 1;
-        perBaseSlots.set(af.id, used + 1);
-        sovietRampAircraft.push({
-          uid: `ramp-${af.id.toLowerCase()}-${acId}-${used + 1}`,
-          airfieldId: af.id,
-          airfieldName: af.name,
-          aircraftId: acId,
-          aircraftLabel: labelOf(acId),
-          status,
-        });
+  }
+  // 3. Everything else stands on the ground, also where the runway is cut: all that is stationed there, and the transports that are unloading.
+  if (c.hostilitiesOpen) {
+    for (const af of c.airfields) {
+      if (af.owner !== 'soviet') continue;
+      let n = 0;
+      const park = (id: SovietAirTypeId, count: number, status: ParkedRampAircraftEntry['status']): void => {
+        for (let i = 0; i < count; i++) {
+          sovietRampAircraft.push({
+            uid: `ramp-${af.id.toLowerCase()}-${id}-${++n}`, airfieldId: af.id, airfieldName: af.name, aircraftId: id, aircraftLabel: aircraftLabelOf(id), status,
+          });
+        }
+      };
+      for (const id of UNLOADING[af.airheadStage] ?? []) {
+        if ((sovPool[id] ?? 0) <= 0) continue;
+        sovPool[id] = sovPool[id]! - 1;
+        park(id, 1, 'unloading');
       }
-    };
-
-    for (const af of opAirheads) {
-      if (af.airheadStage === 'seized') {
-        placeOnRamp(af, 'il-76md', 'unloading', 1);
-        placeOnRamp(af, 'an-12', 'unloading', 1);
-        placeOnRamp(af, 'an-22', 'unloading', 1);
-      } else if (af.airheadStage === 'supplying') {
-        placeOnRamp(af, 'su-25', 'rearming', 2);
-        placeOnRamp(af, 'mig-23mld', 'turnaround', 2);
-        placeOnRamp(af, 'mi-24v', 'rearming', 2);
-        placeOnRamp(af, 'an-22', 'unloading', 1);
-        placeOnRamp(af, 'il-76md', 'unloading', 1);
-      } else {
-        // fighter-ops
-        placeOnRamp(af, 'mig-31', 'turnaround', 2);
-        placeOnRamp(af, 'mig-29', 'turnaround', 2);
-        placeOnRamp(af, 'su-27s', 'rearming', 2);
-        placeOnRamp(af, 'su-25', 'rearming', 2);
-        placeOnRamp(af, 'mi-24v', 'rearming', 1);
-        placeOnRamp(af, 'il-76md', 'unloading', 1);
-      }
+      for (const id of AIRHEAD_TYPES) park(id, stationed.get(af.id)?.[id] ?? 0, id === 'mi-24v' || id === 'su-25' ? 'rearming' : 'turnaround');
     }
   }
 

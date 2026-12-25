@@ -409,13 +409,14 @@ function buildSecondaryAirfieldAtmosphere(
   // ---- SOVIET-CAPTURED AIRFIELD (staged realistically by airheadStage!) ----
   if (stage === 'cratered') {
     // Cratered runway: visible dark bomb craters along the strip, Soviet repair trucks, ruined aircraft, NO intact fighters!
-    for (const frac of [0.24, 0.44, 0.58, 0.76]) {
+    // The holes of the bombs that did it are there already if a flight dropped them (scars.ts).
+    for (const frac of c?.scars?.some((s) => s.f === geom.id && s.t === 'crater') ? [] : [0.24, 0.44, 0.58, 0.76]) {
       const p = runwayLocalToWorld(primary, rw.length * frac, (frac - 0.5) * 10, 0);
       props.push({ kind: 'runway-crater', x: p.x, y: p.y, headingDeg: 0, scale: 1.15 });
     }
     addClearedProp(props, geom.runways, primary, mid - 80, -125, 45, 'repair-truck');
     addClearedProp(props, geom.runways, primary, mid + 110, 125, 225, 'repair-truck');
-    put('su-25', 'soviet', mid + 40, -155, 110, true);
+    if (!skipSovietRampAircraft) put('su-25', 'soviet', mid + 40, -155, 110, true);
     addClearedProp(props, geom.runways, primary, mid - 160, 155, 270, 'soviet-vehicle');
     return {
       airfieldId: geom.id,
@@ -435,7 +436,7 @@ function buildSecondaryAirfieldAtmosphere(
     for (let k = 0; k < 4; k++) {
       addClearedProp(props, geom.runways, primary, mid - 180 + k * 95, -145, 270, 'soviet-vehicle');
     }
-    put('mi-8', 'soviet', mid + 120, -170, 270);
+    if (!skipSovietRampAircraft) put('mi-8', 'soviet', mid + 120, -170, 270);
     return {
       airfieldId: geom.id,
       name: geom.name,
@@ -785,6 +786,13 @@ export function buildFreeFlightAtmospherePlan(
     battleZones: [],
     routes: { north: NORTH_ROUTE, south: SOUTH_ROUTE },
   };
+}
+
+/** Takes trucks, masts and earth banks away from where a real aircraft is parked. */
+export function clearRoundParked(plan: CampaignAtmospherePlan, parked: ReadonlyArray<{ x: number; y: number; half: number }>): void {
+  for (const base of plan.airbases) {
+    base.props = base.props.filter((p) => p.kind === 'runway-crater' || !parked.some((a) => Math.hypot(a.x - p.x, a.y - p.y) < a.half + 9));
+  }
 }
 
 const OFF_PAVING: ReadonlySet<BasePropPlacement['kind']> = new Set(['radar-tower', 'beacon-tower', 'has-shelter', 'revetment', 'nato-sam']);

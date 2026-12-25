@@ -3,6 +3,8 @@ import { AirborneRadar, attitudeFromEuler, NavalGunSystem, NavigatorCalls, Rng, 
 import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { fitFor } from '../src/data/countermeasures';
+import { jammingLossDb } from '../src/sim/sensors/jamming';
+import { NAVAL_RADAR_SPECS } from '../src/sim/combat/navalRadar';
 import { ejectDecoy, stepDecoy, type Decoy } from '../src/sim/countermeasures';
 
 // Defending against a SAM has to be worth something, and never be a certainty (claude/SAM-COMBAT-CHECK.md).
@@ -61,6 +63,11 @@ function hitShare(typeId: string, defend: { ecmDb?: number; decoys?: boolean; br
 }
 
 describe('SAMs against a target that defends', () => {
+  it('Kiev and Kirov: flying level at 10,000 m gets a jet hit even with chaff', () => {
+    expect(hitShare('ship-kiev', { decoys: true }, 4, 10_000)).toBeGreaterThan(0.4);
+    expect(hitShare('ship-kirov', { decoys: true }, 4, 10_000)).toBeGreaterThan(0.4);
+  });
+
   it('SA-8 by day: deadly to a passive target, but jamming, chaff and a hard turn together usually beat it', () => {
     const passive = hitShare('sa-8-telar', {});
     const defended = hitShare('sa-8-telar', { ecmDb: 9, decoys: true, breakG: 5 });
@@ -75,6 +82,21 @@ describe('SAMs against a target that defends', () => {
 
   it('Kirov: low over the sea many of its missiles follow the reflection in the water', () => {
     expect(hitShare('ship-kirov', {}, 4, 60)).toBeLessThan(0.7 * hitShare('ship-kirov', {}, 4, 600));
+  });
+});
+
+describe('the TSR-2 built-in jammer', () => {
+  it('is aboard with nothing carried, shortens a missile radar more head-on than side-on, and leaves long-range search radars alone', () => {
+    const rwr = new RwrSystem(spec);
+    expect(rwr.ensureEcmOn([])).toBe(true);
+    const ecmDb = rwr.activeEcmDb([]);
+    const jet = (vel: { x: number; y: number; z: number }) => ({ pos: { x: 0, y: 20_000, z: 3_000 }, vel });
+    const loss = (radar: number | undefined, vel: { x: number; y: number; z: number }) => jammingLossDb(ecmDb, jet(vel).pos, vel, { x: 0, y: 0, z: 0 }, radar);
+    const sa6 = SAM_CATALOG['sa-6-tel']!.radar.radar!.jamFactor;
+    const sa10 = SAM_CATALOG['sa-10-tel']!.radar.radar!.jamFactor;
+    expect(loss(sa6, { x: 0, y: -V, z: 0 })).toBeGreaterThan(loss(sa6, { x: V, y: 0, z: 0 }));
+    expect(loss(sa6, { x: 0, y: -V, z: 0 })).toBeGreaterThan(loss(sa10, { x: 0, y: -V, z: 0 }));
+    expect(NAVAL_RADAR_SPECS['ewr-bar-lock']!.jamFactor ?? 0).toBe(0);
   });
 });
 

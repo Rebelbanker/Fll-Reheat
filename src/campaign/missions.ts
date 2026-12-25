@@ -1,11 +1,8 @@
 import { isDarkAt } from './daylight';
-import type { DisembarkQueueItem, GroundTarget, GroundTargetType, RunwaySpec } from '../sim';
+import type { DisembarkQueueItem, GroundTarget, GroundTargetType } from '../sim';
 import { aboutCount, batteryReport, fuelReport, isLocated, knownVehicles, natoPosition } from './intel';
 import { columnLoads, convoyPosition, isSupplyTruck } from './supply';
-import { bridgeStrengthKg, bridgeUid, makeBridgeTargets, routeAdvanceBearing, routeProgressFraction, runwayFrame } from '../sim';
-import type { TheaterAtoPlan } from './ato';
-import { isClearOfAirfieldRunways } from './atmospherePlan';
-import { StandPlan, standSizeFor, type AirfieldStand } from '../world/airfieldLayout';
+import { bridgeStrengthKg, bridgeUid, makeBridgeTargets, routeAdvanceBearing, routeProgressFraction } from '../sim';
 import { bridgeAhead, bridgeRepairHours, campaignBridges, isBridgeDown } from './bridges';
 import { computeSovietCapZones } from './capZones';
 import { ensureDryLandPosition, ensureOpenWaterPosition, isFlatTestTerrain } from './placement';
@@ -302,7 +299,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       summary,
       briefing: `SCENARIO HOT — WEAPONS FREE. ${tf.name} is ${tf.anchored ? 'anchored ~' + nmOffshore + ' NM off shore projecting heavy air cover' : 'operating ~' + nmOffshore + ' NM seaward'} (${liveCount(tf.ships)} vessels live). ${tf.role === 'supply'
         ? 'The cargo ships cannot shoot back; the Krivak frigates can, with short-range SA-N-4. Stay low, launch Sea Eagles at the cargo ships from outside 10 NM, and turn away.'
-        : 'Drop below 200 ft TFR to under-fly SA-N-3 (100 m floor), switch on Sky Shadow ECM (Z), and ripple Sea Eagle salvos (2+ missiles) to punch through AK-630 CIWS and PK-2 chaff.'}`,
+        : 'Drop below 200 ft TFR to under-fly SA-N-3 (100 m floor), switch on the jammer (Z), and ripple Sea Eagle salvos (2+ missiles) to punch through AK-630 CIWS and PK-2 chaff.'}`,
       aircraft: 'tsr2',
       recommendedLoadout: 'maritime-strike',
       homeAirfield: home,
@@ -495,8 +492,8 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       turn: c.turn,
       kind: 'AIRFIELD-STRIKE',
       title: `Airfield Strike (OCA) — Crater ${af.name} (${af.id})`,
-      summary: `${stageDesc} Destroy runway & jet fuel farm to halt Soviet airlift & ground forward fighters for 9-15 hours.`,
-      briefing: `Soviet fighters can only sustain dense local CAP by ferrying/airlifting into ${af.id}. Status: ${stageDesc} Penetrate low on TFR, destroy the Main Runway (delay fuze, Paveway II or MC 1000 lb) and Jet Fuel Depot to shut down ${af.id} until Soviet engineers can repair it (~9-15h).`,
+      summary: `${stageDesc} Cut the runway to stop the Soviet airlift and ground the fighters: about 5 hours with Paveways from a distance, about 10 hours with a low JP233 run along it.`,
+      briefing: `Soviet fighters can only sustain dense local CAP by ferrying/airlifting into ${af.id}. Status: ${stageDesc} Go in low on TFR. A runway is only shut while no clear strip is left on it, so hit it near the middle. Paveway IIs do it from outside the guns, but the holes are filled in about 5 hours. JP233 has to be flown straight along the runway below 300 feet, through everything they have, and shuts it for about 10 hours. Make one pass and go home: the first one surprises them, the second does not. Burn the fuel depot too and the fighters stay down longer, even with the runway mended.`,
       aircraft: 'tsr2',
       recommendedLoadout: 'strike-lgb',
       homeAirfield: home,
@@ -532,7 +529,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       kind: 'SEAD',
       title: `SEAD Iron Hand — ${fm.name}`,
       summary: `Suppress Soviet air-defence radars. ${batteryReport(c, fm)}`,
-      briefing: `${fm.name} is protecting Soviet airheads and advancing columns. Stay masked behind ridges on 200 ft TFR, engage Sky Shadow ECM (Z), let your WSO lock emitting fire-control radars with BAe ALARM (Tab → 1), and blind the battery.${at.located ? '' : ' Nobody has pinned it down yet: locals only know the area, so expect to find it when its radar comes on.'}`,
+      briefing: `${fm.name} is protecting Soviet airheads and advancing columns. Stay masked behind ridges on 200 ft TFR, switch on the jammer (Z), let your WSO lock emitting fire-control radars with BAe ALARM (Tab → 1), and blind the battery.${at.located ? '' : ' Nobody has pinned it down yet: locals only know the area, so expect to find it when its radar comes on.'}`,
       aircraft: 'tsr2',
       recommendedLoadout: 'sead-alarm',
       homeAirfield: home,
@@ -1215,88 +1212,4 @@ export function buildSortieDisembarkQueues(
   return {
     sovietBeach: candidates.slice(0, 3).map((x) => x.item),
   };
-}
-
-export const PARKED_AIRCRAFT_GROUND_TYPE: Record<string, string> = {
-  'mig-23mld': 'qra-mig23',
-  'mig-29': 'qra-mig29',
-  'su-27s': 'qra-su27',
-  'mig-31': 'qra-mig31',
-  'su-25': 'parked-su25',
-  'mi-24v': 'parked-mi24v',
-  'il-76md': 'parked-il76md',
-  'an-22': 'parked-an22',
-  'an-12': 'parked-an12',
-  'mi-8': 'parked-mi8',
-};
-
-/**
- * Spawn grounded non-QRA Soviet aircraft from the 3-hour Theater ATO as destructible GroundTargets
- * along each operational Soviet airhead's dispersal apron/revetment line (opposite side from QraDirector).
- */
-export function spawnCampaignRampAircraft(
-  ato: TheaterAtoPlan,
-  airfieldGeoms: ReadonlyArray<{ id: string; runways: readonly RunwaySpec[]; stands?: readonly AirfieldStand[] }>,
-  types: ReadonlyArray<GroundTargetType>,
-  groundAt: (x: number, y: number) => number,
-): GroundTarget[] {
-  if (ato.sovietRampAircraft.length === 0) return [];
-  const byType = new Map(types.map((t) => [t.id, t]));
-  const byAf = new Map<string, typeof ato.sovietRampAircraft>();
-  for (const r of ato.sovietRampAircraft) {
-    const arr = byAf.get(r.airfieldId) ?? [];
-    arr.push(r);
-    byAf.set(r.airfieldId, arr);
-  }
-  const out: GroundTarget[] = [];
-  for (const [afId, list] of byAf) {
-    const geom = airfieldGeoms.find((a) => a.id === afId);
-    const primary = geom?.runways[0];
-    if (!geom || !primary) continue;
-    const rw = runwayFrame(primary);
-    const lx = -rw.uy;
-    const ly = rw.ux;
-    // Place on the opposite side of the runway from QraDirector (+115 m) so shelters & ramp jets never overlap
-    const acrossBase = -158;
-    const headingRad = Math.atan2(lx, ly);
-    const flatTest = isFlatTestTerrain(groundAt);
-    const stands = new StandPlan(geom.stands ?? []);
-    list.forEach((entry, idx) => {
-      const gtId = PARKED_AIRCRAFT_GROUND_TYPE[entry.aircraftId];
-      const baseType = gtId ? byType.get(gtId) : undefined;
-      if (!baseType) return;
-      const along = rw.length * 0.22 + idx * 62;
-      const c1X = rw.x0 + rw.ux * along + lx * -158;
-      const c1Y = rw.y0 + rw.uy * along + ly * -158;
-      const c2X = rw.x0 + rw.ux * along + lx * 165;
-      const c2Y = rw.y0 + rw.uy * along + ly * 165;
-      const isOk = (px: number, py: number) =>
-        isClearOfAirfieldRunways(geom.runways, px, py, 95) && (flatTest || groundAt(px, py) >= 0.6);
-      let safe: { x: number; y: number; z: number };
-      let hdg = headingRad;
-      const stand = stands.take(entry.aircraftId, standSizeFor(entry.aircraftId));
-      if (stand) {
-        safe = { x: stand.x, y: stand.y, z: Math.max(0, groundAt(stand.x, stand.y)) };
-        hdg = (stand.hdg * Math.PI) / 180;
-      } else if (isOk(c1X, c1Y)) {
-        safe = { x: c1X, y: c1Y, z: Math.max(0, groundAt(c1X, c1Y)) };
-      } else if (isOk(c2X, c2Y)) {
-        safe = { x: c2X, y: c2Y, z: Math.max(0, groundAt(c2X, c2Y)) };
-        hdg = Math.atan2(-lx, -ly);
-      } else {
-        safe = ensureDryLandPosition(c1X, c1Y, groundAt, { minElevationM: 0.6, maxSpreadM: 12 });
-      }
-      out.push({
-        uid: entry.uid,
-        type: { ...baseType, name: `${entry.aircraftLabel} (${entry.status})` },
-        pos: { x: safe.x, y: safe.y, z: safe.z },
-        headingRad: hdg,
-        damage: 0,
-        destroyed: false,
-        qraAircraftId: entry.aircraftId,
-        qraAirfieldId: entry.airfieldId,
-      });
-    });
-  }
-  return out;
 }

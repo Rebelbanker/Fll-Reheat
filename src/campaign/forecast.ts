@@ -96,6 +96,7 @@ const LOW_ORDNANCE_LABELS: Array<{ key: keyof OrdnanceDepot; label: string }> = 
   { key: 'paveway', label: 'Paveway II' },
   { key: 'maverick', label: 'AGM-65D' },
   { key: 'bl755', label: 'BL755' },
+  { key: 'jp233', label: 'JP233' },
   { key: 'mc1000', label: 'MC 1000' },
   { key: 'skyflash', label: 'Skyflash' },
   { key: 'aim9l', label: 'AIM-9L' },
@@ -475,7 +476,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   const lowOrdnanceAlerts: string[] = [];
   if (c.ordnanceDepot) {
     for (const { key, label } of LOW_ORDNANCE_LABELS) {
-      const qty = c.ordnanceDepot[key];
+      const qty = c.ordnanceDepot[key] ?? 0;
       if (qty <= 4) {
         lowOrdnanceAlerts.push(qty === 0 ? `${label}: DEPLETED (0 left)` : `${label}: LOW (${qty} left)`);
       }

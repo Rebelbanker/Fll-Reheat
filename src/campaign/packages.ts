@@ -12,7 +12,7 @@ import type { CampaignState, GeneratedMission, TargetAssignment } from './types'
 //
 // Future Strike Fighters 2 Expansion Packs:
 //   Any new campaign/theater pack simply registers its own `ScenarioPackageDoctrine` via `registerPackageDoctrine()`
-//   (e.g. Tornado GR.1 + F-4G Wild Weasel + F-15C, or Sea Harrier + Vulcan, etc.) with zero core engine changes.
+//   (e.g. F-4J + F-4G Wild Weasel + F-15C, or Sea Harrier + Vulcan, etc.) with zero core engine changes.
 
 export type PackageRole = 'strike' | 'sead' | 'escort' | 'recon' | 'sweep';
 

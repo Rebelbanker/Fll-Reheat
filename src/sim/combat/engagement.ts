@@ -92,6 +92,15 @@ function sampleAheadTerrain(groundAt: (x: number, y: number) => number, pos: Vec
 /** A flight-mate this close who has had a missile in view this long calls it. */
 const MATE_CALL_RANGE_M = 5_000;
 const MATE_CALL_S = 1.5;
+/** An escort goes for an enemy fighter this close to the jets it covers, or this close if it is after them (estimated). */
+const ESCORT_COMMIT_M = 40_000;
+const ESCORT_CHASED_M = 65_000;
+/** ... or this close to himself; once he has been drawn this far from his jets, only if it is nearly on him. */
+const ESCORT_SELF_M = 25_000;
+const ESCORT_LEASH_M = 40_000;
+const ESCORT_FAR_M = 15_000;
+/** ... and for anything that is not a fighter only this close to them. */
+const ESCORT_OTHERS_M = 20_000;
 /** A coasting missile can be picked out this far by an AI pilot. Estimated. */
 const AI_COASTING_SEE_M = 1_500;
 
@@ -125,8 +134,8 @@ export class Engagement {
   readonly strike: Strike;
   /** Per-aircraft airborne radar (TSR-2 Blue Vixen, F-4J AN/AWG-10, Lightning F.6 AI.23B Airpass). */
   readonly radar: AirborneRadar;
-  /** Sky Guardian 200 RWR and Sky Shadow ECM jammer (Phase B). */
-  readonly rwr = new RwrSystem();
+  /** Sky Guardian 200 radar warning receiver, and the jammer's switch. */
+  readonly rwr: RwrSystem;
   /** AI-only WSO / RIO backseat director (aircraft-specific: TSR-2 GR.4/GR.3A WSO or F-4J RIO). */
   readonly wso: WsoDirector;
   /** Live hostile Soviet ground SAM & naval air-defence director (active during campaign sorties). */
@@ -248,6 +257,7 @@ export class Engagement {
     }
     this.playerGunRounds = this.playerGunMaxRounds;
     this.radar = new AirborneRadar(o.playerAircraftId, o.playerAircraftSpec);
+    this.rwr = new RwrSystem(o.playerAircraftSpec);
     this.wso = new WsoDirector(o.playerAircraftId, o.playerAircraftSpec?.avionics?.crewCount);
     this.playerFx = noFx(this.playerEngines);
     this.strike = new Strike({
@@ -608,6 +618,20 @@ export class Engagement {
     return ids;
   }
 
+  /** Is this enemy the business of the escort at `escortPos`? Near the strike jets, after them, or a danger to the escort himself. */
+  private escortsBusiness(o: CombatTarget, escortPos: Vec3): boolean {
+    const wingman = this.target(WINGMAN);
+    const charges = [this.player.pos, ...(wingman && this.alive(wingman) ? [wingman.entity.pos] : [])];
+    const nearest = (p: Vec3) => Math.min(...charges.map((c) => length(sub(p, c))));
+    const near = nearest(o.entity.pos);
+    const ai = o.fighterAi;
+    if (!ai) return near < ESCORT_OTHERS_M;
+    // The leader's cover first: a wingman who has gone off on his own gets help only when somebody is after him.
+    if (length(sub(o.entity.pos, this.player.pos)) < ESCORT_COMMIT_M) return true;
+    if ((ai.targetId === PLAYER || ai.targetId === WINGMAN) && ai.mode === 'intercept' && near < ESCORT_CHASED_M) return true;
+    return length(sub(o.entity.pos, escortPos)) < (nearest(escortPos) < ESCORT_LEASH_M ? ESCORT_SELF_M : ESCORT_FAR_M);
+  }
+
   /**
    * Does this AI pilot know of that missile yet, and has he had time to react? A radar-guided one is heard by a warning receiver if he has
    * one; otherwise someone has to see it: his own eyes, or a flight-mate near him who calls it.
@@ -852,6 +876,8 @@ export class Engagement {
         const minFuel = Math.min(fighterAi.spec.startFuelKg, fighterAi.spec.bingoFuelKg * 1.15);
         fighterAi.fuelKg = clamp(fighterAi.spec.startFuelKg * opts.initialFuelFrac, minFuel, fighterAi.airframe.maxFuelKg);
       }
+      // A pair breaks to opposite sides.
+      if (data.id === 'lightning-f6') fighterAi.breakSign = this.targets.length % 2 === 0 ? 1 : -1;
       if (team === 'blue' && opts?.escortPlayer) {
         fighterAi.escortPlayer = true;
         fighterAi.rtbPos = { x: this.homeBase.x, y: this.homeBase.y, z: (this.homeBase.elevationM ?? 50) + 2150 };
@@ -1347,6 +1373,8 @@ export class Engagement {
         const playerRadarEmitting = this.radar.transmitting;
         let tgtRadarEmitting = false;
         let tgtRadarLockingMe = false;
+        let tgtBvrArmed = false;
+        let tgtDogfighter = false;
         let tgtFwd: Vec3 | undefined = undefined;
         let tgtAcquired = { visual: false, radar: false, irst: false, memory: false };
         let gciVector: ReturnType<NavalRadarNetwork['vectorForFighter']> = null;
@@ -1384,6 +1412,11 @@ export class Engagement {
               o.fighterAi?.targetId && (allyIds.has(o.fighterAi.targetId) || o.fighterAi.targetId === PLAYER || o.fighterAi.targetId === WINGMAN)
               && (o.fighterAi.mode === 'intercept' || o.fighterAi.mode === 'dogfight'),
             );
+            // Top cover is for the aircraft it covers: it lets everything else go by.
+            if (t.fighterAi.escortPlayer && playerAlive && !this.escortsBusiness(o, e.pos)) {
+              if (gciVector?.targetId === o.id) gciVector = null;
+              continue;
+            }
             const oCosP = Math.cos(o.fighterAi?.pitchRad ?? 0);
             const oFwd: Vec3 | undefined = o.fighterAi
               ? {
@@ -1403,6 +1436,7 @@ export class Engagement {
               rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 8.0) + (o.entity.storesRcsM2 ?? 0),
               ecmDb: o.entity.ecmDb ?? 0,
               isFighter: Boolean(o.fighterAi || o.fighterRole),
+              bvrArmed: Boolean(o.fighterAi?.spec.bvrMissiles),
               armed: o.fighterAi ? (o.fighterAi.missilesLeft + o.fighterAi.bvrMissilesLeft > 0 || o.fighterAi.gunRoundsLeft > 10) : true,
               isPlayer: false,
               isHighValue: isHighVal,
@@ -1440,6 +1474,8 @@ export class Engagement {
             tgtRadarEmitting = Boolean(c.targetRadarEmitting);
             tgtRadarLockingMe = Boolean(c.targetRadarLockingMe);
             tgtFwd = c.targetFwd;
+            tgtBvrArmed = Boolean(c.bvrArmed);
+            tgtDogfighter = fighterStyle(this.target(c.id)?.data.id).closeFight === 'turn';
             tgtAcquired = { visual: picked.visualDetected, radar: picked.radarDetected, irst: picked.irstDetected, memory: picked.remembered };
             knownFighters = picked.knownFighters;
             tgtContrail = c.contrail;
@@ -1540,6 +1576,7 @@ export class Engagement {
               rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (o.entity.storesRcsM2 ?? 0),
               ecmDb: o.entity.ecmDb ?? 0,
               isFighter: Boolean(o.fighterAi || o.fighterRole),
+              bvrArmed: Boolean(o.fighterAi?.spec.bvrMissiles),
               armed: o.fighterAi ? (o.fighterAi.missilesLeft + o.fighterAi.bvrMissilesLeft > 0 || o.fighterAi.gunRoundsLeft > 10) : true,
               isPlayer: false,
               isHighValue: isHighVal,
@@ -1579,6 +1616,8 @@ export class Engagement {
             tgtRadarEmitting = Boolean(c.targetRadarEmitting);
             tgtRadarLockingMe = Boolean(c.targetRadarLockingMe);
             tgtFwd = c.targetFwd;
+            tgtBvrArmed = Boolean(c.bvrArmed);
+            tgtDogfighter = fighterStyle(this.target(c.id)?.data.id).closeFight === 'turn';
             tgtAcquired = { visual: picked.visualDetected, radar: picked.radarDetected, irst: picked.irstDetected, memory: picked.remembered };
             knownFighters = picked.knownFighters;
             tgtContrail = c.contrail;
@@ -1586,6 +1625,13 @@ export class Engagement {
         }
 
         // With nothing to intercept yet, a sweeping Soviet fighter still hears where the enemy was last reported by live IADS.
+        let spikeFrom: Vec3 | null = null;
+        if (isBlue && aircraftHasRwr(t.data.id)) {
+          for (const o of this.targets) {
+            if (o.team === 'red' && this.alive(o) && o.fighterAi?.radarLocked && o.fighterAi.targetId === t.id
+              && (!spikeFrom || length(sub(o.entity.pos, e.pos)) < length(sub(spikeFrom, e.pos)))) spikeFrom = o.entity.pos;
+          }
+        }
         let sweepToward: Vec3 | null = null;
         if (!isBlue && !gciVector && t.fighterAi.mode === 'cap' && fighterStyle(t.fighterAi.spec.aircraftId).sweeps) {
           const hasSweepGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
@@ -1675,6 +1721,9 @@ export class Engagement {
         this.syncFighterStores(t.fighterAi);
         const aiOut = stepFighterAi(t.fighterAi, {
           sweepToward,
+          spikeFrom,
+          playerBvrArmed: tgtBvrArmed,
+          playerDogfighter: tgtDogfighter,
           dt,
           hostilitiesOpen: this.hostilitiesOpen,
           playerPos: tgtPos,
@@ -1862,9 +1911,9 @@ export class Engagement {
       const trackDisplacement = length(sub(st.pos, e.pos));
 
       if (t.samEvade?.active && this.time <= t.samEvade.untilS) {
-        // Defensive SAM/SARH maneuver: beam 90 deg perpendicular to emitter, descend, light historical ECM, dispense chaff
+        // Defensive SAM/SARH maneuver: beam 90 deg perpendicular to emitter, descend, switch on the jammer, dispense chaff
         const id = t.data.id;
-        const selfEcmDb = id === 'tsr2' ? 12 : (id === 'tu-22m3' || id === 'tu-16k' || id === 'tu-95') ? 7 : 0;
+        const selfEcmDb = t.data.airframe?.avionics?.jammerDb ?? ((id === 'tu-22m3' || id === 'tu-16k' || id === 'tu-95') ? 7 : 0);
         if (selfEcmDb > 0) e.ecmDb = Math.max(e.ecmDb ?? 0, selfEcmDb);
         if (this.time >= t.samEvade.nextChaffS) {
           t.samEvade.nextChaffS = this.time + 1.8;
@@ -3262,7 +3311,7 @@ export class Engagement {
       ...this.missiles
         .filter((m) => {
           if (m.done || m.team !== 'red' || m.seeker.targetId !== PLAYER) return false;
-          // A radar-guided missile is heard on the warning receiver; without one (Lightning F.6), and for every heat seeker, it must be seen.
+          // A radar-guided missile is heard on the warning receiver; without one, and for every heat seeker, it must be seen.
           return this.crewKnowsOfMissile(PLAYER, me, m.id, m.st.pos, m.st.motorOn, m.weapon.class === 'aam-sarh', hasPlayerRwr, dt);
         })
         .map((m) => ({
@@ -3398,7 +3447,7 @@ export class Engagement {
       // Historically calibrated (1986 Northern Fleet + Slava/Moskva lessons):
       //  - Effective Bass Tilt sea-skimmer engagement window is ~1.85 km down to ~250 m (~5 s).
       //  - Finite Bass Tilt channels per engaged flank (2 on Kirov/Kiev/Slava, 1 on escorts) saturate against salvos!
-      //  - Rough weather/rain sea clutter, Sky Shadow ECM, and prior ship damage further degrade intercept probability.
+      //  - Rough weather/rain sea clutter and prior ship damage further degrade intercept probability. The launching jet's own jammer does not help.
       if (w.class === 'ashm' && !m.ciwsChecked && distToTgt <= 1_850 && this.samDefense.enabled && !this.samDefense.holdFire && m.groundTargetUid) {
         m.ciwsChecked = true;
         const ship = liveAgTgt ?? this.strike.ground.find((g) => g.uid === m.groundTargetUid && !g.destroyed);
@@ -3419,12 +3468,11 @@ export class Engagement {
             const salvoScale = salvoCount >= 3 ? 0.45 : salvoCount === 2 ? 0.65 : 1.0;
             const rainFrac = this.b.env.air ? Math.max(0, Math.min(1, this.b.env.air.rainMmH(m.st.pos.x, m.st.pos.y, m.st.pos.z) / 20)) : 0;
             const weatherScale = 1 - 0.35 * rainFrac;
-            const ecmScale = this.rwr.activeEcmDb(this.stores) > 0 ? 0.65 : 1.0;
             const dmgFrac = Math.max(0, Math.min(1, ship.damage));
             const dmgScale = (1 - 0.5 * dmgFrac) * (ship.burning || ship.withdrawing ? 0.30 : 1.0);
             const pDef = Math.min(
               0.35,
-              vessel.aaArmament.seaSkimmerDefProb * salvoScale * weatherScale * ecmScale * dmgScale * Math.min(1.2, this.samDefense.lethalityScale),
+              vessel.aaArmament.seaSkimmerDefProb * salvoScale * weatherScale * dmgScale * Math.min(1.2, this.samDefense.lethalityScale),
             );
             if (this.b.rng.chance(pDef)) {
               m.fooledBy = vessel.aaArmament.chaffSystem ? 'chaff' : null;

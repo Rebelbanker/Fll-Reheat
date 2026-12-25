@@ -169,18 +169,18 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 
 | What | Where it is used | Source and licence |
 | --- | --- | --- |
-| Rock 059 (Rock059) | Terrain material layer `moss-lava` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock059 . CC0 1.0 (public domain dedication). |
-| Rock 014 (Rock014) | Terrain material layer `basalt` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock014 . CC0 1.0 (public domain dedication). |
-| Asphalt 010 (Asphalt010) | Terrain material layer `black-sand` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Asphalt010 . CC0 1.0 (public domain dedication). |
-| Gravel 033 (Gravel033) | Terrain material layer `gravel` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Gravel033 . CC0 1.0 (public domain dedication). |
-| Rock 022 (Rock022) | Terrain material layer `cliff` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock022 . CC0 1.0 (public domain dedication). |
-| Grass 003 (Grass003) | Terrain material layer `grass` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Grass003 . CC0 1.0 (public domain dedication). |
-| Ground 068 (Ground068) | Terrain material layer `heath` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Ground068 . CC0 1.0 (public domain dedication). |
 | Snow 010 A (Snow010A) | Terrain material layer `snow` (`world/mat/`), C3 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Snow010A . CC0 1.0 (public domain dedication). |
-| Snow 006 (Snow006) | Terrain material layer `ice` (`world/mat/`), C4 | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Snow006 . CC0 1.0 (public domain dedication). |
 | Ground 083 (Ground083) | Terrain material layer `wetland` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Ground083 . CC0 1.0 (public domain dedication). |
 | Grass 005 (Grass005) | Terrain material layer `farmland` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Grass005 . CC0 1.0 (public domain dedication). |
 | Rock 062 (Rock062) | Terrain material layer `pahoehoe` (`world/mat/`), C4c | ambientCG (Lennart Demes), ambientCG, https://ambientcg.com/view?id=Rock062 . CC0 1.0 (public domain dedication). |
+| Icelandic Volcanic Basalt Clinker (nb-basalt) | Terrain material layer `basalt` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Black Basalt Sand (nb-black-sand) | Terrain material layer `black-sand` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Flood-Basalt Cliff (nb-cliff) | Terrain material layer `cliff` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Tussock Meadow Grass (nb-grass) | Terrain material layer `grass` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Volcanic Scree Gravel (nb-gravel) | Terrain material layer `gravel` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Tundra Heath (nb-heath) | Terrain material layer `heath` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Woolly Fringe Moss Lava (nb-moss-lava) | Terrain material layer `moss-lava` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Vatnajokull Glacial Ablation Ice (nb-ice) | Terrain material layer `ice` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
 
 Textures are converted to KTX2 with the Basis Universal encoder (Apache 2.0, Binomial LLC) through the `ktx2-encoder` package (MIT).
 <!-- assets:end -->

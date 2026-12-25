@@ -6,6 +6,8 @@ import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
 import { blastKpa, poisson } from './damage';
 import { alongBridgeM, bridgeGap, bridgeLengthM, isIdleBridge } from './bridges';
+import { PIERCE_MS, addCrater, clearStripM, isCut, onRunway, runwayState, stripNeededM } from './runwayCuts';
+import { runwayFrame, type RunwaySpec } from '../world';
 import { burstOnGround, canDeployTuchaSmoke, insideFootprint, isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
 
 // The bomber's side of the fight (build W1): choosing a bomb, the bay doors, the master arm switch, releasing a ripple of bombs, bombs falling,
@@ -57,13 +59,30 @@ const JET_KILL_HITS = 4;
 const SELF_REACH_M = 500;
 
 const MAX_BOMB_FLIGHT_S = 240;
+
+/** A JP233 pass empties the bay in this time, whatever the ripple is set to: 1,200 m of runway at 240 m/s. */
+export const DISPENSE_S = 5;
+/** Bomblets are thrown out to both sides, up to this fast (m/s), which spreads them over some 25 m by the time they land. */
+const BOMBLET_SIDE_MS = 6;
+/** Their parachutes want a low drop. Above the first height some fail, above the second nearly all do. */
+const BOMBLET_LOW_M = 100;
+const BOMBLET_HIGH_M = 300;
+const BOMBLET_DUDS = 0.1;
+/** With a runway picked and this close, Enter arms the dispenser and it starts by itself. */
+const AUTO_DISPENSE_FROM_M = 15_000;
+const AUTO_DISPENSE_CROSS_M = 60;
+/** The crew hears how a runway stands once no bomb has fallen on it for this long. */
+const RUNWAY_REPORT_S = 1.2;
+const MAX_CRATERS = 200;
 /** Whether a store hangs on this pylon, straight or on the pylon's multiple rack. */
 const onPylon = (c: CarriedStore, pylonId: string): boolean => c.station.id === pylonId || c.rackGroupId === pylonId;
 const isBombClass = (c: WeaponClass): boolean => c === 'bomb' || c === 'bomb-retarded' || c === 'lgb' || c === 'cluster';
 
 export type StrikeEvent =
   | { kind: 'bombRelease'; time: number; weapon: string; stationId: string; left: number }
-  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null; byId?: string }
+  | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; bomblet?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null; byId?: string }
+  /** How a runway stands after an attack: the longest clear strip, and what the aircraft there need. */
+  | { kind: 'runwayState'; time: number; uid: string; name: string; cut: boolean; holes: number; clearM: number; needM: number; byId?: string }
   | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string }
   | { kind: 'selfHit'; time: number; kpa: number; fragmentHits: number; destroyed: boolean; distM: number }
   | { kind: 'bay'; time: number; state: 'opening' | 'open' | 'closing' | 'closed' }
@@ -93,7 +112,8 @@ export interface StrikePlayer {
   weightOnWheels: boolean;
 }
 
-export interface BombCrater { pos: Vec3; r: number; time: number }
+/** `paved`: in a runway, where broken concrete lies round the hole. */
+export interface BombCrater { pos: Vec3; r: number; time: number; paved?: boolean }
 
 export class Strike {
   readonly ground: GroundTarget[] = [];
@@ -136,6 +156,13 @@ export class Strike {
   get rippleIntervalS(): number { return RIPPLE_INTERVALS_S[this.intervalIdx]!; }
   /** Jettison only from this pylon (null: from everywhere). */
   private jettisonPylon: string | null = null;
+  /** The runways of the map: a target that lies on one becomes that runway. */
+  runways: ReadonlyArray<RunwaySpec> = [];
+  /** The runway an armed dispenser waits for. */
+  private waitingFor: string | null = null;
+  /** Modules that are throwing out their bomblets. */
+  private readonly dispensing: Array<{ weapon: WeaponSpec; left: number; every: number; nextAt: number; ownerId?: string; from: () => { pos: Vec3; vel: Vec3 } | null }> = [];
+  private readonly runwayHits = new Map<string, { at: number; byId?: string }>();
   /** Toss bombing: with this on, bombs let go by themselves when the picked one would reach the picked target. */
   tossOn = false;
   /** What the head-up display shows while toss bombing is on; null when there is nothing to steer to. */
@@ -211,6 +238,16 @@ export class Strike {
   // ---- Ground targets ----
 
   addGround(targets: GroundTarget[]): void {
+    for (const g of targets) {
+      if (g.type.kind !== 'runway' || g.runway) continue;
+      const spec = this.runways.find((r) => onRunway(runwayState(r), g.pos.x, g.pos.y).inside);
+      if (!spec) continue;
+      const f = runwayFrame(spec);
+      g.runway = runwayState(spec);
+      g.headingRad = f.heading;
+      g.type = { ...g.type, name: `Runway ${spec.id}`, sizeM: [f.length, spec.widthM, 0] };
+      g.pos = { x: f.x0 + (f.ux * f.length) / 2, y: f.y0 + (f.uy * f.length) / 2, z: Math.max(0, this.h.groundAt(f.x0 + (f.ux * f.length) / 2, f.y0 + (f.uy * f.length) / 2)) };
+    }
     this.ground.push(...targets);
   }
 
@@ -247,6 +284,11 @@ export class Strike {
     if (!this.selectedId) return { ok: false, message: 'No bomb selected (\\ picks one)' };
     if (!this.masterArm) return { ok: false, message: 'Master arm is SAFE (M arms it)' };
     if (p.weightOnWheels) return { ok: false, message: 'Weight on wheels: no release on the ground' };
+    if (this.pending > 0 && this.waitingFor) {
+      this.pending = 0;
+      this.waitingFor = null;
+      return { ok: true, message: 'JP233 run called off' };
+    }
     if (this.pending > 0) return { ok: false, message: 'Release already running' };
     const allOfType = this.h.stores().filter((c) => c.weapon.id === this.selectedId);
     if (allOfType.length === 0) return { ok: false, message: 'Out of that bomb: \\ picks another' };
@@ -258,7 +300,12 @@ export class Strike {
       }
       return { ok: false, message: 'Weapon station damaged — bomb inoperable' };
     }
-    const n = Math.min(this.rippleCount, mine.length);
+    const dispenser = Boolean(mine[0]!.weapon.runwayDispenser);
+    const goal = this.designated();
+    const n = dispenser ? mine.length : Math.min(this.rippleCount, mine.length);
+    // Nobody bombs a runway with an instant fuze.
+    if (goal?.runway && !dispenser) this.fuze = 'delay';
+    this.waitingFor = dispenser && goal?.runway && this.untilDispense(goal, p, mine[0]!.weapon, n).inS > 0 && Math.hypot(goal.pos.x - p.pos.x, goal.pos.y - p.pos.y) < AUTO_DISPENSE_FROM_M ? goal.uid : null;
     this.pending = n;
     this.pendingSafe = false;
     this.nextAt = this.time;
@@ -268,9 +315,11 @@ export class Strike {
         this.bayCommand = 'open';
         this.autoDoors = true;
       }
+      if (this.waitingFor) return { ok: true, message: 'JP233 armed: hold her low and straight down the runway' };
       return { ok: true, message: `${mine[0]!.weapon.name}: bay doors opening, ${n} to go` };
     }
-    return { ok: true, message: `${mine[0]!.weapon.name} away${n > 1 ? `: ripple of ${n}` : ''}` };
+    if (this.waitingFor) return { ok: true, message: 'JP233 armed: hold her low and straight down the runway' };
+    return { ok: true, message: `${mine[0]!.weapon.name} away${n > 1 && !dispenser ? `: ripple of ${n}` : ''}` };
   }
 
   /**
@@ -336,6 +385,12 @@ export class Strike {
       z: p.vel.z + ax.f.z * vx + ax.r.z * vy + ax.d.z * vz,
     };
     this.h.removeStore(c);
+    if (c.weapon.runwayDispenser && !safe) {
+      this.dispense(c.weapon, () => ({ pos: this.player!.pos, vel: this.player!.vel }), 0);
+      const left = this.h.stores().filter((s) => s.weapon.id === c.weapon.id).length;
+      this.h.emit({ kind: 'bombRelease', time: this.time, weapon: c.weapon.name, stationId: c.station.id, left });
+      return;
+    }
     const id = `bomb-${this.nextBomb++}`;
     this.bombs.push({ id, weapon: c.weapon, st: { pos: at, vel, age: 0 }, fuze: this.fuze, stationId: c.station.id, safe, armed: false, buriedLeftS: null });
     const left = this.h.stores().filter((s) => s.weapon.id === c.weapon.id).length;
@@ -375,6 +430,53 @@ export class Strike {
     this.bombs.push({ id, weapon, st: { pos: { ...pos }, vel: { ...vel }, age: 0 }, fuze, stationId: 'ai', safe: false, armed: false, buriedLeftS: null, ownerId, aimUid, buddyLase });
   }
 
+  /** One module of a runway dispenser starts throwing out its bomblets, `inS` from now, from wherever its aircraft is by then. */
+  dispense(weapon: WeaponSpec, from: () => { pos: Vec3; vel: Vec3 } | null, inS: number, ownerId?: string): void {
+    const n = weapon.runwayDispenser!.bomblets;
+    this.dispensing.push({ weapon, left: n, every: DISPENSE_S / 6 / n, nextAt: this.time + inS, from, ...(ownerId ? { ownerId } : {}) });
+  }
+
+  private stepDispensers(): void {
+    for (let i = this.dispensing.length - 1; i >= 0; i--) {
+      const d = this.dispensing[i]!;
+      while (d.left > 0 && this.time >= d.nextAt) {
+        d.nextAt += d.every;
+        d.left--;
+        const jet = d.from();
+        if (!jet) { d.left = 0; break; } // shot down in the middle of the run
+        const { pos, vel } = jet;
+        const h = Math.max(1, Math.hypot(vel.x, vel.y));
+        const side = (this.h.rng.next() * 2 - 1) * BOMBLET_SIDE_MS;
+        const agl = pos.z - Math.max(0, this.h.groundAt(pos.x, pos.y));
+        const fails = BOMBLET_DUDS + (1 - BOMBLET_DUDS) * clamp((agl - BOMBLET_LOW_M) / (BOMBLET_HIGH_M - BOMBLET_LOW_M), 0, 0.97);
+        this.bombs.push({
+          id: `bomb-${this.nextBomb++}`, weapon: d.weapon, fuze: 'instant', stationId: d.ownerId ? 'ai' : 'bay', safe: false, armed: false, buriedLeftS: null,
+          st: { pos: { x: pos.x, y: pos.y, z: pos.z - 2 }, vel: { x: vel.x + (vel.y / h) * side, y: vel.y - (vel.x / h) * side, z: vel.z - 3 }, age: 0 },
+          bomblet: { dud: this.h.rng.next() < fails }, ...(d.ownerId ? { ownerId: d.ownerId } : {}),
+        });
+      }
+      if (d.left === 0) this.dispensing.splice(i, 1);
+    }
+  }
+
+  /** Seconds until a dispenser has to start so that its bomblets fall round the middle of the runway, and how far off to the side they would fall. */
+  untilDispense(g: GroundTarget, p: { pos: Vec3; vel: Vec3 }, w: WeaponSpec, modules: number): { inS: number; crossM: number } {
+    const v = Math.max(1, Math.hypot(p.vel.x, p.vel.y));
+    const at = forecastImpact(w, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time)?.pos ?? p.pos;
+    const dx = g.pos.x - at.x;
+    const dy = g.pos.y - at.y;
+    return { inS: (dx * p.vel.x + dy * p.vel.y) / (v * v) - (DISPENSE_S * modules) / 12, crossM: Math.abs(dx * p.vel.y - dy * p.vel.x) / v };
+  }
+
+  /** What an aircraft needs to know for a pass with a dispenser: seconds until it starts, and how far to the side the bomblets would fall. */
+  dispenseCue(uid: string, w: WeaponSpec, p: { pos: Vec3; vel: Vec3 }, modules: number): { inS: number; crossM: number } | null {
+    const g = this.ground.find((x) => x.uid === uid);
+    return g ? this.untilDispense(g, p, w, modules) : null;
+  }
+
+  /** True while an armed dispenser waits for its runway. */
+  get dispenserArmed(): boolean { return this.waitingFor !== null; }
+
   /** Where a bomb let go from there, with that velocity, would land (an AI bomber's release sight). */
   forecastFrom(weapon: WeaponSpec, pos: Vec3, vel: Vec3): ImpactForecast | null {
     return forecastImpact(weapon, pos, vel, this.h.groundAt, this.h.windAt, this.time);
@@ -402,7 +504,9 @@ export class Strike {
     this.stepDoors(dt);
     this.stepToss(p);
     this.stepRelease(dt, p);
+    this.stepDispensers();
     this.stepBombs(dt, p);
+    this.reportRunways();
   }
 
   /** Tick down convoy halt friction, 81mm Tucha smoke durations, and slow mobile SAM shoot-and-scoot movement. */
@@ -631,6 +735,19 @@ export class Strike {
     if (!this.pendingSafe && !this.masterArm) { this.pending = 0; return; }
     if (p.weightOnWheels) { this.pending = 0; return; }
     if (this.time < this.nextAt) return;
+    if (this.waitingFor && !this.pendingSafe) {
+      const g = this.ground.find((x) => x.uid === this.waitingFor);
+      const w = this.h.stores().find((s) => s.weapon.id === this.selectedId)?.weapon;
+      const cue = g && w ? this.untilDispense(g, p, w, this.pending) : null;
+      if (cue && cue.inS > 0) return;
+      this.waitingFor = null;
+      if (!cue || cue.crossM > AUTO_DISPENSE_CROSS_M) {
+        this.pending = 0;
+        this.h.emit({ kind: 'bombDud', time: this.time, pos: { ...p.pos }, weapon: w?.name ?? 'JP233', why: 'not over the runway, so nothing was dropped' });
+        return;
+      }
+    }
+    const dispenser = !this.pendingSafe && Boolean(this.h.stores().find((s) => s.weapon.id === this.selectedId)?.weapon.runwayDispenser);
     const c = this.pickStore(this.pendingSafe);
     if (!c) {
       // Nothing can leave yet: the doors are still opening (or nothing is left).
@@ -645,7 +762,7 @@ export class Strike {
     this.waitS = 0;
     this.release(c, p, this.pendingSafe);
     this.pending--;
-    this.nextAt = this.time + (this.pendingSafe ? 0.15 : this.rippleIntervalS);
+    this.nextAt = this.time + (this.pendingSafe ? 0.15 : dispenser ? DISPENSE_S / 6 : this.rippleIntervalS);
   }
 
   private stepBombs(dt: number, p: StrikePlayer): void {
@@ -725,6 +842,11 @@ export class Strike {
         this.bombs.splice(i, 1);
         continue;
       }
+      b.impactMs = Math.abs(b.st.vel.z);
+      if (b.bomblet?.dud) {
+        this.bombs.splice(i, 1);
+        continue;
+      }
       if (b.fuze === 'delay') {
         // It buries itself, then goes off.
         b.st.pos = { x: at.x, y: at.y, z: at.z - 0.6 };
@@ -776,11 +898,43 @@ export class Strike {
   private burst(b: BombInFlight, pos: Vec3, buried: boolean, p: StrikePlayer): void {
     const w = b.weapon.warhead;
     if (!w) return;
-    this.burstWarhead(pos, b.weapon.name, w, buried, p, b.ownerId);
+    this.holeRunway(b, pos, buried);
+    this.burstWarhead(pos, b.weapon.name, w, buried, p, b.ownerId, Boolean(b.bomblet));
+  }
+
+  /** What has gone through the paving before it bursts leaves a hole; when the holes leave no usable strip, the runway is cut. */
+  private holeRunway(b: BombInFlight, pos: Vec3, buried: boolean): void {
+    for (const g of this.ground) {
+      if (!g.runway) continue;
+      const at = onRunway(g.runway, pos.x, pos.y);
+      if (!at.inside) continue;
+      this.runwayHits.set(g.uid, { at: this.time, byId: b.ownerId });
+      if (b.bomblet) g.runway.mined ||= b.weapon.runwayDispenser!.mines > 0;
+      else if (!buried || (b.impactMs ?? 0) < PIERCE_MS || b.weapon.warhead?.submunitions) return; // it only scars the surface
+      addCrater(g.runway, pos.x, pos.y, b.bomblet ? 'bomblet' : 'bomb');
+      if (g.destroyed || !isCut(g.runway)) return;
+      g.damage = 1;
+      g.destroyed = true;
+      g.killedBy = !b.ownerId ? 'player' : b.ownerId === 'wingman' ? 'wingman' : 'allied';
+      this.h.emit({ kind: 'groundKill', time: this.time, uid: g.uid, name: g.type.name, pos: { ...g.pos }, burns: false, byId: b.ownerId });
+      return;
+    }
+  }
+
+  private reportRunways(): void {
+    for (const [uid, hit] of this.runwayHits) {
+      if (this.time - hit.at < RUNWAY_REPORT_S) continue;
+      this.runwayHits.delete(uid);
+      const g = this.ground.find((x) => x.uid === uid)!;
+      this.h.emit({
+        kind: 'runwayState', time: this.time, uid, name: g.type.name, cut: g.destroyed, holes: g.runway!.craters.length,
+        clearM: Math.round(clearStripM(g.runway!)), needM: Math.round(stripNeededM(g.runway!)), byId: hit.byId,
+      });
+    }
   }
 
   /** Detonate any air-to-surface warhead (bomb, LGB, cluster, Maverick, ALARM, Sea Eagle) at `pos`. */
-  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer, byId?: string): void {
+  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer, byId?: string, bomblet = false): void {
     const rho = atmosphere(pos.z).density;
     const hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }> = [];
     for (const t of this.ground) {
@@ -805,11 +959,12 @@ export class Strike {
     }
     const water = pos.z <= 0.35 && this.h.groundAt(pos.x, pos.y) <= 0.25;
     if (!water) {
-      this.craters.push({ pos: { ...pos }, r: buried ? 5 : 7, time: this.time });
-      if (this.craters.length > 60) this.craters.shift();
+      const paved = this.ground.some((t) => t.runway && onRunway(t.runway, pos.x, pos.y).inside);
+      this.craters.push({ pos: { ...pos }, r: bomblet ? 2 : buried ? 5 : 7, time: this.time, ...(paved ? { paved } : {}) });
+      if (this.craters.length > MAX_CRATERS) this.craters.shift();
     }
-    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score, byId });
-    if (!water) this.reactGroundUnitsToBlast(pos);
+    this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score, byId, ...(bomblet ? { bomblet } : {}) });
+    if (!water && !bomblet) this.reactGroundUnitsToBlast(pos);
 
     // The jet itself: the blast and the fragments of its own bomb.
     this.h.onWarheadBurst?.(pos, weaponName, w, buried, byId);

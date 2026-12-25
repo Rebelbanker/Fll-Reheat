@@ -301,6 +301,7 @@ export function roadOutside<T extends { xy: Float32Array }>(line: T, west: numbe
 const HALF_SPAN_M: Record<string, number> = {
   'an-22': 32, 'il-76md': 26, 'e-3a': 23, 'c-141b': 25, 'vc10-c1': 23, 'c-130h': 21, 'an-12': 20, 'p-3c': 16, 'mi-8': 11, 'mi-24v': 9, 'hh-3e': 10, tsr2: 8,
 };
+export const halfSpanM = (aircraftId: string): number => HALF_SPAN_M[aircraftId] ?? 7;
 const SIZE_ORDER: Record<StandSize, readonly StandSize[]> = {
   fighter: ['fighter', 'helicopter', 'heavy'],
   alert: ['alert', 'fighter'],
@@ -326,11 +327,20 @@ export class StandPlan {
     this.stands = stands.filter((s) => !alert.includes(s));
   }
 
+  /** Something already stands here. */
+  occupy(x: number, y: number, half: number): void {
+    this.taken.push({ x, y, half });
+  }
+
+  isFree(x: number, y: number, half: number): boolean {
+    return !this.taken.some((t) => Math.hypot(t.x - x, t.y - y) < t.half + half + 3);
+  }
+
   take(aircraftId: string, size: StandSize): AirfieldStand | null {
-    const half = HALF_SPAN_M[aircraftId] ?? 7;
+    const half = halfSpanM(aircraftId);
     for (const want of SIZE_ORDER[size]) {
       for (const s of this.stands) {
-        if (s.size !== want || this.taken.some((t) => Math.hypot(t.x - s.x, t.y - s.y) < t.half + half + 3)) continue;
+        if (s.size !== want || !this.isFree(s.x, s.y, half)) continue;
         this.taken.push({ x: s.x, y: s.y, half });
         return s;
       }
@@ -340,6 +350,6 @@ export class StandPlan {
 }
 
 export function standSizeFor(aircraftId: string): StandSize {
-  const half = HALF_SPAN_M[aircraftId] ?? 7;
+  const half = halfSpanM(aircraftId);
   return half >= 15 ? 'heavy' : /^(mi-|hh-)/.test(aircraftId) ? 'helicopter' : 'fighter';
 }

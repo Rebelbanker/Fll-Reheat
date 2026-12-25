@@ -250,6 +250,25 @@
       ]
     },
     {
+      "id": "runway-jp233",
+      "name": "Runway Attack (JP233)",
+      "blurb": "Six JP233 modules in the bomb bay: 30 small cratering bombs and 216 mines. They only work from below 300 feet, flown straight along the runway. Two ALARM for the radars around it, TIALD, Sky Shadow and two AIM-9L. Stocks are short.",
+      "stores": [
+        { "station": "bay-1", "weapon": "jp233" },
+        { "station": "bay-2", "weapon": "jp233" },
+        { "station": "bay-3", "weapon": "jp233" },
+        { "station": "bay-4", "weapon": "jp233" },
+        { "station": "bay-5", "weapon": "jp233" },
+        { "station": "bay-6", "weapon": "jp233" },
+        { "station": "pylon-lo", "weapon": "alarm" },
+        { "station": "pylon-ro", "weapon": "alarm" },
+        { "station": "cheek-l", "weapon": "tiald" },
+        { "station": "cheek-r", "weapon": "sky-shadow" },
+        { "station": "tip-l", "weapon": "aim-9l" },
+        { "station": "tip-r", "weapon": "aim-9l" }
+      ]
+    },
+    {
       "id": "sead-alarm",
       "name": "SEAD Iron Hand (ALARM)",
       "blurb": "Four BAe ALARM anti-radiation missiles to hunt Soviet SAM radars, TIALD and Sky Shadow ECM pods on the cheek stations, plus two AIM-9L.",
@@ -490,7 +509,13 @@
     "wingtipM": [[-9.5, -5.9, 0.4], [-9.5, 5.9, 0.4]],
     "vaporConeM": { "fromM": [-5.5, 0, 0.5], "toM": [-11.8, 0, 0.5], "radiusFromM": 1.2, "radiusToM": 2.3 }
   },
+  "avionics": { "jammerDb": 9 },
   "provenance": [
+    {
+      "fields": ["avionics.jammerDb"],
+      "status": "estimated",
+      "note": "Built-in radar jammer of this what-if 1986 TSR-2 (Alex, 25 Dec 2026), after the F-111's internal set (ausairpower.net/TE-RWR-ECM.html): missile, gun and fighter radars, strongest ahead and behind. Strength estimated, the same as a Sky Shadow pod: no real figures are public."
+    },
     {
       "fields": ["damage.*"],
       "status": "estimated",

@@ -2,6 +2,7 @@ import type { Rng } from '../battle/rng';
 import { blastKpa, fragmentSpeed, poisson, type WarheadSpec } from './damage';
 import type { Vec3 } from '../vec';
 import { alongBridgeM, type BridgeState } from './bridges';
+import type { RunwayState } from './runwayCuts';
 
 // Things on the ground to bomb (build W1): trucks, tanks, a radar van, a missile launcher, a bunker, a hangar, a runway section, and a bombing
 // circle that only measures where a bomb landed. Each is a box with a few numbers for how it dies:
@@ -102,6 +103,8 @@ export interface GroundTarget {
   offroad?: boolean;
   /** Set on road bridges: which one it is, and where it broke. */
   bridge?: BridgeState;
+  /** Set on real runways: where the holes are. `destroyed` then means cut: no strip left that is long enough to use. */
+  runway?: RunwayState;
   /** True for a bridge that is the mission's aim point or was picked by the pilot, so that crew and sensors take notice of it. */
   tasked?: boolean;
   /** Uid of the dropped bridge this vehicle is waiting at. */
@@ -257,7 +260,7 @@ export interface GroundBurstResult {
 
 /** What one burst at `burst` does to one target. Mutates the target; the random part (how many fragments hit) comes from `rng`. */
 export function burstOnGround(t: GroundTarget, burst: Vec3, w: WarheadSpec, rho: number, rng: Rng, buried: boolean): GroundBurstResult | null {
-  if (t.type.scoring || t.destroyed) return null;
+  if (t.type.scoring || t.destroyed || t.runway) return null; // a runway is only hurt by what goes through it (strike.ts)
   const flat = footprintDistance(t, burst.x, burst.y);
   const r = Math.max(0.5, Math.hypot(flat, Math.max(0, burst.z - t.pos.z - t.type.sizeM[2])));
   const yieldKg = w.explosiveKgTnt * SURFACE_BURST_FACTOR * (buried ? (t.type.hard ? BURIED_HARD : BURIED_SOFT) : 1);

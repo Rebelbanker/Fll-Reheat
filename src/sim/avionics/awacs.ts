@@ -119,7 +119,6 @@ export function natoReportingName(aircraftId: string, fallback: string): string 
   if (id.includes('ka-27')) return 'Helix';
   if (id.includes('f-15')) return 'Eagle';
   if (id.includes('f-4')) return 'Phantom';
-  if (id.includes('tornado')) return 'Tornado';
   if (id.includes('harrier')) return 'Harrier';
   if (id.includes('lightning')) return 'Lightning';
   if (id.includes('e-3')) return 'Sentry';

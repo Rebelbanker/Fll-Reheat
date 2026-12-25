@@ -345,7 +345,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
       threatIntel.push({
         name: `SOVIET AIRHEAD ACTIVE — ${fighterAirhead.id} (${fighterAirhead.airheadStage.toUpperCase()})`,
         detail: fighterAirhead.airheadStage === 'fighter-ops'
-          ? `One-way ferry flights complete: ${theaterPackById(c.packId).airheadAir.fighterText} fighters are flying from here! Crater runway/POL to ground them for 9–15h.`
+          ? `One-way ferry flights complete: ${theaterPackById(c.packId).airheadAir.fighterText} fighters are flying from here! Cut the runway to ground them for a few hours, or about 10 hours with JP233.`
           : `VTA airlift staging complete: ${theaterPackById(c.packId).airheadAir.supplyingText} operating from here!`,
         severity: 'high',
       });
@@ -387,14 +387,14 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
   } else if (m.kind === 'ANTI-SHIP') {
     tacticalGuidance.push(
       'Drop to 200 ft (60 m) TFR at the IP: Kiev, Kresta II (SA-N-3), and Kashin (SA-N-1) have a 100 m min-alt floor — sea-skimming under-flies them!',
-      'Anchored Kirov & Marshal Ustinov (S-300F Fort, 25 m floor) and Sovremenny (SA-N-7, 18 m floor) shield the landing craft: engage Sky Shadow ECM (Z) and fire 2+ Sea Eagle salvos to overwhelm AK-630 CIWS.',
+      'Anchored Kirov & Marshal Ustinov (S-300F Fort, 25 m floor) and Sovremenny (SA-N-7, 18 m floor) shield the landing craft: switch on the jammer (Z) and fire 2+ Sea Eagle salvos to overwhelm AK-630 CIWS.',
       'Sinking Alligator/Ropucha/Aist/Ondatra landing craft stops follow-on troops & tanks; sinking Kiev eliminates Yak-38M carrier air support!',
     );
   } else if (m.kind === 'AIRFIELD-STRIKE') {
     tacticalGuidance.push(
       'Fly low on 200 ft TFR using Icelandic ridges to mask from the airhead SA-8 battery.',
-      'Press E to designate the Main Runway & Jet Fuel Depot; use F8 (delay fuze) for runway concrete and Paveway II / MC 1000 lb.',
-      'Cratering the runway + POL knocks the strip offline for ~15h (9h runway-only), halting VTA airlift and grounding MiGs until Soviet engineers patch it!',
+      'Press E to designate the Main Runway & Jet Fuel Depot; bombs are set to burst under the concrete by themselves. Paveway II is the safer way, JP233 the longer-lasting one.',
+      'For JP233, line up on the runway 8 km out, stay below 300 ft and fly straight: it releases by itself. Shutting the runway halts the airlift and grounds the fighters until engineers clear a strip. Burn the fuel depot as well and they need new fuel before they fly again.',
     );
   } else if (m.kind === 'FIGHTER-SWEEP') {
     tacticalGuidance.push(
@@ -404,7 +404,7 @@ export function buildBriefingDossier(c: CampaignState, m: GeneratedMission, airc
     );
   } else if (m.kind === 'SEAD') {
     tacticalGuidance.push(
-      'Engage Sky Shadow ECM (Z) and stay low behind ridges on 200 ft TFR until inside BAe ALARM range.',
+      'Switch on the jammer (Z) and stay low behind ridges on 200 ft TFR until inside BAe ALARM range.',
       'Press Tab → 1 (WSO Acquire Highest Threat) to lock active SAM radars and launch BAe ALARM from standoff.',
     );
   } else {

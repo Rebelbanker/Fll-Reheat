@@ -219,8 +219,7 @@ export class SovietIads {
         const baseR = targetAgl < 3_500 ? AWACS_LOOKDOWN_RANGE_M : AWACS_LOOKUP_RANGE_M;
         const rawSigma = (ac.obj.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (ac.obj.storesRcsM2 ?? 0);
         const rcsScale = clamp(Math.pow(Math.max(0.5, rawSigma) / 5.5, 0.25), 0.55, 1.45);
-        const ecmScale = 10 ** (-(ac.obj.ecmDb ?? 0) / 40);
-        const maxR = baseR * rcsScale * ecmScale;
+        const maxR = baseR * rcsScale;
         if (R > maxR) continue;
         if (horiz > horizonDistanceM(Math.max(50, aw.obj.pos.z), Math.max(20, ac.obj.pos.z), K_RADAR)) continue;
         if (env.los && !lineOfSight(env.los, aw.obj.pos, ac.obj.pos, { k: K_RADAR }).clear) continue;

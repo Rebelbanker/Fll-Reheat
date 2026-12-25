@@ -104,7 +104,7 @@
     { "id": "ripple_interval_prev", "group": "weapons", "name": "Previous ripple interval", "type": "press", "keys": ["Shift+BracketLeft"], "action": "rippleIntervalPrev", "note": "Added with build W1." },
     { "id": "gun_group_next", "group": "weapons", "name": "Next gun group", "type": "press", "keys": ["Semicolon"] },
     { "id": "gun_group_prev", "group": "weapons", "name": "Previous gun group", "type": "press", "keys": ["Shift+Semicolon"] },
-    { "id": "ecm_jammer", "group": "weapons", "name": "Sky Shadow ECM jammer (toggle)", "type": "press", "keys": ["KeyZ"], "action": "ecmJammer" },
+    { "id": "ecm_jammer", "group": "weapons", "name": "Radar jammer (toggle)", "type": "press", "keys": ["KeyZ"], "action": "ecmJammer" },
     { "id": "drop_flare", "group": "weapons", "name": "Drop flare", "type": "press", "keys": ["KeyX"], "action": "dropFlare", "note": "Added with build CM1: one MJU-7 flare from the next of the TSR-2's two flare dispensers (30 in all). It pulls a heat-seeker off you if it is brighter than your engines: at dry power yes, from dead astern in full reheat usually not." },
     { "id": "drop_chaff", "group": "weapons", "name": "Drop chaff", "type": "press", "keys": ["KeyC"], "action": "dropChaff", "note": "Added with build CM1: one RR-170 chaff cartridge (60 in all). A Doppler radar sorts chaff out unless you fly across its beam; a few cartridges then pull it off you." },
 

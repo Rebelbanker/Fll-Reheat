@@ -1,4 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping, UnsignedByteType } from 'three';
+import { getEnvRedBytes } from './textureLoader';
 
 // Shared procedural PBR micro-detail texture maps (bump + roughness) generated deterministically in memory
 // using DataTexture (zero DOM/Canvas dependency so headless Vitest suites and WebGL share identical materials).
@@ -146,6 +147,29 @@ export function armorMaps(): PbrSurfaceMaps {
     roughnessMap: makeGreyTex(rough, N, 2, 2),
   };
   return cachedArmor;
+}
+
+/**
+ * Upgrade cached non-aircraft PBR DataTextures (`navalHullMaps`, `armorMaps`) in-place from preloaded
+ * 2K Nano Banana WebPs before Frame 0 upload. Leaves aircraft & cockpit maps untouched.
+ */
+export function upgradePbrSurfaceTextures(maxAnisotropy = 8): void {
+  const apply = (maps: PbrSurfaceMaps, bumpId: 'naval-hull-bump' | 'armor-bump', roughId: 'naval-hull-rough' | 'armor-rough') => {
+    const b = getEnvRedBytes(bumpId);
+    const r = getEnvRedBytes(roughId);
+    if (b) {
+      maps.bumpMap.image = { data: b.data, width: b.width, height: b.height };
+      maps.bumpMap.anisotropy = Math.min(8, maxAnisotropy);
+      maps.bumpMap.needsUpdate = true;
+    }
+    if (r) {
+      maps.roughnessMap.image = { data: r.data, width: r.width, height: r.height };
+      maps.roughnessMap.anisotropy = Math.min(8, maxAnisotropy);
+      maps.roughnessMap.needsUpdate = true;
+    }
+  };
+  apply(navalHullMaps(), 'naval-hull-bump', 'naval-hull-rough');
+  apply(armorMaps(), 'armor-bump', 'armor-rough');
 }
 
 /** Cold War cockpit crinkle-coat matte black enamel for glareshield coamings and instrument bezels. */

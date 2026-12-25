@@ -42,6 +42,8 @@ export interface WeaponSpec {
   guidance?: { law: 'pn' | 'bang-bang'; navGain: number; maxFlightS: number; minSpeedMs?: number; reliability?: number; maxTargetG?: number };
   warhead?: { type: 'blast-frag' | 'continuous-rod' | 'expanding-rod' | 'blast'; totalMassKg: number; explosiveKgTnt: number; fragments: { count: number; massG: number; speedMs: number }; sprayHalfAngleDeg?: number; submunitions?: number };
   fuze?: { type: 'proximity-ir' | 'proximity-rf' | 'impact' | 'impact-delay'; armingS: number; proximityM?: number; delayS?: number };
+  /** A dispenser for runways, let go module by module in one low pass: what one module holds. */
+  runwayDispenser?: { bomblets: number; bombletKg: number; mines: number };
   pod?: { gimbal: { azDeg: number; elMinDeg: number; elMaxDeg: number }; fovDeg: { wide: number; narrow: number }; laserRangeM: number; daylightOnly: boolean; ecmDb?: number };
   /** The original numbers when a weapon was converted from a Strike Fighters 2 mod (kept so the conversion can be redone). */
   sf2?: Record<string, number | string>;
@@ -186,7 +188,7 @@ export function allowedRackCountsFor(station: StationSpec, weapon: WeaponSpec): 
 
 /** Physical [forward, right, down] local metre offsets around a pylon center for an F-111 BRU-3/A MER / TER.
  *  Cantilevered forward beneath the wing leading edge so heavy 4×/6× racks keep ground CG well ahead of the main gear
- *  and leave the trailing-edge blown flaps unobstructed (just like an F-111 / Tornado BRU-3/A installation). */
+ *  and leave the trailing-edge blown flaps unobstructed (just like an F-111 BRU-3/A installation). */
 function merSlotOffsets(count: number): Vec3Tuple[] {
   if (count === 2) {
     return [

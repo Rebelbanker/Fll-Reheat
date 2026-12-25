@@ -4,6 +4,8 @@ import {
   advanceWar, generateMissions, landSortie, newCampaign, spawnCampaignWorldTargets, NORTH_ROUTE, SOUTH_ROUTE,
   resolveCampaignTurn, CEASEFIRE_HOUR, type CampaignState,
 } from '../src/campaign/engine';
+import { collectScars } from '../src/app/battleScars';
+import { createCampaignSave, parseCampaignSave, serializeCampaignSave } from '../src/campaign/saves';
 import { LiveWar } from '../src/app/liveWar';
 import { groundContent } from '../src/data/ground';
 import { buildStrategicForecast } from '../src/campaign/forecast';
@@ -78,5 +80,29 @@ describe('Operation Northern Watch — 200 NM -> 12 NM & Egilsstaðir HOT -> Rey
     expect(home.elapsedHours).toBeCloseTo(takeoff.elapsedHours + 50 / 60, 3);
     expect(home.score.vehiclesDestroyed).toBe(takeoff.score.vehiclesDestroyed + 1);
     expect(home.war!.readyHour).toBeGreaterThan(home.elapsedHours);
+  });
+
+  it('finds craters and wrecks again on the next flight, until a mended airfield has cleared them away', () => {
+    const takeoff = createCampaignAtStage('stage-3-beachhead', 'normal', 1986);
+    const dry = (): number => 10;
+    const ground = spawnCampaignWorldTargets(takeoff, dry, groundContent().types);
+    const victim = ground.find((g) => g.mobile && g.type.faction === 'soviet' && !g.supplyShuttle)!;
+    victim.destroyed = true;
+    const field = takeoff.airfields.find((a) => a.id === 'BIEG')!;
+    const crater = (x: number, y: number) => ({ pos: { x, y, z: 10 }, r: 7, time: 1 });
+    const scars = collectScars({
+      ground, craters: [crater(field.x, field.y), crater(0, 90_000)], aircraft: [], playerCrash: null, groundAt: dry,
+      fieldAt: (x, y) => (Math.hypot(x - field.x, y - field.y) < 50 ? 'BIEG' : null),
+    });
+    const home = landSortie(takeoff, takeoff, {
+      missionId: 'none', kind: 'GROUND-ATTACK', destroyedUids: [victim.uid, LANDED[0]!], reconConfirmed: false, playerCrashed: false, landedAtAirfield: 'BIKF', airKills: 0, scars,
+    });
+    const next = parseCampaignSave(serializeCampaignSave(createCampaignSave(home))).campaign;
+    expect(next.scars).toHaveLength(3);
+    expect(next.scars!.find((s) => s.u === victim.uid)).toMatchObject({ t: victim.type.id });
+    const later = (hours: number): CampaignState => { const c = structuredClone(next); advanceWar(c, c.elapsedHours + hours, { events: [], impacts: [] }); return c; };
+    const kept = (c: CampaignState) => c.scars!.filter((s) => s.t === 'crater').length;
+    expect(kept(later(4))).toBe(2);
+    expect(kept(later(24))).toBe(1);
   });
 });

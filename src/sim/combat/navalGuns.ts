@@ -1,3 +1,4 @@
+import { jammingLossDb } from '../sensors/jamming';
 import { DEG, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
 import { atmosphere } from '../atmosphere';
 import { K_OPTICAL, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
@@ -671,7 +672,7 @@ export interface NavalThreatTarget {
   q?: Quat;
   team?: 'blue' | 'red';
   damageSpec?: DamageSpec;
-  /** Active X-band ECM jamming power (dB) degrading radar-guided AAA lock & dispersion. */
+  /** Strength of its jammer while switched on (dB), which slows and spreads radar-guided guns. */
   ecmDb?: number;
 }
 
@@ -1233,7 +1234,7 @@ export class NavalGunSystem {
               selectedId = lt.targetId;
               selectedTargetId = lt.targetId;
               selectedIsPlayer = lt.isPlayer;
-              selectedEcmDb = tgt.ecmDb ?? 0;
+              selectedEcmDb = jammingLossDb(tgt.ecmDb, tgt.pos, tgt.vel, ship.pos);
             }
           }
         }

@@ -73,7 +73,7 @@ try {
     check(`clicking "${label}" moves it`, a !== null && a !== b, `${a} -> ${b}`);
   }
   const sys = () => page.evaluate(() => { const c = window.__sf2.systems.cockpit(); return JSON.stringify([c.positions, window.__sf2.systems.steering.mode, window.__sf2.systems.d.autopilot.badge()]); });
-  for (const label of ['Landing lamp', 'Toss bombing: automatic release [Shift+Enter]', 'Pylon to jettison', 'Sky Shadow jammer: off, navigator, on [Z]', 'Navigator drops chaff and flares', 'Chaff and flares per press',
+  for (const label of ['Landing lamp', 'Toss bombing: automatic release [Shift+Enter]', 'Pylon to jettison', 'Jammer: off, navigator, on [Z]', 'Navigator drops chaff and flares', 'Chaff and flares per press',
     'Ice protection [Shift+I]', 'Up-front controller: TACAN, steer home [/]', 'Up-front controller: ILS, steer to the runway [/]', 'Autopilot height hold', 'Emergency gear lowering [G when the gear is jammed]']) {
     const a = await sys();
     await clickAt(label);

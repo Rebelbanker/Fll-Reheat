@@ -59,7 +59,7 @@ export const WORKS = {
   wpn_near: ['NEAR', 'Closest ground target.', 'Shift+Q'],
   sel_jett: ['SEL JETT', 'Drops what hangs on the pylon picked with the PYLON knob.'],
 
-  jammer: ['JAM', 'Sky Shadow jammer pod. OFF; SBY, where the navigator switches it on when a radar locks on; JAM, on all the time. Z switches it on or off.', 'Z'],
+  jammer: ['JAM', 'The jammer built into the aircraft. OFF; SBY, where the navigator switches it on when a radar locks on; JAM, on all the time. Z switches it on or off.', 'Z'],
   cm_auto: ['CMDS', 'AUTO: the navigator drops chaff and flares for you. MAN: only you do.'],
   cm_jett: ['FLR JETT', 'Drops six flares, one after the other.'],
   cm_prog: ['PROGRAM', 'How many cartridges one press of X or C drops: 1 to 4.'],

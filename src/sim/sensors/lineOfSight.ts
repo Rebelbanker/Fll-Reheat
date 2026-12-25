@@ -45,6 +45,7 @@ export interface LosResult {
 export class MaxPyramid {
   readonly levels: Float32Array[] = [];
   readonly dims: Array<[number, number]> = [];
+  private readonly sizes: number[] = [];
 
   /**
    * @param posts heights, row 0 at the north edge, `cols` per row
@@ -87,11 +88,12 @@ export class MaxPyramid {
       w = nw;
       h = nh;
     }
+    this.sizes = this.levels.map((_, level) => stepM * 2 ** level);
   }
 
   /** Block size in metres at a level. */
   size(level: number): number {
-    return this.stepM * 2 ** level;
+    return this.sizes[level]!;
   }
 
   /** The block (column, row) containing a point at a level, or null outside the grid. */

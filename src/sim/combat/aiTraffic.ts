@@ -33,7 +33,7 @@ export interface AiFlightSpawn {
   rtbAirfieldId?: string;
   /** Optional visual-range base operations (arrival/departure runway traffic at airfield). */
   baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
-  /** Optional Close Air Support role for Su-25 / Mi-24V / post-relief Tornado GR.1 flights. */
+  /** Optional Close Air Support role for Su-25 / Mi-24V / post-relief TSR-2 flights. */
   casRole?: AiCasRole;
 }
 
@@ -374,8 +374,9 @@ export function buildCampaignAirTraffic(opts: {
     add('f-15c', 'blue', '57th FIS CAP', 'EAGLE 1', 390, 95_000, 80_000, 45, 90_000, 7600, 20_000);
     add('f-15c', 'blue', '57th FIS CAP Wing', 'EAGLE 2', 390, 94_100, 79_300, 45, 90_000, 7720, 19_400);
     if (opts.hostilitiesOpen && opts.eastContested) {
-      add('tornado-gr1', 'blue', 'Allied CAS Strike Lead', 'DAGGER 1', 360, opts.objectivePos.x - 14_000, opts.objectivePos.y + 4_000, 85, 42_000, 950, 4_000, { casRole: 'fixed-wing' });
-      add('tornado-gr1', 'blue', 'Allied CAS Strike Wing', 'DAGGER 2', 360, opts.objectivePos.x - 15_200, opts.objectivePos.y + 2_200, 85, 42_000, 1020, 3_200, { casRole: 'fixed-wing' });
+      // A second TSR-2 squadron, sent from Britain with the relief: its losses are not the player's squadron's.
+      add('tsr2', 'blue', 'Allied CAS Strike Lead', 'DAGGER 1', 360, opts.objectivePos.x - 14_000, opts.objectivePos.y + 4_000, 85, 42_000, 950, 4_000, { casRole: 'fixed-wing' });
+      add('tsr2', 'blue', 'Allied CAS Strike Wing', 'DAGGER 2', 360, opts.objectivePos.x - 15_200, opts.objectivePos.y + 2_200, 85, 42_000, 1020, 3_200, { casRole: 'fixed-wing' });
     }
   } else {
     // Short-legged, so they stay nearer home than the Eagles will.

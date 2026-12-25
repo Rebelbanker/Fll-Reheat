@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { ICELAND_BRIDGES } from '../src/campaign/bridgeSites';
 import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
 import {
-  Engagement, WingmanDirector, flatWorld, loadoutEffect, startAirborne,
+  Engagement, SIM_DT, WingmanDirector, flatWorld, loadoutEffect, makeBridgeTargets, startAirborne,
   targetDataFromAircraft, trimThrottle,
   type BattleEnvironment, type GroundTarget, type WingmanWaypoint,
 } from '../src/sim';
@@ -109,5 +110,38 @@ describe('Wingman Behaviour — Agreed Waypoints, Doctrinal Weapons & TSR-2 Low-
     };
     expect(calls(218)).toContain('Contrail, 6 o');
     expect(calls(275)).not.toContain('Contrail');
+  });
+
+  it('3. Runs in low at the bridge he was sent to drop, although a bridge belongs to nobody', () => {
+    const { sim, eng, wm } = setupFlight('strike-lgb', 0, 0, 100, 0, 250);
+    const bridge = makeBridgeTargets([ICELAND_BRIDGES[0]!], () => 0)[0]!;
+    eng.strike.addGround([{ ...bridge, uid: 'briefed', pos: { x: 0, y: 32_000, z: 0 } }]);
+    wm.setRoute([
+      { code: 'IP', label: 'Initial Point', kind: 'ip', x: 0, y: 8_000, altitudeFt: 500 },
+      { code: 'TGT', label: 'Bridge', kind: 'target', x: 0, y: 32_000, altitudeFt: 500 },
+      { code: 'EGR', label: 'Out', kind: 'egress', x: 15_000, y: 20_000, altitudeFt: 500 },
+    ]);
+    wm.spawnInFormation(sim.state);
+    flyWith(wm, eng, sim.state, 45, () => 0, true);
+    expect(wm.state.targetId).toBe('briefed');
+    expect(32_000 - wm.state.pos.y).toBeGreaterThan(14_000);
+    expect(wm.state.aglM).toBeLessThan(110);
+  });
+
+  it('4. Lightnings covering the TSR-2 draw Su-27s after them and come through it', { timeout: 30_000 }, () => {
+    const { sim, eng } = setupFlight('strike-lgb', 0, 0, 100, 0, 250);
+    const add = (id: string, side: 'blue' | 'red', x: number, y: number, z: number, headingRad: number) => eng.addTarget(
+      targetDataFromAircraft(aircraftById(id), 450, id), { px: x, py: y, headingRad, legM: 200_000, turnRadiusM: 6_000, z, right: true },
+      100_000, side, side === 'blue' ? { weaponIdOverride: 'aim-9l', escortPlayer: true } : undefined,
+    );
+    const cover = [0, 900].map((x) => add('lightning-f6', 'blue', x, -1_500, 3_000, 0));
+    const flankers = [0, 900].map((x) => add('su-27s', 'red', x, 48_000, 5_000, Math.PI));
+    const chased = new Set<string>();
+    for (let i = 0; i < 120 / SIM_DT; i++) {
+      eng.step(SIM_DT);
+      for (const f of flankers) if (cover.some((c) => c.id === f.fighterAi!.targetId)) chased.add(f.id);
+    }
+    expect(chased.size).toBeGreaterThan(0);
+    expect(cover.filter((c) => c.down || c.fall)).toHaveLength(0);
   });
 });

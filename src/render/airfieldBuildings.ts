@@ -1,11 +1,12 @@
-import { BufferAttribute, BufferGeometry, Color, Group, Mesh } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, LinearFilter, Mesh, RGBAFormat, UnsignedByteType } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
-import { abs, attribute, clamp, float, floor, fract, fwidth, max, min, mix, normalWorldGeometry, positionWorld, sin, smoothstep, step, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, clamp, dFdx, dFdy, float, floor, fract, fwidth, max, min, mix, normalWorldGeometry, positionWorld, sin, smoothstep, step, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { bearingVector, buildingRing, type AirfieldBuilding, type AirfieldLayout } from '../world/airfieldLayout';
 import { shareGroundLight } from './airfieldGround';
 import { SKY_LIGHT } from './sky';
+import { getEnvTexture } from './textureLoader';
 import { climateTslUniforms } from './tsl/climateNodes';
-import { gnoise2Node, hash21Node, type TslVal } from './tsl/noiseNodes';
+import { gnoise2Node, hash21Node, texSampleGrad, type TslVal } from './tsl/noiseNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
 
 // The hangars, shelters, towers and terminals of an airfield, from its layout: one mesh per airfield, shaped here and detailed in the shader
@@ -26,6 +27,20 @@ export function updateAirfieldBuildings(): void {
 
 function makeMaterial(): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({ roughness: 0.8, metalness: 0.05 });
+  const archColorTex = getEnvTexture('arch-atlas-color');
+  const archDetailTex = getEnvTexture('arch-atlas-detail');
+  const fallbackColor = new DataTexture(new Uint8Array([199, 199, 199, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  fallbackColor.minFilter = LinearFilter;
+  fallbackColor.magFilter = LinearFilter;
+  fallbackColor.needsUpdate = true;
+  const fallbackDet = new DataTexture(new Uint8Array([128, 128, 200, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  fallbackDet.minFilter = LinearFilter;
+  fallbackDet.magFilter = LinearFilter;
+  fallbackDet.needsUpdate = true;
+  const archColNode = texture(archColorTex ?? fallbackColor);
+  const archDetNode = texture(archDetailTex ?? fallbackDet);
+  const hasArch = archColorTex && archDetailTex ? 1.0 : 0.0;
+
   const paint = varying(attribute('aPaint', 'vec3')) as unknown as TslVal;
   const face = varying(attribute('aFace', 'vec4')) as unknown as TslVal; // metres along the face, metres up, what covers it, width of one door
   const u = face.x;
@@ -34,6 +49,24 @@ function makeMaterial(): MeshStandardNodeMaterial {
   const p = positionWorld;
   const grime = gnoise2Node(vec2(u.div(3.7).add(p.x.div(41.0)), v.div(6.0)) as unknown as TslVal);
   const streak = gnoise2Node(vec2(u.div(0.8), v.div(14.0)) as unknown as TslVal);
+  // Height-driven foundation ground-splash damp/mud trim (0..1.6 m) + eave drip weathering
+  const groundSplash = float(1.0).sub(smoothstep(0.0, 1.6, v.add(grime.sub(0.5).mul(0.55)))).mul(float(1.0).sub(is(FACE.roof)));
+  const splashShade = float(1.0).sub(groundSplash.mul(0.30));
+
+  const archBaseUv = vec2(u.add(p.x.mul(0.13)), v).div(6.0);
+  const archDx = dFdx(archBaseUv).mul(0.46);
+  const archDy = dFdy(archBaseUv).mul(0.46);
+  const sampleArch = (texNode: ReturnType<typeof texture>, qx: number, qy: number): TslVal => {
+    const qUv = vec2(qx * 0.5 + 0.02, qy * 0.5 + 0.02).add(fract(archBaseUv).mul(0.46));
+    return texSampleGrad(texNode, qUv, archDx, archDy);
+  };
+  const archRibCol = sampleArch(archColNode, 0, 0).rgb;
+  const archConcCol = sampleArch(archColNode, 1, 0).rgb;
+  const archRoofCol = sampleArch(archColNode, 1, 1).rgb;
+  const archRibDet = sampleArch(archDetNode, 0, 0);
+  const archConcDet = sampleArch(archDetNode, 1, 0);
+  const archRoofDet = sampleArch(archDetNode, 1, 1);
+
   const line = (d: TslVal, half: number, pix: TslVal): TslVal => clamp(float(half).sub(abs(d)).div(max(pix, 0.001)).add(0.5), 0.0, 1.0).mul(min(float(1.0), float(half * 2).div(max(pix, 0.001))));
   const pu = fwidth(u);
   const pv = fwidth(v);
@@ -41,22 +74,25 @@ function makeMaterial(): MeshStandardNodeMaterial {
   // Ribs a third of a metre apart: seen close up, gone when they are finer than the picture.
   const rib = sin(u.mul(2 * Math.PI / 0.33)).mul(0.5).add(0.5);
   const ribShade = mix(float(1.0), mix(0.80, 1.06, rib), float(1.0).sub(smoothstep(0.06, 0.16, pu)));
-  const iron = paint.mul(ribShade).mul(mix(0.80, 1.05, grime)).mul(mix(0.88, 1.04, streak));
+  const ironAtlas = mix(vec3(1.0), clamp(archRibCol.div(0.78), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRibDet.a)), hasArch);
+  const iron = paint.mul(ironAtlas).mul(ribShade).mul(mix(0.80, 1.05, grime)).mul(mix(0.88, 1.04, streak)).mul(splashShade);
   // Doors in leaves of about 6 m, a small window row high up in each, a gap of shadow between them.
   const leafM = max(face.w, 1.0);
   const leaf = u.div(leafM);
   const leafTone = hash21Node(vec2(floor(leaf), float(3.0)) as unknown as TslVal);
   const seam = line(fract(leaf.add(0.5)).sub(0.5).mul(leafM), 0.09, pu);
   const pane = step(abs(fract(leaf).sub(0.5)), 0.3).mul(step(4.2, v)).mul(step(v, 5.3));
-  const doorCol = paint.mul(mix(0.82, 1.02, leafTone)).mul(ribShade).mul(mix(0.85, 1.05, grime)).mul(float(1.0).sub(seam.mul(0.75))).mul(float(1.0).sub(line(v.sub(0.1), 0.14, pv).mul(0.6)));
+  const doorCol = paint.mul(ironAtlas).mul(mix(0.82, 1.02, leafTone)).mul(ribShade).mul(mix(0.85, 1.05, grime)).mul(splashShade).mul(float(1.0).sub(seam.mul(0.75))).mul(float(1.0).sub(line(v.sub(0.1), 0.14, pv).mul(0.6)));
   // Office windows in bands, one to a storey.
   const cell = vec2(u.div(2.4), v.sub(0.9).div(3.0)) as unknown as TslVal;
   const f = fract(cell);
   const window = step(abs(f.x.sub(0.5)), 0.36).mul(step(abs(f.y.sub(0.42)), 0.24)).mul(step(0.0, cell.y));
   const lot = hash21Node(floor(cell).add(vec2(p.x.div(400.0).floor(), 7.0)) as unknown as TslVal);
   const glassCol = mix(vec3(0.02, 0.028, 0.036), vec3(0.06, 0.08, 0.1), lot);
-  const wallCol = paint.mul(mix(0.80, 1.05, grime)).mul(mix(0.90, 1.03, streak));
-  const roofCol = paint.mul(mix(0.76, 1.06, gnoise2Node(vec2(u.div(5.0), v.div(5.0)) as unknown as TslVal))).mul(float(1.0).sub(line(fract(u.div(6.0)).sub(0.5).mul(6.0), 0.06, pu).mul(0.35)));
+  const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(0.76), vec3(0.55), vec3(1.38)).mul(mix(0.80, 1.08, archConcDet.a)), hasArch);
+  const wallCol = paint.mul(concAtlas).mul(mix(0.80, 1.05, grime)).mul(mix(0.90, 1.03, streak)).mul(splashShade);
+  const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(0.74), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRoofDet.a)), hasArch);
+  const roofCol = paint.mul(roofAtlas).mul(mix(0.76, 1.06, gnoise2Node(vec2(u.div(5.0), v.div(5.0)) as unknown as TslVal))).mul(float(1.0).sub(line(fract(u.div(6.0)).sub(0.5).mul(6.0), 0.06, pu).mul(0.35)));
 
   const glazed = window.mul(is(FACE.windows)).add(is(FACE.glass)).add(pane.mul(is(FACE.doors)));
   const bare = wallCol.mul(is(FACE.plain).add(is(FACE.windows))).add(iron.mul(is(FACE.ribbed))).add(doorCol.mul(is(FACE.doors))).add(roofCol.mul(is(FACE.roof)))
@@ -68,7 +104,9 @@ function makeMaterial(): MeshStandardNodeMaterial {
   const wet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
   const col = mix(bare, glassCol, glazed).mul(mix(1.0, 0.78, wet.mul(0.7)));
   mat.colorNode = mix(col, mix(vec3(0.74, 0.81, 0.90), vec3(0.90, 0.93, 0.97), drift), snow);
-  mat.roughnessNode = mix(mix(mix(float(0.86), float(0.55), is(FACE.ribbed).add(is(FACE.doors))), float(0.14), glazed), float(0.6), snow);
+  const atlasRough = mix(archConcDet.b, mix(archRibDet.b, archRoofDet.b, is(FACE.roof)), max(is(FACE.ribbed).add(is(FACE.doors)), is(FACE.roof)));
+  const baseRough = mix(mix(float(0.86), float(0.55), is(FACE.ribbed).add(is(FACE.doors))), atlasRough, hasArch);
+  mat.roughnessNode = mix(mix(baseRough, float(0.14), glazed), float(0.6), snow);
   mat.metalnessNode = mix(float(0.03), float(0.25), is(FACE.ribbed).mul(float(1.0).sub(snow)));
   const lamp = step(0.45, lot).mul(window).mul(is(FACE.windows)).add(is(FACE.glass).mul(0.25)).add(pane.mul(is(FACE.doors)).mul(step(0.5, leafTone)).mul(0.7));
   mat.emissiveNode = vec3(1.15, 0.84, 0.46).mul(lamp).mul(night).mul(1.1);

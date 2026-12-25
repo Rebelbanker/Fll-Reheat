@@ -3259,7 +3259,7 @@
 "panel": "conR",
 "u": -0.095,
 "v": 0.166,
-"label": "Sky Shadow jammer: off, navigator, on [Z]",
+"label": "Jammer: off, navigator, on [Z]",
 "action": "do:jammerSwitch",
 "states": [
 "OFF",

@@ -1,6 +1,7 @@
 import type { GeoOrigin } from './geo';
 import { findSynopticHour, makeSynopticModel, sampleSynoptic, steeringAt, synopticScene, type SynopticModel, type SynopticSample } from './synoptic';
 import { DEG, clamp, lerp, smoothstep } from './vec';
+import { THERMAL_REACH_M, jetStreamWind } from './windLayers';
 
 // The weather of one flight as a picture: the big moving weather of synoptic.ts at one hour, drawn onto a 1,400 km x 900 km grid that the
 // simulation and the graphics card both read. During the flight the whole picture is carried along at the speed of the weather system over
@@ -61,6 +62,9 @@ export interface WeatherMapSample {
   veerDeg: number;
   /** Air temperature at sea level, Celsius. */
   tempC: number;
+  /** The jet-stream wind over the place (at JET_CORE_M), m/s east and north. */
+  jetE: number;
+  jetN: number;
   /** 1 where the weather is the chosen take-off weather, 0 where the map alone decides. */
   anchorShare: number;
 }
@@ -87,6 +91,8 @@ export interface WeatherMap {
   readonly data: Uint8Array;
   /** For the simulation only, four signed bytes a texel: wind east and north (m/s times 3), temperature (Celsius times 6), anchor share times 127. */
   readonly air: Int8Array;
+  /** For the simulation only, two signed bytes a texel: the jet-stream wind, east and north (m/s times 1.6). */
+  readonly jet: Int8Array;
 }
 
 /** The lightest wind a weather may have, m/s: a dead calm would leave the local wind nothing to be measured against. */
@@ -157,6 +163,29 @@ export function generateWeatherMap(opts: WeatherMapOptions): WeatherMap {
     }
   }
 
+  // The jet stream follows the change from warm to cold air across the map.
+  const jet = new Int8Array(WX_MAP_W * WX_MAP_H * 2);
+  const cellE = WX_MAP_SPAN_E / WX_MAP_W;
+  const cellN = WX_MAP_SPAN_N / WX_MAP_H;
+  const stepC = Math.round(THERMAL_REACH_M / cellE);
+  const stepR = Math.round(THERMAL_REACH_M / cellN);
+  const tempAt = (row: number, col: number) => air[(row * WX_MAP_W + col) * 4 + 2]! / 6;
+  for (let row = 0; row < WX_MAP_H; row++) {
+    const r0 = Math.max(row - stepR, 0);
+    const r1 = Math.min(row + stepR, WX_MAP_H - 1);
+    for (let col = 0; col < WX_MAP_W; col++) {
+      const c0 = Math.max(col - stepC, 0);
+      const c1 = Math.min(col + stepC, WX_MAP_W - 1);
+      const i = row * WX_MAP_W + col;
+      const w = jetStreamWind(
+        air[i * 4]! / 3, air[i * 4 + 1]! / 3,
+        (tempAt(row, c1) - tempAt(row, c0)) / ((c1 - c0) * cellE), (tempAt(r1, col) - tempAt(r0, col)) / ((r1 - r0) * cellN),
+      );
+      jet[i * 2] = toSigned(w.east * 1.6);
+      jet[i * 2 + 1] = toSigned(w.north * 1.6);
+    }
+  }
+
   const drift = steeringAt(scene, anchorE, anchorN);
   return {
     width: WX_MAP_W,
@@ -175,6 +204,7 @@ export function generateWeatherMap(opts: WeatherMapOptions): WeatherMap {
     baseWindFromDeg,
     data,
     air,
+    jet,
   };
 }
 
@@ -217,6 +247,13 @@ export function sampleWeatherMap(
     return p * (1 - fy) + q * fy;
   };
 
+  const j = map.jet;
+  const bilerpJet = (ch: number) => {
+    const p = j[i00 / 2 + ch]! * (1 - fx) + j[i10 / 2 + ch]! * fx;
+    const q = j[i01 / 2 + ch]! * (1 - fx) + j[i11 / 2 + ch]! * fx;
+    return p * (1 - fy) + q * fy;
+  };
+
   const cover = bilerp(0);
   const precip = bilerp(1);
   const puff = bilerp(2);
@@ -227,7 +264,7 @@ export function sampleWeatherMap(
   const veerDeg = ((((Math.atan2(-windE, -windN) / DEG - map.baseWindFromDeg) % 360) + 540) % 360) - 180;
   // Keep dry skies crisp; only thicken atmospheric haze appreciably inside precipitation & low overcast fronts.
   const hazeFactor = clamp(0.60 + cover * 0.32 + precip * 1.55, 0.58, 2.45);
-  return { cover, precip, puff, highCover, windFactor, hazeFactor, veerDeg, tempC: bilerpAir(2) / 6, anchorShare: bilerpAir(3) / 127 };
+  return { cover, precip, puff, highCover, windFactor, hazeFactor, veerDeg, tempC: bilerpAir(2) / 6, jetE: bilerpJet(0) / 1.6, jetN: bilerpJet(1) / 1.6, anchorShare: bilerpAir(3) / 127 };
 }
 
 /** Plain-English local meteorological condition for a place. With a temperature it says snow where it is cold enough. */

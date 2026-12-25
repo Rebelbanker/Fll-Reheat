@@ -23,6 +23,7 @@ import { DamageView } from './damageView';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { MissileTrailSystem } from './missileTrail';
 import { AIRCRAFT_LOD, chooseUnitTier, dotRangeM, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
+import type { SmokeWind } from './smokeWind';
 import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 
 // What the engagement looks like (build W3 + documentary DCS VFX upgrade):
@@ -211,13 +212,13 @@ export class CombatView {
   /** Shared HDR smoke & glow particle sink for theater/battlefield atmosphere effects. */
   readonly effects: {
     glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => void;
-    smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number) => void;
+    smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number, riseMs?: number) => void;
   };
 
   constructor(private readonly envMap: Texture | null, private readonly maxAnisotropy: number) {
     const fxSink = {
       glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => this.glow.add(p, nowS, life, size, k),
-      smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number) => this.smoke.add(p, nowS, life, size, shade),
+      smoke: (p: Vector3, nowS: number, life: number, size: number, shade: number, riseMs = 0) => this.smoke.add(p, nowS, life, size, shade, 0, riseMs, 0),
       detonate: (p: Vector3, nowS: number, radiusM: number, water: boolean, onGround: boolean, preset: import('./explosionFx').ExplosionPreset) => {
         this.explosions.detonate({
           pos: p, nowS, radiusM, water, onGround, preset,
@@ -292,6 +293,12 @@ export class CombatView {
   setStrike(strike: Strike): void {
     this.strikeView.setStrike(strike);
     this.resetTargets();
+  }
+
+  /** The wind that carries all smoke and missile trails. */
+  setSmokeWind(wind: SmokeWind, groundAt: (x: number, y: number) => number): void {
+    this.smoke.wind = this.vapour.wind = this.missileTrails.wind = wind;
+    this.strikeView.setSmokeWind(wind, groundAt);
   }
 
   setDrawnLift(fn: (x: number, y: number) => number): void {

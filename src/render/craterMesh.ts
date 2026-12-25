@@ -1,0 +1,79 @@
+import { BufferAttribute, BufferGeometry, Mesh, MeshLambertMaterial, Quaternion, Vector3 } from 'three';
+
+// Bomb craters and burnt ground (ADR-078), drawn alike in the flight that makes them and in the flights after it.
+
+export const UP = new Vector3(0, 1, 0);
+export const SCORCH = new MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+/** Something repeatable in 0..1 for the i-th spoke. */
+export const jag = (i: number, k: number): number => {
+  const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+/** How far the earth was thrown along the i-th of `n` spokes, 0..1: broad lobes with a little raggedness, no star of thin points. */
+const reach = (i: number, n: number): number => {
+  const j = (k: number): number => jag((i + k + n) % n, 1);
+  return 0.35 * j(0) + 0.2 * (j(-1) + j(1)) + 0.125 * (j(-2) + j(2));
+};
+
+/**
+ * A bomb crater of radius 1: a dark hole, a rim of thrown-up earth and burnt streaks running out from it, fading into the ground.
+ * `deep` false: only the burnt ground, for under a wreck.
+ * `paved`: through a runway, with broken and lifted concrete round the hole.
+ */
+function scorchGeometry(deep: boolean, paved = false): BufferGeometry {
+  const N = 40;
+  // radius, height, red, green, blue, opacity
+  const rings: Array<[number, number, number, number, number, number]> = paved
+    ? [[0, 0.02, 0.010, 0.009, 0.008, 1], [0.6, 0.02, 0.014, 0.012, 0.010, 1], [0.9, 0.06, 0.09, 0.083, 0.072, 1], [1.1, 0.12, 0.17, 0.16, 0.142, 1],
+      [1.5, 0.04, 0.13, 0.122, 0.108, 0.95], [1.9, 0.02, 0.10, 0.094, 0.083, 0]]
+    : deep
+    ? [[0, 0.02, 0.012, 0.011, 0.010, 0.97], [0.55, 0.02, 0.018, 0.016, 0.014, 0.96], [0.86, 0.05, 0.05, 0.042, 0.033, 0.95],
+      [1.05, 0.13, 0.10, 0.083, 0.062, 0.94], [1.35, 0.04, 0.062, 0.052, 0.041, 0.8], [2.1, 0.02, 0.06, 0.051, 0.041, 0.4], [3.4, 0.02, 0.06, 0.051, 0.041, 0]]
+    : [[0, 0.02, 0.014, 0.013, 0.012, 0.92], [0.7, 0.02, 0.02, 0.018, 0.016, 0.85], [1.2, 0.02, 0.028, 0.025, 0.022, 0.5], [2, 0.02, 0.03, 0.027, 0.023, 0]];
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  rings.forEach(([r, y, cr, cg, cb, o], k) => {
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      // The same spokes on every ring, longer the further out, so that no ring crosses the next.
+      const wob = 1 + (reach(i, N) - 0.5) * Math.min(0.9, Math.max(0.12, (r - 0.9) * 0.55));
+      pos.push(Math.sin(a) * r * wob, y * (r < 0.8 ? 1 : 0.7 + 0.6 * jag(i, 3)), Math.cos(a) * r * wob);
+      const tone = r < 0.8 ? 1 : 0.8 + 0.4 * jag(i, k + 20);
+      col.push(cr * tone, cg * tone, cb * tone, o * (r > 1.5 ? 0.6 + 0.7 * reach(i, N) : 1));
+    }
+  });
+  for (let k = 0; k + 1 < rings.length; k++) {
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      idx.push(k * N + i, (k + 1) * N + i, (k + 1) * N + j, k * N + i, (k + 1) * N + j, k * N + j);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(col), 4));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+export const CRATER_GEO = scorchGeometry(true);
+/** A hole in a runway. The runway is drawn up to 0.4 m above the ground and pulled towards the eye (airfield.ts), so this has to be more so. */
+export const PAVED_GEO = scorchGeometry(true, true);
+export const PAVED_UP_M = 0.45;
+export const PAVED_ORDER = 8;
+export const RUBBLE = SCORCH.clone();
+RUBBLE.polygonOffsetFactor = -12;
+RUBBLE.polygonOffsetUnits = -30;
+export const BURN_GEO = scorchGeometry(false);
+
+/** A fresh crater for the flight that makes it: the same as the next flight will see. Stands at the ground, tilted with `up`. */
+export function makeCrater(radiusM: number, spin: number, up: Vector3, paved = false): Mesh {
+  const m = new Mesh(paved ? PAVED_GEO : CRATER_GEO, paved ? RUBBLE : SCORCH);
+  m.scale.setScalar(radiusM);
+  m.quaternion.setFromUnitVectors(UP, up).multiply(new Quaternion().setFromAxisAngle(UP, spin));
+  m.renderOrder = paved ? PAVED_ORDER : 1;
+  return m;
+}

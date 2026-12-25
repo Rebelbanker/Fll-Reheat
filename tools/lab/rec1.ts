@@ -29,7 +29,7 @@ function flyLive(c: CampaignState, rep: SortieReport): CampaignState {
   while (next.status === 'active' && next.elapsedHours < to - 1e-6) next = runClock(next, to).state;
   return next;
 }
-type P = { name: string; kills: [number, number]; loseP: number; pick: (ms: GeneratedMission[], c: CampaignState, r: Rng) => GeneratedMission };
+type P = { name: string; repairH?: number; kills: [number, number]; loseP: number; pick: (ms: GeneratedMission[], c: CampaignState, r: Rng) => GeneratedMission };
 const cat = (m: GeneratedMission) => m.id.includes('-cas-') ? 'column' : m.id.includes('-log-') ? 'trucks' : m.id.includes('bridge') ? 'bridge' : m.id.includes('-oca-') ? 'airfield' : m.id.includes('-sead-') ? 'sead' : m.id.includes('-lib-') ? 'liberation' : m.focusId === 'tf-deso' ? (m.title.includes('Gunfire') ? 'gunfire' : 'landing-ships') : m.focusId === 'tf-kug' ? 'missile-ships' : m.focusId === 'tf-kpug' ? 'carrier-group' : m.focusId === 'tf-supply' ? 'supply-ships' : m.kind;
 const rnd = (ms: GeneratedMission[], _c: CampaignState, r: Rng) => ms[Math.min(ms.length - 1, Math.floor(r.next() * ms.length))]!;
 const pref = (...ks: string[]) => (ms: GeneratedMission[], c: CampaignState, r: Rng) => { for (const k of ks) { const a = ms.filter((m) => cat(m) === k); if (a.length) return k === 'column' ? a.sort((x, y) => x.targetX - y.targetX)[0]! : a[0]!; } return rnd(ms, c, r); };
@@ -43,15 +43,21 @@ const PS: P[] = [
   { name: 'only airfields', ...avg, pick: pref('airfield') }, { name: 'only sead', ...avg, pick: pref('sead') },
   { name: 'only bridges', ...avg, pick: pref('bridge') }, { name: 'only trucks', ...avg, pick: pref('trucks', 'supply-ships') },
   { name: 'kiev then smart', ...avg, pick: (ms, c, r) => (c.taskForces.some((t) => t.ships.some((u) => u.typeId === 'ship-kiev' && !u.destroyed)) ? pref('carrier-group', 'landing-ships', 'column') : smart)(ms, c, r) },
+  // Runway strikes (ADR-080): 'jp' is the low JP233 run (longer closure, more jets lost), 'lgb' four Paveways from height.
+  { name: 'runway jp then smart', ...avg, loseP: 0.3, repairH: 9.5, pick: (ms, c, r) => (c.squadron.roster && c.turn % 3 === 0 ? pref('airfield', 'landing-ships', 'column') : smart)(ms, c, r) },
+  { name: 'runway lgb then smart', ...avg, repairH: 4.5, pick: (ms, c, r) => (c.turn % 3 === 0 ? pref('airfield', 'landing-ships', 'column') : smart)(ms, c, r) },
+  { name: 'one runway strike', ...avg, loseP: 0, repairH: 12, kills: [0, 0], pick: (ms, c, r) => pref('airfield')(ms, c, r) },
+  { name: 'only runway jp', ...avg, loseP: 0.3, repairH: 9.5, pick: pref('airfield') }, { name: 'only runway lgb', ...avg, repairH: 4.5, pick: pref('airfield') },
   { name: 'only carrier', ...avg, pick: pref('carrier-group') }, { name: 'good smart', kills: [3, 7], loseP: 0.05, pick: smart },
 ];
 function fly(c: CampaignState, m: GeneratedMission, p: P, r: Rng): SortieReport {
-  const n = p.kills[0] + Math.floor(r.next() * (p.kills[1] - p.kills[0] + 1));
+  const n = p.name === 'one runway strike' && m.kind === 'AIRFIELD-STRIKE' && c.score.airfieldsDisabled === 0 ? 1 : p.kills[0] + Math.floor(r.next() * (p.kills[1] - p.kills[0] + 1));
   const pool = [...c.taskForces.filter((t) => t.id === m.focusId).flatMap((t) => t.ships), ...c.formations.filter((f) => f.id === m.focusId).flatMap((f) => f.units)].filter((u) => !u.destroyed);
   const lost = r.next() < p.loseP;
   const b = m.id.includes('bridge') && n > 0 ? c.fronts.map((f) => bridgeAhead(c, f)).find((x) => x && m.id.endsWith(x.site.id)) : null;
   if (m.kind === 'AIRFIELD-STRIKE') pool.sort((a, x) => Number(x.typeId === 'runway') - Number(a.typeId === 'runway'));
-  return { missionId: m.id, kind: m.kind, focusId: m.focusId, destroyedUids: c.hostilitiesOpen ? pool.slice(0, n).map((u) => u.uid) : [], reconConfirmed: m.kind === 'RECON' && n > 0, destroyedAirIds: [], playerCrashed: lost, landedAtAirfield: lost ? null : 'BIKF', airKills: 0, wingmanFlew: true, wingmanKills: 0, wingmanLost: r.next() < p.loseP / 2, sortieDurationS: 2400, bridgesDropped: b ? [{ id: b.site.id, gapAtM: 20 }] : [], bridgeDamage: {} } as unknown as SortieReport;
+  const cut = m.kind === 'AIRFIELD-STRIKE' && p.repairH ? pool[0] : undefined; // a runway run hits the runway and at most one thing more
+  return { missionId: m.id, kind: m.kind, focusId: m.focusId, ...(cut ? { runwayRepairH: { [cut.uid]: p.repairH! } } : {}), destroyedUids: c.hostilitiesOpen ? pool.slice(0, cut ? Math.min(2, n) : n).map((u) => u.uid) : [], reconConfirmed: m.kind === 'RECON' && n > 0, destroyedAirIds: [], playerCrashed: lost, landedAtAirfield: lost ? null : 'BIKF', airKills: 0, wingmanFlew: true, wingmanKills: 0, wingmanLost: r.next() < p.loseP / 2, sortieDurationS: 2400, bridgesDropped: b ? [{ id: b.site.id, gapAtM: 20 }] : [], bridgeDamage: {} } as unknown as SortieReport;
 }
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1];
 const tempo = (arg('tempo') ?? 'standard') as never; const diff = (arg('diff') ?? 'normal') as never; const N = Number(arg('n') ?? 20);

@@ -9,6 +9,7 @@ import {
   Texture,
   UnsignedByteType,
 } from 'three';
+import { getEnvTexture } from './textureLoader';
 
 // Procedural PBR botanical atlas generated once at startup (zero external assets, single-file bundle safe).
 // Layout (Three.js UV with flipY = true):
@@ -28,7 +29,7 @@ export interface FloraAtlas {
   /** sRGB albedo with crisp botanical alpha cutout and RGB edge bleed (prevents black fringes on mipmaps). */
   colorTex: Texture;
   /** Tangent-space normal map (RG) + baked botanical cavity/AO (B) + translucency mask (A). */
-  detailTex: DataTexture;
+  detailTex: Texture;
 }
 
 let cachedAtlas: FloraAtlas | null = null;
@@ -348,6 +349,12 @@ function bleedTransparentRgb(data: Uint8ClampedArray, size: number): void {
 
 /** Build shared cached procedural botanical atlas (1024x1024). */
 export function getFloraAtlas(): FloraAtlas {
+  const preColor = getEnvTexture('flora-color');
+  const preDetail = getEnvTexture('flora-detail');
+  if (preColor && preDetail) {
+    cachedAtlas = { colorTex: preColor, detailTex: preDetail };
+    return cachedAtlas;
+  }
   if (cachedAtlas) return cachedAtlas;
   if (typeof document === 'undefined') {
     cachedAtlas = makeFallbackAtlas();

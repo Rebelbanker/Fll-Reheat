@@ -46,6 +46,9 @@ export interface FightResult {
   losses: Loss[];
   aircraft: AircraftRecord[];
   closestKm: number;
+  /** Seconds enemy fighters spent on blue's fighters, and on the TSR-2, added up. */
+  busyS: number;
+  onStrikeS: number;
   tracks: TrackPoint[];
 }
 
@@ -67,7 +70,7 @@ function addElement(eng: Engagement, e: LabElement, rng: Rng): void {
     const t = eng.addTarget(
       targetData(e.type, `${e.side === 'blue' ? 'BLUE' : 'RED'} ${i + 1}`, e.speedKt),
       { px, py, headingRad: heading, legM: 200_000, turnRadiusM: 6000, z: alt, right: true },
-      100_000, e.side, e.type === 'lightning-f6' ? { weaponIdOverride: 'aim-9l' } : undefined,
+      100_000, e.side, e.type === 'lightning-f6' ? { weaponIdOverride: 'aim-9l', escortPlayer: e.escort } : undefined,
     );
     const ai = t.fighterAi;
     if (!ai) throw new Error(`${e.type} has no AI on the ${e.side} side in today's game`);
@@ -127,7 +130,7 @@ export function runFight(sc: LabScenario, seed: number, recordTracks = false): F
   const seenMissiles = new Map<MissileInFlight, Shot>();
   const res: FightResult = {
     scenario: sc.id, seed, endS: sc.durationS, firstContactS: { blue: null, red: null }, shots: [], gunBursts: { blue: 0, red: 0 },
-    losses: [], aircraft: [], closestKm: Infinity, tracks: [],
+    losses: [], aircraft: [], closestKm: Infinity, busyS: 0, onStrikeS: 0, tracks: [],
   };
   const lost = new Set<string>();
   const lose = (id: string, t: number, how: string) => {
@@ -196,6 +199,10 @@ export function runFight(sc: LabScenario, seed: number, recordTracks = false): F
       s.n++;
       s.fuelUsedKg = s.fuel0 - (tgt ? tgt.fighterAi!.fuelKg : sim.state.fuelKg);
       const ai = tgt?.fighterAi;
+      if (s.side === 'red' && ai?.targetId) {
+        if (ai.targetId === PLAYER) res.onStrikeS += 0.1;
+        else res.busyS += 0.1;
+      }
       if (ai?.targetId && res.firstContactS[s.side] === null) res.firstContactS[s.side] = t;
       if (recordTracks && i % trackEvery === 0) {
         res.tracks.push({ t: Math.round(t * 10) / 10, id: s.id, x: p.x, y: p.y, altM: p.z, kt: speed, mode: ai?.mode ?? 'scripted' });

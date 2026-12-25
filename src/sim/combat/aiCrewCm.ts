@@ -7,10 +7,12 @@ import type { CombatEvent, CombatTarget, CountermeasureState, MissileInFlight } 
 
 // Pure countermeasure dispensing and AI crew threat-spotting subsystem (extracted from Engagement).
 
-/** Whether a 1986 airframe carries an integrated RWR receiver giving electronic SAM launch warning. */
+/**
+ * Whether a 1986 airframe carries an integrated RWR receiver giving electronic SAM launch warning. The Lightning's is this world's war
+ * fit: a receiver added in a hurry with its flare and chaff dispensers, as the RAF did its Harriers for the Falklands in 1982.
+ */
 export function aircraftHasRwr(aircraftId: string): boolean {
   return aircraftId !== 'yak-38'
-    && aircraftId !== 'lightning-f6'
     && aircraftId !== 'an-12'
     && aircraftId !== 'an-22'
     && aircraftId !== 'mi-8'

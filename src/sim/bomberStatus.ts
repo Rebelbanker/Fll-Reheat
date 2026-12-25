@@ -95,6 +95,7 @@ function shortStoreTag(id: string, name: string): string {
   if (id === 'alarm') return 'ALARM';
   if (id === 'paveway-ii-1000') return 'GBU-16';
   if (id === 'bl755') return 'BL755';
+  if (id === 'jp233') return 'JP233';
   if (id === 'mc-1000') return '1000LB';
   if (id === 'mc-1000-ret') return '1000R';
   if (id === 'aim-9l') return 'AIM-9L';

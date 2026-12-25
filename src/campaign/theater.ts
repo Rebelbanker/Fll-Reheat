@@ -107,7 +107,7 @@ export const DIFFICULTY_PRESETS: readonly DifficultyPreset[] = [
   {
     id: 'veteran',
     label: 'Veteran',
-    blurb: 'Aggressive Soviet interceptors and ambush SAM sites; low-level TFR, Sky Shadow ECM and night/storm cover pay off.',
+    blurb: 'Aggressive Soviet interceptors and ambush SAM sites; low-level TFR, the jammer and night/storm cover pay off.',
     enemyPilotSkill: 1.25,
     samReactionScale: 0.8,
     lethalityScale: 1.2,
@@ -177,7 +177,7 @@ export const CAMPAIGN_SORTIES: readonly CampaignSortie[] = [
     phase: 'Phase 1 · Opening Blow',
     title: 'Iron Hand — Forward Soviet SAM Battery',
     role: 'SEAD · BAC TSR-2 GR.4 (ALARM + Sky Shadow)',
-    briefing: 'A Soviet air-mobile SA-11 Gadfly & SA-6 Gainful battery with a P-37 Bar Lock EWR has set up south of Keflavik. Fly low on TFR, switch on Sky Shadow ECM (Z), let your AI WSO lock the radars (Tab / E), and silence them with BAe ALARM.',
+    briefing: 'A Soviet air-mobile SA-11 Gadfly & SA-6 Gainful battery with a P-37 Bar Lock EWR has set up south of Keflavik. Fly low on TFR, switch on the jammer (Z), let your AI WSO lock the radars (Tab / E), and silence them with BAe ALARM.',
     aircraft: 'tsr2',
     loadout: 'sead-alarm',
     weather: 'showers',

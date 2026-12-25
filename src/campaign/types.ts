@@ -205,6 +205,8 @@ export interface AirfieldStatus {
   fightersDueHour?: number | null;
   /** Campaign clock hour when Soviet engineers finish patching a cratered runway back to supplying. */
   repairCompleteHour: number | null;
+  /** What a cut runway goes back to once it is mended, unless its fuel burned too (ADR-080). */
+  stageBeforeCut?: AirheadStage;
   /** Hours remaining before attackers clear defenders and resolve this contested airfield siege. */
   siegeHoursLeft?: number | null;
   /** Attacking Soviet front axis during a contested airfield siege. */
@@ -332,6 +334,9 @@ export interface IntelFix {
   by?: string;
 }
 
+/** How a lost TSR-2 of the relief squadron (DAGGER) is reported: it is not one of the player's squadron. */
+export const RELIEF_TSR2_ID = 'tsr2-relief';
+
 export interface SortieReport {
   missionId: string;
   kind: MissionKind;
@@ -354,7 +359,7 @@ export interface SortieReport {
   airKills: number;
   /** Exact Soviet aircraft type IDs shot down during the sortie (player, wingman, OR RAF Lightning escorts!) for permanent OOB accounting. */
   destroyedAirIds?: string[];
-  /** Friendly aircraft types lost during the sortie, one entry each (e.g. ['lightning-f6']). The wingman is not among them. */
+  /** Friendly aircraft types lost during the sortie, one entry each (e.g. ['lightning-f6']; RELIEF_TSR2_ID for the relief squadron's TSR-2s). The wingman is not among them. */
   destroyedBlueAirIds?: string[];
   /** Munitions expended during the sortie by weapon ID (e.g. { 'sea-eagle': 4, 'aim-9l': 1 }) for Keflavík Ordnance Depot tracking. */
   expendedWeapons?: Record<string, number>;
@@ -386,8 +391,12 @@ export interface SortieReport {
   liveNatoFrontProgressPct?: Partial<Record<'north' | 'south', number>>;
   /** Bridges dropped during the sortie, with the place of the hole. */
   bridgesDropped?: Array<{ id: string; gapAtM: number; byAi?: boolean }>;
+  /** Hours the engineers need for each runway that was cut, by the unit's uid. */
+  runwayRepairH?: Record<string, number>;
   /** Damage (0..1) of the bridges that were hit and still stand. */
   bridgeDamage?: Record<string, number>;
+  /** Craters and wrecks that the flight leaves behind. */
+  scars?: Array<Omit<BattleScar, 'h'>>;
   /** How far along Route 1 each surviving Soviet column vehicle had come at sortie end (percent), by uid. */
   liveUnitProgressPct?: Record<string, number>;
   /** Manifested embarked cargo UIDs physically landed onto Hornafjörður beach during live gameplay. */
@@ -402,6 +411,8 @@ export interface OrdnanceDepot {
   paveway: number;
   maverick: number;
   bl755: number;
+  /** Modules of the JP233 runway dispenser, six to a jet. Saves from before it lack them. */
+  jp233?: number;
   mc1000: number;
   skyflash: number;
   aim9l: number;
@@ -482,6 +493,26 @@ export interface WarNews {
   big?: boolean;
   x?: number;
   y?: number;
+}
+
+/** Something the fighting left on the ground (campaign/scars.ts). Kept short: hundreds of them go into every saved game. */
+export interface BattleScar {
+  /** 'crater', 'crash' (an aircraft that came down on land), or the ground target type whose wreck it is. */
+  t: string;
+  x: number;
+  y: number;
+  /** Compass heading of a wreck in degrees; radius of a crater in metres. */
+  a: number;
+  /** Campaign hour it was made. */
+  h: number;
+  /** The unit it was. */
+  u?: string;
+  /** On this airfield's ramps and runways: cleared away when the field is mended. */
+  f?: string;
+  /** A crater through a runway: broken concrete round it. */
+  p?: true;
+  /** Left behind, not hit: it never burned. */
+  cold?: true;
 }
 
 /** What the war clock keeps from one step to the next (campaign/warClock.ts). */
@@ -567,6 +598,8 @@ export interface CampaignState {
   lastDebrief: TurnDebrief | null;
   /** Road bridges that have been hit, by site id: down while engineers still have `workLeftH` hours to do. The others stand untouched. */
   bridges?: Record<string, CampaignBridge>;
+  /** Craters, wrecks and crash sites, oldest first. */
+  scars?: BattleScar[];
   /** Soviet stores and trucks; old saves are filled in on load. */
   supply?: CampaignSupply;
   batteriesComing?: ComingBattery[];
