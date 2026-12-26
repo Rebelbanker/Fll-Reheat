@@ -142,6 +142,7 @@ export class HeadUpDisplay {
       }
     }
     ctx.save();
+    if (c.cockpitNvis) ctx.globalAlpha = 0.78;
     ctx.strokeStyle = GREEN;
     ctx.fillStyle = GREEN;
     ctx.lineWidth = 3;
@@ -289,6 +290,29 @@ export class HeadUpDisplay {
     text(ctx, thousands > 0 ? rest : String(Math.abs(altFt)), rx + 6, yRow + 3, 'left');
     font(ctx, 25, 'bold');
     text(ctx, 'CAS', lx, yRow - 44);
+    // TSR-2 TOT speed-to-fly caret beside CAS box (1986 Tornado GR.1 / TSR-2 style)
+    if (c.spec.id === 'tsr2' && c.packageTot && !d.weightOnWheels && clutter < 2) {
+      const diffKt = c.packageTot.requiredSpeedKt - d.cas / KT;
+      const cxCaret = lx - 72;
+      if (diffKt > 12) {
+        ctx.beginPath();
+        ctx.moveTo(cxCaret, yRow - 10);
+        ctx.lineTo(cxCaret - 7, yRow + 4);
+        ctx.lineTo(cxCaret + 7, yRow + 4);
+        ctx.closePath();
+        ctx.fill();
+      } else if (diffKt < -12) {
+        ctx.beginPath();
+        ctx.moveTo(cxCaret, yRow + 10);
+        ctx.lineTo(cxCaret - 7, yRow - 4);
+        ctx.lineTo(cxCaret + 7, yRow - 4);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.lineWidth = 3;
+        line(ctx, cxCaret - 8, yRow, cxCaret + 2, yRow);
+      }
+    }
     text(ctx, `M ${d.mach.toFixed(2)}`, lx - 50, yRow + 52, 'left');
     if (clutter < 1) text(ctx, `G ${d.nz.toFixed(1)}`, lx - 50, yRow + 84, 'left');
     if (clutter < 1) text(ctx, `α ${d.cas < 20 * KT ? '--' : (d.alpha / DEG).toFixed(1)}`, lx - 50, yRow + 116, 'left');
@@ -296,6 +320,31 @@ export class HeadUpDisplay {
     text(ctx, ralt < 5000 ? `R ${Math.round(ralt / 10) * 10}` : 'BARO', rx + 64, yRow - 44, 'right');
     const vsFpm = Math.round(((d.verticalSpeed / FT) * 60) / 10) * 10;
     if (clutter < 1) text(ctx, `${vsFpm >= 0 ? '+' : ''}${vsFpm}`, rx + 64, yRow + 52, 'right');
+
+    // Compact vertical DLZ bar right of altitude box when A/A or standoff A/G missile is active
+    if (c.dlz && !d.weightOnWheels && clutter < 2) {
+      const dx = rx + 88;
+      const topY = yRow - 34;
+      const botY = yRow + 78;
+      const span = botY - topY;
+      const scaleMax = Math.max(c.dlz.rMaxM * 1.15, 1);
+      const yAt = (m: number) => botY - clamp(m / scaleMax, 0, 1) * span;
+      const yMax = yAt(c.dlz.rMaxM);
+      const yNe = yAt(c.dlz.rNeM);
+      const yMin = yAt(c.dlz.rMinM);
+      const yTgt = yAt(c.dlz.rangeM);
+      ctx.lineWidth = 2;
+      line(ctx, dx + 6, topY, dx + 6, botY);
+      line(ctx, dx, yMax, dx + 12, yMax);
+      line(ctx, dx, yMin, dx + 12, yMin);
+      ctx.fillRect(dx + 2, yNe, 8, Math.max(4, yMin - yNe));
+      ctx.beginPath();
+      ctx.moveTo(dx - 2, yTgt);
+      ctx.lineTo(dx - 13, yTgt - 6);
+      ctx.lineTo(dx - 13, yTgt + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Bank scale at the bottom.
     if (clutter < 1) this.bankScale(d.roll, bx, H - 64, 120);
@@ -317,6 +366,18 @@ export class HeadUpDisplay {
     if (clutter < 2) text(ctx, `${(brg.rangeM / NM).toFixed(1)} NM`, W - 70, H - 58, 'right');
 
     if (c.bomber) this.bomber(c, bx, by, fx, fy, W, H);
+    // Stadiametric A/A gun funnel for gun-armed fighters (F-4J / Lightning)
+    if (c.gunSight?.hasGun && !d.weightOnWheels && c.bomber?.masterMode === 'aa' && clutter < 2) {
+      ctx.lineWidth = 2;
+      const topY = by + 16;
+      const botY = by + 148;
+      line(ctx, bx - 10, topY, bx - 44, botY);
+      line(ctx, bx + 10, topY, bx + 44, botY);
+      line(ctx, bx - 22, topY + 46, bx - 14, topY + 46);
+      line(ctx, bx + 14, topY + 46, bx + 22, topY + 46);
+      font(ctx, 21, 'bold');
+      text(ctx, c.weaponDamage?.gunInop ? 'GUN INOP' : `GUN ${c.gunSight.rounds}`, W - 70, H - 186, 'right');
+    }
     this.steering(c, bx, W, H);
 
     // Warnings: the break-X for ground collision, and words for stall and gear.
@@ -528,6 +589,10 @@ export class HeadUpDisplay {
       const shortAgm = b.agMissile.id === 'sea-eagle' ? 'SEA EAGLE' : b.agMissile.id === 'alarm' ? 'ALARM' : b.agMissile.id === 'agm-65d' ? 'MAVERICK' : b.agMissile.name.toUpperCase();
       text(ctx, `${shortAgm} ${b.agMissile.count}`, W - 70, H - 122, 'right');
       text(ctx, b.agMissile.locked ? 'LOCK · SHOOT' : 'SEARCHING', W - 70, H - 154, 'right');
+      if (b.agMissile.locked && c.dlz?.inRange && flash) {
+        font(ctx, 32, 'bold');
+        text(ctx, 'SHOOT', bx, by - 118);
+      }
     } else if (b.masterMode === 'ag' && b.bomb) {
       text(ctx, `${b.bomb.name.replace(/^MC /, 'MC').replace(/\s*\(.*\)$/, '')} ${b.bomb.count}`, W - 70, H - 122, 'right');
       text(ctx, `${b.fuze === 'delay' ? 'DLY' : 'INST'}  ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, W - 70, H - 154, 'right');

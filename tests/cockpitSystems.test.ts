@@ -3,6 +3,8 @@ import {
   AircraftSystems, CruiseAutopilot, DEG, Rng, Strike, applyDirectHit, attitudeFromEuler, computeAirframeFx, flatRunwayWorld, flatWorld, neutralInput, newDamageState,
   pickLoadout, resolveLoadout, startAirborne, trimThrottle, type CarriedStore, type ControlInput, type DamageState, type GroundTarget, type StrikeEvent, type StrikePlayer,
 } from '../src/sim';
+import { classifyFlashKind } from '../src/ui/hud';
+import { Mfd, MovingMap } from '../src/render/cockpit/mfd';
 import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
 import { HomeSteering } from '../src/cockpit/homeSteer';
@@ -122,5 +124,44 @@ describe('toss bombing and pylon jettison', () => {
     expect(Math.abs(bursts[0]! - tgt.pos.y)).toBeLessThan(80);
     if (pull) { expect(releasedAt).toBeGreaterThan(4500); expect(climb / DEG).toBeGreaterThan(24); expect(climb / DEG).toBeLessThan(44); } else expect(releasedAt).toBeLessThan(1500);
     expect(strike.tossOn).toBe(false); // one attack per switch-on
+  });
+});
+
+describe('HUD message lanes and MFD SMS/MAP OSBs', () => {
+  it('routes action chips separately from BDA, damage, weather, and prompt cards', () => {
+    expect(classifyFlashKind('CHASE VIEW')).toBe('action');
+    expect(classifyFlashKind('Flares 28 (X) · Chaff 59 (C)')).toBe('action');
+    expect(classifyFlashKind('Direct hit on the Krivak-II: Radar destroyed')).toBe('bda');
+    expect(classifyFlashKind('SAM! SA-10, 12 NM — drop low, chaff (C) & ECM (Z)!')).toBe('damage');
+    expect(classifyFlashKind('HAIL: slow down and turn away')).toBe('weather');
+    expect(classifyFlashKind('CALL FOR HELP: Höfn, 18 km. Press W to steer there')).toBe('prompt');
+  });
+
+  it('switches to SMS on OSB 8 and maps SMS/MAP OSB commands accurately', () => {
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => ({
+        width: 128,
+        height: 128,
+        getContext: () => ({}),
+      }),
+    };
+    try {
+      const mfd = new Mfd('Center display', true, 'MAP', new MovingMap(), 256);
+      expect(mfd.osbLabel(1)).toBe('RDR');
+      expect(mfd.osbLabel(2)).toBe('SAM');
+      expect(mfd.press(1)).toContain('OFF');
+      expect(mfd.press(2)).toContain('OFF');
+      expect(mfd.osbLabel(8)).toBe('SMS');
+      expect(mfd.press(8)).toBe('Center display: SMS');
+      expect(mfd.page).toBe('SMS');
+      expect(mfd.press(0)).toBe('do:bayDoors');
+      expect(mfd.press(1)).toBe('do:fuzeToggle');
+      expect(mfd.press(2)).toBe('do:rippleNext');
+      expect(mfd.press(3)).toBe('do:jettisonPylon');
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = prevDoc;
+    }
   });
 });

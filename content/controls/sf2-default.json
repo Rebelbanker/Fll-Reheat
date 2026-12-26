@@ -177,6 +177,7 @@
     { "id": "brake_chute", "group": "ours", "name": "Brake parachute (press again to drop it)", "type": "press", "keys": ["Shift+Space"], "action": "brakeChute", "note": "Opens on the runway only, below 200 kt." },
     { "id": "toss_bombing", "group": "ours", "name": "Toss bombing: automatic release (toggle)", "type": "press", "keys": ["Shift+Enter"], "action": "tossToggle", "note": "Pick a bomb and a ground target, arm, fly at it and pull up on the cue. Same as the TOSS switch." },
     { "id": "ice_protection", "group": "ours", "name": "Ice protection (toggle)", "type": "press", "keys": ["Shift+KeyI"], "action": "antiIce", "note": "The navigator switches it on by himself when ice builds." },
-    { "id": "speed_hold", "group": "ours", "name": "Autopilot speed hold (toggle)", "type": "press", "keys": ["Shift+KeyU"], "action": "apSpeed", "note": "Works the throttle for you; moving the throttle takes over. Same as the MACH button." }
+    { "id": "speed_hold", "group": "ours", "name": "Autopilot speed hold (toggle)", "type": "press", "keys": ["Shift+KeyU"], "action": "apSpeed", "note": "Works the throttle for you; moving the throttle takes over. Same as the MACH button." },
+    { "id": "kneeboard_toggle", "group": "ours", "name": "1986 RAF kneeboard & comms log (toggle)", "type": "press", "keys": ["Shift+Slash"], "action": "kneeboardToggle" }
   ]
 }

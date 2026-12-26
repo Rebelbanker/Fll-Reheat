@@ -196,6 +196,8 @@ const LOW_LOCK_M = 15_000;
 const BRIEFED_BRIDGE_M = 500;
 const POP_LGB_M = 14_000;
 const POP_TV_M = 15_500;
+/** Fastest he follows a leader low down: about 780 knots, inside the TSR-2's 900 knot limit. */
+const LOW_DASH_MS = 400;
 /** The smallest ship worth a Sea Eagle, by length (m). */
 const SEA_EAGLE_MIN_SHIP_M = 55;
 /** After his first attack he takes a second target only if it lies this near his nose and this little beyond his weapon's reach. */
@@ -1715,11 +1717,12 @@ export class WingmanDirector {
     const groundZ = groundAt(tx, ty);
     const goalZ = lowLeg ? groundZ + clearanceM : Math.max(plannedM, groundZ + 180);
 
-    // Match player cruise speed if nearby on the same corridor, otherwise fly brisk tactical cruise (255-285 m/s)
+    // Match player cruise speed if nearby on the same corridor, otherwise fly brisk tactical cruise (255-285 m/s).
+    // On a low leg speed is the TSR-2's defence (Alex, 2026-12-25), so he runs as fast as his leader does and is not left behind.
     const distToPlayer = Math.hypot(player.pos.x - this.state.pos.x, player.pos.y - this.state.pos.y);
-    const baseCruise = this.isStrikeJet() ? (lowLeg ? 285 : 255) : 265;
+    const baseCruise = this.isStrikeJet() ? (lowLeg ? clamp(player.data.tas, 285, LOW_DASH_MS) : 255) : 265;
     let speedMs = distToPlayer < 4_500
-      ? clamp(player.data.tas, 190, 325)
+      ? clamp(player.data.tas, 190, lowLeg && this.isStrikeJet() ? LOW_DASH_MS : 325)
       : baseCruise;
     if (this.goingHome === 'damage') speedMs = 210;
     else if (this.goingHome === 'bingo') speedMs = 230;
@@ -2575,6 +2578,8 @@ export class WingmanDirector {
     // that he settles into the valleys instead of riding along the tops.
     const turn = clamp(wrapRad(goalHdg - this.state.headingRad), -TFR_TURN_LOOK_RAD, TFR_TURN_LOOK_RAD);
     const looks = Math.abs(turn) > 0.05 ? [0, turn / 2, turn] : [0];
+    // Lying on his side in a turn he can hardly pull up, so then he starts to climb earlier.
+    const climb = CLIMB_CREDIT * clamp(Math.cos(this.state.bankRad), 0.25, 1);
     for (const off of looks) {
       const sh = Math.sin(this.state.headingRad + off);
       const ch = Math.cos(this.state.headingRad + off);
@@ -2582,7 +2587,7 @@ export class WingmanDirector {
         const dist = spd * t;
         const g = groundAt(this.state.pos.x + sh * dist, this.state.pos.y + ch * dist);
         // Slightly tighter margin on far lookahead so we start climbing smoothly ahead of steep ridges
-        const need = g + clearanceM + (t >= 3.0 ? 18 : 6) - spd * Math.max(0, t - 1.8) * CLIMB_CREDIT;
+        const need = g + clearanceM + (t >= 3.0 ? 18 : 6) - spd * Math.max(0, t - 2.5) * climb;
         if (need > requiredZ) requiredZ = need;
       }
     }

@@ -1,6 +1,7 @@
 // Flies whole campaign strikes without graphics: the player's TSR-2 (scripted, low, never shoots back, mended when hit), the wingman and
 // two escorting Lightnings, over the real terrain, against the units and fighters the war has at that stage.
 // WORLD=world N=6 STAGES=stage-3-beachhead npx vite-node tools/lab/missions.ts     (SHARD=0/4 splits the work)
+// V=380 lets the TSR-2 speed up to 380 m/s (about 740 knots); K0=1 flies another set of random numbers.
 import { readFileSync, readdirSync } from 'node:fs';
 import { aircraftById } from '../../src/data/aircraft';
 import { airfields } from '../../src/data/airfields';
@@ -40,7 +41,7 @@ let job = 0;
 for (const stage of (E.STAGES ?? 'stage-2-hot-bieg,stage-3-beachhead,stage-4-akureyri').split(',')) {
   const c0 = createCampaignAtStage(stage as never, 'normal', 1986);
   const missions = generateMissions(c0).filter((m) => m.kind !== 'EVACUATION' && (!E.ONLY || m.id.includes(E.ONLY)));
-  for (const m of missions) for (let k = 0; k < N; k++) {
+  for (const m of missions) for (let k = Number(E.K0 ?? 0); k < Number(E.K0 ?? 0) + N; k++) {
     if (job++ % shards !== shard) continue;
     const c = createCampaignAtStage(stage as never, 'normal', 1986);
     const route = buildDefaultMissionRoute(m, home as never), tgt = route.find((w) => w.kind === 'target') ?? route[Math.floor(route.length / 2)]!;
@@ -71,7 +72,7 @@ for (const stage of (E.STAGES ?? 'stage-2-hot-bieg,stage-3-beachhead,stage-4-aku
     wm.setRunways(rws as never, 'BIKF'); wm.setLoadout(effect.stores);
     wm.setRoute(wps.map((w) => ({ code: w.code, label: w.label, kind: w.kind, x: w.x, y: w.y, altitudeFt: w.altitudeFt })));
     // The player at his own low height; back out again the way he came for 100 km.
-    let leg = 1, x = at.x, y = at.y, z = groundAt(x, y) + ALT, hdg = h0, hits = 0, spawned = false; const V = 255;
+    let leg = 1, x = at.x, y = at.y, z = groundAt(x, y) + ALT, hdg = h0, hits = 0, spawned = false; let V = 255; const VMAX = Number(E.V ?? 255);
     const outbound = pts.slice(i0, ti + 1), inbound = pts.slice(ti + 1);
     const track = [at, ...outbound, ...inbound];
     const lost: string[] = []; const ev = { i: 0 }; const trace: string[] = []; const shot: Record<string, number> = {}; let gone = 0;
@@ -81,7 +82,7 @@ for (const stage of (E.STAGES ?? 'stage-2-hot-bieg,stage-3-beachhead,stage-4-aku
     const deadBlue = new Set<string>();
     for (let i = 0; i * SIM_DT < Number(E.MAXS ?? 560); i++) {
       const wp = track[Math.min(leg, track.length - 1)]!; const dx = wp.x - x, dy = wp.y - y;
-      if (Math.hypot(dx, dy) < 2500) { if (leg < track.length - 1) leg++; else break; }
+      V = Math.min(VMAX, V + 6 * SIM_DT); if (Math.hypot(dx, dy) < 2500) { if (leg < track.length - 1) leg++; else break; }
       let dh = Math.atan2(dx, dy) - hdg; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
       hdg += Math.max(-0.08, Math.min(0.08, dh)) * Math.min(1, SIM_DT * 60) * SIM_DT * 1; x += Math.sin(hdg) * V * SIM_DT; y += Math.cos(hdg) * V * SIM_DT;
       if (ALT > 1000) z = ALT; else if (i % 10 === 0) { let top = 0; for (let q = 0; q <= 1200; q += 100) top = Math.max(top, groundAt(x + Math.sin(hdg) * q, y + Math.cos(hdg) * q)); const want = top + ALT; z = Math.max(z + Math.max(-4, Math.min(8, want - z)), groundAt(x, y) + 20); }

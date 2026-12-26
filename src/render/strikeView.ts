@@ -232,6 +232,13 @@ export class StrikeView {
     this.drawnLift = fn;
   }
 
+  private runwayTop: ((x: number, y: number) => number | null) | null = null;
+
+  /** The height a runway is drawn at (null off the runways), for the holes in it. */
+  setRunwayTop(fn: (x: number, y: number) => number | null): void {
+    this.runwayTop = fn;
+  }
+
   private curvePos(p: Vector3): Vector3 {
     if (atmoUniforms.curvature.value > 0.5) {
       p.y -= planetCurvatureDropM(p.x - this.lastCamX, p.z - this.lastCamZ, true);
@@ -788,7 +795,9 @@ export class StrikeView {
     // Craters, as the next flights will still see them (scarView.ts).
     while (this.craters < st.craters.length) {
       const c = st.craters[this.craters++]!;
-      const h = (x: number, y: number): number => (this.groundAt?.(x, y) ?? c.pos.z) + (this.drawnLift?.(x, y) ?? 0);
+      const mid = c.paved ? this.runwayTop?.(c.pos.x, c.pos.y) ?? null : null; // beside a runway's edge the runway goes on level
+      const h = (x: number, y: number): number =>
+        mid === null ? (this.groundAt?.(x, y) ?? c.pos.z) + (this.drawnLift?.(x, y) ?? 0) : this.runwayTop!(x, y) ?? mid;
       const e = c.r * 1.5;
       const up = new Vector3(h(c.pos.x - e, c.pos.y) - h(c.pos.x + e, c.pos.y), 2 * e, h(c.pos.x, c.pos.y + e) - h(c.pos.x, c.pos.y - e)).normalize();
       const crater = makeCrater(c.r, c.pos.x + c.pos.y, up, c.paved);

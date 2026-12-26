@@ -25,7 +25,7 @@ export const SHORT = {
   KeyG: 'Wheels', 'Shift+KeyG': 'Night lights', KeyH: 'Help', 'Shift+KeyH': 'Fire bottle', KeyJ: 'Tunnel', 'Shift+KeyJ': 'Clear stores', KeyK: 'Terrain fol.', 'Shift+KeyK': 'TF height', KeyL: 'Tower', 'Shift+KeyL': 'TF ride',
   Enter: 'Fire, release', 'Shift+Enter': 'Toss bombing',
   KeyZ: 'Jammer', 'Shift+KeyZ': 'Mode', KeyX: 'Flare', 'Shift+KeyX': 'Eject', KeyC: 'Chaff', 'Shift+KeyC': 'Cue nav.', KeyV: 'Flaps up', 'Shift+KeyV': 'Padlock', KeyB: 'Brakes', 'Shift+KeyB': 'Drop tanks',
-  KeyN: 'Lights', 'Shift+KeyN': 'Skip ahead', KeyM: 'Master arm', 'Shift+KeyM': 'Map', Comma: 'Rudder left', Period: 'Rudder right', Slash: 'Steer home',
+  KeyN: 'Lights', 'Shift+KeyN': 'Skip ahead', KeyM: 'Master arm', 'Shift+KeyM': 'Map', Comma: 'Rudder left', Period: 'Rudder right', Slash: 'Steer home', 'Shift+Slash': 'Kneeboard',
   Space: 'Gun (F-4J only)', 'Shift+Space': 'Brake parachute',
   ArrowLeft: 'Roll', 'Shift+ArrowLeft': 'Look', ArrowRight: 'Roll', 'Shift+ArrowRight': 'Look', ArrowUp: 'Nose dn', 'Shift+ArrowUp': 'Look', ArrowDown: 'Nose up', 'Shift+ArrowDown': 'Look',
 };

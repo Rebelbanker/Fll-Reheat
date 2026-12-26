@@ -445,6 +445,38 @@ function runwayTexture(spec: RunwaySpec, totalLengthM: number, maxAniso: number)
 }
 
 /**
+ * The height a runway is drawn at, as `runwaySurface` draws it, or null off every runway. The highest one where two cross.
+ * Holes in a runway stand on this: the ground's own heights can be half a metre and more below it.
+ */
+export function drawnRunwayHeight(fields: ReadonlyArray<{ runways: readonly RunwaySpec[] }>, world: World, grid?: WorldGrid | null): (x: number, y: number) => number | null {
+  const all = fields.flatMap((f) => f.runways.map((spec, order) => {
+    const rw = runwayFrame(spec);
+    return { rw, hw: spec.widthM / 2, lift: SURFACE_LIFT_M + order * 0.04, stations: buildRunwayStations(rw.length) };
+  }));
+  return (x, y) => {
+    let top: number | null = null;
+    for (const { rw, hw, lift, stations } of all) {
+      const along = (x - rw.x0) * rw.ux + (y - rw.y0) * rw.uy;
+      const across = (y - rw.y0) * rw.ux - (x - rw.x0) * rw.uy;
+      if (Math.abs(across) > hw || along < -SURFACE_OVER_M || along > rw.length + SURFACE_OVER_M) continue;
+      const at = (a: number, c: number): number => {
+        const px = rw.x0 + rw.ux * a - rw.uy * c;
+        const py = rw.y0 + rw.uy * a + rw.ux * c;
+        return runwaySurfaceHeight(rw, a, px, py, world, grid, lift);
+      };
+      const i = Math.max(1, stations.findIndex((s) => s >= along));
+      const [a0, a1] = [stations[i - 1]!, stations[i]!];
+      const t = (along - a0) / (a1 - a0);
+      const c = Math.abs(across) / hw;
+      const row = (a: number): number => at(a, 0) * (1 - c) + at(a, across < 0 ? -hw : hw) * c;
+      const z = row(a0) * (1 - t) + row(a1) * t;
+      top = top === null ? z : Math.max(top, z);
+    }
+    return top;
+  };
+}
+
+/**
  * One airfield: PBR runway surfaces with markings, rain puddles & micro-normal detail, runway/PAPI lights, and optional placeholder buildings.
  */
 export function buildAirfield(

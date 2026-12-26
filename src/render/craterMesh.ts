@@ -26,8 +26,8 @@ function scorchGeometry(deep: boolean, paved = false): BufferGeometry {
   const N = 40;
   // radius, height, red, green, blue, opacity
   const rings: Array<[number, number, number, number, number, number]> = paved
-    ? [[0, 0.02, 0.010, 0.009, 0.008, 1], [0.6, 0.02, 0.014, 0.012, 0.010, 1], [0.9, 0.06, 0.09, 0.083, 0.072, 1], [1.1, 0.12, 0.17, 0.16, 0.142, 1],
-      [1.5, 0.04, 0.13, 0.122, 0.108, 0.95], [1.9, 0.02, 0.10, 0.094, 0.083, 0]]
+    ? [[0, 0.02, 0.010, 0.009, 0.008, 1], [0.65, 0.02, 0.016, 0.014, 0.012, 1], [0.9, 0.06, 0.24, 0.225, 0.2, 1], [1.1, 0.12, 0.52, 0.5, 0.46, 1],
+      [1.6, 0.04, 0.42, 0.4, 0.365, 0.95], [2.4, 0.02, 0.32, 0.305, 0.28, 0]] // pale: the concrete under the tarmac, or it can't be seen from the air
     : deep
     ? [[0, 0.02, 0.012, 0.011, 0.010, 0.97], [0.55, 0.02, 0.018, 0.016, 0.014, 0.96], [0.86, 0.05, 0.05, 0.042, 0.033, 0.95],
       [1.05, 0.13, 0.10, 0.083, 0.062, 0.94], [1.35, 0.04, 0.062, 0.052, 0.041, 0.8], [2.1, 0.02, 0.06, 0.051, 0.041, 0.4], [3.4, 0.02, 0.06, 0.051, 0.041, 0]]
@@ -60,13 +60,16 @@ function scorchGeometry(deep: boolean, paved = false): BufferGeometry {
 }
 
 export const CRATER_GEO = scorchGeometry(true);
-/** A hole in a runway. The runway is drawn up to 0.4 m above the ground and pulled towards the eye (airfield.ts), so this has to be more so. */
+/** A hole in a runway. It stands on the runway as drawn (`drawnRunwayHeight`), and is pulled towards the eye more than the runway is (airfield.ts). */
 export const PAVED_GEO = scorchGeometry(true, true);
-export const PAVED_UP_M = 0.45;
+export const PAVED_UP_M = 0.12;
 export const PAVED_ORDER = 8;
 export const RUBBLE = SCORCH.clone();
-RUBBLE.polygonOffsetFactor = -12;
-RUBBLE.polygonOffsetUnits = -30;
+RUBBLE.polygonOffsetFactor = -11;
+RUBBLE.polygonOffsetUnits = -60;
+// three.js (r180, WebGPU) keeps one pipeline for materials that differ only in polygonOffset, so this one would be drawn with SCORCH's weak pull
+// and vanish under the runway. The stencil mask is part of its pipeline key and does nothing here (no stencil test), so it keeps the two apart.
+RUBBLE.stencilFuncMask = 0xfe;
 export const BURN_GEO = scorchGeometry(false);
 
 /** A fresh crater for the flight that makes it: the same as the next flight will see. Stands at the ground, tilted with `up`. */

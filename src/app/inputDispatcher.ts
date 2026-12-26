@@ -52,6 +52,7 @@ export interface InputDispatcherContext {
   setHitsOn: (v: boolean) => void;
   toggleHudFlir: (now: number) => void;
   toggleCockpitNvis: (now: number) => void;
+  toggleKneeboard?: () => void;
   dispatchBomber: (ev: KeyEvent, now: number) => boolean;
   getDemoActive: () => boolean;
   getLastWaypointHeadingRad: () => number | undefined;
@@ -269,6 +270,10 @@ export function dispatchKeyEvent(ev: KeyEvent, now: number, ctx: InputDispatcher
   }
   if (ev === 'cockpitNvisToggle') {
     ctx.toggleCockpitNvis(now);
+    return;
+  }
+  if (ev === 'kneeboardToggle') {
+    ctx.toggleKneeboard?.();
     return;
   }
   if (ctx.dispatchBomber(ev, now)) return;

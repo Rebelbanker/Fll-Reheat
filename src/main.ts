@@ -29,7 +29,7 @@ import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan, clearRoundP
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, stepGreyOut, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
+  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_BULLSEYE, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, stepGreyOut, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, TFR_CLEARANCES_FT, storesToDraw, sub, syncPlayer, tasFromKias,
   qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap, StormHazards,
   type AiRunwayRef, type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type QraBaseConfig, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
@@ -62,12 +62,14 @@ import { getCachedBenchmark, runHardwareBenchmark } from './render/hardwareBench
 import { showMissionBriefing } from './ui/missionBriefing';
 import { showDetailedDebriefModal } from './ui/debriefModal';
 import { CameraHudBar, cameraModeToBarId, type CameraBarAction } from './ui/cameraBar';
+import { Kneeboard } from './ui/kneeboard';
 import { getConnectedSaveDir, recordTurnAutosave, removeObsoleteSaves, writeDiskSave } from './campaign/saves';
 import { KeyboardControls, type KeyEvent } from './input/keyboard';
 import { GamepadControls } from './input/gamepad';
 import { loadJoystickSettings, saveJoystickSettings } from './input/joystickSettings';
 import { createJoystickPanel } from './ui/joystickPanel';
 import { buildAircraftModel } from './render/aircraftModel';
+import { drawnRunwayHeight } from './render/airfield';
 import { AirfieldField } from './render/airfieldField';
 import { TheaterAtmosphereView } from './render/theaterAtmosphere';
 import { airfieldById, airfields, allRunways, setActiveAirfields } from './data/airfields';
@@ -1276,6 +1278,8 @@ async function boot(): Promise<void> {
   const combatView = new CombatView(null, renderer.getMaxAnisotropy());
   combatView.setGroundAt(groundAtFn);
   if (bridgeView) combatView.setDrawnLift((x, y) => bridgeView!.lift(x, y));
+  const runwayTop = drawnRunwayHeight(loadedWorld ? airfields() : [homeAirfield], world, loadedWorld?.grid);
+  combatView.setRunwayTop(runwayTop);
   scene.add(combatView.group);
   // All smoke goes with the game's own wind at its place and height (ADR-082).
   const smokeWind = new SmokeWind((x, y, z) => {
@@ -1287,7 +1291,7 @@ async function boot(): Promise<void> {
   const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn, smokeWind);
   scene.add(theaterAtmosphere.group);
   // Craters and wrecks of earlier flights (?scars=0 leaves them out).
-  const scarView = new ScarView(combatView.effects, (x, y) => worldTerrain?.drawnHeight(x, y) ?? groundAtFn(x, y), smokeWind);
+  const scarView = new ScarView(combatView.effects, (x, y) => worldTerrain?.drawnHeight(x, y) ?? groundAtFn(x, y), smokeWind, runwayTop);
   scene.add(scarView.group);
   // Steam over the geothermal sites (Build C4b): only when the active theater pack has geothermal sites and world is loaded.
   const steamPlumes = loadedWorld && activePack.hasGeothermalSteam ? new SteamPlumes() : null;
@@ -1900,11 +1904,35 @@ async function boot(): Promise<void> {
       return;
     }
     const r = canvas.getBoundingClientRect();
-    const lbl = cockpit!.hoverLabel(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    if (lbl) {
+    const det = cockpit!.hoverDetail(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    if (det) {
       canvas.style.cursor = 'pointer';
-      cockpitTip.textContent = lbl;
-      cockpitTip.style.left = `${Math.min(window.innerWidth - 240, e.clientX + 14)}px`;
+      let tip = det.label;
+      if (!det.isOsb) {
+        const bNow = bomberStatus(tfr, eng);
+        let stateTag = '';
+        if (det.controlId === 'tfr_master') stateTag = bNow.tfr.switchOn ? 'ON' : 'OFF';
+        else if (det.controlId === 'tfr_clearance') stateTag = `${bNow.tfr.clearanceFt} FT`;
+        else if (det.controlId === 'tfr_ride') stateTag = bNow.tfr.ride.toUpperCase();
+        else if (det.controlId === 'master_arm') stateTag = bNow.armed ? 'ARMED' : 'SAFE';
+        else if (det.controlId === 'bay_doors') stateTag = bNow.bayCommand.toUpperCase();
+        else if (det.controlId === 'fuze') stateTag = bNow.fuze.toUpperCase();
+        else if (det.controlId === 'nav_lights') stateTag = navLightMode.toUpperCase();
+        else if (det.controlId === 'gear_lever') stateTag = keys.gearDown ? 'DOWN' : 'UP';
+        else if (det.controlId === 'flap_lever') stateTag = spec.aero.flaps[keys.flapSetting]?.name ?? `${keys.flapSetting}`;
+        else if (det.controlId === 'hud_flir') stateTag = hudFlirOn ? 'ON' : 'OFF';
+        else if (det.controlId === 'cockpit_nvis') stateTag = cockpitNvis ? 'NVIS' : 'DAY';
+        const actName = det.action === 'gear'
+          ? 'gearToggle'
+          : det.action?.startsWith('do:')
+            ? det.action.slice(3)
+            : null;
+        const keyHint = actName ? sf2Keymap.labelFor(actName).split(' / ')[0] : '';
+        if (stateTag) tip += ` · ${stateTag}`;
+        if (keyHint && !keyHint.startsWith('(')) tip += ` [${keyHint}]`;
+      }
+      cockpitTip.textContent = tip;
+      cockpitTip.style.left = `${Math.min(window.innerWidth - 260, e.clientX + 14)}px`;
       cockpitTip.style.top = `${Math.max(10, e.clientY - 26)}px`;
       cockpitTip.style.display = 'block';
     } else {
@@ -1941,6 +1969,17 @@ async function boot(): Promise<void> {
   const theaterMap = new TheaterMap(document.body);
   theaterMap.setPack(activePack.id, loadedWorld?.mapVectors ?? null);
   const crewComms = new CrewComms(eng.wso.profile, sound, params.get('sound') !== '0', document.body);
+  const kneeboard = new Kneeboard(document.body);
+  crewComms.getSimTimeS = () => sim.state.time;
+  crewComms.onLogEntry = (entry) => kneeboard.pushComms(entry);
+  hud.onFeedLog = (kind, text) => kneeboard.pushHudEvent(sim.state.time, kind, text);
+  hud.onKneeboardToggle = () => {
+    sound.switchClick('osb');
+    kneeboard.toggle();
+  };
+  kneeboard.onVisibilityChange = (open) => {
+    hud.setKneeboardOpen(open);
+  };
   const runWsoOrder = (order: WsoOrder, now: number): void => {
     const agId = eng.selectedAgMissile ?? eng.strike.selectedId;
     const agClass = agId ? eng.stores.find((s) => s.weapon.id === agId)?.weapon.class ?? null : null;
@@ -2445,6 +2484,7 @@ async function boot(): Promise<void> {
       restart();
       theaterMap.resetFog();
       crewComms.clear();
+      kneeboard.clearLogs();
       endAsked = false;
       paused = false;
       return;
@@ -2864,6 +2904,10 @@ async function boot(): Promise<void> {
           cockpitNvis = !cockpitNvis;
           hud.flash(cockpitNvis ? 'COCKPIT LIGHTING: NIGHT-NVIS GREEN' : 'COCKPIT LIGHTING: DAY', t, 2600);
         },
+        toggleKneeboard: () => {
+          sound.switchClick('osb');
+          kneeboard.toggle();
+        },
         dispatchBomber: bomberEvent,
         getDemoActive: () => demoActive,
         getLastWaypointHeadingRad: () => lastWaypointHeadingRad,
@@ -2956,7 +3000,6 @@ async function boot(): Promise<void> {
     if (tickState.pendingPackageCallouts.length > 0) {
       for (const pc of tickState.pendingPackageCallouts.splice(0)) {
         crewComms.emit(pc, now);
-        if (pc.priority === 'urgent') hud.flash(`${pc.callsign}: ${pc.text}`, now, 6500);
         sortieLog.add(sim.state.time, pc.priority === 'urgent' ? 'WINGMAN' : 'NAV', `${pc.callsign}: ${pc.text}`);
       }
     }
@@ -3258,7 +3301,9 @@ async function boot(): Promise<void> {
         precip: localPrecip,
         inCockpit: inCockpit() && !weaponCam,
         active: !paused && !sim.state.crashed && !ejection.active,
+        icingSeverity: sim.state.data.icingSeverity,
       });
+      sound.rainPatter(localPrecip, sim.state.data.cas, inCockpit() && !weaponCam, !paused && !sim.state.crashed);
       sound.pause(paused);
       if (paused) crewComms.setPaused(true);
     }
@@ -3368,6 +3413,34 @@ async function boot(): Promise<void> {
       pendingClicks.length = 0;
     } else if (inCockpit()) {
       crtHitFlicker = Math.max(0, crtHitFlicker - dt * 1.4);
+      const dmgSt = eng.playerDamage;
+      let cockpitDlz: CockpitContext['dlz'] = null;
+      if (bomber.masterMode === 'aa' && bomber.aaTarget) {
+        const wSpec = eng.selected ? weapons.get(eng.selected) : undefined;
+        const rMaxM = eng.selected === 'sky-flash' ? 42_000 : eng.selected === 'aim-7m' ? 50_000 : eng.selected === 'red-top' ? 12_000 : wSpec?.guidance ? Math.round(wSpec.guidance.maxFlightS * 620) : 14_000;
+        cockpitDlz = {
+          weaponLabel: bomber.aaTarget.weaponName || wSpec?.name || 'A/A',
+          rangeM: bomber.aaTarget.rangeM,
+          rMaxM,
+          rNeM: rMaxM * 0.55,
+          rMinM: 700,
+          inRange: bomber.aaTarget.inRange,
+          locked: bomber.aaTarget.locked,
+        };
+      } else if (bomber.masterMode === 'ag' && bomber.agMissile && bomber.agMissile.rangeM > 0) {
+        const agSpec = weapons.get(bomber.agMissile.id);
+        const rMaxM = bomber.agMissile.id === 'sea-eagle' ? 110_000 : bomber.agMissile.id === 'alarm' ? 45_000 : bomber.agMissile.id === 'agm-65d' ? 22_000 : agSpec?.guidance ? Math.round(agSpec.guidance.maxFlightS * 480) : 22_000;
+        const rMinM = 1_500;
+        cockpitDlz = {
+          weaponLabel: bomber.agMissile.name,
+          rangeM: bomber.agMissile.rangeM,
+          rMaxM,
+          rNeM: rMaxM * 0.72,
+          rMinM,
+          inRange: bomber.agMissile.rangeM <= rMaxM && bomber.agMissile.rangeM >= rMinM,
+          locked: bomber.agMissile.locked,
+        };
+      }
       const ctx: CockpitContext = {
         s: sim.state, spec, groundAt: groundAtFn, now, tacan, runway: runwayEnds, otherRunways, bomber, damage: damageWords,
         avionics: Math.min(eng.playerFx.avionics, stormHazards.electrics), storms: weather.system.storms,
@@ -3384,6 +3457,16 @@ async function boot(): Promise<void> {
         hudFlirOn,
         cockpitNvis,
         hitFlicker: crtHitFlicker,
+        bullseye: ICELAND_BULLSEYE,
+        packageTot: tickState.latestPackageTot,
+        weaponDamage: dmgSt ? {
+          inopStations: dmgSt.inopStations ?? [],
+          bayJammed: Boolean(dmgSt.bayJammed),
+          gunInop: Boolean(dmgSt.gunInop),
+          fireControlInop: Boolean(dmgSt.fireControlInop),
+        } : undefined,
+        dlz: cockpitDlz,
+        gunSight: eng.playerGunMaxRounds > 0 ? { hasGun: true, rounds: eng.playerGunRounds, maxRounds: eng.playerGunMaxRounds } : null,
       };
       // Cockpit target padlock: keep pilot head tracking designated air bandit or ground/ship target
       if (padlockOn) {
@@ -3421,38 +3504,49 @@ async function boot(): Promise<void> {
             const maxF = Math.max(1, spec.aero.flaps.length - 1);
             const nextF = (keys.flapSetting + 1) % (maxF + 1);
             keys.adopt({ ...sim.state.lastInput, flapSetting: nextF });
-            sound.switchClick(false);
+            sound.switchClick('heavy');
             sound.gearClunk();
+            sound.hydraulicTransit(0.45);
             const lbl = nextF === 0 ? 'FLAPS: UP' : nextF === 1 ? 'FLAPS: T-O (BLC ACTIVE)' : 'FLAPS: LAND (BLC ACTIVE)';
             hud.flash(lbl, now, 2600);
           }
         } else if (what === 'do:hudFlirToggle') {
-          sound.switchClick(false);
+          sound.switchClick('toggle');
           hudFlirOn = !hudFlirOn;
           hud.flash(hudFlirOn ? 'HUD NIGHT VISION (FLIR): ON' : 'HUD NIGHT VISION (FLIR): OFF', now, 2600);
         } else if (what === 'do:cockpitNvisToggle') {
-          sound.switchClick(false);
+          sound.switchClick('toggle');
           cockpitNvis = !cockpitNvis;
           hud.flash(cockpitNvis ? 'COCKPIT LIGHTING: NIGHT-NVIS GREEN' : 'COCKPIT LIGHTING: DAY', now, 2600);
         } else if (what === 'do:navLights') {
-          sound.switchClick(false);
+          sound.switchClick('toggle');
           cycleNavLights(now);
         } else if (what && what.startsWith('do:') && systems.command(what.slice(3), now)) {
-          sound.switchClick(what === 'do:jettisonPylon' || what === 'do:emergencyGear');
+          sound.switchClick(what === 'do:jettisonPylon' || what === 'do:emergencyGear' ? 'heavy' : 'toggle');
         } else if (what === 'do:waypointNext') {
-          sound.switchClick(false);
+          sound.switchClick('osb');
           routeKeyEvent('waypointNext');
         } else if (what && what.startsWith('do:')) {
           const allowDuringDemo = what === 'do:masterArm' || what === 'do:masterModeNav' || what === 'do:masterModeAa' || what === 'do:masterModeAg' || what === 'do:extinguishFire' || what === 'do:cueWso';
           if (demoActive && !allowDuringDemo) hud.flash('The demo pilot has the controls', now);
           else {
             if (what !== 'do:extinguishFire') {
-              const heavy = what === 'do:masterArm' || what === 'do:bayDoors' || what === 'do:jettisonStores';
-              sound.switchClick(heavy);
+              const style = (what === 'do:masterArm' || what === 'do:bayDoors' || what === 'do:jettisonStores')
+                ? 'heavy'
+                : (what === 'do:tfrClearance' || what === 'do:tfrRide' || what === 'do:radarModeNext' || what === 'do:radarRangeNext')
+                  ? 'rotary'
+                  : 'toggle';
+              sound.switchClick(style);
+              if (what === 'do:bayDoors') sound.hydraulicTransit(0.55);
             }
             bomberEvent(what.slice(3), now);
           }
-        } else if (what) { sound.switchClick(false); hud.flash(what, now); }
+        } else if (what) {
+          const isRotaryMfd = what.startsWith('Map range') || what.startsWith('Bingo fuel');
+          const isOsb = isRotaryMfd || what.includes('display:') || what.startsWith('Left CRT:') || what.startsWith('FLIR Repeater:') || what.startsWith('Fuel MPD');
+          sound.switchClick(isRotaryMfd ? 'rotary' : isOsb ? 'osb' : 'toggle');
+          hud.flash(what, now);
+        }
         else selectClickedTarget(c.clientX, c.clientY, now);
       }
     } else {
@@ -3776,6 +3870,29 @@ async function boot(): Promise<void> {
       waypoints,
       packageTot: tickState.latestPackageTot,
     });
+    crewComms.setTopOffset(weaponHud.topBarBottomPx > 0 ? weaponHud.topBarBottomPx + 8 : 16);
+    kneeboard.setNvis(cockpitNvis);
+    kneeboard.update({
+      simTimeS: sim.state.time,
+      pos: sim.state.pos,
+      fuelKg: sim.state.fuelKg,
+      fuelCapKg: missionCapKg,
+      storesDragM2: storesEffect(eng.stores).dragAreaM2,
+      spec,
+      missionTitle: activeMission ? `${activeMission.kind}: ${activeMission.title}` : 'Iceland 1986 Sortie',
+      callsign: activePackagePlan?.flights.find((f) => f.isPlayer)?.callsign ?? (spec.id === 'tsr2' ? 'VULCAN 1' : 'DEVIL 1'),
+      bullseye: ICELAND_BULLSEYE,
+      waypoints: wingmanBriefRoute,
+      activeWaypointIdx: lastActiveWaypointIdx,
+      packageTot: tickState.latestPackageTot,
+      packageCallsigns: (activePackagePlan?.flights ?? []).map((f) => ({
+        role: f.role.toUpperCase(),
+        callsign: f.callsign,
+        aircraft: f.aircraftLabel,
+      })),
+      runways: simRunways,
+      homeAirfieldId: homeAirfield.id,
+    }, now);
     const fogOrMapNeeded = theaterMap.visible || sim.state.time - lastFogBgUpdateS >= 1.0;
     if (fogOrMapNeeded) {
       mapActiveGciIds.clear();

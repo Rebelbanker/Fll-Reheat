@@ -18,6 +18,8 @@ export interface CockpitFxInput {
   inCockpit: boolean;
   /** True when alive & unpaused. */
   active: boolean;
+  /** Airframe icing severity (0..1) from sim.state.data.icingSeverity for canopy edge frost. */
+  icingSeverity?: number;
 }
 
 interface CanopyDrop {
@@ -100,8 +102,10 @@ export class CockpitOverlayFx {
     }
 
     const showRain = inp.inCockpit && inp.precip > 0.12;
+    const iceAmt = inp.inCockpit ? Math.min(1, Math.max(0, inp.icingSeverity ?? 0)) : 0;
+    const showIce = iceAmt > 0.08;
     const showG = this.gStrain > 0.015 || this.redStrain > 0.015;
-    if (!showRain && !showG) {
+    if (!showRain && !showIce && !showG) {
       if (this.lastW > 0) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         this.lastW = 0;
@@ -194,6 +198,44 @@ export class CockpitOverlayFx {
           ctx.lineTo(tx, ty);
           ctx.stroke();
         }
+      }
+      ctx.restore();
+    }
+
+    // 1b. Canopy Perimeter Icing Frost (leaves central HUD sightline clear)
+    if (showIce) {
+      const iceVis = Math.min(1, (iceAmt - 0.08) / 0.72);
+      const cx = w * 0.5;
+      const cy = h * 0.34;
+      const outerR = Math.hypot(w * 0.58, h * 0.58);
+      const innerR = outerR * (0.76 - iceVis * 0.24);
+      const frostGrad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      frostGrad.addColorStop(0, 'rgba(218, 238, 255, 0)');
+      frostGrad.addColorStop(0.65, `rgba(212, 234, 252, ${(iceVis * 0.16).toFixed(3)})`);
+      frostGrad.addColorStop(1, `rgba(232, 245, 255, ${(iceVis * 0.42).toFixed(3)})`);
+      ctx.save();
+      ctx.fillStyle = frostGrad;
+      ctx.fillRect(0, 0, w, Math.round(h * 0.72));
+      // Delicate deterministic crystalline frost needles along upper & side canopy edges
+      ctx.strokeStyle = `rgba(236, 248, 255, ${(iceVis * 0.38).toFixed(3)})`;
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 28; i++) {
+        const side = i % 3;
+        const t = ((i * 37) % 100) / 100;
+        const bx = side === 0 ? w * (0.04 + 0.92 * t) : side === 1 ? w * 0.01 : w * 0.99;
+        const by = side === 0 ? h * 0.01 : h * (0.04 + 0.54 * t);
+        const reach = (14 + 34 * iceVis) * (0.7 + ((i * 19) % 7) * 0.08);
+        const ang = side === 0 ? Math.PI * 0.5 + (t - 0.5) * 0.5 : side === 1 ? 0.22 : Math.PI - 0.22;
+        const ex = bx + Math.cos(ang) * reach;
+        const ey = by + Math.sin(ang) * reach;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(ex, ey);
+        ctx.moveTo((bx + ex) * 0.55, (by + ey) * 0.55);
+        ctx.lineTo(ex + Math.cos(ang + 0.55) * reach * 0.35, ey + Math.sin(ang + 0.55) * reach * 0.35);
+        ctx.moveTo((bx + ex) * 0.55, (by + ey) * 0.55);
+        ctx.lineTo(ex + Math.cos(ang - 0.55) * reach * 0.35, ey + Math.sin(ang - 0.55) * reach * 0.35);
+        ctx.stroke();
       }
       ctx.restore();
     }

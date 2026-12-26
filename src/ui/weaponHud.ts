@@ -51,6 +51,8 @@ export class WeaponHud {
   private readonly fwd = new Vector3();
   private dpr = 1;
   private clickables: ClickableTarget[] = [];
+  /** Bottom Y pixel of the unified top-center Nav/TOT strip (0 when hidden/not drawn). */
+  topBarBottomPx = 0;
 
   constructor(parent: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -120,7 +122,8 @@ export class WeaponHud {
     camera: PerspectiveCamera,
     W: number,
     H: number,
-  ): void {
+  ): { text: string; color: string } | null {
+    let primaryCue: { text: string; color: string } | null = null;
     for (const wp of waypoints) {
       const p = this.project(wp.pos, camera);
       const dxW = wp.pos.x - mePos.x;
@@ -161,36 +164,134 @@ export class WeaponHud {
         this.drawEdgeArrow(c, p, W, H, `WPT · ${wp.label}  ${distText}`, wp.color);
       }
 
-      // Top-center Strike Fighters 2 Next Waypoint steering cue bar for the active waypoint
       if (wp.primary) {
         let rel = ((brgDeg - meHeadingDeg + 540) % 360) - 180;
         if (Math.abs(rel) < 0.5) rel = 0;
         const steer = Math.abs(rel) <= 6
           ? '▲ ON COURSE'
           : rel < 0
-            ? `◄ TURN LEFT ${Math.round(Math.abs(rel))}°`
-            : `TURN RIGHT ${Math.round(rel)}° ►`;
-        const cue = `◆ NEXT WPT: ${wp.label}  ·  ${distText}  ·  BRG ${brgStr}°  ·  ${steer}`;
-        c.save();
-        c.font = 'bold 12px ui-monospace, Menlo, Consolas, monospace';
-        const tw = c.measureText(cue).width;
-        const bw = tw + 24;
-        const bx = (W - bw) / 2;
-        const by = 14;
-        c.shadowBlur = 0;
-        c.fillStyle = 'rgba(8,14,22,0.72)';
-        c.strokeStyle = wp.color;
-        c.lineWidth = 1.4;
-        c.beginPath();
-        c.roundRect(bx, by, bw, 26, 6);
-        c.fill();
-        c.stroke();
-        c.fillStyle = wp.color;
-        c.textAlign = 'center';
-        c.fillText(cue, W / 2, by + 17);
-        c.restore();
+            ? `◄ L ${Math.round(Math.abs(rel))}°`
+            : `R ${Math.round(rel)}° ►`;
+        primaryCue = {
+          text: `◆ ${wp.label} · ${distText} · ${brgStr}° · ${steer}`,
+          color: wp.color,
+        };
       }
     }
+    return primaryCue;
+  }
+
+  private drawTopBar(
+    c: CanvasRenderingContext2D,
+    W: number,
+    wptCue: { text: string; color: string } | null,
+    pkg: PackageTotSnapshot | null | undefined,
+  ): void {
+    let pkgCue: { text: string; color: string } | null = null;
+    if (pkg) {
+      const absTot = Math.round(Math.abs(pkg.timeToTotS));
+      const totSign = pkg.timeToTotS >= 0 ? '-' : '+';
+      const totStr = `${totSign}${String(Math.floor(absTot / 60)).padStart(2, '0')}:${String(absTot % 60).padStart(2, '0')}`;
+      const dSec = Math.round(pkg.deltaS);
+      const deltaTag = pkg.windowState === 'WINDOW OPEN'
+        ? 'SEAD WINDOW OPEN'
+        : pkg.windowState === 'TOT PASSED'
+          ? 'TOT PASSED'
+          : `${dSec >= 0 ? '+' : ''}${dSec}s ${pkg.windowState}`;
+      const seadTag = pkg.seadSuppressLeftS > 0
+        ? ` · ${pkg.seadCallsign ?? 'SEAD'}: SAMs SUPPRESSED ${Math.ceil(pkg.seadSuppressLeftS)}s`
+        : pkg.seadCallsign
+          ? ` · ${pkg.seadCallsign}: ${pkg.seadPhase}`
+          : '';
+      const barCol = pkg.windowState === 'WINDOW OPEN' || pkg.windowState === 'ON TIME'
+        ? GREEN
+        : pkg.windowState === 'EARLY' || (pkg.windowState === 'LATE' && dSec < 60)
+          ? AMBER
+          : RED;
+      pkgCue = {
+        text: `PKG ${pkg.packageNumber} · TOT ${totStr} · REQ ${pkg.requiredSpeedKt} KT [${deltaTag}]${seadTag}`,
+        color: barCol,
+      };
+    }
+
+    if (!wptCue && !pkgCue) {
+      this.topBarBottomPx = 0;
+      return;
+    }
+
+    c.save();
+    c.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    c.shadowBlur = 0;
+    const by = 10;
+    const pillH = 24;
+
+    if (wptCue && pkgCue) {
+      const w1 = c.measureText(wptCue.text).width;
+      const w2 = c.measureText(pkgCue.text).width;
+      const sepW = 20;
+      const totalW = w1 + sepW + w2 + 24;
+      if (totalW <= W - 32) {
+        const bx = (W - totalW) / 2;
+        c.fillStyle = 'rgba(6, 14, 22, 0.78)';
+        c.strokeStyle = 'rgba(130, 195, 240, 0.42)';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.roundRect(bx, by, totalW, pillH, 6);
+        c.fill();
+        c.stroke();
+        c.textAlign = 'left';
+        c.fillStyle = wptCue.color;
+        c.fillText(wptCue.text, bx + 12, by + 16);
+        c.fillStyle = 'rgba(180, 205, 225, 0.45)';
+        c.fillText('│', bx + 12 + w1 + 6, by + 16);
+        c.fillStyle = pkgCue.color;
+        c.fillText(pkgCue.text, bx + 12 + w1 + sepW, by + 16);
+        this.topBarBottomPx = by + pillH;
+      } else {
+        // Stack neatly onto two non-overlapping rows on narrow viewports
+        const bw1 = Math.min(W - 24, w1 + 22);
+        const bx1 = (W - bw1) / 2;
+        c.fillStyle = 'rgba(6, 14, 22, 0.78)';
+        c.strokeStyle = wptCue.color + 'aa';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.roundRect(bx1, by, bw1, pillH, 6);
+        c.fill();
+        c.stroke();
+        c.textAlign = 'center';
+        c.fillStyle = wptCue.color;
+        c.fillText(wptCue.text, W / 2, by + 16);
+
+        const by2 = by + pillH + 4;
+        const bw2 = Math.min(W - 24, w2 + 22);
+        const bx2 = (W - bw2) / 2;
+        c.fillStyle = 'rgba(6, 14, 22, 0.78)';
+        c.strokeStyle = pkgCue.color + 'aa';
+        c.beginPath();
+        c.roundRect(bx2, by2, bw2, pillH, 6);
+        c.fill();
+        c.stroke();
+        c.fillStyle = pkgCue.color;
+        c.fillText(pkgCue.text, W / 2, by2 + 16);
+        this.topBarBottomPx = by2 + pillH;
+      }
+    } else {
+      const only = (wptCue ?? pkgCue)!;
+      const bw = Math.min(W - 24, c.measureText(only.text).width + 24);
+      const bx = (W - bw) / 2;
+      c.fillStyle = 'rgba(6, 14, 22, 0.76)';
+      c.strokeStyle = only.color + 'aa';
+      c.lineWidth = 1.2;
+      c.beginPath();
+      c.roundRect(bx, by, bw, pillH, 6);
+      c.fill();
+      c.stroke();
+      c.textAlign = 'center';
+      c.fillStyle = only.color;
+      c.fillText(only.text, W / 2, by + 16);
+      this.topBarBottomPx = by + pillH;
+    }
+    c.restore();
   }
 
   /**
@@ -203,11 +304,17 @@ export class WeaponHud {
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     c.clearRect(0, 0, window.innerWidth, window.innerHeight);
     this.clickables.length = 0;
-    if (!eng || hidden) return;
+    if (!eng || hidden) {
+      this.topBarBottomPx = 0;
+      return;
+    }
     const W = window.innerWidth;
     const H = window.innerHeight;
     const me = eng.b.entity('me');
-    if (!me) return;
+    if (!me) {
+      this.topBarBottomPx = 0;
+      return;
+    }
     const hudMode: HudRealism = opts.hudMode ?? 'normal';
     const arcade = hudMode === 'arcade';
     c.lineWidth = 1.6;
@@ -216,14 +323,21 @@ export class WeaponHud {
     c.shadowBlur = 3;
 
     // 3D-projected Waypoint / Objective diamonds (when Waypoints = 'full').
+    let wptCue: { text: string; color: string } | null = null;
     if (opts.waypoints && opts.waypoints.length > 0) {
       const nose = qRotate(me.q, { x: 1, y: 0, z: 0 });
       const meHeadingDeg = ((Math.atan2(nose.x, nose.y) / DEG) + 360) % 360;
-      this.drawWaypoints(c, opts.waypoints, me.pos, meHeadingDeg, camera, W, H);
+      wptCue = this.drawWaypoints(c, opts.waypoints, me.pos, meHeadingDeg, camera, W, H);
     }
 
     // Instruments Only: zero magic target boxes, missile dots, seeker overlays or bottom weapon status lines.
-    if (hudMode === 'instruments-only') return;
+    if (hudMode === 'instruments-only') {
+      if (wptCue) this.drawTopBar(c, W, wptCue, null);
+      else this.topBarBottomPx = 0;
+      return;
+    }
+
+    this.drawTopBar(c, W, wptCue, opts.packageTot);
 
     // Arcade non-HUD target boxes for nearby un-designated hostiles (click any box or press T/E to select).
     if (arcade) {
@@ -477,43 +591,6 @@ export class WeaponHud {
       c.fillStyle = l.col;
       c.fillText(l.text, W / 2, H - 96 - (lines.length - 1 - i) * 16);
     });
-
-    // Falcon 4.0–style Coordinated Strike Package & Time-On-Target (TOT) Guidance Strip (top-center)
-    const pkg = opts?.packageTot;
-    if (pkg && !hidden) {
-      const absTot = Math.round(Math.abs(pkg.timeToTotS));
-      const totSign = pkg.timeToTotS >= 0 ? '-' : '+';
-      const totStr = `${totSign}${String(Math.floor(absTot / 60)).padStart(2, '0')}:${String(absTot % 60).padStart(2, '0')}`;
-      const dSec = Math.round(pkg.deltaS);
-      const deltaTag = pkg.windowState === 'WINDOW OPEN'
-        ? 'SEAD WINDOW OPEN'
-        : pkg.windowState === 'TOT PASSED'
-          ? 'TOT PASSED'
-          : `${dSec >= 0 ? '+' : ''}${dSec}s ${pkg.windowState}`;
-      const seadTag = pkg.seadSuppressLeftS > 0
-        ? ` · ${pkg.seadCallsign ?? 'SEAD'}: SAMs SUPPRESSED ${Math.ceil(pkg.seadSuppressLeftS)}s`
-        : pkg.seadCallsign
-          ? ` · ${pkg.seadCallsign}: ${pkg.seadPhase}`
-          : '';
-      const barText = `PKG ${pkg.packageNumber} · TOT ${totStr} · REQ ${pkg.requiredSpeedKt} KT [${deltaTag}]${seadTag}`;
-      const barCol = pkg.windowState === 'WINDOW OPEN' || pkg.windowState === 'ON TIME'
-        ? GREEN
-        : pkg.windowState === 'EARLY' || (pkg.windowState === 'LATE' && dSec < 60)
-          ? AMBER
-          : RED;
-
-      c.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      const tw = c.measureText(barText).width;
-      const bx = W / 2 - tw / 2 - 10;
-      const by = 12;
-      c.fillStyle = 'rgba(6, 14, 22, 0.72)';
-      c.fillRect(bx, by, tw + 20, 22);
-      c.strokeStyle = barCol + '88';
-      c.lineWidth = 1;
-      c.strokeRect(bx, by, tw + 20, 22);
-      c.fillStyle = barCol;
-      c.fillText(barText, W / 2, by + 15);
-    }
 
     c.textAlign = 'left';
   }

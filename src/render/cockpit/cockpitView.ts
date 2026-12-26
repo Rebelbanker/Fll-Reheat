@@ -369,15 +369,29 @@ export class CockpitView {
 
   /** Tooltip label for a hovered cockpit control at normalised screen coordinates (-1..1), or null. */
   hoverLabel(ndcX: number, ndcY: number): string | null {
+    return this.hoverDetail(ndcX, ndcY)?.label ?? null;
+  }
+
+  /** Structured metadata for a hovered cockpit control (label, control id, bound action). */
+  hoverDetail(ndcX: number, ndcY: number): { label: string; controlId?: string; action?: string | null; isOsb?: boolean } | null {
     this.raycaster.setFromCamera(new Vector2(ndcX, ndcY), this.camera);
     const hits = this.raycaster.intersectObjects(this.build.pickables, false);
     const hit = hits[0];
     if (!hit) return null;
     const hoverFn = hit.object.userData.hover as ((p: Vector3) => string | null) | undefined;
+    let label: string | null = null;
     if (hoverFn) {
       const local = hit.object.worldToLocal(hit.point.clone());
-      return hoverFn(local);
+      label = hoverFn(local);
+    } else {
+      label = (hit.object.userData.label as string | undefined) ?? null;
     }
-    return (hit.object.userData.label as string | undefined) ?? null;
+    if (!label) return null;
+    return {
+      label,
+      controlId: hit.object.userData.control as string | undefined,
+      action: hit.object.userData.action as string | null | undefined,
+      isOsb: Boolean(hit.object.userData.isOsb),
+    };
   }
 }

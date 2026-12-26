@@ -380,6 +380,7 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
         switches.touch(buttons[i]!.id, clock);
         return mfd.press(i);
       };
+      pick.userData.isOsb = true;
       pick.userData.hover = (p: Vector3) => { const i = find(p); const t = i >= 0 ? mfd.osbLabel(i) : null; return t ? `${mfd.name}: ${t}` : null; };
       pickables.push(pick);
       root.add(pick);
@@ -415,6 +416,7 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
       return switches.press(c.id, clock, right);
     };
     pad.userData.control = c.id;
+    pad.userData.action = c.action;
     pickables.push(pad);
     root.add(pad);
   }

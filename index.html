@@ -21,7 +21,7 @@
       .unit { color: #9fb6c4; font-size: 11px; }
       #hud:has(.help:not([hidden])) { z-index: 30; }
       #hud.cockpit .panel, #hud.cockpit #h-adi { display: none; }
-      #hud.instruments-only .panel, #hud.instruments-only #h-adi, #hud.instruments-only #h-warn, #hud.instruments-only #h-corner { display: none; }
+      #hud.instruments-only .panel, #hud.instruments-only #h-adi, #hud.instruments-only #h-warn, #hud.instruments-only #h-corner, #hud.instruments-only #h-chip, #hud.instruments-only #h-feed, #hud.instruments-only #h-prompt { display: none; }
       #sensorpanel { position: fixed; bottom: 54px; left: 14px; max-width: min(560px, 46vw); margin: 0; padding: 9px 12px; pointer-events: none; font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e8eef5; background: rgba(8, 14, 22, 0.62); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; white-space: pre-wrap; text-shadow: none; z-index: 5; }
       #sensorpanel .st-tracking { color: #3cff6a; } #sensorpanel .st-memory { color: #ffb020; } #sensorpanel .st-lost { color: #ff4b4b; } #sensorpanel .st-decoyed { color: #c77dff; } #sensorpanel .st-search { color: #d9e2ec; }
       #h-adi { position: absolute; right: 18px; bottom: 18px; width: 170px; height: 170px; opacity: 0.92; }
@@ -37,10 +37,29 @@
       .flag.warn { background: rgba(255,170,60,0.3); color: #ffe0b0; }
       #h-warn { position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-size: 34px; font-weight: bold; color: #ff5b4a; letter-spacing: 0.12em; animation: blink 0.7s steps(2) infinite; }
       @keyframes blink { 50% { opacity: 0.25; } }
-      #h-banner { position: absolute; left: 0; right: 0; top: 12%; text-align: center; font-size: 16px; color: #ffe9a8; }
+      #h-banner { position: absolute; left: 0; right: 0; top: 13%; text-align: center; font-size: 15px; color: #ffe9a8; }
       #h-banner.crash { top: 36%; font-size: 26px; color: #ff6b5a; }
-      #h-toast { position: absolute; left: 215px; right: 215px; top: 17%; text-align: center; font-size: 15px; color: #cfe8ff; }
-      #h-corner { position: absolute; left: 14px; bottom: 14px; font-size: 11px; color: #c4d4de; opacity: 0.85; }
+      #h-chip { position: absolute; left: 50%; bottom: 134px; transform: translateX(-50%); max-width: min(560px, 84vw); padding: 4px 12px; border-radius: 999px; background: rgba(8,14,22,0.72); border: 1px solid rgba(164,205,232,0.28); font-size: 12px; font-weight: 600; letter-spacing: 0.03em; color: #cfe2f0; text-align: center; box-shadow: 0 4px 14px rgba(0,0,0,0.45); backdrop-filter: blur(4px); transition: opacity 0.22s ease; }
+      #h-chip:empty { display: none; }
+      #h-feed { position: absolute; right: 16px; top: 50px; width: min(350px, 34vw); display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+      .h-feed-card { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(8,14,22,0.84); border: 1px solid rgba(255,255,255,0.14); border-left: 3px solid #66d0ff; color: #e4f0f8; font-size: 12px; line-height: 1.38; box-shadow: 0 6px 18px rgba(0,0,0,0.52); backdrop-filter: blur(5px); transition: opacity 0.3s ease; }
+      .h-feed-card.bda { border-left-color: #52ff86; }
+      .h-feed-card.damage { border-left-color: #ff5b4a; background: rgba(34,10,10,0.88); border-color: rgba(255,91,74,0.42); }
+      .h-feed-card.weather { border-left-color: #ffb84d; }
+      .h-feed-card.nav { border-left-color: #66d0ff; }
+      .h-feed-tag { font-size: 9px; font-weight: 800; letter-spacing: 0.09em; padding: 1px 5px; border-radius: 3px; background: rgba(0,0,0,0.34); border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; margin-top: 1px; }
+      .h-feed-card.bda .h-feed-tag { color: #52ff86; }
+      .h-feed-card.damage .h-feed-tag { color: #ff6e5e; }
+      .h-feed-card.weather .h-feed-tag { color: #ffb84d; }
+      .h-feed-card.nav .h-feed-tag { color: #66d0ff; }
+      #h-prompt { position: absolute; left: 50%; bottom: 170px; transform: translateX(-50%); max-width: min(560px, 88vw); padding: 8px 14px; border-radius: 8px; background: rgba(12,18,26,0.88); border: 1px solid rgba(255,210,74,0.68); color: #fff0c2; font-size: 13px; font-weight: 600; line-height: 1.4; text-align: center; box-shadow: 0 8px 22px rgba(0,0,0,0.58); backdrop-filter: blur(5px); transition: opacity 0.25s ease; }
+      #h-prompt:empty { display: none; }
+      #h-prompt kbd { font: 700 12px ui-monospace, Menlo, Consolas, monospace; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(255,210,74,0.72); background: rgba(255,210,74,0.16); color: #ffe79a; white-space: nowrap; }
+      #h-corner { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; max-width: calc(50vw - 270px); font-size: 11px; color: #c4d4de; opacity: 0.88; }
+      #h-corner-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #h-card-btn { all: unset; pointer-events: auto; cursor: pointer; padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: #d8ecf8; background: rgba(14,24,36,0.78); border: 1px solid rgba(124,196,255,0.35); white-space: nowrap; flex-shrink: 0; }
+      #h-card-btn:hover { background: rgba(124,196,255,0.22); border-color: rgba(124,196,255,0.65); color: #fff; }
+      #h-card-btn.on { background: rgba(255,210,74,0.18); border-color: #ffd24a; color: #ffe79a; }
       #tutorial { position: fixed; left: 16px; top: 24%; z-index: 18; width: min(300px, 40vw); box-sizing: border-box; padding: 10px 14px 12px; pointer-events: none; background: rgba(8,14,20,0.84); border: 1px solid rgba(255,210,74,0.6); border-radius: 10px; color: #eef5fa; font-size: 15px; line-height: 1.5; box-shadow: 0 6px 20px rgba(0,0,0,0.5); }
       #tutorial[hidden] { display: none; }
       #tutorial.ticked { border-color: rgba(109,255,138,0.8); }

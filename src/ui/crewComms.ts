@@ -10,7 +10,17 @@ import type { Sound } from './sound';
 
 interface ActiveLine {
   el: HTMLDivElement;
+  txDot: HTMLSpanElement;
   expiresAt: number;
+}
+
+export interface CommsLogEntry {
+  timeS: number;
+  callsign: string;
+  channel: RadioChannel;
+  serviceTag: string;
+  text: string;
+  urgent: boolean;
 }
 
 export type RadioChannel = 'ics' | 'flight' | 'awacs' | 'atc';
@@ -263,6 +273,10 @@ export class CrewComms {
   private unlocked = false;
   private lastSquelchMs = -1000;
   private recentTexts = new Map<string, number>();
+  private history: CommsLogEntry[] = [];
+  private topOffsetPx = 46;
+  getSimTimeS?: () => number;
+  onLogEntry?: (entry: CommsLogEntry) => void;
   voiceMode: VoiceTrafficMode = loadVoiceTrafficMode();
 
   constructor(
@@ -285,6 +299,20 @@ export class CrewComms {
       this.pickVoices();
       window.speechSynthesis.addEventListener?.('voiceschanged', () => this.pickVoices());
     }
+  }
+
+  /** Adjust top clearance dynamically so CrewComms never overlaps the merged top Nav/TOT bar. */
+  setTopOffset(px: number): void {
+    const next = Math.max(12, Math.round(px));
+    if (next !== this.topOffsetPx) {
+      this.topOffsetPx = next;
+      this.root.style.top = `${next}px`;
+    }
+  }
+
+  /** Recent radio/intercom transmissions (oldest first, capped at 24). */
+  getHistory(): ReadonlyArray<CommsLogEntry> {
+    return this.history;
   }
 
   private pickVoices(): void {
@@ -338,6 +366,20 @@ export class CrewComms {
     }
 
     this.showPopup(callout, nowMs);
+    const ch = classifyCallsignChannel(callout.callsign);
+    const nat = resolveCallsignNationality(callout.callsign, this.profile.accent, callout.text);
+    const entry: CommsLogEntry = {
+      timeS: this.getSimTimeS?.() ?? 0,
+      callsign: callout.callsign,
+      channel: ch,
+      serviceTag: nat.serviceTag,
+      text: callout.text,
+      urgent: callout.priority === 'urgent',
+    };
+    this.history.push(entry);
+    if (this.history.length > 24) this.history.shift();
+    this.onLogEntry?.(entry);
+
     if (!this.audioEnabled) return;
 
     if (this.voiceMode === 'muted') {
@@ -349,7 +391,6 @@ export class CrewComms {
       return;
     }
 
-    const ch = classifyCallsignChannel(callout.callsign);
     this.playSquelch(ch, callout.priority === 'urgent', nowMs);
     this.enqueueSpeech(callout);
   }
@@ -421,17 +462,21 @@ export class CrewComms {
     chPill.style.cssText =
       `font-size:9px;font-weight:800;letter-spacing:0.09em;padding:1px 5px;border-radius:3px;border:1px solid ${tagColor}88;color:${tagColor};background:rgba(0,0,0,0.28);white-space:nowrap;`;
 
+    const txDot = document.createElement('span');
+    txDot.style.cssText =
+      `width:6px;height:6px;border-radius:50%;background:${tagColor};box-shadow:0 0 6px ${tagColor};flex-shrink:0;opacity:0.95;transition:opacity 0.2s;`;
+
     const tag = document.createElement('span');
     tag.textContent = `${glyph} ${callout.callsign}`;
     tag.style.cssText = `color:${tagColor};font-weight:800;white-space:nowrap;`;
 
     const body = document.createElement('span');
     body.textContent = callout.text;
-    el.append(chPill, tag, body);
+    el.append(chPill, txDot, tag, body);
 
     this.root.append(el);
     const ttl = ch === 'awacs' ? 7200 : urgent ? 6200 : ch === 'flight' ? 5400 : 4600;
-    this.lines.push({ el, expiresAt: nowMs + ttl });
+    this.lines.push({ el, txDot, expiresAt: nowMs + ttl });
 
     while (this.lines.length > 2) {
       const old = this.lines.shift();
@@ -544,14 +589,19 @@ export class CrewComms {
 
   /** Expire faded popup banners (call once per animation frame). */
   update(nowMs: number): void {
+    const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(nowMs * 0.014));
     for (let i = this.lines.length - 1; i >= 0; i--) {
       const item = this.lines[i]!;
       const left = item.expiresAt - nowMs;
       if (left <= 0) {
         item.el.remove();
         this.lines.splice(i, 1);
-      } else if (left < 350) {
-        item.el.style.opacity = String(Math.max(0, left / 350));
+      } else {
+        const isLast = i === this.lines.length - 1;
+        item.txDot.style.opacity = isLast && (this.speaking || left > 2600) ? pulse.toFixed(2) : '0.22';
+        if (left < 350) {
+          item.el.style.opacity = String(Math.max(0, left / 350));
+        }
       }
     }
   }
@@ -559,6 +609,7 @@ export class CrewComms {
   /** Clear queued speech & popups when restarting a flight. */
   clear(): void {
     this.pendingSpeech.length = 0;
+    this.history.length = 0;
     this.clearWatchdog();
     this.speaking = false;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {

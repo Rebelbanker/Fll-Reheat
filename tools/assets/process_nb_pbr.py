@@ -224,10 +224,16 @@ def save_png_gray(path: Path, arr: np.ndarray) -> None:
 
 
 def save_webp(path: Path, arr: np.ndarray, mode: Literal['RGB', 'RGBA', 'L'], quality: int = 92) -> None:
+    import io
     path.parent.mkdir(parents=True, exist_ok=True)
     u8 = np.round(np.clip(arr, 0.0, 1.0) * 255.0).astype(np.uint8)
-    Image.fromarray(u8, mode=mode).save(path, 'WEBP', quality=quality, method=6)
-    kb = path.stat().st_size / 1024.0
+    buf = io.BytesIO()
+    Image.fromarray(u8, mode=mode).save(buf, 'WEBP', quality=quality, method=6)
+    data = buf.getvalue()
+    tmp = path.with_suffix('.webp.tmp')
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    kb = len(data) / 1024.0
     print(f'  wrote {path.relative_to(ROOT)} ({u8.shape[1]}x{u8.shape[0]} {mode}, {kb:.0f} KB)')
 
 

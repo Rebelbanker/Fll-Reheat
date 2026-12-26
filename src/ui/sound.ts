@@ -55,6 +55,8 @@ export class Sound {
   private windGain: GainNode | null = null;
   private buffetGain: GainNode | null = null;
   private gSuitGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
 
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -230,6 +232,20 @@ export class Sound {
       this.vulcanGain.gain.value = 0;
       vOsc.connect(vFilt).connect(this.vulcanGain).connect(this.master);
       vOsc.start();
+
+      // ---- Continuous F1 cockpit canopy rain patter ----
+      const rnSrc = ctx.createBufferSource();
+      rnSrc.buffer = buf;
+      rnSrc.loop = true;
+      const rnFilt = ctx.createBiquadFilter();
+      rnFilt.type = 'bandpass';
+      rnFilt.frequency.value = 1850;
+      rnFilt.Q.value = 0.7;
+      this.rainGain = ctx.createGain();
+      this.rainGain.gain.value = 0;
+      rnSrc.connect(rnFilt).connect(this.rainGain).connect(this.master);
+      rnSrc.start();
+      this.rainFilter = rnFilt;
     } catch {
       this.ctx = null;
     }
@@ -309,22 +325,25 @@ export class Sound {
     this.gSuitGain.gain.setTargetAtTime(gFrac * 0.075, t, 0.09);
   }
 
-  /** Tactile 1986 mechanical cockpit toggle click or guarded heavy switch clack. */
-  switchClick(heavy = false): void {
+  /** Tactile 1986 mechanical cockpit switch audio (`toggle` | `heavy` | `rotary` | `osb`, or legacy boolean). */
+  switchClick(style: boolean | 'toggle' | 'heavy' | 'rotary' | 'osb' = false): void {
     if (!this.ctx || !this.master || !this.noise) return;
+    const mode = style === true ? 'heavy' : style === false ? 'toggle' : style;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const f = this.ctx.createBiquadFilter();
     f.type = 'highpass';
-    f.frequency.value = heavy ? 1100 : 1900;
+    f.frequency.value = mode === 'heavy' ? 1050 : mode === 'rotary' ? 2200 : mode === 'osb' ? 2900 : 1900;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(heavy ? 0.22 : 0.14, t);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + (heavy ? 0.036 : 0.022));
+    const vol = mode === 'heavy' ? 0.22 : mode === 'rotary' ? 0.16 : mode === 'osb' ? 0.085 : 0.14;
+    const dur = mode === 'heavy' ? 0.036 : mode === 'osb' ? 0.015 : 0.022;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     src.connect(f).connect(g).connect(this.master);
     src.start(t);
-    src.stop(t + 0.042);
-    if (heavy) {
+    src.stop(t + dur + 0.008);
+    if (mode === 'heavy') {
       const osc = this.ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(220, t);
@@ -335,7 +354,66 @@ export class Sound {
       osc.connect(og).connect(this.master);
       osc.start(t);
       osc.stop(t + 0.04);
+    } else if (mode === 'rotary') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(640, t);
+      osc.frequency.exponentialRampToValueAtTime(320, t + 0.018);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.08, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
+      osc.connect(og).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.025);
+    } else if (mode === 'osb') {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 1420;
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.04, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+      osc.connect(og).connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.022);
     }
+  }
+
+  /** Subdued cockpit hydraulic actuator servo whine for bay doors and flap transit. */
+  hydraulicTransit(durS = 0.52): void {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240, t);
+    osc.frequency.linearRampToValueAtTime(330, t + durS * 0.35);
+    osc.frequency.linearRampToValueAtTime(280, t + durS);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 560;
+    f.Q.value = 2.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0008, t);
+    g.gain.linearRampToValueAtTime(0.045, t + 0.05);
+    g.gain.setValueAtTime(0.04, t + durS - 0.07);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + durS);
+    osc.connect(f).connect(g).connect(this.master);
+    osc.start(t);
+    osc.stop(t + durS + 0.02);
+  }
+
+  /** Subtle canopy rain patter inside F1 cockpit view, shifting higher with airspeed. */
+  rainPatter(precip: number, casMs: number, inCockpit: boolean, alive: boolean): void {
+    if (!this.ctx || !this.rainGain || !this.rainFilter) return;
+    const t = this.ctx.currentTime;
+    if (!alive || !inCockpit || precip <= 0.12) {
+      this.rainGain.gain.setTargetAtTime(0, t, 0.12);
+      return;
+    }
+    const p = Math.min(1, (precip - 0.12) / 0.75);
+    const kias = casMs / 0.514444;
+    const windBlend = Math.max(0.35, 1 - Math.max(0, kias - 220) / 520);
+    this.rainFilter.frequency.setTargetAtTime(1600 + Math.min(1, kias / 400) * 1400, t, 0.1);
+    this.rainGain.gain.setTargetAtTime(p * 0.055 * windBlend, t, 0.1);
   }
 
   /** Pressurized Halon fire-extinguisher bottle discharge burst. */

@@ -9,6 +9,41 @@ import { sf2Keymap } from '../input/sf2Keymap';
 const KT = 0.514444;
 const FT = 0.3048;
 
+export type HudFlashKind = 'action' | 'bda' | 'damage' | 'nav' | 'weather' | 'prompt';
+
+/** Auto-classify legacy 3-argument hud.flash() messages into non-clobbering UI lanes. */
+export function classifyFlashKind(text: string): HudFlashKind {
+  if (/(?:^|\b)(SAM!|MISSILE!|HIT:|SAM IMPACT|MORTALLY DAMAGED|OWN BOMB|GUNS!|TAIL GUNNER|DUD:|BAY JAM|INOP|LIGHTNING STRIKE|CAPTURED|IS DOWN|SHOT DOWN|LOST:)/i.test(text)) {
+    return 'damage';
+  }
+  if (/(?:^|\b)(DIRECT HIT|DIRECT ON|DESTROYED|SUNK|IS CUT|DAMAGED|SHACK|BURST|DEFEATED|MISSED:|GOING HOME|HIT THE (GROUND|SEA)|CIVILIAN SHIP)/i.test(text)) {
+    return 'bda';
+  }
+  if (/(?:^|\b)(HAIL:|STORM:|ICE |ICING)/i.test(text)) {
+    return 'weather';
+  }
+  if (/(?:^|\b)(CALL FOR HELP|OBJECTIVE COMPLETE|PRESS SHIFT\+N|PRESS W TO|SORTIE COMPLETE|FEET WET)/i.test(text)) {
+    return 'prompt';
+  }
+  if (/(?:^|\b)(WP \d|SKIP|WAYPOINT|PILOT TOUCHDOWN|EJECTION|TIME COMPRESSION)/i.test(text)) {
+    return 'nav';
+  }
+  return 'action';
+}
+
+interface FeedItem {
+  el: HTMLDivElement;
+  text: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+function renderPromptWithKeys(el: HTMLElement, text: string): void {
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = esc(text).replace(/\b(Shift\+[A-Za-z0-9?]+|Press [A-Z](?:\+[A-Z])?|\[[^\]]+\])\b/g, (m) => `<kbd>${m}</kbd>`);
+  el.innerHTML = html;
+}
+
 export interface HudExtras {
   fps: number;
   simRate: number;
@@ -30,7 +65,15 @@ export class Hud {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private last = 0;
-  private toastUntil = 0;
+  private chipUntil = 0;
+  private promptUntil = 0;
+  private feedItems: FeedItem[] = [];
+  private cornerTextEl: HTMLSpanElement;
+  private cardBtn: HTMLButtonElement;
+  /** Optional listener for combat BDA / damage / nav / weather events (fed into Kneeboard Comms & BDA Log). */
+  onFeedLog?: (kind: HudFlashKind, text: string) => void;
+  /** Optional toggle callback for the 1986 RAF Kneeboard button in the corner bar. */
+  onKneeboardToggle?: () => void;
   /** Key names for on-screen hints, read from the key map so they always match the real keys. */
   private k = (action: string): string => sf2Keymap.labelFor(action);
 
@@ -67,12 +110,20 @@ export class Hud {
       </div>
       <div id="h-warn"></div>
       <div id="h-banner"></div>
-      <div id="h-toast"></div>
-      <div id="h-corner"></div>
+      <div id="h-chip"></div>
+      <div id="h-feed"></div>
+      <div id="h-prompt"></div>
+      <div id="h-corner"><button id="h-card-btn" type="button" title="Toggle 1986 RAF Kneeboard (Shift+?)">CARD (?)</button><span id="h-corner-text"></span></div>
       <div id="h-help" class="help" hidden></div>`;
-    for (const id of ['ias', 'mach', 'tas', 'g', 'aoa', 'alt', 'agl', 'vs', 'hdg', 'wind', 'hx', 'fuel', 'thr-fill', 'thr-text', 'gear', 'flap', 'sbrk', 'brk', 'ap', 'ast', 'ab', 'warn', 'banner', 'toast', 'corner', 'help']) {
+    for (const id of ['ias', 'mach', 'tas', 'g', 'aoa', 'alt', 'agl', 'vs', 'hdg', 'wind', 'hx', 'fuel', 'thr-fill', 'thr-text', 'gear', 'flap', 'sbrk', 'brk', 'ap', 'ast', 'ab', 'warn', 'banner', 'chip', 'feed', 'prompt', 'corner', 'help']) {
       this.el[id] = root.querySelector('#h-' + id) as HTMLElement;
     }
+    this.cornerTextEl = root.querySelector('#h-corner-text') as HTMLSpanElement;
+    this.cardBtn = root.querySelector('#h-card-btn') as HTMLButtonElement;
+    this.cardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.onKneeboardToggle?.();
+    });
     this.canvas = root.querySelector('#h-adi') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
     this.el.help!.innerHTML = this.helpHtml();
@@ -170,19 +221,80 @@ export class Hud {
     return Boolean(this.el.help && !this.el.help.hidden);
   }
 
-  /** Show a short message in the middle of the screen for a couple of seconds. `now` is the frame time in ms. */
-  flash(text: string, now: number, ms = 2200): void {
-    this.el.toast!.textContent = text;
-    this.toastUntil = now + ms;
+  /** Highlight the corner CARD button while the 1986 RAF Kneeboard drawer is open. */
+  setKneeboardOpen(open: boolean): void {
+    this.cardBtn.classList.toggle('on', open);
+  }
+
+  /** Show a message in its dedicated HUD lane (`action` chip, `bda`/`damage`/`nav`/`weather` feed card, or `prompt` banner). */
+  flash(text: string, now: number, ms = 2200, kind?: HudFlashKind): void {
+    const lane = kind ?? classifyFlashKind(text);
+    if (lane === 'action') {
+      this.el.chip!.textContent = text;
+      this.el.chip!.style.opacity = '1';
+      this.chipUntil = now + Math.min(ms, 2600);
+      return;
+    }
+    if (lane === 'prompt') {
+      renderPromptWithKeys(this.el.prompt!, text);
+      this.el.prompt!.style.opacity = '1';
+      this.promptUntil = now + Math.max(ms, 4500);
+      this.onFeedLog?.(lane, text);
+      return;
+    }
+    // Tactical / BDA / Damage / Weather / Nav feed (deduplicate identical recent line within 1.5s)
+    if (this.feedItems.some((item) => item.text === text && now - item.createdAt < 1500)) {
+      return;
+    }
+    const card = document.createElement('div');
+    card.className = `h-feed-card ${lane}`;
+    const tag = document.createElement('span');
+    tag.className = 'h-feed-tag';
+    tag.textContent = lane === 'bda' ? 'BDA' : lane === 'damage' ? 'DMG' : lane === 'weather' ? 'WX' : 'NAV';
+    const body = document.createElement('span');
+    body.textContent = text;
+    card.append(tag, body);
+    this.el.feed!.append(card);
+    const dur = Math.max(ms, 4500);
+    this.feedItems.push({ el: card, text, createdAt: now, expiresAt: now + dur });
+    while (this.feedItems.length > 3) {
+      const old = this.feedItems.shift();
+      old?.el.remove();
+    }
+    this.onFeedLog?.(lane, text);
   }
 
   update(s: SimState, ex: HudExtras, now: number): void {
     this.drawAdi(s);
     if (now - this.last < 66) return; // text readouts at about 15 Hz
     this.last = now;
-    if (this.toastUntil && now > this.toastUntil) {
-      this.el.toast!.textContent = '';
-      this.toastUntil = 0;
+    if (this.chipUntil) {
+      const left = this.chipUntil - now;
+      if (left <= 0) {
+        this.el.chip!.textContent = '';
+        this.chipUntil = 0;
+      } else if (left < 240) {
+        this.el.chip!.style.opacity = String(Math.max(0, left / 240));
+      }
+    }
+    if (this.promptUntil) {
+      const left = this.promptUntil - now;
+      if (left <= 0) {
+        this.el.prompt!.textContent = '';
+        this.promptUntil = 0;
+      } else if (left < 300) {
+        this.el.prompt!.style.opacity = String(Math.max(0, left / 300));
+      }
+    }
+    for (let i = this.feedItems.length - 1; i >= 0; i--) {
+      const item = this.feedItems[i]!;
+      const left = item.expiresAt - now;
+      if (left <= 0) {
+        item.el.remove();
+        this.feedItems.splice(i, 1);
+      } else if (left < 350) {
+        item.el.style.opacity = String(Math.max(0, left / 350));
+      }
     }
     const d = s.data;
     const set = (id: string, v: string) => {
@@ -262,7 +374,8 @@ export class Hud {
       ? `  ·  RWY ${d.runwayCondition.toUpperCase()}`
       : '';
     const oatTag = `OAT ${d.oatC >= 0 ? '+' : ''}${d.oatC.toFixed(0)}°C`;
-    set('corner', `${ex.weather ? ex.weather + '  ·  ' : ''}${oatTag}${rwyTag}  ·  ${ex.cameraMode} cam  ·  ${ex.fps.toFixed(0)} fps  ·  sim ${ex.simRate.toFixed(1)}×${ex.warp !== 1 ? '  ·  warp ' + ex.warp : ''}  ·  ${ex.buildId}  ·  ${k('help')} = help`);
+    const cornerLine = `${ex.weather ? ex.weather + '  ·  ' : ''}${oatTag}${rwyTag}  ·  ${ex.cameraMode} cam  ·  ${ex.fps.toFixed(0)} fps  ·  sim ${ex.simRate.toFixed(1)}×${ex.warp !== 1 ? '  ·  warp ' + ex.warp : ''}  ·  ${ex.buildId}  ·  ${k('help')} = help`;
+    if (this.cornerTextEl.textContent !== cornerLine) this.cornerTextEl.textContent = cornerLine;
   }
 
   private drawAdi(s: SimState): void {

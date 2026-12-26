@@ -178,7 +178,7 @@
       },
       "layer": "snow",
       "usedBy": "C3",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Clean untrodden snow with soft wind-shaped height; slight blue tint.",
       "sha256": {
         "Snow010A_1K-PNG.zip": "6f45a48be0603c80634b041c2a96db3f336f11ca27d609c2f9f85492b81c9d37"
@@ -224,7 +224,7 @@
       },
       "layer": "wetland",
       "usedBy": "C4c",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Mustard-olive mossy earth with small dark cracks, close to the colour of an Icelandic mire; the shader takes its pattern and the photo supplies the colour. Soft repeats.",
       "sha256": {
         "Ground083_1K-PNG.zip": "95f003c841eae0f26c4ca7fdb11ff562456cb8b54f70186f4886d1bd9f17cc77"
@@ -247,7 +247,7 @@
       },
       "layer": "farmland",
       "usedBy": "C4c",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Clean, very even, repeat-free short grass for hayfields and pasture (the shader desaturates it through the photo).",
       "sha256": {
         "Grass005_1K-PNG.zip": "2f9a3bea61f8d7740311b73aa166dd592247296ffda949ee469ae68dc1dec59b"
@@ -270,7 +270,7 @@
       },
       "layer": "pahoehoe",
       "usedBy": "C4c",
-      "status": "downloaded",
+      "status": "removed",
       "notes": "Lumpy, cracked pillow-like relief, the closest ambientCG shape to weathered pahoehoe lava; olive-grey with tan cracks, so the shader takes its relief and the photo and biome supply the colour.",
       "sha256": {
         "Rock062_1K-PNG.zip": "16a2a9c2e536a6242e254bcbb7b55521aa66fd42f5a1244fd57cffdb28dea815"
@@ -396,6 +396,141 @@
       "usedBy": "NB-P1",
       "status": "in repo",
       "sha256": { "Color.png": "68bcba0b8c1017b858ce53d52c9efdb0b841930b8576cc140016fcec260792c9" }
+    },
+    {
+      "id": "nb-snow",
+      "name": "Icelandic Wind-Packed Snowfield",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-snow",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "snow",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "719fa6dab1fb8c520c933024e5c3ba4ad4972c15d05447d407640186b3bdb335" }
+    },
+    {
+      "id": "nb-wetland",
+      "name": "Icelandic Mire Wetland Peat",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-wetland",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "wetland",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "c5c7fa9b32605c11a1b2a312d6a2e21729b3b733403069392222a06b25430161" }
+    },
+    {
+      "id": "nb-farmland",
+      "name": "Icelandic Hayfield Pasture",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-farmland",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "farmland",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "83a7fad89783ce45238edb21ec507b7793e6ad85a99707e376e8021f4f098af1" }
+    },
+    {
+      "id": "nb-pahoehoe",
+      "name": "Icelandic Ropey Pahoehoe Lava",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-pahoehoe",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "pahoehoe",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "12927999932359fa88316d3d2833cb124204abe7750c20902530b9a4e5f26163" }
+    },
+    {
+      "id": "nb-basalt-v2",
+      "name": "Icelandic Basalt Lava Slabs (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-basalt-v2",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "basalt-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "0731990b8d7f679c7166a2aa195ff47d53a45660927a06ab1fbdc1a1b685cf00" }
+    },
+    {
+      "id": "nb-moss-lava-v2",
+      "name": "Icelandic Moss & Fissured Basalt (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-moss-lava-v2",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "moss-lava-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "1b3523864ca8d4e29c89d96b9a8ca5efc539710fd8e92e0f16e7eb1b825f10ec" }
+    },
+    {
+      "id": "nb-pahoehoe-v2",
+      "name": "Icelandic Domed Pahoehoe Crust (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-pahoehoe-v2",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "pahoehoe-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "a2363d96e97c9391b1592af135b114ba41dd7f8c6e55a8bed7d59a3fd9adc35e" }
+    },
+    {
+      "id": "nb-heath-v2",
+      "name": "Icelandic Russet Tundra Heath (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-heath-v2",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "heath-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "4c586f5c6e61a65520ebb9cde5bf95c15abe307ffc048c0568522caa2d3e480e" }
+    },
+    {
+      "id": "nb-grass-v2",
+      "name": "Icelandic Matted Winter Meadow Grass (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-grass-v2",
+      "licence": "CC0-1.0",
+      "author": "SF2 Modern (first-party generated)",
+      "layer": "grass-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "021a806c7b09d2da8d24b4136e84478215ba7695be3e1823c4963312c05170e7" }
     }
   ]
 }

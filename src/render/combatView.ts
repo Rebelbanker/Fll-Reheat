@@ -305,6 +305,10 @@ export class CombatView {
     this.strikeView.setDrawnLift(fn);
   }
 
+  setRunwayTop(fn: (x: number, y: number) => number | null): void {
+    this.strikeView.setRunwayTop(fn);
+  }
+
   /** Provide the terrain elevation sampler for ground vehicle pitch/roll slope conformation. */
   setGroundAt(fn: ((x: number, y: number) => number) | null): void {
     this.strikeView.setGroundAt(fn);

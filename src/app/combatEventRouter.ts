@@ -143,7 +143,6 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         if (e.team === 'blue') {
           const msg = `Rolling in hot (${e.weaponLabel}) on ${e.targetName}${e.destroyedNow ? ' — shack!' : '!'}`;
           crewComms.emit({ callsign: cs, text: msg, spoken: `${cs}, ${msg}`, priority: 'normal' }, now);
-          hud.flash(`${cs}: ${msg}`, now, 4500);
         } else {
           const msg = `Bandit CAS (${cs}) striking ${e.targetName}!`;
           crewComms.emit({ callsign: 'MAGIC 01', text: msg, spoken: `Magic zero one, ${msg}`, priority: 'normal' }, now);
@@ -195,7 +194,6 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'escortCallout': {
       const cs = e.shooterName.split(' (')[0] ?? 'LIGHTNING';
-      hud.flash(`${cs}: ${e.text}`, now, 4500);
       crewComms.emit({ callsign: cs, text: e.text, spoken: `${cs}, ${e.text}`, priority: 'normal' }, now);
       return;
     }
@@ -336,7 +334,6 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         ? `${e.callsign} (${e.count}x ${e.aircraftId.toUpperCase()}) scrambling off ${e.airfieldId}!`
         : `MAGIC 01: Bandit scramble — ${e.count}x ${e.aircraftId.toUpperCase()} (${e.callsign}) lifting off ${e.airfieldId}!`;
       crewComms.emit({ callsign: 'MAGIC 01', text, spoken: text, priority: 'urgent' }, now);
-      hud.flash(text, now, 5000);
       sortieLog.add(simState.time, e.team === 'red' ? 'THREAT' : 'NAV', text);
       return;
     }

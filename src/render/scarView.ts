@@ -105,6 +105,8 @@ export class ScarView {
     private readonly fx: EffectSink,
     private readonly groundAt: (x: number, y: number) => number,
     wind: SmokeWind,
+    /** The height a runway is drawn at, or null off the runways. */
+    private readonly runwayTop: (x: number, y: number) => number | null = () => null,
   ) {
     this.smoke = new SmokeColumns(MAX_FIRES, wind, groundAt);
   }
@@ -205,12 +207,12 @@ export class ScarView {
       const near = !kind ? NEAR_CRATER_M : kind.size === 'ship' || kind.size === 'big' ? NEAR_BIG_M : NEAR_WRECK_M;
       if (kind && p.burns && dist < SMOKE_FROM_M && p.ageH < SMOKES_H[kind.size]) fires.push({ p, dist, nextAt: lit.get(p) ?? nowS });
       if (dist > near || (!kind && !isCrater(s))) continue;
-      const g = this.stand(s.x, s.y, x, y);
+      const g = this.stand(s.x, s.y, x, y, s.p);
       const spin = -(s.a * Math.PI) / 180;
       if (!kind) {
         // Weather wears the black off: after two days it is bare earth.
         const age = Math.min(1, p.ageH / 48);
-        this.q.setFromUnitVectors(UP, this.slope(s.x, s.y, s.a * 1.5)).multiply(this.q2.setFromAxisAngle(UP, s.x + s.y));
+        this.q.setFromUnitVectors(UP, this.slope(s.x, s.y, s.a * 1.5, s.p)).multiply(this.q2.setFromAxisAngle(UP, s.x + s.y));
         if (s.p) {
           this.holes!.setMatrixAt(holes, this.m.compose(this.pos.set(s.x, g + PAVED_UP_M, -s.y), this.q, this.scale.setScalar(s.a)));
           this.holes!.setColorAt(holes++, this.tint.setScalar(1));
@@ -258,14 +260,20 @@ export class ScarView {
   }
 
   /** Height of the ground as drawn, lowered with the curve of the Earth as seen from the camera. */
-  private stand(x: number, y: number, camX: number, camY: number): number {
-    const h = Math.max(0, this.groundAt(x, y));
+  private stand(x: number, y: number, camX: number, camY: number, paved = false): number {
+    const h = Math.max(0, this.height(x, y, paved));
     return atmoUniforms.curvature.value > 0.5 ? h - planetCurvatureDropM(x - camX, y - camY, true) : h;
   }
 
-  private slope(x: number, y: number, reachM: number): Vector3 {
-    const e = this.groundAt(x + reachM, y) - this.groundAt(x - reachM, y);
-    const n = this.groundAt(x, y + reachM) - this.groundAt(x, y - reachM);
+  private height(x: number, y: number, paved: boolean): number {
+    return (paved ? this.runwayTop(x, y) : null) ?? this.groundAt(x, y);
+  }
+
+  private slope(x: number, y: number, reachM: number, paved = false): Vector3 {
+    const mid = paved ? this.runwayTop(x, y) : null; // beside a runway's edge the runway goes on level, not down to the grass
+    const h = (px: number, py: number): number => (mid === null ? this.groundAt(px, py) : this.runwayTop(px, py) ?? mid);
+    const e = h(x + reachM, y) - h(x - reachM, y);
+    const n = h(x, y + reachM) - h(x, y - reachM);
     return this.up.set(-e, 2 * reachM, n).normalize();
   }
 

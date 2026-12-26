@@ -10,3 +10,8 @@ Play-SF2-Modern.html
 /world/
 world-preview/
 assets/src/
+# Python environment used by the world-building tools (about 520 MB)
+.venv/
+# Leftover copies made by merge and patch tools
+*.orig
+*.rej
