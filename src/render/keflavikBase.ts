@@ -37,7 +37,6 @@ interface TrafficActor {
   altAglM: number;
   speedMs: number;
   phaseOffset: number;
-  strobeMat: MeshBasicMaterial;
 }
 
 function makeConcreteMat(color: string, roughness = 0.88): MeshStandardMaterial {
@@ -183,34 +182,14 @@ function buildStaticAircraft(id: string, wheelLiftM: number): Group | null {
   return g;
 }
 
-/** Build a lightweight ambient NATO traffic aircraft with live nav lights, anti-collision strobe, and headlights. */
-function buildTrafficAircraft(id: string): { root: Group; strobeMat: MeshBasicMaterial } | null {
+/** Build a lightweight ambient NATO traffic aircraft. It flies dark, as every aircraft does in this war. */
+function buildTrafficAircraft(id: string): Group | null {
   const built = buildSimpleAircraftMesh(id);
   if (!built) return null;
   const root = new Group();
   root.add(built.group);
 
-  const span = id === 'p-3c' ? 15.0 : 6.4;
-  const nose = id === 'p-3c' ? -15.5 : -9.0;
-
-  const portNav = new Mesh(new SphereGeometry(0.55, 8, 6), new MeshBasicMaterial({ color: '#ff362b', toneMapped: false }));
-  portNav.position.set(-span, 0.2, 1.5);
-  root.add(portNav);
-
-  const stbdNav = new Mesh(new SphereGeometry(0.55, 8, 6), new MeshBasicMaterial({ color: '#2dff6a', toneMapped: false }));
-  stbdNav.position.set(span, 0.2, 1.5);
-  root.add(stbdNav);
-
-  const landing = new Mesh(new SphereGeometry(0.75, 8, 6), new MeshBasicMaterial({ color: '#fff4d4', toneMapped: false }));
-  landing.position.set(0, -0.8, nose);
-  root.add(landing);
-
-  const strobeMat = new MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
-  const strobe = new Mesh(new SphereGeometry(0.65, 8, 6), strobeMat);
-  strobe.position.set(0, 2.8, 3.2);
-  root.add(strobe);
-
-  return { root, strobeMat };
+  return root;
 }
 
 /**
@@ -427,9 +406,9 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
 
   const f15Traffic = force.reliefArrived ? buildTrafficAircraft('f-15c') : null;
   if (f15Traffic) {
-    group.add(f15Traffic.root);
+    group.add(f15Traffic);
     traffic.push({
-      root: f15Traffic.root,
+      root: f15Traffic,
       centerX: midX + lx * 1450,
       centerY: midY + ly * 1450,
       groundY: baseGroundY,
@@ -442,7 +421,6 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
       altAglM: 460,
       speedMs: 148,
       phaseOffset: 0.15,
-      strobeMat: f15Traffic.strobeMat,
     });
   }
 
@@ -526,11 +504,6 @@ export function buildKeflavikBase(primaryRunway: RunwaySpec, world: World, force
       const yaw = Math.atan2(-tx, ty);
       a.root.rotation.order = 'YXZ';
       a.root.rotation.set(0.02, yaw, -bankRad);
-
-      // Crisp double-flash anti-collision strobe
-      const f = (nowS * 0.9 + a.phaseOffset * 3.1) % 1;
-      const lit = (f < 0.06 || (f > 0.14 && f < 0.20)) ? 1.8 : 0.08;
-      a.strobeMat.color.setRGB(lit, lit, lit);
     }
   };
 

@@ -874,7 +874,7 @@ async function boot(): Promise<void> {
   /** NATO troops have asked for help here; until `untilS` one press of W steers there. */
   let helpCall: { x: number; y: number; label: string; untilS: number } | null = null;
   let lastActiveWaypointIdx = 1;
-  let navLightMode: NavLightMode = activeMission && mission.start === 'ip' ? 'off' : 'flash';
+  let navLightMode: NavLightMode = 'off'; // every flight starts dark; N turns them on
   let hudFlirOn = false;
   let cockpitNvis = false;
   let crtHitFlicker = 0;
@@ -1095,7 +1095,7 @@ async function boot(): Promise<void> {
     lastActiveWaypointIdx = 1;
     crashDebriefAt = null;
     tickState.lastAirborneSinkFpm = 0;
-    navLightMode = activeMission && mission.start === 'ip' ? 'off' : 'flash';
+    navLightMode = 'off';
     model.setNavLights(navLightMode);
     // A flown-again sortie gets a fresh wingman, not the one left wherever the last sortie ended.
     if (wingman) wingman = newWingman();

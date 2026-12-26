@@ -123,7 +123,7 @@ ${p.shot('home', 'Steering home. HOME BIKF and the miles stand under the heading
       ['Green cockpit', `${K('Shift+G')}. Easier on the eyes at night.`],
       ['Dimmers', 'PANEL, CONSOLE, FLOOD and WARN on the right console. HUD BRT, beside the up-front controller, for the head-up display.'],
       ['Night vision', `${K('Shift+F')} draws a heat picture of the ground on the head-up display.`],
-      ['Outside', `${K('N')}: navigation lights off, flashing or steady.`]])
+      ['Outside', `${K('N')}: navigation lights off, flashing or steady. Every flight starts with them off.`]])
       + p.shot('night', 'The cockpit at night.'),
     sys('s-fire', 'Fire bottles', 'Two bottles. One press puts out every fire on board and uses one.', [
       ['Use', `${K('Shift+H')}, or the red button on the left strip.`],

@@ -68,7 +68,7 @@ export const WORKS = {
   lt_console: ['CONSOLE', 'Brightness of the lettering on the side consoles at night.'],
   lt_flood: ['FLOOD', 'Brightness of the floodlight.'],
   lt_warn: ['WARN', 'Brightness of the warning lights.'],
-  nav_lights: ['NAV LTS', 'Navigation lights: off, flashing or steady.', 'N'],
+  nav_lights: ['NAV LTS', 'Navigation lights: off (as every flight starts), flashing or steady.', 'N'],
   anti_ice: ['ANTI-ICE', 'Ice protection for the wings and engines. The navigator normally works it.', 'Shift+I'],
 
   emerg_gear: ['EMERG U/C', 'Blows the wheels down when the gear is jammed. They stay down after that.', 'G then G'],

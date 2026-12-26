@@ -358,6 +358,9 @@ function collectHingedSurfaces(hull: Object3D): Map<string, HingedSurface> {
  * and bomb bay doors) are bound and animated live with the flight state; without a hull, a procedural airframe is used.
  * Landing gear and afterburner flames are always built here, because they move with the flight state.
  */
+/** Strength of the navigation lamps' glow at night (0 to 1). The night exposure multiplies it many times over; judge it on a real GPU. */
+const NAV_NIGHT_GLOW = 0.03;
+
 export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: StoreSpec[] = []): AircraftModel {
   const root = new Group();
   const body = new Group();
@@ -455,23 +458,23 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   }
 
   // ---- Exterior Navigation, Anti-Collision Strobe, and Nose-Gear Landing Lights ----
-  const glowTex = (() => {
+  const makeGlowTex = (stops: Array<[number, number]>) => {
     if (typeof document === 'undefined') return null;
     const c = document.createElement('canvas');
     c.width = 64; c.height = 64;
     const g = c.getContext('2d');
     if (!g) return null;
     const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.25, 'rgba(255,255,255,0.75)');
-    grad.addColorStop(0.6, 'rgba(255,255,255,0.18)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    for (const [at, a] of stops) grad.addColorStop(at, `rgba(255,255,255,${a})`);
     g.fillStyle = grad;
     g.fillRect(0, 0, 64, 64);
     const t = new CanvasTexture(c);
     t.needsUpdate = true;
     return t;
-  })();
+  };
+  const lampGlow = makeGlowTex([[0, 1], [0.25, 0.75], [0.6, 0.18], [1, 0]]);
+  /** The small lamps: a bright point with a thin halo, so that the night exposure does not turn the glow into a solid ball. */
+  const navGlow = makeGlowTex([[0, 1], [0.12, 0.5], [0.35, 0.12], [0.7, 0.02], [1, 0]]);
 
   const isPhantom = spec.id === 'f-4j';
   const halfSpan = Math.max(4.5, (spec.geometry.spanM || 11.3) * 0.5);
@@ -489,7 +492,13 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   const bellyFwd = spec.gear.crashPoints.find((c) => c.name === 'belly forward');
   const bellyY = bellyFwd ? -bellyFwd.posM[2] + 0.04 : (isPhantom ? -0.95 : -2.36);
 
+  // The red lamps of the TSR-2 sit on the skin of its model: the spine is 0.22 m above the centre of gravity there, the belly 2.4 m below.
+  const isTsr2 = spec.id === 'tsr2';
+  const dorsalY = isTsr2 ? 0.25 : isPhantom ? 1.12 : 1.32;
+  const ventralY = isTsr2 ? -2.43 : bellyY;
+
   const makeLightBeacon = (hex: string, pos: Vector3, spriteScale: number, bulbR = 0.09, name?: string) => {
+    const glowTex = name ? navGlow : lampGlow;
     const grp = new Group();
     if (name) grp.name = name;
     grp.position.copy(pos);
@@ -511,12 +520,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
 
   const navGroup = new Group();
   body.add(navGroup);
-  const portLight = makeLightBeacon('#ff2a24', portPos, 2.0, 0.09, 'nav-light-port');
-  const stbdLight = makeLightBeacon('#28ff68', stbdPos, 2.0, 0.09, 'nav-light-stbd');
-  const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, finTopY - 0.35, finTailZ + 0.35), 1.8, 0.08, 'nav-light-tail');
-  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, isPhantom ? 1.12 : 1.32, isPhantom ? 1.6 : 1.5), 2.5, 0.09, 'beacon-dorsal');
-  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, bellyY, isPhantom ? -2.2 : -2.5), 2.3, 0.09, 'beacon-ventral');
-  const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, finTopY + 0.04, finTailZ - 0.15), 2.8, 0.08, 'strobe-fin');
+  const portLight = makeLightBeacon('#ff2a24', portPos, 0.7, 0.05, 'nav-light-port');
+  const stbdLight = makeLightBeacon('#28ff68', stbdPos, 0.7, 0.05, 'nav-light-stbd');
+  const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, finTopY - 0.35, finTailZ + 0.35), 0.6, 0.045, 'nav-light-tail');
+  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, dorsalY, isPhantom ? 1.6 : 1.5), 0.9, 0.06, 'beacon-dorsal');
+  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, ventralY, isPhantom ? -2.2 : -2.5), 0.9, 0.06, 'beacon-ventral');
+  const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, finTopY + 0.04, finTailZ - 0.15), 1.0, 0.05, 'strobe-fin');
   const strobePoint = new PointLight('#ff4030', 0, 18, 1.5);
   strobePoint.position.copy(dorsalStrobe.grp.position);
   body.add(strobePoint);
@@ -561,7 +570,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   body.add(landingPoint);
   body.add(landingLightGroup);
 
-  let navLightMode: NavLightMode = 'flash';
+  let navLightMode: NavLightMode = 'off';
   let landingLamp: 'off' | 'taxi' | 'landing' = 'landing';
   // The brake parachute streams from the foot of the fin.
   const chute = new BrakeChute();
@@ -688,7 +697,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       dorsalStrobe.grp.visible = redBeaconOn;
       ventralStrobe.grp.visible = redBeaconOn;
       finStrobe.grp.visible = whiteStrobeOn;
-      strobePoint.intensity = redBeaconOn ? (navLightMode === 'flash' ? 3.2 : 1.4) : 0;
+      strobePoint.intensity = redBeaconOn ? (navLightMode === 'flash' ? 1.6 : 0.7) * NAV_NIGHT_GLOW : 0;
 
       const ldgOn = landingLamp !== 'off' && s.gearPos > 0.65;
       chute.sway(now);
@@ -696,6 +705,8 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
       landingPoint.intensity = ldgOn ? (landingLamp === 'taxi' ? 2.2 : 5.5) : 0;
       const dayDim = Math.max(0, Math.min(1, (sunElev - 0.02) / 0.28));
       uConeOpacity.value = 0.11 - 0.088 * dayDim;
+      // Small lamps: a modest glow at night, hardly more than the lit bulb in daylight.
+      for (const l of [portLight, stbdLight, tailLight, dorsalStrobe, ventralStrobe, finStrobe]) l.sprite.material.opacity = NAV_NIGHT_GLOW + (0.15 - NAV_NIGHT_GLOW) * dayDim;
     },
   };
 }
