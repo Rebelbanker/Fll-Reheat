@@ -72,6 +72,10 @@ export class CockpitView {
   private rearWsoLight: PointLight;
   private lightningLight: PointLight;
   private lightningFlash = 0;
+  private combatFlash = 0;
+  private combatFlashColor = new Color('#ffaa55');
+  private worldBounceColor = new Color('#5d594b');
+  private hasWorldBounce = false;
   /** Eye point in the aircraft model's axes (x right, y up, -z forward, metres from the centre of gravity). */
   readonly eyeModel: Vector3;
   private readonly presets: typeof PRESETS;
@@ -176,6 +180,21 @@ export class CockpitView {
   /** Set transient lightning canopy/panel illumination (0..1) from LightningSystem. */
   setLightningFlash(strength: number): void {
     this.lightningFlash = Math.max(0, Math.min(1, strength));
+  }
+
+  /** Set dynamic world-under-jet ground bounce albedo (snow vs dark North Atlantic water). */
+  setWorldBounce(color: Color): void {
+    this.worldBounceColor.copy(color);
+    this.hasWorldBounce = true;
+  }
+
+  /** Trigger a brief warm cockpit bounce flash from nearby explosions, missile launches, or gunfire. */
+  triggerCombatFlash(strength: number, r = 1.0, g = 0.62, b = 0.25): void {
+    const s = Math.max(0, Math.min(1, strength));
+    if (s > this.combatFlash) {
+      this.combatFlash = s;
+      this.combatFlashColor.setRGB(r, g, b);
+    }
   }
 
   /** Trigger a brief cockpit shockwave jolt (flak burst, weapon release, gunfire impact, or touchdown). */
@@ -343,6 +362,9 @@ export class CockpitView {
     this.build.setSun?.(sunDir, this.sun.color, Math.min(1.2, worldSun.intensity * 0.35) * lit, this.headOffset);
     this.hemi.color.copy(worldHemi.color);
     this.hemi.groundColor.copy(worldHemi.groundColor);
+    if (this.hasWorldBounce) {
+      this.hemi.groundColor.lerp(this.worldBounceColor, 0.58);
+    }
     this.hemi.intensity = Math.max(0.16, worldHemi.intensity * 0.8);
     if (this.build.bakedLight) {
       // The eye takes most of the sky's blue out of grey paint. Sunlight that falls into the cockpit comes back from its walls and floor, a little warm.
@@ -350,6 +372,7 @@ export class CockpitView {
       const grey = c.r * 0.21 + c.g * 0.72 + c.b * 0.07;
       c.lerp(this.softSky.setRGB(grey * 1.02, grey, grey * 0.95), 0.85);
       this.hemi.groundColor.lerp(this.softSky.setRGB(grey * 0.62, grey * 0.58, grey * 0.52), 0.85);
+      if (this.hasWorldBounce) this.hemi.groundColor.lerp(this.worldBounceColor, 0.25);
       this.hemi.intensity *= 4.6;
     }
     this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
@@ -360,7 +383,14 @@ export class CockpitView {
     this.floodLight.intensity *= (this.build.floodScale ?? 1) * (this.build.floodKnob?.() ?? 1);
     // The navigator's screens show on the walls only when it is dark.
     this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : darkness * 0.52) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2)) * (this.build.floodScale ?? 1);
-    this.lightningLight.intensity = this.lightningFlash * 3.2;
+    this.combatFlash = Math.max(0, this.combatFlash - dt * 5.5);
+    if (this.lightningFlash >= this.combatFlash) {
+      this.lightningLight.color.set('#cfe4ff');
+      this.lightningLight.intensity = this.lightningFlash * 3.2;
+    } else {
+      this.lightningLight.color.copy(this.combatFlashColor);
+      this.lightningLight.intensity = this.combatFlash * 2.2;
+    }
 
     this.build.update(ctx);
     this.marker.update(ctx.now);

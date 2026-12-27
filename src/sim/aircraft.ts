@@ -142,6 +142,8 @@ export interface AircraftSpec {
     cyBetaPerRad: number;
     cyDeltaRPerRad: number;
     cm0: number;
+    /** Optional Mach-dependent zero-lift pitching moment increment (transonic Mach tuck). Omitted on TSR-2 (virtually no Mach tuck). */
+    cm0Mach?: Table;
     cmAlphaPerRad: Table;
     cmQ: number;
     cmDeltaEPerRad: Table;
@@ -176,6 +178,8 @@ export interface AircraftSpec {
     inletTempFadeStartK: number;
     inletTempFadeEndK: number;
     inletTempFadeFloor: number;
+    /** Optional compressor-face / case total-pressure ratio ceiling (P3 structural limit capping extreme sea-level overspeed thrust). */
+    maxDeltaT2?: number;
     /** Fuel flow per unit thrust grows with Mach (the ram drag and nozzle losses): a multiplier on the sea-level sfc. */
     sfcMachFactor: Table;
     /** Kinetic-heating budget and temperature limit. See thermal.ts. */

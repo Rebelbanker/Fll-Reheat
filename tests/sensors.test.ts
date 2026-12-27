@@ -9,9 +9,12 @@ import {
 import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { RwrSystem } from '../src/sim/avionics/rwr';
+import { BLUE_VIXEN_SPEC } from '../src/sim/avionics/radar';
 import { WsoDirector } from '../src/sim/avionics/wso';
 import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
+import { evaluateFighterRadar, F15C_FIGHTER_SPEC } from '../src/sim/combat/fighterAi';
 import type { GroundTarget } from '../src/sim/combat/groundTargets';
+import { observeRadar } from '../src/sim/sensors/observe';
 import { weaponLibrary } from '../src/data/weapons';
 import { loadSpec } from './helpers';
 
@@ -133,6 +136,26 @@ describe('what seekers see of real geometry', () => {
       const sees = (g: GroundTarget) => lineOfSight(los, { x: 0, y: 0, z: 10 }, { ...g.pos, z: 15 }).clear;
       expect(updateAgMissileTarget(m, [ship], undefined, sees)?.uid ?? null).toBe(found ? 'kirov' : null);
     }
+  });
+
+  it('airborne look-down notch hides beamers, keeps tail-chases, rain attenuates fighter radar, and RWR checks radar cone', () => {
+    const beamTgt = { ...blankObject('beam', sig, { x: 0, y: 20_000, z: 600 }), vel: { x: 250, y: 0, z: 0 }, q: qFlying({ x: 1, y: 0, z: 0 }) };
+    const tailTgt = { ...blankObject('tail', sig, { x: 0, y: 12_000, z: 6_000 }), vel: { x: 0, y: 250, z: 0 }, q: qFlying({ x: 0, y: 1, z: 0 }) };
+    expect(observeRadar(BLUE_VIXEN_SPEC, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, beamTgt, env, false).obs.blocked).toBe('notch');
+    expect(observeRadar(BLUE_VIXEN_SPEC, { x: 0, y: 0, z: 7_000 }, { x: 0, y: 250, z: 0 }, tailTgt, env, false).obs.blocked).toBeNull();
+
+    const heavyRain = blobSky(0, 35_000, 3_000, 30_000, 0.8, 50, 0);
+    const clearDet = evaluateFighterRadar(F15C_FIGHTER_SPEC.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0 });
+    const rainDet = evaluateFighterRadar(F15C_FIGHTER_SPEC.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0, air: heavyRain });
+    expect(clearDet.detected).toBe(true);
+    expect(rainDet.snr).toBeLessThan(clearDet.snr * 0.25);
+
+    const rwr = new RwrSystem();
+    rwr.step(0.3, { pos: { x: 0, y: 0, z: 3_000 }, q: qFlying({ x: 0, y: 1, z: 0 }) }, [], [], [
+      { id: 'away', name: 'Away', pos: { x: 0, y: 30_000, z: 3_000 }, symbol: '27', fwd: { x: 0, y: 1, z: 0 }, fovDeg: 60 },
+      { id: 'toward', name: 'Toward', pos: { x: 0, y: 35_000, z: 3_000 }, symbol: '29', fwd: { x: 0, y: -1, z: 0 }, fovDeg: 60 },
+    ], env, true);
+    expect(rwr.threats.map((t) => t.id)).toEqual(['toward']);
   });
 });
 

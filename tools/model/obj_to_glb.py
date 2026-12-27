@@ -90,7 +90,7 @@ def main(src_dir: Path, out: Path):
     v_nor = add(png_bytes(Image.open(tex / 'texture_normal.png').convert('RGB')))
 
     gltf = {
-        'asset': {'version': '2.0', 'generator': 'sf2-modern tools/model/obj_to_glb.py'},
+        'asset': {'version': '2.0', 'generator': 'full-reheat tools/model/obj_to_glb.py'},
         'scene': 0,
         'scenes': [{'nodes': [0]}],
         'nodes': [{'mesh': 0, 'name': 'tsr2'}],

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/damage.schema.json",
+  "$id": "https://full-reheat.example/schemas/damage.schema.json",
   "title": "Damage by part (SF2 style)",
   "description": "An object as a list of parts, each a box in the object's own body axes (metres: forward, right, down from its reference point). Structure parts get hit points from their box volume (pointsPerM3 x structuralFactor, like SF2's VolumeStructurePoint and StructuralFactor); systems (engines, fuel, crew) give their own. A fragment or blast that reaches a part's box damages it; what happens when it is destroyed is onDestroyed. Plan: claude/WEAPONS-PLAN.md section 6.",
   "type": "object",

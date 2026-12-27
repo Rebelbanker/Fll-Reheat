@@ -3,6 +3,7 @@ import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
 import { transmission } from '../sensors/transmission';
 import { ejectDecoy, type DecoyKind } from '../countermeasures';
 import type { Battlespace } from '../battle/battlespace';
+import { missileTtgS } from './dlz';
 import type { CombatEvent, CombatTarget, CountermeasureState, MissileInFlight } from './engagementTypes';
 
 // Pure countermeasure dispensing and AI crew threat-spotting subsystem (extracted from Engagement).
@@ -74,7 +75,9 @@ export interface SamMissileLookEntry {
   team: 'blue' | 'red';
   targetId?: string;
   pos: Vec3;
+  vel?: Vec3;
   ageS: number;
+  isIr?: boolean;
 }
 
 export function stepAiCrews(opts: {
@@ -103,39 +106,57 @@ export function stepAiCrews(opts: {
     c.nextLookS = time + CREW_LOOK_S;
     const e = t.entity;
     const isNight = b.env.sunDir.z <= -0.05;
+    const hasRwr = aircraftHasRwr(t.data.id);
     for (const m of missiles) {
-      if (m.done || (m.team ?? 'blue') === t.team || c.seen.has(m.id) || m.st.t > crew.trailS) continue;
-      // At night, glowing booster plumes are brighter (1.25x) while post-burnout coasting smoke plunges to 0.22x range
-      const nightPlumeScale = isNight ? (m.st.t <= 3.5 && m.st.motorOn ? 1.25 : 0.22) : 1.0;
-      const effSeeRangeM = crew.seeRangeM * nightPlumeScale;
+      if (m.done || (m.team ?? 'blue') === t.team || c.seen.has(m.id)) continue;
+      const isIr = m.weapon.class === 'aam-ir';
+      const isSarh = m.weapon.class === 'aam-sarh';
       const to = sub(m.st.pos, e.pos);
       const R = length(to);
-      if (R > effSeeRangeM) continue;
-      const body = qRotateInv(e.q, scale(to, 1 / Math.max(R, 1e-6)));
-      const fromTailDeg = Math.acos(Math.max(-1, Math.min(1, -body.x))) / DEG;
-      const watched = fromTailDeg < 60 ? crew.aspect.rear : fromTailDeg < 120 ? crew.aspect.side : crew.aspect.front;
-      if (watched <= 0) continue;
-      if (b.env.los && !lineOfSight(b.env.los, e.pos, m.st.pos, { k: K_OPTICAL }).clear) continue;
-      if (transmission(b.env.air, e.pos, m.st.pos, 'visible').t < crew.minVisibility) continue;
-      const near = 1 - (R / effSeeRangeM) ** 2;
-      const skill = Math.max(0.35, enemySkill);
-      const p = 1 - Math.exp(-crew.seeRatePerS * skill * watched * near * CREW_LOOK_S);
-      if (b.rng.next() >= p) continue;
+      const rwrWarn = isSarh && hasRwr && m.seeker.targetId === t.id && m.st.t >= 0.4 && R <= 45_000;
+      if (!rwrWarn) {
+        if (m.st.t > crew.trailS) continue;
+        // At night, glowing booster plumes are brighter (1.25x) while post-burnout coasting smoke plunges to 0.22x range
+        const nightPlumeScale = isNight ? (m.st.t <= 3.5 && m.st.motorOn ? 1.25 : 0.22) : 1.0;
+        const effSeeRangeM = crew.seeRangeM * nightPlumeScale;
+        if (R > effSeeRangeM) continue;
+        const body = qRotateInv(e.q, scale(to, 1 / Math.max(R, 1e-6)));
+        const fromTailDeg = Math.acos(Math.max(-1, Math.min(1, -body.x))) / DEG;
+        const watched = fromTailDeg < 60 ? crew.aspect.rear : fromTailDeg < 120 ? crew.aspect.side : crew.aspect.front;
+        if (watched <= 0) continue;
+        if (b.env.los && !lineOfSight(b.env.los, e.pos, m.st.pos, { k: K_OPTICAL }).clear) continue;
+        if (transmission(b.env.air, e.pos, m.st.pos, 'visible').t < crew.minVisibility) continue;
+        const near = 1 - (R / effSeeRangeM) ** 2;
+        const skill = Math.max(0.35, enemySkill);
+        const p = 1 - Math.exp(-crew.seeRatePerS * skill * watched * near * CREW_LOOK_S);
+        if (b.rng.next() >= p) continue;
+      }
       c.seen.add(m.id);
       events.push({ kind: 'crewSaw', time, targetId: t.id, targetName: t.data.name, missileId: m.id });
-      const start = Math.max(time + (crew.reactionS / skill) * (0.7 + 0.6 * b.rng.next()), c.queue[c.queue.length - 1]?.atS ?? 0);
+      const skill = Math.max(0.35, enemySkill);
+      const ttgS = missileTtgS(m.st.pos, m.st.vel, e.pos, e.vel);
+      // Hold decoy release until the incoming seeker approaches its active terminal/gate zone
+      const gateDelayS = isIr ? Math.max(0, ttgS - 4.0) : Math.max(0, ttgS - 6.8);
+      const reactDelayS = (crew.reactionS / skill) * (0.7 + 0.6 * b.rng.next());
+      const start = Math.max(time + Math.max(reactDelayS, gateDelayS), c.queue[c.queue.length - 1]?.atS ?? 0);
       const pr = crew.program;
       for (let i = 0; i < pr.salvos; i++) {
-        for (let f = 0; f < pr.flaresPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'flare' });
-        for (let f = 0; f < pr.chaffPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'chaff' });
+        if (isIr) {
+          for (let f = 0; f < pr.flaresPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'flare' });
+        } else if (isSarh) {
+          for (let f = 0; f < Math.max(1, pr.chaffPerSalvo); f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'chaff' });
+        } else {
+          for (let f = 0; f < pr.flaresPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'flare' });
+          for (let f = 0; f < pr.chaffPerSalvo; f++) c.queue.push({ atS: start + i * pr.intervalS, kind: 'chaff' });
+        }
       }
     }
     if (samMissiles && samMissiles.length > 0) {
-      const hasRwr = aircraftHasRwr(t.data.id);
       for (const sm of samMissiles) {
         if (sm.team === t.team || c.seen.has(sm.id)) continue;
-        // RWR-equipped jets receive electronic SAM launch warning; aircraft without RWR (Yak-38M, An-12/22, helicopters) must spot plume visually!
-        const targetedWarn = hasRwr && sm.targetId === t.id && sm.ageS >= 0.4;
+        const isIrSam = sm.isIr === true;
+        // RWR-equipped jets receive electronic launch warning for radar-guided SAMs; passive IR SAMs (SA-13) and RWR-less aircraft must spot the plume visually!
+        const targetedWarn = !isIrSam && hasRwr && sm.targetId === t.id && sm.ageS >= 0.4;
         const nightSamScale = isNight ? (sm.ageS <= 3.5 ? 1.25 : 0.22) : 1.0;
         const effSamRangeM = Math.max(crew.seeRangeM, 7_500) * nightSamScale;
         const to = sub(sm.pos, e.pos);
@@ -147,6 +168,7 @@ export function stepAiCrews(opts: {
           const watched = fromTailDeg < 60 ? crew.aspect.rear : fromTailDeg < 120 ? crew.aspect.side : crew.aspect.front;
           if (watched <= 0) continue;
           if (b.env.los && !lineOfSight(b.env.los, e.pos, sm.pos, { k: K_OPTICAL }).clear) continue;
+          if (transmission(b.env.air, e.pos, sm.pos, 'visible').t < crew.minVisibility) continue;
           const near = 1 - Math.min(1, (R / effSamRangeM) ** 2);
           const skill = Math.max(0.45, enemySkill);
           const p = 1 - Math.exp(-crew.seeRatePerS * skill * watched * Math.max(0.25, near) * CREW_LOOK_S);
@@ -155,12 +177,21 @@ export function stepAiCrews(opts: {
         c.seen.add(sm.id);
         events.push({ kind: 'crewSaw', time, targetId: t.id, targetName: t.data.name, missileId: sm.id });
         const skill = Math.max(0.45, enemySkill);
-        const start = Math.max(time + (crew.reactionS / skill) * 0.6, c.queue[c.queue.length - 1]?.atS ?? 0);
+        const ttgS = missileTtgS(sm.pos, sm.vel, e.pos, e.vel);
+        const gateDelayS = isIrSam ? Math.max(0, ttgS - 3.8) : Math.max(0, ttgS - 7.0);
+        const start = Math.max(time + Math.max((crew.reactionS / skill) * 0.6, gateDelayS), c.queue[c.queue.length - 1]?.atS ?? 0);
         const pr = crew.program;
         const salvos = Math.max(2, pr.salvos);
-        const chaffCount = Math.max(2, pr.chaffPerSalvo);
-        for (let i = 0; i < salvos; i++) {
-          for (let f = 0; f < chaffCount; f++) c.queue.push({ atS: start + i * Math.min(0.65, pr.intervalS), kind: 'chaff' });
+        if (isIrSam) {
+          const flareCount = Math.max(1, pr.flaresPerSalvo);
+          for (let i = 0; i < salvos; i++) {
+            for (let f = 0; f < flareCount; f++) c.queue.push({ atS: start + i * Math.min(0.65, pr.intervalS), kind: 'flare' });
+          }
+        } else {
+          const chaffCount = Math.max(2, pr.chaffPerSalvo);
+          for (let i = 0; i < salvos; i++) {
+            for (let f = 0; f < chaffCount; f++) c.queue.push({ atS: start + i * Math.min(0.65, pr.intervalS), kind: 'chaff' });
+          }
         }
       }
     }

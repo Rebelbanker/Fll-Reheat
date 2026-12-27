@@ -158,7 +158,7 @@ export function licenceText(a: RegisterEntry): string {
     `Licence text: ${LICENCE_URL[a.licence]}`,
   ];
   if (a.licence === 'CC0-1.0') lines.push('The author has dedicated this work to the public domain. Credit is given as a courtesy.');
-  else lines.push(`Credit required: "${a.name}" by ${a.author}${a.page ? ` (${a.page})` : ''}, ${LICENCE_NAME[a.licence]}. Changes: resized, channels packed and compressed to KTX2 for SF2 Modern.`);
+  else lines.push(`Credit required: "${a.name}" by ${a.author}${a.page ? ` (${a.page})` : ''}, ${LICENCE_NAME[a.licence]}. Changes: resized, channels packed and compressed to KTX2 for Full Reheat.`);
   lines.push('Read on the asset page at download time; check the page again if in doubt.', '');
   return lines.join('\n');
 }

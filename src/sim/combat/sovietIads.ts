@@ -1,6 +1,8 @@
-import { DEG, clamp, dot, length, normalize, sub, type Vec3 } from '../vec';
+import { DEG, clamp, dot, length, normalize, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensedObject, SensorEnvironment } from '../sensors/observe';
+import { transmission } from '../sensors/transmission';
+import { rcsAt } from '../signatures';
 import type { AaaSpotReport } from './navalGuns';
 import type { NavalGciVector, NavalTrackedAircraft, RadarRawDetection } from './navalRadar';
 
@@ -216,15 +218,30 @@ export class SovietIads {
         if (R < 500) continue;
         const gnd = Math.max(0, env.los ? env.los.heightAt(ac.obj.pos.x, ac.obj.pos.y) : groundAt(ac.obj.pos.x, ac.obj.pos.y));
         const targetAgl = Math.max(0, ac.obj.pos.z - gnd);
+        if (targetAgl < 25) continue;
         const baseR = targetAgl < 3_500 ? AWACS_LOOKDOWN_RANGE_M : AWACS_LOOKUP_RANGE_M;
-        const rawSigma = (ac.obj.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (ac.obj.storesRcsM2 ?? 0);
+        const dir = normalize(d);
+        let rawSigma = 5.5 + (ac.obj.storesRcsM2 ?? 0);
+        if (ac.obj.signatures) {
+          const toRadarBody = qRotateInv(ac.obj.q, scale(dir, -1));
+          rawSigma = rcsAt(ac.obj.signatures.radar, 's', toRadarBody, {
+            gearDown: ac.obj.gearDown,
+            bayOpen: ac.obj.bayOpen,
+            storesM2: ac.obj.storesRcsM2,
+          });
+        }
         const rcsScale = clamp(Math.pow(Math.max(0.5, rawSigma) / 5.5, 0.25), 0.55, 1.45);
-        const maxR = baseR * rcsScale;
+        const trans = transmission(env.air, aw.obj.pos, ac.obj.pos, 'radar-s');
+        let maxR = baseR * rcsScale * Math.sqrt(Math.max(trans.t, 1e-6));
+        if (targetAgl < 180) {
+          const overLand = gnd > 2;
+          const mp = clamp(1 - targetAgl / 180, 0, 1);
+          maxR *= 1 - (overLand ? 0.35 : 0.22) * mp * mp;
+        }
         if (R > maxR) continue;
         if (horiz > horizonDistanceM(Math.max(50, aw.obj.pos.z), Math.max(20, ac.obj.pos.z), K_RADAR)) continue;
         if (env.los && !lineOfSight(env.los, aw.obj.pos, ac.obj.pos, { k: K_RADAR }).clear) continue;
 
-        const dir = normalize(d);
         const tgtSpd = length(ac.obj.vel);
         if (targetAgl < 3_500 && tgtSpd > 40 && Math.abs(dot(ac.obj.vel, dir)) < AWACS_NOTCH_MS) continue;
 

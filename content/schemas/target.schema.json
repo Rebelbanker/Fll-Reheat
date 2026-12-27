@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/target.schema.json",
+  "$id": "https://full-reheat.example/schemas/target.schema.json",
   "title": "Practice target (schemaVersion 1)",
   "description": "A simple object to aim sensors and weapons at: a target drone or a bomber, later ground targets. Flown on a scripted path (a racetrack at a set speed and height), not by a flight model.",
   "type": "object",
@@ -70,10 +70,10 @@
       }
     },
     "signatures": {
-      "$ref": "https://sf2-modern.example/schemas/signatures.schema.json"
+      "$ref": "https://full-reheat.example/schemas/signatures.schema.json"
     },
     "countermeasures": {
-      "$ref": "https://sf2-modern.example/schemas/countermeasures.schema.json"
+      "$ref": "https://full-reheat.example/schemas/countermeasures.schema.json"
     },
     "provenance": {
       "type": "array",
@@ -154,10 +154,10 @@
       }
     },
     "damage": {
-      "$ref": "https://sf2-modern.example/schemas/damage.schema.json"
+      "$ref": "https://full-reheat.example/schemas/damage.schema.json"
     },
     "gun": {
-      "$ref": "https://sf2-modern.example/schemas/gun.schema.json"
+      "$ref": "https://full-reheat.example/schemas/gun.schema.json"
     }
   }
 }

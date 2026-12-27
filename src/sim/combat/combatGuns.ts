@@ -38,6 +38,8 @@ export interface StepCombatGunsContext {
   b: Battlespace;
   events: CombatEvent[];
   groundAt: (x: number, y: number) => number;
+  windAt?: (p: Vec3, t: number) => Vec3;
+  deltaT?: number;
   hitTargetPart: (index: number, partId: string, points: number, incendiary?: boolean, byPlayer?: boolean, byId?: string) => void;
   hitPlayerParts: (
     parts: Array<{ partId: string; points: number }>,
@@ -49,6 +51,9 @@ export interface StepCombatGunsContext {
 /** Step player cannon, AI bomber/fighter gunners, shell ballistics, and swept air-to-air / air-to-ground hit checks. */
 export function stepCombatGuns(ctx: StepCombatGunsContext): void {
   const { dt, time, player, playerSpec, playerDamage, playerGun, targets, shells, strike, b, events, groundAt } = ctx;
+  const deltaT = ctx.deltaT ?? 0;
+  const windAt = ctx.windAt;
+  const zeroWind: Vec3 = { x: 0, y: 0, z: 0 };
   const now: JetPose = { pos: player.pos, vel: player.vel, q: player.q };
   const prev = ctx.playerPrev ?? now;
   const playerLive = !!playerSpec && !!playerDamage && !playerDamage.destroyed;
@@ -130,6 +135,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
       { pos: e.pos, vel: e.vel, q: e.q, targetPos, targetVel, crewAlive: crewOk && (losOk || playerLive), losClear: losOk },
       effDt,
       b.rng,
+      deltaT,
     );
     for (const s of r.shells) {
       s.by = t.id;
@@ -140,7 +146,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
 
   for (let i = shells.length - 1; i >= 0; i--) {
     const s = shells[i]!;
-    stepShell(s, dt);
+    stepShell(s, dt, windAt ? windAt(s.pos, time) : zeroWind, deltaT);
     if (s.by === PLAYER) {
       let hitSomething = false;
       for (const t of targets) {

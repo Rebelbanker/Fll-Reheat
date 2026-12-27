@@ -108,6 +108,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     }
 
     case 'bombDud':
+      if (e.byId) return;
       hud.flash(`Dud: ${e.why}`, now, 5000);
       return;
 
@@ -131,17 +132,21 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'aiCasAttack': {
       const cs = e.attackerName.split(' (')[0] ?? e.attackerName;
-      ctx.onTacviewFlash?.({
-        t: simState.time,
-        x: e.impactPos.x,
-        y: e.impactPos.y,
-        kind: e.destroyedNow ? 'kill' : 'explosion',
-        label: e.team === 'blue' ? `CAS ${cs}` : `RED CAS ${cs}`,
-      });
+      if (!e.physicalOrdnance) {
+        ctx.onTacviewFlash?.({
+          t: simState.time,
+          x: e.impactPos.x,
+          y: e.impactPos.y,
+          kind: e.destroyedNow ? 'kill' : 'explosion',
+          label: e.team === 'blue' ? `CAS ${cs}` : `RED CAS ${cs}`,
+        });
+      }
       if (distTo(e.impactPos) <= 25_000) {
-        sound.boom(distTo(e.impactPos));
+        if (!e.physicalOrdnance) sound.boom(distTo(e.impactPos));
         if (e.team === 'blue') {
-          const msg = `Rolling in hot (${e.weaponLabel}) on ${e.targetName}${e.destroyedNow ? ' — shack!' : '!'}`;
+          const msg = e.physicalOrdnance
+            ? `Bombs away (${e.weaponLabel}) on ${e.targetName}!`
+            : `Rolling in hot (${e.weaponLabel}) on ${e.targetName}${e.destroyedNow ? ' — shack!' : '!'}`;
           crewComms.emit({ callsign: cs, text: msg, spoken: `${cs}, ${msg}`, priority: 'normal' }, now);
         } else {
           const msg = `Bandit CAS (${cs}) striking ${e.targetName}!`;

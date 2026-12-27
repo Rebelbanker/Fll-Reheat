@@ -8,6 +8,7 @@ import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
 import { isIdleBridge } from '../combat/bridges';
 import { isCivilShip, isTargetObscuredBySmoke, type GroundTarget } from '../combat/groundTargets';
 import type { PlayerNavalRadarStatus } from '../combat/navalRadar';
+import { NAVAL_RADAR_SPECS } from '../combat/navalRadar';
 import type { AirborneRadar, RadarContact } from './radar';
 import type { RwrSystem } from './rwr';
 
@@ -483,6 +484,23 @@ export class WsoDirector {
   /** Call out a confirmed ground/ship kill (deduplicated with automatic target handoff). */
   notifyGroundKill(uid: string, targetName: string): void {
     this.say(`Good hit. ${plainName(targetName)} destroyed.`, `kill:gnd:${uid}`, 4.0);
+  }
+
+  /** BVR SARH crank, gimbal limit, and missile outcome brevity calls for two-seat WSO jets (TSR-2 / F-4J). */
+  notifyPlayerMissile(
+    kind: 'launch-sarh' | 'gimbal-warn' | 'splash' | 'miss',
+    opts: { targetName?: string | null; wasSarh?: boolean; rangeM?: number },
+  ): void {
+    if (this.profile.callsign === 'GCI') return;
+    if (kind === 'launch-sarh' && (opts.rangeM ?? 0) >= 10_000) {
+      this.say('Crank forty degrees, keep him inside the cone.', 'msl:crank', 4.0);
+    } else if (kind === 'gimbal-warn') {
+      this.say('Easy on the crank — radar gimbal limit.', 'msl:gimbal', 4.5, 'urgent');
+    } else if (kind === 'splash') {
+      this.say(opts.targetName ? `Impact on ${plainName(opts.targetName)}.` : 'Impact on target.', 'msl:splash', 3.0);
+    } else if (kind === 'miss') {
+      this.say(opts.wasSarh ? 'Missile missed — clear to break lock.' : 'Missile missed.', 'msl:miss', 3.5);
+    }
   }
 
   /** Acknowledge pilot HUD-boresight target cue and immediately slew pod tracking state. */
@@ -1162,7 +1180,11 @@ export class WsoDirector {
       st.weaponLock = { weaponClass: 'agm-tv', locked: ok, targetUid: ok ? designated!.uid : null, targetName: ok ? designated!.type.name : null, cueText: cue };
     } else if (w.class === 'agm-arm') {
       const em = opts.rwr.primaryEmitter();
-      const validDesig = designated && designated.type.id !== 'sa-13-telar' && (designated.type.kind === 'radar' || designated.type.kind === 'sam');
+      const validDesig = designated && designated.type.id !== 'sa-13-telar' && (
+        designated.type.kind === 'radar'
+        || designated.type.kind === 'sam'
+        || (designated.type.kind === 'ship' && designated.type.faction !== 'nato' && !isCivilShip(designated) && Boolean(NAVAL_RADAR_SPECS[designated.type.id]))
+      );
       const targetId = em?.id ?? (validDesig ? designated!.uid : null);
       const targetName = em?.name ?? (validDesig ? designated!.type.name : null);
       const rangeM = em?.rangeM ?? (validDesig ? length(sub(designated!.pos, host.pos)) : Infinity);

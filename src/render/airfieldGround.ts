@@ -1,8 +1,8 @@
 import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, LinearFilter, Mesh, RepeatWrapping, RGBAFormat, ShapeUtils, UnsignedByteType, Vector2 } from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  abs, attribute, cameraPosition, clamp, dot, exp, float, floor, Fn, fract, fwidth, max, min, mix, normalWorldGeometry, normalize, positionLocal, positionWorld,
-  pow, smoothstep, sqrt, step, texture, transformNormalToView, varying, vec2, vec3, vec4,
+  abs, attribute, cameraPosition, clamp, dot, exp, float, floor, Fn, fract, fwidth, length, max, min, mix, normalWorldGeometry, normalize, positionLocal,
+  positionWorld, pow, smoothstep, sqrt, step, texture, transformNormalToView, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { runwayCoords, runwayFrame, type RunwaySpec, type World } from '../sim';
 import { LayoutIndex, bearingVector, segmentDistance, type AirfieldLayout, type PavementKind } from '../world/airfieldLayout';
@@ -11,7 +11,7 @@ import { meshHeightAt } from '../world/tileMesh';
 import { runwayDetailTexture } from './airfield';
 import { LIGHT_COLOURS, buildRunwayLightSprites } from './runwayLights';
 import { getEnvTexture } from './textureLoader';
-import { applyPlanetCurvatureLocalNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
+import { applyPlanetCurvatureLocalNode, atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, hash21Node, stochasticTileNode, type TslVal } from './tsl/noiseNodes';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
@@ -183,8 +183,10 @@ function openEdges(layout: AirfieldLayout, runways: readonly RunwaySpec[]): Edge
 /** Snow lying on paving: ploughed taxiways keep a few drifts, closed strips are left as they are. `w` = (concrete, closed, gravel, shoulder). */
 function snowOn(p: TslVal, w: TslVal): TslVal {
   const drift = gnoise2Node(p.div(vec2(47.0, 21.0) as unknown as TslVal)).mul(0.72).add(gnoise2Node(p.div(5.3)).mul(0.28));
-  const amount = clamp(climateTslUniforms.roadSnow, 0.0, 1.0).mul(max(float(0.20), max(w.y.mul(0.72), max(w.z.mul(0.55), w.w))));
-  return smoothstep(float(1.0).sub(amount), float(1.12).sub(amount.mul(0.9)), drift.add(w.w.mul(0.35)));
+  const roadSnow = clamp(climateTslUniforms.roadSnow, 0.0, 1.0);
+  const amount = roadSnow.mul(max(float(0.20), max(w.y.mul(0.72), max(w.z.mul(0.55), w.w))));
+  const edgeDrift = w.w.mul(0.35).mul(smoothstep(0.04, 0.25, roadSnow));
+  return smoothstep(float(1.0).sub(amount), float(1.12).sub(amount.mul(0.9)), drift.add(edgeDrift));
 }
 
 let pavingMaterial: MeshPhysicalNodeMaterial | null = null;
@@ -192,6 +194,14 @@ let pavingMaterial: MeshPhysicalNodeMaterial | null = null;
 function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const mat = new MeshPhysicalNodeMaterial({ roughness: 0.85, metalness: 0.03, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 });
   const detail = texture(runwayDetailTexture());
+  const asphaltTex = getEnvTexture('runway-asphalt-color');
+  const fallbackAsphalt = new DataTexture(new Uint8Array([140, 142, 146, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  fallbackAsphalt.wrapS = RepeatWrapping;
+  fallbackAsphalt.wrapT = RepeatWrapping;
+  fallbackAsphalt.minFilter = LinearFilter;
+  fallbackAsphalt.magFilter = LinearFilter;
+  fallbackAsphalt.needsUpdate = true;
+  const asphaltNode = texture(asphaltTex ?? fallbackAsphalt);
   const concreteTex = getEnvTexture('apron-concrete-color');
   const fallbackConcrete = new DataTexture(new Uint8Array([194, 194, 194, 255]), 1, 1, RGBAFormat, UnsignedByteType);
   fallbackConcrete.wrapS = RepeatWrapping;
@@ -200,19 +210,29 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   fallbackConcrete.magFilter = LinearFilter;
   fallbackConcrete.needsUpdate = true;
   const concreteNode = texture(concreteTex ?? fallbackConcrete);
+  const hasAsphalt = asphaltTex ? 1.0 : 0.0;
   const hasConcrete = concreteTex ? 1.0 : 0.0;
   const kind = varying(attribute('aKind', 'vec4')) as unknown as TslVal;
   const axis = varying(attribute('aAxis', 'vec2')) as unknown as TslVal;
   const p = positionWorld.xz as unknown as TslVal;
-  const detA = stochasticTileNode(detail, p, 24.0, 63.0, vec4(0.5, 0.5, 0.80, 0.5));
+  const distXZ = length(positionWorld.sub(cameraPosition).xz);
+  const microFade = float(1.0).sub(smoothstep(18.0, 95.0, distXZ));
+  const detMicro = stochasticTileNode(detail, p, 4.5, 16.0, vec4(0.5, 0.5, 0.80, 0.5));
+  const detMeso = stochasticTileNode(detail, p, 24.0, 63.0, vec4(0.5, 0.5, 0.80, 0.5));
+  const detA = mix(detMeso, detMicro, microFade);
   const detB = detail.sample(p.div(71.0).add(vec2(0.37, 0.61)));
-  const concreteSample = stochasticTileNode(concreteNode, p, 18.0, 47.0, vec4(0.76, 0.76, 0.76, 1.0)).rgb;
+  const asphMicro = stochasticTileNode(asphaltNode, p, 4.5, 16.0, vec4(0.102, 0.102, 0.102, 1.0)).rgb;
+  const asphMeso = stochasticTileNode(asphaltNode, p, 19.0, 55.0, vec4(0.102, 0.102, 0.102, 1.0)).rgb;
+  const asphTexCol = mix(asphMeso, asphMicro.mul(0.58).add(asphMeso.mul(0.42)), microFade);
+  const concMicro = stochasticTileNode(concreteNode, p, 4.8, 17.0, vec4(0.526, 0.481, 0.405, 1.0)).rgb;
+  const concMeso = stochasticTileNode(concreteNode, p, 18.0, 47.0, vec4(0.526, 0.481, 0.405, 1.0)).rgb;
+  const concreteSample = mix(concMeso, concMicro.mul(0.55).add(concMeso.mul(0.45)), microFade);
   const concrete = kind.x;
   const closed = kind.y;
   const gravel = kind.z;
   const wet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
   const hard = float(1.0).sub(gravel);
-  const puddle = smoothstep(0.54, 0.8, detB.a.mul(0.68).add(detA.a.mul(0.32))).mul(wet).mul(hard);
+  const puddle = smoothstep(0.50, 0.78, detB.a.mul(0.68).add(detA.a.mul(0.32))).mul(wet).mul(hard);
 
   // Slabs of 6 m, each poured a little lighter or darker, with a dark tar joint round them. Asphalt was laid in strips 7.5 m wide.
   const along = vec2(dot(p, axis), dot(p, vec2(axis.y.negate(), axis.x)));
@@ -225,29 +245,33 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const patchCell = floor(p.div(vec2(31.0, 19.0) as unknown as TslVal)) as unknown as TslVal;
   const mended = step(0.86, hash21Node(patchCell));
 
-  const asphaltCol = mix(vec3(0.056, 0.057, 0.060), vec3(0.098, 0.097, 0.095), blotch).mul(mix(1.0, 0.9, mended));
-  const concreteDetail = mix(vec3(1.0), clamp(concreteSample.div(0.76), vec3(0.55), vec3(1.45)), hasConcrete);
-  const concreteCol = vec3(0.375, 0.362, 0.33).mul(concreteDetail).mul(mix(0.93, 1.04, tone)).mul(mix(0.72, 1.08, blotch)).mul(float(1.0).sub(joint.mul(0.45)));
+  const procAsphalt = mix(vec3(0.062, 0.064, 0.068), vec3(0.104, 0.105, 0.107), blotch).mul(mix(1.0, 0.88, mended));
+  const texAsphalt = asphTexCol.mul(vec3(0.84, 0.86, 0.90)).mul(mix(0.88, 1.12, blotch)).mul(mix(1.0, 0.84, mended));
+  const asphaltCol = mix(procAsphalt, texAsphalt, hasAsphalt);
+  const concreteDetail = mix(vec3(1.0), clamp(concreteSample.div(vec3(0.526, 0.481, 0.405)), vec3(0.55), vec3(1.40)), hasConcrete);
+  const concreteCol = vec3(0.175, 0.172, 0.165).mul(concreteDetail).mul(mix(0.92, 1.05, tone)).mul(mix(0.76, 1.08, blotch)).mul(float(1.0).sub(joint.mul(0.62)));
   const tuft = smoothstep(0.60, 0.72, gnoise2Node(p.div(4.3)).mul(0.6).add(detA.b.mul(0.45)));
-  const oldCol = mix(vec3(0.155, 0.152, 0.145).mul(mix(0.78, 1.15, blotch)), vec3(0.112, 0.102, 0.070), tuft.mul(0.6));
-  const gravelCol = mix(vec3(0.088, 0.080, 0.070), vec3(0.155, 0.143, 0.125), blotch.mul(0.6).add(detA.b.mul(0.4)));
-  const shoulderCol = mix(vec3(0.062, 0.058, 0.050), vec3(0.105, 0.092, 0.066), blotch);
+  const oldCol = mix(vec3(0.125, 0.122, 0.116).mul(mix(0.78, 1.15, blotch)), vec3(0.095, 0.088, 0.062), tuft.mul(0.6));
+  const gravelCol = mix(vec3(0.072, 0.066, 0.058), vec3(0.128, 0.118, 0.104), blotch.mul(0.6).add(detA.b.mul(0.4)));
+  const shoulderCol = mix(vec3(0.046, 0.044, 0.040), vec3(0.072, 0.068, 0.056), blotch);
   const dry = mix(mix(mix(mix(asphaltCol, concreteCol, concrete), oldCol, closed), gravelCol, gravel), shoulderCol, kind.w);
   const dryDet = dry.mul(mix(0.90, 1.10, detA.b));
-  const porousWet = pow(dryDet.max(vec3(0.002)), vec3(float(1.0).add(wet.mul(mix(0.40, 0.25, gravel)))));
-  const base = mix(dryDet, porousWet, wet.mul(0.85)).mul(mix(1.0, 0.62, wet.mul(0.76).add(puddle.mul(0.24))));
+  const porousWet = pow(dryDet.max(vec3(0.002)), vec3(float(1.0).add(wet.mul(mix(0.44, 0.25, gravel)))));
+  const base = mix(dryDet, porousWet, wet.mul(0.88)).mul(mix(1.0, 0.54, wet.mul(0.76).add(puddle.mul(0.24))));
   const snow = snowOn(p, kind).toVar();
   mat.colorNode = mix(base, mix(vec3(0.74, 0.81, 0.90), vec3(0.91, 0.94, 0.97), detA.b), snow.mul(0.9));
-  const rough = mix(float(0.88).mul(mix(0.88, 1.06, detA.b)), mix(float(0.26), float(0.45), gravel), wet.mul(0.76));
+  const rough = mix(float(0.88).mul(mix(0.88, 1.06, detA.b)), mix(float(0.28), float(0.45), gravel), wet.mul(0.80));
   const slope = detA.rg.mul(2.0).sub(1.0).mul(mix(0.055, 0.12, max(gravel, closed))).mul(float(1.0).sub(puddle.mul(0.92)));
   const toksvig = clamp(dot(slope, slope).mul(0.85), 0.0, 0.12).mul(float(1.0).sub(puddle));
   const roughClean = clamp(sqrt(rough.mul(rough).add(toksvig)), 0.05, 0.96);
-  mat.roughnessNode = mix(mix(roughClean, float(0.06), puddle), float(0.55), snow.mul(0.85));
+  mat.roughnessNode = mix(mix(roughClean, float(0.045), puddle), float(0.72), snow.mul(0.85));
+  mat.clearcoatNode = clamp(puddle.mul(0.92).add(wet.mul(0.14).mul(hard)), 0.0, 1.0).mul(float(1.0).sub(snow));
+  mat.clearcoatRoughnessNode = mix(float(0.40), float(0.03), puddle);
   mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(slope.x, 0.0, slope.y))));
   shareGroundLight(mat);
-  const mirror = clamp(puddle.add(wet.mul(0.42).mul(hard)), 0.0, 1.0).mul(float(1.0).sub(kind.w));
+  const mirror = clamp(puddle.mul(0.78).add(wet.mul(0.12).mul(hard)), 0.0, 1.0).mul(float(1.0).sub(kind.w));
   const refl = wetGroundReflection(positionWorld.sub(cameraPosition), normalize(normalWorldGeometry.add(vec3(slope.x.mul(0.35), 0.0, slope.y.mul(0.35)))), mirror).toVar();
-  mat.emissiveNode = refl.xyz;
+  mat.emissiveNode = refl.xyz.mul(mix(float(0.60), float(1.0), atmoUniforms.skyLight.x));
   mat.specularIntensityNode = float(1.0).sub(refl.w.mul(0.6));
   return mat;
 }

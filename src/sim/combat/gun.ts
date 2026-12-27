@@ -1,4 +1,5 @@
 import type { Vec3Tuple } from '../aircraft';
+import { atmosphere } from '../atmosphere';
 import type { Rng } from '../battle/rng';
 import { G0, add, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import { applyDirectHit, boxDistance, type DamagePart, type DamageSpec, type DamageState, type PartHit } from './damage';
@@ -143,9 +144,9 @@ export function inField(spec: GunSpec, ctx: GunContext, limitM: number = spec.en
  * speed (in the ground's frame) that carries it to where the target will be after the time of flight; the muzzle adds `muzzleMs` to the
  * shooter's own velocity, so the flight time is adjusted until the two agree.
  */
-export function leadAim(spec: GunSpec, ctx: GunContext): { dir: Vec3; flightS: number } {
+export function leadAim(spec: GunSpec, ctx: GunContext, deltaT = 0): { dir: Vec3; flightS: number } {
   const m = muzzleWorld(spec, ctx.pos, ctx.q);
-  const k = SHELL_DRAG_PER_M;
+  const k = SHELL_DRAG_PER_M * atmosphere(m.z, deltaT).sigma;
   let tf = length(sub(ctx.targetPos, m)) / spec.muzzleMs;
   let u: Vec3 = { x: 0, y: 1, z: 0 };
   for (let i = 0; i < 8; i++) {
@@ -177,7 +178,7 @@ export function slewToward(from: Vec3, to: Vec3, dt: number, slewRadS: number, t
 const COAST_LIMIT_S = 1;
 
 /** One step of the gunner: decides whether to fire, and returns the shells leaving the barrels this step. */
-export function stepGun(spec: GunSpec, gs: GunState, ctx: GunContext, dt: number, rng: Rng): GunStep {
+export function stepGun(spec: GunSpec, gs: GunState, ctx: GunContext, dt: number, rng: Rng, deltaT = 0): GunStep {
   const out: GunStep = { shells: [], burstStarted: false, burstS: 0 };
   gs.firing = false;
   const able = ctx.crewAlive && gs.ammo > 0 && ctx.losClear;
@@ -209,7 +210,7 @@ export function stepGun(spec: GunSpec, gs: GunState, ctx: GunContext, dt: number
   // His fire-control computer smooths the jet's velocity, so a turn or a change of speed reaches his lead late.
   const kv = 1 - Math.exp(-dt / g.velTauS);
   gs.estVel = add(gs.estVel, scale(sub(ctx.targetVel, gs.estVel), kv));
-  const aim = leadAim(spec, { ...ctx, targetVel: gs.estVel });
+  const aim = leadAim(spec, { ...ctx, targetVel: gs.estVel }, deltaT);
   if (!gs.point) gs.point = fresh ? aft : aim.dir;
   gs.point = slewToward(gs.point, aim.dir, dt, (g.slewDegS * Math.PI) / 180, g.servoTauS);
 
@@ -279,12 +280,16 @@ export function stepGun(spec: GunSpec, gs: GunState, ctx: GunContext, dt: number
   return out;
 }
 
-/** Fly a shell for `dt`: drag and gravity. */
-export function stepShell(s: Shell, dt: number): void {
+/** Fly a shell for `dt`: altitude-scaled drag against the moving airmass (wind) and gravity. */
+export function stepShell(s: Shell, dt: number, wind: Vec3 = { x: 0, y: 0, z: 0 }, deltaT = 0): void {
   s.prevPos = { ...s.pos };
-  const v = length(s.vel);
-  const drag = SHELL_DRAG_PER_M * v;
-  s.vel = { x: s.vel.x - drag * s.vel.x * dt, y: s.vel.y - drag * s.vel.y * dt, z: s.vel.z - (G0 + drag * s.vel.z) * dt };
+  const air = atmosphere(s.pos.z, deltaT);
+  const rx = s.vel.x - wind.x;
+  const ry = s.vel.y - wind.y;
+  const rz = s.vel.z - wind.z;
+  const v = Math.hypot(rx, ry, rz);
+  const drag = SHELL_DRAG_PER_M * air.sigma * v;
+  s.vel = { x: s.vel.x - drag * rx * dt, y: s.vel.y - drag * ry * dt, z: s.vel.z - (G0 + drag * rz) * dt };
   s.pos = add(s.pos, scale(s.vel, dt));
   s.ageS += dt;
 }
@@ -385,5 +390,46 @@ export function shellVsJet(shell: Shell, prev: JetPose, now: JetPose, dmg: Damag
     entryBody: add(a, scale(seg, hit.t)),
     dirBody: scale(seg, 1 / len),
     relSpeed: length(sub(shell.vel, now.vel)),
+  };
+}
+
+/**
+ * Computes a radar-ranged Lead Computing Optical Sight (LCOS) aim point in world axes for fixed nose guns,
+ * accounting for altitude-scaled exponential shell drag (`SHELL_DRAG_PER_M`) and gravity drop. Returns null outside 40..2000 m.
+ */
+export function computeLcosAimPoint(
+  shooterPos: Vec3,
+  shooterVel: Vec3,
+  targetPos: Vec3,
+  targetVel: Vec3,
+  muzzleMs = 1000,
+  deltaT = 0,
+): { pos: Vec3; tofS: number } | null {
+  const rel = sub(targetPos, shooterPos);
+  const dist = length(rel);
+  if (dist < 40 || dist > 2_000) return null;
+  const k = SHELL_DRAG_PER_M * atmosphere(Math.max(0, 0.5 * (shooterPos.z + targetPos.z)), deltaT).sigma;
+  const shooterFwdSpeed = dot(shooterVel, scale(rel, 1 / dist));
+  let aimDist = dist;
+  let tofS = dist / Math.max(250, muzzleMs + shooterFwdSpeed);
+  for (let i = 0; i < 3; i++) {
+    const expTerm = k * aimDist;
+    const avgMuzzle = expTerm > 1e-4 ? muzzleMs * ((1 - Math.exp(-expTerm)) / expTerm) : muzzleMs;
+    const effSpeed = Math.max(240, avgMuzzle + shooterFwdSpeed * 0.85);
+    tofS = aimDist / effSpeed;
+    const leadPos: Vec3 = {
+      x: targetPos.x + (targetVel.x - shooterVel.x) * tofS,
+      y: targetPos.y + (targetVel.y - shooterVel.y) * tofS,
+      z: targetPos.z + (targetVel.z - shooterVel.z) * tofS + 0.5 * G0 * tofS * tofS,
+    };
+    aimDist = Math.max(40, length(sub(leadPos, shooterPos)));
+  }
+  return {
+    pos: {
+      x: targetPos.x + (targetVel.x - shooterVel.x) * tofS,
+      y: targetPos.y + (targetVel.y - shooterVel.y) * tofS,
+      z: targetPos.z + (targetVel.z - shooterVel.z) * tofS + 0.5 * G0 * tofS * tofS,
+    },
+    tofS,
   };
 }

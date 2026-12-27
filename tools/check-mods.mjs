@@ -1,7 +1,7 @@
 // Checks the Mods part of the start screen in headless Chrome: the example mods are listed, a zip can be added, a broken mod is explained,
 // a mod can be turned off, and a mod aircraft can be picked and flown.
 //   npm run build && node tools/check-mods.mjs
-//   CHECK_FILE=Play-SF2-Modern.html node tools/check-mods.mjs   (the single-file game, opened from disk)
+//   CHECK_FILE=Play-Full-Reheat.html node tools/check-mods.mjs   (the single-file game, opened from disk)
 // Pictures go to SHOT_DIR (shots) as mods-*.png.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';

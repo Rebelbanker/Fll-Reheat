@@ -1,3 +1,4 @@
+import { joinParts } from './joinParts';
 import { SmokeColumns, type Fire } from './smokeColumns';
 import type { SmokeWind } from './smokeWind';
 import { GunTracers, hasTracer } from './gunTracers';
@@ -323,6 +324,7 @@ export class StrikeView {
 
   private addTarget(gt: GroundTarget): void {
     const group = makeGroundTarget(gt.type);
+    joinParts(group);
     toThree(gt.pos, group.position);
     group.rotation.y = -gt.headingRad;
     this.group.add(group);

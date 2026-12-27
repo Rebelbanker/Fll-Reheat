@@ -46,9 +46,10 @@
   },
   "guidance": {
     "law": "pn",
-    "navGain": 3.0,
+    "navGain": 3.6,
     "maxFlightS": 420,
-    "minSpeedMs": 140
+    "minSpeedMs": 140,
+    "tauS": 0.20
   },
   "warhead": {
     "type": "blast-frag",

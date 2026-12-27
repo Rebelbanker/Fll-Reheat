@@ -4,6 +4,7 @@ import {
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { dot, float, positionGeometry, smoothstep, uniform, vec3, vec4 } from 'three/tsl';
 import { runwayFrame, type RunwaySpec, type World } from '../sim';
+import { joinParts } from './joinParts';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { addParkedGear } from './theaterAtmosphere';
 import { bearingVector, type AirfieldLayout } from '../world/airfieldLayout';
@@ -179,6 +180,7 @@ function buildStaticAircraft(id: string, wheelLiftM: number): Group | null {
   built.group.position.y = wheelLiftM;
   addParkedGear(g, wheelLiftM);
   g.add(built.group);
+  joinParts(g);
   return g;
 }
 
@@ -188,7 +190,7 @@ function buildTrafficAircraft(id: string): Group | null {
   if (!built) return null;
   const root = new Group();
   root.add(built.group);
-
+  joinParts(root);
   return root;
 }
 

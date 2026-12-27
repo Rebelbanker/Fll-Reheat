@@ -3,8 +3,10 @@ import {
   Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PointLight, Quaternion, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3,
 } from 'three';
-import { NodeMaterial } from 'three/webgpu';
-import { abs, clamp, Discard, dot, float, Fn, normalView, positionView, pow, smoothstep, uniform, uv, vec3, vec4 } from 'three/tsl';
+import { MeshPhysicalNodeMaterial, NodeMaterial } from 'three/webgpu';
+import { abs, clamp, Discard, dot, float, Fn, mix, normalView, positionLocal, positionView, pow, sin, smoothstep, uniform, uv, vec3, vec4 } from 'three/tsl';
+import { aircraftWeatherUniforms } from './hull';
+import { joinParts } from './joinParts';
 import type { NavLightMode } from './cockpit/mfd';
 import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec, SurfaceDamageMark } from '../sim';
 import { atmosphere } from '../sim';
@@ -28,14 +30,22 @@ const PLUME_LIGHT_CD = 2;
 const P = (fx: number, ry: number, up: number): Vector3 => new Vector3(ry, up, fx - CG_FROM_NOSE);
 
 const SKIN = aircraftSkinMaps();
-const paint = new MeshStandardMaterial({ color: '#dce0e2', roughness: 0.42, metalness: 0.16, envMapIntensity: 1.05, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap });
-const paintUnder = new MeshStandardMaterial({ color: '#b9c0c6', roughness: 0.46, metalness: 0.18, envMapIntensity: 1.0, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap });
+const wetHull = clamp(aircraftWeatherUniforms.rain, 0.0, 1.0);
+const oilCan = sin(positionLocal.z.mul(6.8)).mul(sin(positionLocal.x.mul(8.2))).mul(0.045);
+function makeExteriorMat(params: ConstructorParameters<typeof MeshPhysicalNodeMaterial>[0], coat = 0.24, coatRough = 0.30): MeshPhysicalNodeMaterial {
+  const m = new MeshPhysicalNodeMaterial({ ...params, clearcoat: coat, clearcoatRoughness: coatRough });
+  m.clearcoatNode = mix(float(coat), float(0.86), wetHull);
+  m.clearcoatRoughnessNode = mix(clamp(float(coatRough).add(oilCan), 0.14, 0.55), float(0.08), wetHull);
+  return m;
+}
+const paint = makeExteriorMat({ color: '#dce0e2', roughness: 0.42, metalness: 0.16, envMapIntensity: 1.05, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap }, 0.24, 0.30);
+const paintUnder = makeExteriorMat({ color: '#b9c0c6', roughness: 0.46, metalness: 0.18, envMapIntensity: 1.0, bumpMap: SKIN.bumpMap, bumpScale: 0.012, roughnessMap: SKIN.roughnessMap }, 0.22, 0.32);
 const dark = new MeshStandardMaterial({ color: '#2b2f33', roughness: 0.62, metalness: 0.25, envMapIntensity: 0.85 });
-const metal = new MeshStandardMaterial({ color: '#6b6761', roughness: 0.26, metalness: 0.86, envMapIntensity: 1.35 });
+const metal = makeExteriorMat({ color: '#6b6761', roughness: 0.26, metalness: 0.86, envMapIntensity: 1.35 }, 0.14, 0.34);
 const glass = new MeshStandardMaterial({ color: '#142330', roughness: 0.05, metalness: 0.28, envMapIntensity: 1.65 });
 const rubber = new MeshStandardMaterial({ color: '#18191b', roughness: 0.90, metalness: 0.04, envMapIntensity: 0.55 });
 const strutMat = new MeshStandardMaterial({ color: '#c4c9ce', roughness: 0.34, metalness: 0.68, envMapIntensity: 1.2 });
-const red = new MeshStandardMaterial({ color: '#b3262c', roughness: 0.46, metalness: 0.14, envMapIntensity: 0.95 });
+const red = makeExteriorMat({ color: '#b3262c', roughness: 0.46, metalness: 0.14, envMapIntensity: 0.95 }, 0.28, 0.26);
 
 /** A thin flat panel through four coordinates (a convex quad), thickness t. */
 function panel(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: number): BufferGeometry {
@@ -185,6 +195,8 @@ export function makeGear(u: GearSpec): GearRig {
   }
   const boss = new Mesh(new CylinderGeometry(lr * 0.95, lr * 0.95, 0.3, 12), linkMat);
   bogie.add(boss);
+
+  joinParts(bogie);
 
   // Where the wheel end sits when the strut is a little compressed: used to set the direction the leg swings to fold up.
   const axleAt = (compression: number, out: Vector3): Vector3 => {
@@ -401,7 +413,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   exhausts.forEach(([fx, ry, down]: [number, number, number], i: number) => {
     if (!hasAirframe) {
       const nozzle = new Mesh(new CylinderGeometry(0.66, 0.52, 1.6, 20, 1, true).rotateX(Math.PI / 2), metal);
-      (nozzle.material as MeshStandardMaterial).side = DoubleSide;
+      (nozzle.material as MeshPhysicalNodeMaterial).side = DoubleSide;
       nozzle.position.set(ry, -down, -fx - 0.7);
       body.add(nozzle);
     }

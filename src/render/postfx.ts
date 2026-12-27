@@ -18,6 +18,19 @@ import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { gpuSection } from './gpuTimer';
 import { flushRetired, retireTarget } from './retireTargets';
 
+/** Maximum number of dynamic deferred point lights (reheat ground pools, flares, explosions) evaluated in composite pass. */
+export const DYN_LIGHT_MAX = 6;
+
+export interface DynamicLight {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
 export type AoQuality = 'off' | 'medium' | 'high' | 'ultra';
 
 export function aoSettingsForQuality(q: AoQuality): {
@@ -193,6 +206,8 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
         const aoRaw = clamp(float(1.0).sub(aoSum.div(8.0).mul(1.45)), 0.18, 1.0);
         const aoFade = float(1.0).sub(smoothstep(450.0, 1200.0, viewDist));
         const ao = mix(float(1.0), aoRaw, uAoParams.x.mul(aoFade)).toVar();
+        const noV = max(dot(nrmV, normalize(posV.negate())), 0.0);
+        const specOcc = clamp(pow(ao, float(1.0).add(float(1.25).mul(float(1.0).sub(noV)))), 0.10, 1.0).toVar();
 
         // 2. Screen-space contact shadows (6 IGN-jittered depth-buffer march steps along sun direction)
         const cs = float(1.0).toVar();
@@ -222,7 +237,7 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
           cs.assign(float(1.0).sub(hit.mul(uAoParams.y).mul(uAoParams.z).mul(csFade)));
         });
 
-        out.assign(vec4(ao, cs, clamp(viewDist.div(1500.0), 0.0, 1.0), 1.0));
+        out.assign(vec4(ao, cs, clamp(viewDist.div(1500.0), 0.0, 1.0), specOcc));
       });
     });
 
@@ -250,7 +265,7 @@ function makeAoBlurMaterial(): {
   const fragFn = Fn(() => {
     const uv0 = clamp(viewportUV, 0.001, 0.999).toVar();
     const center = texSampleLod(tSrc, uv0, 0.0).toVar();
-    const acc = center.rg.mul(0.32).toVar();
+    const acc = vec3(center.r, center.g, center.a).mul(0.32).toVar();
     const wSum = float(0.32).toVar();
 
     for (const [off, wt] of [
@@ -262,11 +277,12 @@ function makeAoBlurMaterial(): {
       const s = texSampleLod(tSrc, clamp(uv0.add(uBlurDir.mul(off)), 0.001, 0.999), 0.0).toVar();
       const dz = s.b.sub(center.b).mul(140.0);
       const w = exp(dz.mul(dz).negate()).mul(wt);
-      acc.addAssign(s.rg.mul(w));
+      acc.addAssign(vec3(s.r, s.g, s.a).mul(w));
       wSum.addAssign(w);
     }
 
-    return vec4(acc.div(max(wSum, float(1e-4))), center.b, 1.0);
+    const blurred = acc.div(max(wSum, float(1e-4))).toVar();
+    return vec4(blurred.x, blurred.y, center.b, blurred.z);
   });
 
   const mat = new NodeMaterial();
@@ -327,7 +343,15 @@ function makeDownMaterial(first: boolean): {
       const w2 = float(0.125).div(float(1.0).add(lumNode(g2)));
       const w3 = float(0.125).div(float(1.0).add(lumNode(g3)));
       const w4 = float(0.5).div(float(1.0).add(lumNode(g4)));
-      const outRgb = g0.mul(w0).add(g1.mul(w1)).add(g2.mul(w2)).add(g3.mul(w3)).add(g4.mul(w4)).div(w0.add(w1).add(w2).add(w3).add(w4));
+      const outRgb = g0.mul(w0).add(g1.mul(w1)).add(g2.mul(w2)).add(g3.mul(w3)).add(g4.mul(w4)).div(w0.add(w1).add(w2).add(w3).add(w4)).toVar();
+      // Subtle horizontal anamorphic optical streak strictly on super-HDR sources (> 2.2 linear HDR: flares, reheat, sun)
+      const hStreak = (ox: number): TslVal => {
+        const s = texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, 0.0).mul(uTexel)), 0.001, 0.999), 0.0).rgb;
+        const sb = max(s.r, max(s.g, s.b));
+        return min(s, vec3(12.0)).mul(smoothstep(2.2, 5.5, sb));
+      };
+      const anam = hStreak(-5.0).mul(0.16).add(hStreak(-2.5).mul(0.28)).add(hStreak(2.5).mul(0.28)).add(hStreak(5.0).mul(0.16));
+      outRgb.addAssign(anam.mul(vec3(0.82, 0.92, 1.15)).mul(0.32));
       return vec4(outRgb, 1.0);
     }
     return vec4(g0.mul(0.125).add(g1.mul(0.125)).add(g2.mul(0.125)).add(g3.mul(0.125)).add(g4.mul(0.5)), 1.0);
@@ -427,6 +451,20 @@ export class PostFx {
   private readonly hazeVecB = Array.from({ length: HAZE_MAX }, () => new Vector4());
   private readonly uHazeA = uniformArray(this.hazeVecA, 'vec4');
   private readonly uHazeB = uniformArray(this.hazeVecB, 'vec4');
+  private readonly uDynCount = uniform(0);
+  private readonly dynPosVec = Array.from({ length: DYN_LIGHT_MAX }, () => new Vector4());
+  private readonly dynColVec = Array.from({ length: DYN_LIGHT_MAX }, () => new Vector4());
+  private readonly uDynPos = uniformArray(this.dynPosVec, 'vec4');
+  private readonly uDynCol = uniformArray(this.dynColVec, 'vec4');
+  private readonly uCamWorldMat = uniform(new Matrix4());
+  private readonly uCurrToPrevView = uniform(new Matrix4());
+  private readonly uPrevProj = uniform(new Matrix4());
+  private readonly uCamWorld = uniform(new Vector3());
+  private readonly uMotionBlur = uniform(0);
+  private readonly prevWorldInv = new Matrix4();
+  private readonly prevProj = new Matrix4();
+  private readonly prevCamPos = new Vector3();
+  private havePrevCam = false;
 
   private readonly size = new Vector2();
   private readonly tmpDir = new Vector3();
@@ -505,6 +543,7 @@ export class PostFx {
       const sampUv = viewportUV.toVar();
       const glUv = vec2(viewportUV.x, float(1.0).sub(viewportUV.y));
       const hazed = float(0.0).toVar();
+      const dCenter = this.tDepth.sample(viewportUV).r.toVar();
 
       If(this.uHazeOn.greaterThan(0.5).and(this.uHazeCount.greaterThan(0.5)), () => {
         const pxGl = glUv.mul(this.uRes);
@@ -531,13 +570,44 @@ export class PostFx {
           });
         });
         If(dot(shift, shift).greaterThan(1e-4), () => {
-          sampUv.assign(clamp(sampUv.add(vec2(shift.x.div(this.uRes.x), shift.y.negate().div(this.uRes.y))), 0.001, 0.999));
-          hazed.assign(1.0);
+          const nextUv = clamp(sampUv.add(vec2(shift.x.div(this.uRes.x), shift.y.negate().div(this.uRes.y))), 0.001, 0.999).toVar();
+          const dShift = this.tDepth.sample(nextUv).r;
+          // Depth-gate: block heat haze from pulling foreground wing/tail pixels across background sky or runway
+          const sameLayer = abs(dShift.sub(dCenter)).lessThan(0.008).or(min(dShift, dCenter).greaterThan(0.995));
+          If(sameLayer, () => {
+            sampUv.assign(nextUv);
+            hazed.assign(1.0);
+          });
         });
       });
 
       const scene = texSampleLod(this.tScene, sampUv, 0.0);
       const c = scene.rgb.toVar();
+      const gate = float(1.0).sub(this.uCover.mul(clamp(scene.a, 0.0, 1.0))).toVar();
+
+      // Reconstruct view & world position once for velocity motion blur + deferred dynamic point lights
+      const pInv = this.aoContact.uProjInv as unknown as TslVal;
+      const posV = getViewPosition(viewportUV, dCenter, pInv).toVar();
+      const isGeom = dCenter.lessThan(0.99995).toVar();
+
+      // Screen-space directional velocity motion blur in HDR linear space (clamped 1.5..10 px, sky & cockpit excluded)
+      If(this.uMotionBlur.greaterThan(0.01).and(isGeom).and(gate.greaterThan(0.5)), () => {
+        const prevPosV = this.uCurrToPrevView.mul(vec4(posV, 1.0)).xyz;
+        const prevUv = getScreenPosition(prevPosV, this.uPrevProj as unknown as TslVal);
+        const velUv = viewportUV.sub(prevUv).toVar();
+        const velPx = length(velUv.mul(this.uRes)).toVar();
+        If(velPx.greaterThan(1.5), () => {
+          const clampRatio = min(velPx, 10.0).div(velPx);
+          const stepUv = velUv.mul(clampRatio).mul(this.uMotionBlur).mul(0.55);
+          const mbJ = ignNode(viewportCoordinate.xy).sub(0.5).mul(0.35);
+          const mbAcc = c.toVar();
+          for (const fOff of [-0.75, -0.25, 0.25, 0.75] as const) {
+            const tapUv = clamp(sampUv.add(stepUv.mul(float(fOff).add(mbJ))), 0.001, 0.999);
+            mbAcc.addAssign(texSampleLod(this.tScene, tapUv, 0.0).rgb);
+          }
+          c.assign(mix(c, mbAcc.mul(0.2), this.uMotionBlur.mul(0.65).mul(gate)));
+        });
+      });
 
       // Subtle Contrast-Adaptive Sharpening (CAS)
       If(hazed.lessThan(0.5), () => {
@@ -553,14 +623,65 @@ export class PostFx {
         c.assign(max(c.add(nN.add(nS).add(nE).add(nW).mul(w)).div(float(1.0).add(w.mul(4.0))), vec3(0.0)));
       });
 
+      // Subtle radial canopy-edge chromatic dispersion (zero displacement inside central HUD zone)
+      const centeredUv = viewportUV.sub(0.5);
+      const caEdge = smoothstep(0.32, 0.72, length(centeredUv)).mul(gate).mul(float(1.0).sub(hazed));
+      If(caEdge.greaterThan(0.01), () => {
+        const caShift = centeredUv.mul(caEdge.mul(0.0018));
+        const rEdge = texSampleLod(this.tScene, clamp(sampUv.add(caShift), 0.001, 0.999), 0.0).r;
+        const bEdge = texSampleLod(this.tScene, clamp(sampUv.sub(caShift), 0.001, 0.999), 0.0).b;
+        c.r.assign(mix(c.r, rEdge, 0.65));
+        c.b.assign(mix(c.b, bEdge, 0.65));
+      });
+
+      // Deferred depth-reconstructed ground/sea light pools (reheat flame, flares, ordnance bursts)
+      If(this.uDynCount.greaterThan(0.5).and(gate.greaterThan(0.05)), () => {
+        const surfW = (this.uCamWorldMat as unknown as TslVal).mul(vec4(posV, 1.0)).xyz.toVar();
+        const rayW = normalize(surfW.sub(this.uCamWorld)).toVar();
+        const seaHit = isGeom.not().and(rayW.y.lessThan(-0.002)).and(this.uCamWorld.y.greaterThan(0.0));
+        const seaT = this.uCamWorld.y.negate().div(min(rayW.y, float(-0.002)));
+        const validSurf = isGeom.or(seaHit.and(seaT.lessThan(4000.0)));
+        If(validSurf, () => {
+          If(seaHit, () => {
+            surfW.assign(this.uCamWorld.add(rayW.mul(seaT)));
+          });
+          const dynLight = vec3(0.0).toVar();
+          const dCnt = int(this.uDynCount);
+          Loop(DYN_LIGHT_MAX, ({ i: idx }) => {
+            const iNode = int(idx);
+            If(iNode.lessThan(dCnt), () => {
+              const pData = this.uDynPos.element(iNode);
+              const cData = this.uDynCol.element(iNode);
+              const dl = pData.xyz.sub(surfW);
+              const d2 = dot(dl, dl);
+              const rRatio = clamp(d2.mul(pData.w), 0.0, 1.0);
+              const win = float(1.0).sub(rRatio.mul(rRatio));
+              const atten = win.mul(win).div(d2.add(42.0));
+              const elevFactor = mix(0.32, 1.0, clamp(dl.y.div(sqrt(d2.add(0.25))).add(0.25), 0.0, 1.0));
+              dynLight.addAssign(cData.rgb.mul(atten.mul(elevFactor)));
+            });
+          });
+          const albedoMod = mix(vec3(0.22), min(c.mul(1.8), vec3(0.95)), 0.72);
+          c.addAssign(min(dynLight.mul(albedoMod), vec3(1.65)).mul(gate));
+        });
+      });
+
       c.mulAssign(this.uExposure.mul(1.12).mul(mix(float(1.0), texSampleLod(this.tGain, vec2(0.5, 0.5), 0.0).r, this.uAutoOn)));
-      const gate = float(1.0).sub(this.uCover.mul(clamp(scene.a, 0.0, 1.0)));
 
       If(this.uAoOn.greaterThan(0.5), () => {
-        const aoCs = texSampleLod(this.tAo, viewportUV, 0.0).rg.toVar();
-        const aoMult = mix(float(1.0), aoCs.r, gate);
-        const csMult = mix(float(1.0), aoCs.g, gate);
-        c.mulAssign(aoMult.mul(csMult));
+        const aoSample = texSampleLod(this.tAo, viewportUV, 0.0).toVar();
+        const aoMult = mix(float(1.0), aoSample.r, gate);
+        const csMult = mix(float(1.0), aoSample.g, gate);
+        const specOcc = mix(float(1.0), aoSample.a, gate);
+        // Jimenez multi-bounce colored AO: approximates indirect light bounces inside snow, airframe & cockpit creases
+        const alb = clamp(c, vec3(0.0), vec3(1.0)).toVar();
+        const aCoef = alb.mul(2.0404).sub(0.3324);
+        const bCoef = alb.mul(-4.7951).add(0.6417);
+        const cCoef = alb.mul(2.7552).add(0.6903);
+        const multiBounce = clamp(aCoef.mul(aoMult).add(bCoef).mul(aoMult).add(cCoef).mul(aoMult), vec3(0.0), vec3(1.0));
+        const hiMask = smoothstep(0.35, 1.4, lumNode(c));
+        const occFactor = mix(multiBounce, vec3(aoMult.mul(specOcc)), hiMask.mul(0.55));
+        c.mulAssign(occFactor.mul(csMult));
         c.mulAssign(mix(vec3(0.88, 0.93, 1.02), vec3(1.0), csMult));
       });
 
@@ -595,9 +716,13 @@ export class PostFx {
       c.assign(mix(vec3(luma), c, 1.13));
       c.mulAssign(mix(vec3(0.935, 0.975, 1.045), vec3(1.035, 1.005, 0.965), smoothstep(0.12, 0.72, luma)));
 
-      // Soft optical vignette + 1/255 dithering
+      // Shadow-weighted temporal film grain + soft optical vignette + 1/255 dithering
       const centered = viewportUV.mul(2.0).sub(1.0);
       c.mulAssign(float(1.0).sub(dot(centered, centered).mul(0.055)));
+      const grainT = fract(this.uTime.mul(23.97)).mul(17.3);
+      const grainN = ignNode(viewportCoordinate.xy.add(vec2(grainT, grainT.mul(1.37)))).sub(0.5);
+      const shadowGrain = float(0.35).add(float(1.0).sub(smoothstep(0.05, 0.62, luma)).mul(0.65));
+      c.addAssign(grainN.mul(0.013).mul(shadowGrain));
       c.assign(clamp(c.add(ignNode(viewportCoordinate.xy).sub(0.5).div(255.0)), 0.0, 1.0));
       return vec4(c, 1.0);
     });
@@ -657,10 +782,42 @@ export class PostFx {
     if (cfg.enabled !== (this.aoRawRT !== null)) this.resize();
   }
 
-  /** Provide current camera projection & view-space sun vector for GTAO & contact shadows. */
+  /** Set camera-velocity directional motion blur strength (0 off .. 1 full). */
+  setMotionBlur(strength: number): void {
+    this.uMotionBlur.value = Math.max(0, Math.min(1, strength));
+  }
+
+  /** Provide deferred world-space point lights for ground/ocean glow pools (reheat flame, flares, bursts). */
+  setDynamicLights(lights: readonly DynamicLight[]): void {
+    const n = Math.min(lights.length, DYN_LIGHT_MAX);
+    this.uDynCount.value = n;
+    for (let i = 0; i < n; i++) {
+      const l = lights[i]!;
+      const r = Math.max(l.radius, 1);
+      this.dynPosVec[i]!.set(l.x, l.y, l.z, 1 / (r * r));
+      this.dynColVec[i]!.set(l.r, l.g, l.b, r);
+    }
+  }
+
+  /** Provide current camera projection & view-space sun vector for GTAO, contact shadows, motion blur, and dynamic lights. */
   setCameraAndSun(camera: PerspectiveCamera, sunDirWorld: Vector3, sunVisible: number): void {
     this.aoContact.uProj.value.copy(camera.projectionMatrix);
     this.aoContact.uProjInv.value.copy(camera.projectionMatrixInverse);
+    this.uCamWorldMat.value.copy(camera.matrixWorld);
+    camera.getWorldPosition(this.uCamWorld.value);
+    const camCut = this.havePrevCam && this.uCamWorld.value.distanceToSquared(this.prevCamPos) > 400 * 400;
+    if (this.havePrevCam && !camCut) {
+      this.uCurrToPrevView.value.multiplyMatrices(this.prevWorldInv, camera.matrixWorld);
+      this.uPrevProj.value.copy(this.prevProj);
+    } else {
+      this.uCurrToPrevView.value.identity();
+      this.uPrevProj.value.copy(camera.projectionMatrix);
+    }
+    this.prevWorldInv.copy(camera.matrixWorldInverse);
+    this.prevProj.copy(camera.projectionMatrix);
+    this.prevCamPos.copy(this.uCamWorld.value);
+    this.havePrevCam = true;
+
     this.tmpDir.copy(sunDirWorld).transformDirection(camera.matrixWorldInverse).normalize();
     this.aoContact.uSunViewDir.value.copy(this.tmpDir);
     const aspect = this.sceneTarget.width / Math.max(this.sceneTarget.height, 1);

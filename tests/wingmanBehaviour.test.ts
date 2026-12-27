@@ -4,8 +4,8 @@ import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
 import {
-  Engagement, SIM_DT, WingmanDirector, flatWorld, loadoutEffect, makeBridgeTargets, startAirborne,
-  targetDataFromAircraft, trimThrottle,
+  Engagement, SIM_DT, WingmanDirector, createFighterAi, evaluateMissileWez, fighterAiSpecFor, flatWorld, loadoutEffect, makeBridgeTargets, startAirborne,
+  stepFighterAi, targetDataFromAircraft, trimThrottle,
   type BattleEnvironment, type GroundTarget, type WingmanWaypoint,
 } from '../src/sim';
 import { flyWith, wingmanKit } from './wingmanKit';
@@ -143,5 +143,96 @@ describe('Wingman Behaviour — Agreed Waypoints, Doctrinal Weapons & TSR-2 Low-
     }
     expect(chased.size).toBeGreaterThan(0);
     expect(cover.filter((c) => c.down || c.fall)).toHaveLength(0);
+  });
+
+  it('5. Phases fighter defensive evasion and IR throttle chops by missile time-to-go (ttgS)', () => {
+    const mig29 = aircraftById('mig-29');
+    const spec = fighterAiSpecFor('mig-29')!;
+    const runPhase = (mslStartY: number) => {
+      const ai = createFighterAi({ x: 0, y: 0, z: 4000 }, 0, 280, { x: 0, y: -50_000, z: 0 }, false, spec, mig29);
+      let mslY = mslStartY;
+      let peakG = 0;
+      const dt = 0.05;
+      for (let i = 0; i < 30; i++) {
+        mslY += 800 * dt;
+        stepFighterAi(ai, {
+          dt,
+          hostilitiesOpen: true,
+          playerPos: { x: 0, y: -30_000, z: 4000 },
+          playerVel: { x: 0, y: 260, z: 0 },
+          playerInReheat: false,
+          playerAlive: true,
+          hasHostileTarget: true,
+          playerRcsM2: 4,
+          playerEcmDb: 0,
+          carrierPos: null,
+          missileThreatClosing: true,
+          missileThreatPos: { x: 0, y: mslY, z: 4000 },
+          missileThreatVel: { x: 0, y: 800, z: 0 },
+          missileThreatIsIr: true,
+          missileAlreadyReacted: true,
+          hasFlares: true,
+          los: null,
+          groundAt: () => 0,
+          skill: 1.0,
+        });
+        peakG = Math.max(peakG, ai.lastG);
+      }
+      return { peakG, power: ai.airframe.power };
+    };
+    const early = runPhase(-12_000); // > 9 s ttgS -> Phase 1 long-range drag, conserve energy
+    const terminal = runPhase(-2_000); // <= 4 s ttgS -> Phase 3 terminal max-G slice + dry throttle chop
+    expect(early.power).toBeGreaterThan(0.75);
+    expect(terminal.power).toBeLessThan(early.power - 0.15);
+    expect(terminal.peakG).toBeGreaterThan(early.peakG + 0.8);
+  });
+
+  it('6. Coordinates 2-ship Lightning distraction (lead drags away from TSR-2 while wing flanks silently) and uses DLZ WEZ', () => {
+    const lightning = aircraftById('lightning-f6');
+    const lSpec = fighterAiSpecFor('lightning-f6')!;
+    const lead = createFighterAi({ x: 0, y: 20_000, z: 4500 }, 0, 310, { x: 0, y: 0, z: 4500 }, false, lSpec, lightning);
+    const wing = createFighterAi({ x: 1500, y: 19_000, z: 4500 }, 0, 310, { x: 0, y: 0, z: 4500 }, false, lSpec, lightning);
+    const baseInp = {
+      dt: 0.05,
+      hostilitiesOpen: true,
+      playerPos: { x: 0, y: 62_000, z: 5000 },
+      playerVel: { x: 0, y: -320, z: 0 },
+      playerInReheat: false,
+      playerAlive: true,
+      hasHostileTarget: true,
+      playerRcsM2: 6,
+      playerEcmDb: 0,
+      playerBvrArmed: true,
+      playerDogfighter: true,
+      carrierPos: null,
+      escortAnchorPos: { x: -4_000, y: 10_000, z: 120 },
+      escortAnchorVel: { x: 0, y: 260, z: 0 },
+      missileThreatClosing: false,
+      los: null,
+      groundAt: () => 0,
+      skill: 1.0,
+    };
+    for (let i = 0; i < 40; i++) {
+      stepFighterAi(lead, { ...baseInp, pairRole: 'lead', spikeFrom: { x: 0, y: 62_000, z: 5000 }, acquired: { visual: false, radar: false, irst: false, memory: true } });
+    }
+    stepFighterAi(wing, { ...baseInp, pairRole: 'wing', mateDragging: true, mateSpiked: true, acquired: { visual: false, radar: false, irst: false, memory: true } });
+    expect(lead.dragS ?? 0).toBeGreaterThan(0);
+    // Lead's drag heading steers easterly (+x), away from TSR-2 anchor at x = -4000
+    expect(lead.vel.x).toBeGreaterThan(0);
+    // Grinder wing holds radar EMCON outside 14 km while lead baits/drags
+    expect(wing.radarEmitting).toBe(false);
+
+    const skyflash = weapons.get('skyflash')!;
+    const highWez = evaluateMissileWez({
+      weaponId: 'skyflash', weaponSpec: skyflash, isSarh: true,
+      shooterPos: { x: 0, y: 0, z: 9000 }, shooterVel: { x: 0, y: 310, z: 0 }, shooterFwd: { x: 0, y: 1, z: 0 }, shooterG: 1,
+      targetPos: { x: 0, y: 26_000, z: 9000 }, targetVel: { x: 0, y: -290, z: 0 }, targetInReheat: false,
+    });
+    const chaseWez = evaluateMissileWez({
+      weaponId: 'skyflash', weaponSpec: skyflash, isSarh: true,
+      shooterPos: { x: 0, y: 0, z: 1000 }, shooterVel: { x: 0, y: 290, z: 0 }, shooterFwd: { x: 0, y: 1, z: 0 }, shooterG: 1,
+      targetPos: { x: 0, y: 26_000, z: 1000 }, targetVel: { x: 0, y: 290, z: 0 }, targetInReheat: false,
+    });
+    expect(highWez.rMaxM).toBeGreaterThan(chaseWez.rMaxM);
   });
 });

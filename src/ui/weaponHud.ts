@@ -520,6 +520,25 @@ export class WeaponHud {
     } else if (aa.length > 0) {
       lines.push({ text: `Backspace picks an A/A missile (${aa.reduce((n, w) => n + w.count, 0)} left)${eng.targets.length && !t ? ' · T picks a target' : ''}`, col: WHITE });
     }
+    if (bomber?.dlz) {
+      const d = bomber.dlz;
+      const zWord = d.zone === 'ne' ? 'IN NEZ' : d.zone === 'max' ? 'IN RANGE' : d.zone === 'min' ? 'MIN RANGE' : 'OUT OF RANGE';
+      const zCol = d.zone === 'ne' ? GREEN : d.zone === 'max' ? AMBER : d.zone === 'min' ? RED : WHITE;
+      lines.push({
+        text: `${d.weaponLabel} DLZ · ${zWord} · Rmax ${(d.rMaxM / 1000).toFixed(1)} km · NEZ ${(d.rNeM / 1000).toFixed(1)} km · TTI ${Math.round(d.tofS)}s`,
+        col: zCol,
+      });
+    }
+    if (bomber?.activeMissile) {
+      const am = bomber.activeMissile;
+      const crankTxt = am.needsIllum
+        ? ` · Crank ${Math.round(am.offBoresightDeg)}°/${Math.round(am.gimbalLimitDeg)}°${am.gimbalWarn ? ' · GIMBAL WARN' : ''}`
+        : '';
+      lines.push({
+        text: `LIVE ${am.weaponLabel} · ${am.phase} · TTI ${Math.max(0, Math.round(am.ttiS))}s${crankTxt}`,
+        col: am.gimbalWarn ? AMBER : GREEN,
+      });
+    }
     for (const m of eng.missiles) {
       if (m.team === 'red') {
         if (m.seeker.targetId !== 'me') continue;

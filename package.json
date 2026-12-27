@@ -1,8 +1,8 @@
 {
-  "name": "sf2-modern",
+  "name": "full-reheat",
   "version": "0.0.1",
   "private": true,
-  "description": "A freeware, open-source, browser-based Cold War jet sim in the spirit of Strike Fighters 2. First aircraft: BAC TSR-2. First theatre: Iceland.",
+  "description": "A freeware, open-source, browser-based modern sim of Cold War air combat, built to take Strike Fighters 2 aircraft mods. First aircraft: BAC TSR-2. First theatre: Iceland.",
   "license": "MIT",
   "type": "module",
   "scripts": {

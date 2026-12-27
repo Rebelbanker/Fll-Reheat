@@ -49,7 +49,7 @@ for (const a of reg.assets) {
     buf = readFileSync(target);
   } else {
     console.log(`Downloading ${a.id}: ${a.download.url}`);
-    const res = await fetch(a.download.url, { headers: { 'user-agent': 'sf2-modern-asset-fetch' } });
+    const res = await fetch(a.download.url, { headers: { 'user-agent': 'full-reheat-asset-fetch' } });
     if (!res.ok) {
       console.error(`  failed: HTTP ${res.status}`);
       failed++;

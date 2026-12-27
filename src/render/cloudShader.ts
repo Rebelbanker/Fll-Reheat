@@ -199,9 +199,15 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const sunUp = max(wxTslUniforms.sun.z, 0.03);
     const sunRim = wxHGNode(cosS, float(SUN_RIM.g)).mul(pow(sunUp, SUN_RIM.height)).mul(SUN_RIM.gain * CLOUD_SUN).toVar();
     const sunBody = wxHGNode(cosS, float(SUN_BODY.g)).mul(pow(sunUp, SUN_BODY.height)).mul(SUN_BODY.gain * CLOUD_SUN).toVar();
+    const sunBack = wxHGNode(cosS, float(-0.25)).mul(pow(sunUp, SUN_BODY.height)).mul(SUN_BODY.gain * CLOUD_SUN * 0.28).toVar();
     const sunTop = pow(sunUp, SUN_TOP.height).mul(CLOUD_SUN).toVar();
-    const sunlight = (tau: TslVal, h: TslVal): TslVal => sunRim.mul(exp(tau.mul(-SUN_RIM.fade)))
-      .add(sunBody.add(sunTop.mul(h.mul(SUN_TOP.top).add(SUN_TOP.base))).mul(exp(tau.mul(-SUN_BODY.fade))));
+    const sunDeep = pow(sunUp, 0.4).mul(CLOUD_SUN * 0.22).toVar();
+    const powderMix = smoothstep(0.4, -0.5, cosS).mul(0.55).toVar();
+    const sunlight = (tau: TslVal, h: TslVal): TslVal => {
+      const powder = mix(float(1.0), float(1.0).sub(exp(tau.mul(-2.2))).mul(1.35).add(0.28), powderMix);
+      const bodyTerm = sunBody.add(sunBack).add(sunTop.mul(h.mul(SUN_TOP.top).add(SUN_TOP.base))).mul(exp(tau.mul(-SUN_BODY.fade))).mul(powder);
+      return sunRim.mul(exp(tau.mul(-SUN_RIM.fade))).add(bodyTerm).add(sunDeep.mul(exp(tau.mul(-0.18))));
+    };
     const skyTopCol = mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.28).mul(1.14).toVar();
     const skyBotCol = mix(wxTslUniforms.amb.mul(cloudUnderlight(d, camAlt)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45).toVar();
     const raySunAlign5 = pow(max(dot(dir, normalize(atmoUniforms.sunDir)), 0.0), 5.0).toVar();

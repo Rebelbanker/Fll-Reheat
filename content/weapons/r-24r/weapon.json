@@ -24,28 +24,29 @@
     "settleS": 0.45,
     "acquireSnr": 1.0,
     "loseSnr": 0.55,
-    "noiseDeg": 0.45,
-    "refRangeM": 22000,
+    "noiseDeg": 0.65,
+    "refRangeM": 19000,
     "radar": {
-      "notchMs": 32,
+      "notchMs": 36,
       "clutterElevDeg": 2.0,
       "maxRangeM": 32000,
-      "dopplerGateMs": 20,
-      "clutterLossDb": 9.0,
-      "multipathAltM": 90,
-      "multipathNoiseDeg": 2.4,
-      "minAltM": 30
+      "dopplerGateMs": 24,
+      "clutterLossDb": 11.0,
+      "multipathAltM": 110,
+      "multipathNoiseDeg": 2.8,
+      "minAltM": 40,
+      "jamFactor": 1.25
     }
   },
   "motor": { "propellantKg": 74, "boostThrustN": 34000, "boostTimeS": 4.2, "sustainThrustN": 4500, "sustainTimeS": 7.5 },
   "aero": {
     "refAreaM2": 0.0314,
     "cdMach": [[0, 0.52], [0.8, 0.56], [1.0, 0.92], [1.2, 0.96], [2.0, 0.76], [3.5, 0.62]],
-    "maxG": 18,
+    "maxG": 15,
     "cnAlphaPerRad": 20,
     "cnMax": 10
   },
-  "guidance": { "law": "pn", "navGain": 3.3, "maxFlightS": 48, "minSpeedMs": 210, "reliability": 0.8, "maxTargetG": 5 },
+  "guidance": { "law": "pn", "navGain": 3.1, "maxFlightS": 48, "minSpeedMs": 210, "reliability": 0.62, "maxTargetG": 4.5, "tauS": 0.46 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 35,

@@ -96,14 +96,14 @@ export interface ImpactForecast {
  * found by stepping and then interpolating between the last two points, so the answer does not depend on the step size to the metre.
  */
 export function forecastImpact(
-  w: WeaponSpec, pos: Vec3, vel: Vec3, groundAt: (x: number, y: number) => number, windAt: (p: Vec3, t: number) => Vec3, t0 = 0, dt = 0.05, maxS = 120,
+  w: WeaponSpec, pos: Vec3, vel: Vec3, groundAt: (x: number, y: number) => number, windAt: (p: Vec3, t: number) => Vec3, t0 = 0, dt = 0.05, maxS = 120, deltaT = 0,
 ): ImpactForecast | null {
   const st: BombState = { pos: { ...pos }, vel: { ...vel }, age: 0 };
   for (let t = 0; t < maxS; t += dt) {
     const px = st.pos.x;
     const py = st.pos.y;
     const pz = st.pos.z;
-    stepBomb(st, w, dt, windAt(st.pos, t0 + t));
+    stepBomb(st, w, dt, windAt(st.pos, t0 + t), deltaT);
     const g = Math.max(0, groundAt(st.pos.x, st.pos.y));
     if (st.pos.z <= g) {
       // Between the last two points: how far along the step the height crossed the ground.

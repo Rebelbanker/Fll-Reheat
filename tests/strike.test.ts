@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Rng, Strike, attitudeFromEuler, flatWorld, forecastImpact, resolveLoadout, pickLoadout,
-  stepBomb, type BombState, type CarriedStore, type StrikeEvent, type StrikePlayer,
+  Engagement, Rng, SIM_DT, Strike, attitudeFromEuler, flatWorld, forecastImpact, resolveLoadout, pickLoadout,
+  startAirborne, stepBomb, targetDataFromAircraft, type BombState, type CarriedStore, type CombatEvent, type GroundTarget, type StrikeEvent, type StrikePlayer,
 } from '../src/sim';
 import { routeCombatEvent, type CombatEventRouterContext } from '../src/app/combatEventRouter';
 import { SortieLog } from '../src/mission/debrief';
@@ -106,5 +106,65 @@ describe('the bomber switchboard', () => {
     expect(strikeOnce()).toMatch(/already sunk/);
     const done = log.finalize(1, 1000, 'manual', false);
     expect([done.playerNavalKills, done.weaponHits]).toEqual([1, 1]);
+  });
+
+  it('allied TSR-2 CAS drops physical BL755 bombs that fall ballistically and destroy a Soviet ground target', () => {
+    const world = flatWorld(0);
+    const sim = startAirborne(spec, world, { x: 0, y: -40_000, altitudeMslM: 1_500, headingRad: 0, speedMs: 240, fuelKg: 8_000 });
+    const eng = new Engagement({
+      env: { los: null, air: null, sunDir: { x: 0, y: 0, z: 1 } },
+      player: sim.state,
+      playerSignatures: spec.signatures ?? null,
+      playerStoresRcsM2: 0,
+      stores: [],
+      groundAt: () => 0,
+      playerAircraftId: spec.id,
+      hostileWeapons: weapons,
+      hostilitiesOpen: true,
+      seed: 11,
+    });
+    const bmp = groundContent().types.find((t) => t.id === 'bmp-2')!;
+    const target: GroundTarget = { uid: 'cas-tgt-1', type: bmp, pos: { x: 0, y: 8_000, z: 0 }, headingRad: 0, damage: 0, destroyed: false };
+    eng.strike.addGround([target]);
+    const casJet = eng.addTarget(
+      targetDataFromAircraft(spec, 447, 'DAGGER 1'),
+      { px: 0, py: 8_000, headingRad: 0, legM: 12_000, turnRadiusM: 4_000, z: 300, right: true },
+      0,
+      'blue',
+      { casRole: 'fixed-wing' },
+    );
+
+    let casRelease: Extract<CombatEvent, { kind: 'aiCasAttack' }> | undefined;
+    let bombsAtRelease = 0;
+    let damageAtRelease = -1;
+    const bursts: Array<Extract<CombatEvent, { kind: 'bombBurst' }>> = [];
+    const duds: Array<Extract<CombatEvent, { kind: 'bombDud' }>> = [];
+    const kills: Array<Extract<CombatEvent, { kind: 'groundKill' }>> = [];
+
+    for (let i = 0; i < Math.round(45 / SIM_DT); i++) {
+      eng.step(SIM_DT);
+      for (const e of eng.events.splice(0)) {
+        if (e.kind === 'aiCasAttack' && !casRelease) {
+          casRelease = e;
+          bombsAtRelease = eng.strike.bombs.length;
+          damageAtRelease = target.damage;
+        } else if (e.kind === 'bombBurst') bursts.push(e);
+        else if (e.kind === 'bombDud') duds.push(e);
+        else if (e.kind === 'groundKill') kills.push(e);
+      }
+      if (target.destroyed && eng.strike.bombs.length === 0) break;
+    }
+
+    expect(casRelease).toBeDefined();
+    expect(casRelease!.physicalOrdnance).toBe(true);
+    expect(casRelease!.damageAdded).toBe(0);
+    expect(casRelease!.destroyedNow).toBe(false);
+    expect(bombsAtRelease).toBeGreaterThanOrEqual(2);
+    expect(damageAtRelease).toBe(0);
+    expect(duds.length).toBe(0);
+    expect(bursts.some((b) => b.byId === casJet.id)).toBe(true);
+    expect(target.destroyed).toBe(true);
+    expect(target.killedBy).toBe('allied');
+    expect(kills.some((k) => k.uid === target.uid && k.byId === casJet.id)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { SAM_CATALOG, type GroundTarget, type RwrThreat } from '../sim';
+import { SAM_CATALOG, clamp, jammingLossDb, type GroundTarget, type RwrThreat, type Vec3 } from '../sim';
 
 // Circles on the moving map: how far each known missile site can reach the aircraft at the height it flies now. A radar cannot see below its horizon,
 // so the lower the aircraft, the smaller the circle. Known sites are the ones NATO had found when the flight was planned, or finds during it (they do not move);
@@ -15,6 +15,9 @@ export interface ThreatRing {
   fullM: number;
   /** The aircraft is inside it. */
   inside: boolean;
+  /** Active ECM burn-through radius (metres) when ownship jamming shrinks a radar SAM's effective lock envelope. */
+  burnThroughM?: number;
+  insideBurnThrough?: boolean;
 }
 
 /** How far a radar on a mast can see an aircraft at this height above the ground, metres (4/3 earth radius, the usual radar rule). */
@@ -28,7 +31,14 @@ const SHIP_MAST_M = 25;
 export class ThreatMap {
   private readonly heard = new Map<string, { x: number; y: number }>();
 
-  update(ground: readonly GroundTarget[], heard: readonly RwrThreat[], pos: { x: number; y: number }, aglM: number, hidden?: (uid: string) => boolean): ThreatRing[] {
+  update(
+    ground: readonly GroundTarget[],
+    heard: readonly RwrThreat[],
+    pos: { x: number; y: number },
+    aglM: number,
+    hidden?: (uid: string) => boolean,
+    ecm?: { ecmDb: number; vel: Vec3 },
+  ): ThreatRing[] {
     for (const t of heard) if (t.isEmitter) this.heard.set(t.id, { x: t.pos.x, y: t.pos.y });
     const out: ThreatRing[] = [];
     for (const g of ground) {
@@ -41,7 +51,31 @@ export class ThreatMap {
       const at = mobile ? known! : g.pos;
       const reachM = Math.min(sam.maxRangeM, radarHorizonM(g.type.kind === 'ship' ? SHIP_MAST_M : MAST_M, aglM));
       const range = Math.hypot(at.x - pos.x, at.y - pos.y);
-      out.push({ uid: g.uid, symbol: sam.symbol, x: at.x, y: at.y, reachM, fullM: sam.maxRangeM, inside: range < reachM });
+      let burnThroughM: number | undefined;
+      let insideBurnThrough: boolean | undefined;
+      if (ecm && ecm.ecmDb > 0 && sam.guidanceMode !== 'ir') {
+        const lossDb = jammingLossDb(
+          ecm.ecmDb,
+          { x: pos.x, y: pos.y, z: aglM },
+          ecm.vel,
+          { x: at.x, y: at.y, z: 0 },
+          sam.radar.radar?.jamFactor,
+        );
+        if (lossDb > 0.5) {
+          burnThroughM = Math.round(clamp(reachM * 10 ** (-lossDb / 40), Math.min(sam.minRangeM, reachM), reachM));
+          insideBurnThrough = range < burnThroughM;
+        }
+      }
+      out.push({
+        uid: g.uid,
+        symbol: sam.symbol,
+        x: at.x,
+        y: at.y,
+        reachM,
+        fullM: sam.maxRangeM,
+        inside: range < reachM,
+        ...(burnThroughM !== undefined ? { burnThroughM, insideBurnThrough } : {}),
+      });
     }
     return out;
   }

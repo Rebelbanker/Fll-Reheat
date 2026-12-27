@@ -334,16 +334,26 @@ export class HeadUpDisplay {
       const yMin = yAt(c.dlz.rMinM);
       const yTgt = yAt(c.dlz.rangeM);
       ctx.lineWidth = 2;
+      // Full scale backbone
       line(ctx, dx + 6, topY, dx + 6, botY);
-      line(ctx, dx, yMax, dx + 12, yMax);
-      line(ctx, dx, yMin, dx + 12, yMin);
-      ctx.fillRect(dx + 2, yNe, 8, Math.max(4, yMin - yNe));
+      // Open Rmax..Rne staple + Rmin floor tick
+      line(ctx, dx + 1, yMax, dx + 11, yMax);
+      line(ctx, dx + 11, yMax, dx + 11, yNe);
+      line(ctx, dx + 1, yNe, dx + 11, yNe);
+      line(ctx, dx + 1, yMin, dx + 11, yMin);
+      // Solid No-Escape Zone bar
+      ctx.fillRect(dx + 3, yNe, 7, Math.max(4, yMin - yNe));
+      // Target range caret + TTI readout
       ctx.beginPath();
-      ctx.moveTo(dx - 2, yTgt);
-      ctx.lineTo(dx - 13, yTgt - 6);
-      ctx.lineTo(dx - 13, yTgt + 6);
+      ctx.moveTo(dx - 1, yTgt);
+      ctx.lineTo(dx - 12, yTgt - 6);
+      ctx.lineTo(dx - 12, yTgt + 6);
       ctx.closePath();
       ctx.fill();
+      if (c.dlz.tofS != null && c.dlz.inRange) {
+        font(ctx, 18, 'bold');
+        text(ctx, `${Math.round(c.dlz.tofS)}S`, dx + 16, clamp(yTgt + 5, topY + 12, botY));
+      }
     }
 
     // Bank scale at the bottom.
@@ -376,7 +386,7 @@ export class HeadUpDisplay {
       line(ctx, bx - 22, topY + 46, bx - 14, topY + 46);
       line(ctx, bx + 14, topY + 46, bx + 22, topY + 46);
       font(ctx, 21, 'bold');
-      text(ctx, c.weaponDamage?.gunInop ? 'GUN INOP' : `GUN ${c.gunSight.rounds}`, W - 70, H - 186, 'right');
+      text(ctx, c.weaponDamage?.gunInop ? 'GUN INOP' : `GUN ${c.gunSight.rounds}`, W - 70, H - (c.bomber.activeMissile ? 218 : 186), 'right');
     }
     this.steering(c, bx, W, H);
 
@@ -529,7 +539,38 @@ export class HeadUpDisplay {
       if (aa.weaponName) {
         font(ctx, 25, 'bold');
         text(ctx, `${aa.weaponName} ${aa.weaponCount}`, W - 70, H - 122, 'right');
-        text(ctx, aa.locked ? (aa.inRange ? 'LOCK · IN RNG' : 'LOCK · OUT RNG') : 'SRCH', W - 70, H - 154, 'right');
+        const zone = c.dlz?.zone ?? (aa.inRange ? 'max' : 'out');
+        const zoneTag = zone === 'ne' ? 'IN NEZ' : zone === 'max' ? 'IN RNG' : zone === 'min' ? 'MIN RNG' : 'OUT RNG';
+        text(ctx, aa.locked ? `LOCK · ${zoneTag}` : (aa.inRange ? `SRCH · ${zoneTag}` : 'SRCH'), W - 70, H - 154, 'right');
+      }
+      // Radar-ranged LCOS lead pipper for gun-armed fighters
+      if (c.gunSight?.hasGun && aa.locked && aa.lcosPos) {
+        const lcos = place(pointOnHud(s, aa.lcosPos));
+        if (lcos && !lcos.off) {
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(lcos.x, lcos.y, 18, 0, Math.PI * 2);
+          ctx.stroke();
+          const rngFrac = clamp(1 - aa.rangeM / 1_800, 0, 1);
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(lcos.x, lcos.y, 14, -Math.PI / 2, -Math.PI / 2 + rngFrac * Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(lcos.x, lcos.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    // Live in-flight missile telemetry (TTI, phase, SARH BVR crank & gimbal warning)
+    if (b.activeMissile && !s.data.weightOnWheels) {
+      const am = b.activeMissile;
+      font(ctx, 22, 'bold');
+      const mLine = `${am.weaponLabel} ${am.phase} T${Math.max(0, Math.round(am.ttiS))}`;
+      text(ctx, am.needsIllum ? `${mLine} ${Math.round(am.offBoresightDeg)}°/${Math.round(am.gimbalLimitDeg)}°` : mLine, W - 70, H - 186, 'right');
+      if (am.gimbalWarn && flash) {
+        font(ctx, 28, 'bold');
+        text(ctx, 'GIMBAL', bx, by - 152);
       }
     }
     if (airAg) {
@@ -588,7 +629,11 @@ export class HeadUpDisplay {
     if (b.masterMode === 'ag' && b.agMissile) {
       const shortAgm = b.agMissile.id === 'sea-eagle' ? 'SEA EAGLE' : b.agMissile.id === 'alarm' ? 'ALARM' : b.agMissile.id === 'agm-65d' ? 'MAVERICK' : b.agMissile.name.toUpperCase();
       text(ctx, `${shortAgm} ${b.agMissile.count}`, W - 70, H - 122, 'right');
-      text(ctx, b.agMissile.locked ? 'LOCK · SHOOT' : 'SEARCHING', W - 70, H - 154, 'right');
+      const agZone = c.dlz?.zone;
+      const agStatus = b.agMissile.locked
+        ? (agZone === 'ne' ? 'LOCK · IN NEZ' : c.dlz?.inRange ? 'LOCK · IN RNG' : 'LOCK · SHOOT')
+        : 'SEARCHING';
+      text(ctx, agStatus, W - 70, H - 154, 'right');
       if (b.agMissile.locked && c.dlz?.inRange && flash) {
         font(ctx, 32, 'bold');
         text(ctx, 'SHOOT', bx, by - 118);

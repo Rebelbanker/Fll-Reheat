@@ -39,7 +39,17 @@ export interface WeaponSpec {
   seeker?: SeekerSpec;
   motor?: { propellantKg: number; boostThrustN: number; boostTimeS: number; sustainThrustN: number; sustainTimeS: number };
   aero?: { refAreaM2: number; cdMach: Table; maxG: number; cnAlphaPerRad?: number; cnMax?: number; retardedCdMach?: Table; retardDeployS?: number; retardedRefAreaM2?: number };
-  guidance?: { law: 'pn' | 'bang-bang'; navGain: number; maxFlightS: number; minSpeedMs?: number; reliability?: number; maxTargetG?: number };
+  guidance?: {
+    law: 'pn' | 'bang-bang';
+    navGain: number;
+    maxFlightS: number;
+    minSpeedMs?: number;
+    reliability?: number;
+    maxTargetG?: number;
+    tauS?: number;
+    apn?: boolean;
+    loft?: { minRangeM: number; apexAngleDeg: number; diveRangeM: number };
+  };
   warhead?: { type: 'blast-frag' | 'continuous-rod' | 'expanding-rod' | 'blast'; totalMassKg: number; explosiveKgTnt: number; fragments: { count: number; massG: number; speedMs: number }; sprayHalfAngleDeg?: number; submunitions?: number };
   fuze?: { type: 'proximity-ir' | 'proximity-rf' | 'impact' | 'impact-delay'; armingS: number; proximityM?: number; delayS?: number };
   /** A dispenser for runways, let go module by module in one low pass: what one module holds. */
@@ -108,13 +118,23 @@ export interface StoresEffect {
   inertia: { ixx: number; iyy: number; izz: number; ixz: number };
   /** Extra drag area in the airflow (bay stores add none while the doors are shut), square metres at low Mach. */
   dragAreaM2: number;
+  /** Drag-area-weighted position sum [0, sum(dA * y), sum(dA * z)] (m3) for asymmetric drag yaw & belly pitch moments. */
+  dragMomentM3?: { x: number; y: number; z: number };
   /** Extra X-band radar cross section from external stores and pylons, square metres. */
   rcsM2: number;
   /** The stores, for drawing and for the HUD. */
   stores: CarriedStore[];
 }
 
-export const NO_STORES: StoresEffect = { massKg: 0, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2: 0, rcsM2: 0, stores: [] };
+export const NO_STORES: StoresEffect = {
+  massKg: 0,
+  momentKgM: { x: 0, y: 0, z: 0 },
+  inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 },
+  dragAreaM2: 0,
+  dragMomentM3: { x: 0, y: 0, z: 0 },
+  rcsM2: 0,
+  stores: [],
+};
 
 /**
  * External store drag rises sharply through the transonic & supersonic regimes because external underwing
@@ -290,7 +310,15 @@ export function storesEffect(
   bayDoors = 0,
   fittedStations?: ReadonlyArray<StationSpec>,
 ): StoresEffect {
-  const e: StoresEffect = { massKg: 0, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2: 0, rcsM2: 0, stores };
+  const e: StoresEffect = {
+    massKg: 0,
+    momentKgM: { x: 0, y: 0, z: 0 },
+    inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 },
+    dragAreaM2: 0,
+    dragMomentM3: { x: 0, y: 0, z: 0 },
+    rcsM2: 0,
+    stores,
+  };
   const occupiedIds = new Set<string>();
   const addMassAt = (m: number, posM: Vec3Tuple): void => {
     if (m <= 0) return;
@@ -303,6 +331,12 @@ export function storesEffect(
     e.inertia.iyy += m * (x * x + z * z);
     e.inertia.izz += m * (x * x + y * y);
     e.inertia.ixz += m * x * z;
+  };
+  const addDragAt = (dArea: number, posM: Vec3Tuple): void => {
+    if (dArea <= 0) return;
+    e.dragAreaM2 += dArea;
+    e.dragMomentM3!.y += dArea * posM[1];
+    e.dragMomentM3!.z += dArea * posM[2];
   };
 
   for (const c of stores) {
@@ -317,7 +351,7 @@ export function storesEffect(
       const clusterScale = (c.rackIndex ?? 0) > 0 ? MER_EXTRA_STORE_DRAG_SCALE : 1.0;
       const storeDrag = (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2 * 0.5) * clusterScale;
       const rawSingleDrag = (c.rackSize && c.rackSize > 1) ? storeDrag : (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2);
-      e.dragAreaM2 += (rawSingleDrag + station.pylonDragAreaM2) * kInt;
+      addDragAt((rawSingleDrag + station.pylonDragAreaM2) * kInt, station.posM);
       e.rcsM2 += weapon.physical.rcsM2 * clusterScale + (station.pylonMassKg > 0 ? PYLON_RCS_M2 : 0);
     } else if (bayDoors > 0) {
       e.dragAreaM2 += (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2) * bayDoors;
@@ -330,7 +364,7 @@ export function storesEffect(
       if (st.kind === 'bay' || occupiedIds.has(st.id)) continue;
       addMassAt(st.pylonMassKg, st.posM);
       if (st.pylonDragAreaM2 > 0) {
-        e.dragAreaM2 += st.pylonDragAreaM2 * STATION_DRAG_INTERFERENCE[st.kind];
+        addDragAt(st.pylonDragAreaM2 * STATION_DRAG_INTERFERENCE[st.kind], st.posM);
       }
       if (st.pylonMassKg > 0) e.rcsM2 += PYLON_RCS_M2;
     }

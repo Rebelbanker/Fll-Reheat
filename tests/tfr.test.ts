@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { SIM_DT, TerrainFollower, flatWorld, neutralInput, startAirborne, type ControlInput, type World } from '../src/sim';
+import {
+  SIM_DT, TerrainFollower, applyTfrRadarShadow, createGPhysiology, flatWorld, neutralInput,
+  startAirborne, stepGPhysiology, tfrEffectiveRangeM, type ControlInput, type World,
+} from '../src/sim';
 import { loadSpec, loadWorld } from './helpers';
 
 // Build W1: the terrain-following autopilot, flown in the real flight model over made-up terrain.
@@ -52,5 +55,41 @@ describe('terrain following', () => {
       expect(r.minAgl).toBeGreaterThan(TFR_CLEARANCES[idx]! * FT * 0.55);
       expect(r.maxAgl).toBeLessThan(TFR_CLEARANCES[idx]! * FT * 3.5 + 120);
     }
+  });
+
+  it('models TFR radar shadow masking behind ridges and Ku-band rain attenuation', () => {
+    const dists = new Float32Array([600, 1200, 2200, 4000]);
+    const raw = new Float32Array([100, 260, 20, 500]);
+    const masked = new Float32Array(4);
+    const shadowed = new Uint8Array(4);
+    const count = applyTfrRadarShadow(300, dists, raw, masked, shadowed);
+    expect(count).toBe(1);
+    expect(shadowed[2]).toBe(1);
+    expect(masked[2]).toBeGreaterThan(200); // grazing ray masks unseen 20 m valley floor
+    expect(shadowed[3]).toBe(0);
+    expect(masked[3]).toBe(500); // taller distant peak still pokes above grazing line
+
+    expect(tfrEffectiveRangeM(250, 0.9)).toBeLessThan(tfrEffectiveRangeM(250, 0) * 0.7);
+    const tfr = new TerrainFollower();
+    tfr.switchOn = true;
+    const sim = startAirborne(spec, flatWorld(0), { x: 0, y: 0, altitudeMslM: 300, headingRad: 0, speedMs: 250 });
+    tfr.step(sim.state, spec, () => 0, { ...neutralInput(), gearDown: false, assist: true }, SIM_DT, 0.8);
+    expect(tfr.rainDegraded).toBe(true);
+    expect(tfr.effectiveRangeM).toBeLessThan(2600);
+  });
+
+  it('models negative-G redout, rapid-onset lag, and the push-pull effect in G-physiology', () => {
+    let neg = createGPhysiology();
+    for (let i = 0; i < 250; i++) neg = stepGPhysiology(neg, -2.5, 0.01);
+    expect(neg.redOut).toBeGreaterThan(0.3);
+    expect(neg.pushPullPenaltyG).toBeGreaterThan(1.0);
+
+    let afterNeg = neg;
+    let fromLevel = createGPhysiology();
+    for (let i = 0; i < 150; i++) {
+      afterNeg = stepGPhysiology(afterNeg, 5.0, 0.01);
+      fromLevel = stepGPhysiology(fromLevel, 5.0, 0.01);
+    }
+    expect(afterNeg.greyOut).toBeGreaterThan(fromLevel.greyOut + 0.15);
   });
 });

@@ -1,5 +1,5 @@
 import {
-  AgXToneMapping, DirectionalLight, FogExp2, HemisphereLight, NoToneMapping, PerspectiveCamera, Quaternion, Scene, Vector3,
+  AgXToneMapping, Color, DirectionalLight, FogExp2, HemisphereLight, NoToneMapping, PerspectiveCamera, Quaternion, Scene, Vector3,
 } from 'three';
 import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
 import { meshHeightAt } from './world/tileMesh';
@@ -30,7 +30,7 @@ import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan, clearRoundP
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_BULLSEYE, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, stepGreyOut, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
+  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_BULLSEYE, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, createGPhysiology, stepGPhysiology, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, TFR_CLEARANCES_FT, storesToDraw, sub, syncPlayer, tasFromKias,
   qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap, StormHazards,
   type AiRunwayRef, type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type QraBaseConfig, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
@@ -134,7 +134,8 @@ import { Hud } from './ui/hud';
 import { SensorOverlay } from './render/sensorOverlay';
 import { CombatView } from './render/combatView';
 import { pixelScale, setUnitLodEnabled } from './render/unitLod';
-import { PostFx, postSupported, recommendedMsaaSamples, type AoQuality } from './render/postfx';
+import { PostFx, postSupported, recommendedMsaaSamples, type AoQuality, type DynamicLight } from './render/postfx';
+import { aircraftWeatherUniforms } from './render/hull';
 import { msaaUniforms } from './render/tsl/noiseNodes';
 import { GpuTimer, gpuSection } from './render/gpuTimer';
 import { FrameTimes, SectionTimes } from './render/perfBudget';
@@ -492,6 +493,14 @@ async function boot(): Promise<void> {
     })
     : null;
   post?.setAirLight(airOff ? 0 : AIR_LIGHT_DIVISOR[gfxInitialProfile.tier]);
+  const motionBlurForTier = (t: GraphicsTier): number =>
+    params.get('motionblur') === '0' ? 0 : t === 'ultra' ? 0.72 : t === 'high' ? 0.50 : 0;
+  let activeMotionBlur = motionBlurForTier(gfxInitialProfile.tier);
+  post?.setMotionBlur(activeMotionBlur);
+  const tmpBounceCol = new Color();
+  const tmpDynPos = new Vector3();
+  const dynLightsPool: DynamicLight[] = Array.from({ length: 6 }, () => ({ x: 0, y: 0, z: 0, radius: 50, r: 0, g: 0, b: 0 }));
+  const activeDynLights: DynamicLight[] = [];
 
   const scene = new Scene();
   const fog = new FogExp2(HORIZON, 0.000048);
@@ -639,7 +648,7 @@ async function boot(): Promise<void> {
   } else {
     scene.add(buildTerrain(world, terrainMeta, weather.uniforms, activeClimate));
   }
-  // Procedural 3D Icelandic ground cover & living grass/wildflower carpet run in both ./world/ and standalone Play-SF2-Modern.html (?cover=0 / ?foliage=0 disable).
+  // Procedural 3D Icelandic ground cover & living grass/wildflower carpet run in both ./world/ and standalone Play-Full-Reheat.html (?cover=0 / ?foliage=0 disable).
   if (params.get('cover') !== '0') {
     worldGroundCover = new WorldGroundCover(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldExclusions, scenery, weather.uniforms, airfieldMask, activeClimate.snowlineM);
     if (roadMap) worldGroundCover.onRoad = (x, y) => roadMap!.onRoad(x, y);
@@ -814,8 +823,9 @@ async function boot(): Promise<void> {
   const autopilot = new CruiseAutopilot();
   // Automatic trim: hands off, the aircraft keeps the climb angle and bank it was left in.
   const pathHold = new PathHold();
-  /** How grey the pilot's sight has gone from held g, 0 to 1. Shown in the cockpit view only. */
-  let greyOut = 0;
+  /** Pilot G-strain physiology (positive-G greyout, negative-G redout, push-pull penalty). */
+  let gPhys = createGPhysiology();
+  let lastRainRate = 0;
   const greyOutEl = document.getElementById('greyout')!;
   const navalGuns = new NavalGunSystem();
   const ejection = new EjectionSequence();
@@ -1086,7 +1096,8 @@ async function boot(): Promise<void> {
     tutorialRestart();
     autopilot.reset();
     pathHold.reset();
-    greyOut = 0;
+    gPhys = createGPhysiology();
+    lastRainRate = 0;
     navalGuns.reset();
     model.clearDamageMarks();
     ejection.reset();
@@ -1377,6 +1388,7 @@ async function boot(): Promise<void> {
       hostileWeapons: weaponLibrary(),
       hostilitiesOpen: activeCampaign ? activeCampaign.hostilitiesOpen : true,
       runways: simRunways,
+      deltaT: sim.deltaT,
       seed: Number(params.get('seed') ?? 7),
     });
     eng.setActiveGunLocks(new Set());
@@ -1796,7 +1808,7 @@ async function boot(): Promise<void> {
     weaponCam = null;
     autopilot.reset();
     pathHold.reset();
-    greyOut = 0;
+    gPhys = createGPhysiology();
     tfr.setSwitch(false);
     // Switch to external orbit view centered on the descending pilot under canopy
     rig.setMode('aircraft');
@@ -2267,6 +2279,8 @@ async function boot(): Promise<void> {
     post?.setAirLight(airOff ? 0 : AIR_LIGHT_DIVISOR[prof.tier]);
     airOn = !airOff && AIR_LIGHT_DIVISOR[prof.tier] > 0;
     post?.setAoQuality(prof.ao);
+    activeMotionBlur = motionBlurForTier(prof.tier);
+    post?.setMotionBlur(activeMotionBlur);
     post?.resize();
     worldTerrain?.setGround({ detail: prof.detail, fineRelief: prof.fineTerrain ? 1 : 0, materials: prof.groundMaterials ? 1 : 0, reliefReachM: groundReliefReach(prof.tier), lean: !needsFullGround(prof) });
     setPhysicalSky(prof.physicalSky);
@@ -2735,15 +2749,17 @@ async function boot(): Promise<void> {
       hostilitiesOpen: warNow()?.hostilitiesOpen ?? true,
       initialStores: storesFx.stores,
       groundAt: groundAtFn,
+      rainRate: () => lastRainRate,
       buildAwacsInput,
       state: tickState,
       onBeforeStep: () => {
         prevPos.copy(curPos);
         prevQ.copy(curQ);
         systems.step(SIM_DT);
-        greyOut = stepGreyOut(greyOut, sim.state.data.weightOnWheels ? 1 : sim.state.data.nz, SIM_DT);
+        gPhys = stepGPhysiology(gPhys, sim.state.data.weightOnWheels ? 1 : sim.state.data.nz, SIM_DT);
         const p = sim.state.pos;
         const wxSample = weather.system.sampleAt(p.x, p.y, p.z, sim.state.time);
+        lastRainRate = wxSample.rainRate;
         const surfaceElevM = Math.max(0, groundAtFn(p.x, p.y));
         const surfaceTempC = airTemperatureC(surfaceElevM, weather.system.seaLevelTempAt(p.x, p.y));
         const wxMeta = weather.info();
@@ -2979,8 +2995,19 @@ async function boot(): Promise<void> {
     }
 
     for (const e of eng.events.splice(0)) {
-      if (e.kind === 'aiCasAttack') groundWar.spawnCasSalvo(e.originPos, e.impactPos, e.team);
+      if (e.kind === 'aiCasAttack' && !e.physicalOrdnance) groundWar.spawnCasSalvo(e.originPos, e.impactPos, e.team);
       combatView.onEvent(e, now / 1000);
+      if (e.kind === 'launch') {
+        cockpit?.triggerCombatFlash(0.58, 1.0, 0.62, 0.24);
+      } else if (e.kind === 'selfHit') {
+        cockpit?.triggerCombatFlash(0.95, 1.0, 0.55, 0.22);
+      } else if ((e.kind === 'burst' || e.kind === 'bombBurst' || e.kind === 'samHit' || e.kind === 'natoSamHit') && 'pos' in e && e.pos) {
+        const dx = e.pos.x - sim.state.pos.x;
+        const dy = e.pos.y - sim.state.pos.y;
+        const dz = e.pos.z - sim.state.pos.z;
+        const dBlast = Math.hypot(dx, dy, dz);
+        if (dBlast < 900) cockpit?.triggerCombatFlash(Math.min(1, 0.9 * (1 - dBlast / 900)), 1.0, 0.72, 0.34);
+      }
       routeCombatEvent(e, {
         nowMs: now,
         simState: sim.state,
@@ -3319,6 +3346,8 @@ async function boot(): Promise<void> {
         inCockpit: inCockpit() && !weaponCam,
         active: !paused && !sim.state.crashed && !ejection.active,
         icingSeverity: sim.state.data.icingSeverity,
+        greyOut: gPhys.greyOut,
+        redOut: gPhys.redOut,
       });
       sound.rainPatter(localPrecip, sim.state.data.cas, inCockpit() && !weaponCam, !paused && !sim.state.crashed);
       sound.pause(paused);
@@ -3431,33 +3460,7 @@ async function boot(): Promise<void> {
     } else if (inCockpit()) {
       crtHitFlicker = Math.max(0, crtHitFlicker - dt * 1.4);
       const dmgSt = eng.playerDamage;
-      let cockpitDlz: CockpitContext['dlz'] = null;
-      if (bomber.masterMode === 'aa' && bomber.aaTarget) {
-        const wSpec = eng.selected ? weapons.get(eng.selected) : undefined;
-        const rMaxM = eng.selected === 'sky-flash' ? 42_000 : eng.selected === 'aim-7m' ? 50_000 : eng.selected === 'red-top' ? 12_000 : wSpec?.guidance ? Math.round(wSpec.guidance.maxFlightS * 620) : 14_000;
-        cockpitDlz = {
-          weaponLabel: bomber.aaTarget.weaponName || wSpec?.name || 'A/A',
-          rangeM: bomber.aaTarget.rangeM,
-          rMaxM,
-          rNeM: rMaxM * 0.55,
-          rMinM: 700,
-          inRange: bomber.aaTarget.inRange,
-          locked: bomber.aaTarget.locked,
-        };
-      } else if (bomber.masterMode === 'ag' && bomber.agMissile && bomber.agMissile.rangeM > 0) {
-        const agSpec = weapons.get(bomber.agMissile.id);
-        const rMaxM = bomber.agMissile.id === 'sea-eagle' ? 110_000 : bomber.agMissile.id === 'alarm' ? 45_000 : bomber.agMissile.id === 'agm-65d' ? 22_000 : agSpec?.guidance ? Math.round(agSpec.guidance.maxFlightS * 480) : 22_000;
-        const rMinM = 1_500;
-        cockpitDlz = {
-          weaponLabel: bomber.agMissile.name,
-          rangeM: bomber.agMissile.rangeM,
-          rMaxM,
-          rNeM: rMaxM * 0.72,
-          rMinM,
-          inRange: bomber.agMissile.rangeM <= rMaxM && bomber.agMissile.rangeM >= rMinM,
-          locked: bomber.agMissile.locked,
-        };
-      }
+      const cockpitDlz = bomber.dlz;
       const ctx: CockpitContext = {
         s: sim.state, spec, groundAt: groundAtFn, now, tacan, runway: runwayEnds, otherRunways, bomber, damage: damageWords,
         avionics: Math.min(eng.playerFx.avionics, stormHazards.electrics), storms: weather.system.storms,
@@ -3502,6 +3505,18 @@ async function boot(): Promise<void> {
         }
       } else {
         cockpit!.setPadlockDirection(null);
+      }
+      if (eng.playerGunFiring && !paused && !sim.state.crashed) {
+        cockpit!.triggerCombatFlash(0.22, 1.0, 0.68, 0.28);
+      }
+      {
+        const gH = groundAtFn(sim.state.pos.x, sim.state.pos.y);
+        const wxB = weather.info();
+        if (gH >= activeClimate.snowlineM * 0.72) tmpBounceCol.setRGB(0.48, 0.55, 0.66);
+        else if (gH <= 0.5) tmpBounceCol.setRGB(0.11, 0.16, 0.22);
+        else tmpBounceCol.setRGB(0.22, 0.21, 0.18);
+        tmpBounceCol.multiplyScalar((0.30 + 0.70 * SKY_LIGHT.day) * (1 - 0.35 * wxB.overcast));
+        cockpit!.setWorldBounce(tmpBounceCol);
       }
       cockpit!.setLightningFlash(lightning.flashIntensity);
       cockpit!.update(dt, { held: viewHeld }, drawQ, sun, hemi, ctx);
@@ -3688,6 +3703,13 @@ async function boot(): Promise<void> {
     });
     const wxInfo = weather.info();
     const sNow = sim.state;
+    wetReflUniforms.time.value = weather.clock + now / 1000;
+    wetReflUniforms.rain.value = wxInfo.rain;
+    {
+      const radW = (wxInfo.windFromDeg * Math.PI) / 180;
+      wetReflUniforms.wind.value.set(-Math.sin(radW) * wxInfo.windMs, Math.cos(radW) * wxInfo.windMs);
+    }
+    aircraftWeatherUniforms.rain.value = sNow.pos.z < 3200 ? wxInfo.rain : 0;
     if (loadedWorld && Math.abs(sNow.time - lastSiteHeightsS) >= 10) {
       lastSiteHeightsS = sNow.time;
       loadedWorld.streamer.keepHeightsNear(eng.strike.ground.filter((g) => !g.destroyed && (g.type.kind === 'sam' || g.type.kind === 'radar')).map((g) => g.pos));
@@ -3798,6 +3820,59 @@ async function boot(): Promise<void> {
         SUN_TINT.r + (1 - SUN_TINT.r) * glareWhite, SUN_TINT.g + (1 - SUN_TINT.g) * glareWhite, SUN_TINT.b + (1 - SUN_TINT.b) * glareWhite,
       );
       post.setCameraAndSun(camera, SUN_DIRECTION, wxGlare);
+      post.setMotionBlur(paused || sim.state.crashed !== null || vista !== null ? 0 : activeMotionBlur);
+      activeDynLights.length = 0;
+      let dynIdx = 0;
+      const rhMax = sNow.engines.reduce((m, e) => Math.max(m, e.reheat), 0);
+      if (rhMax > 0.05 && sNow.data.altitudeAgl < 120 && dynIdx < dynLightsPool.length) {
+        const l = dynLightsPool[dynIdx++]!;
+        // Position exhaust light 16.5 m aft of CG behind the twin nozzles so it warms the tarmac/wake behind the tail rather than the fuselage
+        tmpDynPos.set(0, -0.6, 16.5).applyQuaternion(drawQ).add(drawPos);
+        const duskFactor = Math.max(0.18, Math.min(1.6, (1.05 - SKY_LIGHT.day) * 1.65));
+        const pGain = 22 * rhMax * duskFactor;
+        l.x = tmpDynPos.x;
+        l.y = tmpDynPos.y;
+        l.z = tmpDynPos.z;
+        l.radius = 45 + 65 * rhMax;
+        l.r = 1.0 * pGain;
+        l.g = 0.52 * pGain;
+        l.b = 0.16 * pGain;
+        activeDynLights.push(l);
+      }
+      let flareCount = 0;
+      for (const d of eng.b.decoys) {
+        if (flareCount >= 3 || dynIdx >= dynLightsPool.length) break;
+        if (d.kind !== 'flare') continue;
+        toThree(d.pos, tmpDynPos);
+        if (tmpDynPos.distanceToSquared(camera.position) > 1200 * 1200) continue;
+        const l = dynLightsPool[dynIdx++]!;
+        l.x = tmpDynPos.x;
+        l.y = tmpDynPos.y;
+        l.z = tmpDynPos.z;
+        l.radius = 120;
+        l.r = 95;
+        l.g = 76;
+        l.b = 48;
+        activeDynLights.push(l);
+        flareCount++;
+      }
+      for (const mList of [eng.missiles, eng.samDefense.missiles] as const) {
+        for (const m of mList) {
+          if (dynIdx >= dynLightsPool.length) break;
+          toThree(m.st.pos, tmpDynPos);
+          if (tmpDynPos.distanceToSquared(camera.position) > 1500 * 1500) continue;
+          const l = dynLightsPool[dynIdx++]!;
+          l.x = tmpDynPos.x;
+          l.y = tmpDynPos.y;
+          l.z = tmpDynPos.z;
+          l.radius = 95;
+          l.r = 76;
+          l.g = 42;
+          l.b = 14;
+          activeDynLights.push(l);
+        }
+      }
+      post.setDynamicLights(activeDynLights);
     }
     gpuSection('horizon-shadow');
     horizonShadow?.update(camera.position.x, -camera.position.z, SUN_DIRECTION, dt);
@@ -3977,7 +4052,7 @@ async function boot(): Promise<void> {
       hasTarget: eng.targets.some((t) => !t.down) || eng.strike.ground.some((g) => !g.destroyed && !g.type.scoring && !isIdleBridge(g)),
       cockpitLocked,
     });
-    greyOutEl.style.opacity = inCockpit() && greyOut > 0.01 && !sim.state.crashed ? greyOut.toFixed(3) : '0';
+    greyOutEl.style.opacity = inCockpit() && gPhys.greyOut > 0.01 && !sim.state.crashed ? gPhys.greyOut.toFixed(3) : '0';
     hud.update(sim.state, { fps, simRate: stepRunner.simRate, paused, demo: demoActive, cameraMode: rig.mode, warp, buildId: __BUILD_ID__, weather: weather.info().label, damage: inCockpit() ? [] : damageWords, autopilot: autopilot.badge() }, now); // in the cockpit the head-up display says it
     perfCpu.push(performance.now() - perfT0);
     perfOverlay?.update(now, {

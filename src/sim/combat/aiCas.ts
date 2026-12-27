@@ -23,6 +23,16 @@ export interface AiCasState {
   phaseTimeS: number;
   cooldownS: number;
   passesLeft: number;
+  aimOffsetX?: number;
+  aimOffsetY?: number;
+}
+
+export interface AiCasBombDrop {
+  weaponId: string;
+  pos: Vec3;
+  vel: Vec3;
+  aimUid: string;
+  fuze: 'instant' | 'delay';
 }
 
 export interface AiCasAttackReport {
@@ -33,6 +43,7 @@ export interface AiCasAttackReport {
   impactPos: Vec3;
   damageAdded: number;
   destroyedNow: boolean;
+  physicalOrdnance?: boolean;
 }
 
 export interface AiCasStepResult {
@@ -43,6 +54,7 @@ export interface AiCasStepResult {
   power: number;
   reheat: number;
   attack?: AiCasAttackReport;
+  dropBombs?: AiCasBombDrop[];
 }
 
 interface CasProfile {
@@ -56,6 +68,10 @@ interface CasProfile {
   maxTurnDegS: number;
   dmgVsArmour: number;
   dmgVsSoft: number;
+  bombWeaponId?: string;
+  stickCount?: number;
+  stickGapS?: number;
+  bombRunAglM?: number;
 }
 
 const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
@@ -94,6 +110,10 @@ const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
     maxTurnDegS: 14,
     dmgVsArmour: 0.85,
     dmgVsSoft: 1.2,
+    bombWeaponId: 'bl755',
+    stickCount: 2,
+    stickGapS: 0.08,
+    bombRunAglM: 240,
   },
 };
 
@@ -108,6 +128,26 @@ const wrapPi = (a: number): number => {
 
 function profileFor(st: AiCasState): CasProfile {
   return CAS_PROFILES[st.aircraftId] ?? (st.role === 'gunship' ? CAS_PROFILES['mi-24v']! : CAS_PROFILES['su-25']!);
+}
+
+/** Return the physical bomb weapon id for this CAS state if it uses ballistically dropped bombs, else null. */
+export function casBombWeaponId(st: AiCasState): string | null {
+  return profileFor(st).bombWeaponId ?? null;
+}
+
+function enterAttackRun(st: AiCasState, target: GroundTarget, hdgToTgt: number, ground: ReadonlyArray<GroundTarget>, rng: Rng): void {
+  st.attackHeadingRad = hdgToTgt;
+  st.phase = 'attack-run';
+  st.phaseTimeS = 0;
+  if (isTargetObscuredBySmoke(target, ground)) {
+    const ang = rng.next() * Math.PI * 2;
+    const r = 22 + rng.next() * 14;
+    st.aimOffsetX = Math.sin(ang) * r;
+    st.aimOffsetY = Math.cos(ang) * r;
+  } else {
+    st.aimOffsetX = 0;
+    st.aimOffsetY = 0;
+  }
 }
 
 export function createAiCasState(role: AiCasRole, aircraftId: string, initialCooldownS = 4): AiCasState {
@@ -189,6 +229,7 @@ export function stepAiCas(
     groundAt: (x: number, y: number) => number;
     rng: Rng;
     hostilitiesOpen: boolean;
+    bombForecast?: (pos: Vec3, vel: Vec3) => { pos: Vec3; timeS: number } | null;
   },
 ): AiCasStepResult {
   const noOp = (pos: Vec3, vel: Vec3): AiCasStepResult => ({
@@ -200,7 +241,7 @@ export function stepAiCas(
     reheat: 0,
   });
 
-  if (!ctx.hostilitiesOpen || st.passesLeft <= 0) {
+  if (!ctx.hostilitiesOpen || (st.passesLeft <= 0 && st.phase !== 'egress')) {
     return noOp(pose.pos, pose.vel);
   }
 
@@ -256,19 +297,16 @@ export function stepAiCas(
     const hdgToTgt = Math.atan2(target.pos.x - pose.pos.x, target.pos.y - pose.pos.y);
     const hdgErr = Math.abs(wrapPi(hdgToTgt - curHdg));
 
-    if (distToTgt >= prof.releaseMaxM + 500 && distToTgt <= prof.runInDistM + 1_500 && hdgErr < 35 * DEG) {
-      st.attackHeadingRad = hdgToTgt;
-      st.phase = 'attack-run';
-      st.phaseTimeS = 0;
+    const altReady = !(prof.bombWeaponId && ctx.bombForecast) || (pose.pos.z - Math.max(0, target.pos.z) <= prof.ingressAltM + 450);
+    if (altReady && distToTgt >= prof.releaseMaxM + 500 && distToTgt <= prof.runInDistM + 1_500 && hdgErr < 35 * DEG) {
+      enterAttackRun(st, target, hdgToTgt, ctx.ground, ctx.rng);
     } else {
       const ipX = target.pos.x - ux * prof.runInDistM;
       const ipY = target.pos.y - uy * prof.runInDistM;
       const ipZ = Math.max(0, ctx.groundAt(ipX, ipY), target.pos.z) + prof.ingressAltM;
       const distIp = Math.hypot(ipX - pose.pos.x, ipY - pose.pos.y);
       if (distIp < 1_100) {
-        st.attackHeadingRad = hdgToTgt;
-        st.phase = 'attack-run';
-        st.phaseTimeS = 0;
+        enterAttackRun(st, target, hdgToTgt, ctx.ground, ctx.rng);
       } else {
         const res = steerCasFlight(
           pose.pos, pose.vel, { x: ipX, y: ipY, z: ipZ },
@@ -281,6 +319,94 @@ export function stepAiCas(
   }
 
   if (st.phase === 'attack-run') {
+    if (prof.bombWeaponId && ctx.bombForecast) {
+      const runAgl = prof.bombRunAglM ?? 240;
+      const runZ = Math.max(0, target.pos.z, ctx.groundAt(pose.pos.x, pose.pos.y)) + runAgl;
+      const floorAgl = Math.max(150, runAgl - 40);
+      const aimFor = (timeS: number): { x: number; y: number } => {
+        const leadM = target.moving && !target.brokenDown && (target.haltedRemainingS ?? 0) <= 0
+          ? clamp(timeS, 0, 10) * 9.0
+          : 0;
+        return {
+          x: target.pos.x + Math.sin(target.headingRad) * leadM + (st.aimOffsetX ?? 0),
+          y: target.pos.y + Math.cos(target.headingRad) * leadM + (st.aimOffsetY ?? 0),
+        };
+      };
+      const preHit = ctx.bombForecast(pose.pos, pose.vel);
+      const preAim = aimFor(preHit?.timeS ?? 6.5);
+      let steerGoal: Vec3 = { x: preAim.x, y: preAim.y, z: runZ };
+      const preHs = Math.hypot(pose.vel.x, pose.vel.y);
+      if (preHit && preHs >= 80) {
+        const ux = pose.vel.x / preHs;
+        const uy = pose.vel.y / preHs;
+        const ex = preHit.pos.x - preAim.x;
+        const ey = preHit.pos.y - preAim.y;
+        const cross = clamp(ex * uy - ey * ux, -350, 350);
+        steerGoal = { x: preAim.x - uy * cross, y: preAim.y + ux * cross, z: runZ };
+      }
+      const res = steerCasFlight(
+        pose.pos, pose.vel, steerGoal,
+        prof.attackSpeedMs, prof.maxTurnDegS * 1.25, 24, 24,
+        floorAgl, ctx.groundAt, ctx.dt,
+      );
+      const hit = ctx.bombForecast(res.pos, res.vel);
+      const aim = aimFor(hit?.timeS ?? 6.5);
+      const hs = Math.hypot(res.vel.x, res.vel.y);
+      let along = -Infinity;
+      if (hit && hs >= 80) {
+        const ux = res.vel.x / hs;
+        const uy = res.vel.y / hs;
+        const ex = hit.pos.x - aim.x;
+        const ey = hit.pos.y - aim.y;
+        along = ex * ux + ey * uy;
+        const cross = ex * uy - ey * ux;
+        if (Math.abs(cross) <= 65 && along >= -(hs * ctx.dt) && along <= 120) {
+          const inS = clamp(-along / hs, 0, ctx.dt);
+          const n = prof.stickCount ?? 2;
+          const gap = prof.stickGapS ?? 0.08;
+          const dropBombs: AiCasBombDrop[] = [];
+          for (let i = 0; i < n; i++) {
+            const tOff = inS + (i - (n - 1) / 2) * gap;
+            dropBombs.push({
+              weaponId: prof.bombWeaponId,
+              pos: { x: res.pos.x + res.vel.x * tOff, y: res.pos.y + res.vel.y * tOff, z: res.pos.z + res.vel.z * tOff - 1.5 },
+              vel: { ...res.vel },
+              aimUid: target.uid,
+              fuze: 'instant',
+            });
+          }
+          st.passesLeft = Math.max(0, st.passesLeft - 1);
+          st.cooldownS = 22 + ctx.rng.next() * 14;
+          st.phase = 'egress';
+          st.phaseTimeS = 0;
+          return {
+            active: true,
+            ...res,
+            power: 0.96,
+            reheat: 0,
+            dropBombs,
+            attack: {
+              targetUid: target.uid,
+              targetName: target.type.name,
+              weaponLabel: prof.weaponLabel,
+              originPos: { ...res.pos },
+              impactPos: { ...hit.pos },
+              damageAdded: 0,
+              destroyedNow: false,
+              physicalOrdnance: true,
+            },
+          };
+        }
+      }
+      if ((hit && along > 250) || st.phaseTimeS > 32) {
+        if (st.phaseTimeS > 32) st.passesLeft = Math.max(0, st.passesLeft - 1);
+        st.phase = 'egress';
+        st.phaseTimeS = 0;
+        st.cooldownS = 10;
+      }
+      return { active: true, ...res, power: 0.92, reheat: 0 };
+    }
+
     const aimGoal = { x: target.pos.x, y: target.pos.y, z: target.pos.z + 2 };
     const floorAgl = st.role === 'gunship' ? 55 : 95;
     const res = steerCasFlight(

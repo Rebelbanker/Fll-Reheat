@@ -3,6 +3,7 @@ import {
   type Object3D, Shape, Vector2,
 } from 'three';
 import type { StoreSpec } from '../sim';
+import { joinParts } from './joinParts';
 import { makeBomb } from './bombModel';
 import { aircraftSkinMaps } from './pbrTextures';
 import { cloneWeaponModel } from './weaponModels';
@@ -239,6 +240,7 @@ export function makeStore(spec: StoreSpec): Group {
   // The wing is inboard: for a missile on the right wing that is towards the centreline, which is -x in model axes (-z local).
   const onRight = spec.mountM[1] > 0;
   inner.add(makeWingtipRail(onRight ? -1 : 1));
+  joinParts(inner);
   inner.rotation.y = Math.PI / 2; // local +x (nose) -> model -z (forward), local +z -> model +x (right)
   outer.add(inner);
   outer.name = spec.name;
@@ -281,6 +283,7 @@ function makeBombStore(spec: StoreSpec): Group {
       outer.add(pylon);
     }
   }
+  joinParts(outer);
   outer.name = spec.name;
   return outer;
 }

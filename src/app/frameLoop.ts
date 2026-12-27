@@ -119,6 +119,7 @@ export interface SimulationTickContext {
   hostilitiesOpen: boolean;
   initialStores: ReadonlyArray<CarriedStore>;
   groundAt: (x: number, y: number) => number;
+  rainRate?: () => number;
   buildAwacsInput: (dtS: number) => AwacsStepInput;
   state: SimulationTickState;
   nowMs?: () => number;
@@ -151,7 +152,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     ? wanted
     : autopilot.step(sim.state, wanted, { ...autopilotTarget(), tfrActive: tfr.mode === 'on' || tfr.mode === 'flyup' }, SIM_DT);
 
-  const afterTfr = demoActive || unmanned ? wanted : tfr.step(sim.state, spec, groundAt, afterAp, SIM_DT);
+  const afterTfr = demoActive || unmanned ? wanted : tfr.step(sim.state, spec, groundAt, afterAp, SIM_DT, ctx.rainRate ? ctx.rainRate() : 0);
   if (demoActive || unmanned) pathHold.reset();
   const finalInput = demoActive || unmanned
     ? wanted
@@ -250,7 +251,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     eng.b.env.los,
     groundAt,
     aiGunThreatTargets,
-    { air: eng.b.env.air, cuedTargets, alertSources, natoCuedTargets, sunDir: eng.b.env.sunDir },
+    { air: eng.b.env.air, cuedTargets, alertSources, natoCuedTargets, sunDir: eng.b.env.sunDir, windAt: eng.b.env.windAt, deltaT: sim.deltaT, timeS: sim.state.time },
   );
   eng.ingestAaaSpots(navalOut.spottedContacts);
   eng.setActiveGunLocks(navalGuns.activeRadarLockUids(localId));

@@ -22,6 +22,7 @@ import {
   type WingmanTakeoffController,
 } from '../ai/runwayOps';
 import { RADAR_ACQUIRE_S, spotTimeS } from '../ai/senses';
+import { missileTtgS } from './dlz';
 import { atmosphere } from '../atmosphere';
 import { attitudeFromEuler } from '../attitude';
 import { clockFromDeg, milesText, type WsoCallout } from '../avionics/wso';
@@ -160,6 +161,10 @@ interface WingmanThreat {
   kind: WingmanThreatKind;
   /** Instantaneous position of the incoming missile, fighter, or gun site. */
   pos: Vec3;
+  /** Instantaneous velocity of the incoming missile (for ttgS-phased evasion). */
+  missileVel?: Vec3 | null;
+  /** Estimated missile time-to-go (s). */
+  ttgS?: number;
   /** Illuminating radar / launcher origin (for Doppler beaming perpendicular to the emitter). */
   emitterPos: Vec3;
   rangeM: number;
@@ -1378,52 +1383,58 @@ export class WingmanDirector {
     s.aglM = Math.max(0, s.pos.z - Math.max(0, groundAt(s.pos.x, s.pos.y)));
   }
 
-  /** Threat-matched defensive maneuvering: Doppler notch vs radar SAM/SARH, dry-power break vs IR, 3D jinks vs AAA/EO, TFR dash vs fighters. */
+  /** Threat-matched defensive maneuvering: ttgS-phased Doppler notch, terminal slice, dry-power break vs IR, 3D jinks vs AAA/EO. */
   private steerEscape(
     eng: Engagement,
     threat: WingmanThreat,
     groundAt: (x: number, y: number) => number,
   ): Goal {
     const strike = this.isStrikeJet();
+    const ttgS = threat.ttgS ?? (threat.missileRangeM / 650);
 
-    // Threat-specific countermeasure cadence
+    // Threat- and ttgS-gated countermeasure cadence (avoid dumping decoys while threat is still outside terminal seeker gate)
     const inCmRange = threat.kind === 'aaa'
-      || (threat.kind === 'radar-missile' && threat.missileRangeM < 22_000)
+      || (threat.kind === 'ir-missile' && (ttgS <= 4.2 || threat.missileRangeM <= 3_500))
+      || (threat.kind === 'radar-missile' && (ttgS <= 7.0 || threat.missileRangeM <= 6_000))
       || (threat.kind === 'sam-lock' && threat.rangeM < 20_000)
-      || threat.missileRangeM < 13_000
-      || threat.rangeM < 16_000;
+      || (threat.kind === 'eo-missile' && (ttgS <= 6.0 || threat.missileRangeM < 8_000));
     if (inCmRange && this.time >= this.nextCmDropS) {
       if (threat.kind === 'ir-missile') {
-        this.nextCmDropS = this.time + 1.0;
+        this.nextCmDropS = this.time + (ttgS <= 2.2 ? 0.7 : 1.15);
         eng.dispense(WINGMAN, 'flare');
       } else if (threat.kind === 'radar-missile' || threat.kind === 'sam-lock') {
-        this.nextCmDropS = this.time + (threat.missileRangeM < 12_000 ? 1.5 : 2.5);
+        this.nextCmDropS = this.time + (ttgS <= 3.0 ? 0.9 : 1.45);
         eng.dispense(WINGMAN, 'chaff');
-        if (threat.kind === 'radar-missile' && threat.missileRangeM < 3_500) eng.dispense(WINGMAN, 'flare');
+        if (threat.kind === 'radar-missile' && (ttgS <= 3.0 || threat.missileRangeM < 3_500)) eng.dispense(WINGMAN, 'flare');
       } else if (threat.kind === 'aaa') {
         this.nextCmDropS = this.time + 2.2;
         eng.dispense(WINGMAN, 'chaff');
       } else {
-        this.nextCmDropS = this.time + (threat.missileRangeM < 8_000 ? 2.0 : 3.4);
+        this.nextCmDropS = this.time + (ttgS <= 3.5 ? 1.4 : 2.6);
         if (threat.missileKind !== 'radar') eng.dispense(WINGMAN, 'flare');
         if (threat.missileKind !== 'ir') eng.dispense(WINGMAN, 'chaff');
-        if (threat.missileKind === 'radar' && threat.missileRangeM < 4_000) eng.dispense(WINGMAN, 'flare');
       }
     }
 
     if (threat.kind === 'radar-missile' || threat.kind === 'sam-lock') {
       const clearanceM = clamp(Math.min(strike ? 70 : 118, threat.clutterFloorM ?? 110), 62, 130);
-      const notchHdg = this.computeNotchHeading(eng, threat, groundAt);
-      const gx = this.state.pos.x + Math.sin(notchHdg) * 3_500;
-      const gy = this.state.pos.y + Math.cos(notchHdg) * 3_500;
+      const isTerminal = threat.kind === 'radar-missile' && ttgS <= 4.0;
+      const isLongBvr = threat.kind === 'radar-missile' && ttgS > 9.0;
+      const refVel = threat.missileVel;
+      const hdg = isTerminal && refVel && Math.hypot(refVel.x, refVel.y) > 40
+        ? wrapRad(Math.atan2(-refVel.x, -refVel.y) + (Math.sin(this.time * 0.5) >= 0 ? Math.PI / 2 : -Math.PI / 2))
+        : this.computeNotchHeading(eng, threat, groundAt);
+      const gx = this.state.pos.x + Math.sin(hdg) * 3_500;
+      const gy = this.state.pos.y + Math.cos(hdg) * 3_500;
       return {
         pos: { x: gx, y: gy, z: Math.max(groundAt(gx, gy) + clearanceM, 62) },
-        speedMs: 255, // Crisp corner speed to hit and hold |closing| < 18 m/s inside the Doppler notch gate
+        // Phase 1 preserves airspeed; Phase 2 holds notch corner speed; Phase 3 pulls max terminal orthogonal break
+        speedMs: isLongBvr || isTerminal ? null : 255,
         tfr: true,
         clearanceM,
-        maxG: strike ? 4.8 : 6.0,
-        hard: true,
-        power: 1.8,
+        maxG: isLongBvr ? (strike ? 4.2 : 4.8) : isTerminal ? (strike ? 5.8 : 7.5) : (strike ? 4.8 : 6.0),
+        hard: !isLongBvr,
+        power: isLongBvr || isTerminal ? 2 : 1.8,
       };
     }
 
@@ -1432,7 +1443,7 @@ export class WingmanDirector {
       const leftH = wrapRad(brg - Math.PI / 2);
       const rightH = wrapRad(brg + Math.PI / 2);
       const pickLeft = Math.abs(wrapRad(leftH - this.state.headingRad)) <= Math.abs(wrapRad(rightH - this.state.headingRad));
-      const breakHdg = pickLeft ? leftH : rightH;
+      const breakHdg = ttgS > 8.0 ? wrapRad(brg + Math.PI) : (pickLeft ? leftH : rightH);
       const gx = this.state.pos.x + Math.sin(breakHdg) * 3_200;
       const gy = this.state.pos.y + Math.cos(breakHdg) * 3_200;
       const clearanceM = strike ? 72 : 125;
@@ -1441,10 +1452,10 @@ export class WingmanDirector {
         speedMs: null,
         tfr: strike,
         clearanceM,
-        maxG: strike ? 5.2 : 6.5,
-        hard: true,
-        // Cut afterburner inside 5.5 km so throttle-aware IRCCM lets flare bursts seduce the seeker
-        power: threat.missileRangeM < 5_500 ? 1 : 2,
+        maxG: ttgS <= 4.0 ? (strike ? 6.0 : 7.5) : ttgS > 8.0 ? (strike ? 4.2 : 5.0) : (strike ? 5.0 : 6.2),
+        hard: ttgS <= 8.0,
+        // Chop out of reheat before/during terminal flare dispense so flares aren't overpowered by afterburners
+        power: ttgS <= 3.2 ? 0 : ttgS <= 4.5 ? 1 : 2,
       };
     }
 
@@ -2222,6 +2233,8 @@ export class WingmanDirector {
     let closestMissile: {
       kind: 'radar-missile' | 'ir-missile' | 'eo-missile' | 'sam-lock';
       pos: Vec3;
+      missileVel?: Vec3;
+      ttgS?: number;
       emitterPos: Vec3;
       d: number;
       missileKind: 'ir' | 'radar';
@@ -2241,6 +2254,8 @@ export class WingmanDirector {
         closestMissile = {
           kind: isIr ? 'ir-missile' : 'radar-missile',
           pos: m.st.pos,
+          missileVel: m.st.vel,
+          ttgS: missileTtgS(m.st.pos, m.st.vel, this.state.pos, this.state.vel),
           emitterPos: shooter?.entity.pos ?? m.st.pos,
           d,
           missileKind: isIr ? 'ir' : 'radar',
@@ -2266,6 +2281,8 @@ export class WingmanDirector {
         closestMissile = {
           kind: irSam ? 'ir-missile' : isEoActive ? 'eo-missile' : 'radar-missile',
           pos: sm.st.pos,
+          missileVel: sm.st.vel,
+          ttgS: missileTtgS(sm.st.pos, sm.st.vel, this.state.pos, this.state.vel),
           emitterPos,
           d,
           missileKind: irSam ? 'ir' : 'radar',
@@ -2308,6 +2325,8 @@ export class WingmanDirector {
       const res: WingmanThreat = {
         kind: closestMissile.kind,
         pos: closestMissile.pos,
+        missileVel: closestMissile.missileVel,
+        ttgS: closestMissile.ttgS,
         emitterPos: closestMissile.emitterPos,
         rangeM: bestFighter ? bestFighter.d : closestMissile.d,
         missileRangeM: closestMissile.d,

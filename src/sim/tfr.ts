@@ -60,6 +60,47 @@ const SCAN_EVERY_S = 0.2;
 /** The scan looks this many metres either side of the path. */
 const SCAN_WIDTH_M = 100;
 
+/** Effective Ku-band TFR look-ahead range (m), degraded in heavy rain/snow clutter. */
+export function tfrEffectiveRangeM(speedMs: number, precip = 0): number {
+  const base = clamp(speedMs * 14, 3500, 9000);
+  const rainFactor = 1 / (1 + 1.5 * clamp(precip, 0, 1));
+  return Math.max(2200, base * rainFactor);
+}
+
+/**
+ * Line-of-sight radar shadow masking for terrain-following scans:
+ * valleys hidden behind a ridge crest are masked at the grazing ray (or crest height when looking up)
+ * until the aircraft crests the ridge or a taller distant peak rises above the grazing line.
+ */
+export function applyTfrRadarShadow(
+  altM: number,
+  dists: Float32Array,
+  rawHeights: Float32Array,
+  outHeights: Float32Array,
+  outShadowed?: Uint8Array,
+): number {
+  let maxSlope = -Infinity;
+  let crestH = 0;
+  let shadowedCount = 0;
+  for (let i = 0; i < dists.length; i++) {
+    const d = Math.max(1, dists[i]!);
+    const hRaw = Math.max(0, rawHeights[i]!);
+    const slope = (hRaw - altM) / d;
+    if (slope >= maxSlope) {
+      maxSlope = slope;
+      crestH = hRaw;
+      outHeights[i] = hRaw;
+      if (outShadowed) outShadowed[i] = 0;
+    } else {
+      shadowedCount++;
+      if (outShadowed) outShadowed[i] = 1;
+      const rayH = altM + maxSlope * d;
+      outHeights[i] = Math.max(0, maxSlope <= 0 ? rayH : crestH);
+    }
+  }
+  return shadowedCount;
+}
+
 export class TerrainFollower {
   /** The pilot's TFR switch. When on but not allowed to work yet (gear down, too slow) it waits in standby. */
   switchOn = false;
@@ -72,13 +113,21 @@ export class TerrainFollower {
   gammaCmd = 0;
   /** The lowest the jet is forecast to be above the ground in the next few seconds (m), for the displays and the tests. */
   forecastClearanceM = Infinity;
+  /** Current Ku-band radar look-ahead range (m) after precipitation attenuation. */
+  effectiveRangeM = 9000;
+  /** True when heavy precipitation reduces TFR look-ahead range. */
+  rainDegraded = false;
+  /** Number of scan samples currently in radar shadow behind terrain crests. */
+  shadowedCount = 0;
 
   private notices: string[] = [];
   private quietEngage = false;
   private stick = 0;
   private sinceScan = 1e9;
   private dist = new Float32Array(SAMPLES);
+  private rawHeight = new Float32Array(SAMPLES);
   private height = new Float32Array(SAMPLES);
+  private shadowed = new Uint8Array(SAMPLES);
   private flyUpHold = 0;
   private gammaHold = 0;
 
@@ -125,6 +174,9 @@ export class TerrainFollower {
     this.flyUpHold = 0;
     this.sinceScan = 1e9;
     this.forecastClearanceM = Infinity;
+    this.effectiveRangeM = 9000;
+    this.rainDegraded = false;
+    this.shadowedCount = 0;
   }
 
   /** Why it cannot work right now, or null when it can. */
@@ -138,12 +190,13 @@ export class TerrainFollower {
     return null;
   }
 
-  /** Redo the scan: ground heights along the path the jet will follow if it keeps its present bank. */
-  private scan(s: SimState, groundAt: (x: number, y: number) => number, speed: number): void {
+  /** Redo the scan: ground heights along the path the jet will follow, masked for radar shadow and rain attenuation. */
+  private scan(s: SimState, groundAt: (x: number, y: number) => number, speed: number, precip: number): void {
     const vh = Math.hypot(s.vel.x, s.vel.y);
     const track = vh > 5 ? Math.atan2(s.vel.x, s.vel.y) : s.data.heading;
     const turnRate = clamp((G0 * Math.tan(clamp(s.data.roll, -1.2, 1.2))) / Math.max(speed, 80), -0.12, 0.12);
-    const rangeM = clamp(speed * 14, 3500, 9000);
+    const rangeM = tfrEffectiveRangeM(speed, precip);
+    this.effectiveRangeM = rangeM;
     let x = s.pos.x;
     let y = s.pos.y;
     let d = 0;
@@ -158,8 +211,9 @@ export class TerrainFollower {
       const px = Math.cos(heading) * SCAN_WIDTH_M;
       const py = -Math.sin(heading) * SCAN_WIDTH_M;
       this.dist[i] = d;
-      this.height[i] = Math.max(0, groundAt(x, y), groundAt(x + px, y + py), groundAt(x - px, y - py));
+      this.rawHeight[i] = Math.max(0, groundAt(x, y), groundAt(x + px, y + py), groundAt(x - px, y - py));
     }
+    this.shadowedCount = applyTfrRadarShadow(s.pos.z, this.dist, this.rawHeight, this.height, this.shadowed);
   }
 
   /** The wanted flight-path angle (radians): the steepest line that clears every point ahead by the clearance. */
@@ -199,9 +253,9 @@ export class TerrainFollower {
 
   /**
    * One simulation step. Takes the pilot's input and returns the input to fly: the same, with the pitch stick replaced while the autopilot
-   * is working. `groundAt` gives the ground height (m above sea level) at a place.
+   * is working. `groundAt` gives the ground height (m above sea level) at a place; `precip` (0..1) attenuates Ku-band radar look-ahead.
    */
-  step(s: SimState, _spec: AircraftSpec, groundAt: (x: number, y: number) => number, input: ControlInput, dt: number): ControlInput {
+  step(s: SimState, _spec: AircraftSpec, groundAt: (x: number, y: number) => number, input: ControlInput, dt: number, precip = 0): ControlInput {
     if (!this.switchOn) {
       if (this.mode !== 'off') this.reset();
       return input;
@@ -233,10 +287,11 @@ export class TerrainFollower {
 
     const ride = TFR_RIDE[this.ride];
     const speed = Math.max(Math.hypot(s.vel.x, s.vel.y, s.vel.z), 60);
+    this.rainDegraded = precip > 0.35;
     this.sinceScan += dt;
     if (this.sinceScan >= SCAN_EVERY_S) {
       this.sinceScan = 0;
-      this.scan(s, groundAt, speed);
+      this.scan(s, groundAt, speed, precip);
       const forecast = this.fullPullClearance(s, speed);
       this.forecastClearanceM = forecast;
       // Fly-up: even a full pull from now would leave less than a third of the set clearance (never less than 30 m to ask for).
@@ -246,6 +301,9 @@ export class TerrainFollower {
 
     // The wanted flight-path angle rises at once and falls slowly (so the jet does not dive into the valley before the next ridge).
     const groundHere = Math.max(0, groundAt(s.pos.x, s.pos.y));
+    if (Math.abs(s.data.roll) > 68 * DEG && s.pos.z - groundHere < 450) {
+      this.flyUpHold = Math.max(this.flyUpHold, 1.0);
+    }
     const wanted = this.wantedGamma(s, ride, speed, groundHere);
     if (wanted > this.gammaHold) this.gammaHold = wanted;
     else this.gammaHold += (wanted - this.gammaHold) * (1 - Math.exp(-dt / 0.8));

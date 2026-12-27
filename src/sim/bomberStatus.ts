@@ -1,7 +1,10 @@
+import { PLAYER } from './combat/engagementTypes';
 import type { Engagement, MasterMode } from './combat/engagement';
+import { computeAaDlz, computeAgDlz, missileTtgS, type DlzSnapshot } from './combat/dlz';
+import { computeLcosAimPoint } from './combat/gun';
 import { rippleWords, type TossCue } from './combat/strike';
 import type { TerrainFollower, TfrMode, TfrRide } from './tfr';
-import { dot, length, sub, type Vec3 } from './vec';
+import { DEG, clamp, dot, length, qRotate, sub, type Vec3 } from './vec';
 
 // A plain snapshot of the bomber's switches and sights, built once a frame for everything that shows them (the head-up display, the
 // overlay on the outside views, the displays and the console in the cockpit), so they all say the same thing.
@@ -32,10 +35,37 @@ export interface AaHudTarget {
   inRange: boolean;
   weaponName: string | null;
   weaponCount: number;
+  /** World aim point for radar-ranged LCOS gun sight on gun-armed jets inside 2 km. */
+  lcosPos?: Vec3 | null;
+}
+
+export type ActiveMissilePhase = 'LOFT' | 'CRUISE' | 'LOITER' | 'HOMING' | 'TERM' | 'ILLUM' | 'MEM';
+
+export interface ActiveMissileHud {
+  id: string;
+  weaponLabel: string;
+  kind: 'aam-sarh' | 'aam-ir' | 'ashm' | 'agm-arm' | 'agm-tv';
+  ttiS: number;
+  phase: ActiveMissilePhase;
+  needsIllum: boolean;
+  offBoresightDeg: number;
+  gimbalLimitDeg: number;
+  gimbalWarn: boolean;
+  targetName: string | null;
 }
 
 export interface BomberStatus {
-  tfr: { switchOn: boolean; mode: TfrMode; reason: string; clearanceFt: number; clearanceIdx: number; ride: TfrRide; gammaCmdDeg: number };
+  tfr: {
+    switchOn: boolean;
+    mode: TfrMode;
+    reason: string;
+    clearanceFt: number;
+    clearanceIdx: number;
+    ride: TfrRide;
+    gammaCmdDeg: number;
+    effectiveRangeM?: number;
+    rainDegraded?: boolean;
+  };
   /** Unified 3-way TSR.2 GR.4 Master Mode (NAV / A-A / A-G). */
   masterMode: MasterMode;
   /** Master arm armed (true) or safe. */
@@ -48,6 +78,10 @@ export interface BomberStatus {
   anyFire: boolean;
   /** Selected air-to-air target + missile lock cue for A-A HUD & Left CRT. */
   aaTarget: AaHudTarget | null;
+  /** Kinematic Dynamic Launch Zone for active A/A or standoff A/G missile. */
+  dlz: DlzSnapshot | null;
+  /** Most urgent in-flight player missile telemetry (TTI, phase, SARH illumination & crank margin). */
+  activeMissile: ActiveMissileHud | null;
   /** The bomb type picked (null: none), how many of it are left, and how many of those are in the bay. */
   bomb: { id: string; name: string; count: number; inBay: number } | null;
   /** The standoff A/G missile picked (Sea Eagle, ALARM, Maverick), if any, with live WSO lock state. */
@@ -117,12 +151,22 @@ function pylonShortLabel(pylonId: string): string {
 
 export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): BomberStatus {
   const base = {
-    tfr: { switchOn: tfr.switchOn, mode: tfr.mode, reason: tfr.reason, clearanceFt: tfr.clearanceFt, clearanceIdx: tfr.clearanceIdx, ride: tfr.ride, gammaCmdDeg: (tfr.gammaCmd * 180) / Math.PI },
+    tfr: {
+      switchOn: tfr.switchOn,
+      mode: tfr.mode,
+      reason: tfr.reason,
+      clearanceFt: tfr.clearanceFt,
+      clearanceIdx: tfr.clearanceIdx,
+      ride: tfr.ride,
+      gammaCmdDeg: (tfr.gammaCmd * 180) / Math.PI,
+      effectiveRangeM: tfr.effectiveRangeM,
+      rainDegraded: tfr.rainDegraded,
+    },
   };
   if (!eng) {
     return {
       ...base, masterMode: 'nav', armed: true, trigger: 'air', extinguisherCharges: 2, anyFire: false,
-      aaTarget: null, bomb: null, agMissile: null, tossOn: false, toss: null, bombsTotal: 0, storesSummary: [], merPylons: [],
+      aaTarget: null, dlz: null, activeMissile: null, bomb: null, agMissile: null, tossOn: false, toss: null, bombsTotal: 0, storesSummary: [], merPylons: [],
       bayDoor: 0, bayCommand: 'closed', fuze: 'instant', ripple: 1, rippleWords: '1', rippleIntervalS: 0.2, queued: 0, pipper: null, target: null, inFlight: 0,
     };
   }
@@ -156,10 +200,12 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
   // Build air-to-air target snapshot for A-A HUD TD box & SHOOT cue
   const aaList = eng.airToAir();
   const selAa = eng.selected ? aaList.find((w) => w.id === eng.selected) ?? null : aaList[0] ?? null;
+  const aaWeapon = selAa ? eng.stores.find((c) => c.weapon.id === selAa.id)?.weapon ?? null : null;
   const aaTgtObj = eng.designatedId
     ? eng.targets.find((t) => t.id === eng.designatedId && !t.down && !t.fall) ?? null
     : null;
   let aaTarget: AaHudTarget | null = null;
+  let aaDlz: DlzSnapshot | null = null;
   if (aaTgtObj) {
     const to = sub(aaTgtObj.entity.pos, me);
     const rangeM = Math.max(1, length(to));
@@ -167,19 +213,112 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     const closingMs = dot(relV, to) / rangeM;
     const irLocked = Boolean(eng.rail && eng.rail.state.mode === 'tracking');
     const sttLocked = Boolean(eng.radar.mode === 'STT' && eng.radar.lockedId === aaTgtObj.id);
-    const isSarh = selAa?.id === 'skyflash';
-    const maxR = isSarh ? 38_000 : 12_500;
+    const isSarh = selAa?.id === 'skyflash' || aaWeapon?.class === 'aam-sarh';
     const locked = isSarh ? sttLocked : (irLocked || sttLocked);
+    if (aaWeapon) {
+      aaDlz = computeAaDlz({
+        weapon: aaWeapon,
+        weaponLabel: shortStoreTag(aaWeapon.id, aaWeapon.name),
+        shooterPos: me,
+        shooterVel: p.vel,
+        targetPos: aaTgtObj.entity.pos,
+        targetVel: aaTgtObj.entity.vel,
+        radarMaxRangeM: Math.max(68_000, eng.radar.rangeM),
+        locked,
+      });
+    }
+    const maxR = aaDlz ? aaDlz.rMaxM : (isSarh ? 38_000 : 12_500);
+    const minR = aaDlz ? aaDlz.rMinM : 450;
     aaTarget = {
       name: aaTgtObj.data.name,
       pos: { ...aaTgtObj.entity.pos },
       rangeM,
       closingMs,
       locked,
-      inRange: rangeM <= maxR && rangeM >= 450,
+      inRange: rangeM <= maxR && rangeM >= minR,
       weaponName: selAa ? shortStoreTag(selAa.id, selAa.name) : null,
       weaponCount: selAa?.count ?? 0,
+      lcosPos: locked && rangeM <= 2_000
+        ? (computeLcosAimPoint(me, p.vel, aaTgtObj.entity.pos, aaTgtObj.entity.vel, 1000)?.pos ?? null)
+        : null,
     };
+  }
+
+  const agDlz: DlzSnapshot | null = eng.masterMode === 'ag' && agmEntry && agmTgt
+    ? computeAgDlz({
+        weapon: agmEntry.weapon,
+        weaponLabel: shortStoreTag(agmEntry.id, agmEntry.name),
+        shooterPos: me,
+        shooterVel: p.vel,
+        targetPos: agmTgt.pos,
+        locked: lock.locked,
+      })
+    : null;
+  const dlz: DlzSnapshot | null = eng.masterMode === 'aa' ? aaDlz : eng.masterMode === 'ag' ? agDlz : null;
+
+  // Build live post-launch telemetry for the player's most urgent missile in flight (prioritise SARH needing illumination, else lowest TTI)
+  let activeMissile: ActiveMissileHud | null = null;
+  const nose = qRotate(p.q, { x: 1, y: 0, z: 0 });
+  const radarGimbalDeg = eng.radar.profile.spec.gimbalDeg;
+  for (const m of eng.missiles) {
+    if (m.done || m.team === 'red' || (m.shooterId && m.shooterId !== PLAYER)) continue;
+    const cls = m.weapon.class;
+    if (cls !== 'aam-sarh' && cls !== 'aam-ir' && cls !== 'ashm' && cls !== 'agm-arm' && cls !== 'agm-tv') continue;
+    let tgtPos: Vec3 | null = null;
+    let tgtVel: Vec3 = { x: 0, y: 0, z: 0 };
+    let targetName: string | null = m.groundTargetName ?? null;
+    if (m.groundTargetPos) {
+      tgtPos = m.groundTargetPos;
+    } else if (m.seeker.targetId) {
+      const ent = eng.b.entity(m.seeker.targetId);
+      if (ent) {
+        tgtPos = ent.pos;
+        tgtVel = ent.vel;
+        targetName = ent.name ?? targetName;
+      }
+    }
+    const ttiS = tgtPos ? missileTtgS(m.st.pos, m.st.vel, tgtPos, tgtVel) : Math.max(0, m.fs.maxFlightS - m.st.t);
+    const distM = tgtPos ? length(sub(tgtPos, m.st.pos)) : 0;
+    let phase: ActiveMissilePhase;
+    if (cls === 'agm-arm') {
+      phase = (!m.st.motorOn && m.seeker.state.mode === 'memory') ? 'LOITER'
+        : (m.st.motorOn && m.st.t < 8) ? 'LOFT'
+        : ttiS < 6 ? 'TERM' : 'HOMING';
+    } else if (cls === 'ashm') {
+      phase = ttiS < 8 ? 'TERM' : 'CRUISE';
+    } else if (cls === 'aam-sarh') {
+      phase = m.seeker.state.mode === 'memory' ? 'MEM'
+        : (m.fs.loft && distM > m.fs.loft.diveRangeM && m.st.pos.z > (tgtPos?.z ?? 0) + 500) ? 'LOFT' : 'ILLUM';
+    } else {
+      phase = m.seeker.state.mode === 'memory' ? 'MEM' : ttiS < 4 ? 'TERM' : 'HOMING';
+    }
+    let offBoresightDeg = 0;
+    if (tgtPos) {
+      const toT = sub(tgtPos, me);
+      const lenT = length(toT);
+      if (lenT > 1) offBoresightDeg = Math.acos(clamp(dot(nose, toT) / lenT, -1, 1)) / DEG;
+    }
+    const needsIllum = cls === 'aam-sarh';
+    const gimbalWarn = needsIllum && offBoresightDeg >= radarGimbalDeg - 12;
+    const cand: ActiveMissileHud = {
+      id: m.id,
+      weaponLabel: shortStoreTag(m.weapon.id, m.weapon.name),
+      kind: cls,
+      ttiS,
+      phase,
+      needsIllum,
+      offBoresightDeg,
+      gimbalLimitDeg: radarGimbalDeg,
+      gimbalWarn,
+      targetName,
+    };
+    if (!activeMissile) {
+      activeMissile = cand;
+    } else if (cand.needsIllum && !activeMissile.needsIllum) {
+      activeMissile = cand;
+    } else if (cand.needsIllum === activeMissile.needsIllum && cand.ttiS < activeMissile.ttiS) {
+      activeMissile = cand;
+    }
   }
 
   // Group live stores + MER pylon breakdown for Right CRT Stores Strip
@@ -243,6 +382,8 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     extinguisherCharges,
     anyFire,
     aaTarget,
+    dlz,
+    activeMissile,
     bomb,
     agMissile,
     tossOn: st.tossOn, toss: st.toss, bombsTotal: onBoard.reduce((n, b) => n + b.count, 0),

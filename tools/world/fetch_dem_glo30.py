@@ -44,7 +44,7 @@ def fetch_tile(lat_s: int, lon_w: int, cache_dir: str) -> str | None:
     if os.path.exists(out) and os.path.getsize(out) > 1024:
         return out
     url = f"{BASE_URL}/{name}/{name}.tif"
-    req = urllib.request.Request(url, headers={"User-Agent": "sf2-modern-world-builder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "full-reheat-world-builder/1.0"})
     ctx = _ssl_context()
     for attempt in range(3):
         try:

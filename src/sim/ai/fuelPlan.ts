@@ -1,6 +1,6 @@
 import type { AircraftSpec } from '../aircraft';
-import { lookup } from '../tables';
-import { G0, type Vec3 } from '../vec';
+import { estimateOptimalCruiseBurn } from '../engine';
+import type { Vec3 } from '../vec';
 import type { AiRunwayRef } from './runwayOps';
 
 export interface BingoJokerEstimate {
@@ -14,26 +14,15 @@ export interface BingoJokerEstimate {
   targetReqKg: number;
 }
 
-const CRUISE_SPEED_MS = 255;
-const CRUISE_MACH = 0.85;
-const CRUISE_RHO = 0.59; // ~7,000 m FL230 economical dry cruise
-
 function runwayMid(r: AiRunwayRef): { x: number; y: number } {
   const [e0, e1] = r.runway.ends;
   return { x: 0.5 * (e0.xM + e1.xM), y: 0.5 * (e0.yM + e1.yM) };
 }
 
-/** Estimate economical dry cruise fuel burn per metre (kg/m) from real aircraft aero & TSFC tables. */
+/** Estimate economical dry cruise fuel burn per metre (kg/m) from the live flight model's aero & engine solver. */
 export function dryCruiseKgPerM(spec: AircraftSpec, totalMassKg: number, storesDragM2: number): number {
-  const area = Math.max(8, spec.geometry.wingAreaM2);
-  const qS = 0.5 * CRUISE_RHO * CRUISE_SPEED_MS * CRUISE_SPEED_MS * area;
-  const cd0 = lookup(spec.aero.cd0, CRUISE_MACH) + Math.max(0, storesDragM2) / area;
-  const k = lookup(spec.aero.inducedK, CRUISE_MACH);
-  const cl = (Math.max(4_000, totalMassKg) * G0) / Math.max(1, qS);
-  const dragN = qS * (cd0 + k * cl * cl);
-  const sfc = spec.propulsion.sfcDry * lookup(spec.propulsion.sfcMachFactor, CRUISE_MACH);
-  const kgPerS = dragN * sfc * 1.12; // includes ~12% descent/maneuver allowance
-  return Math.max(0.004, kgPerS / CRUISE_SPEED_MS);
+  const burn = estimateOptimalCruiseBurn(spec, totalMassKg, storesDragM2, 'high');
+  return Math.max(0.0005, burn.kgPerM * 1.08); // includes ~8% climb/descent/maneuver allowance
 }
 
 /**
@@ -66,8 +55,13 @@ export function computeBingoJokerKg(
     };
   }
 
-  const totalMassKg = spec.mass.emptyKg + spec.mass.crewKg + Math.max(0, fuelKg);
-  const kgPerM = dryCruiseKgPerM(spec, totalMassKg, storesDragM2);
+  const home = friendly.find((r) => r.airfieldId === preferredAirfieldId) ?? friendly[0]!;
+  const homeMid = runwayMid(home);
+  const homeDistM = Math.hypot(homeMid.x - pos.x, homeMid.y - pos.y);
+  const baseMassKg = spec.mass.emptyKg + spec.mass.crewKg + reserveKg;
+  const kgPerM0 = dryCruiseKgPerM(spec, baseMassKg + cap * 0.15, storesDragM2);
+  const midReturnFuelKg = Math.min(cap * 0.5, 0.5 * homeDistM * kgPerM0);
+  const kgPerM = dryCruiseKgPerM(spec, baseMassKg + midReturnFuelKg, storesDragM2);
   const reqFor = (r: AiRunwayRef): number => {
     const m = runwayMid(r);
     return Math.hypot(m.x - pos.x, m.y - pos.y) * kgPerM + reserveKg;
@@ -79,7 +73,6 @@ export function computeBingoJokerKg(
     if (!nearest || req < nearest.req) nearest = { r, req };
   }
 
-  const home = friendly.find((r) => r.airfieldId === preferredAirfieldId) ?? nearest!.r;
   const homeReqKg = reqFor(home);
   const altDiv = nearest && nearest.r.airfieldId !== home.airfieldId && nearest.req < homeReqKg ? nearest : null;
 

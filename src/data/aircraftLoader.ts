@@ -59,6 +59,14 @@ function crossChecks(spec: AircraftSpec): string[] {
       }
     }
   }
+  if (spec.aero.cm0Mach) {
+    for (let i = 1; i < spec.aero.cm0Mach.length; i++) {
+      if (spec.aero.cm0Mach[i]![0] <= spec.aero.cm0Mach[i - 1]![0]) {
+        problems.push('The Mach values in "aero.cm0Mach" must increase from one row to the next.');
+        break;
+      }
+    }
+  }
   for (const t of ['intakeRecovery', 'thrustPerPtDry', 'thrustPerPtReheat', 'sfcMachFactor'] as const) {
     const table = spec.propulsion[t];
     for (let i = 1; i < table.length; i++) {

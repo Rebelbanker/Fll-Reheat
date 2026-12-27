@@ -1,16 +1,18 @@
-import { DEG, add, clamp, cross, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
+import { DEG, G0, add, clamp, cross, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import type { Vec3Tuple } from '../aircraft';
 import type { Rng } from '../battle/rng';
+import { angleBetween } from '../sensors/seeker';
 import { nearestPart, type DamageSpec, type DamageState } from './damage';
 import { pnCommand } from './missileFlight';
 import { isCivilShip, isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
+import { NAVAL_RADAR_SPECS } from './navalRadar';
 import { PLAYER, type CombatTarget, type MissileInFlight } from './engagementTypes';
 
 // Pure missile guidance, A/G target homing/re-acquisition, and proximity/contact/delay fuze geometry.
 
 /** Guidance smooths its line-of-sight rate over this long; the seeker's aiming error wanders over this long (estimated). */
 const GUIDE_TAU_S = 0.08;
-const NOISE_TAU_S = 0.3;
+const NOISE_TAU_S = 0.35;
 /** No steering for this long after launch, while the missile clears the rail. */
 const RAIL_CLEAR_S = 0.15;
 
@@ -21,14 +23,37 @@ export function updateAgMissileTarget(
   isGroundSuppressed?: (uid: string) => boolean,
   /** Is the way from the missile to this target free of high ground? A seeker cannot pick up a new target through a mountain. */
   inView: (g: GroundTarget) => boolean = () => true,
+  /** Is infrared/optical air transmission clear enough for imaging IR tracking? */
+  irClear: (g: GroundTarget) => boolean = () => true,
 ): GroundTarget | null {
   const live = m.groundTargetUid ? ground.find((g) => g.uid === m.groundTargetUid && !g.destroyed) ?? null : null;
   if (live) {
-    // Tucha 81mm smoke screen obscures AGM-65D imaging IR tracking beyond 1.5 km, holding last clear coordinates in memory
-    if (m.weapon.class === 'agm-tv' && isTargetObscuredBySmoke(live, ground) && length(sub(live.pos, m.st.pos)) > 1_500) {
-      m.seeker.state.mode = 'memory';
-      m.seeker.state.reason = 'smoke obscured';
-      return live;
+    // AGM-65D imaging IR tracking requires gimbal, clear terrain LOS, clear IR weather, and un-smoked sightlines
+    if (m.weapon.class === 'agm-tv') {
+      const aimPos = { x: live.pos.x, y: live.pos.y, z: live.pos.z + Math.max(1.5, live.type.sizeM[2] * 0.45) };
+      const to = sub(aimPos, m.st.pos);
+      const R = length(to);
+      const offGimbalDeg = R > 1 ? angleBetween(normalize(m.st.vel), scale(to, 1 / R)) / DEG : 0;
+      if (offGimbalDeg > (m.weapon.seeker?.gimbalDeg ?? 35)) {
+        m.seeker.state.mode = 'memory';
+        m.seeker.state.reason = 'gimbal limit';
+        return live;
+      }
+      if (!inView(live)) {
+        m.seeker.state.mode = 'memory';
+        m.seeker.state.reason = 'terrain masked';
+        return live;
+      }
+      if (!irClear(live)) {
+        m.seeker.state.mode = 'memory';
+        m.seeker.state.reason = 'cloud obscured';
+        return live;
+      }
+      if (isTargetObscuredBySmoke(live, ground) && R > 1_500) {
+        m.seeker.state.mode = 'memory';
+        m.seeker.state.reason = 'smoke obscured';
+        return live;
+      }
     }
     // BAe ALARM anti-radiation missile: when target radar blinks dark into EMCON, re-acquire an adjacent hot emitter or deploy parachute loiter
     if (m.weapon.class === 'agm-arm' && isGroundSuppressed?.(live.uid)) {
@@ -36,7 +61,9 @@ export function updateAgMissileTarget(
       let bestDist = 8_000;
       for (const g of ground) {
         if (g.destroyed || g.burning || g.type.faction === 'nato') continue;
-        if (g.type.kind !== 'radar' && g.type.kind !== 'sam') continue;
+        const isArmEmitter = g.type.kind === 'radar' || g.type.kind === 'sam'
+          || (g.type.kind === 'ship' && !isCivilShip(g) && Boolean(NAVAL_RADAR_SPECS[g.type.id]));
+        if (!isArmEmitter) continue;
         if (g.type.id === 'sa-13-telar' || g.uid === live.uid || isGroundSuppressed(g.uid)) continue;
         const d = length(sub(g.pos, live.pos));
         if (d <= bestDist && inView(g)) {
@@ -118,10 +145,11 @@ export function computeGuidanceCommand(opts: {
   targets: ReadonlyArray<CombatTarget>;
   isAlive: (t: CombatTarget) => boolean;
   isPlayerRadarIlluminating: (targetId: string | null) => boolean;
+  targetPos?: Vec3 | null;
   targetVel?: Vec3 | null;
   rng: Rng;
 }): Vec3 {
-  const { m, dt, groundAt, targets, isAlive, isPlayerRadarIlluminating, targetVel, rng } = opts;
+  const { m, dt, groundAt, targets, isAlive, isPlayerRadarIlluminating, targetPos, targetVel, rng } = opts;
   const s = m.seeker.state;
   const g = m.guide;
   const vel = m.st.vel;
@@ -172,7 +200,7 @@ export function computeGuidanceCommand(opts: {
       const horizToTgt = Math.hypot(m.groundTargetPos.x - m.st.pos.x, m.groundTargetPos.y - m.st.pos.y);
       const groundHere = Math.max(groundAt(m.st.pos.x, m.st.pos.y), 0);
       const floorZ = groundHere + (horizToTgt > 2500 ? 18 : 6.5);
-      if (m.st.pos.z < floorZ + 4 || (m.st.pos.z < floorZ + 12 && m.st.vel.z < -2)) {
+      if (m.st.pos.z < floorZ + 6 || (m.st.pos.z < floorZ + 15 && m.st.vel.z < -2)) {
         const upNeed = Math.max(0, (floorZ - m.st.pos.z) * 4.5 - m.st.vel.z * 3.5) + 9.81;
         const horizMag = Math.hypot(cmd.x, cmd.y);
         const maxHoriz = Math.max(15, m.fs.maxG * 9.81 * 0.72);
@@ -197,42 +225,97 @@ export function computeGuidanceCommand(opts: {
 
   if (s.mode === 'tracking' || s.mode === 'decoyed') {
     const truth = s.aim;
-    const sigma = s.jitterDeg * DEG;
-    const k = Math.min(1, dt / NOISE_TAU_S);
-    g.noise = add(scale(g.noise, 1 - k), {
-      x: sigma * Math.sqrt(2 * k) * rng.normal(),
-      y: sigma * Math.sqrt(2 * k) * rng.normal(),
-      z: sigma * Math.sqrt(2 * k) * rng.normal(),
-    });
-    const nPerp = sub(g.noise, scale(truth, dot(g.noise, truth)));
-    // Differentiate LOS turn rate from clean truth so seeker noise does not get divided by dt into 15 G fin chatter!
-    const prevTruth = g.uTruth ?? g.u;
-    if (prevTruth) {
-      const raw = scale(cross(prevTruth, truth), 1 / Math.max(dt, 1e-6));
-      const a = Math.min(1, dt / GUIDE_TAU_S);
-      g.omega = add(scale(g.omega, 1 - a), scale(raw, a));
+    g.aimAgeS = (g.aimAgeS ?? 0) + dt;
+    if (s.mode === 'tracking' && targetVel) {
+      if (g.prevTgtVel && dt > 1e-6) {
+        const rawA = scale(sub(targetVel, g.prevTgtVel), 1 / dt);
+        const rawMag = length(rawA);
+        const maxA = 9 * G0;
+        const clampedA = rawMag > maxA && rawMag > 1e-9 ? scale(rawA, maxA / rawMag) : rawA;
+        const aK = 1 - Math.exp(-dt / 0.15);
+        g.tgtAccel = add(scale(g.tgtAccel ?? { x: 0, y: 0, z: 0 }, 1 - aK), scale(clampedA, aK));
+      }
+      g.prevTgtVel = { ...targetVel };
+    } else {
+      g.prevTgtVel = null;
+      g.tgtAccel = { x: 0, y: 0, z: 0 };
     }
-    g.uTruth = truth;
-    const u = normalize(add(truth, scale(nPerp, 0.65)));
-    g.u = u;
-    let closingMs = Math.max(m.st.speedMs, 300);
-    if (targetVel && s.mode === 'tracking') {
-      const relClosing = dot(sub(vel, targetVel), truth);
-      if (m.weapon.class === 'aam-sarh') {
-        closingMs = clamp(relClosing, 180, 1800);
+
+    const lc = m.seeker.lookCount;
+    const lookFresh = lc === undefined || lc !== g.lastLookCount;
+    if (lookFresh) {
+      const seekerDt = Math.max(g.aimAgeS, dt);
+      const sigma = s.jitterDeg * DEG;
+      const k = 1 - Math.exp(-seekerDt / NOISE_TAU_S);
+      const noiseStd = sigma * Math.sqrt(Math.max(0, 1 - (1 - k) * (1 - k)));
+      g.noise = add(scale(g.noise, 1 - k), {
+        x: noiseStd * rng.normal(),
+        y: noiseStd * rng.normal(),
+        z: noiseStd * rng.normal(),
+      });
+      const nPerp = sub(g.noise, scale(truth, dot(g.noise, truth)));
+      const uMeas = normalize(add(truth, nPerp));
+      const resetRate = g.lastMode !== s.mode || !g.uMeas;
+      if (!resetRate) {
+        const raw = scale(cross(g.uMeas!, uMeas), 1 / Math.max(seekerDt, 1e-6));
+        const maxRate = Math.min(1.8, Math.max(0.15, (m.seeker.spec.trackRateDegS || 30) * DEG));
+        const rawMag = length(raw);
+        const clampedRaw = rawMag > maxRate && rawMag > 1e-9 ? scale(raw, maxRate / rawMag) : raw;
+        const guideTauS = Math.max(0.08, (m.fs.tauS ?? 0.20) * 0.45);
+        const a = 1 - Math.exp(-seekerDt / guideTauS);
+        g.omega = add(scale(g.omega, 1 - a), scale(clampedRaw, a));
       } else {
-        closingMs = clamp(m.st.speedMs * 0.45 + Math.max(relClosing, 150) * 0.55, 220, 1400);
+        g.omega = scale(g.omega, 0.5);
+      }
+      g.uMeas = uMeas;
+      g.uTruth = truth;
+      g.u = uMeas;
+      g.lastMode = s.mode;
+      g.lastLookCount = lc;
+      g.aimAgeS = 0;
+    }
+
+    let closingMs = clamp(m.st.speedMs, 200, 1400);
+    let apnGain = 0;
+    if (m.weapon.class === 'aam-sarh') {
+      closingMs = targetVel && s.mode === 'tracking' ? clamp(dot(sub(vel, targetVel), truth), 180, 1800) : Math.max(m.st.speedMs, 300);
+      apnGain = (m.fs.apn && s.mode === 'tracking') ? 0.65 : 0;
+    } else if (m.fs.apn && s.mode === 'tracking') {
+      apnGain = 0.30;
+    }
+
+    let cmd = pnCommand(m.fs.navGain, g.u ?? truth, g.omega, closingMs, vel, { targetAccel: g.tgtAccel, apnGain });
+    const loft = m.fs.loft;
+    if (loft && s.mode === 'tracking' && targetPos && m.st.t > 0.8 && m.st.pos.z < 18_000) {
+      const toTgt = sub(targetPos, m.st.pos);
+      const R = length(toTgt);
+      const horizR = Math.hypot(toTgt.x, toTgt.y);
+      if (R > loft.diveRangeM && horizR > loft.diveRangeM && targetPos.z < m.st.pos.z + 5_000) {
+        const loftBlend = clamp((R - loft.diveRangeM) / Math.max(4_000, loft.minRangeM - loft.diveRangeM + 4_000), 0, 1);
+        const pitchCur = Math.atan2(vel.z, Math.max(1, Math.hypot(vel.x, vel.y)));
+        const targetLoftRad = (loft.apexAngleDeg * DEG) * loftBlend;
+        if (pitchCur < targetLoftRad) {
+          const liftBias = clamp((targetLoftRad - pitchCur) * 2.5, 0, 1) * 3.5 * G0 * loftBlend;
+          cmd = add(cmd, { x: 0, y: 0, z: liftBias });
+        }
       }
     }
-    return pnCommand(m.fs.navGain, u, g.omega, closingMs, vel);
+    return cmd;
   }
   if (s.mode === 'memory' && g.u) {
+    g.lastMode = 'memory';
+    g.prevTgtVel = null;
+    g.tgtAccel = { x: 0, y: 0, z: 0 };
+    g.omega = scale(g.omega, Math.exp(-dt / 1.5));
     const baseU = g.uTruth ?? g.u;
     const nextU = normalize(add(baseU, scale(cross(g.omega, baseU), dt)));
     g.uTruth = nextU;
     g.u = nextU;
     return pnCommand(m.fs.navGain, nextU, g.omega, Math.max(m.st.speedMs, 300), vel);
   }
+  g.lastMode = s.mode;
+  g.prevTgtVel = null;
+  g.tgtAccel = { x: 0, y: 0, z: 0 };
   return pnCommand(0, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0, vel);
 }
 

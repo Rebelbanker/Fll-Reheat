@@ -6,7 +6,7 @@ import { theaterPackById } from './theaterPacks';
 // Supports three complementary persistence layers so progress never gets lost in a browser-based sim:
 //   1. Browser multi-slot save library (`localStorage`), including an autosave after every flight.
 //   2. Direct local `savedmissions/` directory sync via the File System Access API (`showDirectoryPicker`) when available.
-//   3. Universal `.sf2save.json` file export & import (works in all browsers and standalone `file://` Play-SF2-Modern.html).
+//   3. Universal `.sf2save.json` file export & import (works in all browsers and standalone `file://` Play-Full-Reheat.html).
 
 export const CAMPAIGN_SAVE_FORMAT = 'sf2-northern-watch-save' as const;
 export const CAMPAIGN_SAVE_VERSION = 1 as const;
@@ -405,7 +405,7 @@ export async function exportSaveToFile(save: CampaignSaveFile): Promise<string> 
     try {
       const handle = await w.showSaveFilePicker({
         suggestedName: filename,
-        types: [{ description: 'SF2 Operation Northern Watch Campaign Save', accept: { 'application/json': ['.sf2save.json', '.json'] } }],
+        types: [{ description: 'Full Reheat Operation Northern Watch Campaign Save', accept: { 'application/json': ['.sf2save.json', '.json'] } }],
       });
       const writable = await handle.createWritable();
       await writable.write(text);

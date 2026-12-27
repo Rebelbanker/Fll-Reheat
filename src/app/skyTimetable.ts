@@ -217,7 +217,7 @@ export class SkyTimetable {
     if (t.baseTraffic?.phase === 'cruise' && !slot.goingHome) t.baseTraffic = null;
     const aim = t.cas?.phase === 'attack-run' ? t.cas.targetUid : null;
     if (aim) uids.add(aim);
-    if ((t.cas && t.cas.passesLeft <= 0) || slot.goingHome) {
+    if (((t.cas && t.cas.passesLeft <= 0) || slot.goingHome) && !this.eng.strike.bombs.some((b) => b.ownerId === slot.id)) {
       this.strike.told = true;
       const hit = this.eng.strike.ground.filter((g) => uids.has(g.uid) && g.destroyed).length;
       out.news.push(news(c, `${slot.name} is off target${hit > 0 ? `, ${hit} vehicle${hit > 1 ? 's' : ''} destroyed` : ', no hits seen'}.`, false, t.entity.pos));

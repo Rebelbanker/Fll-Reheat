@@ -1,4 +1,4 @@
-import { DEG, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
+import { DEG, clamp, dot, length, normalize, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensorEnvironment } from '../sensors/observe';
 import { jammerAboardDb } from '../sensors/jamming';
@@ -128,6 +128,10 @@ export class RwrSystem {
       launching?: boolean;
       /** Optional radar search visibility range (m). */
       maxRangeM?: number;
+      /** Emitter aircraft forward unit vector for directional nose-radar RWR gating. */
+      fwd?: Vec3;
+      /** Emitter radar half-angle azimuth cone (deg); omits for 360-deg search radars. */
+      fovDeg?: number;
     }>,
     env: SensorEnvironment,
     force = false,
@@ -207,6 +211,11 @@ export class RwrSystem {
       if (R > maxR || R < 1) continue;
       if (Math.hypot(d.x, d.y) > horizonDistanceM(Math.max(50, a.pos.z), Math.max(20, host.pos.z), K_RADAR)) continue;
       if (env.los && !lineOfSight(env.los, a.pos, host.pos, { k: K_RADAR }).clear) continue;
+      if (a.fwd && a.fovDeg !== undefined && !a.locking && !a.launching) {
+        const toHost = scale(d, -1 / R);
+        const offNoseDeg = Math.acos(clamp(dot(normalize(a.fwd), toHost), -1, 1)) / DEG;
+        if (offNoseDeg > a.fovDeg + 8) continue;
+      }
       const body = qRotateInv(host.q, normalize(d));
       const relBearingDeg = Math.atan2(body.y, body.x) / DEG;
       const level: RwrThreatLevel = holdFire

@@ -20,6 +20,9 @@ export interface CockpitFxInput {
   active: boolean;
   /** Airframe icing severity (0..1) from sim.state.data.icingSeverity for canopy edge frost. */
   icingSeverity?: number;
+  /** Optional pure-sim physiological greyout & redout levels (0..1). */
+  greyOut?: number;
+  redOut?: number;
 }
 
 interface CanopyDrop {
@@ -84,6 +87,9 @@ export class CockpitOverlayFx {
     if (!inp.active) {
       this.gStrain = Math.max(0, this.gStrain - dt * 0.8);
       this.redStrain = Math.max(0, this.redStrain - dt * 1.2);
+    } else if (inp.greyOut !== undefined && inp.redOut !== undefined) {
+      this.gStrain = Math.min(0.92, Math.max(0, inp.greyOut * 0.92));
+      this.redStrain = Math.min(0.85, Math.max(0, inp.redOut * 0.85));
     } else {
       // Positive G blood pooling (anti-G suit delays onset until ~+4.8 G, rapid above +6.5 G)
       if (inp.nz > 4.8) {

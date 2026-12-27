@@ -4,7 +4,10 @@
 // aircraft's design figure was 45 minutes at Mach 2.2), and his direction that dry supercruise is possible at about Mach 1.2 to 1.3
 // (see the provenance notes in content/aircraft/tsr2/aircraft.json).
 import { describe, expect, it } from 'vitest';
-import { atmosphere, computeEngineOutput, newEngine, stepEngine, type EngineState } from '../src/sim';
+import { aircraftById } from '../src/data/aircraft';
+import { weaponLibrary } from '../src/data/weapons';
+import { evaluateMissionFuel, estimateFuelBurnRates } from '../src/campaign/fuelPlan';
+import { atmosphere, computeEngineOutput, dryCruiseKgPerM, estimateOptimalCruiseBurn, intakeState, newEngine, stepEngine, type EngineState } from '../src/sim';
 import { lookup } from '../src/sim/tables';
 import { loadSpec } from './helpers';
 
@@ -39,5 +42,70 @@ describe('drag and dry supercruise (about Mach 1.2 to 1.3; Alex, 2026-11-19 and 
 
   it('holds Mach 2.2 on reheat at 11,000 to 15,240 m with room to spare', () => {
     for (const h of [11000, 13000, 15240]) expect(ratio(h, 2.2, true)).toBeGreaterThan(1.5);
+  });
+});
+
+describe('Brayton-cycle TSFC and fuel-planner consistency', () => {
+  const LB_PER_LBF_HR = 9.80665 * 3600;
+  const sfcAt = (altM: number, mach: number, n: number, reheat: number) => {
+    const e = newEngine();
+    e.n = n;
+    e.reheat = reheat;
+    computeEngineOutput(spec, e, atmosphere(altM), mach, 0, 0);
+    return { sfcLb: (e.fuelFlowKgS / Math.max(1, e.thrustN)) * LB_PER_LBF_HR, thrustN: e.thrustN, ff: e.fuelFlowKgS };
+  };
+
+  it('matches Olympus 22R / 593 TSFC anchors and Brayton-cycle thermodynamics', () => {
+    const slDry = sfcAt(0, 0, 1, 0);
+    const slWet = sfcAt(0, 0, 1, 1);
+    const concordeDry = sfcAt(15545, 2.02, 1, 0);
+    expect(slDry.sfcLb).toBeCloseTo(0.84, 2);
+    expect(slWet.sfcLb).toBeCloseTo(2.14, 2);
+    expect(concordeDry.sfcLb).toBeGreaterThan(1.16);
+    expect(concordeDry.sfcLb).toBeLessThan(1.23);
+
+    // Cold stratospheric air lowers TSFC vs sea level at equal Mach and full dry spool
+    expect(sfcAt(11000, 0.85, 1, 0).sfcLb).toBeLessThan(sfcAt(0, 0.85, 1, 0).sfcLb);
+    // Part-throttle hook raises TSFC at low dry power
+    expect(sfcAt(0, 0.85, 0.55, 0).sfcLb).toBeGreaterThan(sfcAt(0, 0.85, 1, 0).sfcLb);
+    // Additive partial reheat adds realistic incremental AB fuel flow
+    const partWet = sfcAt(11000, 2.0, 1, 0.25);
+    const fullDry = sfcAt(11000, 2.0, 1, 0);
+    const incAbSfc = ((partWet.ff - fullDry.ff) / Math.max(1, partWet.thrustN - fullDry.thrustN)) * LB_PER_LBF_HR;
+    expect(incAbSfc).toBeGreaterThan(2.2);
+
+    // Compressor-case maxDeltaT2 caps SL M1.35 overspeed thrust while leaving 11 km M2.2 untouched
+    expect(intakeState(spec, atmosphere(11000), 2.2).deltaT2).toBeLessThan(spec.propulsion.maxDeltaT2!);
+    const slOver = sfcAt(0, 1.35, 1, 1).thrustN;
+    const uncappedSpec = { ...spec, propulsion: { ...spec.propulsion, maxDeltaT2: undefined } };
+    const eUncap = newEngine();
+    eUncap.n = 1;
+    eUncap.reheat = 1;
+    computeEngineOutput(uncappedSpec, eUncap, atmosphere(0), 1.35, 0, 0);
+    expect(slOver).toBeLessThan(eUncap.thrustN);
+  });
+
+  it('aligns campaign and AI fuel planners with live trimmed 6-DOF cruise burn', () => {
+    const weapons = weaponLibrary();
+    const rates = estimateFuelBurnRates(spec, 'clean', weapons);
+    const midMass = spec.mass.emptyKg + spec.mass.crewKg + (spec.mass.fuelCapacityKg + 2200) * 0.52;
+    const opt = estimateOptimalCruiseBurn(spec, midMass, 0, 'high');
+    expect(rates.cruiseKgPerNm).toBeCloseTo(opt.kgPerM * 1852, 2);
+
+    const aiRatio = (dryCruiseKgPerM(spec, midMass, 0) * 1852) / rates.cruiseKgPerNm;
+    expect(aiRatio).toBeGreaterThan(1.0);
+    expect(aiRatio).toBeLessThan(1.15);
+
+    const tsr2Strike = evaluateMissionFuel(spec, 'strike-bay', weapons, {
+      kind: 'STRIKE', homeX: 0, homeY: 0, ipX: 300 * 1852, ipY: 0, targetX: 330 * 1852, targetY: 0, transitAltFt: 30000,
+    });
+    expect(tsr2Strike.combatRadiusNm).toBeGreaterThanOrEqual(520);
+    expect(tsr2Strike.combatRadiusNm).toBeLessThanOrEqual(700);
+
+    const f4j = aircraftById('f-4j');
+    const f4Plan = evaluateMissionFuel(f4j, 'fleet-cap', weapons, {
+      kind: 'RECON', homeX: 0, homeY: 0, ipX: 410 * 1852, ipY: 0, targetX: 430 * 1852, targetY: 0, transitAltFt: 30000,
+    });
+    expect(f4Plan.verdict).toBe('insufficient');
   });
 });

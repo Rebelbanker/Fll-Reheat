@@ -1458,7 +1458,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const briefBtn = el('button', { type: 'button', class: 'card brief-btn', disabled: '', hidden: '' }, 'Briefing & custom loadout');
   const footer = el('footer', {}, summary, el('div', { class: 'brief-actions' }, briefBtn, fly));
 
-  const headBrand = el('div', { class: 'brand' }, 'STRIKE FIGHTERS 2 MODERN · ICELAND 1986');
+  const headBrand = el('div', { class: 'brand' }, 'FULL REHEAT · ICELAND 1986');
   const headTitle = el('h1', {}, 'Operation Northern Watch');
   const headLead = el('p', {}, 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.');
   const head = el('header', {}, headBrand, headTitle, headLead);
@@ -1501,7 +1501,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     if (mode === 'campaign' && !inCampaign(choice.aircraft)) pickAircraft(AIRCRAFT_CHOICES[0]!.id);
     const activePack = theaterPackById(activePackId);
     const activeOpTitle = activePack.title.split(' — ')[0] ?? activePack.shortTitle;
-    headBrand.textContent = `STRIKE FIGHTERS 2 MODERN · ${activePack.isIceland ? 'ICELAND 1986' : 'NORWAY 1986'}`;
+    headBrand.textContent = `FULL REHEAT · ${activePack.isIceland ? 'ICELAND 1986' : 'NORWAY 1986'}`;
     headTitle.textContent = activeOpTitle;
     headLead.textContent = activePack.isIceland
       ? 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'

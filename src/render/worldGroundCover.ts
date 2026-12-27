@@ -524,9 +524,9 @@ function makeCoverMaterial(
     // un-tint pure alpine snow dusting so dark volcanic palette doesn't muddy bright snow caps.
     const instCol = varyingProperty('vec3', 'vInstanceColor');
     const snowUntint = vec3(0.86, 0.90, 0.95).div(max(instCol, vec3(0.02)));
-    // Rocks and mounds carry as much snow on top as the roofs do.
-    const snowHere = alphaTestCards || straw || withSway ? vSnow : max(vSnow, climateTslUniforms.roofSnow.mul(0.95));
-    const snowW = clamp(snowHere.mul(vCol.a).mul(0.92), 0.0, 0.92);
+    // Rocks and mounds carry thick snow collars in winter so small boulders don't read as dark smudges on bright snowfields.
+    const snowHere = alphaTestCards || straw || withSway ? vSnow : max(vSnow, climateTslUniforms.roofSnow.mul(0.98));
+    const snowW = clamp(snowHere.mul(max(vCol.a, smoothstep(0.35, 0.72, climateTslUniforms.roofSnow).mul(0.55))).mul(0.94), 0.0, 0.94);
     const texturedRgb = vCol.rgb.mul(texSample.rgb).mul(detailSample.b).mul(1.16).toVar();
     // Dead grass takes its colour from the blade itself: the plant picture would turn it green.
     if (straw) texturedRgb.assign(vCol.rgb);

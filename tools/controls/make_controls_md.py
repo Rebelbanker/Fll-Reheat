@@ -56,7 +56,7 @@ def main(src: str, out: str) -> None:
 
     lines = []
     w = lines.append
-    w('# SF2 Modern: Controls and keyboard map')
+    w('# Full Reheat: Controls and keyboard map')
     w('')
     w(f'Last updated: {today}. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.')
     w('')

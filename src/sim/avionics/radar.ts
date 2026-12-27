@@ -2,6 +2,7 @@ import { DEG, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat
 import type { AircraftSpec } from '../aircraft';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
+import { transmission } from '../sensors/transmission';
 import type { SeekerSpec } from '../sensors/seeker';
 import { isIdleBridge } from '../combat/bridges';
 import { isCivilShip, type GroundTarget } from '../combat/groundTargets';
@@ -47,6 +48,8 @@ export interface PlayerRadarProfile {
   supportedModes: readonly RadarMode[];
   /** Highest allowed index in `RADAR_RANGES_NM` (2 = 40 NM, 3 = 80 NM, 4 = 160 NM). */
   maxRangeIndex: number;
+  /** Half-angle vertical elevation scan limit (degrees). */
+  elGimbalDeg?: number;
 }
 
 const AN_AWG_10_SPEC: SeekerSpec = {
@@ -61,11 +64,11 @@ const AN_AWG_10_SPEC: SeekerSpec = {
   acquireSnr: 0.75,
   loseSnr: 0.35,
   noiseDeg: 0.35,
-  refRangeM: 38_000,
+  refRangeM: 44_000,
   radar: {
     notchMs: 26,
     clutterElevDeg: 2.5,
-    maxRangeM: 92_600,
+    maxRangeM: 110_000,
     dopplerGateMs: 22,
     clutterLossDb: 7.5,
     multipathAltM: 220,
@@ -104,6 +107,7 @@ export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>>
     spec: BLUE_VIXEN_SPEC,
     supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
     maxRangeIndex: 4,
+    elGimbalDeg: 35,
   },
   'f-4j': {
     aircraftId: 'f-4j',
@@ -111,6 +115,7 @@ export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>>
     spec: AN_AWG_10_SPEC,
     supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
     maxRangeIndex: 3,
+    elGimbalDeg: 30,
   },
   'lightning-f6': {
     aircraftId: 'lightning-f6',
@@ -118,6 +123,7 @@ export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>>
     spec: AI_23B_SPEC,
     supportedModes: ['RWS', 'STT', 'OFF'],
     maxRangeIndex: 2,
+    elGimbalDeg: 25,
   },
 };
 
@@ -275,12 +281,14 @@ export class AirborneRadar {
     if (!hit) return null;
     this.selectedId = hit.id;
     this.lockedId = hit.id;
+    for (const c of this.contacts) c.locked = c.id === hit.id;
     if (hit.kind === 'air') this.mode = 'STT';
     return hit;
   }
 
   unlock(): void {
     this.lockedId = null;
+    for (const c of this.contacts) c.locked = false;
     if (this.mode === 'STT') {
       this.mode = this.profile.supportedModes.includes('TWS') ? 'TWS' : 'RWS';
     }
@@ -322,6 +330,7 @@ export class AirborneRadar {
     const spec = this.profile.spec;
     const maxR = Math.min(this.rangeM, spec.radar!.maxRangeM);
     const halfCone = spec.gimbalDeg;
+    const elCone = this.profile.elGimbalDeg ?? halfCone;
     const found: RadarContact[] = [];
     const jamCos = Math.cos(18 * DEG);
     const strobes: RadarJammingStrobe[] = [];
@@ -362,7 +371,7 @@ export class AirborneRadar {
         if (body.x <= 0) continue;
         const azDeg = Math.atan2(body.y, body.x) / DEG;
         const elDeg = Math.atan2(-body.z, Math.hypot(body.x, body.y)) / DEG;
-        if (Math.abs(azDeg) > halfCone || Math.abs(elDeg) > halfCone) continue;
+        if (Math.abs(azDeg) > halfCone || Math.abs(elDeg) > elCone) continue;
 
         const det = observeRadar(spec, host.pos, host.vel, t.obj, env, false);
         const minSnr = this.lockedId === t.id ? spec.loseSnr : spec.acquireSnr;
@@ -408,12 +417,21 @@ export class AirborneRadar {
         if (body.x <= 0) continue;
         const azDeg = Math.atan2(body.y, body.x) / DEG;
         const elDeg = Math.atan2(-body.z, Math.hypot(body.x, body.y)) / DEG;
-        if (Math.abs(azDeg) > halfCone || Math.abs(elDeg) > halfCone) continue;
+        if (Math.abs(azDeg) > halfCone || Math.abs(elDeg) > elCone) continue;
 
         if (env.los && !lineOfSight(env.los, host.pos, targetPos, { k: K_RADAR }).clear) continue;
         const area = isShip ? Math.max(120, g.type.sizeM[0] * g.type.sizeM[2] * 0.5) : Math.max(8, g.type.sizeM[0] * g.type.sizeM[1] * 0.25);
         const refR = isShip ? 90_000 : this.mode === 'SEA' ? 55_000 : 28_000;
-        const snr = (area / Math.max((R / refR) ** 4, 1e-6)) * jamAtten(targetPos);
+        const trans = transmission(env.air, host.pos, targetPos, 'radar-x');
+        let snr = (area / Math.max((R / refR) ** 4, 1e-6)) * trans.t * trans.t * jamAtten(targetPos);
+        const rain = env.air ? Math.min(1, env.air.rainMmH(targetPos.x, targetPos.y, targetPos.z) / 25) : 0;
+        const grazingDeg = Math.asin(Math.max(0, (host.pos.z - targetPos.z) / Math.max(R, 1))) / DEG;
+        if (grazingDeg < 3.0) {
+          snr *= 10 ** (-((isShip ? 4.0 : 5.0) * (1 - grazingDeg / 3.0) * (0.5 + 0.5 * rain)) / 10);
+        }
+        if (this.mode === 'GMTI' && g.scoot?.active) {
+          snr *= 2.5;
+        }
         if (snr < 0.4) continue;
 
         const dir = normalize(d);

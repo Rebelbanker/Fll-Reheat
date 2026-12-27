@@ -41,12 +41,22 @@ export function gripLost(spec: AircraftSpec, alpha: number, beta: number, stallS
   return smoothstep(h.departDeg[0] * DEG, h.departDeg[1] * DEG, whole / stallScale);
 }
 
-/** Shaking of the airframe, 0..1. It needs some speed to shake with. */
-export function buffetLevel(spec: AircraftSpec, alpha: number, stallScale: number, qbar: number): number {
+/** Transonic shock-wave buffet across M0.92..1.08, peaking near M0.99 when dynamic pressure is high. */
+export function transonicBuffet(mach: number, qbar: number): number {
+  if (mach <= 0.91 || mach >= 1.09) return 0;
+  const u = (mach - 0.99) / 0.08;
+  const bell = Math.max(0, 1 - u * u);
+  return 0.36 * bell * bell * smoothstep(3500, 16000, qbar);
+}
+
+/** Shaking of the airframe, 0..1: high-AoA stall buffet combined with transonic shock buffet. */
+export function buffetLevel(spec: AircraftSpec, alpha: number, stallScale: number, qbar: number, mach = 0): number {
+  const tBuf = transonicBuffet(mach, qbar);
   const h = spec.aero.highAlpha;
-  if (!h) return 0;
+  if (!h) return tBuf;
   const [from, to] = h.buffetDeg;
-  return clamp((Math.abs(alpha) / DEG / stallScale - from) / (to - from), 0, 1) * smoothstep(800, 3500, qbar);
+  const aoaBuf = clamp((Math.abs(alpha) / DEG / stallScale - from) / (to - from), 0, 1) * smoothstep(800, 3500, qbar);
+  return Math.max(aoaBuf, tBuf);
 }
 
 /** How hard the pilot is holding the aircraft in it, 0..1. The guarded flight computer never lets the stick do that. */

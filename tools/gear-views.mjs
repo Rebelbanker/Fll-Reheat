@@ -1,12 +1,12 @@
 // Close-up pictures of the landing gear from chosen angles, taken straight from the double-click page.
-//   node tools/gear-views.mjs [Play-SF2-Modern.html] [out-prefix] [extra URL options, e.g. "gear=0"]
+//   node tools/gear-views.mjs [Play-Full-Reheat.html] [out-prefix] [extra URL options, e.g. "gear=0"]
 // Views are given in the aircraft's own frame (metres): forward, right, up from the centre of gravity, and where to look.
 // (The tool starts on the "10" end, so the aircraft faces east: forward = three.js +x and right = +z.)
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
-const file = resolve(process.argv[2] ?? 'Play-SF2-Modern.html');
+const file = resolve(process.argv[2] ?? 'Play-Full-Reheat.html');
 const prefix = process.argv[3] ?? 'shots/gear';
 const extra = process.argv[4] ?? '';
 // name, camera [forward, right, up], target [forward, right, up], field of view

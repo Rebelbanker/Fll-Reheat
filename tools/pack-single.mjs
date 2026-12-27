@@ -1,13 +1,13 @@
 // Makes ONE self-contained web page you can open by double-clicking, with no server and no internet:
-//   npm run play        (= build, then this script)  ->  Play-SF2-Modern.html
+//   npm run play        (= build, then this script)  ->  Play-Full-Reheat.html
 // The game code, the small built-in Keflavik terrain and the 3D aircraft are packed inside the file (about 13 MB).
-// The whole-Iceland scenery is NOT inside it: it is the `world` folder that must sit next to Play-SF2-Modern.html. Its files are
+// The whole-Iceland scenery is NOT inside it: it is the `world` folder that must sit next to Play-Full-Reheat.html. Its files are
 // small .js files that call __sf2w(...), which a browser will load from disk by double-click (fetch() of local data files is blocked).
 // If the folder is missing, the game falls back to the built-in Keflavik terrain.
 // Browsers will not run the normal build from a double-click, because it loads its files from a web address.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
-const OUT = process.env.PLAY_OUT ?? 'Play-SF2-Modern.html';
+const OUT = process.env.PLAY_OUT ?? 'Play-Full-Reheat.html';
 const assets = readdirSync('dist/assets');
 const jsName = assets.find((f) => f.endsWith('.js'));
 if (!jsName) throw new Error('No built game found. Run `npm run build` first.');

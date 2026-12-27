@@ -28,13 +28,13 @@
     "settleS": 0.18,
     "acquireSnr": 1.15,
     "loseSnr": 0.7,
-    "noiseDeg": 0.35,
+    "noiseDeg": 0.55,
     "refRangeM": 6500,
     "ir": {
       "sees": { "tailpipe": 1.0, "plume": 0.9, "skin": 0.45 },
       "sunSnr": 45,
       "sunConeDeg": 10,
-      "decoyRejection": 0.85, "flareProofChance": 0.15
+      "decoyRejection": 0.72, "flareProofChance": 0.06
     }
   },
   "motor": {
@@ -47,15 +47,15 @@
   "aero": {
     "refAreaM2": 0.0113,
     "cdMach": [[0, 0.55], [0.8, 0.62], [1.0, 1.05], [1.2, 1.12], [2.0, 0.95], [2.6, 0.85]],
-    "maxG": 30,
+    "maxG": 24,
     "cnAlphaPerRad": 26,
     "cnMax": 12
   },
   "guidance": {
     "law": "pn",
-    "navGain": 3.8,
+    "navGain": 3.4,
     "maxFlightS": 20,
-    "minSpeedMs": 165, "reliability": 0.8, "maxTargetG": 8
+    "minSpeedMs": 165, "reliability": 0.64, "maxTargetG": 6.5, "tauS": 0.34
   },
   "warhead": {
     "type": "blast-frag",

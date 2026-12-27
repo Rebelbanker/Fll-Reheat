@@ -1,6 +1,6 @@
 ---
 name: add-aircraft
-description: Step-by-step workflow for adding a new aircraft (licensed GLB or procedural PBR mesh) to Strike Fighters 2 Modern while preserving schema validity, 1986 historical accuracy, and tests.
+description: Step-by-step workflow for adding a new aircraft (licensed GLB or procedural PBR mesh) to Full Reheat while preserving schema validity, 1986 historical accuracy, and tests.
 ---
 
 # Add Aircraft Workflow
@@ -25,5 +25,5 @@ Follow this checklist whenever adding a new flyable or AI aircraft to the projec
 
 ## 4. Verification & Documentation
 1. Update `ARCHITECTURE.md` (and `DECISIONS.md` if introducing a notable historical/spec constraint).
-2. Run `npm run ship` (`tsc --noEmit`, full Vitest suite including `tests/architecture.test.ts` and content integrity checks, Vite build, and `Play-SF2-Modern.html` pack).
+2. Run `npm run ship` (`tsc --noEmit`, full Vitest suite including `tests/architecture.test.ts` and content integrity checks, Vite build, and `Play-Full-Reheat.html` pack).
 3. If visual geometry changed, run `npm run visual-qa` and inspect the output screenshots via `read_file`.

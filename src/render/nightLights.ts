@@ -274,7 +274,8 @@ export class NightLights {
   /** Update night visibility, cloud-base urban skyglow uniforms, and spatial window around camera. */
   update(camera: Vector3, nowS: number): void {
     const rawNight = SKY_LIGHT.night + SKY_LIGHT.twilight * 0.42;
-    const vis = Math.max(0, Math.min(1, (rawNight - 0.18) / 0.52));
+    const dayFade = Math.max(0, 1 - SKY_LIGHT.day * 2.2);
+    const vis = Math.max(0, Math.min(1, ((rawNight - 0.30) / 0.45) * dayFade));
     this.uNightVis.value = vis;
     this.uTime.value = nowS;
     this.mesh.visible = vis > 0.01 && this.geometry.instanceCount > 0;

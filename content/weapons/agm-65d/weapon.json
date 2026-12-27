@@ -29,7 +29,7 @@
     "acquireSnr": 1.0,
     "loseSnr": 0.4,
     "noiseDeg": 0.15,
-    "refRangeM": 16000
+    "refRangeM": 22000
   },
   "motor": {
     "propellantKg": 55,
@@ -45,9 +45,11 @@
   },
   "guidance": {
     "law": "pn",
-    "navGain": 3.5,
+    "navGain": 4.0,
     "maxFlightS": 65,
-    "minSpeedMs": 110
+    "minSpeedMs": 110,
+    "tauS": 0.16,
+    "apn": true
   },
   "warhead": {
     "type": "blast-frag",

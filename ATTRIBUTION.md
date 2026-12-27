@@ -162,30 +162,30 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 
 ## Trademarks
 
-"Strike Fighters" is a product line of Third Wire Productions. This is an independent, non-commercial fan project and is not affiliated with or endorsed by them. The public title is still to be chosen.
+"Strike Fighters" is a product line of Third Wire Productions. This is an independent, non-commercial fan project and is not affiliated with or endorsed by them. The game is called Full Reheat; "Strike Fighters 2" is used here only to say which mods and key layout it follows.
 
 <!-- assets:begin (written by tools/assets/attribution.ts from tools/assets/register.json; do not edit by hand) -->
 ## Outside textures and models
 
 | What | Where it is used | Source and licence |
 | --- | --- | --- |
-| Icelandic Volcanic Basalt Clinker (nb-basalt) | Terrain material layer `basalt` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Black Basalt Sand (nb-black-sand) | Terrain material layer `black-sand` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Flood-Basalt Cliff (nb-cliff) | Terrain material layer `cliff` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Tussock Meadow Grass (nb-grass) | Terrain material layer `grass` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Volcanic Scree Gravel (nb-gravel) | Terrain material layer `gravel` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Tundra Heath (nb-heath) | Terrain material layer `heath` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Woolly Fringe Moss Lava (nb-moss-lava) | Terrain material layer `moss-lava` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Vatnajokull Glacial Ablation Ice (nb-ice) | Terrain material layer `ice` (`world/mat/`), NB-P1 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Wind-Packed Snowfield (nb-snow) | Terrain material layer `snow` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Mire Wetland Peat (nb-wetland) | Terrain material layer `wetland` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Hayfield Pasture (nb-farmland) | Terrain material layer `farmland` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Ropey Pahoehoe Lava (nb-pahoehoe) | Terrain material layer `pahoehoe` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Basalt Lava Slabs (Variant) (nb-basalt-v2) | Terrain material layer `basalt-v2` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Moss & Fissured Basalt (Variant) (nb-moss-lava-v2) | Terrain material layer `moss-lava-v2` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Domed Pahoehoe Crust (Variant) (nb-pahoehoe-v2) | Terrain material layer `pahoehoe-v2` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Russet Tundra Heath (Variant) (nb-heath-v2) | Terrain material layer `heath-v2` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
-| Icelandic Matted Winter Meadow Grass (Variant) (nb-grass-v2) | Terrain material layer `grass-v2` (`world/mat/`), NB-P2 | SF2 Modern (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Volcanic Basalt Clinker (nb-basalt) | Terrain material layer `basalt` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Black Basalt Sand (nb-black-sand) | Terrain material layer `black-sand` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Flood-Basalt Cliff (nb-cliff) | Terrain material layer `cliff` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Tussock Meadow Grass (nb-grass) | Terrain material layer `grass` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Volcanic Scree Gravel (nb-gravel) | Terrain material layer `gravel` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Tundra Heath (nb-heath) | Terrain material layer `heath` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Woolly Fringe Moss Lava (nb-moss-lava) | Terrain material layer `moss-lava` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Vatnajokull Glacial Ablation Ice (nb-ice) | Terrain material layer `ice` (`world/mat/`), NB-P1 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Wind-Packed Snowfield (nb-snow) | Terrain material layer `snow` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Mire Wetland Peat (nb-wetland) | Terrain material layer `wetland` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Hayfield Pasture (nb-farmland) | Terrain material layer `farmland` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Ropey Pahoehoe Lava (nb-pahoehoe) | Terrain material layer `pahoehoe` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Basalt Lava Slabs (Variant) (nb-basalt-v2) | Terrain material layer `basalt-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Moss & Fissured Basalt (Variant) (nb-moss-lava-v2) | Terrain material layer `moss-lava-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Domed Pahoehoe Crust (Variant) (nb-pahoehoe-v2) | Terrain material layer `pahoehoe-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Russet Tundra Heath (Variant) (nb-heath-v2) | Terrain material layer `heath-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Matted Winter Meadow Grass (Variant) (nb-grass-v2) | Terrain material layer `grass-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
 
 Textures are converted to KTX2 with the Basis Universal encoder (Apache 2.0, Binomial LLC) through the `ktx2-encoder` package (MIT).
 <!-- assets:end -->

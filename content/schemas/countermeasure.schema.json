@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/countermeasure.schema.json",
+  "$id": "https://full-reheat.example/schemas/countermeasure.schema.json",
   "title": "A flare or chaff cartridge",
   "description": "content/countermeasures/<id>/countermeasure.json (build CM1). Every number is labelled cited or estimated in provenance.",
   "type": "object",

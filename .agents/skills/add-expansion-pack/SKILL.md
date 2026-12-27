@@ -24,4 +24,4 @@ Register a `ScenarioPackageDoctrine` via `registerPackageDoctrine(...)` (never o
 ## 4. Tests, Documentation & Packaging
 1. Add a unit test in `tests/osloTheaterPack.test.ts` (or one new file for the pack, two short tests at most) verifying the new pack's doctrine resolves valid aircraft/weapons and steps cleanly through `StrikePackageDirector`.
 2. Update `ARCHITECTURE.md` with the new pack's `packId`, aircraft roster, and theater details.
-3. Run `npm run ship` to confirm TypeScript, all Vitest suites (including referential integrity checks in `tests/architecture.test.ts`), Vite production build, and `Play-SF2-Modern.html` packing are 100% green.
+3. Run `npm run ship` to confirm TypeScript, all Vitest suites (including referential integrity checks in `tests/architecture.test.ts`), Vite production build, and `Play-Full-Reheat.html` packing are 100% green.

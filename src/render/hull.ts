@@ -1,8 +1,15 @@
 import { Box3, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader, type Object3D, type Texture } from 'three';
+import { MeshPhysicalNodeMaterial } from 'three/webgpu';
+import { clamp, float, mix, uniform } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
 import type { AircraftSpec } from '../sim';
 import { aircraftSkinMaps } from './pbrTextures';
+
+/** Shared weather response uniforms for exterior aircraft airframes (rain wet clearcoat & sheen). */
+export const aircraftWeatherUniforms = {
+  rain: uniform(0),
+};
 
 // The aircraft's 3D body (fuselage, wings, fin, tail) comes from a model file supplied by Alex. Everything that moves
 // (landing gear, afterburner flames) is still built in code and attached around it by aircraftModel.ts.
@@ -40,29 +47,61 @@ export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOption
   scene.position.set(-(box.min.x + box.max.x) / 2, visual.topAboveCgM - box.max.y, -visual.noseToCgM - box.min.z);
 
   const skinMaps = aircraftSkinMaps();
+  const wet = clamp(aircraftWeatherUniforms.rain, 0.0, 1.0);
+  const upgraded = new Map<MeshStandardMaterial, MeshStandardMaterial | MeshPhysicalNodeMaterial>();
   scene.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
-    const mat = mesh.material as MeshStandardMaterial;
-    if (options.envMap) mat.envMap = options.envMap;
-    // Enhance PBR specular depth & subtle riveted panel micro-relief on GLB hulls lacking bespoke normal maps
-    const isGlass = mat.transparent || /glass|canopy|wind/i.test(mat.name || '');
-    if (!mat.normalMap && !mat.bumpMap && !isGlass) {
-      mat.bumpMap = skinMaps.bumpMap;
-      mat.bumpScale = 0.008;
+    const srcMat = mesh.material as MeshStandardMaterial;
+    const cached = upgraded.get(srcMat);
+    if (cached) {
+      mesh.material = cached;
+      return;
     }
-    if (isGlass) {
+
+    const isGlass = srcMat.transparent || /glass|canopy|wind/i.test(srcMat.name || '');
+    const isMetal = (srcMat.metalness ?? 0) >= 0.45;
+    let mat: MeshStandardMaterial | MeshPhysicalNodeMaterial = srcMat;
+
+    if (!isGlass) {
+      const phys = new MeshPhysicalNodeMaterial({
+        name: srcMat.name,
+        color: srcMat.color.clone(),
+        map: srcMat.map,
+        normalMap: srcMat.normalMap,
+        normalScale: srcMat.normalScale?.clone(),
+        bumpMap: srcMat.bumpMap ?? (!srcMat.normalMap ? skinMaps.bumpMap : null),
+        bumpScale: !srcMat.normalMap && !srcMat.bumpMap ? 0.008 : srcMat.bumpScale,
+        roughnessMap: srcMat.roughnessMap,
+        metalnessMap: srcMat.metalnessMap,
+        aoMap: srcMat.aoMap,
+        aoMapIntensity: srcMat.aoMapIntensity,
+        emissive: srcMat.emissive.clone(),
+        emissiveMap: srcMat.emissiveMap,
+        emissiveIntensity: srcMat.emissiveIntensity,
+        roughness: srcMat.roughness ?? 0.52,
+        metalness: srcMat.metalness ?? 0.15,
+        side: srcMat.side,
+        envMapIntensity: Math.max(srcMat.envMapIntensity ?? 1, isMetal ? 1.3 : 1.05),
+        clearcoat: isMetal ? 0.14 : 0.24,
+        clearcoatRoughness: isMetal ? 0.34 : 0.30,
+      });
+      // Wet-rain dielectric water film: boosts clearcoat reflectivity and sharpens specular in rain
+      phys.clearcoatNode = mix(float(isMetal ? 0.14 : 0.24), float(0.86), wet);
+      phys.clearcoatRoughnessNode = mix(float(isMetal ? 0.34 : 0.30), float(0.08), wet);
+      mat = phys;
+    } else {
       mat.roughness = Math.min(mat.roughness ?? 0.15, 0.08);
       mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.55);
-    } else if ((mat.metalness ?? 0) >= 0.45) {
-      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.3);
-    } else {
-      mat.envMapIntensity = Math.max(mat.envMapIntensity ?? 1, 1.05);
     }
+
+    if (options.envMap) mat.envMap = options.envMap;
     for (const tex of [mat.map, mat.normalMap, mat.metalnessMap, mat.roughnessMap, mat.bumpMap]) {
       if (tex) tex.anisotropy = options.maxAnisotropy;
     }
     mat.needsUpdate = true;
+    upgraded.set(srcMat, mat);
+    mesh.material = mat;
   });
   return fitted;
 }
@@ -87,11 +126,11 @@ export async function applyHullSkin(hull: Object3D, skinTextures: Record<string,
       }
     }),
   );
-  const updated = new Set<MeshStandardMaterial>();
+  const updated = new Set<MeshStandardMaterial | MeshPhysicalNodeMaterial>();
   hull.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
-    const mat = mesh.material as MeshStandardMaterial;
+    const mat = mesh.material as MeshStandardMaterial | MeshPhysicalNodeMaterial;
     if (updated.has(mat)) return;
     const hit = loaded.get((mat.name || '').toLowerCase());
     if (hit) {

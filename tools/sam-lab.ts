@@ -24,7 +24,7 @@ export function samTrial(typeId: string, altM: number, offsetM: number, seed: nu
   const rng = new Rng(seed);
   const target = {
     id: 'me', pos: { x: offsetM, y: Math.min(s.maxRangeM * 1.15, 60_000), z: altM }, vel: { x: 0, y: -280, z: 0 },
-    q: attitudeFromEuler(0, 0, Math.PI), signatures: spec.signatures ?? null, engine: { power: 0.9, reheat: 0 }, mach: 0.85,
+    q: attitudeFromEuler(Math.PI, 0, 0), signatures: spec.signatures ?? null, engine: { power: 0.9, reheat: 0 }, mach: 0.85,
     gearDown: 0, bayOpen: 0, storesRcsM2: 0, ecmDb: 0, seed: 11,
   };
   let fired = 0, hits = 0, firstLockS = -1;
@@ -35,7 +35,7 @@ export function samTrial(typeId: string, altM: number, offsetM: number, seed: nu
     const dt = 0.04;
     time += dt;
     target.pos.y += target.vel.y * dt;
-    for (const e of sam.step(dt, time, target, ground, [], ENV, () => 0, rng)) {
+    for (const e of sam.step(dt, time, target, ground, [], ENV, () => 0, rng, undefined, spec.damage!)) {
       if (e.kind === 'samLaunch') fired++;
       else if (e.kind === 'samHit') { hits++; if (e.rel) rels.push(Math.hypot(e.rel.x, e.rel.y, e.rel.z)); }
       else miss[e.reason] = (miss[e.reason] ?? 0) + 1;

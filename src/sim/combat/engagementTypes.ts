@@ -77,7 +77,7 @@ export interface CombatTarget {
   /** Active carrier-defense, Soviet interceptor, or RAF Lightning F.6 escort AI. */
   fighterAi?: FighterAiState | null;
   /** Live SAM evasion kinematics for non-fighter blue AI (e.g., BANSHEE SEAD / P-3C / E-3A). */
-  samEvade?: { active: boolean; untilS: number; emitterPos: Vec3; emitterUid: string; breakSign: 1 | -1; nextChaffS: number } | null;
+  samEvade?: { active: boolean; untilS: number; emitterPos: Vec3; emitterUid: string; breakSign: 1 | -1; nextChaffS: number; kind?: 'radar' | 'ir' } | null;
   /** Optional flight-lead target ID for welded-wing Soviet pairs (lead loss causes brief disorientation). */
   elementLeadId?: string;
   /** Flown by an outside pilot (the wingman): the engagement looks after its damage and its fall, but does not move it. */
@@ -133,7 +133,18 @@ export interface MissileInFlight {
   st: MissileFlightState;
   seeker: SensorUnit;
   /** Guidance's own estimate of the line of sight and its turn rate, and the seeker's slowly wandering aiming error. */
-  guide: { u: Vec3 | null; uTruth?: Vec3 | null; omega: Vec3; noise: Vec3 };
+  guide: {
+    u: Vec3 | null;
+    uTruth?: Vec3 | null;
+    uMeas?: Vec3 | null;
+    omega: Vec3;
+    noise: Vec3;
+    lastMode?: string;
+    lastLookCount?: number;
+    aimAgeS?: number;
+    prevTgtVel?: Vec3 | null;
+    tgtAccel?: Vec3;
+  };
   prevPos: Vec3;
   done: boolean;
   outcome: string | null;
@@ -195,6 +206,7 @@ export type CombatEvent =
       impactPos: Vec3;
       damageAdded: number;
       destroyedNow: boolean;
+      physicalOrdnance?: boolean;
     }
   | SamEvent
   | FriendlySamEvent
@@ -208,6 +220,8 @@ export interface CombatSetup {
   stores: CarriedStore[];
   groundAt: (x: number, y: number) => number;
   windAt?: (p: Vec3, t: number) => Vec3;
+  /** Optional ISA temperature offset in kelvin (0 = standard). */
+  deltaT?: number;
   /** The player's jet's flares and chaff. */
   playerCountermeasures?: CountermeasureFit;
   /** Where the player's jet can be hurt (build D1). None: it cannot be hit. */

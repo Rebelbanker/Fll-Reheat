@@ -11,9 +11,9 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Strike Fighters 2 Modern")]
-[assembly: AssemblyProduct("Strike Fighters 2 Modern")]
-[assembly: AssemblyDescription("One-click launcher for Strike Fighters 2 Modern")]
+[assembly: AssemblyTitle("Full Reheat")]
+[assembly: AssemblyProduct("Full Reheat")]
+[assembly: AssemblyDescription("One-click launcher for Full Reheat")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
 
@@ -500,7 +500,7 @@ namespace SF2ModernLauncher
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string distDir = Path.Combine(baseDir, "dist");
                 string distIndex = Path.Combine(distDir, "index.html");
-                string singleHtml = Path.Combine(baseDir, "Play-SF2-Modern.html");
+                string singleHtml = Path.Combine(baseDir, "Play-Full-Reheat.html");
                 string worldDir = Path.Combine(baseDir, "world");
 
                 bool hasDist = File.Exists(distIndex);
@@ -509,12 +509,12 @@ namespace SF2ModernLauncher
                 if (!hasDist && !hasSingle)
                 {
                     MessageBox.Show(
-                        "Could not find the game files next to Play-SF2-Modern.exe.\n\n" +
+                        "Could not find the game files next to Play-Full-Reheat.exe.\n\n" +
                         "Expected either:\n" +
                         "  - dist\\index.html\n" +
-                        "  - Play-SF2-Modern.html\n\n" +
-                        "Run `npm run build` or `npm run play` first, or keep Play-SF2-Modern.exe in the game folder.",
-                        "Strike Fighters 2 Modern",
+                        "  - Play-Full-Reheat.html\n\n" +
+                        "Run `npm run build` or `npm run play` first, or keep Play-Full-Reheat.exe in the game folder.",
+                        "Full Reheat",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -597,8 +597,8 @@ namespace SF2ModernLauncher
                 else
                 {
                     MessageBox.Show(
-                        "Failed to start Strike Fighters 2 Modern:\n\n" + ex.Message,
-                        "Strike Fighters 2 Modern",
+                        "Failed to start Full Reheat:\n\n" + ex.Message,
+                        "Full Reheat",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -636,7 +636,7 @@ namespace SF2ModernLauncher
                 StringBuilder sb = new StringBuilder(len + 1);
                 NativeMethods.GetWindowText(hWnd, sb, sb.Capacity);
                 string title = sb.ToString();
-                if (title.IndexOf("Strike Fighters 2 Modern", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (title.IndexOf("Full Reheat", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     if (NativeMethods.IsIconic(hWnd))
                     {
@@ -683,7 +683,7 @@ namespace SF2ModernLauncher
             Application.SetCompatibleTextRenderingDefault(false);
 
             Form form = new Form();
-            form.Text = "Strike Fighters 2 Modern — Server Running";
+            form.Text = "Full Reheat — Server Running";
             form.ClientSize = new Size(420, 140);
             form.FormBorderStyle = FormBorderStyle.FixedDialog;
             form.MaximizeBox = false;

@@ -11,29 +11,29 @@
     "band": "ir",
     "fovDeg": 2.5,
     "gimbalDeg": 40,
-    "trackRateDegS": 35,
+    "trackRateDegS": 40,
     "memoryS": 0.8,
     "settleS": 0.15,
     "acquireSnr": 1.0,
     "loseSnr": 0.6,
-    "noiseDeg": 0.25,
+    "noiseDeg": 0.18,
     "refRangeM": 12000,
     "ir": {
       "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 1.0 },
       "sunSnr": 40,
       "sunConeDeg": 6,
-      "decoyRejection": 1.5, "flareProofChance": 0.3
+      "decoyRejection": 1.85, "flareProofChance": 0.42
     }
   },
-  "motor": { "propellantKg": 27, "boostThrustN": 10500, "boostTimeS": 5.0, "sustainThrustN": 0, "sustainTimeS": 0 },
+  "motor": { "propellantKg": 27, "boostThrustN": 11200, "boostTimeS": 5.0, "sustainThrustN": 0, "sustainTimeS": 0 },
   "aero": {
     "refAreaM2": 0.0127,
     "cdMach": [[0, 0.5], [0.8, 0.55], [1.0, 0.95], [1.2, 1.05], [2.0, 0.85], [3.0, 0.7]],
-    "maxG": 30,
+    "maxG": 35,
     "cnAlphaPerRad": 25,
     "cnMax": 12
   },
-  "guidance": { "law": "pn", "navGain": 4, "maxFlightS": 60, "minSpeedMs": 150, "reliability": 0.82, "maxTargetG": 8 },
+  "guidance": { "law": "pn", "navGain": 4.2, "maxFlightS": 60, "minSpeedMs": 150, "reliability": 0.93, "maxTargetG": 10, "tauS": 0.14, "apn": true },
   "warhead": {
     "type": "blast-frag",
     "totalMassKg": 9.4,

@@ -1,4 +1,4 @@
-# SF2 Modern: Controls and keyboard map
+# Full Reheat: Controls and keyboard map
 
 Last updated: 2026-12-25. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 

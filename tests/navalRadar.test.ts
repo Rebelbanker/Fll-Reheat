@@ -4,7 +4,7 @@ import { groundContent } from '../src/data/ground';
 import {
   NAVAL_RADAR_SPECS,
   attitudeFromEuler, evaluateShipRadar, horizonDistanceM,
-  type BattleEnvironment, type GroundTarget, type SensedObject,
+  type AtmosphereField, type BattleEnvironment, type GroundTarget, type SensedObject,
 } from '../src/sim';
 
 function makeShip(typeId: string, uid: string, x: number, y: number): GroundTarget {
@@ -61,5 +61,25 @@ describe('Soviet Shipborne Air-Search Radar & Carrier CAP GCI Vectoring', () => 
     expect(obsKiev.blockedBy).toBe('horizon');
     expect(obsKirov.detected).toBe(false);
     expect(obsKirov.blockedBy).toBe('horizon');
+  });
+
+  it('enforces overhead cone of silence and band-specific rain attenuation (VHF vs X-band)', () => {
+    const kiev = makeShip('ship-kiev', 'kiev-1', 0, 0);
+    const overhead = makeTargetObj({ x: 3_000, y: 0, z: 10_000 });
+    expect(evaluateShipRadar(kiev, overhead, FLAT_ENV, () => 0)!.blockedBy).toBe('elevation');
+
+    const stormAir: AtmosphereField = {
+      cloudBands: () => [],
+      cloudExtinctionAt: () => 0,
+      rainMmH: () => 60,
+      rainTopM: () => 12_000,
+      hazeDensity: () => 0,
+    };
+    const stormEnv: BattleEnvironment = { ...FLAT_ENV, air: stormAir };
+    const spoon = makeShip('ewr-spoon-rest', 'ewr-1', 0, 0);
+    const flap = makeShip('sa-10-radar', 'fl-1', 0, 0);
+    const highTgt = makeTargetObj({ x: 100_000, y: 0, z: 10_000, vx: -280 });
+    expect(evaluateShipRadar(spoon, highTgt, stormEnv, () => 0)!.snr).toBeCloseTo(evaluateShipRadar(spoon, highTgt, FLAT_ENV, () => 0)!.snr, 4);
+    expect(evaluateShipRadar(flap, highTgt, stormEnv, () => 0)!.snr).toBeLessThan(evaluateShipRadar(flap, highTgt, FLAT_ENV, () => 0)!.snr * 0.1);
   });
 });

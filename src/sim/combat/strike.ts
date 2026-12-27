@@ -83,7 +83,7 @@ export type StrikeEvent =
   | { kind: 'bombBurst'; time: number; pos: Vec3; weapon: string; buried: boolean; water?: boolean; bomblet?: boolean; hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }>; score: { distM: number; bearingDeg: number; targetName: string } | null; byId?: string }
   /** How a runway stands after an attack: the longest clear strip, and what the aircraft there need. */
   | { kind: 'runwayState'; time: number; uid: string; name: string; cut: boolean; holes: number; clearM: number; needM: number; byId?: string }
-  | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string }
+  | { kind: 'bombDud'; time: number; pos: Vec3; weapon: string; why: string; byId?: string }
   | { kind: 'selfHit'; time: number; kpa: number; fragmentHits: number; destroyed: boolean; distM: number }
   | { kind: 'bay'; time: number; state: 'opening' | 'open' | 'closing' | 'closed' }
   /** `byId` is set when someone other than the player dropped or fired what destroyed it. */
@@ -96,6 +96,7 @@ export interface StrikeHooks {
   emit(e: StrikeEvent): void;
   groundAt(x: number, y: number): number;
   windAt(p: Vec3, t: number): Vec3;
+  deltaT?: number;
   rng: Rng;
   isStationOperable?: (stationId: string) => boolean;
   isBayJammed?: () => boolean;
@@ -462,7 +463,7 @@ export class Strike {
   /** Seconds until a dispenser has to start so that its bomblets fall round the middle of the runway, and how far off to the side they would fall. */
   untilDispense(g: GroundTarget, p: { pos: Vec3; vel: Vec3 }, w: WeaponSpec, modules: number): { inS: number; crossM: number } {
     const v = Math.max(1, Math.hypot(p.vel.x, p.vel.y));
-    const at = forecastImpact(w, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time)?.pos ?? p.pos;
+    const at = forecastImpact(w, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time, 0.05, 120, this.h.deltaT ?? 0)?.pos ?? p.pos;
     const dx = g.pos.x - at.x;
     const dy = g.pos.y - at.y;
     return { inS: (dx * p.vel.x + dy * p.vel.y) / (v * v) - (DISPENSE_S * modules) / 12, crossM: Math.abs(dx * p.vel.y - dy * p.vel.x) / v };
@@ -479,7 +480,7 @@ export class Strike {
 
   /** Where a bomb let go from there, with that velocity, would land (an AI bomber's release sight). */
   forecastFrom(weapon: WeaponSpec, pos: Vec3, vel: Vec3): ImpactForecast | null {
-    return forecastImpact(weapon, pos, vel, this.h.groundAt, this.h.windAt, this.time);
+    return forecastImpact(weapon, pos, vel, this.h.groundAt, this.h.windAt, this.time, 0.05, 120, this.h.deltaT ?? 0);
   }
 
   // ---- The pipper ----
@@ -489,7 +490,7 @@ export class Strike {
     const store = this.selectedId ? this.h.stores().find((c) => c.weapon.id === this.selectedId) : undefined;
     if (!store) return null;
     if (this.cache.id === store.weapon.id && Math.abs(this.cache.at - this.time) < 0.05) return this.cache.value;
-    const v = forecastImpact(store.weapon, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time);
+    const v = forecastImpact(store.weapon, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time, 0.05, 120, this.h.deltaT ?? 0);
     this.cache = { at: this.time, id: store.weapon.id, value: v };
     return v;
   }
@@ -726,7 +727,7 @@ export class Strike {
     const uy = p.vel.y / Math.max(h, 1);
     const from = { x: p.pos.x + ux * run, y: p.pos.y + uy * run, z: p.pos.z + up };
     const vel = { x: ux * v * Math.cos(TOSS_CLIMB_RAD), y: uy * v * Math.cos(TOSS_CLIMB_RAD), z: v * Math.sin(TOSS_CLIMB_RAD) };
-    const hit = forecastImpact(w, from, vel, this.h.groundAt, this.h.windAt, this.time, 0.1);
+    const hit = forecastImpact(w, from, vel, this.h.groundAt, this.h.windAt, this.time, 0.1, 120, this.h.deltaT ?? 0);
     return hit ? run + Math.hypot(hit.pos.x - from.x, hit.pos.y - from.y) : 0;
   }
 
@@ -779,7 +780,7 @@ export class Strike {
       const px = b.st.pos.x;
       const py = b.st.pos.y;
       const pz = b.st.pos.z;
-      stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time));
+      stepBomb(b.st, b.weapon, dt, this.h.windAt(b.st.pos, this.time), this.h.deltaT ?? 0);
       // Paveway II laser-guided bomb: bang-bang proportional steering onto player WSO spot or AI self-lase spot.
       let spot: Vec3 | null;
       if (!b.ownerId || b.buddyLase) spot = this.laserSpot;
@@ -838,7 +839,7 @@ export class Strike {
         at = { x: px + (b.st.pos.x - px) * f, y: py + (b.st.pos.y - py) * f, z: g };
       }
       if (!b.armed) {
-        this.h.emit({ kind: 'bombDud', time: this.time, pos: at, weapon: b.weapon.name, why: b.safe ? 'jettisoned safe' : 'not armed: dropped too low' });
+        this.h.emit({ kind: 'bombDud', time: this.time, pos: at, weapon: b.weapon.name, why: b.safe ? 'jettisoned safe' : 'not armed: dropped too low', ...(b.ownerId ? { byId: b.ownerId } : {}) });
         this.bombs.splice(i, 1);
         continue;
       }

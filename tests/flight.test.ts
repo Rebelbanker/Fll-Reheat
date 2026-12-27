@@ -3,7 +3,8 @@
 // and which are estimated).
 import { describe, expect, it } from 'vitest';
 import {
-  DEG, SIM_DT, Simulation, atmosphere, flatRunwayWorld, makeTakeoffPilot, neutralInput, run, runwayCoords, runwayFrame, startOnRunway,
+  DEG, SIM_DT, Simulation, atmosphere, flatRunwayWorld, groundEffectFactors, makeTakeoffPilot, neutralInput, run,
+  runwayCoords, runwayFrame, startOnRunway, transonicBuffet, windmillingDragAreaM2,
 } from '../src/sim';
 import { FT, loadSpec, loadWorld, runway } from './helpers';
 
@@ -101,6 +102,26 @@ describe('performance in the air', () => {
     };
     expect(roll('liftLeft')).toBeLessThan(-5);
     expect(roll('liftRight')).toBeGreaterThan(5);
+  });
+
+  it('models ground effect, transonic buffet without TSR-2 Mach tuck, windmilling drag, and auto-rudder trim', () => {
+    const geLow = groundEffectFactors(2.2, spec.geometry.spanM);
+    const geHigh = groundEffectFactors(500, spec.geometry.spanM);
+    expect(geLow.inducedScale).toBeLessThan(0.8);
+    expect(geLow.liftScale).toBeGreaterThan(1.05);
+    expect(geHigh).toEqual({ liftScale: 1, inducedScale: 1 });
+
+    expect(spec.aero.cm0Mach).toBeUndefined();
+    expect(transonicBuffet(0.99, 15000)).toBeGreaterThan(0.25);
+    expect(transonicBuffet(0.75, 15000)).toBe(0);
+    expect(windmillingDragAreaM2(spec, 0.8)).toBeGreaterThan(0.2);
+
+    // Engine-out in flight: windmilling adds drag and asymmetric yaw, which assist auto-trims without pedals
+    const sim = airborne(4000, 0.82, 0.8);
+    sim.fx.thrust[1] = 0;
+    run(sim, 6, () => ({ ...neutralInput(), throttle: 0.8, gearDown: false, assist: true }));
+    expect(Math.abs(sim.state.data.beta / DEG)).toBeLessThan(1.5);
+    expect(Math.abs(sim.state.betaInt)).toBeGreaterThan(0.002);
   });
 });
 

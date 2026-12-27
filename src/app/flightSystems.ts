@@ -130,7 +130,14 @@ export class FlightSystems {
     this.steer = s.crashed ? null : this.steering.update(s.pos, this.d.groundAt(s.pos.x, s.pos.y), s.data.weightOnWheels, home, home.ends);
     if (s.time >= this.slowAt) {
       this.slowAt = s.time + 0.25;
-      this.threats = this.threatMap.update(eng.strike.ground, eng.rwr.threats, s.pos, s.data.altitudeAgl, this.d.hidden);
+      this.threats = this.threatMap.update(
+        eng.strike.ground,
+        eng.rwr.threats,
+        s.pos,
+        s.data.altitudeAgl,
+        this.d.hidden,
+        { ecmDb: eng.rwr.activeEcmDb(eng.stores), vel: s.vel },
+      );
       this.voice.step(s.time, {
         s, spec: this.d.spec, damage: eng.playerDamage,
         missile: eng.rwr.threats.some((t) => t.level === 'launch'),

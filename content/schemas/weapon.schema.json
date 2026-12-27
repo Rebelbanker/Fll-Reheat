@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/weapon.schema.json",
+  "$id": "https://full-reheat.example/schemas/weapon.schema.json",
   "title": "Weapon or pod definition (schemaVersion 1)",
   "description": "One weapon, in SI units. Every number must be covered by an entry in 'provenance'. See claude/WEAPONS-PLAN.md section 5.",
   "type": "object",
@@ -301,6 +301,10 @@
             },
             "minAltM": {
               "$ref": "#/$defs/nonneg"
+            },
+            "jamFactor": {
+              "$ref": "#/$defs/nonneg",
+              "description": "How badly active jamming hurts this radar seeker (1 = full jammer strength, lower = better ECCM)."
             }
           }
         }
@@ -406,6 +410,34 @@
         "minSpeedMs": {
           "$ref": "#/$defs/nonneg",
           "description": "Below this speed after the motor burns out the fins can no longer steer it usefully; it self-destructs."
+        },
+        "tauS": {
+          "$ref": "#/$defs/pos",
+          "description": "First-order autopilot and airframe response lag time constant, seconds."
+        },
+        "apn": {
+          "type": "boolean",
+          "description": "Whether guidance uses Augmented Proportional Navigation target-acceleration feedforward."
+        },
+        "loft": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minRangeM",
+            "apexAngleDeg",
+            "diveRangeM"
+          ],
+          "properties": {
+            "minRangeM": {
+              "$ref": "#/$defs/pos"
+            },
+            "apexAngleDeg": {
+              "$ref": "#/$defs/pos"
+            },
+            "diveRangeM": {
+              "$ref": "#/$defs/pos"
+            }
+          }
         }
       }
     },

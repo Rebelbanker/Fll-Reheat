@@ -84,6 +84,8 @@ export interface SeekerObservation {
   blocked: string | null;
   /** Extra tracking angle jitter from low-altitude ground/sea multipath reflections, degrees. */
   multipathDeg?: number;
+  /** Extra tracking angle jitter from active ECM jamming against a radar seeker, degrees. */
+  jamJitterDeg?: number;
   /** Target engine afterburner setting [0..1] for throttle-aware IRCCM flare rejection. */
   irTargetReheat?: number;
   /** Target dry military engine throttle setting [0..1] for throttle-aware IRCCM flare rejection. */
@@ -149,9 +151,9 @@ export function newSeeker(boresight: Vec3, targetId: string | null): SeekerState
   };
 }
 
-/** Tracking jitter for a signal: the spec's figure at the lose threshold, shrinking with the square root of a stronger signal. */
+/** Tracking jitter for a signal: the spec's figure at the lose threshold, shrinking with stronger signal down to a terminal glint floor. */
 export function trackingJitterDeg(spec: SeekerSpec, snr: number): number {
-  return spec.noiseDeg * Math.sqrt(spec.loseSnr / Math.max(snr, spec.loseSnr * 0.05));
+  return spec.noiseDeg * Math.max(0.35, Math.sqrt(spec.loseSnr / Math.max(snr, spec.loseSnr * 0.05)));
 }
 
 /**
@@ -304,8 +306,8 @@ export function stepSeeker(spec: SeekerSpec, s: SeekerState, obs: SeekerObservat
       const k = clamp(dt / 0.25, 0, 1);
       s.rate = add(scale(s.rate, 1 - k), scale(turn, k / Math.max(dt, 1e-6)));
       s.snr = total;
-      const mpDeg = blend.reduce((m, x) => Math.max(m, x.multipathDeg ?? 0), 0);
-      s.jitterDeg = Math.hypot(trackingJitterDeg(spec, total), mpDeg);
+      const extraDeg = blend.reduce((m, x) => Math.max(m, Math.hypot(x.multipathDeg ?? 0, x.jamJitterDeg ?? 0)), 0);
+      s.jitterDeg = Math.hypot(trackingJitterDeg(spec, total), extraDeg);
       if (angleBetween(boresight, s.pointing) > gimbal) {
         setMode(s, 'lost', 'gimbal limit');
         break;

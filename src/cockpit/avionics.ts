@@ -6,7 +6,10 @@
 // they are plausible stand-ins driven by our own flight model, marked as estimates where they invent a number
 // (engine temperatures, nozzle and oil readings).
 
-import { DEG, bodyAxes, clamp, overspeedWarning, type AircraftSpec, type EngineState, type Quat, type SimState, type Vec3 } from '../sim';
+import {
+  DEG, applyTfrRadarShadow, bodyAxes, clamp, overspeedWarning, tfrEffectiveRangeM,
+  type AircraftSpec, type EngineState, type Quat, type SimState, type Vec3,
+} from '../sim';
 
 export const KT = 0.514444;
 export const FT = 0.3048;
@@ -247,6 +250,32 @@ export function terrainProfile(groundAt: (x: number, y: number) => number, s: Si
     out[i] = Math.max(0, groundAt(s.pos.x + sx * dist, s.pos.y + sy * dist));
   }
   return out;
+}
+
+/**
+ * Ku-band TFR terrain profile with line-of-sight radar shadow masking behind ridge crests
+ * and heavy-rain look-ahead range attenuation (`effectiveRangeM`).
+ */
+export function tfrRadarProfile(
+  groundAt: (x: number, y: number) => number,
+  s: SimState,
+  maxRangeM: number,
+  n: number,
+  precip = 0,
+): { raw: Float32Array; masked: Float32Array; shadowed: Uint8Array; effectiveRangeM: number } {
+  const raw = terrainProfile(groundAt, s, maxRangeM, n);
+  const masked = new Float32Array(n);
+  const shadowed = new Uint8Array(n);
+  const effectiveRangeM = Math.min(maxRangeM, tfrEffectiveRangeM(Math.max(s.data.tas, 150), precip));
+  const visCount = Math.max(1, Math.min(n, Math.round((effectiveRangeM / maxRangeM) * n)));
+  const dists = new Float32Array(visCount);
+  for (let i = 0; i < visCount; i++) dists[i] = ((i + 1) / n) * maxRangeM;
+  applyTfrRadarShadow(s.pos.z, dists, raw.subarray(0, visCount), masked.subarray(0, visCount), shadowed.subarray(0, visCount));
+  for (let i = visCount; i < n; i++) {
+    masked[i] = masked[visCount - 1]!;
+    shadowed[i] = 1;
+  }
+  return { raw, masked, shadowed, effectiveRangeM };
 }
 
 /**

@@ -124,7 +124,7 @@ export function reliefNode(r: ReliefInputs): TslVal {
  * these are what the ground shows from 100 to 2000 m up.
  */
 export const HUMP_METRES: Record<(typeof MATERIAL_LAYERS)[number], number> = {
-  basalt: 9, 'black-sand': 0.4, cliff: 0, grass: 1.3, gravel: 1.5, heath: 3.2, 'moss-lava': 10, snow: 0, ice: 0, wetland: 0.5, farmland: 0.15, pahoehoe: 7,
+  basalt: 9, 'black-sand': 0.4, cliff: 0, grass: 0.45, gravel: 0.55, heath: 2.4, 'moss-lava': 9.5, snow: 0, ice: 0, wetland: 0.5, farmland: 0.15, pahoehoe: 7,
 };
 
 /** Size of the two sets of humps (metres) and the distances over which each fades out, before its humps get smaller than a few pixels. */
@@ -176,7 +176,7 @@ export function humpsNode(eastSouth: TslVal, amp: TslVal, depth: TslVal): TslVal
         push.addAssign(n.yz.mul(0.45));
         // |n| makes round swells that meet in clefts; the root keeps the cleft from being a knife cut.
         const soft = sqrt(n.x.mul(n.x).add(0.0025)).toVar();
-        const g = n.yz.mul(n.x.div(soft)).mul(2.2 / set.metres).mul(amp).mul(seen).toVar();
+        const g = n.yz.mul(n.x.div(soft)).mul(1.45 / set.metres).mul(amp).mul(seen).toVar();
         out.addAssign(vec3(g.x.mul(c).sub(g.y.mul(s)), g.x.mul(s).add(g.y.mul(c)), clamp(soft.mul(2.2), 0.0, 1.0).sub(0.5).mul(seen)));
       });
     });

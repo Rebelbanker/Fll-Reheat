@@ -20,20 +20,21 @@ import { closestApproach, flightSpecOf, newMissileFlight, stepMissileFlight } fr
 import { racetrackState, stepFall, tasFromKias, trackLength, type Racetrack } from './targetFlight';
 import { Strike, type StrikePlayer } from './strike';
 import { isIdleBridge } from './bridges';
-import { insideFootprint, isCivilShip, type GroundTarget, type GroundTargetType } from './groundTargets';
+import { insideFootprint, isCivilShip, isTargetObscuredBySmoke, type GroundTarget, type GroundTargetType } from './groundTargets';
 import { AirborneRadar } from '../avionics/radar';
 import { RwrSystem } from '../avionics/rwr';
 import { WsoDirector } from '../avionics/wso';
 import { avoidSamThreatRings, samWarhead, SamDefenseDirector, type HostileSamMissile, type NatoSamIadsContext, type SamIadsContext } from './samSite';
 import { flyAiAirframeWithController, createRunwayAiAirframe, missileLoadEffect, setAirframeStores } from '../ai/airframe';
 import { stallSpeedMs } from '../ai/hands';
+import { missileTtgS } from './dlz';
 import {
   AtcTrafficBoard, baseTrafficInitialPose, createAiBaseTrafficState, createAiLandingState, createAiTakeoffState,
   stepAiBaseTraffic, stepAiLanding, type AiRunwayRef,
 } from '../ai/runwayOps';
 import type { RunwaySpec } from '../world';
 import { QraDirector, type QraBaseConfig } from './qraDirector';
-import { createAiCasState, stepAiCas, type AiCasRole } from './aiCas';
+import { casBombWeaponId, createAiCasState, stepAiCas, type AiCasRole } from './aiCas';
 import { createFighterAi, fighterAiSpecFor, selectFighterTarget, stepFighterAi, type FighterAiState, type FighterTargetCandidate } from './fighterAi';
 import { NAVAL_RADAR_SPECS, NavalRadarNetwork } from './navalRadar';
 import { SovietIads, sovietBranchForFighterId } from './sovietIads';
@@ -104,9 +105,8 @@ const ESCORT_OTHERS_M = 20_000;
 /** A coasting missile can be picked out this far by an AI pilot. Estimated. */
 const AI_COASTING_SEE_M = 1_500;
 
-/** A break counts when it is made inside this time to impact and above this load. Estimated. */
+/** A break counts when it is made inside this time to impact. Estimated. */
 const BREAK_WINDOW_S = 1.5;
-const BREAK_MIN_G = 5;
 
 /** A jet from Kiev counts as landed inside this circle, if nobody is near enough to see it or the fuel is nearly gone. */
 const DECK_CIRCLE_M = 3_500;
@@ -192,6 +192,7 @@ export class Engagement {
   private playerPrev: JetPose | null = null;
   private readonly groundAt: (x: number, y: number) => number;
   private readonly windAt: (p: Vec3, t: number) => Vec3;
+  private readonly deltaT: number;
   private readonly hostileWeapons: ReadonlyMap<string, WeaponSpec>;
   private readonly playerAircraftId: string;
   /** Pilot id for the local player in the battlespace (defaults to `'me'`, parameterizable for multiplayer). */
@@ -227,6 +228,8 @@ export class Engagement {
     this.stores = [...o.stores];
     this.groundAt = o.groundAt;
     this.windAt = o.windAt ?? (() => ({ x: 0, y: 0, z: 0 }));
+    this.deltaT = o.deltaT ?? 0;
+    this.samDefense.deltaT = this.deltaT;
     this.hostileWeapons = o.hostileWeapons ?? new Map();
     this.hostilitiesOpen = o.hostilitiesOpen ?? true;
     this.b.env = { ...this.b.env, windAt: this.windAt };
@@ -282,6 +285,7 @@ export class Engagement {
       },
       groundAt: this.groundAt,
       windAt: this.windAt,
+      deltaT: this.deltaT,
       rng: this.b.rng,
       isStationOperable: (stationId) => isStationOperable(this.playerDamage, stationId),
       isBayJammed: () => Boolean(this.playerDamage?.bayJammed),
@@ -689,7 +693,7 @@ export class Engagement {
    * likelier the harder the turn against what the missile can follow, and much less likely head-on.
    */
   private judgeBreak(m: MissileInFlight, dt: number): void {
-    if (m.breakJudged || m.groundTargetPos || m.weapon.guidance?.maxTargetG === undefined) return;
+    if (this.perfectShots || m.breakJudged || m.groundTargetPos || m.weapon.guidance?.maxTargetG === undefined) return;
     const tgt = this.b.entity(m.seeker.targetId);
     if (!tgt) return;
     const prev = m.tgtPrevVel;
@@ -702,11 +706,12 @@ export class Engagement {
     const range = length(to);
     if (range < 1) return;
     const closing = dot(sub(m.st.vel, tgt.vel), to) / range;
-    if (closing <= 0 || range / closing > BREAK_WINDOW_S || m.tgtG < BREAK_MIN_G) return;
-    m.breakJudged = true;
     const limit = m.weapon.guidance.maxTargetG;
+    if (closing <= 0 || range / closing > BREAK_WINDOW_S || m.tgtG < limit * 0.90) return;
+    m.breakJudged = true;
     const headOn = dot(normalize(tgt.vel), to) / range < -0.7;
-    const chance = (m.tgtG > limit ? 0.85 : Math.min(0.7, (m.tgtG - 3) / limit)) * (headOn ? 0.5 : 1);
+    const over = clamp((m.tgtG - limit * 0.90) / Math.max(0.5, limit * 0.35), 0, 1);
+    const chance = over * 0.65 * (headOn ? 0.5 : 1);
     if (this.shotRng.next() < chance) {
       m.outTurned = true;
       m.seeker.state.mode = 'lost';
@@ -1358,9 +1363,21 @@ export class Engagement {
         const enemySamZones = isBlue
           ? this.samDefense.liveThreatZones(this.strike.ground, this.time)
           : this.samDefense.liveFriendlyThreatZones(this.strike.ground, this.time);
-        // Element partner (a Soviet pair attacks the same target together).
-        const mate = this.targets.find((o) => o.id !== t.id && o.team === t.team && this.alive(o) && o.fighterAi
+        // Element partner (Soviet pair via elementLeadId, or nearest Blue escort wingman inside 35 km for Lightning Grinder coordination).
+        let mate = this.targets.find((o) => o.id !== t.id && o.team === t.team && this.alive(o) && o.fighterAi
           && (o.id === t.elementLeadId || o.elementLeadId === t.id));
+        if (!mate && isBlue && t.fighterAi.escortPlayer) {
+          let bestMateD = 35_000;
+          for (const o of this.targets) {
+            if (o.id === t.id || o.team !== 'blue' || !this.alive(o) || !o.fighterAi?.escortPlayer) continue;
+            const dM = length(sub(o.entity.pos, e.pos));
+            if (dM < bestMateD) { bestMateD = dM; mate = o; }
+          }
+        }
+        const pairRole: 'lead' | 'wing' | null = t.elementLeadId ? 'wing' : mate ? (t.id < mate.id ? 'lead' : 'wing') : null;
+        const mateSpiked = Boolean(
+          mate && this.targets.some((o) => o.team !== mate!.team && this.alive(o) && o.fighterAi?.radarLocked && o.fighterAi.targetId === mate!.id),
+        );
         const mateTargetId = mate?.fighterAi?.targetId ?? null;
         let tgtPos: Vec3 = this.player.pos;
         let tgtVel: Vec3 = this.player.vel;
@@ -1460,6 +1477,9 @@ export class Engagement {
             sunDir: this.b.env.sunDir,
             los: this.b.env.los,
             groundAt: this.groundAt,
+            air: this.b.env.air,
+            decoys: this.b.decoys,
+            fighterQ: e.q,
           });
           if (picked) {
             const c = picked.candidate;
@@ -1602,6 +1622,9 @@ export class Engagement {
             sunDir: this.b.env.sunDir,
             los: this.b.env.los,
             groundAt: this.groundAt,
+            air: this.b.env.air,
+            decoys: this.b.decoys,
+            fighterQ: e.q,
           });
           if (picked) {
             const c = picked.candidate;
@@ -1700,13 +1723,15 @@ export class Engagement {
         }
 
         const useSamThreat = Boolean(threatSam && (!threatMsl || threatSamDist <= threatMslDist * 1.35));
-        const isRadarMissileThreat = useSamThreat || Boolean(threatMsl && threatMsl.weapon.class === 'aam-sarh');
-        const samShooterPos = useSamThreat && threatSam
-          ? (this.strike.ground.find((g) => g.uid === threatSam!.shooterUid)?.pos ?? null)
-          : threatMsl?.weapon.class === 'aam-sarh'
-            ? ((threatMsl.shooterId ? this.targets.find((o) => o.id === threatMsl!.shooterId)?.entity.pos : undefined)
-              ?? (threatMsl.shooterId === PLAYER ? this.player.pos : threatMsl.st.pos))
-            : null;
+        const threatSamIsIr = Boolean(useSamThreat && threatSam && threatSam.spec.guidanceMode === 'ir');
+        const isRadarMissileThreat = (useSamThreat && !threatSamIsIr) || (!useSamThreat && Boolean(threatMsl && threatMsl.weapon.class === 'aam-sarh'));
+        const isIrThreat = threatSamIsIr || (!useSamThreat && Boolean(threatMsl && threatMsl.weapon.class === 'aam-ir'));
+        const samShooterPos = isRadarMissileThreat
+          ? (useSamThreat && threatSam
+            ? (this.strike.ground.find((g) => g.uid === threatSam!.shooterUid)?.pos ?? null)
+            : ((threatMsl?.shooterId ? this.targets.find((o) => o.id === threatMsl!.shooterId)?.entity.pos : undefined)
+              ?? (threatMsl?.shooterId === PLAYER ? this.player.pos : threatMsl?.st.pos ?? null)))
+          : null;
         const playerCountsAsFriendlyFighter = isBlue && playerAlive && this.playerAircraftId !== 'tsr2' && length(sub(this.player.pos, e.pos)) < 20_000;
         const friendsNear = 1 + (playerCountsAsFriendlyFighter ? 1 : 0) + this.targets.filter(
           (o) => o.id !== t.id && o.team === t.team && (o.fighterAi || o.fighterRole) && this.alive(o) && length(sub(o.entity.pos, e.pos)) < 20_000,
@@ -1718,6 +1743,8 @@ export class Engagement {
         // A mortally damaged aircraft is only trying to get away.
         const weaponAvail = mortal && baseAvail ? { ...baseAvail, irOperable: false, bvrOperable: false, gunOperable: false } : baseAvail;
         const hasFlares = carriesDecoy(this.cm, t.id, 'flare') && countermeasuresLeftOf(this.cm, t.id).flare > 0;
+        const bvrWeaponSpec = t.fighterAi.spec.bvrWeaponId ? (this.hostileWeapons.get(t.fighterAi.spec.bvrWeaponId) ?? null) : null;
+        const irWeaponSpec = this.hostileWeapons.get(t.fighterAi.salvoWeaponId ?? t.fighterAi.spec.missileWeaponId) ?? null;
         this.syncFighterStores(t.fighterAi);
         const aiOut = stepFighterAi(t.fighterAi, {
           sweepToward,
@@ -1740,13 +1767,22 @@ export class Engagement {
           sarhMissileInFlight,
           missileThreatClosing: Boolean(threatMsl || threatSam),
           missileThreatPos: useSamThreat ? threatSam!.st.pos : threatMsl ? threatMsl.st.pos : null,
-          missileThreatIsIr: !useSamThreat && threatMsl ? threatMsl.weapon.class === 'aam-ir' : false,
+          missileThreatVel: useSamThreat ? threatSam!.st.vel : threatMsl ? threatMsl.st.vel : null,
+          missileThreatIsIr: isIrThreat,
           missileAlreadyReacted: Boolean(threatMsl || threatSam),
           missileThreatIsSam: isRadarMissileThreat,
           samEmitterPos: samShooterPos,
           samThreatZones: enemySamZones,
           odds: { enemies: knownFighters, friends: friendsNear },
           pairSupport,
+          pairRole,
+          matePos: mate?.entity.pos ?? null,
+          mateMode: mate?.fighterAi?.mode ?? null,
+          mateDefensive: mate?.fighterAi?.mode === 'defensive',
+          mateSpiked,
+          mateDragging: Boolean(mate?.fighterAi && (mate.fighterAi.dragS ?? 0) > 0),
+          bvrWeaponSpec,
+          irWeaponSpec,
           playerContrail: tgtContrail,
           visibilityFrac,
           irVisibilityFrac,
@@ -1766,21 +1802,29 @@ export class Engagement {
           jammers: isBlue ? redJammers : undefined,
           los: this.b.env.los,
           groundAt: this.groundAt,
+          air: this.b.env.air,
+          decoys: this.b.decoys,
+          fighterQ: e.q,
           skill: isBlue ? 1.0 : this.enemySkill,
         });
-        // Rate-limited defensive countermeasures for fighters carrying dispensers (never adds unhistorical dispensers to Yak-38M/MiG-31)
+        // Rate-limited terminal/midgame defensive countermeasures timed by missile ttgS (prevents burning flares/chaff too early)
         if (t.fighterAi.mode === 'defensive' && (threatMsl || threatSam)) {
+          const threatPos = useSamThreat ? threatSam!.st.pos : threatMsl!.st.pos;
+          const threatVel = useSamThreat ? threatSam!.st.vel : threatMsl!.st.vel;
+          const ttgS = missileTtgS(threatPos, threatVel, e.pos, e.vel);
+          const cmGateS = isRadarMissileThreat ? 7.0 : 4.2;
           const nextCm = t.samEvade?.nextChaffS ?? 0;
-          if (this.time >= nextCm) {
+          if (ttgS <= cmGateS && this.time >= nextCm) {
             const kind: DecoyKind = isRadarMissileThreat ? 'chaff' : 'flare';
             this.dispense(t.id, kind);
+            const cadenceS = isRadarMissileThreat ? (ttgS <= 3.0 ? 0.85 : 1.4) : (ttgS <= 2.2 ? 0.65 : 1.1);
             t.samEvade = {
               active: true,
               untilS: this.time + 2.0,
-              emitterPos: samShooterPos ?? (threatSam?.st.pos ?? threatMsl!.st.pos),
+              emitterPos: samShooterPos ?? threatPos,
               emitterUid: threatSam?.shooterUid ?? (threatMsl?.shooterId ?? 'radar'),
               breakSign: t.fighterAi.breakSign,
-              nextChaffS: this.time + 1.8,
+              nextChaffS: this.time + cadenceS,
             };
           }
         }
@@ -1849,11 +1893,15 @@ export class Engagement {
           || t.baseTraffic.phase === 'flare'
         ),
       );
+      const hasRwr = aircraftHasRwr(t.data.id);
+      const seenMissiles = this.cm.get(t.id)?.seen;
       let activeSamHitThreat: HostileSamMissile | null = null;
       const enemySamPool = t.team === 'blue' ? this.samDefense.missiles : this.samDefense.friendlyMissiles;
       if (!onGroundBaseOps) {
         for (const sm of enemySamPool) {
           if (sm.done || sm.targetId !== t.id) continue;
+          const rwrSamAlert = sm.spec.guidanceMode !== 'ir' && hasRwr;
+          if (!rwrSamAlert && !seenMissiles?.has(sm.id)) continue;
           if (length(sub(sm.st.pos, e.pos)) < 28_000) {
             activeSamHitThreat = sm;
             break;
@@ -1865,8 +1913,8 @@ export class Engagement {
         for (const m of this.missiles) {
           if (m.done || (m.team ?? 'blue') === t.team || m.seeker.targetId !== t.id) continue;
           const d = length(sub(m.st.pos, e.pos));
-          const triggerSarh = m.weapon.class === 'aam-sarh' && d < 24_000;
-          const triggerSu25Ir = t.data.id === 'su-25' && m.weapon.class === 'aam-ir' && d < 8_000 && Boolean(this.cm.get(t.id)?.seen.has(m.id));
+          const triggerSarh = m.weapon.class === 'aam-sarh' && d < 24_000 && (hasRwr || Boolean(seenMissiles?.has(m.id)));
+          const triggerSu25Ir = t.data.id === 'su-25' && m.weapon.class === 'aam-ir' && d < 8_000 && Boolean(seenMissiles?.has(m.id));
           if (triggerSarh || triggerSu25Ir) {
             activeRadarAaThreat = m;
             break;
@@ -1883,6 +1931,7 @@ export class Engagement {
           emitterUid: activeSamHitThreat.shooterUid,
           breakSign,
           nextChaffS: t.samEvade?.nextChaffS ?? this.time,
+          kind: activeSamHitThreat.spec.guidanceMode === 'ir' ? 'ir' : 'radar',
         };
       } else if (activeRadarAaThreat) {
         const shooterPos = activeRadarAaThreat.shooterId === PLAYER
@@ -1897,6 +1946,7 @@ export class Engagement {
           emitterUid: activeRadarAaThreat.shooterId ?? 'radar-aa',
           breakSign,
           nextChaffS: t.samEvade?.nextChaffS ?? this.time,
+          kind: activeRadarAaThreat.weapon.class === 'aam-ir' ? 'ir' : 'radar',
         };
       }
 
@@ -1911,13 +1961,14 @@ export class Engagement {
       const trackDisplacement = length(sub(st.pos, e.pos));
 
       if (t.samEvade?.active && this.time <= t.samEvade.untilS) {
-        // Defensive SAM/SARH maneuver: beam 90 deg perpendicular to emitter, descend, switch on the jammer, dispense chaff
+        // Defensive maneuver: beam 90 deg perpendicular to threat, descend, jam vs radar, and dispense flares vs IR or chaff vs radar
         const id = t.data.id;
-        const selfEcmDb = t.data.airframe?.avionics?.jammerDb ?? ((id === 'tu-22m3' || id === 'tu-16k' || id === 'tu-95') ? 7 : 0);
+        const isIrEvade = t.samEvade.kind === 'ir';
+        const selfEcmDb = isIrEvade ? 0 : (t.data.airframe?.avionics?.jammerDb ?? ((id === 'tu-22m3' || id === 'tu-16k' || id === 'tu-95') ? 7 : 0));
         if (selfEcmDb > 0) e.ecmDb = Math.max(e.ecmDb ?? 0, selfEcmDb);
         if (this.time >= t.samEvade.nextChaffS) {
           t.samEvade.nextChaffS = this.time + 1.8;
-          this.dispense(t.id, 'chaff');
+          this.dispense(t.id, isIrEvade ? 'flare' : 'chaff');
         }
         const isTacticalStrike = id === 'tsr2' || id === 'su-25';
         const maxTurnDegS = isTacticalStrike ? 16 : 8;
@@ -2074,6 +2125,8 @@ export class Engagement {
           }
           let handledCas = false;
           if (!handledByBaseOps && t.cas && this.hostilitiesOpen) {
+            const casBombWid = casBombWeaponId(t.cas);
+            const casBombSpec = casBombWid ? this.hostileWeapons.get(casBombWid) : undefined;
             const casRes = stepAiCas(t.cas, { pos: e.pos, vel: e.vel }, {
               team: t.team,
               anchorPos: { x: t.track.px, y: t.track.py },
@@ -2082,6 +2135,7 @@ export class Engagement {
               groundAt: this.groundAt,
               rng: this.b.rng,
               hostilitiesOpen: this.hostilitiesOpen,
+              bombForecast: casBombSpec ? (pos, vel) => this.strike.forecastFrom(casBombSpec, pos, vel) : undefined,
             });
             if (casRes.active) {
               handledCas = true;
@@ -2090,6 +2144,12 @@ export class Engagement {
               e.q = casRes.q;
               e.mach = length(casRes.vel) / atmosphere(Math.max(0, casRes.pos.z)).soundSpeed;
               e.engine = { power: casRes.power * meanThrust, reheat: casRes.reheat };
+              if (casRes.dropBombs) {
+                for (const drop of casRes.dropBombs) {
+                  const wSpec = this.hostileWeapons.get(drop.weaponId);
+                  if (wSpec) this.strike.dropFrom(wSpec, drop.pos, drop.vel, t.id, drop.aimUid, drop.fuze);
+                }
+              }
               if (casRes.attack) {
                 const att = casRes.attack;
                 this.events.push({
@@ -2105,6 +2165,7 @@ export class Engagement {
                   impactPos: att.impactPos,
                   damageAdded: att.damageAdded,
                   destroyedNow: att.destroyedNow,
+                  ...(att.physicalOrdnance ? { physicalOrdnance: true } : {}),
                 });
                 if (att.destroyedNow) {
                   const victim = this.strike.ground.find((g) => g.uid === att.targetUid);
@@ -2250,6 +2311,8 @@ export class Engagement {
       b: this.b,
       events: this.events,
       groundAt: this.groundAt,
+      windAt: this.windAt,
+      deltaT: this.deltaT,
       hitTargetPart: (idx, partId, pts, inc, byPlayer = true, byId) => { this.hitTargetPart(idx, partId, pts, inc, byPlayer, byId); },
       hitPlayerParts: (parts, byId, opts) => {
         const struck = this.hitPlayerParts(parts, byId, opts);
@@ -2594,6 +2657,10 @@ export class Engagement {
     this.storesChanged = true;
     this.events.push({ kind: 'launch', time: this.time, missileId: id, weapon: w.name, stationId: store.station.id, locked });
     this.wso.notifyWeaponRelease(w.class, w.name);
+    if (isSarh) {
+      const tgtEnt = this.b.entity(rail.targetId);
+      if (tgtEnt) this.wso.notifyPlayerMissile('launch-sarh', { targetName: tgtEnt.name, rangeM: length(sub(tgtEnt.pos, pos)) });
+    }
     this.setupRail();
     if (!this.rail) this.selected = this.airToAir().find((x) => x.id === this.selected)?.id ?? null;
     return { ok: true, message: `${w.name} away${locked ? '' : ' (no lock)'}` };
@@ -2614,6 +2681,39 @@ export class Engagement {
 
     const tgt = this.resolveAgMissileTarget(store.weapon);
     if (!tgt) return { ok: false, message: this.wso.status.weaponLock.cueText || 'WSO needs a target designated (press E or Tab)' };
+
+    const me = this.b.entity(PLAYER)!;
+    const w = store.weapon;
+    const aimPos: Vec3 = {
+      x: tgt.pos.x,
+      y: tgt.pos.y,
+      z: tgt.pos.z + (w.class === 'ashm' ? Math.max(1.5, Math.min(9, tgt.type.sizeM[2] * 0.25)) : Math.max(2, tgt.type.sizeM[2] * 0.5)),
+    };
+    const dVec = sub(aimPos, me.pos);
+    const R = length(dVec);
+    if (w.class === 'agm-tv') {
+      if (R > 16_000) return { ok: false, message: 'Maverick out of range (> 8.6 NM)' };
+      const body = qRotateInv(me.q, normalize(dVec));
+      const offDeg = Math.acos(clamp(body.x, -1, 1)) / DEG;
+      if (offDeg > 30) return { ok: false, message: 'Maverick: point nose within 30° of target' };
+      if (this.b.env.los && !lineOfSight(this.b.env.los, me.pos, aimPos, { k: K_OPTICAL }).clear) {
+        return { ok: false, message: 'Maverick: terrain blocks seeker line of sight' };
+      }
+      if (transmission(this.b.env.air, me.pos, aimPos, 'ir').t < 0.08) {
+        return { ok: false, message: 'Maverick: cloud blocks IR seeker' };
+      }
+      if (isTargetObscuredBySmoke(tgt, this.strike.ground) && R > 4_500) {
+        return { ok: false, message: 'Maverick: target obscured by smoke' };
+      }
+    } else if (w.class === 'agm-arm') {
+      const maxArmRangeM = w.seeker?.radar?.maxRangeM ?? 93_000;
+      if (R > maxArmRangeM) return { ok: false, message: 'ALARM target out of range' };
+    } else if (w.class === 'ashm') {
+      if (tgt.type.kind !== 'ship' || tgt.type.faction === 'nato' || isCivilShip(tgt)) {
+        return { ok: false, message: 'Sea Eagle requires a hostile warship target' };
+      }
+      if (R > 110_000) return { ok: false, message: 'Sea Eagle target out of range (> 59 NM)' };
+    }
 
     // Internal bay Sea Eagle launch: automatically open the bomb bay doors, launch once open, and close them automatically afterward.
     if (store.station.kind === 'bay' && this.strike.bayDoor < 0.95) {
@@ -2660,7 +2760,8 @@ export class Engagement {
     }
     if (w.class === 'agm-arm') {
       const cand = byUid(lock.targetUid) ?? byUid(this.strike.designatedUid);
-      if (!cand || cand.type.id === 'sa-13-telar' || (cand.type.kind !== 'radar' && cand.type.kind !== 'sam' && cand.type.kind !== 'ship')) {
+      const validShip = Boolean(cand && cand.type.kind === 'ship' && cand.type.faction !== 'nato' && !isCivilShip(cand) && NAVAL_RADAR_SPECS[cand.type.id]);
+      if (!cand || cand.type.id === 'sa-13-telar' || (cand.type.kind !== 'radar' && cand.type.kind !== 'sam' && !validShip)) {
         return null;
       }
       return cand;
@@ -2826,10 +2927,10 @@ export class Engagement {
     const samMissiles = [
       ...this.samDefense.missiles
         .filter((m) => !m.done)
-        .map((m) => ({ id: m.id, team: 'red' as const, targetId: m.targetId, pos: m.st.pos, ageS: m.st.t })),
+        .map((m) => ({ id: m.id, team: 'red' as const, targetId: m.targetId, pos: m.st.pos, vel: m.st.vel, ageS: m.st.t, isIr: m.spec.guidanceMode === 'ir' })),
       ...this.samDefense.friendlyMissiles
         .filter((m) => !m.done)
-        .map((m) => ({ id: m.id, team: 'blue' as const, targetId: m.targetId, pos: m.st.pos, ageS: m.st.t })),
+        .map((m) => ({ id: m.id, team: 'blue' as const, targetId: m.targetId, pos: m.st.pos, vel: m.st.vel, ageS: m.st.t, isIr: m.spec.guidanceMode === 'ir' })),
     ];
     stepAiCrews({
       targets: this.targets, missiles: this.missiles, samMissiles, cm: this.cm, b: this.b, events: this.events,
@@ -2893,7 +2994,7 @@ export class Engagement {
     seeker.ignoresDecoys = shot.flareProof;
     this.missiles.push({
       id, weapon: w, defect: shot.defect, stationId: `pylon-${team}`, team, shooterId: shooter.id, shooterName: shooter.data.name, fs, st, seeker,
-      guide: { u: toTgt, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } },
+      guide: { u: null, omega: { x: 0, y: 0, z: 0 }, noise: { x: 0, y: 0, z: 0 } },
       prevPos: { ...pos }, done: false, outcome: null, closestM: Infinity, fuzeAtS: null, fooledBy: null, illuminationLostS: 0,
     });
     // Only warn the player about hostile missile launches actually aimed at the player (never distant AI-vs-AI shots!)
@@ -3140,10 +3241,20 @@ export class Engagement {
       e.pos = { ...m.st.pos };
       e.vel = { ...m.st.vel };
       e.q = velocityAttitude(m.st.vel);
-      // Every step in the last two seconds before it reaches the target.
+      // Every step in the last two seconds before it reaches the target; pause autonomous radar looks when SARH illumination is lost.
       const tgt = this.b.entity(m.seeker.targetId);
       const ttg = tgt ? length(sub(tgt.pos, m.st.pos)) / Math.max(m.st.speedMs, 1) : Infinity;
-      m.seeker.everyTicks = ttg < 2 ? 1 : SEEKER_EVERY;
+      if (m.weapon.class === 'aam-sarh') {
+        const sarhIllum = firedByAi(m)
+          ? (() => {
+            const shooter = m.shooterId ? this.targets.find((t) => t.id === m.shooterId) : undefined;
+            return Boolean(shooter && this.alive(shooter) && aiIlluminating(shooter, m.seeker.targetId));
+          })()
+          : this.radar.isIlluminating(m.seeker.targetId);
+        m.seeker.everyTicks = sarhIllum ? (ttg < 2 ? 1 : SEEKER_EVERY) : 999_999;
+      } else {
+        m.seeker.everyTicks = ttg < 2 ? 1 : SEEKER_EVERY;
+      }
     }
     this.b.step(dt);
     // Step live hostile Soviet SAM batteries & naval air-defence missiles (when enabled for campaign sorties).
@@ -3269,11 +3380,13 @@ export class Engagement {
           locking: lockingPlayer,
           launching: launchingSarh && lockingPlayer,
           maxRangeM: rdr.maxRangeM,
+          fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }),
+          fovDeg: rdr.fovDeg,
         };
       }
       if (t.data.id === 'a-50') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: 'A50', locking: false, launching: false, maxRangeM: 280_000 };
-      if (t.data.id === 'tu-22m3') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '22', locking: false, launching: false, maxRangeM: 120_000 };
-      if (t.data.id === 'tu-95') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '95', locking: false, launching: false, maxRangeM: 140_000 };
+      if (t.data.id === 'tu-22m3') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '22', locking: false, launching: false, maxRangeM: 120_000, fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }), fovDeg: 60 };
+      if (t.data.id === 'tu-95') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '95', locking: false, launching: false, maxRangeM: 140_000, fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }), fovDeg: 60 };
       if (t.data.id === 'ka-27') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: 'HD', locking: false, launching: false, maxRangeM: 65_000 };
       return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: null };
     });
@@ -3385,6 +3498,20 @@ export class Engagement {
 
     this.stepAgBayLaunches();
     for (const m of this.missiles) if (!m.done) this.stepMissile(m, dt);
+    // Warn WSO if an active player SARH shot's illuminated target approaches radar gimbal limits during BVR crank
+    const sarhMaxOffDeg = this.radar.profile.spec.gimbalDeg - 8;
+    const myNose = qRotate(this.player.q, { x: 1, y: 0, z: 0 });
+    for (const m of this.missiles) {
+      if (m.done || m.team === 'red' || (m.shooterId && m.shooterId !== PLAYER) || m.weapon.class !== 'aam-sarh') continue;
+      const tEnt = m.seeker.targetId ? this.b.entity(m.seeker.targetId) : undefined;
+      if (!tEnt) continue;
+      const d = sub(tEnt.pos, this.player.pos);
+      const lenD = length(d);
+      if (lenD > 1 && Math.acos(clamp(dot(myNose, d) / lenD, -1, 1)) / DEG >= sarhMaxOffDeg) {
+        this.wso.notifyPlayerMissile('gimbal-warn', { targetName: tEnt.name });
+        break;
+      }
+    }
     for (let i = this.missiles.length - 1; i >= 0; i--) {
       if (this.missiles[i]!.done) {
         this.b.remove(this.missiles[i]!.id);
@@ -3411,9 +3538,12 @@ export class Engagement {
 
   private updateAgTarget(m: MissileInFlight): GroundTarget | null {
     const los = this.b.env.los;
+    const isTv = m.weapon.class === 'agm-tv';
     const inView = (g: GroundTarget): boolean =>
-      !los || lineOfSight(los, m.st.pos, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) }, { k: K_RADAR }).clear;
-    return updateAgMissileTarget(m, this.strike.ground, (uid) => this.samDefense.isSuppressed(uid, this.time), inView);
+      !los || lineOfSight(los, m.st.pos, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) }, { k: isTv ? K_OPTICAL : K_RADAR }).clear;
+    const irClear = (g: GroundTarget): boolean =>
+      transmission(this.b.env.air, m.st.pos, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(1.5, g.type.sizeM[2] * 0.45) }, 'ir').t >= 0.08;
+    return updateAgMissileTarget(m, this.strike.ground, (uid) => this.samDefense.isSuppressed(uid, this.time), inView, irClear);
   }
 
   private guidanceCommand(m: MissileInFlight, dt: number): Vec3 {
@@ -3422,6 +3552,7 @@ export class Engagement {
       m, dt, groundAt: this.groundAt, targets: this.targets,
       isAlive: (t) => this.alive(t),
       isPlayerRadarIlluminating: (targetId) => Boolean(targetId && this.radar.isIlluminating(targetId)),
+      targetPos: targetEnt ? targetEnt.pos : null,
       targetVel: targetEnt ? targetEnt.vel : null,
       rng: this.b.rng,
     });
@@ -3439,7 +3570,7 @@ export class Engagement {
     if (m.outTurned && m.seeker.state.mode !== 'lost') m.seeker.state.mode = 'lost';
     const cmd = this.guidanceCommand(m, dt);
     m.prevPos = { ...m.st.pos };
-    stepMissileFlight(m.fs, m.st, cmd, this.windAt(m.st.pos, this.time), dt);
+    stepMissileFlight(m.fs, m.st, cmd, this.windAt(m.st.pos, this.time), dt, this.deltaT);
     const w = m.weapon;
     const armed = m.st.t >= (w.fuze?.armingS ?? 0.5);
     // Air-to-surface missile impact / proximity detonation against its ground/sea target.
@@ -3495,6 +3626,9 @@ export class Engagement {
       if (armed && (directHit || m.st.pos.z <= ground + 1)) {
         const sapBuried = directHit && w.fuze?.type === 'impact-delay';
         if (w.warhead) this.strike.burstWarhead({ ...m.st.pos, z: Math.max(m.st.pos.z, ground + 0.5) }, w.name, w.warhead, sapBuried, this.strikePlayer(), firedByAi(m) ? m.shooterId : undefined);
+        if (!firedByAi(m) && directHit) {
+          this.wso.notifyPlayerMissile('splash', { targetName: m.groundTargetName });
+        }
         m.done = true;
         m.outcome = directHit ? 'hit' : 'impact';
         return;
@@ -3519,15 +3653,20 @@ export class Engagement {
       if (!alarmLoitering && !m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
       return;
     }
-    // An AI aircraft's SARH missile needs its radar held on the target all the way (the player's own is checked by his radar).
-    if (firedByAi(m) && m.weapon.class === 'aam-sarh') {
-      const shooter = m.shooterId ? this.targets.find((t) => t.id === m.shooterId) : undefined;
-      const shooterAlive = Boolean(shooter && this.alive(shooter));
-      const illuminating = Boolean(shooterAlive && aiIlluminating(shooter!, m.seeker.targetId));
+    // Every SARH missile (player or AI) needs continuous shooter STT radar illumination on its target.
+    if (m.weapon.class === 'aam-sarh') {
+      const fromAi = firedByAi(m);
+      const shooter = fromAi && m.shooterId ? this.targets.find((t) => t.id === m.shooterId) : undefined;
+      const shooterAlive = fromAi ? Boolean(shooter && this.alive(shooter)) : true;
+      const illuminating = fromAi
+        ? Boolean(shooterAlive && aiIlluminating(shooter!, m.seeker.targetId))
+        : this.radar.isIlluminating(m.seeker.targetId);
       if (illuminating) {
         m.illuminationLostS = 0;
       } else {
         m.illuminationLostS = (m.illuminationLostS ?? 0) + dt;
+        m.seeker.state.mode = 'memory';
+        m.seeker.state.reason = 'illumination lost';
         const maxCoastS = shooterAlive ? Math.min(2.4, w.seeker?.memoryS ?? 2.4) : 0.6;
         if (m.illuminationLostS >= maxCoastS) {
           m.seeker.state.mode = 'lost';
@@ -3642,21 +3781,8 @@ export class Engagement {
     const midPos = scale(add(m.prevPos, m.st.pos), 0.5);
     const midGnd = Math.max(this.groundAt(midPos.x, midPos.y), 0);
     if (m.st.pos.z <= ground || midPos.z <= midGnd) return this.end(m, 'hit the ground');
-    // BAe ALARM parachute-retarded loiter: when emitter blinks dark after motor burnout, hang aloft on chute (up to 95 s) waiting for radar restart
-    const alarmLoitering = m.weapon.class === 'agm-arm' && m.seeker.state.mode === 'memory' && !m.st.motorOn;
-    if (alarmLoitering) {
-      const hSpd = Math.hypot(m.st.vel.x, m.st.vel.y);
-      if (hSpd > 35) {
-        const scH = 35 / hSpd;
-        m.st.vel.x *= scH;
-        m.st.vel.y *= scH;
-      }
-      m.st.vel.z = Math.max(m.st.vel.z, -22);
-      m.st.speedMs = length(m.st.vel);
-    }
-    const maxFlightLimit = alarmLoitering ? Math.max(m.fs.maxFlightS, 95) : m.fs.maxFlightS;
-    if (m.st.t > maxFlightLimit) return this.end(m, 'ran out of time and self-destructed');
-    if (!alarmLoitering && !m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
+    if (m.st.t > m.fs.maxFlightS) return this.end(m, 'ran out of time and self-destructed');
+    if (!m.st.motorOn && m.st.speedMs < m.fs.minSpeedMs) return this.end(m, 'ran out of speed and self-destructed');
   }
 
   private burst(m: MissileInFlight, pos: Vec3, primary: CombatTarget, direct: boolean, partId: string | null, missM: number): void {
@@ -3691,6 +3817,7 @@ export class Engagement {
       }
     }
     this.events.push({ kind: 'burst', time: this.time, missileId: m.id, pos, targetId: primary.id, targetName: primary.data.name, missM, direct, hits, killed, cause, byPlayer });
+    if (byPlayer && !killed) this.wso.notifyPlayerMissile('splash', { targetName: primary.data.name });
     m.done = true;
     m.outcome = killed ? 'kill' : 'hit';
   }
@@ -3699,6 +3826,9 @@ export class Engagement {
     m.done = true;
     m.outcome = reason;
     const byPlayer = !m.shooterId || m.shooterId === PLAYER;
+    if (byPlayer) {
+      this.wso.notifyPlayerMissile('miss', { targetName: m.groundTargetName, wasSarh: m.weapon.class === 'aam-sarh' });
+    }
     if (m.shooterId && reason.startsWith('intercepted')) {
       this.report({ ownerId: m.shooterId, kind: 'intercepted', name: m.groundTargetName ?? 'target', weapon: m.weapon.name });
     }

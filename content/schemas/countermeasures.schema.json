@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/countermeasures.schema.json",
+  "$id": "https://full-reheat.example/schemas/countermeasures.schema.json",
   "title": "An aircraft's flares and chaff",
   "description": "Used inside aircraft and target files (build CM1). Dispensers hold cartridges from content/countermeasures/; a target's crew decides when to use them. Positions are [forward, right, down] metres from the aircraft's reference point.",
   "type": "object",

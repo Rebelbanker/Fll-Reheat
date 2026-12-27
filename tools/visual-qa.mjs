@@ -1,4 +1,4 @@
-// Automated Visual QA ("AI Eyes") screenshot harness for Strike Fighters 2 Modern.
+// Automated Visual QA ("AI Eyes") screenshot harness for Full Reheat.
 // Captures a deterministic matrix of key views from the built dist/ bundle in headless Chrome,
 // fails on any runtime/WebGL/console error, and prints absolute PNG paths for direct visual inspection.
 //

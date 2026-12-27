@@ -23,11 +23,11 @@
     "vortexLift": [[0, 2.0], [0.9, 2.0], [1.4, 0]],
     "alphaStallDeg": 27,
     "stallBlendDeg": 2.5,
-    "cd0": [[0, 0.0118], [0.6, 0.0122], [0.85, 0.0132], [0.95, 0.0168], [1.05, 0.026], [1.2, 0.029], [1.35, 0.034], [1.5, 0.036], [1.7, 0.035], [2.0, 0.031], [2.4, 0.027], [3.0, 0.026]],
+    "cd0": [[0, 0.0142], [0.6, 0.0146], [0.85, 0.0156], [0.95, 0.0182], [1.05, 0.026], [1.2, 0.029], [1.35, 0.034], [1.5, 0.036], [1.7, 0.035], [2.0, 0.031], [2.4, 0.027], [3.0, 0.026]],
     "inducedK": [[0, 0.185], [0.8, 0.195], [0.9, 0.2], [1.05, 0.24], [1.3, 0.26], [1.8, 0.285], [2.4, 0.3]],
     "highAlpha": { "buffetDeg": [12, 18], "departDeg": [18, 25], "spinRateDegPerS": 55, "spinPitchUp": 0.12, "fullEnvelopeExtraDeg": 5 },
     "flapBlow": { "idle": 0.8, "full": 1.2 },
-    "inducedHard": { "fromCl": 0.3, "k": 0.5 },
+    "inducedHard": { "fromCl": 0.42, "k": 0.5 },
     "cdGear": 0.02,
     "flaps": [
       { "name": "UP", "dCl": 0, "dCd": 0, "kInduced": 0.08, "dCm": 0, "thrustLoss": 0 },
@@ -64,13 +64,14 @@
     "inletTempFadeStartK": 446,
     "inletTempFadeEndK": 466,
     "inletTempFadeFloor": 0.2,
-    "sfcMachFactor": [[0, 1.0], [0.9, 1.0], [2.0, 1.4], [3.0, 1.5]],
+    "maxDeltaT2": 2.8,
+    "sfcMachFactor": [[0, 1.0], [0.5, 1.13], [0.9, 1.26], [1.2, 1.37], [2.0, 1.63], [3.0, 1.85]],
     "heatSoak": { "soakStartK": 427, "refTempK": 456, "budgetMinutes": 5, "heatExponent": 1, "coolTimeConstantS": 300, "limiterDropK": 37, "warnFromHeat": 0, "releaseHeat": 0.5 },
     "spoolUpS": 3.0,
     "spoolDownS": 1.5,
     "reheatLightS": 1.2,
-    "sfcDry": 0.000018,
-    "sfcReheat": 0.000052,
+    "sfcDry": 0.0000238,
+    "sfcReheat": 0.0000605,
     "militaryDetent": 0.8,
     "reheatDetent": 0.85,
     "machLimiter": 2.35
@@ -574,12 +575,12 @@
     {
       "fields": ["aero.cd0", "aero.inducedK"],
       "status": "estimated",
-      "note": "What-if 1980s drag. Alex's direction (2026-11-19): the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. A commit of 2026-11-27 cut supersonic zero-lift drag by up to 45 percent, which allowed dry flight at about Mach 2.3; Alex chose to restore the supercruise limit (2026-12-04, option A: realistic drag). Zero-lift drag only: below Mach 0.95 the low values of 2026-11-27 are kept (so subsonic range is unchanged), from Mach 1.05 to 1.35 it rises to 0.026 to 0.034, peaks at 0.036 at Mach 1.5 and falls to 0.031 at Mach 2 and 0.027 at Mach 2.4. Induced drag and lift were not changed. Checked in the sim on a standard day: dry level top speed Mach 1.19 on the deck, 1.23 at 3,000 m, 1.27 at 6,000 m and 1.30 at 9,000 and 11,000 m (about 31 t); dry thrust stays below 93 percent of drag everywhere above Mach 1.45, even at 26 t. Full reheat still reaches Mach 2.35. Clean, 900 knots indicated on the deck now needs reheat (dry reaches about 785 knots). Mach 2 cruise range is about 1,500 to 2,000 km. No published TSR-2 drag data exists."
+      "note": "What-if 1980s drag. Alex's direction (2026-11-19): the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. A commit of 2026-11-27 cut supersonic zero-lift drag by up to 45 percent, which allowed dry flight at about Mach 2.3; Alex chose to restore the supercruise limit (2026-12-04, option A: realistic drag). Above Mach 1.05 supersonic cd0 rises to 0.026-0.036 at Mach 1.5 and settles at 0.031 at Mach 2 and 0.027 at Mach 2.4; subsonic cd0 (0.0142-0.0156 up to Mach 0.85) reflects a real thin-delta strike airframe (~8.4-9.0 clean L/D). Checked in the sim on a standard day: dry level top speed Mach 1.19 on the deck, 1.23 at 3,000 m, 1.27 at 6,000 m and 1.29 at 9,000-11,000 m (32 t). Full reheat still reaches Mach 2.35 at height and 900 KIAS on the deck. No published TSR-2 drag data exists."
     },
     {
       "fields": ["aero.clAlphaPerRad", "aero.vortexLift", "aero.inducedHard", "aero.flapBlow", "aero.highAlpha", "aero.flaps"],
       "status": "estimated",
-      "note": "Build fh3 (2026-12-23), ADR-050. Lift slope of a 60 degree delta of aspect ratio 2 plus vortex lift that grows with the square of the angle of attack; extra drag above a wing lift coefficient of 0.3; blown flap lift 0.80 for take-off and 0.95 for landing at medium power, times flapBlow (0.8 at idle to 1.2 at full dry power, ADR-067), because the flaps are fed with compressor air. Chosen so the final approach at 140 to 150 kt is about 9 degrees angle of attack, take-off is near 160 kt, and hard turns cost speed. highAlpha (ADR-051): no TSR-2 figures were found; the angles are chosen after how the F-111 and Tornado are described, milder because of the delta wing and large all-moving tail. Straight-line speed and range figures are unchanged."
+      "note": "Build fh3 (2026-12-23), ADR-050. Lift slope of a 60 degree delta of aspect ratio 2 plus vortex lift that grows with the square of the angle of attack; extra drag above a wing lift coefficient of 0.42 (keeping high-altitude subsonic cruise up to 42,600 ft clean while preserving combat-turn energy bleed); blown flap lift 0.80 for take-off and 0.95 for landing at medium power, times flapBlow (0.8 at idle to 1.2 at full dry power, ADR-067), because the flaps are fed with compressor air. Chosen so the final approach at 140 to 150 kt is about 9 degrees angle of attack, take-off is near 160 kt, and hard turns cost speed. highAlpha (ADR-051): no TSR-2 figures were found; the angles are chosen after how the F-111 and Tornado are described, milder because of the delta wing and large all-moving tail."
     },
     {
       "fields": ["aero.*"],
@@ -589,7 +590,7 @@
     {
       "fields": ["propulsion.*"],
       "status": "estimated",
-      "note": "Idle fraction, spool times and fuel flow are generic afterburning turbojet values (specific fuel consumption about 0.85 lb/lbf/h dry and 2.2 lb/lbf/h with reheat). Detents are a sim convention."
+      "note": "Idle fraction, spool times and fuel flow are calibrated to straight afterburning turbojet Olympus 22R / Mk 320 figures: sea-level static specific fuel consumption 0.840 lb/lbf/h dry (0.0000238 kg/N/s) and 2.136 lb/lbf/h full reheat (0.0000605 kg/N/s). Detents are a sim convention; maxDeltaT2 (2.80) models the compressor-case structural pressure cap at extreme sea-level overspeed without affecting high-altitude flight."
     },
     {
       "fields": ["propulsion.intakeRecovery"],
@@ -610,7 +611,7 @@
     {
       "fields": ["propulsion.sfcMachFactor"],
       "status": "estimated",
-      "note": "Concorde's Olympus 593 burned 1.195 lb/lbf/h at Mach 2 cruise against 1.39 at sea level with reheat (engine data sheet). The dry sea-level sim value is about 0.85, so 1.4 times at Mach 2."
+      "note": "Isothermal ram-drag SFC rise with Mach (1.00 static -> 1.13 at M0.5 -> 1.26 at M0.9 -> 1.63 at M2.0). Combined with the Brayton sqrt(theta) ambient temperature term (0.867 in the stratosphere) in engine.ts, 0.840 lb/lbf/h SLS dry becomes 1.191 lb/lbf/h dry at 51,000 ft Mach 2.02, matching Concorde's Olympus 593 anchor (1.195 lb/lbf/h)."
     },
     {
       "fields": ["propulsion.heatSoak.budgetMinutes"],

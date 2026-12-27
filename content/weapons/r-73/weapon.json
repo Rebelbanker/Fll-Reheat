@@ -24,24 +24,24 @@
     "settleS": 0.14,
     "acquireSnr": 1.0,
     "loseSnr": 0.6,
-    "noiseDeg": 0.25,
+    "noiseDeg": 0.38,
     "refRangeM": 9500,
     "ir": {
       "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 0.85 },
       "sunSnr": 42,
       "sunConeDeg": 7,
-      "decoyRejection": 1.25, "flareProofChance": 0.35
+      "decoyRejection": 1.05, "flareProofChance": 0.18
     }
   },
   "motor": { "propellantKg": 26, "boostThrustN": 12500, "boostTimeS": 3.8, "sustainThrustN": 0, "sustainTimeS": 0 },
   "aero": {
     "refAreaM2": 0.0227,
     "cdMach": [[0, 0.52], [0.8, 0.58], [1.0, 0.98], [1.2, 1.05], [2.0, 0.88], [2.8, 0.76]],
-    "maxG": 32,
+    "maxG": 28,
     "cnAlphaPerRad": 28,
     "cnMax": 14
   },
-  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 30, "minSpeedMs": 165, "reliability": 0.8, "maxTargetG": 11 },
+  "guidance": { "law": "pn", "navGain": 3.7, "maxFlightS": 30, "minSpeedMs": 165, "reliability": 0.72, "maxTargetG": 8.5, "tauS": 0.24 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 7.4,

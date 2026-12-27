@@ -1,4 +1,4 @@
-// Procedural Web Audio soundscape (zero external audio files, 100% self-contained in Play-SF2-Modern.html):
+// Procedural Web Audio soundscape (zero external audio files, 100% self-contained in Play-Full-Reheat.html):
 //  - Continuous twin-jet turbine whine + exhaust roar + afterburner light-off thump & crackling reheat
 //  - Dynamic pressure (q) cockpit wind rush, high-AoA/low-level buffet rumble, runway rolling rumble, G-suit strain
 //  - Sidewinder IR seeker growl & lock tone, M61A1 Vulcan cannon brrrt, missile launch, bomb clunk, chaff/flare pops,

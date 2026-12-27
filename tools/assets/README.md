@@ -1,6 +1,6 @@
 # Outside textures and models (Build C1)
 
-Every texture or model that SF2 Modern did not make itself comes in through `register.json`, one entry per asset.
+Every texture or model that Full Reheat did not make itself comes in through `register.json`, one entry per asset.
 The project's licence rules: CC0 first, CC BY 4.0 with credit, nothing whose licence forbids sharing the raw files
 (no Megascans/Fab, Textures.com, TurboSquid or "free for games" licences, nothing taken from another game).
 

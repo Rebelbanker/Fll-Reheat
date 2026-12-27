@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/aircraft.schema.json",
+  "$id": "https://full-reheat.example/schemas/aircraft.schema.json",
   "title": "Aircraft definition (schemaVersion 1)",
   "description": "One aircraft, in SI units. Body axes: x forward, y right, z down. Every number must be covered by an entry in 'provenance' saying whether it is cited from a source or estimated.",
   "type": "object",
@@ -316,6 +316,9 @@
         "cm0": {
           "$ref": "#/$defs/num"
         },
+        "cm0Mach": {
+          "$ref": "#/$defs/table"
+        },
         "cmAlphaPerRad": {
           "$ref": "#/$defs/table"
         },
@@ -435,6 +438,9 @@
         },
         "inletTempFadeFloor": {
           "$ref": "#/$defs/frac"
+        },
+        "maxDeltaT2": {
+          "$ref": "#/$defs/pos"
         },
         "sfcMachFactor": {
           "$ref": "#/$defs/table"
@@ -960,10 +966,10 @@
       }
     },
     "signatures": {
-      "$ref": "https://sf2-modern.example/schemas/signatures.schema.json"
+      "$ref": "https://full-reheat.example/schemas/signatures.schema.json"
     },
     "countermeasures": {
-      "$ref": "https://sf2-modern.example/schemas/countermeasures.schema.json"
+      "$ref": "https://full-reheat.example/schemas/countermeasures.schema.json"
     },
     "visual": {
       "type": "object",
@@ -1091,7 +1097,7 @@
       }
     },
     "damage": {
-      "$ref": "https://sf2-modern.example/schemas/damage.schema.json"
+      "$ref": "https://full-reheat.example/schemas/damage.schema.json"
     },
     "avionics": {
       "type": "object",

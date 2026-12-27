@@ -1,6 +1,6 @@
 import type { AircraftSpec, FlapSetting } from './aircraft';
 import type { AirState } from './atmosphere';
-import { DEG, Vec3, clamp } from './vec';
+import { DEG, Vec3, clamp, smoothstep } from './vec';
 import { lookup } from './tables';
 import { partsDrag, partsLift, partsPitchMoment } from './aeroParts';
 
@@ -32,6 +32,8 @@ export interface AeroInput {
   extraCd0?: number;
   /** Optional stall angle/CLmax multiplier in 0..1 (e.g., airframe icing reduces stall alpha). */
   clMaxScale?: number;
+  /** Height above ground/sea (metres) for aerodynamic ground effect. */
+  heightAglM?: number;
 }
 
 export interface AeroOutput {
@@ -76,17 +78,46 @@ export function flapBlow(spec: AircraftSpec, power: number): number {
 }
 
 /**
+ * Hoerner/Wieselsberger aerodynamic ground effect below ~1.25 wingspans AGL:
+ * suppresses wingtip vortex downwash, cutting induced drag and boosting lift slope near the runway.
+ */
+export function groundEffectFactors(heightAglM: number | undefined, spanM: number): { liftScale: number; inducedScale: number } {
+  if (heightAglM === undefined || spanM <= 0 || heightAglM >= spanM * 1.25) {
+    return { liftScale: 1, inducedScale: 1 };
+  }
+  const hb = clamp(heightAglM / spanM, 0.08, 1.25);
+  const h15 = Math.pow(hb, 1.5);
+  const phiRaw = (33 * h15) / (1 + 33 * h15);
+  const fade = smoothstep(0.85, 1.25, hb);
+  const inducedScale = phiRaw + (1 - phiRaw) * fade;
+  const liftScale = 1 + 0.35 * (1 - inducedScale);
+  return { liftScale, inducedScale };
+}
+
+export const rollMachScale = (mach: number): number => 1 - 0.38 * smoothstep(0.92, 2.2, mach);
+export const dampMachScale = (mach: number): number => 1 - 0.36 * smoothstep(0.95, 2.2, mach);
+export const rudderMachScale = (mach: number): number => 1 - 0.45 * smoothstep(0.95, 2.2, mach);
+
+/**
  * Lift coefficient. Linear in alpha up to the stall, then blended into a flat-plate curve.
  * `alpha` is in radians. The flap increment is added before the stall blend.
  */
-export function liftCoefficient(spec: AircraftSpec, mach: number, alpha: number, flapPos: number, clMaxScale = 1, blow = 1): number {
+export function liftCoefficient(
+  spec: AircraftSpec,
+  mach: number,
+  alpha: number,
+  flapPos: number,
+  clMaxScale = 1,
+  blow = 1,
+  groundLiftScale = 1,
+): number {
   const a = spec.aero;
-  if (a.parts) return partsLift(spec, mach, alpha, clMaxScale) + flapEffect(spec, flapPos).dCl * blow;
+  if (a.parts) return partsLift(spec, mach, alpha, clMaxScale) * groundLiftScale + flapEffect(spec, flapPos).dCl * blow;
   const clAlpha = lookup(a.clAlphaPerRad, mach);
   const flap = flapEffect(spec, flapPos);
   // A slim delta gets extra lift from the vortices that roll up over its leading edges; it grows with the square of alpha.
   const vortex = a.vortexLift ? lookup(a.vortexLift, mach) * Math.sin(alpha) * Math.abs(Math.sin(alpha)) * Math.cos(alpha) : 0;
-  const attached = clAlpha * (alpha - a.alphaZeroDeg * DEG) + vortex + flap.dCl * blow;
+  const attached = (clAlpha * (alpha - a.alphaZeroDeg * DEG) + vortex + flap.dCl * blow) * groundLiftScale;
   const flat = Math.sin(2 * alpha);
   const stallDeg = a.alphaStallDeg * clamp(clMaxScale, 0.5, 1);
   const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - stallDeg * DEG) / (a.stallBlendDeg * DEG)));
@@ -118,15 +149,16 @@ export function dragCoefficient(
   extraCd0 = 0,
   clMaxScale = 1,
   blow = 1,
+  groundInducedScale = 1,
 ): number {
   const a = spec.aero;
   const flap = flapEffect(spec, flapPos);
   const clFlap = flap.dCl * blow;
   const clWing = cl - clFlap;
-  const induced = lookup(a.inducedK, mach) * clWing * clWing + flap.kInduced * clFlap * clFlap;
+  const induced = (lookup(a.inducedK, mach) * clWing * clWing + flap.kInduced * clFlap * clFlap) * groundInducedScale;
   // Hard turns cost more than the cruise figure says, because the leading edge can no longer keep the air attached.
-  const hard = a.inducedHard ? a.inducedHard.k * Math.max(0, clWing - a.inducedHard.fromCl) ** 2 : 0;
-  const clean = a.parts ? partsDrag(spec, mach, alpha) + flap.kInduced * clFlap * clFlap : hard + lookup(a.cd0, mach) + induced;
+  const hard = a.inducedHard ? a.inducedHard.k * Math.max(0, clWing - a.inducedHard.fromCl) ** 2 * groundInducedScale : 0;
+  const clean = a.parts ? partsDrag(spec, mach, alpha) + flap.kInduced * clFlap * clFlap * groundInducedScale : hard + lookup(a.cd0, mach) + induced;
   const attached = clean + extraCd0 + flap.dCd + a.cdGear * gearPos + 0.068 * clamp(speedBrakePos, 0, 1);
   const stallDeg = a.alphaStallDeg * clamp(clMaxScale, 0.5, 1);
   const sigma = 1 / (1 + Math.exp(-(Math.abs(alpha) - stallDeg * DEG) / (a.stallBlendDeg * DEG)));
@@ -151,8 +183,9 @@ export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
   const cb = Math.cos(beta);
   const sb = Math.sin(beta);
 
-  const cl = liftCoefficient(spec, mach, alpha, flapPos, clMaxScale, blow);
-  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos, speedBrakePos, extraCd0, clMaxScale, blow);
+  const ge = groundEffectFactors(inp.heightAglM, g.spanM);
+  const cl = liftCoefficient(spec, mach, alpha, flapPos, clMaxScale, blow, ge.liftScale);
+  const cd = dragCoefficient(spec, mach, alpha, cl, flapPos, gearPos, speedBrakePos, extraCd0, clMaxScale, blow, ge.inducedScale);
   const cy = a.cyBetaPerRad * beta + a.cyDeltaRPerRad * surfaces.rudder;
   const qS = qbar * g.wingAreaM2;
 
@@ -175,14 +208,23 @@ export function computeAero(spec: AircraftSpec, inp: AeroInput): AeroOutput {
   const rHat = (w.z * g.spanM) / (2 * vRate);
   const flap = flapEffect(spec, flapPos);
 
+  const rScale = rollMachScale(mach);
+  const dScale = dampMachScale(mach);
+  const rudScale = rudderMachScale(mach);
+  const cm0Eff = a.cm0 + (a.cm0Mach ? lookup(a.cm0Mach, mach) : 0);
+
   const clRoll =
-    a.clBetaPerRad * beta + a.clP * pHat + a.clR * rHat + a.clDeltaAPerRad * surfaces.aileron + a.clDeltaRPerRad * surfaces.rudder;
+    a.clBetaPerRad * beta +
+    a.clP * rScale * pHat +
+    a.clR * rHat +
+    a.clDeltaAPerRad * rScale * surfaces.aileron +
+    a.clDeltaRPerRad * rudScale * surfaces.rudder;
   const cm =
-    (a.parts ? partsPitchMoment(spec, mach, alpha, clMaxScale) : a.cm0 + lookup(a.cmAlphaPerRad, mach) * alpha) +
+    (a.parts ? partsPitchMoment(spec, mach, alpha, clMaxScale) : cm0Eff + lookup(a.cmAlphaPerRad, mach) * alpha) +
     flap.dCm +
-    a.cmQ * qHat +
+    a.cmQ * dScale * qHat +
     lookup(a.cmDeltaEPerRad, mach) * surfaces.elevator;
-  const cn = lookup(a.cnBetaPerRad, mach) * beta + a.cnR * rHat + a.cnP * pHat + a.cnDeltaRPerRad * surfaces.rudder;
+  const cn = lookup(a.cnBetaPerRad, mach) * beta + a.cnR * dScale * rHat + a.cnP * pHat + a.cnDeltaRPerRad * rudScale * surfaces.rudder;
 
   const momentBody: Vec3 = {
     x: qS * g.spanM * clRoll,

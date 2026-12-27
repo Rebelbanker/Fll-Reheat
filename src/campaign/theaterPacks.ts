@@ -13,7 +13,7 @@ import {
 } from './osloTheater';
 import { EAST_COAST_X_M, type SovietAirTypeId, type TheaterPackId } from './types';
 
-// Theater Pack Catalog for Strike Fighters 2 Modern.
+// Theater Pack Catalog for Full Reheat.
 // Plugs future licensed expansion packs cleanly onto the shared sim/rendering/campaign core.
 
 export const OSLO_UNLOCK_STORAGE_KEY = 'sf2.unlock.oslo-1986.v1';

@@ -214,7 +214,7 @@ export interface TerrainStats {
 
 
 /** Strength of the forward sheen on sunlit snow, and of the sparks from single grains (seen out to SNOW_GLITTER_M). */
-const SNOW_SHEEN = 0.3;
+const SNOW_SHEEN = 0.135;
 const SNOW_GLITTER = 2.2;
 const SNOW_GLITTER_M = 700;
 
@@ -724,6 +724,18 @@ export class WorldTerrain implements TerrainMeshSource {
         landRoughness.assign(gd.roughness);
         landSpec.assign(gd.specWeight);
 
+        // Mid-range wind-sculpted sastrugi facets & albedo modulation on snow-covered terrain (0 extra samplers)
+        const sasWeight = gd.snowMask.mul(smoothstep(25.0, 90.0, viewDist)).mul(float(1.0).sub(smoothstep(2200.0, 6000.0, viewDist))).toVar();
+        If(sasWeight.greaterThan(0.02), () => {
+          const wPos = tile.add(uTileOriginKm.mul(1000.0));
+          const sUv = vec2(wPos.x.mul(0.85).add(wPos.y.mul(0.52)), wPos.y.mul(0.85).sub(wPos.x.mul(0.52))).mul(0.032);
+          const sasA = ridged2Node(sUv);
+          const sasB = ridged2Node(sUv.mul(2.1).add(vec2(13.7, 7.1)));
+          const sasDiff = sasA.sub(sasB).mul(sasWeight);
+          landNormalW.assign(normalize(landNormalW.add(vec3(sasDiff.mul(0.065), 0.0, sasDiff.mul(0.04)))));
+          landAlbedo.mulAssign(float(1.0).add(sasA.sub(0.5).mul(0.08).mul(sasWeight)));
+        });
+
         const waterMaskInner = withWater ? clamp(water.add(lakeW), 0.0, 1.0) : float(0.0);
         const landMaskInner = float(1.0).sub(waterMaskInner);
         const wetRefl = (this.lean ? vec4(0.0) : wetGroundReflection(vOcRel, gd.normalW, gd.wetMirror.mul(landMaskInner))).toVar();
@@ -733,18 +745,30 @@ export class WorldTerrain implements TerrainMeshSource {
         const sunAlign = pow(max(dot(vOcRel.div(viewDist), normalize(atmoUniforms.sunDir)), 0.0), 5.0);
         const mieExtraWeight = float(1.0).sub(atmoUniforms.skyMatch.mul(0.65));
         const mieInscatter = atmoUniforms.sunTint.mul(mieDist.mul(sunAlign).mul(0.22).mul(wxTslUniforms.light.y)).mul(mix(0.35, 1.0, groundSun)).mul(mieExtraWeight);
-        // Bright snow & ice packs scatter noticeably more ambient sky light than dark rock/vegetation
+        // Bright snow & ice packs scatter noticeably more ambient sky light than dark rock/vegetation; preserve readable twilight relief at dusk
         const snowBounceBoost = float(1.0).add(gd.snowMask.mul(0.95));
-        const groundAmbientBounce = landAlbedo.mul(wxTslUniforms.amb).mul(wxTslUniforms.light.y).mul(0.045).mul(snowBounceBoost).mul(mix(0.30, 1.0, groundSun));
+        const ambLightScale = max(wxTslUniforms.light.y, atmoUniforms.skyLight.y.mul(0.32).add(atmoUniforms.skyLight.z.mul(0.06)));
+        const ambFloor = mix(float(0.045), float(0.085), atmoUniforms.skyLight.y);
+        const groundAmbientBounce = landAlbedo.mul(wxTslUniforms.amb).mul(ambLightScale).mul(ambFloor).mul(snowBounceBoost).mul(mix(0.30, 1.0, groundSun));
         landExtraEmissive.assign(mieInscatter.add(groundAmbientBounce).mul(landMaskInner).add(wetRefl.xyz));
+
+        // Subsurface blue-cyan arctic scattering inside shadowed snow troughs
+        const sunD = normalize(atmoUniforms.sunDir);
+        const nlSnow = clamp(dot(landNormalW, sunD), 0.0, 1.0);
+        const snowSss = pow(float(1.0).sub(nlSnow), 2.0)
+          .mul(gd.snowMask)
+          .mul(float(1.0).sub(groundSun))
+          .mul(landMaskInner)
+          .mul(wxTslUniforms.light.y)
+          .mul(0.11);
+        landExtraEmissive.addAssign(vec3(0.45, 0.72, 1.0).mul(snowSss));
 
         // Sunlight on snow. Ice grains throw light forward, so snow seen towards a low sun has a bright sheen that a matt white surface lacks, and close by,
         // single grains that happen to face the right way flash like sparks. Both need direct sun, so neither shows in a cloud's or a hill's shadow.
         If(gd.snowMask.greaterThan(0.05).and(groundSun.greaterThan(0.05)).and(viewDist.lessThan(30000.0)), () => {
-          const sunD = normalize(atmoUniforms.sunDir);
           const viewD = vOcRel.div(viewDist);
-          const nl = clamp(dot(gd.normalW, sunD), 0.0, 1.0);
-          const graze = float(1.0).sub(clamp(dot(gd.normalW, toCam), 0.0, 1.0));
+          const nl = clamp(dot(landNormalW, sunD), 0.0, 1.0);
+          const graze = float(1.0).sub(clamp(dot(landNormalW, toCam), 0.0, 1.0));
           const fwd = clamp(dot(viewD, sunD).mul(0.5).add(0.5), 0.0, 1.0);
           const sunOnSnow = atmoUniforms.sunTint.mul(atmoUniforms.sunStrength).mul(wxTslUniforms.light.y).mul(groundSun).mul(gd.snowMask).mul(landMaskInner).toVar();
           landExtraEmissive.addAssign(sunOnSnow.mul(pow(fwd, 6.0).mul(graze.mul(graze)).mul(nl).mul(SNOW_SHEEN)).mul(float(1.0).sub(smoothstep(12000.0, 30000.0, viewDist))));
@@ -757,7 +781,7 @@ export class WorldTerrain implements TerrainMeshSource {
             const dot2 = float(1.0).sub(smoothstep(0.15, 0.5, length(at.sub(id).sub(0.5))));
             // The hash loses its randomness on large inputs, so the cell number wraps every 4096 cells.
             const h = hash22Node(id.sub(floor(id.div(4096.0)).mul(4096.0))).sub(0.5);
-            const grainN = normalize(gd.normalW.add(vec3(h.x, 0.0, h.y).mul(1.1)));
+            const grainN = normalize(landNormalW.add(vec3(h.x, 0.0, h.y).mul(1.1)));
             const halfV = normalize(toCam.add(sunD));
             const spark = smoothstep(0.9965, 0.9995, dot(grainN, halfV));
             landExtraEmissive.addAssign(sunOnSnow.mul(spark).mul(dot2).mul(SNOW_GLITTER).mul(float(1.0).sub(smoothstep(SNOW_GLITTER_M * 0.4, SNOW_GLITTER_M, viewDist))));

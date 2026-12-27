@@ -4,7 +4,7 @@ import { DEG, Quat, Vec3, dot, length, normalize, qIdentity, qRotate, sub } from
 import { stepDecoy, type Decoy } from '../countermeasures';
 import type { LosTerrain } from '../sensors/lineOfSight';
 import {
-  observeChaff, observeFlare, observeHeat, observeRadar, observeSun, radarSeparates, sunInCone, type ObservationDetail, type SensedObject, type SensorEnvironment,
+  chaffCorridorAttenuation, observeChaff, observeFlare, observeHeat, observeRadar, observeSun, radarSeparates, sunInCone, type ObservationDetail, type SensedObject, type SensorEnvironment,
 } from '../sensors/observe';
 import { angleBetween } from '../sensors/seeker';
 import { newSeeker, stepSeeker, type SeekerObservation, type SeekerSpec, type SeekerState } from '../sensors/seeker';
@@ -74,6 +74,8 @@ export interface SensorUnit {
   last: ObservationDetail | null;
   /** Whether the sun was in its view at the last look. */
   sunInView: boolean;
+  /** Incremented each time this sensor performs a seeker look/update. */
+  lookCount?: number;
 }
 
 export interface BattleEnvironment {
@@ -127,7 +129,7 @@ export class Battlespace {
   }
 
   addSensor(u: Omit<SensorUnit, 'state' | 'last' | 'sunInView'>): SensorUnit {
-    const unit: SensorUnit = { ...u, state: newSeeker(this.boresightOf(u as SensorUnit), u.targetId), last: null, sunInView: false };
+    const unit: SensorUnit = { ...u, state: newSeeker(this.boresightOf(u as SensorUnit), u.targetId), last: null, sunInView: false, lookCount: 0 };
     this.sensors.push(unit);
     return unit;
   }
@@ -205,6 +207,13 @@ export class Battlespace {
       if (u.sunInView) out.push(observeSun(u.spec, pos, env));
     }
     const decoys = this.allDecoys();
+    if (u.kind === 'radar' && target && u.last && !u.last.obs.blocked && decoys.length > 0) {
+      const corridor = chaffCorridorAttenuation(pos, target.pos, decoys, u.spec.radar?.jamFactor ?? 0.85);
+      if (corridor.snrScale < 1) {
+        u.last.obs.snr *= corridor.snrScale;
+        u.last.obs.jamJitterDeg = Math.hypot(u.last.obs.jamJitterDeg ?? 0, corridor.jitterDeg);
+      }
+    }
     if (decoys.length === 0 || u.ignoresDecoys) return out;
     const cull = Math.max(DECOY_LOOK_BEAMS * ((u.spec.beamDeg ?? u.spec.fovDeg) / 2) * DEG, 3 * DEG);
     const near = decoys.filter((d) => !d.done && d.kind === (u.kind === 'heat' ? 'flare' : 'chaff') && angleBetween(u.state.pointing, sub(d.pos, pos)) <= cull);
@@ -257,6 +266,7 @@ export class Battlespace {
       if (this.tick % Math.max(1, u.everyTicks) !== 0) continue;
       const obs = this.look(u);
       stepSeeker(u.spec, u.state, obs, this.boresightOf(u), dt * Math.max(1, u.everyTicks), { caged: u.caged, recage: u.recage });
+      u.lookCount = (u.lookCount ?? 0) + 1;
     }
   }
 

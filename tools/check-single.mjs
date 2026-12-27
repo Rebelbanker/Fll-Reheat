@@ -1,11 +1,11 @@
-// Opens Play-SF2-Modern.html straight from disk (file://, no server), like a double-click, and checks that it starts.
+// Opens Play-Full-Reheat.html straight from disk (file://, no server), like a double-click, and checks that it starts.
 //   node tools/check-single.mjs [file] [screenshot.png]
 // A `world` folder next to the file is picked up like on Alex's Mac. REQUIRE_WORLD=1 makes the check fail if the game fell back
 // to the built-in Keflavik terrain instead of loading the whole-Iceland world.
 import { resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
-const file = resolve(process.argv[2] ?? 'Play-SF2-Modern.html');
+const file = resolve(process.argv[2] ?? 'Play-Full-Reheat.html');
 const shot = process.argv[3] ?? 'shots/single-file.png';
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',

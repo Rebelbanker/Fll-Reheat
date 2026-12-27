@@ -2,10 +2,10 @@ import type { CockpitSystems } from '../../app/flightSystems';
 import type { HitsRunway } from '../../cockpit/hits';
 import { CanvasTexture, LinearFilter, SRGBColorSpace } from 'three';
 import { SKY_LIGHT } from '../sky';
-import { DEG, clamp, stormScope, type AirborneRadar, type AircraftSpec, type BomberStatus, type PackageTotSnapshot, type RwrSystem, type SimState, type StormField, type WsoDirector } from '../../sim';
+import { DEG, clamp, estimateOptimalCruiseBurn, stormScope, type AirborneRadar, type AircraftSpec, type BomberStatus, type DlzZone, type PackageTotSnapshot, type RwrSystem, type SimState, type StormField, type WsoDirector } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
-  terrainProfile, tfrDemand,
+  terrainProfile, tfrDemand, tfrRadarProfile,
 } from '../../cockpit/avionics';
 import { CRT_BG, CRT_DIM, CRT_GREEN, boxedText, crtFinish, font, glow, glowOff, line, text } from './draw';
 
@@ -82,6 +82,8 @@ export interface CockpitContext {
     rMaxM: number;
     rNeM: number;
     rMinM: number;
+    tofS?: number;
+    zone?: DlzZone;
     inRange: boolean;
     locked: boolean;
   } | null;
@@ -547,8 +549,10 @@ export class Mfd {
     const d = s.data;
     const rangeM = 6 * NM;
     const n = 48;
-    const profile = terrainProfile(c.groundAt, s, rangeM, n);
+    const { masked: profile, shadowed, effectiveRangeM } = tfrRadarProfile(c.groundAt, s, rangeM, n, c.rain ?? 0);
     const b = c.bomber?.tfr;
+    const effRange = Math.min(rangeM, b?.effectiveRangeM ?? effectiveRangeM);
+    const visN = Math.max(1, Math.min(n, Math.round((effRange / rangeM) * n)));
     const clearFt = b?.clearanceFt ?? this.tfrClearanceFt;
     const clr = clearFt * FT;
     // While the autopilot is flying, the dashed line is what it is really asking for; otherwise what it would ask for.
@@ -571,12 +575,13 @@ export class Mfd {
       text(ctx, String(k), x, S - 78);
     }
     text(ctx, 'NM', x0 - 26, S - 78);
-    // Terrain.
+    // Terrain (masked for radar shadow behind ridges, clipped at rain-attenuated look-ahead range).
+    const xVisEnd = X((visN / n) * rangeM);
     ctx.beginPath();
     ctx.moveTo(x0, S - 92);
     ctx.lineTo(x0, Y(c.groundAt(s.pos.x, s.pos.y)));
-    for (let i = 0; i < n; i++) ctx.lineTo(X(((i + 1) / n) * rangeM), Y(profile[i]!));
-    ctx.lineTo(x1, S - 92);
+    for (let i = 0; i < visN; i++) ctx.lineTo(X(((i + 1) / n) * rangeM), Y(profile[i]!));
+    ctx.lineTo(xVisEnd, S - 92);
     ctx.closePath();
     ctx.save();
     ctx.clip();
@@ -587,24 +592,41 @@ export class Mfd {
     ctx.lineWidth = 3;
     glow(ctx, this.ink(0.7), 6);
     ctx.beginPath();
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < visN; i++) {
       const x = X(((i + 1) / n) * rangeM);
       const y = Y(profile[i]!);
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.stroke();
+    // Highlight shadowed ridge-behind-ridge blind zones distinctly.
+    ctx.strokeStyle = this.colour ? 'rgba(255,179,71,0.55)' : this.ink(0.45);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 5]);
+    for (let i = 1; i < visN; i++) {
+      if (shadowed[i]) {
+        line(ctx, X((i / n) * rangeM), Y(profile[i - 1]!), X(((i + 1) / n) * rangeM), Y(profile[i]!));
+      }
+    }
+    ctx.setLineDash([]);
     // The clearance the TFR keeps, as a dashed line above the ground.
     ctx.setLineDash([6, 6]);
     ctx.lineWidth = 2;
     ctx.strokeStyle = this.ink(0.7);
     ctx.beginPath();
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < visN; i++) {
       const x = X(((i + 1) / n) * rangeM);
       const y = Y(profile[i]! + clr);
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.stroke();
     ctx.setLineDash([]);
+    if (effRange < rangeM * 0.95) {
+      ctx.strokeStyle = this.colour ? '#ffb347' : this.ink(0.8);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      line(ctx, xVisEnd, 72, xVisEnd, S - 92);
+      ctx.setLineDash([]);
+    }
     // Where we are going now, and the climb the TFR would ask for.
     const gamma = d.gamma;
     ctx.strokeStyle = this.ink();
@@ -629,6 +651,11 @@ export class Mfd {
     font(ctx, 17, 'bold');
     text(ctx, `FPA ${(gamma / DEG >= 0 ? '+' : '')}${(gamma / DEG).toFixed(1)}`, 40, S - 120, 'left');
     text(ctx, `CMD ${(demand / DEG >= 0 ? '+' : '')}${(demand / DEG).toFixed(1)}`, S - 40, S - 120, 'right');
+    if (b?.rainDegraded || (c.rain ?? 0) > 0.35) {
+      ctx.fillStyle = this.colour ? '#ffb347' : this.ink();
+      text(ctx, 'RAIN ATTEN', S / 2, 48);
+      ctx.fillStyle = this.ink();
+    }
     const err = (demand - gamma) / DEG;
     font(ctx, 26, 'bold');
     const slow = Math.floor(c.now / 350) % 2 === 0;
@@ -869,18 +896,16 @@ export class Mfd {
     // Live remaining range at current burn (NM) and optimal high-altitude dry-cruise range estimate (NM)
     const enduMin = enduranceMin(s);
     const curRangeNm = enduMin !== null && refKt > 50 ? Math.min(9999, Math.round((enduMin / 60) * refKt)) : null;
-    // Estimate optimal dry-cruise burn rate (~M0.85, L/D ~9.4 on TSR-2 / ~7.5 on F-4J) so pilot always sees dry-cruise reach even in reheat!
-    const optLd = c.spec.id === 'tsr2' ? 9.2 : 7.0;
-    const optCruiseKt = c.spec.id === 'tsr2' ? 500 : 460;
-    const optBurnKgS = ((s.data.massKg * 9.80665) / optLd) * c.spec.propulsion.sfcDry * 1.05;
-    const optRangeNm = optBurnKgS > 0.05 ? Math.min(9999, Math.round((fuelKg / optBurnKgS / 3600) * optCruiseKt)) : 0;
+    // Live optimal dry-cruise burn from the flight model so pilot always sees true dry-cruise reach even in reheat
+    const optCruise = estimateOptimalCruiseBurn(c.spec, Math.max(c.spec.mass.emptyKg, s.data.massKg), 0, 'high');
+    const optKgPerNm = optCruise.kgPerM * NM;
+    const optRangeNm = optKgPerNm > 0.1 ? Math.min(9999, Math.round(fuelKg / optKgPerNm)) : 0;
     const specNmPerTon = totalFlowKgS > 0.05 && refKt > 50 ? ((refKt / 3600) / totalFlowKgS) * 1000 : null;
 
     // Home / TACAN return distance, bearing & projected fuel remaining at recovery
     const homeNav = bearingTo(s.pos, c.tacan);
     const homeDistNm = homeNav.rangeM / NM;
     const homeBrg = compass3(homeNav.bearing);
-    const optKgPerNm = optCruiseKt > 1 ? (optBurnKgS * 3600) / optCruiseKt : 5;
     const homeReqKg = homeDistNm * optKgPerNm * 1.06;
     const remAtHomeKg = fuelKg - homeReqKg;
 
@@ -1047,22 +1072,50 @@ export class Mfd {
       return { x: ox + Math.sin(ang) * r, y: oy - Math.cos(ang) * r };
     };
 
-    // How far each known missile site reaches at this height (red; thicker once inside). Fly lower and they shrink.
+    // How far each known missile site reaches at this height, plus dashed unjammed WEZ & solid ECM burn-through ring when jamming.
+    let ecmActiveOnRings = false;
     if (this.mapShowSams) {
       for (const ring of c.systems?.threats ?? []) {
         const p = plot(ring.x, ring.y);
         const r = ring.reachM * pxPerM;
         if (p.x < -r || p.x > S + r || p.y < -r || p.y > S + r) continue;
-        ctx.strokeStyle = COL_RED;
-        ctx.lineWidth = ring.inside ? 3.4 : 1.8;
-        ctx.globalAlpha = ring.inside ? 1 : 0.8;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(3, r), 0, Math.PI * 2);
-        ctx.stroke();
-        if (ring.inside) {
-          ctx.globalAlpha = 0.12;
-          ctx.fillStyle = COL_RED;
-          ctx.fill();
+        const hasBurn = ring.burnThroughM != null && ring.burnThroughM < ring.reachM - 250;
+        if (hasBurn) {
+          ecmActiveOnRings = true;
+          // Outer unjammed WEZ ring (dashed) vs solid inner burn-through ring
+          ctx.save();
+          ctx.strokeStyle = COL_RED;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.42;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(3, r), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+          const rb = ring.burnThroughM! * pxPerM;
+          ctx.strokeStyle = ring.insideBurnThrough ? COL_RED : COL_AMB;
+          ctx.lineWidth = ring.insideBurnThrough ? 3.2 : 2.0;
+          ctx.globalAlpha = ring.insideBurnThrough ? 1 : 0.88;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(3, rb), 0, Math.PI * 2);
+          ctx.stroke();
+          if (ring.insideBurnThrough) {
+            ctx.globalAlpha = 0.14;
+            ctx.fillStyle = COL_RED;
+            ctx.fill();
+          }
+        } else {
+          ctx.strokeStyle = COL_RED;
+          ctx.lineWidth = ring.inside ? 3.4 : 1.8;
+          ctx.globalAlpha = ring.inside ? 1 : 0.8;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(3, r), 0, Math.PI * 2);
+          ctx.stroke();
+          if (ring.inside) {
+            ctx.globalAlpha = 0.12;
+            ctx.fillStyle = COL_RED;
+            ctx.fill();
+          }
         }
         ctx.globalAlpha = 1;
         ctx.fillStyle = COL_RED;
@@ -1265,6 +1318,12 @@ export class Mfd {
     font(ctx, 16, 'bold');
     ctx.fillStyle = COL_CYN;
     text(ctx, `MAP ${rangeNm}NM`, 64, 54, 'left');
+    if (ecmActiveOnRings || rwr?.ecmOn) {
+      font(ctx, 12, 'bold');
+      ctx.fillStyle = COL_AMB;
+      boxedText(ctx, 'ECM', 64, 74, 'left', 3, '#020406', COL_AMB);
+    }
+    font(ctx, 16, 'bold');
     ctx.fillStyle = rwr && rwr.threats.some((th) => th.level !== 'search') ? COL_RED : COL_GRN;
     text(ctx, rwr ? `RWR ${rwr.threats.length}` : 'RWR OK', S - 64, 54, 'right');
 
@@ -1423,12 +1482,12 @@ export class Mfd {
         const altK = Math.round((ct.altitudeM / FT) / 1000);
         text(ctx, ct.kind === 'air' ? `${altK}K` : ct.kind === 'ship' ? 'SHP' : 'GND', px + 14, py + 4, 'left');
       }
-      // Pulse-Doppler DLZ bar along right edge of scope
+      // Pulse-Doppler DLZ bar along right edge of scope (open Rmax..Rne staple + solid NEZ block)
       if (isModernPd && c.dlz) {
         const dx = x0 + scopeW + 3;
         const dw = 10;
         const topY = y0 + 16;
-        const botY = y0 + h - 16;
+        const botY = y0 + h - 18;
         const span = Math.max(20, botY - topY);
         const rScale = Math.max(c.dlz.rMaxM * 1.15, radar.rangeM * 0.4, 1);
         const yAt = (m: number) => botY - clamp(m / rScale, 0, 1) * span;
@@ -1436,22 +1495,38 @@ export class Mfd {
         const yNe = yAt(c.dlz.rNeM);
         const yMin = yAt(c.dlz.rMinM);
         const yTgt = yAt(c.dlz.rangeM);
-        ctx.strokeStyle = this.ink(0.45);
-        ctx.lineWidth = 1.5;
+        const zone: DlzZone = c.dlz.zone ?? (c.dlz.rangeM < c.dlz.rMinM ? 'min' : c.dlz.rangeM <= c.dlz.rNeM ? 'ne' : c.dlz.rangeM <= c.dlz.rMaxM ? 'max' : 'out');
+        ctx.strokeStyle = this.ink(0.35);
+        ctx.lineWidth = 1;
         line(ctx, dx + dw / 2, topY, dx + dw / 2, botY);
         ctx.strokeStyle = this.colour ? '#ffd24a' : this.ink();
         ctx.lineWidth = 2;
-        line(ctx, dx, yMax, dx + dw, yMax);
-        line(ctx, dx, yMin, dx + dw, yMin);
-        ctx.fillStyle = this.colour ? 'rgba(82,255,134,0.45)' : this.ink(0.4);
-        ctx.fillRect(dx + 1, yNe, dw - 2, Math.max(3, yMin - yNe));
-        ctx.fillStyle = c.dlz.inRange ? (this.colour ? '#52ff86' : CRT_GREEN) : this.ink();
+        // Open staple from Rmax to Rne
+        line(ctx, dx + 1, yMax, dx + dw, yMax);
+        line(ctx, dx + dw, yMax, dx + dw, yNe);
+        line(ctx, dx + 1, yNe, dx + dw, yNe);
+        // Rmin floor tick & solid No-Escape Zone bar
+        line(ctx, dx + 1, yMin, dx + dw, yMin);
+        ctx.fillStyle = this.colour ? 'rgba(82,255,134,0.48)' : this.ink(0.45);
+        ctx.fillRect(dx + 2, yNe, dw - 4, Math.max(4, yMin - yNe));
+        const caretCol = zone === 'ne'
+          ? (this.colour ? '#52ff86' : CRT_GREEN)
+          : zone === 'max'
+            ? (this.colour ? '#ffd24a' : CRT_GREEN)
+            : zone === 'min'
+              ? (this.colour ? '#ff5f57' : this.ink())
+              : this.ink(0.75);
+        ctx.fillStyle = caretCol;
         ctx.beginPath();
         ctx.moveTo(dx - 2, yTgt);
         ctx.lineTo(dx - 9, yTgt - 5);
         ctx.lineTo(dx - 9, yTgt + 5);
         ctx.closePath();
         ctx.fill();
+        ctx.fillStyle = caretCol;
+        font(ctx, 9, 'bold');
+        const tag = zone === 'ne' ? 'NEZ' : zone === 'max' ? 'RNG' : zone === 'min' ? 'MIN' : 'OUT';
+        text(ctx, c.dlz.tofS != null && c.dlz.inRange ? `${tag} ${Math.round(c.dlz.tofS)}s` : tag, dx + dw, botY + 11, 'right');
       }
       const sel = radar.contacts.find((x) => x.selected);
       if (sel) {
@@ -1469,6 +1544,16 @@ export class Mfd {
         } else {
           text(ctx, `${sel.locked ? 'STT ' : ''}${sel.name.slice(0, 22)} · ${(sel.rangeM / NM).toFixed(1)} NM`, x0, y0 + h + 22, 'left');
         }
+      }
+      const am = c.bomber?.activeMissile;
+      if (am) {
+        font(ctx, 12, 'bold');
+        const warnFlash = am.gimbalWarn && Math.floor(c.now / 250) % 2 === 0;
+        ctx.fillStyle = warnFlash && this.colour ? '#ffd24a' : this.ink();
+        const amLabel = am.needsIllum
+          ? `${am.weaponLabel} ${am.phase} T${Math.round(am.ttiS)}s · ${Math.round(am.offBoresightDeg)}°/${Math.round(am.gimbalLimitDeg)}°`
+          : `${am.weaponLabel} ${am.phase} T${Math.round(am.ttiS)}s`;
+        text(ctx, amLabel, x0 + 6, y0 + h - 8, 'left');
       }
     }
 

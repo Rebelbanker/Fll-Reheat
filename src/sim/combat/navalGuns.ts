@@ -1,7 +1,7 @@
 import { jammingLossDb } from '../sensors/jamming';
 import { DEG, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
 import { atmosphere } from '../atmosphere';
-import { K_OPTICAL, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
+import { K_OPTICAL, K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import { daylightVisualFactor } from '../sensors/observe';
 import { transmission, type AtmosphereField } from '../sensors/transmission';
 import type { DamageSpec } from './damage';
@@ -585,6 +585,112 @@ export function acousticWarningRangeM(mach: number): number {
 
 /** A friendly or civilian ship is kept this far clear of a shell's possible path (m). */
 const SAFE_MARGIN_M = 30;
+const ZERO_WIND: Vec3 = { x: 0, y: 0, z: 0 };
+
+/**
+ * Sea-level quadratic aerodynamic drag coefficient k (m⁻¹) for an AAA/CIWS/flak shell of diameter `caliberMm`.
+ * Calibrated to `SHELL_DRAG_PER_M` (4.3e-4 m⁻¹) at 23 mm (`gun.ts`) and scaled inversely with caliber (~d⁻¹·¹⁵)
+ * so light 20–30 mm rounds decelerate steeply past 1.5–2 km while heavy 100–130 mm DP shells retain velocity.
+ */
+export function aaaShellDragPerM(caliberMm: number): number {
+  const d = clamp(caliberMm, 12, 200);
+  return 4.3e-4 * Math.pow(23 / d, 1.15);
+}
+
+/** Integrate an AAA shell along `dir` for `tof` seconds with altitude air-density drag, wind drift, and gravity. */
+function traceAaaShell(
+  origin: Vec3,
+  dir: Vec3,
+  muzzleVelMs: number,
+  k0: number,
+  tof: number,
+  deltaT: number,
+  wind: Vec3,
+  steps = 8,
+): { pos: Vec3; vel: Vec3 } {
+  const h = tof / steps;
+  let px = origin.x, py = origin.y, pz = origin.z;
+  let vx = dir.x * muzzleVelMs, vy = dir.y * muzzleVelMs, vz = dir.z * muzzleVelMs;
+  for (let i = 0; i < steps; i++) {
+    const s1 = atmosphere(pz, deltaT).sigma;
+    const rx1 = vx - wind.x, ry1 = vy - wind.y, rz1 = vz - wind.z;
+    const d1 = k0 * s1 * Math.hypot(rx1, ry1, rz1);
+    const ax1 = -d1 * rx1, ay1 = -d1 * ry1, az1 = -9.81 - d1 * rz1;
+
+    const mx = vx + 0.5 * ax1 * h, my = vy + 0.5 * ay1 * h, mz = vz + 0.5 * az1 * h;
+    const s2 = atmosphere(pz + 0.5 * vz * h, deltaT).sigma;
+    const rx2 = mx - wind.x, ry2 = my - wind.y, rz2 = mz - wind.z;
+    const d2 = k0 * s2 * Math.hypot(rx2, ry2, rz2);
+    const ax2 = -d2 * rx2, ay2 = -d2 * ry2, az2 = -9.81 - d2 * rz2;
+
+    px += mx * h; py += my * h; pz += mz * h;
+    vx += ax2 * h; vy += ay2 * h; vz += az2 * h;
+  }
+  return { pos: { x: px, y: py, z: pz }, vel: { x: vx, y: vy, z: vz } };
+}
+
+/**
+ * Solve drag-, altitude-density-, wind-, and gravity-compensated ballistic lead for an AAA/CIWS/flak battery.
+ * Uses a 2-pass analytical drag/Didion-drift initial guess refined by 4 RK2 midpoint shoot-and-correct passes.
+ */
+export function solveAaaBallisticLead(
+  origin: Vec3,
+  targetPos: Vec3,
+  targetVel: Vec3,
+  muzzleVelMs: number,
+  caliberMm: number,
+  deltaT = 0,
+  wind: Vec3 = ZERO_WIND,
+  maxTofS = 22,
+): { dir: Vec3; tof: number } {
+  const k0 = aaaShellDragPerM(caliberMm);
+  const v0 = Math.max(50, muzzleVelMs);
+  let tof = clamp(length(sub(targetPos, origin)) / v0, 0.05, maxTofS);
+  let aim: Vec3 = { ...targetPos };
+
+  for (let i = 0; i < 2; i++) {
+    const px = targetPos.x + targetVel.x * tof;
+    const py = targetPos.y + targetVel.y * tof;
+    const pz = targetPos.z + targetVel.z * tof;
+    const sm = atmosphere(0.5 * (origin.z + pz), deltaT).sigma;
+    const k = k0 * sm;
+    const dist = Math.hypot(px - origin.x, py - origin.y, pz - origin.z);
+    const kr = Math.min(k * dist, 3.0);
+    tof = clamp(kr > 1e-4 ? (Math.exp(kr) - 1) / (k * v0) : dist / v0, 0.05, maxTofS);
+    const u = k * v0 * tof;
+    const dropFactor = u > 1e-4 ? (0.5 + (u - Math.log(1 + u)) / (u * u)) : (1 - u / 3);
+    const sLag = u > 1e-4 ? (tof - Math.log(1 + u) / (k * v0)) : 0;
+    aim = {
+      x: px - wind.x * sLag,
+      y: py - wind.y * sLag,
+      z: pz - wind.z * sLag + 0.5 * 9.81 * tof * tof * dropFactor,
+    };
+  }
+
+  for (let pass = 0; pass < 4; pass++) {
+    const toAim = sub(aim, origin);
+    const dLen = Math.max(1e-3, length(toAim));
+    const dir = scale(toAim, 1 / dLen);
+    const end = traceAaaShell(origin, dir, v0, k0, tof, deltaT, wind, 8);
+    const tx = targetPos.x + targetVel.x * tof;
+    const ty = targetPos.y + targetVel.y * tof;
+    const tz = targetPos.z + targetVel.z * tof;
+    const ex = tx - end.pos.x, ey = ty - end.pos.y, ez = tz - end.pos.z;
+    const rvx = end.vel.x - targetVel.x, rvy = end.vel.y - targetVel.y, rvz = end.vel.z - targetVel.z;
+    const sx = end.pos.x - origin.x, sy = end.pos.y - origin.y, sz = end.pos.z - origin.z;
+    const sLen = Math.max(1, Math.hypot(sx, sy, sz));
+    const ux = sx / sLen, uy = sy / sLen, uz = sz / sLen;
+    const vAlong = rvx * ux + rvy * uy + rvz * uz;
+    const errAlong = ex * ux + ey * uy + ez * uz;
+    const dtCorr = Math.abs(vAlong) > 40 ? clamp(errAlong / vAlong, -tof * 0.4, tof * 0.5) : 0;
+    tof = clamp(tof + dtCorr, 0.05, maxTofS);
+    const rx = ex - rvx * dtCorr, ry = ey - rvy * dtCorr, rz = ez - rvz * dtCorr;
+    const gain = dLen / sLen;
+    aim = { x: aim.x + rx * gain, y: aim.y + ry * gain, z: aim.z + rz * gain };
+  }
+
+  return { dir: normalize(sub(aim, origin)), tof };
+}
 
 /**
  * Whether shells fired from `origin` along `dir` could reach another ship on their way out, past the target and down to the sea.
@@ -592,12 +698,13 @@ const SAFE_MARGIN_M = 30;
  */
 export function shipInLineOfFire(
   origin: Vec3, dir: Vec3, muzzleVelMs: number, lifeS: number, spreadRad: number, burstM: number,
-  shooterUid: string, ships: ReadonlyArray<GroundTarget>,
+  shooterUid: string, ships: ReadonlyArray<GroundTarget>, caliberMm = 0,
 ): boolean {
   const horiz = Math.hypot(dir.x, dir.y);
   if (horiz < 0.05) return false; // straight up
   const ux = dir.x / horiz, uy = dir.y / horiz, slope = dir.z / horiz, vh = muzzleVelMs * horiz;
-  const reachM = vh * lifeS;
+  const k = caliberMm > 0 ? aaaShellDragPerM(caliberMm) : 0;
+  const reachM = k > 1e-6 ? Math.log(1 + k * vh * lifeS) / k : vh * lifeS;
   for (const s of ships) {
     if (s.uid === shooterUid || s.destroyed || s.type.kind !== 'ship' || s.type.faction === 'nato') continue;
     const dx = s.pos.x - origin.x, dy = s.pos.y - origin.y;
@@ -611,7 +718,13 @@ export function shipInLineOfFire(
     const near = Math.max(0, along - halfAlong), far = Math.min(reachM, along + halfAlong);
     if (Math.abs(dx * uy - dy * ux) > halfAcross + SAFE_MARGIN_M + burstM + far * spreadRad * Math.SQRT2) continue;
     // Highest and lowest a shell can be as it passes: over the masts, or already in the sea, is safe.
-    const drop = (m: number): number => 0.5 * 9.81 * (m / vh) ** 2;
+    const drop = (m: number): number => {
+      if (k <= 1e-6) return 0.5 * 9.81 * (m / vh) ** 2;
+      const t = (Math.exp(Math.min(k * m, 4)) - 1) / (k * vh);
+      const u = k * vh * t;
+      const factor = u > 1e-4 ? (0.5 + (u - Math.log(1 + u)) / (u * u)) : (1 - u / 3);
+      return 0.5 * 9.81 * t * t * factor;
+    };
     const highest = origin.z + near * (slope + 1.5 * spreadRad) - drop(near);
     const lowest = Math.min(origin.z + near * (slope - 1.5 * spreadRad) - drop(near), origin.z + far * (slope - 1.5 * spreadRad) - drop(far));
     if (highest > 0 && lowest < s.pos.z + s.type.sizeM[2] + 10 + burstM) return true;
@@ -689,6 +802,12 @@ export interface NavalGunStepOptions {
   natoCuedTargets?: ReadonlyArray<{ targetId: string; pos: Vec3 }>;
   /** World sun direction vector so optical AAA/SPAAG mounts degrade realistically at twilight/night. */
   sunDir?: Vec3;
+  /** Optional local wind field for aerodynamic shell drag and wind drift. */
+  windAt?: (p: Vec3, t: number) => Vec3;
+  /** Surface temperature offset (K) for air density (`atmosphere(alt, deltaT).sigma`). */
+  deltaT?: number;
+  /** Simulation time (s) passed to `windAt`. */
+  timeS?: number;
 }
 
 export interface BatteryDiagnosticState {
@@ -890,6 +1009,9 @@ export class NavalGunSystem {
       newBursts: 0,
     };
     this.activeRadarLockedMap.clear();
+    const windAt = opts?.windAt;
+    const deltaT = opts?.deltaT ?? 0;
+    const timeS = opts?.timeS ?? 0;
 
     for (const [sk, left] of this.spotCooldownS) {
       const rem = left - dt;
@@ -918,16 +1040,31 @@ export class NavalGunSystem {
       if (b.ageS >= b.maxAgeS) this.bursts.splice(i, 1);
     }
 
-    // 2. Advance ballistic projectiles & check swept-segment closest-approach proximity/direct hits (zero tunneling!)
+    // 2. Advance ballistic projectiles with altitude-density-scaled aerodynamic drag, wind drift & gravity
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i]!;
       const prevPos: Vec3 = { ...p.pos };
-      const stepVel: Vec3 = { ...p.vel };
+      const sigma = atmosphere(p.pos.z, deltaT).sigma;
+      const w = windAt ? windAt(p.pos, timeS) : ZERO_WIND;
+      const rx = p.vel.x - w.x;
+      const ry = p.vel.y - w.y;
+      const rz = p.vel.z - w.z;
+      const drag = aaaShellDragPerM(p.caliberMm) * sigma * Math.hypot(rx, ry, rz);
+      const ax = -drag * rx;
+      const ay = -drag * ry;
+      const az = -9.81 - drag * rz;
+      const stepVel: Vec3 = {
+        x: p.vel.x + 0.5 * ax * dt,
+        y: p.vel.y + 0.5 * ay * dt,
+        z: p.vel.z + 0.5 * az * dt,
+      };
       p.ageS += dt;
-      p.pos.x += p.vel.x * dt;
-      p.pos.y += p.vel.y * dt;
-      p.pos.z += p.vel.z * dt;
-      p.vel.z -= 9.81 * dt;
+      p.pos.x += stepVel.x * dt;
+      p.pos.y += stepVel.y * dt;
+      p.pos.z += stepVel.z * dt;
+      p.vel.x += ax * dt;
+      p.vel.y += ay * dt;
+      p.vel.z += az * dt;
 
       const surfaceZ = groundAt ? Math.max(0, groundAt(p.pos.x, p.pos.y)) : (los ? Math.max(0, los.heightAt(p.pos.x, p.pos.y)) : 0);
       const midX = 0.5 * (prevPos.x + p.pos.x);
@@ -1155,11 +1292,14 @@ export class NavalGunSystem {
           const stepS = Math.min(rt.trackCheckS, TRACK_STEP_S + dt);
           rt.trackCheckS = 0;
           const trackRangeM = bat.radarGuided ? Math.max(8_000, bat.maxRangeM * GUN_TRACK_RANGE_FACTOR) : OPTICAL_TRACK_RANGE_M;
+          const losKind = bat.radarGuided ? K_RADAR : K_OPTICAL;
           for (const lt of unitTargets) {
             const tp = lt.target.pos;
             const dOrigin = length(sub(tp, checkOrigin));
-            let seen = tp.z >= 10 && length(sub(tp, ship.pos)) <= trackRangeM
-              && (!los || lineOfSight(los, checkOrigin, tp, { k: K_OPTICAL }).clear);
+            const tgtGround = groundAt ? Math.max(0, groundAt(tp.x, tp.y)) : (los ? Math.max(0, los.heightAt(tp.x, tp.y)) : 0);
+            const tgtAgl = Math.max(0, tp.z - tgtGround);
+            let seen = tgtAgl >= 10 && length(sub(tp, ship.pos)) <= trackRangeM
+              && (!los || lineOfSight(los, checkOrigin, tp, { k: losKind }).clear);
             if (seen && !bat.radarGuided) {
               let clarity = 1.0;
               if (opts?.sunDir) {
@@ -1221,12 +1361,18 @@ export class NavalGunSystem {
         }
 
         if (!aimPos && unitTargets.length > 0) {
+          const losKind = bat.radarGuided ? K_RADAR : K_OPTICAL;
+          const maxElev = bat.kind === 'dp-flak' ? 84 : 87;
           let bestRange = Infinity;
           for (const lt of unitTargets) {
             const tgt = lt.target;
             const d = length(sub(tgt.pos, ship.pos));
-            if (d < bat.minRangeM || d > bat.maxRangeM || tgt.pos.z < 10 || tgt.pos.z > bat.maxAltM) continue;
-            if (d < bestRange && (!los || lineOfSight(los, checkOrigin, tgt.pos, { k: K_OPTICAL }).clear)) {
+            const tgtGround = groundAt ? Math.max(0, groundAt(tgt.pos.x, tgt.pos.y)) : (los ? Math.max(0, los.heightAt(tgt.pos.x, tgt.pos.y)) : 0);
+            const tgtAgl = Math.max(0, tgt.pos.z - tgtGround);
+            const altAboveGun = tgt.pos.z - ship.pos.z;
+            const elevDeg = Math.asin(clamp((tgt.pos.z - checkOrigin.z) / Math.max(d, 1), -1, 1)) / DEG;
+            if (d < bat.minRangeM || d > bat.maxRangeM || tgtAgl < 10 || altAboveGun > bat.maxAltM || elevDeg > maxElev) continue;
+            if (d < bestRange && (!los || lineOfSight(los, checkOrigin, tgt.pos, { k: losKind }).clear)) {
               bestRange = d;
               aimPos = tgt.pos;
               aimVel = tgt.vel;
@@ -1240,7 +1386,7 @@ export class NavalGunSystem {
         }
 
         // Terrain line-of-sight check for anti-ordnance
-        if (aimPos && targetOrdId && los && !lineOfSight(los, checkOrigin, aimPos, { k: K_OPTICAL }).clear) {
+        if (aimPos && targetOrdId && los && !lineOfSight(los, checkOrigin, aimPos, { k: bat.radarGuided ? K_RADAR : K_OPTICAL }).clear) {
           aimPos = null;
         }
 
@@ -1295,18 +1441,19 @@ export class NavalGunSystem {
           rt.lostS = 0;
         }
 
-        // 2-pass supersonic ballistic lead & instantaneous angular crossing rate
-        const dist = length(sub(aimPos, checkOrigin));
+        // Drag-, altitude-density-, and wind-compensated ballistic lead & instantaneous angular crossing rate
         const omegaDegS = computeCrossingRateDegS(checkOrigin, aimPos, aimVel);
-        const tof0 = dist / bat.muzzleVelMs;
-        const lead1 = add(aimPos, scale(aimVel, tof0));
-        const tof = length(sub(lead1, checkOrigin)) / bat.muzzleVelMs;
-        const leadPos: Vec3 = {
-          x: aimPos.x + aimVel.x * tof,
-          y: aimPos.y + aimVel.y * tof,
-          z: aimPos.z + aimVel.z * tof + 0.5 * 9.81 * tof * tof,
-        };
-        const desiredDir = normalize(sub(leadPos, checkOrigin));
+        const leadWind = bat.radarGuided && windAt ? windAt(checkOrigin, timeS) : ZERO_WIND;
+        const { dir: desiredDir, tof } = solveAaaBallisticLead(
+          checkOrigin,
+          aimPos,
+          aimVel,
+          bat.muzzleVelMs,
+          bat.caliberMm,
+          deltaT,
+          leadWind,
+          bat.flakRadiusM > 0 ? 22 : 8.5,
+        );
 
         // Seed resting turret orientation on first track (keeps real traverse inertia across retargets)
         if (!rt.aimDir) {
@@ -1326,7 +1473,18 @@ export class NavalGunSystem {
         const ecmFrac = bat.radarGuided ? clamp(selectedEcmDb / 14, 0, 1) : 0;
         const ecmAcqMult = 1 + 0.45 * ecmFrac;
         const visAcqMult = !bat.radarGuided ? 1 / visClarity : 1.0;
-        const effAcquireS = bat.acquireTimeS * (targetOrdId ? 0.5 : 1.0) * (burningPenalty ? 1.8 : 1.0) * rateAcqMult * ecmAcqMult * visAcqMult;
+        let radarClarity = 1.0;
+        let mpFrac = 0;
+        if (bat.radarGuided) {
+          if (air) radarClarity = clamp(transmission(air, checkOrigin, aimPos, 'radar-x').t, 0.35, 1.0);
+          if (!targetOrdId) {
+            const aimGround = groundAt ? Math.max(0, groundAt(aimPos.x, aimPos.y)) : (los ? Math.max(0, los.heightAt(aimPos.x, aimPos.y)) : 0);
+            const aimAgl = Math.max(0, aimPos.z - aimGround);
+            if (aimAgl < 40) mpFrac = clamp(1 - aimAgl / 40, 0, 1);
+          }
+        }
+        const radarAcqMult = bat.radarGuided ? (1 / Math.sqrt(radarClarity)) * (1 + 0.30 * mpFrac) : 1.0;
+        const effAcquireS = bat.acquireTimeS * (targetOrdId ? 0.5 : 1.0) * (burningPenalty ? 1.8 : 1.0) * rateAcqMult * ecmAcqMult * visAcqMult * radarAcqMult;
 
         // Cold-surprise wake-up gate: unalerted crews do not start slewing/locking until alerted or surpriseDelayS elapses
         if (surpriseMode && !unitAlerted && !targetOrdId) {
@@ -1426,14 +1584,19 @@ export class NavalGunSystem {
         const maneuverPenalty = 1 + Math.max(0, Math.abs(aimNz - 1) - 0.5) * 0.55 * tofFactor;
         const ecmSpreadMult = 1 + 0.50 * ecmFrac;
         const visSpreadMult = !bat.radarGuided ? 1 + (1 - visClarity) * 0.85 : 1.0;
-        const spread = bat.spreadRad * crossingSpreadMult * maneuverPenalty * ecmSpreadMult * visSpreadMult;
+        const radarSpreadMult = bat.radarGuided ? (1 + (1 - radarClarity) * 0.75 + 0.45 * mpFrac) : 1.0;
+        const spread = bat.spreadRad * crossingSpreadMult * maneuverPenalty * ecmSpreadMult * visSpreadMult * radarSpreadMult;
 
+        const kMax = aaaShellDragPerM(bat.caliberMm) * atmosphere(0.5 * Math.min(bat.maxAltM, 4_000), deltaT).sigma;
+        const maxDragTof = kMax > 1e-6
+          ? (Math.exp(Math.min(kMax * bat.maxRangeM * 1.15, 3.5)) - 1) / (kMax * bat.muzzleVelMs)
+          : (bat.maxRangeM * 1.15) / bat.muzzleVelMs;
         const maxLife = bat.flakRadiusM > 0
-          ? Math.min(tof * (0.94 + this.rand() * 0.14), (bat.maxRangeM * 1.15) / bat.muzzleVelMs)
-          : Math.min(5.2, (bat.maxRangeM * 1.25) / bat.muzzleVelMs);
+          ? Math.min(tof * (0.94 + this.rand() * 0.14), Math.min(24, Math.max(tof * 1.08, maxDragTof)))
+          : Math.min(7.0, maxDragTof);
 
         // Hold fire while another ship could be hit; the mount keeps following the target.
-        if (isShip && shipInLineOfFire(origin, rt.aimDir, bat.muzzleVelMs, Math.max(0.4, maxLife), spread, bat.flakRadiusM, ship.uid, ships)) continue;
+        if (isShip && shipInLineOfFire(origin, rt.aimDir, bat.muzzleVelMs, Math.max(0.4, maxLife), spread, bat.flakRadiusM, ship.uid, ships, bat.caliberMm)) continue;
 
         const ux = rt.aimDir.x + this.randSigned() * spread;
         const uy = rt.aimDir.y + this.randSigned() * spread;

@@ -1,6 +1,7 @@
-# Strike Fighters 2 Modern (working title)
+# Full Reheat
 
-A freeware, open-source, browser-based Cold War jet sim in the spirit of Strike Fighters 2.
+A freeware, open-source, browser-based modern sim of Cold War air combat, with an RAF fast jets "what if" theme.
+It is built to take Strike Fighters 2 aircraft mods, but no real one has been tried yet (see [`mods/README.md`](mods/README.md)).
 First aircraft: the BAC TSR-2. First theatre: Iceland. A quick-start screen lets you pick the weather, the start (the runway at Keflavik, or already in the air over one of eleven places), the fuel and the graphics level, then fly.
 It has real North Atlantic weather: wind that pushes the jet around and matches the waves, three layers of cloud, rain, and cloud shadows on the sea and land.
 No working weapons or targets yet (two Sidewinders hang on the wingtips for show). The front cockpit is a first version.
@@ -9,9 +10,9 @@ No working weapons or targets yet (two Sidewinders hang on the wingtips for show
 
 ## Just play it (no install)
 
-Double-click `Play-SF2-Modern.html`. The game, the 3D aircraft and a small built-in Keflavik terrain are inside that one file (about 11 MB), so it needs no server and no internet. Click the view first, then press H for the keys. Make a fresh copy after any change with `npm run play`.
+Double-click `Play-Full-Reheat.html`. The game, the 3D aircraft and a small built-in Keflavik terrain are inside that one file (about 11 MB), so it needs no server and no internet. Click the view first, then press H for the keys. Make a fresh copy after any change with `npm run play`.
 
-**All of Iceland** (the real terrain, satellite photos, forests, roads and every building in the country) lives in a folder called `world` that must sit **next to** `Play-SF2-Modern.html`. With it, the game flies over the whole country and loads the scenery in tiles as you move. Without it, the game still starts, on the small built-in Keflavik terrain with placeholder buildings. The `world` folder is about 260 MB; keep it on the computer (if it lives in OneDrive, right-click it and choose "Always keep on this device", or the scenery will stutter while OneDrive fetches files).
+**All of Iceland** (the real terrain, satellite photos, forests, roads and every building in the country) lives in a folder called `world` that must sit **next to** `Play-Full-Reheat.html`. With it, the game flies over the whole country and loads the scenery in tiles as you move. Without it, the game still starts, on the small built-in Keflavik terrain with placeholder buildings. The `world` folder is about 260 MB; keep it on the computer (if it lives in OneDrive, right-click it and choose "Always keep on this device", or the scenery will stutter while OneDrive fetches files).
 
 Do not double-click `index.html`: that is the development source, and browsers will not run it from a double-click (it sticks on "Loading Iceland").
 
@@ -20,7 +21,7 @@ Do not double-click `index.html`: that is the development source, and browsers w
 ```
 npm install
 npm run dev          # opens a local server; open the address it prints
-npm run play         # builds Play-SF2-Modern.html, the double-click version
+npm run play         # builds Play-Full-Reheat.html, the double-click version
 ```
 
 Add `?demo=takeoff` to the address to watch an automatic take-off, and press any flight key to take over. Add `?menu=0` to skip the quick-start screen and start at once with the defaults (the tools use this).

@@ -1,3 +1,4 @@
+import { joinParts } from './joinParts';
 import { plumePath, type PlumePoint, type SmokeWind } from './smokeWind';
 import {
   BoxGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial,
@@ -106,6 +107,7 @@ function buildParkedAircraft(p: ParkedAircraftPlacement): Group | null {
     addParkedGear(root, gearH);
   }
   root.add(built.group);
+  joinParts(root);
   root.rotation.y = -(p.headingDeg * Math.PI) / 180;
   return root;
 }

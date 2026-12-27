@@ -1,4 +1,5 @@
 import type { AircraftSpec } from '../sim/aircraft';
+import { estimateOptimalCruiseBurn } from '../sim/engine';
 import type { WeaponSpec } from '../sim/weapons';
 import { loadoutEffect, resolveLoadout, storesEffect } from '../sim/weapons';
 
@@ -108,11 +109,12 @@ export function missionFuelCapacityKg(
 
 /**
  * Compute realistic unrefueled high-altitude cruise burn (kg/NM) and low-level burn (kg/NM)
- * for an aircraft & loadout from its real AircraftSpec mass, drag, wing area, and SFC.
+ * for an aircraft & loadout directly from the live 6-DOF aerodynamics and Brayton-cycle engine solver.
  *
  * Calibrated to historical 1986 Cold War Hi-Lo-Hi performance with no tankers:
- *   - BAC TSR-2 GR.4 / GR.3A: ~570-630 NM combat radius (empty bay aux tank) / ~460-510 NM (full bay)
- *   - F-4J Phantom II: ~315-345 NM combat radius (clean/CAP) / ~255-285 NM (heavy external bombs)
+ *   - BAC TSR-2 GR.4 / GR.3A: ~750-780 NM combat radius (clean/recon w/ bay aux tank),
+ *     ~575-595 NM (internal bay strike / maritime-bay), ~380-545 NM (heavy external stores)
+ *   - F-4J Phantom II: ~315-330 NM combat radius (clean/CAP) / ~280-295 NM (external bombs)
  */
 export function estimateFuelBurnRates(
   spec: AircraftSpec,
@@ -125,33 +127,14 @@ export function estimateFuelBurnRates(
     : loadoutEffect(spec, loadoutId, weapons).effect;
   const { totalFuelKg } = missionFuelCapacityKg(spec, loadoutId, customStores);
 
-  // Representative mid-cruise weight & aerodynamic drag drag-rise from external stores
+  // Representative mid-cruise mass & exact trimmed high-altitude / tactical low-level burn from sim/engine.ts
   const midMassKg = spec.mass.emptyKg + spec.mass.crewKg + effect.massKg + totalFuelKg * 0.52;
-  const sWing = Math.max(15, spec.geometry.wingAreaM2);
-  const storeCd0 = effect.dragAreaM2 / sWing;
-
-  // Base subsonic cruise L/D from aircraft zero-lift drag & induced factor, adjusted for real
-  // high-altitude Olympus long-range cruise vs. thirsty J79 turbojet fighter cruise.
-  const baseCd0 = spec.aero.cd0.find(([m]) => m >= 0.7)?.[1] ?? spec.aero.cd0[0]?.[1] ?? 0.02;
-  const kInd = spec.aero.inducedK.find(([m]) => m >= 0.7)?.[1] ?? spec.aero.inducedK[0]?.[1] ?? 0.27;
-  const effCd0 = baseCd0 + storeCd0 * 1.15;
-  const rawLD = 1 / (2 * Math.sqrt(Math.max(0.002, effCd0 * kInd)));
-
-  // TSR-2 was purpose-built for long-range high-altitude cruise (Olympus 22R variable-intake efficiency);
-  // F-4J J79s suffer higher installed cruise SFC & trim drag on internal fuel only.
-  const isTsr2 = spec.id === 'tsr2';
-  const cruiseEfficiency = isTsr2 ? 1.48 : 0.86;
-  const cruiseLD = rawLD * cruiseEfficiency;
-  const cruiseSpeedMs = isTsr2 ? 268 : 242; // M0.90 vs M0.81 high-altitude cruise
-
-  const thrustN = (midMassKg * 9.80665) / Math.max(3.2, cruiseLD);
-  const kgPerSec = thrustN * spec.propulsion.sfcDry * 1.04;
-  const cruiseKgPerNm = kgPerSec * (NM_M / cruiseSpeedMs);
-  const lowLevelKgPerNm = cruiseKgPerNm * (isTsr2 ? 1.42 : 1.55);
+  const highBurn = estimateOptimalCruiseBurn(spec, midMassKg, effect.dragAreaM2, 'high');
+  const lowBurn = estimateOptimalCruiseBurn(spec, midMassKg, effect.dragAreaM2, 'low');
 
   return {
-    cruiseKgPerNm,
-    lowLevelKgPerNm,
+    cruiseKgPerNm: highBurn.kgPerM * NM_M,
+    lowLevelKgPerNm: lowBurn.kgPerM * NM_M,
     extraMassKg: effect.massKg,
     extraDragM2: effect.dragAreaM2,
   };

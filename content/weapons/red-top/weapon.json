@@ -28,7 +28,7 @@
     "settleS": 0.2,
     "acquireSnr": 1.0,
     "loseSnr": 0.6,
-    "noiseDeg": 0.3,
+    "noiseDeg": 0.26,
     "refRangeM": 13500,
     "ir": {
       "sees": { "tailpipe": 1.0, "plume": 0.5, "skin": 0.6 },
@@ -55,7 +55,7 @@
     "law": "pn",
     "navGain": 3.6,
     "maxFlightS": 45,
-    "minSpeedMs": 175, "reliability": 0.78, "maxTargetG": 5
+    "minSpeedMs": 175, "reliability": 0.84, "maxTargetG": 6, "tauS": 0.30
   },
   "warhead": {
     "type": "blast-frag",

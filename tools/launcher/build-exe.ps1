@@ -4,7 +4,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
 $srcPath = Join-Path $scriptDir "Launcher.cs"
 $iconPath = Join-Path $scriptDir "sf2-icon.ico"
-$outExe = Join-Path $repoRoot "Play-SF2-Modern.exe"
+$outExe = Join-Path $repoRoot "Play-Full-Reheat.exe"
 
 # Locate C# compiler (.NET Framework 4.x)
 $cscCandidates = @(
@@ -165,7 +165,7 @@ $fs.Dispose()
 
 Write-Host "Generated icon: $iconPath"
 
-# Compile Launcher.cs -> Play-SF2-Modern.exe
+# Compile Launcher.cs -> Play-Full-Reheat.exe
 & $csc /nologo /target:winexe /optimize+ /platform:anycpu `
     "/win32icon:$iconPath" `
     "/out:$outExe" `

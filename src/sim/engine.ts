@@ -1,12 +1,13 @@
 import type { AircraftSpec } from './aircraft';
-import type { AirState } from './atmosphere';
-import { clamp } from './vec';
+import { atmosphere, type AirState } from './atmosphere';
+import { G0, clamp } from './vec';
 import { lookup } from './tables';
-import { flapEffect } from './aero';
+import { dragCoefficient, flapEffect } from './aero';
+import { storeDragFactor } from './weapons';
 
-// A simple afterburning turbojet model. One shared state shape per engine.
-// Thrust = (dry thrust at the current spool speed) + (reheat increment), both scaled for altitude
-// (total pressure at the engine face, set by the intake and Mach number) and inlet temperature. All the numbers live in aircraft.json.
+// An afterburning turbojet / low-bypass turbofan propulsion model with Brayton-cycle
+// thermodynamic TSFC scaling, part-throttle efficiency hook, additive incremental afterburner
+// fuel flow, and pressure-scaled idle floor. All per-aircraft parameters live in aircraft.json.
 
 export interface EngineState {
   /** Spool speed, 0 to 1. Idle sits at N_IDLE. */
@@ -20,8 +21,13 @@ export interface EngineState {
 export const N_IDLE = 0.3;
 /** Reheat only lights above this spool speed. */
 const N_REHEAT_MIN = 0.95;
-/** Minimum fuel flow at idle, kg/s per engine. */
-const IDLE_FUEL_FLOW = 0.25;
+
+/** Parasite drag area (m2) of one unpowered/windmilling jet engine, scaled by engine size and transonic spillage. */
+export function windmillingDragAreaM2(spec: AircraftSpec, mach = 0): number {
+  const base = clamp((spec.propulsion.dryThrustSeaLevelN / 87_230) * 0.28, 0.06, 0.45);
+  const spill = 1 + 0.45 * clamp((mach - 0.85) / 0.4, 0, 1);
+  return base * spill;
+}
 
 export const newEngine = (): EngineState => ({ n: N_IDLE, reheat: 0, thrustN: 0, fuelFlowKgS: 0 });
 
@@ -98,7 +104,8 @@ export function computeEngineOutput(spec: AircraftSpec, e: EngineState, air: Air
   const lapse = clamp(Math.pow(ik.thetaT2, -p.inletTempExponent), 0, p.inletTempLapseMax);
   const drop = p.heatSoak.limiterDropK * clamp((heat - 0.9) / 0.1, 0, 1);
   const limiter = clamp((p.inletTempFadeEndK - drop - ik.totalTempK) / (p.inletTempFadeEndK - p.inletTempFadeStartK), p.inletTempFadeFloor, 1);
-  const base = ik.deltaT2 * lapse * limiter;
+  const effDeltaT2 = p.maxDeltaT2 !== undefined ? Math.min(ik.deltaT2, p.maxDeltaT2) : ik.deltaT2;
+  const base = effDeltaT2 * lapse * limiter;
   const t = p.sf2Thrust;
   const thin = t ? lookup(t.altitudeM, pressureAltitudeM(air.delta)) * limiter : 0;
   const dryMax = p.dryThrustSeaLevelN * (t ? thin * lookup(t.dryMach, mach) : base * lookup(p.thrustPerPtDry, mach));
@@ -109,6 +116,143 @@ export function computeEngineOutput(spec: AircraftSpec, e: EngineState, air: Air
   const dryPart = dryMax * (e.n > 0 ? fraction : 0);
   const reheatPart = Math.max(reheatMax - dryMax, 0) * e.reheat;
   e.thrustN = (dryPart + reheatPart) * bleed;
-  const sfc = (p.sfcDry + (p.sfcReheat - p.sfcDry) * e.reheat) * lookup(p.sfcMachFactor, mach);
-  e.fuelFlowKgS = e.n >= N_IDLE * 0.9 ? Math.max(e.thrustN * sfc, IDLE_FUEL_FLOW * (e.n > 0 ? 1 : 0)) : 0;
+
+  // Brayton-cycle TSFC: ambient temperature sqrt(theta) reduction in cold air,
+  // part-throttle efficiency hook at low dry power, and additive afterburner fuel flow.
+  // Computed on un-bled core thrust so flap-bleed drag doesn't confer a phantom fuel discount.
+  const sqrtTheta = Math.sqrt(Math.max(0.5, air.temperature / T_STD_K));
+  const partThrottle = 1 + 0.85 * Math.pow(Math.max(0, 0.8 - fraction), 2);
+  const dryFlow = dryPart * p.sfcDry * sqrtTheta * lookup(p.sfcMachFactor, mach) * partThrottle;
+
+  let abFlow = 0;
+  if (e.reheat > 0 && p.reheatThrustSeaLevelN > p.dryThrustSeaLevelN) {
+    const dTsl = p.reheatThrustSeaLevelN - p.dryThrustSeaLevelN;
+    const sfcAbIncSl = (p.reheatThrustSeaLevelN * p.sfcReheat - p.dryThrustSeaLevelN * p.sfcDry) / dTsl;
+    const abPartial = 1 + 0.15 * (1 - e.reheat);
+    const abMach = 1 + 0.06 * mach;
+    abFlow = reheatPart * sfcAbIncSl * sqrtTheta * abPartial * abMach;
+  }
+
+  const idleSl = Math.max(0.08, p.dryThrustSeaLevelN * p.sfcDry * p.idleThrustFraction * 2.0);
+  const idleFloor = idleSl * Math.max(0.25, Math.pow(Math.max(air.delta, 0.05), 0.7));
+  e.fuelFlowKgS = e.n >= N_IDLE * 0.9 ? Math.max(dryFlow + abFlow, e.n > 0 ? idleFloor : 0) : 0;
+}
+
+export interface CruiseBurnPoint {
+  altM: number;
+  mach: number;
+  tasMs: number;
+  fuelFlowKgS: number;
+  kgPerM: number;
+  reheat: number;
+}
+
+/**
+ * Solve steady level-flight thrust and fuel flow at a given altitude, Mach, mass, and external store drag area.
+ * Returns null if the aircraft cannot sustain level flight at this point (insufficient thrust or CL > 0.78).
+ */
+export function solveTrimmedBurnAt(
+  spec: AircraftSpec,
+  altM: number,
+  mach: number,
+  massKg: number,
+  storesDragM2 = 0,
+): CruiseBurnPoint | null {
+  const air = atmosphere(altM);
+  const tasMs = mach * air.soundSpeed;
+  if (tasMs < 10) return null;
+  const qbar = 0.5 * air.density * tasMs * tasMs;
+  const sWing = Math.max(8, spec.geometry.wingAreaM2);
+  const cl = (Math.max(1000, massKg) * G0) / Math.max(1, qbar * sWing);
+  if (cl > 0.78) return null;
+
+  const cdAirframe = dragCoefficient(spec, mach, 0.04, cl, 0, 0, 0);
+  const dragN = qbar * (cdAirframe * sWing + Math.max(0, storesDragM2) * storeDragFactor(mach));
+  const ec = spec.propulsion.engineCount;
+
+  const eng = newEngine();
+  eng.n = 1;
+  eng.reheat = 0;
+  computeEngineOutput(spec, eng, air, mach, 0, 0);
+  const maxDryN = eng.thrustN * ec;
+
+  if (dragN <= maxDryN) {
+    let lo = N_IDLE;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = 0.5 * (lo + hi);
+      eng.n = mid;
+      eng.reheat = 0;
+      computeEngineOutput(spec, eng, air, mach, 0, 0);
+      if (eng.thrustN * ec < dragN) lo = mid;
+      else hi = mid;
+    }
+    eng.n = 0.5 * (lo + hi);
+    eng.reheat = 0;
+    computeEngineOutput(spec, eng, air, mach, 0, 0);
+    const fuelFlowKgS = eng.fuelFlowKgS * ec;
+    return { altM, mach, tasMs, fuelFlowKgS, kgPerM: fuelFlowKgS / tasMs, reheat: 0 };
+  }
+
+  eng.n = 1;
+  eng.reheat = 1;
+  computeEngineOutput(spec, eng, air, mach, 0, 0);
+  const maxWetN = eng.thrustN * ec;
+  if (dragN > maxWetN) return null;
+
+  const rh = clamp((dragN - maxDryN) / Math.max(1, maxWetN - maxDryN), 0, 1);
+  eng.n = 1;
+  eng.reheat = rh;
+  computeEngineOutput(spec, eng, air, mach, 0, 0);
+  const fuelFlowKgS = eng.fuelFlowKgS * ec;
+  return { altM, mach, tasMs, fuelFlowKgS, kgPerM: fuelFlowKgS / tasMs, reheat: rh };
+}
+
+/**
+ * Find the representative trimmed cruise burn point from the live flight model's aerodynamics and propulsion.
+ * - `'high'`: lowest kg/m dry cruise across 7.5–11 km (or 3–6 km for subsonic/prop types).
+ * - `'low'`: fastest sustainable dry tactical low-level transit at 150 m AGL (falls back to lowest kg/m if wet).
+ */
+export function estimateOptimalCruiseBurn(
+  spec: AircraftSpec,
+  massKg: number,
+  storesDragM2 = 0,
+  mode: 'high' | 'low' = 'high',
+): CruiseBurnPoint {
+  const maxM = Math.max(0.25, spec.limits.machMax);
+  const isSlow = maxM < 0.7;
+
+  if (mode === 'low') {
+    const rawMachs = isSlow ? [0.55, 0.48, 0.40, 0.32] : [0.82, 0.78, 0.74, 0.68, 0.62];
+    const machs = rawMachs.map((m) => Math.min(m, maxM * 0.85));
+    let bestAny: CruiseBurnPoint | null = null;
+    for (const m of machs) {
+      const pt = solveTrimmedBurnAt(spec, 150, m, massKg, storesDragM2);
+      if (!pt) continue;
+      if (pt.reheat === 0) return pt;
+      if (!bestAny || pt.kgPerM < bestAny.kgPerM) bestAny = pt;
+    }
+    if (bestAny) return bestAny;
+  } else {
+    const alts = isSlow ? [3_000, 6_000] : [7_500, 9_500, 11_000];
+    const rawMachs = isSlow ? [0.35, 0.45, 0.55, 0.65] : [0.68, 0.74, 0.80, 0.85, 0.88];
+    const machs = rawMachs.map((m) => Math.min(m, maxM * (isSlow ? 0.85 : 0.92)));
+    let bestDry: CruiseBurnPoint | null = null;
+    let bestAny: CruiseBurnPoint | null = null;
+    for (const altM of alts) {
+      for (const m of machs) {
+        const pt = solveTrimmedBurnAt(spec, altM, m, massKg, storesDragM2);
+        if (!pt) continue;
+        if (pt.reheat === 0 && (!bestDry || pt.kgPerM < bestDry.kgPerM)) bestDry = pt;
+        if (!bestAny || pt.kgPerM < bestAny.kgPerM) bestAny = pt;
+      }
+    }
+    if (bestDry) return bestDry;
+    if (bestAny) return bestAny;
+  }
+
+  // Fallback for extreme out-of-envelope overload/drag combinations
+  const tasMs = mode === 'low' ? 240 : 250;
+  const fuelFlowKgS = Math.max(0.2, ((Math.max(1000, massKg) * G0) / 6.5) * spec.propulsion.sfcDry);
+  return { altM: mode === 'low' ? 150 : 7_500, mach: 0.72, tasMs, fuelFlowKgS, kgPerM: fuelFlowKgS / tasMs, reheat: 0 };
 }

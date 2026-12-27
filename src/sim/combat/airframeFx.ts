@@ -16,8 +16,10 @@ export interface AirframeFx {
   controlRate: number;
   /** Fraction of full thrust for each engine (0 for one that is out). */
   thrust: number[];
-  /** Fuel lost to leaks, kilograms per second. */
+  /** Fuel lost to leaks, kilograms per second (total and left/right wing tank split). */
   fuelLeakKgS: number;
+  fuelLeakLeftKgS: number;
+  fuelLeakRightKgS: number;
   /** Extra drag area from torn-off or ragged panels, square metres (total and left/right wing split). */
   dragM2: number;
   dragLeftM2: number;
@@ -31,7 +33,8 @@ export interface AirframeFx {
 export function noFx(engineCount: number): AirframeFx {
   return {
     liftLeft: 1, liftRight: 1, pitch: 1, roll: 1, yaw: 1, controlRate: 1,
-    thrust: new Array<number>(engineCount).fill(1), fuelLeakKgS: 0, dragM2: 0, dragLeftM2: 0, dragRightM2: 0, avionics: 1,
+    thrust: new Array<number>(engineCount).fill(1), fuelLeakKgS: 0, fuelLeakLeftKgS: 0, fuelLeakRightKgS: 0,
+    dragM2: 0, dragLeftM2: 0, dragRightM2: 0, avionics: 1,
     engineFire: new Array<boolean>(engineCount).fill(false),
   };
 }
@@ -88,7 +91,11 @@ export function computeAirframeFx(spec: DamageSpec, st: DamageState, engineCount
         case 'avionics': add('avi', share, cap); break;
         case 'leak': {
           const lost = ps?.destroyed ? 1 : h >= LEAK_STARTS_BELOW ? 0 : ((LEAK_STARTS_BELOW - h) / LEAK_STARTS_BELOW) * LEAK_AT_NEAR_DEAD;
-          fx.fuelLeakKgS += (e.leakKgS ?? 0) * lost;
+          const leakRate = (e.leakKgS ?? 0) * lost;
+          fx.fuelLeakKgS += leakRate;
+          const cy = 0.5 * (p.box[0][1] + p.box[1][1]);
+          if (cy < -0.8) fx.fuelLeakLeftKgS += leakRate;
+          else if (cy > 0.8) fx.fuelLeakRightKgS += leakRate;
           break;
         }
         case 'thrust':

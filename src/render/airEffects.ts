@@ -5,14 +5,16 @@ import {
 import { NodeMaterial, PointsNodeMaterial } from 'three/webgpu';
 import {
   abs, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cross, Discard, dot, exp, float, Fn,
-  instancedBufferAttribute, length, max, mix, modelWorldMatrix, normalView, positionLocal, positionView, pow, select, smoothstep,
+  instancedBufferAttribute, length, max, mix, modelWorldMatrix, normalView, normalize, positionLocal, positionView, pow, select, smoothstep,
   sqrt, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { type AircraftSpec, type GearSpec, type SimState } from '../sim';
 import { N_IDLE } from '../sim/engine';
 import { SEA_LEVEL_LIMIT_M, condensationCone, heatShimmerStrength, seaSpray, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
 import { SKY_LIGHT } from './sky';
+import { atmoUniforms } from './tsl/atmosphereNodes';
 import { vnoise2Node } from './tsl/noiseNodes';
+import { wxTslUniforms } from './tsl/weatherNodes';
 
 const POOL = 9000;
 const RIBBON_MAX = 800;
@@ -240,7 +242,8 @@ export class AirEffects {
       const d = dot(c, c).mul(4.0);
       Discard(d.greaterThan(1.0).or(baseAlpha.lessThanEqual(0.002)));
       const a = baseAlpha.mul(exp(d.mul(-2.4))).mul(float(1.0).sub(d));
-      const col = mix(vec3(0.95, 0.97, 1.0), vec3(0.6, 0.59, 0.57), aTone).mul(this.uLight);
+      const sunScatter = mix(vec3(0.84, 0.91, 1.0), atmoUniforms.sunTint, smoothstep(-0.3, 0.85, atmoUniforms.sunDir.y));
+      const col = mix(vec3(0.95, 0.97, 1.0), vec3(0.6, 0.59, 0.57), aTone).mul(this.uLight).mul(sunScatter).mul(wxTslUniforms.grade);
       return vec4(col, a);
     })();
 
@@ -260,6 +263,7 @@ export class AirEffects {
     const vRibAlpha = varying(float(0), 'vVorAlpha');
     const vAlong = varying(float(0), 'vVorAlong');
     const vRibAge = varying(float(0), 'vVorAge');
+    const vVorToCam = varying(vec3(0), 'vVorToCam');
 
     this.ribbonMaterial = new NodeMaterial();
     this.ribbonMaterial.transparent = true;
@@ -289,7 +293,9 @@ export class AirEffects {
       vAcross.assign(aSide);
       vAlong.assign(aAlong);
       vRibAge.assign(k);
-      return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(wp.add(side.mul(aSide.mul(w))), 1.0));
+      const outW = wp.add(side.mul(aSide.mul(w)));
+      vVorToCam.assign(cameraPosition.sub(outW));
+      return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(outW, 1.0));
     })();
     this.ribbonMaterial.fragmentNode = Fn(() => {
       Discard(vRibAlpha.lessThanEqual(0.002));
@@ -300,7 +306,11 @@ export class AirEffects {
       const n = vnoise2Node(vec2(vAlong.mul(0.55), x.mul(1.6).add(vRibAge.mul(3.0)))).mul(0.6)
         .add(vnoise2Node(vec2(vAlong.mul(1.7).add(9.0), x.mul(3.0))).mul(0.4));
       const a = vRibAlpha.mul(core.mul(0.6).add(sheath.mul(0.4).mul(smoothstep(0.0, 0.5, vRibAge.add(0.1))))).mul(float(0.55).add(n.mul(0.9)));
-      return vec4(vec3(0.96, 0.98, 1.0).mul(this.uLight), clamp(a, 0.0, 1.0));
+      // Forward-scattering condensation illumination: glows bright amber/white toward sun, cool sky-blue in shadow
+      const fwdCos = dot(normalize(vVorToCam).negate(), normalize(atmoUniforms.sunDir));
+      const fwdScatter = pow(clamp(fwdCos.mul(0.5).add(0.5), 0.0, 1.0), 2.5);
+      const vorCol = mix(wxTslUniforms.amb.mul(vec3(0.86, 0.92, 1.02)), atmoUniforms.sunTint.mul(1.12), fwdScatter).mul(this.uLight).mul(wxTslUniforms.grade);
+      return vec4(vorCol, clamp(a, 0.0, 1.0));
     })();
 
     const v = spec.visual;
@@ -330,6 +340,12 @@ export class AirEffects {
       this.coneMaterial.depthWrite = false;
       this.coneMaterial.fog = false;
       this.coneMaterial.side = DoubleSide;
+      const vConeToCam = varying(vec3(0), 'vConeToCam');
+      this.coneMaterial.vertexNode = Fn(() => {
+        const cw = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
+        vConeToCam.assign(cameraPosition.sub(cw));
+        return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(cw, 1.0));
+      })();
       this.coneMaterial.fragmentNode = Fn(() => {
         const vUv = uv();
         const rim = pow(float(1.0).sub(abs(dot(normalView.normalize(), positionView.negate().normalize()))), 1.1);
@@ -338,7 +354,10 @@ export class AirEffects {
           .add(vnoise2Node(vec2(vUv.x.mul(40.0).add(7.0), flow.mul(2.1))).mul(0.4));
         const ends = smoothstep(0.0, 0.18, vUv.y).mul(float(1.0).sub(smoothstep(0.82, 1.0, vUv.y)));
         const a = this.uConeAmount.mul(float(0.3).add(rim.mul(0.8))).mul(float(0.5).add(n.mul(0.8))).mul(ends);
-        return vec4(vec3(0.96, 0.98, 1.0).mul(this.uLight), clamp(a, 0.0, 0.85));
+        const coneCos = dot(normalize(vConeToCam).negate(), normalize(atmoUniforms.sunDir));
+        const coneFwd = pow(clamp(coneCos.mul(0.5).add(0.5), 0.0, 1.0), 3.0);
+        const coneCol = mix(wxTslUniforms.amb.mul(vec3(0.88, 0.94, 1.04)), atmoUniforms.sunTint.mul(1.18), coneFwd).mul(this.uLight).mul(wxTslUniforms.grade);
+        return vec4(coneCol, clamp(a, 0.0, 0.85));
       })();
       this.cone = new Mesh(geo, this.coneMaterial);
       this.cone.quaternion.copy(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), axis.normalize()));

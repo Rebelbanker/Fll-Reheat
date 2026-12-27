@@ -213,7 +213,7 @@ def write_glb(meshes, mats, out, meta):
         nodes.append({"name": m["name"], "mesh": len(gl_meshes) - 1})
 
     gltf = {
-        "asset": {"version": "2.0", "generator": "sf2-modern tools/targets/usdz_to_glb.py", "copyright": f"{meta.get('author', '')} {meta.get('copyright', '')}".strip(),
+        "asset": {"version": "2.0", "generator": "full-reheat tools/targets/usdz_to_glb.py", "copyright": f"{meta.get('author', '')} {meta.get('copyright', '')}".strip(),
                   "extras": {k: str(v) for k, v in meta.items()}},
         "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": gl_meshes, "materials": materials,
         "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": offset}],

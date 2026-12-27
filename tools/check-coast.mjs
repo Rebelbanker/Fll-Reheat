@@ -1,10 +1,10 @@
 // Puts the camera at chosen spots and takes pictures of the coast and horizon, to look for the sea and land fighting each other.
-//   node tools/check-coast.mjs [Play-SF2-Modern.html] [out-prefix]
+//   node tools/check-coast.mjs [Play-Full-Reheat.html] [out-prefix]
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
-const file = resolve(process.argv[2] ?? 'Play-SF2-Modern.html');
+const file = resolve(process.argv[2] ?? 'Play-Full-Reheat.html');
 const prefix = process.argv[3] ?? 'shots/coast';
 // [name, x east, height, north, heading degrees (0 = north, 90 = east), pitch degrees (negative looks down)]
 const VIEWS = [

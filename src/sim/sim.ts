@@ -4,7 +4,7 @@ import { attitudeFromEuler, eulerFromQuat } from './attitude';
 import { computeAero, flapBlow, flapEffect } from './aero';
 import { ControlInput, FlightData, commandSurfaces, neutralInput } from './controls';
 import { gLimit } from './gLoad';
-import { EngineState, N_IDLE, computeEngineOutput, newEngine, stepEngine } from './engine';
+import { EngineState, N_IDLE, computeEngineOutput, newEngine, stepEngine, windmillingDragAreaM2 } from './engine';
 import { heatLimitActive, heatMinutesLeft, limiterHeat, stepHeatSoak, totalTempK } from './thermal';
 import { throttleCeiling } from './structure';
 import {
@@ -51,6 +51,10 @@ export interface SimState {
   /** 0 = stowed, 1 = airbrakes fully extended. */
   speedBrakePos: number;
   nzInt: number;
+  /** Automatic rudder trim integrator (radians) when assist is ON. */
+  betaInt: number;
+  /** Lateral wing-fuel imbalance (kg, positive = right wing heavier due to left wing tank leak). */
+  fuelImbalanceKg: number;
   /** Kinetic-heating level: 0 cold, 1 = the heat budget is used up (see thermal.ts). */
   heatSoak: number;
   /** Minutes until heatSoak reaches 1 at the present temperature, or null if not heating. */
@@ -217,6 +221,9 @@ export class Simulation {
   sys: SystemsEffect = { gearJammed: false, emergencyGear: false, leakSealedKgS: 0, chuteDragM2: 0 };
   /** Yaw moment from engines pulling unequally, N m (set in step, used in derivs). */
   private thrustYawNm = 0;
+  /** Total windmilling drag area (m2) and yawing drag moment factor (m3) from dead engines. */
+  private windmillDragM2 = 0;
+  private windmillYawM3 = 0;
   /** Latest environment weather fed by the world/weather system (null until supplied). */
   private envWeather: EnvironmentWeatherInput | null = null;
 
@@ -284,6 +291,8 @@ export class Simulation {
       gearPos: gearDown ? 1 : 0,
       speedBrakePos: 0,
       nzInt: 0,
+      betaInt: 0,
+      fuelImbalanceKg: 0,
       heatSoak: 0,
       heatMinutesLeft: null,
       heatLimited: false,
@@ -370,8 +379,9 @@ export class Simulation {
 
     // ---- Flight control system and actuators ----
     const fd = this.flightData(s);
-    const cmd = commandSurfaces(spec, fd, input, s.nzInt, dt);
+    const cmd = commandSurfaces(spec, fd, input, s.nzInt, dt, s.betaInt);
     s.nzInt = cmd.nzInt;
+    s.betaInt = cmd.betaInt;
     const c = spec.controls;
     const lag = 1 - Math.exp(-dt / 0.06);
     const move = (cur: number, target: number, rateDegPerS: number) => {
@@ -406,6 +416,8 @@ export class Simulation {
     s.throttleLimit = input.assist ? throttleCeiling(s.data.cas, s.casRate, spec.limits.vmoKias, spec.assist.overspeedBandKt, spec.assist.overspeedLeadS) : 1;
     const lever = Math.min(input.throttle, s.throttleLimit);
     let yawNm = 0;
+    let wmDragM2 = 0;
+    let wmYawM3 = 0;
     const nEng = s.engines.length;
     // ComputeEngineOutput already subtracts BLC bleed thrustLoss when blown flaps are active — avoid double-charging bleed penalty.
     const extraIceThrustLoss = blcDeiceOn && !s.antiIceOn ? 0 : iceMod.thrustLossFrac;
@@ -415,10 +427,17 @@ export class Simulation {
       const tf = fxd.thrust[i] ?? 1;
       // A destroyed engine is shut down (it spools down as if starved of fuel); a hurt one loses reheat below 55% and scales dry thrust.
       stepEngine(spec, e, lever, hasFuel && tf > 0, dt);
-      if (tf <= 0) {
+      if (tf <= 0 || !hasFuel) {
         e.reheat = 0;
         e.thrustN = 0;
         e.fuelFlowKgS = 0;
+        const wm = windmillingDragAreaM2(spec, s.data.mach);
+        wmDragM2 += wm;
+        if (nEng === 2) wmYawM3 += (i === 0 ? -1 : 1) * spec.propulsion.lateralOffsetM * wm;
+        else if (nEng === 4) {
+          const arm = i === 0 ? -1.45 : i === 1 ? -0.65 : i === 2 ? 0.65 : 1.45;
+          wmYawM3 += arm * spec.propulsion.lateralOffsetM * wm;
+        }
       } else {
         if (tf < 0.55) e.reheat = 0;
         else if (tf < 1) e.reheat = Math.min(e.reheat, tf);
@@ -435,8 +454,19 @@ export class Simulation {
       }
     }
     this.thrustYawNm = yawNm;
-    // Fuel goes to the engines and out of any hole in a tank.
+    this.windmillDragM2 = wmDragM2;
+    this.windmillYawM3 = wmYawM3;
+    // Fuel goes to the engines and out of any hole in a tank; asymmetric wing-tank leaks build a lateral roll imbalance.
+    const leakFrac = fxd.fuelLeakKgS > 1e-4 ? clamp((fxd.fuelLeakKgS - this.sys.leakSealedKgS) / fxd.fuelLeakKgS, 0, 1) : 0;
+    const netWingLeak = (fxd.fuelLeakLeftKgS - fxd.fuelLeakRightKgS) * leakFrac;
+    if (Math.abs(netWingLeak) > 1e-4) {
+      s.fuelImbalanceKg += netWingLeak * dt;
+    } else if (Math.abs(s.fuelImbalanceKg) > 0.1) {
+      s.fuelImbalanceKg *= Math.exp(-dt / 180);
+    }
     s.fuelKg = Math.max(0, s.fuelKg - (fuelFlow + Math.max(0, fxd.fuelLeakKgS - this.sys.leakSealedKgS)) * dt);
+    const maxImb = Math.min(1200, Math.max(0, s.fuelKg) * 0.25);
+    s.fuelImbalanceKg = clamp(s.fuelImbalanceKg, -maxImb, maxImb);
     // Kinetic heating: the air piled up on the nose is hotter than the air around it (thermal.ts).
     const tt = totalTempK(air0.temperature, s.data.mach);
     s.heatSoak = stepHeatSoak(s.heatSoak, spec.propulsion.heatSoak, tt, dt);
@@ -578,6 +608,7 @@ export class Simulation {
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
       extraCd0: ctx.iceMod.extraCd0,
       clMaxScale: ctx.iceMod.clMaxScale,
+      heightAglM: Math.max(0.5, y.pos.z - this.world.groundHeight(y.pos.x, y.pos.y)),
     });
     const gear = computeGear(
       spec,
@@ -629,17 +660,34 @@ export class Simulation {
     }
     // The brake parachute pulls straight back along the air.
     if (this.sys.chuteDragM2 > 0 && aero.tas > 0.5) fBody = add(fBody, scale(vAirBody, -(aero.qbar * this.sys.chuteDragM2) / aero.tas));
+    // Windmilling dead-engine drag & asymmetric yaw moment.
+    if (this.windmillDragM2 > 0 && aero.tas > 0.5) {
+      fBody = add(fBody, scale(vAirBody, -(aero.qbar * this.windmillDragM2) / aero.tas));
+      if (this.windmillYawM3 !== 0) mBody = add(mBody, { x: 0, y: 0, z: aero.qbar * this.windmillYawM3 });
+    }
     if (this.thrustYawNm !== 0) mBody = add(mBody, { x: 0, y: 0, z: this.thrustYawNm });
     const st = this.stores;
-    // Stores in the airflow add drag along the air's direction.
+    // Stores in the airflow add drag along the air's direction plus asymmetric pylon yaw / belly pitch drag moments.
     if (st.dragAreaM2 > 0 && aero.tas > 0.5) {
-      const dragN = aero.qbar * st.dragAreaM2 * storeDragFactor(aero.mach);
+      const df = storeDragFactor(aero.mach);
+      const dragN = aero.qbar * st.dragAreaM2 * df;
       fBody = add(fBody, scale(vAirBody, -dragN / aero.tas));
+      if (st.dragMomentM3 && (st.dragMomentM3.y !== 0 || st.dragMomentM3.z !== 0)) {
+        mBody = add(mBody, { x: 0, y: -aero.qbar * st.dragMomentM3.z * df, z: aero.qbar * st.dragMomentM3.y * df });
+      }
     }
     const specific = scale(fBody, 1 / ctx.mass);
     // A store off the clean centre of gravity presses on the airframe with its weight plus what the manoeuvre adds (the load the airframe
     // feels, the "specific force"): in level flight its weight, in a 5 g pull five times that. Moment = -(sum of m r) x specific force.
     if (st.massKg > 0) mBody = add(mBody, cross(specific, { x: st.momentKgM.x, y: st.momentKgM.y, z: st.momentKgM.z }));
+    // Subtle fuel longitudinal CG shift and lateral wing-tank leak imbalance.
+    const fuelNow = Math.max(0, s.fuelKg);
+    if (fuelNow > 0) {
+      const fuelFrac = clamp(fuelNow / Math.max(1, spec.mass.fuelCapacityKg), 0, 1);
+      const xFuelCg = (fuelFrac - 0.55) * 0.03 * spec.geometry.meanChordM;
+      const yFuelMoment = s.fuelImbalanceKg * (0.26 * spec.geometry.spanM);
+      mBody = add(mBody, cross(specific, { x: fuelNow * xFuelCg, y: yFuelMoment, z: 0 }));
+    }
     const accWorld = add(qRotate(y.q, specific), { x: 0, y: 0, z: -G0 });
     const iw = mulMat(ctx.I, y.w);
     const gyro = cross(y.w, iw);
@@ -664,6 +712,7 @@ export class Simulation {
       surfaces: { elevator: s.elevator, aileron: s.aileron, rudder: s.rudder },
       extraCd0: iceMod.extraCd0,
       clMaxScale: iceMod.clMaxScale,
+      heightAglM: Math.max(0.5, s.pos.z - this.world.groundHeight(s.pos.x, s.pos.y)),
     });
     const e = eulerFromQuat(s.q);
     const groundSpeed = Math.hypot(s.vel.x, s.vel.y);
@@ -677,7 +726,10 @@ export class Simulation {
     d.tas = aero.tas;
     d.cas = aero.mach > 0.01 ? calibratedAirspeed(aero.mach, air.pressure) : 0;
     d.cl = aero.cl;
-    d.cd = aero.cd + (this.stores.dragAreaM2 > 0 ? (this.stores.dragAreaM2 * storeDragFactor(aero.mach)) / this.spec.geometry.wingAreaM2 : 0);
+    d.cd =
+      aero.cd +
+      (this.stores.dragAreaM2 > 0 ? (this.stores.dragAreaM2 * storeDragFactor(aero.mach)) / this.spec.geometry.wingAreaM2 : 0) +
+      this.windmillDragM2 / this.spec.geometry.wingAreaM2;
     d.nz = specific ? -specific.z / G0 : 1;
     d.heading = e.heading;
     d.pitch = e.pitch;
@@ -699,7 +751,7 @@ export class Simulation {
     const blcActive = s.flapPos >= 0.4 && flapEffect(this.spec, s.flapPos).thrustLoss > 0 && s.engines.some((e) => e.n > 0.35 && s.fuelKg > 0);
     d.oatC = oatC;
     d.ramTempC = oatC + (d.tas * d.tas) / 2010;
-    d.buffet = wow ? 0 : buffetLevel(this.spec, aero.alpha, iceMod.clMaxScale, aero.qbar);
+    d.buffet = wow ? 0 : buffetLevel(this.spec, aero.alpha, iceMod.clMaxScale, aero.qbar, aero.mach);
     d.icingSeverity = s.icing.severity;
     d.icingZone = s.icing.zone;
     d.antiIceOn = s.antiIceOn || blcActive;

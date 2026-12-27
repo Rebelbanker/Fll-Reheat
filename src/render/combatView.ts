@@ -7,6 +7,7 @@ import {
   abs, cameraViewMatrix, clamp, Discard, dot, exp, float, Fn, instancedBufferAttribute, length, max, mix,
   select, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
+import { joinParts } from './joinParts';
 import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { srgbToLinearNode } from './tsl/noiseNodes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -357,6 +358,7 @@ export class CombatView {
       const simple = buildSimpleAircraftMesh(t.data.id);
       if (simple) {
         full = simple.group;
+        joinParts(full);
         root.add(full);
       } else {
         // No model of its own (the drone): an orange dart the size of the target.
@@ -572,6 +574,7 @@ export class CombatView {
           root.add(body);
           lenM = 2.87;
         }
+        joinParts(root);
         const fRad = isHeavyBooster ? 0.34 : isMedBooster ? 0.22 : 0.14;
         const fLen = isHeavyBooster ? 5.8 : isMedBooster ? 3.8 : 2.5;
         const nozzleZ = lenM * 0.5;
@@ -766,7 +769,7 @@ export class CombatView {
         pyro: this.smoke,
         sparks: this.sparks,
       });
-    } else if (e.kind === 'aiCasAttack') {
+    } else if (e.kind === 'aiCasAttack' && !e.physicalOrdnance) {
       const p = at(e.impactPos);
       this.explosions.detonate({
         pos: p,

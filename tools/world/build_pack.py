@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a complete Strike Fighters 2 Modern scenery pack from a single theater JSON manifest.
+"""Build a complete Full Reheat scenery pack from a single theater JSON manifest.
 
 Usage:
   python3 tools/world/build_pack.py packs/oslo-1986/theater.json [--force] [--skip-detail]
@@ -38,7 +38,7 @@ def download_if_missing(url: str, dest: str) -> bool:
     if os.path.exists(dest) and os.path.getsize(dest) > 512:
         return True
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "sf2-modern-world-builder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "full-reheat-world-builder/1.0"})
     ctx = _ssl_context()
     for attempt in range(3):
         try:

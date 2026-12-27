@@ -80,6 +80,8 @@ export interface SensorEnvironment {
   sunDir: Vec3;
   /** Share of sunlight reaching a point through the cloud (from the weather), for the sun as a decoy. */
   sunTransmissionAt?: (p: Vec3) => number;
+  /** Wind velocity at a point and time (SAM missiles and decoys drift with it). */
+  windAt?: (p: Vec3, t: number) => Vec3;
 }
 
 export interface ObservationDetail {
@@ -169,13 +171,15 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
     sigma = rcsAt(sig, radarBandOf(spec.band), toRadarBody, { gearDown: target.gearDown, bayOpen: target.bayOpen, storesM2: target.storesRcsM2 });
     sigma *= rcsFlicker(toRadarBody, sig.flickerCorrelationDeg, target.seed);
   }
-  // The ground echo: a target low against the ground (from a ground radar, low over the horizon; from the air, below the radar) moving
-  // nearly across the beam has the same Doppler shift as the ground and is filtered out with it.
-  const closing = dot(sub(target.vel, fromVel), dir);
+  // The ground echo: a target low against the ground (from a ground radar, low over the horizon; from the air, looking down
+  // toward the surface) moving nearly across the beam has the same Doppler shift as the ground and is filtered out with it.
   const elevDeg = Math.asin(Math.max(-1, Math.min(1, dir.z))) / DEG;
-  const againstGround = groundRadar ? elevDeg < radar.clutterElevDeg : elevDeg < 0;
   const targetGround = env.los ? Math.max(env.los.heightAt(target.pos.x, target.pos.y), 0) : 0;
   const targetAgl = Math.max(0, target.pos.z - targetGround);
+  const beamGroundDistM = !groundRadar && elevDeg < -0.5 ? Math.max(0, from.z) / Math.max(-dir.z, 0.01) : Infinity;
+  const againstGround = groundRadar
+    ? elevDeg < radar.clutterElevDeg
+    : (elevDeg < -0.5 && (targetAgl < 2_500 || beamGroundDistM <= R * 1.4));
   if (radar.minAltM !== undefined && targetAgl < radar.minAltM) {
     obs.blocked = 'multipath';
     obs.snr = 0;
@@ -183,16 +187,23 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
   }
   const rr = R / spec.refRangeM;
   obs.snr = (sigma * trans.t * trans.t) / Math.max(rr * rr * rr * rr, 1e-12);
-  // The target's jammer (jamming.ts). It cuts the range the radar works at; close in, the echo still comes through.
+  // The target's jammer (jamming.ts). It cuts the range the radar works at and adds angular tracking jitter; close in, the echo still comes through.
   if (spec.band === 'radar-x') {
     const lossDb = jammingLossDb(target.ecmDb, target.pos, target.vel, from, radar.jamFactor);
     if (lossDb > 0) obs.snr *= 10 ** (-lossDb / 10);
+    if (lossDb > 0.5) obs.jamJitterDeg = (lossDb / 9) * (radar.jamFactor ?? 1) * 0.75;
   }
   // Surface clutter loss (1980s SAMs & ship radars lose range against low-flying targets in land/sea clutter, worse in rain/storms).
   if (againstGround && radar.clutterLossDb && radar.clutterLossDb > 0) {
-    const clutterFrac = groundRadar
-      ? Math.max(0, Math.min(1, 1 - Math.max(0, elevDeg) / Math.max(radar.clutterElevDeg, 0.5)))
-      : Math.max(0.25, Math.min(1, -elevDeg / 10));
+    let clutterFrac: number;
+    if (groundRadar) {
+      clutterFrac = Math.max(0, Math.min(1, 1 - Math.max(0, elevDeg) / Math.max(radar.clutterElevDeg, 0.5)));
+    } else {
+      const overLand = targetGround > 2;
+      const aglFrac = clamp(1 - targetAgl / 2_500, 0.25, 1);
+      const surfaceScale = overLand ? 1.15 : 0.80;
+      clutterFrac = clamp(Math.max(aglFrac * surfaceScale, Math.min(1, -elevDeg / 12)), 0.2, 1.15);
+    }
     const rain = env.air ? Math.max(0, Math.min(1, env.air.rainMmH(target.pos.x, target.pos.y, target.pos.z) / 25)) : 0;
     const lossDb = radar.clutterLossDb * clutterFrac * (1 + 0.35 * rain);
     obs.snr *= 10 ** (-lossDb / 10);
@@ -203,7 +214,10 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
     obs.snr *= 1 - 0.65 * mp * mp;
     obs.multipathDeg = (radar.multipathNoiseDeg ?? 1.8) * mp * mp;
   }
-  if (againstGround && Math.abs(closing) < radar.notchMs) {
+  const radialGround = Math.abs(dot(target.vel, dir));
+  const closing = dot(sub(target.vel, fromVel), dir);
+  void closing;
+  if (againstGround && (groundRadar ? radialGround < radar.notchMs : (length(target.vel) > 40 && radialGround < radar.notchMs))) {
     obs.blocked = 'notch';
     obs.snr = 0;
   }
@@ -291,4 +305,39 @@ export function radarSeparates(spec: SeekerSpec, ref: { rangeM: number; closingM
   if (r.dopplerGateMs !== undefined && Math.abs(other.closingMs - ref.closingMs) > r.dopplerGateMs) return 'doppler';
   if (r.rangeGateM !== undefined && Math.abs(other.rangeM - ref.rangeM) > r.rangeGateM) return 'range gate';
   return null;
+}
+
+/**
+ * Screening attenuation and angular scintillation caused by lingering chaff clouds deployed across a radar's
+ * line of sight (`from` -> `targetPos`), modeling 1980s package chaff corridors.
+ */
+export function chaffCorridorAttenuation(
+  from: Vec3,
+  targetPos: Vec3,
+  decoys: ReadonlyArray<Decoy>,
+  jamFactor = 0.85,
+): { snrScale: number; jitterDeg: number } {
+  const seg = sub(targetPos, from);
+  const lenSq = dot(seg, seg);
+  if (lenSq < 1e-3 || decoys.length === 0) return { snrScale: 1, jitterDeg: 0 };
+  let rawLossDb = 0;
+  let rawJitter = 0;
+  for (const d of decoys) {
+    if (d.done || d.kind !== 'chaff' || d.ageS < 0.25 || d.ageS > 12.0) continue;
+    const tProj = dot(sub(d.pos, from), seg) / lenSq;
+    if (tProj < 0.05 || tProj > 1.05) continue;
+    const closest = add(from, scale(seg, tProj));
+    const perp = length(sub(d.pos, closest));
+    if (perp >= 450) continue;
+    const cloudStrength = (1 - perp / 450) * clamp(1 - (d.ageS - 0.25) / 11.75, 0.2, 1.0);
+    rawLossDb += 3.2 * cloudStrength;
+    rawJitter += 0.24 * cloudStrength;
+  }
+  if (rawLossDb <= 0) return { snrScale: 1, jitterDeg: 0 };
+  const eff = clamp(jamFactor, 0.35, 1.15);
+  const lossDb = Math.min(6.0, rawLossDb) * eff;
+  return {
+    snrScale: 10 ** (-lossDb / 10),
+    jitterDeg: Math.min(0.45, rawJitter) * eff,
+  };
 }

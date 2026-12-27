@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/gun.schema.json",
+  "$id": "https://full-reheat.example/schemas/gun.schema.json",
   "title": "A defensive cannon with a gunner (build D1)",
   "description": "A cannon turret on an aircraft or vehicle and the gunner who works it: where it points, how fast it fires, how well he aims and how much a hit hurts. Plan: claude/BUILD-D1-damage.md.",
   "type": "object",

@@ -1,6 +1,6 @@
 # Aircraft Model & Flight Physics Reference (`Aircraftmodel.md`)
 
-This guide documents **exactly how aircraft are defined, validated, simulated, loaded with weapons, and rendered** in **Strike Fighters 2 Modern**, so developers and expansion-pack authors can add new flyable or AI aircraft cleanly with zero guesswork.
+This guide documents **exactly how aircraft are defined, validated, simulated, loaded with weapons, and rendered** in **Full Reheat**, so developers and expansion-pack authors can add new flyable or AI aircraft cleanly with zero guesswork.
 
 ---
 
@@ -73,27 +73,32 @@ When loaded by `parseAircraft()` in `src/data/aircraftLoader.ts`, every file pas
 
 ### 3.3 `aero` — 6-DOF Aerodynamics (`src/sim/aero.ts`)
 All Mach tables (`Table`) are `[mach, value]` pairs linearly interpolated with clamped ends (`src/sim/tables.ts`):
-- **Lift**: $C_L = (1 - \sigma) \cdot \big(C_{L\alpha}(M)(\alpha - \alpha_0) + \Delta C_{L,\text{flap}}\big) + \sigma \cdot \sin(2\alpha)$, smoothly blending into post-stall flat-plate aerodynamics across `alphaStallDeg ± stallBlendDeg`.
+- **Lift**: $C_L = (1 - \sigma) \cdot \big(C_{L\alpha}(M)(\alpha - \alpha_0) + \Delta C_{L,\text{flap}}\big) \cdot k_{\text{GE,lift}} + \sigma \cdot \sin(2\alpha)$, smoothly blending into post-stall flat-plate aerodynamics across `alphaStallDeg ± stallBlendDeg`.
 - **Drag**:
-  $$C_D = C_{D0}(M) + K(M) C_{L,\text{wing}}^2 + K_{\text{flap}} \Delta C_{L,\text{flap}}^2 + \Delta C_{D,\text{flap}} + C_{D,\text{gear}} \cdot \text{gearPos} + 0.068 \cdot \text{speedBrakePos}$$
-  External store drag is added in `sim.ts` (see Section 4).
+  $$C_D = C_{D0}(M) + \big(K(M) C_{L,\text{wing}}^2 + K_{\text{flap}} \Delta C_{L,\text{flap}}^2\big) k_{\text{GE,ind}} + \Delta C_{D,\text{flap}} + C_{D,\text{gear}} \cdot \text{gearPos} + 0.068 \cdot \text{speedBrakePos}$$
+  External store drag and windmilling dead-engine drag are added in `sim.ts` (see Section 4).
+- **Ground Effect (`groundEffectFactors`)**: Below `1.25` wingspans AGL, Hoerner/Wieselsberger downwash suppression reduces induced drag ($k_{\text{GE,ind}}$) and boosts attached lift ($k_{\text{GE,lift}}$) during takeoff rotation and landing flare.
 - **Flaps (`flaps[]`)**: Array of detents (index `0` = Clean/Up). Supports blown flaps (TSR-2) via small `kInduced` and non-zero `thrustLoss` (engine bleed air diverted to flap blowing).
-- **Moments**: Standard non-dimensionalized pitch ($C_m$), roll ($C_l$), yaw ($C_n$), and side-force ($C_Y$) derivatives using $\hat{p} = \frac{pb}{2V}$, $\hat{q} = \frac{q\bar{c}}{2V}$, $\hat{r} = \frac{rb}{2V}$.
+- **Moments, Transonic Buffet & Mach Scaling**: Standard non-dimensionalized pitch ($C_m$, with optional `cm0Mach` transonic Mach tuck — omitted on TSR-2 which had virtually zero Mach tuck), roll ($C_l$), yaw ($C_n$), and side-force ($C_Y$) derivatives using $\hat{p} = \frac{pb}{2V}$, $\hat{q} = \frac{q\bar{c}}{2V}$, $\hat{r} = \frac{rb}{2V}$, with supersonic roll-authority / damping rolloff (`rollMachScale`, `dampMachScale`, `rudderMachScale`), transonic shock buffet (`transonicBuffet` around M0.92–1.08), and automatic sideslip-nulling rudder trim (`betaInt` in `controls.ts`) when `assist` is ON.
 
 ### 3.4 `propulsion` — Turbojet / Turbofan & Supersonic Intake (`src/sim/engine.ts`)
 Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0, 1]$ (reheat lights only when $n \ge 0.95$):
 - **Supersonic Intake Physics**:
-  - Ram total pressure ratio: $\delta_{t2} = \delta_{\text{amb}} (1 + 0.2 M^2)^{3.5} \cdot \text{intakeRecovery}(M)$
+  - Ram total pressure ratio: $\delta_{t2} = \delta_{\text{amb}} (1 + 0.2 M^2)^{3.5} \cdot \text{intakeRecovery}(M)$ (optionally capped at `maxDeltaT2` to model structural compressor-case $P_3$ limits at high-dynamic-pressure sea-level overspeed).
   - Ram total temperature: $T_{t2} = T_{\text{amb}} (1 + 0.2 M^2)$, $\theta_{t2} = T_{t2} / 288.15\text{ K}$
 - **Net Thrust**:
-  $$T_{\text{max}} = T_{\text{SL}} \cdot \delta_{t2} \cdot \min\!\left(\theta_{t2}^{-\text{inletTempExponent}}, \text{inletTempLapseMax}\right) \cdot \text{limiter}(T_{t2}, \text{heatSoak}) \cdot \text{thrustPerPt}(M)$$
-- **Fuel Flow**:
-  $$\dot{m}_f = \max\!\left(T \cdot \big(\text{sfcDry} + (\text{sfcReheat} - \text{sfcDry}) r\big) \cdot \text{sfcMachFactor}(M),\ 0.25\text{ kg/s}\right)$$
-  Multiplied per engine and deducted from `state.fuelKg` every `120 Hz` tick (plus battle-damage tank leaks).
+  $$T_{\text{max}} = T_{\text{SL}} \cdot \min(\delta_{t2}, \text{maxDeltaT2}) \cdot \min\!\left(\theta_{t2}^{-\text{inletTempExponent}}, \text{inletTempLapseMax}\right) \cdot \text{limiter}(T_{t2}, \text{heatSoak}) \cdot \text{thrustPerPt}(M)$$
+- **Fuel Flow (Brayton-Cycle TSFC & Additive Afterburner)**:
+  - Computed from un-bled core thrust ($T_{\text{dry}}$) and afterburner increment ($T_{\text{ab}}$) with ambient temperature scaling ($\sqrt{\theta_{\text{amb}}}$), a quadratic part-throttle TSFC hook below 80% dry thrust ($1 + 0.85 \max(0, 0.8 - f_{\text{dry}})^2$), an incremental afterburner TSFC anchored to `sfcReheat` at SLS full wet (with a light-off penalty at partial reheat and mild Mach rise), and an engine-size / pressure-scaled idle fuel floor:
+    $$\dot{m}_{f,\text{dry}} = T_{\text{dry}} \cdot \text{sfcDry} \cdot \sqrt{\theta_{\text{amb}}} \cdot \text{sfcMachFactor}(M) \cdot k_{\text{pt}}$$
+    $$\dot{m}_{f,\text{ab}} = T_{\text{ab}} \cdot \text{sfc}_{\text{ab,SL}} \cdot \sqrt{\theta_{\text{amb}}} \cdot \big(1 + 0.15(1 - r)\big) \cdot (1 + 0.06 M)$$
+    $$\dot{m}_f = \max\!\left(\dot{m}_{f,\text{dry}} + \dot{m}_{f,\text{ab}},\ \dot{m}_{f,\text{idle,SL}} \cdot \max(\delta_{\text{amb}}^{0.7}, 0.25)\right)$$
+  Multiplied per engine and deducted from `state.fuelKg` every `120 Hz` tick (plus battle-damage tank leaks). Also exports `solveTrimmedBurnAt()` and `estimateOptimalCruiseBurn()` so planners and cockpit gauges query the exact 6-DOF propulsion/aero equations.
 - **Kinetic Heating (`heatSoak`)**: Accumulates while inlet total temperature is above `soakStartK`, at one budget (`budgetMinutes`) per `refTempK`, shaped by `heatExponent`; drains with `coolTimeConstantS` below it. `limiterDropK` is how far the inlet temperature ceiling falls at the limit. Two styles:
   - Without `releaseHeat`: power fades in as the budget passes 90 %; the cockpit warns from half the budget (long airframe-life limit).
   - With `releaseHeat` (TSR-2, ADR-007): full power until the budget is used up, then backed off until heat has fallen to `releaseHeat`. `warnFromHeat: 0` shows the countdown as soon as heating starts.
-- **Engine-Out Asymmetric Yaw**: Twin (`engineCount: 2`) and quad (`engineCount: 4`) aircraft compute real yaw torque from `lateralOffsetM` when one engine is damaged or destroyed.
+- **Engine-Out Asymmetric Yaw & Windmilling Drag**: Twin (`engineCount: 2`) and quad (`engineCount: 4`) aircraft compute real yaw torque from `lateralOffsetM` when one engine is damaged or destroyed, plus windmilling parasite drag and yaw (`windmillingDragAreaM2()`).
+- **Fuel Balance**: Total fuel applies a subtle longitudinal CG shift as tanks burn down, and left/right wing-tank combat leaks (`fuelLeakLeftKgS` / `fuelLeakRightKgS`) create a realistic lateral roll imbalance (`fuelImbalanceKg`).
 
 ### 3.5 `gear`, `controls`, `assist`, `limits`
 - **`gear`**: Spring-damper oleo struts (`attachM`, `freeLengthM`, `strokeM`, `springNPerM`, `dampCompressNsPerM`, `dampReboundNsPerM`), steering (`steer: true`), differential brakes (`left`/`right`), `crashPoints[]` for fuselage/wingtip/tail strikes, and optional `drawing` (`GearDrawing`) for animated 3D folding struts & spinning tyres.
@@ -142,7 +147,7 @@ Every weapon change—whether in a **Loadout Maker** UI before takeoff or mid-fl
      where `STATION_DRAG_INTERFERENCE` is `pylon: 1.35`, `cheek: 1.15`, `wingtip: 1.00`.
    - **Transonic / Supersonic Wave-Drag Multiplier (`STORE_DRAG_MACH`)**:
      External ordnance breaks area-rule cross-section smoothness, scaling drag area by `1.00×` (≤ M0.78) → `1.65×` (M0.92) → **`2.75×`** (M1.08 peak) → `2.45×` (M1.35) → `2.15×` (M1.80) → `1.90×` (M2.50).
-   - Applied every tick in `sim.ts`: $D_{\text{stores}} = \bar{q} \cdot f_{\text{total}} \cdot \text{storeDragFactor}(M)$, and reflected in `sim.state.data.cd`.
+   - Applied every tick in `sim.ts`: $D_{\text{stores}} = \bar{q} \cdot f_{\text{total}} \cdot \text{storeDragFactor}(M)$, reflected in `sim.state.data.cd`, along with asymmetric store drag yaw/pitch torque from `stores.dragMomentM3`.
 3. **Multiple Ejection Racks (F-111 BRU-3/A MER / TER) & Residual Empty-Pylon Drag**:
    - When a wing pylon declares `merMaxCount` / `merMaxKg` and carries `count > 1` stores, `resolveLoadout()` expands the entry into `count` individually-fireable `CarriedStore` slots in physical 3D TER (inverted-Y) or tandem 2×3 BRU-3/A MER offsets.
    - Only slot 0 (`rackIndex === 0`) owns the wing pylon plus MER/TER spine beam (`MER_BEAM_MASS_KG = 100 kg`, `MER_BEAM_DRAG_M2 = 0.055 m²`), while secondary slots (`1..5`) apply `0.5×` rail mass and `0.78×` tandem cluster wake shielding (`MER_EXTRA_STORE_DRAG_SCALE`) and skip duplicate pylons in 3D rendering (`merBeam` / `merRackSize` / `suppressPylon`).
@@ -154,8 +159,7 @@ When a pilot adds or removes a store on any station in the Loadout Maker:
 2. **Instant Internal Aux Tank Detection**: `hasEmptyBombBay(spec, stores)` checks whether all `bay` stations are empty. On TSR-2, an empty bomb bay automatically fits the **`+2,200 kg` internal auxiliary fuel tank** (`11,500 → 13,700 kg` total fuel). Placing even one weapon in `bay-1..6` removes the aux tank and updates available fuel live!
 3. **Instant Cruise & Low-Level Fuel Burn (`estimateFuelBurnRates`)**:
    - Mid-cruise mass: $m_{\text{mid}} = m_{\text{empty}} + m_{\text{crew}} + m_{\text{stores}} + 0.52 \cdot m_{\text{fuel,avail}}$.
-   - Effective cruise drag: $C_{D0,\text{eff}} = C_{D0,\text{cruise}} + 1.15 \cdot (f_{\text{stores}} / S_{\text{wing}})$.
-   - Aerodynamic $L/D \propto \frac{1}{2\sqrt{C_{D0,\text{eff}} \cdot K_{\text{ind}}}}$, thrust required $T = m_{\text{mid}} g / (L/D)_{\text{cruise}}$, fuel flow $\dot{m}_f = T \cdot \text{sfcDry} \cdot 1.04$, yielding exact **`cruiseKgPerNm`**, **`lowLevelKgPerNm`**, **Combat Radius (NM)**, and per-waypoint fuel remaining across the entire planned route!
+   - Queries `estimateOptimalCruiseBurn()` (`src/sim/engine.ts`) for both optimal high-altitude dry cruise (`7.5–11 km`) and tactical low-level transit (`150 m`) directly against the aircraft's live `dragCoefficient()`, `storeDragFactor(M)`, and Brayton-cycle `computeEngineOutput()`, yielding exact **`cruiseKgPerNm`**, **`lowLevelKgPerNm`**, **Combat Radius (NM)**, and per-waypoint fuel remaining across the entire planned route!
 4. **Instant Dry-Supercruise & Dash Mach Check**:
    - Using `computeEngineOutput()` + `dragCoefficient()` + `storeDragFactor(M)` at reference altitude (e.g. `11,000 m`), we can directly solve where `totalThrust(M) >= cleanDrag(M) + storeDrag(M)` in `< 0.2 ms` to display live **Dry Supercruise capability (`YES · M1.22` vs. `NO — EXTERNAL DRAG`)** and **Max Reheat Dash Mach**!
 
@@ -214,5 +218,5 @@ See also the auto-discovered workspace skill `.agents/skills/add-aircraft/SKILL.
    - Optionally register the aircraft in a `ScenarioPackageDoctrine` (`src/campaign/packages.ts`) for coordinated campaign packages.
 5. **Verify & Document**:
    - Update `ARCHITECTURE.md` (and `DECISIONS.md` for notable historical constraints).
-   - Run `npm run ship` (validates JSON schemas, cross-`content/` referential integrity, pure-sim rules, flight tests, build, and `Play-SF2-Modern.html` packing).
+   - Run `npm run ship` (validates JSON schemas, cross-`content/` referential integrity, pure-sim rules, flight tests, build, and `Play-Full-Reheat.html` packing).
    - Run `npm run visual-qa` and inspect the screenshots via `read_file`.

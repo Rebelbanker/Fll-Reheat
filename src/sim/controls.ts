@@ -1,5 +1,5 @@
 import type { AircraftSpec } from './aircraft';
-import { alphaForLift, flapEffect, liftCoefficient } from './aero';
+import { alphaForLift, dampMachScale, flapEffect, liftCoefficient, rollMachScale } from './aero';
 import { DEG, G0, clamp, lerp, smoothstep } from './vec';
 import { lookup, type Table } from './tables';
 
@@ -114,13 +114,22 @@ export interface SurfaceCommand {
   steer: number;
   /** New value for the load-factor integrator. */
   nzInt: number;
+  /** New value for the automatic sideslip-nulling rudder trim integrator (radians). */
+  betaInt: number;
 }
 
 /** The angle of attack (radians) the flight computer allows on a clean wing. In full-envelope mode a stick held well back gets a few degrees more. */
 const alphaLimit = (spec: AircraftSpec, input: ControlInput): number =>
   (spec.assist.alphaLimitDeg + (input.fullEnvelope ? (spec.aero.highAlpha?.fullEnvelopeExtraDeg ?? 0) * smoothstep(0.5, 0.95, input.pitch) : 0)) * DEG;
 
-export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: ControlInput, nzInt: number, dt: number): SurfaceCommand {
+export function commandSurfaces(
+  spec: AircraftSpec,
+  fd: FlightData,
+  input: ControlInput,
+  nzInt: number,
+  dt: number,
+  betaInt = 0,
+): SurfaceCommand {
   const as = spec.assist;
   const nzMax = fd.nzMax;
   const c = spec.controls;
@@ -192,7 +201,7 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
     } else if (fd.alpha < ALPHA_MIN + margin) {
       alphaProtect = clamp((10.0 / mDeAbs) * (fd.alpha - (ALPHA_MIN + margin)), -0.35, 0);
     }
-    const eTrim = -(a.cm0 + cmAlpha * fd.alpha + cmdFlap + a.cmQ * qHatCmd) / cmDe;
+    const eTrim = -(a.cm0 + (a.cm0Mach ? lookup(a.cm0Mach, fd.mach) : 0) + cmAlpha * fd.alpha + cmdFlap + a.cmQ * dampMachScale(fd.mach) * qHatCmd) / cmDe;
     const alphaErr = clamp(fd.alpha - alphaCmd, -0.25, 0.25);
     eAssist = eTrim + kAlpha * alphaErr + alphaProtect + kQ * (fd.q - qCmd);
     // Integrator trims out steady 1g / banked-turn error once settled with stick centred; freezes during pilot transients to prevent windup PIO.
@@ -225,10 +234,11 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   const rollEase = a.highAlpha && !input.fullEnvelope ? 1 - 0.7 * smoothstep((as.alphaLimitDeg - 7) * DEG, as.alphaLimitDeg * DEG, Math.hypot(fd.alpha, fd.beta) / fd.iceScale) : 1;
   const pCmd = input.roll * rollEase * as.rollRateMaxDegPerS * DEG;
   const pHatCmd = (pCmd * g.spanM) / (2 * Math.max(V, 20));
-  const aFF = -(a.clP * pHatCmd) / a.clDeltaAPerRad;
+  const rScale = rollMachScale(fd.mach);
+  const aFF = -(a.clP * rScale * pHatCmd) / Math.max(0.02, a.clDeltaAPerRad * rScale);
   // Pole-placed roll-rate gain scheduled by actual roll control power L_da: crisp stop at low speed, zero actuator-lag bounce at high speed.
-  const lDa = Math.max(0.5, (qS * g.spanM * a.clDeltaAPerRad) / ixx);
-  const lPAbs = (qS * g.spanM * Math.abs(a.clP) * g.spanM) / (2 * Math.max(V, 20) * ixx);
+  const lDa = Math.max(0.5, (qS * g.spanM * a.clDeltaAPerRad * rScale) / ixx);
+  const lPAbs = (qS * g.spanM * Math.abs(a.clP * rScale) * g.spanM) / (2 * Math.max(V, 20) * ixx);
   const rollBw = 6.5 * clamp(as.gainRollRate / 0.3, 0.7, 1.3);
   const kP = clamp((rollBw - lPAbs) / lDa, 0.06, 0.55);
   const aAssist = aFF + kP * (pCmd - fd.p);
@@ -239,12 +249,21 @@ export function commandSurfaces(spec: AircraftSpec, fd: FlightData, input: Contr
   const pedal = -input.yaw * as.directRudderFraction * rMax;
   const rDirect = pedal + as.directYawDamper * fd.r;
   const rSteady = Math.abs(fd.roll) > 5 * DEG ? clamp((G0 * Math.cos(fd.gamma) * Math.sin(fd.roll)) / Math.max(V, 40), -0.5, 0.5) : 0;
-  const rAssist = pedal + as.gainYawRate * (fd.r - rSteady) - as.gainSideslip * fd.beta;
+  let betaIntOut = betaInt;
+  if (lam > 0.001 && fd.qbar > 500) {
+    if (Math.abs(input.yaw) < 0.05) {
+      // Automatically trims out steady asymmetric yaw (single-pylon drag, engine-out thrust/windmilling) for players without rudder pedals.
+      betaIntOut = clamp(betaInt - 1.4 * fd.beta * dt, -0.75 * rMax, 0.75 * rMax);
+    }
+  } else {
+    betaIntOut = lerp(betaInt, 0, 0.1);
+  }
+  const rAssist = pedal + betaIntOut + as.gainYawRate * (fd.r - rSteady) - as.gainSideslip * fd.beta;
   const rudder = clamp(lerp(rDirect, rAssist, lam), -rMax, rMax);
 
   // ---- Nose wheel steering (only matters on the ground; authority fades with speed) ----
   const steerAuthority = Math.max(0.12, 1 - fd.groundSpeed / spec.gear.steerFadeSpeedMs);
   const steer = input.yaw * spec.gear.maxSteerDeg * DEG * steerAuthority;
 
-  return { elevator, aileron, rudder, steer, nzInt: nzIntOut };
+  return { elevator, aileron, rudder, steer, nzInt: nzIntOut, betaInt: betaIntOut };
 }

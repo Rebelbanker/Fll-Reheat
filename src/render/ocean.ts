@@ -600,6 +600,10 @@ export class Ocean {
       const sunVis = wxSunVisNode(vec2(rel.x, rel.y.negate()), float(0.0));
 
       const N = held3(normalize(vec3(slope.x.negate(), 1.0, slope.y.negate())));
+      // Screen-space normal variance specular AA (Kaplanyan-style) in uniform control flow
+      const dNdx = dFdx(N);
+      const dNdy = dFdy(N);
+      const varN = held(clamp(dot(dNdx, dNdx).add(dot(dNdy, dNdy)), 0.0, 0.35));
       const NV = held(max(dot(N, toCam), 0.0));
       const R = held3(reflect(toCam.negate(), N));
       R.y.assign(abs(R.y));
@@ -623,7 +627,9 @@ export class Ocean {
       // Foam and the bed of the shallows lose their brightness with the daylight as fast as the snow on the shore does, and take the colour of dusk.
       // Otherwise the surf shone as a white rim round every coast after sunset.
       const dayFall = held3(mix(vec3(1.0), vec3(1.0, 0.80, 0.86), atmoUniforms.skyLight.y.mul(0.8)).mul(float(0.16).add(atmoUniforms.skyLight.x.mul(atmoUniforms.skyLight.x).mul(0.84))));
-      const shallowCol = shallow.mul(vec3(0.58, 0.84, 0.80)).mul(dayFall);
+      // Beer-Lambert coastal depth absorption: red absorbs first (~0.085/m), green (~0.034/m), blue (~0.020/m)
+      const beerTrans = exp(clamp(shoreD, 0.0, 120.0).mul(vec3(-0.085, -0.034, -0.020)));
+      const shallowCol = shallow.mul(mix(vec3(0.70, 0.90, 0.88), beerTrans, 0.82)).add(vec3(0.014, 0.048, 0.056).mul(vec3(1.0).sub(beerTrans))).mul(dayFall);
       const body = held3(mix(uDeep.mul(float(0.52).add(sunUp.mul(0.48))).add(sssGlow).add(vec3(0.030, 0.085, 0.088).mul(bubbles)), shallowCol, shallowW)
         .mul(mix(0.24, 1.0, sunVis))
         .mul(wxTslUniforms.light.y)
@@ -632,7 +638,7 @@ export class Ocean {
 
       const H = normalize(L.add(toCam));
       const NH = held(max(dot(N, H), 0.0));
-      const a2 = held(tail.add(0.00018 + 0.0026).mul(mix(0.45, 2.20, catPaw)));
+      const a2 = held(tail.add(0.00018 + 0.0026).mul(mix(0.45, 2.20, catPaw)).add(varN.mul(0.32)));
       const dd = NH.mul(NH).mul(a2.sub(1.0)).add(1.0);
       const D = held(a2.div(dd.mul(dd).mul(3.14159265)));
       const VH = max(dot(toCam, H), 0.0);

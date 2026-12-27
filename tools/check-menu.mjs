@@ -1,7 +1,7 @@
 // Clicks through the quick-start screen in headless Chrome, like a person would, and checks the game starts the way the choices say.
 //   npm run build && node tools/check-menu.mjs            (checks ./dist through a local server)
 //   SHOT_DIST=dist-menu node tools/check-menu.mjs          (another build folder)
-//   CHECK_FILE=Play-SF2-Modern.html node tools/check-menu.mjs   (the single-file game, opened from disk)
+//   CHECK_FILE=Play-Full-Reheat.html node tools/check-menu.mjs   (the single-file game, opened from disk)
 // Pictures go to shots/menu-*.png. Needs the whole-country world folder for the "in the air" part.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';

@@ -1,6 +1,8 @@
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensedObject, SensorEnvironment } from '../sensors/observe';
-import { DEG, clamp, dot, length, normalize, scale, sub, type Vec3 } from '../vec';
+import { transmission } from '../sensors/transmission';
+import { rcsAt } from '../signatures';
+import { DEG, clamp, dot, length, normalize, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import type { GroundTarget } from './groundTargets';
 import type { AaaSpotReport } from './navalGuns';
 import {
@@ -20,6 +22,9 @@ export const NATO_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'nato-radome': {
     shipTypeId: 'nato-radome',
     radarName: 'AN/FPS-93A (Iceland IADS)',
+    band: 'radar-s',
+    maxElevDeg: 40,
+    maxAltM: 32_000,
     mastHeightM: 24,
     maxRangeM: 389_000,
     refRangeM: 160_000,
@@ -35,6 +40,9 @@ export const NATO_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
   'ihawk-radar': {
     shipTypeId: 'ihawk-radar',
     radarName: 'AN/MPQ-46/50 I-HAWK PAR',
+    band: 'radar-x',
+    maxElevDeg: 65,
+    maxAltM: 22_000,
     mastHeightM: 8,
     maxRangeM: 100_000,
     refRangeM: 65_000,
@@ -358,13 +366,30 @@ export class NatoIads {
         const horiz = Math.hypot(d.x, d.y);
         const R = length(d);
         if (R < 500) continue;
-        const targetAgl = redAgl.get(ac.id) ?? 0;
+        const targetGround = Math.max(0, env.los ? env.los.heightAt(ac.obj.pos.x, ac.obj.pos.y) : groundAt(ac.obj.pos.x, ac.obj.pos.y));
+        const targetAgl = redAgl.get(ac.id) ?? Math.max(0, ac.obj.pos.z - targetGround);
+        if (targetAgl < 15) continue;
         const baseR = targetAgl < 3_500 ? AWACS_LOOKDOWN_RANGE_M : AWACS_LOOKUP_RANGE_M;
-        const rawSigma = (ac.obj.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (ac.obj.storesRcsM2 ?? 0);
+        const dir = normalize(d);
+        let rawSigma = 5.5 + (ac.obj.storesRcsM2 ?? 0);
+        if (ac.obj.signatures) {
+          const toRadarBody = qRotateInv(ac.obj.q, scale(dir, -1));
+          rawSigma = rcsAt(ac.obj.signatures.radar, 's', toRadarBody, {
+            gearDown: ac.obj.gearDown,
+            bayOpen: ac.obj.bayOpen,
+            storesM2: ac.obj.storesRcsM2,
+          });
+        }
         const rcsScale = clamp(Math.pow(Math.max(0.5, rawSigma) / 5.5, 0.25), 0.55, 1.45);
         const ecmScale = 10 ** (-(ac.obj.ecmDb ?? 0) / 40);
         let maxR = baseR * rcsScale * ecmScale;
-        const dir = normalize(d);
+        const trans = transmission(env.air, aw.obj.pos, ac.obj.pos, 'radar-s');
+        maxR *= Math.sqrt(Math.max(trans.t, 1e-6));
+        if (targetAgl < 180) {
+          const overLand = targetGround > 2;
+          const mp = clamp(1 - targetAgl / 180, 0, 1);
+          maxR *= 1 - (overLand ? 0.35 : 0.22) * mp * mp;
+        }
         if (jammers.length > 0) {
           const jamCos = Math.cos(18 * DEG);
           for (const jm of jammers) {

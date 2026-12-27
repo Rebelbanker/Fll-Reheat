@@ -49,6 +49,12 @@ export interface NavalRadarSpec {
   notchMs: number;
   /** Whether this ship carries a fighter-direction / GCI control suite (Kiev, Kirov, Slava, destroyers/frigates). */
   canVectorFighters: boolean;
+  /** RF operating band (defaults to 'radar-s'). */
+  band?: 'radar-vhf' | 'radar-s' | 'radar-x';
+  /** Maximum target elevation angle above the horizon (deg, overhead cone-of-silence limit). */
+  maxElevDeg?: number;
+  /** Maximum instrumented search ceiling MSL (m). */
+  maxAltM?: number;
   /** How badly a jammer hurts it (as `jamFactor` on a seeker). None given: a long-range search radar, not affected. */
   jamFactor?: number;
 }
@@ -58,6 +64,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-kiev',
     radarName: 'MR-600 Top Sail / Top Steer',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 40,
     maxRangeM: 165_000,
     refRangeM: 96_000,
@@ -74,6 +83,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-kirov',
     radarName: 'MR-800 Top Pair / Top Steer',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 42,
     maxRangeM: 190_000,
     refRangeM: 112_000,
@@ -90,6 +102,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-slava',
     radarName: 'MR-800 Top Pair / Top Steer',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 36,
     maxRangeM: 175_000,
     refRangeM: 102_000,
@@ -106,6 +121,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-kresta2',
     radarName: 'MR-600 Top Sail / Head Net-C',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 32,
     maxRangeM: 145_000,
     refRangeM: 86_000,
@@ -122,6 +140,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-sovremenny',
     radarName: 'MR-710M Top Steer (Fregat-M)',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 30,
     maxRangeM: 130_000,
     refRangeM: 80_000,
@@ -138,6 +159,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-udaloy',
     radarName: 'MR-350 Strut Pair / Fregat-M',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 28,
     maxRangeM: 120_000,
     refRangeM: 76_000,
@@ -154,6 +178,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-kashin',
     radarName: 'MR-500 Big Net / Head Net-C',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 28,
     maxRangeM: 125_000,
     refRangeM: 78_000,
@@ -170,6 +197,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-krivak',
     radarName: 'MR-310A Head Net-C',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 24,
     maxRangeM: 95_000,
     refRangeM: 60_000,
@@ -186,6 +216,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ship-sverdlov',
     radarName: 'MR-200 Top Trough',
     branch: 'vmf',
+    band: 'radar-s',
+    maxElevDeg: 50,
+    maxAltM: 30_000,
     mastHeightM: 30,
     maxRangeM: 85_000,
     refRangeM: 54_000,
@@ -203,6 +236,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ewr-bar-lock',
     radarName: 'P-37 Bar Lock EWR',
     branch: 'pvo',
+    band: 'radar-s',
+    maxElevDeg: 40,
+    maxAltM: 30_000,
     mastHeightM: 14,
     maxRangeM: 340_000,
     refRangeM: 170_000,
@@ -220,6 +256,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'ewr-spoon-rest',
     radarName: 'P-18 Spoon Rest VHF EWR',
     branch: 'pvo',
+    band: 'radar-vhf',
+    maxElevDeg: 35,
+    maxAltM: 32_000,
     mastHeightM: 12,
     maxRangeM: 260_000,
     refRangeM: 150_000,
@@ -237,6 +276,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'sa-10-radar',
     radarName: '30N6 Flap Lid / Big Bird',
     branch: 'pvo',
+    band: 'radar-x',
+    maxElevDeg: 75,
+    maxAltM: 28_000,
     mastHeightM: 16,
     maxRangeM: 300_000,
     refRangeM: 190_000,
@@ -255,6 +297,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     shipTypeId: 'sa-11-radar',
     radarName: '9S18 Snow Drift TAR',
     branch: 'army',
+    band: 'radar-s',
+    maxElevDeg: 55,
+    maxAltM: 25_000,
     mastHeightM: 10,
     maxRangeM: 160_000,
     refRangeM: 75_000,
@@ -273,6 +318,9 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
     radarName: '1S91 Straight Flush TAR',
     jamFactor: 1.1,
     branch: 'army',
+    band: 'radar-x',
+    maxElevDeg: 65,
+    maxAltM: 18_000,
     mastHeightM: 9,
     maxRangeM: 75_000,
     refRangeM: 48_000,
@@ -289,6 +337,7 @@ export const NAVAL_RADAR_SPECS: Readonly<Record<string, NavalRadarSpec>> = {
 
 export type ShipRadarBlockReason =
   | 'range'
+  | 'elevation'
   | 'horizon'
   | 'terrain'
   | 'notch'
@@ -472,8 +521,11 @@ export function evaluateShipRadar(
     ...extra,
   });
 
-  if (R < 100 || R > spec.maxRangeM) {
+  if (R < 100 || R > spec.maxRangeM || (spec.maxAltM !== undefined && target.pos.z > spec.maxAltM)) {
     return baseObs('range');
+  }
+  if (geomElevDeg > (spec.maxElevDeg ?? 80)) {
+    return baseObs('elevation');
   }
 
   // 1. 4/3-Earth Radar Horizon (always enforced, even on flat-sea worlds without a DEM LosTerrain)
@@ -514,12 +566,14 @@ export function evaluateShipRadar(
     return baseObs('multipath', { los });
   }
 
-  // 4. Target S-band RCS (aspect-dependent airframe + external stores + bay doors + gear)
+  // 4. Target band-specific RCS (aspect-dependent airframe + external stores + bay doors + gear)
+  const band = spec.band ?? 'radar-s';
+  const rcsBand = band === 'radar-vhf' ? 'vhf' : band === 'radar-x' ? 'x' : 's';
   let sigma = 6.0;
   if (target.signatures) {
     const toRadarBody = qRotateInv(target.q, scale(dir, -1));
     const rSig = target.signatures.radar;
-    sigma = rcsAt(rSig, 's', toRadarBody, {
+    sigma = rcsAt(rSig, rcsBand, toRadarBody, {
       gearDown: target.gearDown,
       bayOpen: target.bayOpen,
       storesM2: target.storesRcsM2,
@@ -529,8 +583,8 @@ export function evaluateShipRadar(
     sigma *= 0.85 + 0.15 * flicker;
   }
 
-  // 5. Radar range equation + two-way S-band atmospheric transmission
-  const trans = transmission(env.air, mastPos, target.pos, 'radar-s');
+  // 5. Radar range equation + two-way band atmospheric transmission
+  const trans = transmission(env.air, mastPos, target.pos, band);
   const rr = R / spec.refRangeM;
   let snr = (sigma * trans.t * trans.t) / Math.max(rr * rr * rr * rr, 1e-12);
 

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://sf2-modern.example/schemas/signatures.schema.json",
+  "$id": "https://full-reheat.example/schemas/signatures.schema.json",
   "title": "How an object looks to radar, heat-seekers and eyes",
   "description": "Used inside aircraft and target files. Directions are from the object's nose; heights negative = the sensor is below the object. See claude/WEAPONS-PLAN.md section 4c.",
   "type": "object",
