@@ -52,6 +52,18 @@ describe.skipIf(!haveWorld)('the real world folder', () => {
     expect(sim.groundHeight(rw.x0, rw.y0)).toBeCloseTo(rw.z0, 3);
   }, 60000);
 
+  it('keeps the fine heights round a far radar site loaded, and lets them go when the site is gone', async () => {
+    const w = (await loadWorld(new FileBlobSource(WORLD_DIR)))!;
+    const site = { x: -19_000, y: 226_000 }; // Ísafjörður, 226 km from the jet
+    const settle = async () => { do { w.streamer.update(0, 0); await new Promise((r) => { setTimeout(r, 5); }); } while (w.streamer.loading > 0); };
+    w.streamer.keepHeightsNear([site]);
+    await settle();
+    expect(w.heights.fineAt(site.x, site.y)).not.toBeNull();
+    w.streamer.keepHeightsNear([]);
+    await settle();
+    expect(w.heights.fineAt(site.x, site.y)).toBeNull();
+  }, 60000);
+
   it('stays continuous between the coarse grid and a fine tile (the sim must not feel the handover)', async () => {
     const source = new FileBlobSource(WORLD_DIR);
     const w = (await loadWorld(source))!;

@@ -53,11 +53,13 @@ export class InstrumentAtlas {
   private primed = false;
   lights: Light[] = [];
 
-  constructor() {
+  /** `sharp`: how many picture points to one drawing unit. */
+  constructor(sharp = 1) {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = SIZE;
-    this.canvas.height = SIZE;
+    this.canvas.width = SIZE * sharp;
+    this.canvas.height = SIZE * sharp;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.scale(sharp, sharp);
     this.texture = new CanvasTexture(this.canvas);
     this.texture.colorSpace = SRGBColorSpace;
     this.texture.minFilter = LinearMipmapLinearFilter;
@@ -135,7 +137,7 @@ export class InstrumentAtlas {
 
   // ---------------- dials ----------------
 
-  private sadi(c: CockpitContext, S: number): void {
+  protected sadi(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const d = c.s.data;
     const cx = S / 2;
@@ -192,7 +194,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private asi(c: CockpitContext, S: number): void {
+  protected asi(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const kt = c.s.data.cas / KT;
     const ang = (v: number) => (v <= 200 ? (v / 200) * 120 : 120 + ((v - 200) / 800) * 215) * DEG;
@@ -210,7 +212,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private alt(c: CockpitContext, S: number): void {
+  protected alt(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const ft = c.s.data.altitudeMsl / FT;
     const cx = S / 2;
@@ -231,7 +233,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private vvi(c: CockpitContext, S: number): void {
+  protected vvi(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const fpm = (c.s.data.verticalSpeed / FT) * 60;
     const cx = S / 2;
@@ -247,7 +249,7 @@ export class InstrumentAtlas {
   }
 
   /** Standby heading indicator: a compass card that turns under a fixed lubber mark, with the heading in a window. */
-  private hdg(c: CockpitContext, S: number): void {
+  protected hdg(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const hdgDeg = ((c.s.data.heading / DEG) % 360 + 360) % 360;
     const cx = S / 2;
@@ -294,7 +296,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private aoa(c: CockpitContext, S: number): void {
+  protected aoa(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const a = c.s.data.cas < 20 * KT ? 0 : c.s.data.alpha / DEG;
     const cx = S / 2;
@@ -316,7 +318,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private gmeter(c: CockpitContext, S: number): void {
+  protected gmeter(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const cx = S / 2;
     const r = S * 0.45;
@@ -332,7 +334,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private clock(c: CockpitContext, S: number): void {
+  protected clock(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const cx = S / 2;
     const r = S * 0.45;
@@ -349,7 +351,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private fuel(c: CockpitContext, S: number): void {
+  protected fuel(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const kg = c.s.fuelKg;
     const cx = S / 2;
@@ -369,7 +371,7 @@ export class InstrumentAtlas {
     this.bezelRing(cx, cx, r);
   }
 
-  private bezelRing(cx: number, cy: number, r: number): void {
+  protected bezelRing(cx: number, cy: number, r: number): void {
     const ctx = this.ctx;
     ctx.strokeStyle = '#2c2f33';
     ctx.lineWidth = r * 0.1;
@@ -388,7 +390,7 @@ export class InstrumentAtlas {
 
   // ---------------- screens and lamps ----------------
 
-  private rwr(c: CockpitContext, S: number): void {
+  protected rwr(c: CockpitContext, S: number): void {
     const ctx = this.ctx;
     const cx = S / 2;
     ctx.fillStyle = '#020a05';
@@ -423,7 +425,7 @@ export class InstrumentAtlas {
    * 1986 Olympus 22R Vertical LED/LCD Engine & Fuel Bar Display:
    * L & R engine thrust/reheat % vertical bars + Total Fuel bar (auto-scaled for TSR-2 aux bay tank) + BINGO FUEL warning.
    */
-  private emd(c: CockpitContext, W: number, H: number): void {
+  protected emd(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#050a07';
     ctx.fillRect(0, 0, W, H);
@@ -501,7 +503,7 @@ export class InstrumentAtlas {
   }
 
   /** High-contrast 8-tile Central Warning Panel (CWP) for instant peripheral awareness. */
-  private caution(c: CockpitContext, W: number, H: number): void {
+  protected caution(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#0d0f11';
     ctx.fillRect(0, 0, W, H);
@@ -537,9 +539,11 @@ export class InstrumentAtlas {
         ? { label: 'ICE', on: true, tone: icingSev > 0.45 ? 'red' : 'amber', blink: icingSev > 0.45 }
         : { label: 'ICE PROT', on: Boolean(c.systems?.iceProtection), tone: 'green' },
       isTsr2
-        ? { label: 'BAY OPEN', on: bayOpen, tone: 'amber' }
+        ? { label: c.weaponDamage?.bayJammed ? 'BAY JAM' : 'BAY OPEN', on: bayOpen || Boolean(c.weaponDamage?.bayJammed), tone: c.weaponDamage?.bayJammed ? 'red' : 'amber' }
         : { label: 'RADAR STT', on: c.avionicsData?.radar.mode === 'STT', tone: 'green' },
-      { label: 'MSTR ARM', on: Boolean(b?.armed), tone: 'amber' },
+      c.weaponDamage?.fireControlInop
+        ? { label: 'WPN BUS', on: true, tone: 'red' }
+        : { label: 'MSTR ARM', on: Boolean(b?.armed), tone: 'amber' },
       { label: 'BLC ON', on: blcOn, tone: 'green' },
     ];
     const cols = 3;
@@ -547,22 +551,26 @@ export class InstrumentAtlas {
     const cw = W / cols;
     const ch = H / rows;
     tiles.forEach((t, i) => {
-      const x = (i % cols) * cw;
-      const y = Math.floor(i / cols) * ch;
       const lit = test || (t.on && (!t.blink || flash));
-      const col = t.tone === 'red' ? '#ff3a2a' : t.tone === 'green' ? '#42f57b' : '#ffb627';
-      ctx.fillStyle = lit ? col : '#1d2024';
-      ctx.fillRect(x + 5, y + 5, cw - 10, ch - 10);
-      ctx.strokeStyle = lit ? 'rgba(255,255,255,0.45)' : '#2f343a';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
-      ctx.fillStyle = lit ? '#140800' : '#616970';
-      font(ctx, 21, 'bold', SANS);
-      text(ctx, t.label, x + cw / 2, y + ch / 2 + 2);
+      this.tile((i % cols) * cw, Math.floor(i / cols) * ch, cw, ch, t.label, t.tone, lit);
     });
   }
 
-  private ufc(c: CockpitContext, W: number, H: number): void {
+  /** One window of the warning panel. */
+  protected tile(x: number, y: number, cw: number, ch: number, label: string, tone: 'red' | 'amber' | 'green', lit: boolean): void {
+    const ctx = this.ctx;
+    const col = tone === 'red' ? '#ff3a2a' : tone === 'green' ? '#42f57b' : '#ffb627';
+    ctx.fillStyle = lit ? col : '#1d2024';
+    ctx.fillRect(x + 5, y + 5, cw - 10, ch - 10);
+    ctx.strokeStyle = lit ? 'rgba(255,255,255,0.45)' : '#2f343a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 5, y + 5, cw - 10, ch - 10);
+    ctx.fillStyle = lit ? '#140800' : '#616970';
+    font(ctx, 21, 'bold', SANS);
+    text(ctx, label, x + cw / 2, y + ch / 2 + 2);
+  }
+
+  protected ufc(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#031006';
     ctx.fillRect(0, 0, W, H);
@@ -576,7 +584,7 @@ export class InstrumentAtlas {
     glowOff(ctx);
   }
 
-  private ins(c: CockpitContext, W: number, H: number): void {
+  protected ins(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#031006';
     ctx.fillRect(0, 0, W, H);
@@ -606,7 +614,7 @@ export class InstrumentAtlas {
     glowOff(ctx);
   }
 
-  private gear(c: CockpitContext, W: number, H: number): void {
+  protected gear(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#121315';
     ctx.fillRect(0, 0, W, H);
@@ -624,7 +632,7 @@ export class InstrumentAtlas {
   }
 
   /** TSR.2 Blown-Flap indicator (UP / T/O / LDG) with signature green BLC (Boundary Layer Control) active light. */
-  private flap(c: CockpitContext, W: number, H: number): void {
+  protected flap(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#101214';
     ctx.fillRect(0, 0, W, H);
@@ -647,7 +655,7 @@ export class InstrumentAtlas {
     });
   }
 
-  private lamp(W: number, H: number, lines: string[], col: string, on: boolean): void {
+  protected lamp(W: number, H: number, lines: string[], col: string, on: boolean): void {
     const ctx = this.ctx;
     ctx.fillStyle = on ? col : '#2a1d1a';
     ctx.fillRect(0, 0, W, H);
@@ -663,7 +671,7 @@ export class InstrumentAtlas {
     lines.forEach((t, i) => text(ctx, t, W / 2, H / 2 + (i - (lines.length - 1) / 2) * 21));
   }
 
-  private aoaIndexer(c: CockpitContext, W: number, H: number): void {
+  protected aoaIndexer(c: CockpitContext, W: number, H: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = '#0d0e10';
     ctx.fillRect(0, 0, W, H);

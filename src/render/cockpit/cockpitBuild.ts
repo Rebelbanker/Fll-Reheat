@@ -1,4 +1,4 @@
-import type { Group, Object3D } from 'three';
+import type { Color, Group, Object3D, Vector3 } from 'three';
 import type { HeadUpDisplay } from './headUp';
 import type { InstrumentAtlas } from './instruments';
 import type { CockpitContext, Mfd } from './mfd';
@@ -30,6 +30,12 @@ export interface CockpitBuild {
   floodScale?: number;
   /** What the pilot's lighting knobs do to that floodlight, 0 to about 1.5 (1 as delivered). */
   floodKnob?: () => number;
+  /** The model carries its own baked sky light, so the sky's colour can be softened as the eye does indoors. */
+  bakedLight?: boolean;
+  /** The pointer is on a control at `point`, seen from `eye` (both in the eye frame): the pilot's arm gets out of the way if it hides it. */
+  pointAt?: (eye: Vector3, point: Vector3) => void;
+  /** Where the sun is (eye frame), its colour and strength, and where the eye is, for the scratches in the glass. */
+  setSun?: (dir: Vector3, colour: Color, strength: number, eye: Vector3) => void;
   /** Move the stick, throttles, pedals and levers, and redraw what is due. */
   update(c: CockpitContext): void;
 }

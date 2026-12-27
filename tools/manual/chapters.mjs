@@ -74,7 +74,7 @@ ${p.shot('home', 'Steering home. HOME BIKF and the miles stand under the heading
 <table class="facts"><tbody>
 <tr><th scope="row">ADI</th><td>Big horizon with speed and height</td></tr><tr><th scope="row">TFR</th><td>The ground ahead, seen from the side, and the path terrain following will take</td></tr>
 <tr><th scope="row">HSI</th><td>Compass, way to the beacon, time to go, wind</td></tr><tr><th scope="row">ENG</th><td>Engines and fuel</td></tr>
-<tr><th scope="row">MAP</th><td>Moving map with route, runways and threat circles. RNG sets 10 to 160 miles</td></tr><tr><th scope="row">RDR</th><td>Radar. MOD changes the mode, RNG the range, LCK locks</td></tr>
+<tr><th scope="row">MAP</th><td>Moving map: a chart projected from film, with route, runways and threat circles. RNG sets 10 to 160 miles</td></tr><tr><th scope="row">RDR</th><td>Radar. MOD changes the mode, RNG the range, LCK locks</td></tr>
 <tr><th scope="row">FLIR</th><td>The navigator's camera on the target</td></tr><tr><th scope="row">FUEL</th><td>Fuel in each tank, and how far it takes you</td></tr>
 </tbody></table>
 <p>AUTO on the left screen lets it change its page with the mode you are in. Press it again for MAN and it stays where you put it.</p>` },

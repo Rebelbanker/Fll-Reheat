@@ -1,6 +1,6 @@
 import type { AircraftSpec } from '../../sim/aircraft';
 import {
-  DirectionalLight, DoubleSide, Euler, HemisphereLight, MathUtils, Mesh, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
+  Color, DirectionalLight, DoubleSide, Euler, HemisphereLight, MathUtils, Mesh, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
   type Texture,
 } from 'three';
 import { NodeMaterial, type WebGPURenderer } from 'three/webgpu';
@@ -10,6 +10,7 @@ import { buildF4jCockpit } from './f4jCockpit';
 import type { CockpitBuild, CockpitEye } from './cockpitBuild';
 import { buildTsr2Gr4Cockpit } from './tsr2Gr4Cockpit';
 import { ControlMarker } from './controlMarker';
+import { SUN_DIRECTION } from '../sky';
 import type { CockpitContext } from './mfd';
 
 // The cockpit view (SF2's F1, F2, F3 and Shift+F1). The cockpit lives in its own small scene in the aircraft's frame,
@@ -86,11 +87,17 @@ export class CockpitView {
   pitch: number;
   private sag = 0;
   private surge = 0;
+  private steadyNz = 1;
+  private bump = 0;
+  private lagRoll = 0;
+  private lagSide = 0;
+  private lastRounds: number | null = null;
   private shakeClock = 0;
   private impulse = 0;
   private padlockWorldDir: Vector3 | null = null;
   private headOffset = new Vector3();
   private headQ = new Quaternion();
+  private softSky = new Color();
   /** The ring round the control the flying lesson talks about. */
   readonly marker: ControlMarker;
   private raycaster = new Raycaster();
@@ -108,6 +115,8 @@ export class CockpitView {
       ? buildF4jCockpit(eye, { ...opts, plain: opts.layout === 'standard' })
       : buildTsr2Gr4Cockpit(eye, opts);
     this.scene.environment = opts.envMap ?? null;
+    // The picture of the sky lights every side alike, also what faces the floor: with baked shade it only gives the sheen.
+    if (this.build.bakedLight) this.scene.environmentIntensity = 0.4;
     this.eyeModel = bodyToModel(eye.fwd, eye.right, eye.down);
     this.scene.add(this.build.root);
     this.hudHome = this.build.hud.mesh.position.clone();
@@ -120,8 +129,8 @@ export class CockpitView {
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
     sc.left = -1.4; sc.right = 1.4; sc.top = 1.4; sc.bottom = -1.4; sc.near = 0.05; sc.far = 8;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.012;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.004;      // more, and switches lose the shadow at their foot
     this.sun.shadow.radius = 3;
     this.sun.target = new Object3D();
     this.sun.target.position.set(0, -0.45, -0.35);
@@ -263,6 +272,18 @@ export class CockpitView {
     this.impulse = Math.max(0, this.impulse - dt * 4.5);
     const nz = ctx.s.data.nz;
     this.sag += (MathUtils.clamp((nz - 1) * 0.011, -0.03, 0.06) - this.sag) * (1 - Math.exp(-dt * 6));
+    // Rough air: quick changes of the load factor throw the head about, a steady pull does not.
+    this.steadyNz += (nz - this.steadyNz) * (1 - Math.exp(-dt * 2.5));
+    const bump = MathUtils.clamp((nz - this.steadyNz) * 0.012, -0.012, 0.012);
+    this.bump += (bump - this.bump) * (1 - Math.exp(-dt * 16));
+    // The neck gives a little: the head stays behind when the aircraft rolls or yaws, and leans into the seat or the straps as the speed changes.
+    const w = ctx.s.omega;
+    this.lagRoll += (MathUtils.clamp(w.x * 0.010, -0.026, 0.026) - this.lagRoll) * (1 - Math.exp(-dt * 7));
+    this.lagSide += (MathUtils.clamp(-w.x * 0.004 - w.z * 0.03, -0.014, 0.014) - this.lagSide) * (1 - Math.exp(-dt * 5));
+    // Each burst from the gun is felt through the seat.
+    const rounds = ctx.gunSight?.rounds ?? null;
+    if (rounds !== null && this.lastRounds !== null && rounds < this.lastRounds) this.impulse = Math.max(this.impulse, 0.35);
+    this.lastRounds = rounds;
     const reheatAvg = ctx.s.engines.length > 0
       ? ctx.s.engines.reduce((a, e) => a + e.reheat, 0) / ctx.s.engines.length
       : 0;
@@ -298,11 +319,11 @@ export class CockpitView {
 
     const yr = MathUtils.degToRad(this.yaw);
     this.headOffset.set(
-      Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4) + sx,
-      this.seat - this.sag + sy,
+      Math.sin(yr) * 0.07 * Math.min(1, Math.abs(Math.sin(yr)) * 1.4) + sx + this.lagSide,
+      this.seat - this.sag - this.bump + sy,
       (1 - Math.cos(yr)) * 0.035 + this.surge,
     );
-    this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch) + shakePitchRad, -yr, shakeRollRad, 'YXZ'));
+    this.headQ.setFromEuler(new Euler(MathUtils.degToRad(this.pitch) + shakePitchRad, -yr, shakeRollRad + this.lagRoll * Math.cos(yr), 'YXZ'));
 
     this.camera.position.copy(this.headOffset);
     this.camera.quaternion.copy(this.headQ);
@@ -313,21 +334,32 @@ export class CockpitView {
     this.camera.updateMatrixWorld();
 
     // Lights: the world's sun and sky turned into the aircraft's frame, plus automatic dusk/night instrument floodlighting!
-    const sunDir = this.tmp.copy(worldSun.position).normalize().applyQuaternion(inv);
+    // (The direction itself, not the light's position: that one also carries where its shadow map stands in the world.)
+    const sunDir = this.tmp.copy(SUN_DIRECTION).applyQuaternion(inv);
     const lit = MathUtils.smoothstep(sunDir.y, -0.32, -0.12);
     this.sun.position.copy(sunDir).multiplyScalar(4).add(this.sun.target.position);
     this.sun.color.copy(worldSun.color);
     this.sun.intensity = worldSun.intensity * 0.82 * lit;
+    this.build.setSun?.(sunDir, this.sun.color, Math.min(1.2, worldSun.intensity * 0.35) * lit, this.headOffset);
     this.hemi.color.copy(worldHemi.color);
     this.hemi.groundColor.copy(worldHemi.groundColor);
     this.hemi.intensity = Math.max(0.16, worldHemi.intensity * 0.8);
+    if (this.build.bakedLight) {
+      // The eye takes most of the sky's blue out of grey paint. Sunlight that falls into the cockpit comes back from its walls and floor, a little warm.
+      const c = this.hemi.color;
+      const grey = c.r * 0.21 + c.g * 0.72 + c.b * 0.07;
+      c.lerp(this.softSky.setRGB(grey * 1.02, grey, grey * 0.95), 0.85);
+      this.hemi.groundColor.lerp(this.softSky.setRGB(grey * 0.62, grey * 0.58, grey * 0.52), 0.85);
+      this.hemi.intensity *= 4.6;
+    }
     this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
     // Fade warm aviation amber (or NVIS green) cockpit panel floodlight ON smoothly at dusk/night
     const darkness = 1 - MathUtils.smoothstep(worldSun.intensity, 0.25, 1.35);
-    this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : '#ffaa55');
+    this.floodLight.color.set(ctx.cockpitNvis ? '#3dff88' : this.build.bakedLight ? '#ffc796' : '#ffaa55');
     this.floodLight.intensity = ctx.cockpitNvis ? Math.max(0.95, darkness * 1.05) : darkness * 0.72;
     this.floodLight.intensity *= (this.build.floodScale ?? 1) * (this.build.floodKnob?.() ?? 1);
-    this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : 0.22 + darkness * 0.30) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2)) * (this.build.floodScale ?? 1);
+    // The navigator's screens show on the walls only when it is dark.
+    this.rearWsoLight.intensity = (ctx.cockpitNvis ? 0.55 : darkness * 0.52) * (0.92 + 0.08 * Math.sin(this.shakeClock * 3.2)) * (this.build.floodScale ?? 1);
     this.lightningLight.intensity = this.lightningFlash * 3.2;
 
     this.build.update(ctx);
@@ -362,6 +394,7 @@ export class CockpitView {
     const hits = this.raycaster.intersectObjects(this.build.pickables, false);
     const hit = hits[0];
     if (!hit) return null;
+    this.build.pointAt?.(this.camera.position, hit.point);
     const local = hit.object.worldToLocal(hit.point.clone());
     const fn = hit.object.userData.click as ((p: Vector3) => string | null) | undefined;
     return fn ? fn(local) : null;
@@ -379,6 +412,7 @@ export class CockpitView {
     const hit = hits[0];
     if (!hit) return null;
     const hoverFn = hit.object.userData.hover as ((p: Vector3) => string | null) | undefined;
+    this.build.pointAt?.(this.camera.position, hit.point);
     let label: string | null = null;
     if (hoverFn) {
       const local = hit.object.worldToLocal(hit.point.clone());

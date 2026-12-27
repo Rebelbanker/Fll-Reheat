@@ -6,20 +6,18 @@ EYE FRAME: the origin is the pilot's design eye point; points are written (x, y,
 distance AHEAD of the eye. Each panel has its own flat coordinates: u right and v up from its centre, in metres.
 """
 import json, math, random, sys
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import os
+from PIL import Image, ImageDraw
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engrave
 
-PPM = 2000                 # pixels per metre of panel
-ATLAS = (4096, 2048)
-FONT = '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf'
-_fonts = {}
-
-
-def font(px):
-    px = max(6, int(round(px)))
-    if px not in _fonts:
-        _fonts[px] = ImageFont.truetype(FONT, px)
-    return _fonts[px]
+SS = 2                     # panels are drawn this many times finer than the finished picture, then scaled down
+FINAL_PPM = 3000           # pixels per metre of panel in the finished picture
+PPM = FINAL_PPM * SS       # pixels per metre while drawing
+ATLAS = (6144, 3072)
+# Heights in the relief picture (128 is the paint; one step is 0.01 mm): a plate laid on the panel, a window sunk into it.
+RAISED, SUNK = 188, 40
 
 
 # ---------------- vectors in the eye frame ----------------
@@ -38,13 +36,13 @@ def cross(a, b):
     return (x, y, -z)
 
 
-GREY = (104, 109, 109)        # panel plates (a mid grey like the photograph's)
-BLACK = (30, 31, 31)
-WHITE = (232, 235, 236)
-YELLOW = (226, 180, 37)
-GREEN = (142, 255, 173)
-AMBER = (255, 196, 80)
-RED = (255, 120, 105)
+GREY = (101, 105, 104)        # panel plates (a mid grey like the photograph's)
+BLACK = (37, 37, 36)          # satin black, gone a little brown with age
+WHITE = (214, 213, 203)       # engraved lettering, filled with paint that has yellowed
+YELLOW = (204, 158, 40)
+GREEN = (120, 196, 142)
+AMBER = (240, 184, 92)
+RED = (238, 104, 82)
 
 PANELS = []
 
@@ -66,8 +64,15 @@ class Panel:
         self.W, self.H = int(round(w * PPM)), int(round(h * PPM))
         self.img = Image.new('RGB', (self.W, self.H), bg)
         self.lit = Image.new('L', (self.W, self.H), 0)      # what glows at night: the legends
+        self.hgt = Image.new('L', (self.W, self.H), 128)    # relief
+        self.gls = Image.new('L', (self.W, self.H), 158 if bg == GREY else 138)    # roughness of the paint, 0 to 255
+        self.cut = Image.new('L', (self.W, self.H), 0)      # where the engraver's cutter went
         self.d = ImageDraw.Draw(self.img)
+        self.c_ = ImageDraw.Draw(self.cut)
         self.l = ImageDraw.Draw(self.lit)
+        self.z = ImageDraw.Draw(self.hgt)
+        self.g = ImageDraw.Draw(self.gls)
+        self.screws = []
         self.dials, self.lamps, self.displays = [], [], []
         PANELS.append(self)
 
@@ -78,33 +83,44 @@ class Panel:
 
     # ---- painting ----
     def text(self, t, u, v, size=0.0046, col=WHITE, lit=True):
-        f = font(size * PPM * 1.42)
-        self.d.text(self.px(u, v), t, font=f, fill=col, anchor='mm')
-        if lit:
-            self.l.text(self.px(u, v), t, font=f, fill=255, anchor='mm')
+        """Engraved words; size is roughly the height of the letters."""
+        h = size * PPM * .92
+        engrave.write(self.d, self.px(u, v), t, h, col)
+        engrave.write(self.c_, self.px(u, v), t, h, 255, .19)
+        engrave.write(self.g, self.px(u, v), t, h, 200)
+        if lit: engrave.write(self.l, self.px(u, v), t, h, 255)
 
-    def rect(self, u, v, w, h, fill=None, line=None, lw=0.0008, r=0.0):
+    def rect(self, u, v, w, h, fill=None, line=None, lw=0.0008, r=0.0, relief=None, rough=None):
         x0, y0 = self.px(u - w / 2, v + h / 2)
         x1, y1 = self.px(u + w / 2, v - h / 2)
-        self.d.rounded_rectangle([x0, y0, x1, y1], radius=r * PPM, fill=fill, outline=line, width=max(1, int(lw * PPM)))
+        box = [x0, y0, x1, y1]
+        self.d.rounded_rectangle(box, radius=r * PPM, fill=fill, outline=line, width=max(1, int(lw * PPM)))
+        if relief is not None: self.z.rounded_rectangle(box, radius=r * PPM, fill=relief)
+        if rough is not None: self.g.rounded_rectangle(box, radius=r * PPM, fill=rough)
+
+    def window(self, u, v, w, h):
+        """The dark rebate a lamp, legend or button sits in."""
+        self.rect(u, v, w + .0014, h + .0014, (52, 53, 52), r=.0012, relief=150)
+        self.rect(u, v, w, h, (9, 9, 9), r=.0008, relief=SUNK, rough=120)
 
     def plate(self, u, v, w, h, title=None, bg=BLACK, screws=True):
         """A separate black control plate let into the panel, with its title and quarter-turn fasteners."""
-        self.rect(u, v, w + 0.0016, h + 0.0016, (46, 50, 54), r=0.0022)
-        self.rect(u, v, w, h, bg, line=(58, 62, 66), r=0.002)
+        self.rect(u, v, w + 0.0014, h + 0.0014, (20, 20, 19), r=0.0024, relief=70)
+        self.rect(u, v, w, h, bg, r=0.002, relief=RAISED, rough=138)
         if title:
-            self.text(title, u, v + h / 2 - 0.0062, 0.0044)
+            self.text(title, u, v + h / 2 - 0.0062, 0.0041)
         if screws and w > 0.08:
             for sx in (-1, 1):
                 for sy in (-1, 1):
                     self.screw(u + sx * (w / 2 - 0.006), v + sy * (h / 2 - 0.006), 0.0031)
 
     def screw(self, u, v, r=0.003):
+        """A quarter-turn fastener. The head is modelled in Blender; here is its dished seat and the ring worn round it."""
         x, y = self.px(u, v)
         R = r * PPM
-        self.d.ellipse([x - R, y - R, x + R, y + R], fill=(118, 124, 128), outline=(30, 32, 34))
-        a = random.uniform(0, math.pi)
-        self.d.line([x - R * .75 * math.cos(a), y - R * .75 * math.sin(a), x + R * .75 * math.cos(a), y + R * .75 * math.sin(a)], fill=(28, 30, 32), width=max(1, int(R * .35)))
+        self.d.ellipse([x - R * 1.32, y - R * 1.32, x + R * 1.32, y + R * 1.32], fill=(58, 59, 58))
+        self.z.ellipse([x - R * 1.32, y - R * 1.32, x + R * 1.32, y + R * 1.32], fill=88)
+        self.screws.append((u, v, r, random.uniform(0, 180)))
 
     def stripes(self, u, v, w, h, step=0.007):
         tile = Image.new('RGB', (int(w * PPM), int(h * PPM)), YELLOW)
@@ -116,14 +132,15 @@ class Panel:
             x += 2 * s
         x0, y0 = self.px(u - w / 2, v + h / 2)
         self.img.paste(tile, (int(x0), int(y0)))
+        self.g.rectangle([x0, y0, x0 + tile.width, y0 + tile.height], fill=150)
 
     def ticks(self, u, v, r, marks, size=0.0036):
         for deg, lab in marks:
             a = math.radians(deg)
             s, c = math.sin(a), math.cos(a)
             p = [*self.px(u + s * r, v + c * r), *self.px(u + s * (r + .003), v + c * (r + .003))]
-            self.d.line(p, fill=WHITE, width=2)
-            self.l.line(p, fill=255, width=2)
+            n = max(2, int(.0006 * PPM))
+            self.d.line(p, fill=WHITE, width=n); self.l.line(p, fill=255, width=n); self.c_.line(p, fill=255, width=n)
             if lab:
                 k = r + .0062 + .0011 * len(lab) * abs(s)
                 self.text(lab, u + s * k, v + c * k, size)
@@ -150,8 +167,8 @@ class Panel:
 
     def push(self, id, u, v, w, h, legend, label=None, action=None, size=None, col=WHITE, fill=(34, 37, 40), depth=0.004):
         """A square push button. Its legend is painted here and carried on the button's top."""
-        self.rect(u, v, w + .0022, h + .0022, (8, 9, 10))
-        self.rect(u, v, w, h, fill, line=(74, 78, 82))
+        self.window(u, v, w + .0022, h + .0022)
+        self.rect(u, v, w, h, fill, relief=128, rough=112)
         if legend:
             self.text(legend, u, v, size or min(0.0042, h * .4), col)
         self.ctl('push', id, u, v, label or legend, action, ['PRESS'], w=w, h=h, depth=depth)
@@ -161,7 +178,7 @@ class Panel:
 
     def lamp(self, id, u, v, w, h, action=None, label=None, ppm=1600):
         """A window whose words the game writes. With an action it is also a lit push button."""
-        self.rect(u, v, w + .003, h + .003, (10, 11, 12), line=(66, 70, 74))
+        self.window(u, v, w + .003, h + .003)
         self.lamps.append(dict(id=id, u=u, v=v, w=w, h=h, ppm=ppm))
         if action:
             self.ctl('lamp_push', 'btn_' + id, u, v, label or id, action, ['PRESS'], w=w, h=h)
@@ -171,7 +188,7 @@ class Panel:
         self.dials.append(dict(name=name, u=u, v=v, w=dia, h=dia, round=True, glow=False, flange=square))
 
     def lit_quad(self, name, u, v, w, h, action=None, label=None):
-        self.rect(u, v, w + .004, h + .004, (10, 11, 12), line=(74, 78, 82))
+        self.window(u, v, w + .004, h + .004)
         self.dials.append(dict(name=name, u=u, v=v, w=w, h=h, round=False, glow=True))
         if action:
             self.ctl('lamp_push', 'btn_' + name, u, v, label, action, ['PRESS'], w=w, h=h)
@@ -196,20 +213,20 @@ def build():
     t = math.radians(14)
     p = Panel('ufc', .36, .090, (0, -.272, .700), (1, 0, 0), (0, math.cos(t), math.sin(t)), BLACK)
     p.knob('hud_brt', -.160, .021, 'HUD brightness', [(-120, ''), (0, ''), (120, '')], r=.0075, angle=60, text='HUD BRT', size=.0032)
-    p.text('NIGHT VIS', -.117, .0385, .0033, GREEN); p.lamp('hudFlir', -.117, .023, .046, .020, 'do:hudFlirToggle', 'HUD Night Vision FLIR [Shift+F]')
-    p.text('CKPT LTG', -.066, .0385, .0033, GREEN); p.lamp('nvis', -.066, .023, .042, .020, 'do:cockpitNvisToggle', 'Cockpit Lighting: DAY/NVIS [Shift+G]')
+    p.text('NIGHT VIS', -.117, .0385, .0033); p.lamp('hudFlir', -.117, .023, .046, .020, 'do:hudFlirToggle', 'HUD Night Vision FLIR [Shift+F]')
+    p.text('CKPT LTG', -.066, .0385, .0033); p.lamp('nvis', -.066, .023, .042, .020, 'do:cockpitNvisToggle', 'Cockpit Lighting: DAY/NVIS [Shift+G]')
     p.lit_quad('ufc', .023, .0245, .112, .028)
     for i, (k, n, act) in enumerate([('COM', 'Radio menu [Tab]', 'do:radioMenu'), ('NAV', 'Next waypoint [W]', 'do:waypointNext'), ('IFF', 'IFF', None), ('TCN', 'TACAN, steer home [/]', 'do:steerHome'),
                                      ('ILS', 'ILS, steer to the runway [/]', 'do:steerRunway'), ('A/P', 'Autopilot [A]', 'do:autopilot')]):
         p.push('ufc_' + k.lower().replace('/', ''), .105 + (i % 3) * .026, .0335 - (i // 3) * .019, .022, .015, k, 'Up-front controller: ' + n, act, size=.0040)
-    p.text('MASTER MODE', -.107, -.0015, .0032, GREEN)
+    p.text('MASTER MODE', -.107, -.0015, .0032)
     for i, (id, k, act) in enumerate([('modeNav', 'NAV', 'do:masterModeNav'), ('modeAa', 'A-A', 'do:masterModeAa'), ('modeAg', 'A-G', 'do:masterModeAg')]):
         p.lamp(id, -.155 + i * .048, -.018, .043, .021, act, f'Master Mode: {k} [Shift+Z]')
     p.text('CHAFF / FLARE', .023, -.0015, .0032); p.lamp('cmds', .023, -.018, .112, .021, ppm=1500)
     p.ctl('pad', 'btn_chaff', -.006, -.018, 'Dispense Chaff [C]', 'do:dispenseChaff', ['PRESS'], w=.054, h=.024)
     p.ctl('pad', 'btn_flare', .052, -.018, 'Dispense Flare [X]', 'do:dispenseFlare', ['PRESS'], w=.054, h=.024)
-    p.text('BAY', .112, -.0015, .0032, AMBER); p.lamp('bayMode', .112, -.018, .052, .021, 'do:bayDoors', 'Internal Weapons Bay AUTO/OPEN [D]')
-    p.text('WSO', .160, -.0015, .0032, GREEN); p.lamp('wsoCue', .160, -.018, .034, .021, 'do:cueWso', 'Cue AI WSO to HUD Boresight [Shift+C]')
+    p.text('BAY', .112, -.0015, .0032); p.lamp('bayMode', .112, -.018, .052, .021, 'do:bayDoors', 'Internal Weapons Bay AUTO/OPEN [D]')
+    p.text('WSO', .160, -.0015, .0032); p.lamp('wsoCue', .160, -.018, .034, .021, 'do:cueWso', 'Cue AI WSO to HUD Boresight [Shift+C]')
     for sx in (-1, 1): p.screw(sx * .174, -.039); p.screw(sx * .174, .039)
 
     # ---------------- the two sloping strips either side of it (the photo's fire buttons and round holes) ----------------
@@ -261,15 +278,15 @@ def build():
     p.display('R', .209, .058, .158, .122)
     for n, u, lab in (('asi', -.262, 'KNOTS'), ('sadi', -.188, 'STBY ATT'), ('alt', -.114, 'ALTITUDE'), ('vvi', .114, 'CLIMB'), ('hdg', .188, 'HEADING'), ('clock', .262, 'CLOCK')):
         p.dial(n, u, -.082, .058)
-        p.text(lab, u, -.1225, .0047)
-    p.rect(0, -.088, .128, .068, (72, 79, 84), line=(48, 52, 56), r=.004)
+        p.text(lab, u, -.1268, .0047)
+    p.rect(0, -.088, .128, .068, (92, 96, 95), r=.004, relief=RAISED)
     p.knob('alt_baro', -.040, -.080, 'Altimeter pressure setting', [(-60, ''), (0, ''), (60, '')], r=.0085, angle=20, text='mb SET')
     p.knob('hdg_set', .040, -.080, 'Heading to hold: turn it 10 degrees left or right', [(-60, ''), (0, ''), (60, '')], r=.0085, angle=-30, action='do:heading', text='HDG SET')
     p.push('sadi_cage', 0, -.080, .026, .018, 'CAGE', 'Standby attitude: fast erect')
-    p.rect(0, -.143, .200, .016, BLACK, r=.002)
+    p.rect(0, -.143, .200, .016, BLACK, r=.002, relief=RAISED, rough=138)
     p.text('BAC  TSR.2  GR.4   XR 227', 0, -.143, .0050)
-    p.text('IAS LIMIT 900 KT   GEAR 250 KT', .208, -.146, .0047, YELLOW, False)
-    p.text('NO SMOKING   CHECK FUEL', -.208, -.146, .0047, YELLOW, False)
+    p.text('IAS LIMIT 900 KT   GEAR 250 KT', .208, -.1475, .0047, YELLOW, False)
+    p.text('NO SMOKING   CHECK FUEL', -.208, -.1475, .0047, YELLOW, False)
     for u in (-.302, .302):
         for v in (-.154, -.05, .154): p.screw(u, v)
 
@@ -283,7 +300,7 @@ def build():
             p.text('UNDERCARRIAGE', -.050, .106, .0049)
             p.lit_quad('gear', -.050, .070, .084, .058, 'gear', 'Landing Gear UP/DOWN [G]')
             p.dial('rwr', .055, .070, .066)
-            p.text('BLOWN FLAPS  /  BLC', 0, .0275, .0049, GREEN)
+            p.text('BLOWN FLAPS / BLC', -.046, .0290, .0040)
             p.lit_quad('flap', 0, .006, .180, .032, 'do:flapCycle', 'Blown Flaps / BLC [F / V]')
             p.plate(0, -.066, .196, .092, 'TERRAIN FOLLOWING')
             p.push('tfr_on', -.046, -.049, .076, .022, 'TFR ON / OFF', 'TFR Autopilot ON/OFF [K]', 'do:tfrToggle')
@@ -293,8 +310,8 @@ def build():
             # nothing above v = .083: from the pilot's eye the sloping strip covers the top outer corner
             p.text('CENTRAL WARNING', -.020, .0885, .0049)
             p.lit_quad('caution', 0, .0450, .194, .076)
-            p.text('OLYMPUS 22R   /   FUEL', 0, .0020, .0049, GREEN)
-            p.lit_quad('emd', 0, -.0480, .194, .088)
+            p.text('OLYMPUS 22R / FUEL', 0, .0014, .0034)
+            p.lit_quad('emd', 0, -.0490, .194, .088)
 
     # ---------------- consoles ----------------
     cin, cout, cy, d0, d1 = .27, .565, -.60, -.50, .62
@@ -308,7 +325,7 @@ def build():
     pl.ctl('lever_wheel', 'gear_lever', iu - .042, .462, 'Landing Gear Lever [G]', 'gear', ['UP', 'DOWN'])
     pl.ctl('lever_flap', 'flap_lever', iu + .040, .462, 'Blown Flaps Lever (UP/T-O/LAND) [F / V]', 'do:flapCycle', ['UP', 'T-O', 'LAND'])
     for u, lab in ((iu - .042, 'GEAR'), (iu + .040, 'FLAP')):
-        pl.rect(u, .462, .011, .096, (6, 6, 7), r=.004)
+        pl.rect(u, .462, .011, .096, (6, 6, 6), r=.004, relief=0)
         pl.text(lab, u, .519, .0042)
     pl.text('DOWN', iu - .020, .502, .0036); pl.text('UP', iu - .020, .422, .0036)
     pl.text('LAND', iu + .018, .502, .0036); pl.text('T-O', iu + .020, .462, .0036); pl.text('UP', iu + .020, .422, .0036)
@@ -341,7 +358,7 @@ def build():
     pl.toggle('trim_stby', thr, -.112, 'Standby pitch trim', None, ('NU', 'ND'), pos=0, text='', size=.0036)
     # radio, IFF
     pl.plate(0, -.205, w - .02, .135, 'UHF  RADIO')
-    pl.rect(-.010, -.178, .110, .026, (12, 7, 3), line=(96, 100, 104))
+    pl.window(-.010, -.178, .110, .026)
     pl.text('243.000', -.010, -.178, .0125, (255, 179, 71))
     for i in range(4): pl.knob(f'uhf_f{i + 1}', -.055 + i * .030, -.210, f'UHF frequency digit {i + 1}', [], r=.0072, angle=i * 50, below=False)
     pl.knob('uhf_mode', -.110, -.205, 'UHF mode', [(-90, 'OFF'), (-30, 'T/R'), (30, 'ADF'), (90, 'GRD')], r=.009, angle=-30, text='MODE')
@@ -350,14 +367,16 @@ def build():
     pl.toggle('uhf_sql', .030, -.246, 'UHF squelch', None, ('OFF', 'ON'), pos=1, text='SQL')
     pl.plate(0, -.350, w - .02, .135, 'IFF  /  SSR')
     for i, k in enumerate(('M1', 'M2', 'M3/A', 'M4')):
-        pl.toggle('iff_' + k.lower().replace('/', ''), -.095 + i * .036, -.330, 'IFF mode ' + k[1:], None, ('OUT', 'ON'), pos=1, text=k)
-    pl.knob('iff_master', .092, -.330, 'IFF master', [(-90, 'OFF'), (-30, 'SBY'), (30, 'NORM'), (90, 'EMER')], r=.010, angle=30, text='MASTER')
-    pl.rect(-.040, -.385, .110, .022, (12, 7, 3), line=(96, 100, 104)); pl.text('3 4 1 2', -.040, -.385, .0105, (255, 179, 71))
-    pl.push('iff_ident', .060, -.390, .040, .020, 'IDENT', 'IFF ident')
-    pl.plate(0, -.487, w - .02, .110, 'VOICE RECORDER  /  CCTV')
-    pl.toggle('cvr', -.080, -.492, 'Voice recorder', None, ('OFF', 'ON'), pos=1, text='CVR')
-    pl.toggle('hudcam', -.030, -.492, 'HUD camera', None, ('OFF', 'AUTO', 'ON'), pos=0, text='HUD CAM')
-    pl.push('rec_event', .040, -.492, .040, .022, 'EVENT', 'Event marker')
+        pl.toggle('iff_' + k.lower().replace('/', ''), -.068 + i * .031, -.330, 'IFF mode ' + k[1:], None, ('OUT', 'ON'), pos=1, text=k)
+    pl.knob('iff_master', -.112, -.330, 'IFF master', [(-90, 'OFF'), (-30, 'SBY'), (30, 'NORM'), (90, 'EMER')], r=.010, angle=30, text='MASTER')
+    pl.window(.030, -.387, .110, .022); pl.text('3 4 1 2', .030, -.387, .0105, (255, 179, 71))
+    pl.push('iff_ident', -.092, -.390, .040, .020, 'IDENT', 'IFF ident')
+    pl.plate(0, -.487, w - .02, .110, 'STOWAGE', screws=False)      # behind the seat's rail: nothing to press here
+    # voice recorder and camera, beside the trims where they can be seen
+    pl.plate(iu, -.092, pw, .080, 'RECORDER')
+    pl.toggle('cvr', iu - .042, -.098, 'Voice recorder', None, ('OFF', 'ON'), pos=1, text='CVR')
+    pl.toggle('hudcam', iu - .004, -.098, 'HUD camera', None, ('OFF', 'AUTO', 'ON'), pos=0, text='CAM')
+    pl.push('rec_event', iu + .040, -.098, .034, .020, 'EVENT', 'Event marker')
 
     pr = Panel('conR', w, h, ((cin + cout) / 2, cy, (d0 + d1) / 2), (1, 0, 0), (0, 0, 1))
     pr.plate(0, .345, w - .02, .185, 'WEAPON  CONTROL')
@@ -398,11 +417,11 @@ def build():
     for i, (id, k) in enumerate([('gen_l', 'GEN L'), ('gen_r', 'GEN R'), ('batt', 'BATT'), ('apu', 'APU'), ('hyd', 'HYD')]):
         pr.toggle(id, -.108 + i * .054, -.198, {'gen_l': 'Left alternator', 'gen_r': 'Right alternator', 'batt': 'Battery', 'apu': 'Auxiliary power unit', 'hyd': 'Hydraulic pumps'}[id], None, ('OFF', 'ON'), pos=-1 if id == 'apu' else 1, text=k)
     pr.plate(0, -.320, w - .02, .155, 'OXYGEN')
-    pr.ctl('handwheel', 'oxy_main', -.075, -.325, 'Oxygen main valve', None, ['SHUT', 'OPEN'], r=.030)
-    pr.toggle('oxy_100', .010, -.300, 'Oxygen air mix', None, ('AIRMIX', '100%'), pos=1, text='MIX', names=False)
-    pr.toggle('oxy_emerg', .060, -.300, 'Oxygen emergency', None, ('NORM', 'EMERG'), guard='red', text='EMERG', names=False)
-    pr.toggle('oxy_test', .108, -.300, 'Oxygen flow test', None, ('OFF', 'TEST'), text='TEST')
-    pr.rect(.060, -.360, .130, .030, (12, 13, 14), line=(90, 94, 98)); pr.text('FLOW   CONTENTS  7/8', .060, -.360, .0062)
+    pr.ctl('handwheel', 'oxy_main', .092, -.325, 'Oxygen main valve', None, ['SHUT', 'OPEN'], r=.030)
+    pr.toggle('oxy_100', -.050, -.300, 'Oxygen air mix', None, ('AIRMIX', '100%'), pos=1, text='MIX', names=False)
+    pr.toggle('oxy_emerg', -.008, -.300, 'Oxygen emergency', None, ('NORM', 'EMERG'), guard='red', text='EMERG', names=False)
+    pr.toggle('oxy_test', .034, -.300, 'Oxygen flow test', None, ('OFF', 'TEST'), text='TEST')
+    pr.window(-.020, -.366, .124, .030); pr.text('FLOW   CONTENTS  7/8', -.020, -.366, .0060)
     pr.plate(0, -.482, w - .02, .120, 'STOWAGE', screws=False)
     pr.ctl('bar_handle', 'canopy_release', -w / 2 - .010, .185, 'Canopy emergency release bar', None, ['STOWED', 'PULL'], length=.24)
     for q in (pl, pr):
@@ -422,7 +441,7 @@ def build():
 
     # ---------------- throttle quadrant top ----------------
     p = Panel('quadrant', .118, .400, (-cout + .094, cy + .0555, .250), (1, 0, 0), (0, 0, 1), BLACK)
-    for u in (-.020, .020): p.rect(u, -.010, .010, .300, (4, 4, 5), r=.004)
+    for u in (-.020, .020): p.rect(u, -.010, .010, .300, (4, 4, 4), r=.004, relief=0)
     for t_, v in (('MAX', .120), ('REHEAT', .092), ('MIL', .062), ('IDLE', -.120), ('HP OFF', -.160)): p.text(t_, .046, v, .0036, AMBER if t_ in ('MAX', 'REHEAT') else WHITE)
     p.rect(0, .076, .060, .003, (255, 138, 42))
     p.knob('throttle_friction', -.044, -.165, 'Throttle friction', [], r=.008, angle=0, below=False); p.text('FRICT', -.042, -.186, .0034)
@@ -439,7 +458,7 @@ def build():
     p.plate(.235, .010, .190, .150, 'ENGINE  START')
     for i, k in enumerate('LR'):
         p.push('start_' + k.lower(), .185 + i * .046, .030, .036, .024, 'START ' + k, 'Engine start ' + k, size=.0040)
-        p.toggle('hp_cock_' + k.lower(), .185 + i * .046, -.026, f'HP fuel cock {k}', None, ('SHUT', 'OPEN'), pos=1, text='HP ' + k)
+        p.toggle('hp_cock_' + k.lower(), .222 + i * .035, -.026, f'HP fuel cock {k}', None, ('SHUT', 'OPEN'), pos=1, text='HP ' + k)
     p.toggle('ignition', .292, -.026, 'Ignition', None, ('OFF', 'ON'), pos=1, text='IGN')
     p.toggle('start_master', .292, .032, 'Start master', None, ('OFF', 'ON'), guard='red', text='MASTER', names=False)
     p.stripes(.065, .010, .090, .060); p.ctl('pull', 'emerg_gear', .065, .010, 'Emergency gear lowering [G when the gear is jammed]', 'do:emergencyGear', ['IN', 'PULL'], w=.060)
@@ -455,13 +474,13 @@ def build():
     p.plate(-.215, .005, .230, .170, 'CIRCUIT  BREAKERS')
     names = ['HUD', 'MFD L', 'MFD C', 'MFD R', 'RWR', 'INS', 'TFR', 'UHF', 'IFF', 'BAY', 'FLAP', 'GEAR', 'TRIM', 'PUMP', 'LAMP']
     for i, k in enumerate(names):
-        u, v = -.300 + (i % 5) * .043, .046 - (i // 5) * .046
+        u, v = -.284 + (i % 5) * .040, .046 - (i // 5) * .046
         p.ctl('breaker', 'cb_' + k.lower().replace(' ', '_'), u, v, 'Circuit breaker ' + k, None, ['OUT', 'IN'])
         p.text(k, u, v - .0145, .0036)
     p.plate(.010, .005, .160, .130, 'CAPTIONS')
     p.push('cwp_test', -.030, .010, .042, .026, 'TEST', 'Warning lamp test'); p.push('cwp_dim', .030, .010, .042, .026, 'DIM / BRT', 'Warning lamp dim', size=.0038)
     p.toggle('hold_temp', .010, -.040, 'Intake temperature caption', None, ('OFF', 'ON'), text='', names=False)
-    p.rect(.220, 0, .230, .180, (58, 63, 68), line=(40, 44, 48), r=.004)
+    p.rect(.220, 0, .230, .180, (84, 88, 87), r=.004, relief=RAISED)
     p.text('FLIGHT REFERENCE CARDS', .220, .070, .0050); p.text('AP 101B-3101-14', .220, .056, .0040, WHITE, False)
 
     # ---------------- the two boxes on the sills, by the windscreen arch ----------------
@@ -473,8 +492,8 @@ def build():
         if s < 0:
             p.dial('fuel', 0, .008, .070); p.text('FUEL  x1000 KG', 0, -.044, .0040)
         else:
-            p.rect(-.022, .020, .056, .036, BLACK, line=(60, 64, 68), r=.002); p.text('CANOPY', -.022, .030, .0046); p.text('LOCKED', -.022, .018, .0056, GREEN)
-            p.rect(-.022, -.026, .056, .036, BLACK, line=(60, 64, 68), r=.002); p.text('SEAT', -.022, -.016, .0046); p.text('LIVE', -.022, -.028, .0056, AMBER)
+            p.window(-.022, .020, .056, .036); p.text('CANOPY', -.022, .030, .0046); p.text('LOCKED', -.022, .018, .0056, GREEN)
+            p.window(-.022, -.026, .056, .036); p.text('SEAT', -.022, -.016, .0046); p.text('LIVE', -.022, -.028, .0056, AMBER)
             p.round_push('canopy_switch', .034, .000, .0125, 'Canopy open / close', None)
             p.text('CANOPY', .034, .024, .0038)
         for sx in (-1, 1):
@@ -482,46 +501,93 @@ def build():
     return PANELS, CONTROLS
 
 
-def weather(img, seed):
-    """Light wear on the paint: mottling, faint scratches and grime towards the edges."""
+def blur(a, r):
+    """Box blur, three times over (close to a Gaussian)."""
+    r = max(1, int(r))
+    for ax in (0, 1, 0, 1):
+        n = a.shape[ax]
+        c = np.cumsum(np.pad(a, [(r + 1, r) if k == ax else (0, 0) for k in (0, 1)], mode='edge'), axis=ax, dtype=np.float64)
+        a = ((np.take(c, range(2 * r + 1, 2 * r + 1 + n), ax) - np.take(c, range(n), ax)) / (2 * r + 1)).astype(np.float32)
+    return a
+
+
+def cloud(rng, H, W, cell):
+    """Smooth random blotches about `cell` pixels across, -1 to 1."""
+    a = Image.fromarray(rng.random((max(2, H // cell + 2), max(2, W // cell + 2)), np.float32)).resize((W, H), Image.BICUBIC)
+    return np.asarray(a, np.float32) * 2 - 1
+
+
+def finish(p, seed):
+    """The panel's pictures at their finished size: colour, night light, surface normals, and shade / roughness / metal. The wear is where hands
+    and tools go: polished round the controls, dirt left in the corners, paint gone from proud edges."""
     rng = np.random.default_rng(seed)
-    a = np.asarray(img, np.float32)
-    H, W = a.shape[:2]
-    n = Image.fromarray(rng.integers(0, 256, (max(2, H // 40), max(2, W // 40)), np.uint8)).resize((W, H), Image.BICUBIC)
-    m = Image.fromarray(rng.integers(0, 256, (H // 2, W // 2), np.uint8)).resize((W, H), Image.BILINEAR)
-    f = 1 + (np.asarray(n, np.float32) - 128) / 128 * .05 + (np.asarray(m, np.float32) - 128) / 128 * .035
-    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
-    e = np.minimum(np.minimum(x, W - x), np.minimum(y, H - y)) / 26
-    f *= .78 + .22 * np.clip(e, 0, 1)
-    out = Image.fromarray(np.clip(a * f[..., None], 0, 255).astype(np.uint8))
-    d = ImageDraw.Draw(out, 'RGBA')
-    for _ in range(int(W * H / 26000)):
-        x0, y0, an, L = rng.uniform(0, W), rng.uniform(0, H), rng.uniform(0, 6.3), rng.uniform(6, 46)
-        d.line([x0, y0, x0 + math.cos(an) * L, y0 + math.sin(an) * L], fill=(200, 205, 208, int(rng.uniform(14, 50))), width=1)
-    return out
+    size = (p.W // SS, p.H // SS); W, H = size
+    small = lambda im: np.asarray(im.resize(size, Image.BOX), np.float32)
+    col, z, rough = small(p.img) / 255, small(p.hgt), small(p.gls) / 255
+    mm = FINAL_PPM / 1000
+    grain = (rng.random((H, W), np.float32) - .5)
+    fine = blur(grain, 1) * 3
+    c1, c2, c3 = cloud(rng, H, W, int(45 * mm)), cloud(rng, H, W, int(9 * mm)), cloud(rng, H, W, int(1.6 * mm))
+    # handled: near the controls
+    hand = np.zeros((H, W), np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    for c in CONTROLS:
+        if c['panel'] != p.name or c['kind'] in ('osb', 'bar_handle'): continue
+        x, y = (c['u'] + p.w / 2) * FINAL_PPM, (p.h / 2 - c['v']) * FINAL_PPM
+        hand = np.maximum(hand, np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * (11 * mm) ** 2)))
+    hand *= np.clip(.75 + .6 * c2, 0, 1.2)
+    around = blur(z, .9 * mm)
+    low = np.clip((around - z) / 60, 0, 1)                     # corners and the foot of plates
+    proud = np.clip((z - around) / 26 - .55, 0, 1) * (z > 150)      # the rims of raised plates
+    for_edge = np.minimum(np.minimum(xx, W - xx), np.minimum(yy, H - yy)) / mm
+    proud = np.maximum(proud, np.clip(1.3 - for_edge, 0, 1) * (p.name not in ('conL', 'conR', 'ufc')))
+    chip = np.clip((proud * .9 + c3 * .8 + c2 * .5 + c1 * .3 - 1.12) * 5, 0, 1) * (proud > .02)
+    lum = col.mean(2, keepdims=True)
+    f = 1 + .045 * c1 + .035 * c2 + .05 * fine
+    col = col * f[..., None]
+    col = col + (.055 * hand * np.clip(1 - lum[..., 0] * 2.2, 0, 1))[..., None]       # black paint greys where it is rubbed
+    dirt = np.clip(low * .8 + np.clip(1 - for_edge / 5, 0, 1) * .25 * (.6 + .6 * c2), 0, .75)
+    col = col * (1 - .55 * dirt[..., None]) + np.array([.070, .062, .050]) * (.35 * dirt[..., None])
+    col = col * (1 - chip[..., None]) + np.array([.50, .51, .50]) * chip[..., None]
+    out = Image.fromarray(np.clip(col * 255, 0, 255).astype(np.uint8))
+    scr = Image.new('L', size, 0); d = ImageDraw.Draw(scr)
+    for _ in range(int(W * H / 60000)):
+        x0, y0, an, L = rng.uniform(0, W), rng.uniform(0, H), rng.normal(.4, .7), rng.exponential(5 * mm)
+        d.line([x0, y0, x0 + math.cos(an) * L, y0 + math.sin(an) * L], fill=int(rng.uniform(20, 90)), width=1)
+    s_ = np.asarray(scr, np.float32) / 255 * (.4 + hand)
+    out = Image.fromarray(np.clip(np.asarray(out, np.float32) + (s_ * 70)[..., None], 0, 255).astype(np.uint8))
+    rough = rough + .05 * c2 + .05 * c1 + .04 * fine - .17 * hand + .18 * dirt - .12 * chip - .1 * s_
+    orm = np.stack([np.ones_like(rough), np.clip(rough, .25, .95), chip * .8], 2)
+    hz = z * .01 - small(p.cut) / 255 * .22 + fine * .012 - s_ * .02 - chip * .03         # millimetres
+    gy, gx = np.gradient(hz * mm)
+    n = np.stack([-gx, gy, np.ones_like(gx)], 2); n /= np.linalg.norm(n, axis=2, keepdims=True)
+    to8 = lambda a: Image.fromarray(np.clip(a * 255 + .5, 0, 255).astype(np.uint8))
+    return out, p.lit.resize(size, Image.BOX), n, to8(orm)
 
 
 def pack():
-    """Put every panel into one picture; sets panel.uv = (u0, v0, u1, v1) with v up."""
-    col = Image.new('RGB', ATLAS, GREY)
-    lit = Image.new('L', ATLAS, 0)
+    """Put every panel into one set of pictures; sets panel.uv = (u0, v0, u1, v1) with v up. Returns colour, night light, normals and shade / roughness / metal."""
+    col, lit = Image.new('RGB', ATLAS, GREY), Image.new('L', ATLAS, 0)
+    nrm, orm = Image.new('RGB', ATLAS, (128, 128, 255)), Image.new('RGB', ATLAS, (255, 150, 0))
     turned = {'conL', 'conR'}
     x = y = shelf = 0
     order = sorted(PANELS, key=lambda p: -(p.W if p.name in turned else p.H))
     for i, p in enumerate(order):
-        a, b = weather(p.img, i), p.lit
+        a, b, n, o = finish(p, i)
         p.turned = p.name in turned
-        if p.turned:
-            a, b = a.transpose(Image.ROTATE_90), b.transpose(Image.ROTATE_90)
+        if p.turned:                   # the picture turns a quarter anticlockwise, and the slopes in it with it
+            a, b, o = (q.transpose(Image.ROTATE_90) for q in (a, b, o))
+            n = np.rot90(n); n = np.stack([-n[..., 1], n[..., 0], n[..., 2]], 2)
+        n = Image.fromarray(np.clip(n * 127.5 + 128, 0, 255).astype(np.uint8))
         w, h = a.size
         if x + w + 8 > ATLAS[0]:
             x, y, shelf = 0, y + shelf + 8, 0
         assert y + h <= ATLAS[1], (p.name, x, y, w, h)
-        col.paste(a, (x, y)); lit.paste(b, (x, y))
+        for big, q in ((col, a), (lit, b), (nrm, n), (orm, o)): big.paste(q, (x, y))
         p.uv = (x / ATLAS[0], 1 - (y + h) / ATLAS[1], (x + w) / ATLAS[0], 1 - y / ATLAS[1])
         x += w + 8
         shelf = max(shelf, h)
-    return col, lit
+    return col, lit, nrm, orm
 
 
 def uv_at(p, u, v):
@@ -543,8 +609,7 @@ def manifest():
 
 if __name__ == '__main__':
     build()
-    c, l = pack()
-    c.save(sys.argv[1]); l.save(sys.argv[1].replace('.png', '-lit.png'))
+    for q, n in zip(pack(), ('', '-lit', '-normal', '-orm')): q.save(sys.argv[1].replace('.png', n + '.png'))
     ids = [c['id'] for c in CONTROLS]
     assert len(ids) == len(set(ids)), [i for i in ids if ids.count(i) > 1]
     print(len(PANELS), 'panels', len(ids), 'controls', len([i for i in ids if not i.startswith('osb')]), 'without display buttons')

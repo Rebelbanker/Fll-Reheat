@@ -1,6 +1,6 @@
 """Builds the TSR-2 GR.4 front cockpit in Blender from code, bakes its paint, and exports it for the game.
 
-  python build_gr4.py [--bake 4096] [--samples 12] [--out DIR]      (needs `pip install bpy==5.3.1 pillow`, Python 3.13)
+  python build_gr4.py [--bake 3072] [--samples 12] [--out DIR]      (needs `pip install bpy==5.3.1 pillow`, Python 3.13)
 
 Writes gr4-cockpit.glb and gr4-cockpit.json (for content/aircraft/tsr2/) and gr4-cockpit.blend (to open in Blender).
 
@@ -11,18 +11,21 @@ Objects in the file:
   glass_*          canopy, head-up display plate and display glass
   ctl_<id>         one object per switch, knob, button, lever; its origin is the pivot; local x right, y up, z out of the panel
   grd_<id>         hinged switch covers
-  mv_*             stick, throttles, rudder pedals, compass card (origin = pivot)
+  mv_*             stick, throttles, rudder pedals, compass card, the pilot's limbs (origin = joint; the hands': the hinge of their lever)
+  pilot_lap        the pilot's hips and belly, which stay still
 Shapes follow the photograph of the museum aircraft; sizes read off one wide photo are estimates, fitted inside the game's own canopy outline.
 """
-import argparse, json, math, os, random, sys, time
+import argparse, io, json, math, os, random, struct, sys, time
 import bpy, numpy as np
 from mathutils import Matrix, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gr4_layout as L
+import pilot_arms, pilot_legs
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--bake', type=int, default=0)
 ap.add_argument('--samples', type=int, default=12)
+ap.add_argument('--light', type=int, default=2048)
 ap.add_argument('--out', default='/tmp/gr4')
 A = ap.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else None)
 os.makedirs(A.out, exist_ok=True)
@@ -36,27 +39,37 @@ def lin(h):
     c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
     return tuple(((v + .055) / 1.055) ** 2.4 if v > .04045 else v / 12.92 for v in c)
 PAINT = {
-    'grey':   (lin('#737877'), .62, .05, 1.0),    # tub and panels
-    'light':  (lin('#979c9b'), .50, .10, 1.0),    # windscreen and canopy frames
-    'dark':   (lin('#474b4c'), .70, .05, .7),
+    'grey':   (lin('#696d6b'), .60, .05, 1.0),    # tub and panels
+    'light':  (lin('#878b88'), .48, .10, 1.0),    # windscreen and canopy frames
+    'dark':   (lin('#414342'), .70, .05, .7),
     'floor':  (lin('#616565'), .60, .05, 1.6),
     'seal':   (lin('#c9c1ab'), .85, .0, .5),
-    'black':  (lin('#17191b'), .90, .0, .15),     # anti-glare
-    'bezel':  (lin('#1b1d1f'), .50, .1, 0),
-    'knob':   (lin('#141516'), .42, .0, 0),
+    'black':  (lin('#1c1b1a'), .90, .0, .15),     # anti-glare
+    'bezel':  (lin('#222221'), .46, .05, 0),
+    'knob':   (lin('#1a1918'), .40, .0, 0),
     'rubber': (lin('#1a1a1b'), .88, .0, 0),
-    'steel':  (lin('#aeb3b6'), .32, .95, .4),
+    'steel':  (lin('#a5a6a3'), .36, .95, .4),
     'bolt':   (lin('#7d8488'), .42, .7, 0),
-    'cushion':(lin('#5d6047'), .95, .0, .25),
-    'strap':  (lin('#36558c'), .92, .0, .25),
+    'cushion':(lin('#54563f'), .95, .0, .25),
+    'strap':  (lin('#3d4d66'), .92, .0, .25),
     'webbing':(lin('#6a6b57'), .95, .0, .25),
     'seat':   (lin('#43474a'), .60, .15, .9),
-    'red':    (lin('#b3201b'), .45, .0, 0),
+    'red':    (lin('#9c241c'), .45, .0, 0),
     'white':  (lin('#e2e3de'), .55, .0, 0),
-    'yellow': (lin('#dcae22'), .55, .0, 0),
+    'yellow': (lin('#c99c2c'), .55, .0, 0),
     'orange': (lin('#c56a1c'), .6, .0, 0),
     'cable':  (lin('#22262a'), .75, .0, 0),
+    'suit':   (lin('#565a42'), .93, .0, 0),       # the pilot: flying suit, anti-g trousers and their tapes, boots, flight card
+    'gsuit':  (lin('#3e442f'), .82, .0, 0),
+    'gtrim':  (lin('#2b2f22'), .88, .0, 0),
+    'boot':   (lin('#232120'), .42, .0, 0),
+    'glove':  (lin('#8c8269'), .66, .0, 0),       # cape leather, no longer white
+    'seam':   (lin('#5f5846'), .80, .0, 0),
+    'card':   (lin('#d9d6c6'), .80, .0, 0),
+    'ink':    (lin('#2c2d33'), .80, .0, 0),
+    'pencil': (lin('#a8341f'), .45, .0, 0),
 }
+CLOTH = ('suit', 'gsuit', 'gtrim', 'glove')      # the game gives these a woven grain
 MATS = {}
 
 
@@ -185,23 +198,26 @@ class Geo:
         r = [[(p[0], p[1], -t) for p in outline], [(p[0], p[1], -b) for p in outline], [(p[0], p[1], 0) for p in inn]]
         self.loft(r, paint, m=m)
 
-    def build(self, name, coll, origin=None, smooth=32, kind='parts'):
+    def build(self, name, coll, origin=None, smooth=52, kind='parts'):
         me = bpy.data.meshes.new(name)
         inv = origin.inverted() if origin is not None else None
         me.from_pydata([inv @ q for q in self.v] if inv else self.v, [], self.f)
         col = me.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
         prop = me.attributes.new('Prop', 'FLOAT_COLOR', 'CORNER') if kind == 'shell' else None
+        rgh = me.attributes.new('_ROUGH', 'FLOAT', 'CORNER') if kind == 'parts' else None      # the game reads it: each paint has its own sheen
         uvl = me.uv_layers.new(name='UVMap')
-        order = ['parts', 'metal', 'panels'] if kind == 'parts' else [kind]
+        rgh = me.attributes.get('_ROUGH'); col = me.color_attributes['Col']; prop = me.attributes.get('Prop')      # adding a layer moves the others
+        order = ['parts', 'cloth', 'metal', 'panels'] if kind == 'parts' else [kind]
         used = []
         for poly, p in zip(me.polygons, self.p):
             if kind == 'parts':
-                k = 'panels' if p == 'legend' else 'metal' if PAINT[p][2] > .5 else 'parts'
+                k = 'panels' if p == 'legend' else 'metal' if PAINT[p][2] > .5 else 'cloth' if p in CLOTH else 'parts'
                 if k not in used: used.append(k); me.materials.append(MATS[k])
                 poly.material_index = used.index(k)
             c, r, mt, w = PAINT[p] if p in PAINT else ((1, 1, 1), .8, 0, 0)
             for li in poly.loop_indices:
                 col.data[li].color = (*c, 1)
+                if rgh: rgh.data[li].value = r
                 if prop: prop.data[li].color = (r, mt, min(1, w / 2), 1)
         for (fi, k), uv in self.uv.items(): uvl.data[me.polygons[fi].loop_start + k].uv = uv
         if kind != 'parts': me.materials.append(MATS[kind])
@@ -324,8 +340,14 @@ def coll(name):
 C_SHELL, C_CTL, C_GLASS = coll('Cockpit'), coll('Controls'), coll('Glass')
 panels, controls = L.build()
 P = {p.name: p for p in panels}
-col_img, lit_img = L.pack()
-col_img.save(f'{A.out}/panels.png'); lit_img.convert('RGB').save(f'{A.out}/panels-lit.png')
+col_img, lit_img, nrm_img, orm_img = L.pack()
+# Sizes for the game: the colour needs the detail (lettering), slopes and surface do not. The night light of the lettering goes into the
+# colour picture's alpha when the file is written, so it costs no picture of its own.
+COLOUR, HALF = tuple(n * 3 // 4 for n in L.ATLAS), tuple(n // 2 for n in L.ATLAS)
+col_img, lit_img = col_img.resize(COLOUR, L.Image.LANCZOS), lit_img.resize(COLOUR, L.Image.LANCZOS)
+nrm_img, orm_img = nrm_img.resize(HALF, L.Image.BOX), orm_img.resize(HALF, L.Image.BOX)
+col_img.save(f'{A.out}/panels.png'); lit_img.save(f'{A.out}/panels-lit.png')
+nrm_img.save(f'{A.out}/panels-normal.png'); orm_img.save(f'{A.out}/panels-orm.png')
 
 
 def simple(name, rough, metal, vcol=True):
@@ -339,12 +361,19 @@ def simple(name, rough, metal, vcol=True):
     return m, b
 
 
-simple('parts', .5, 0); simple('metal', .34, .9)
+simple('parts', .5, 0); simple('cloth', .9, 0); simple('metal', .34, .9)
 m, b = simple('panels', .62, .05, False)
 ti = m.node_tree.nodes.new('ShaderNodeTexImage'); ti.image = bpy.data.images.load(f'{A.out}/panels.png')
 m.node_tree.links.new(ti.outputs[0], b.inputs['Base Color'])
-te = m.node_tree.nodes.new('ShaderNodeTexImage'); te.image = bpy.data.images.load(f'{A.out}/panels-lit.png')
-m.node_tree.links.new(te.outputs[0], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = 0
+def surface(m, b, orm, nrm):
+    """Roughness and metal from the green and blue of one picture, slopes from the other."""
+    nt = m.node_tree; t = []
+    for im in (orm, nrm):
+        n = nt.nodes.new('ShaderNodeTexImage'); n.image = im; im.colorspace_settings.name = 'Non-Color'; t.append(n)
+    sp = nt.nodes.new('ShaderNodeSeparateColor'); nt.links.new(t[0].outputs[0], sp.inputs[0])
+    nt.links.new(sp.outputs[1], b.inputs['Roughness']); nt.links.new(sp.outputs[2], b.inputs['Metallic'])
+    nm = nt.nodes.new('ShaderNodeNormalMap'); nt.links.new(t[1].outputs[0], nm.inputs['Color']); nt.links.new(nm.outputs[0], b.inputs['Normal'])
+surface(m, b, bpy.data.images.load(f'{A.out}/panels-orm.png'), bpy.data.images.load(f'{A.out}/panels-normal.png'))
 def glassmat(name, alpha, rough=.03):
     m, b = simple(name, rough, 0, False)
     b.inputs['Alpha'].default_value = alpha; b.inputs['Base Color'].default_value = (.9, .95, 1, 1)
@@ -519,6 +548,12 @@ for p in panels:
     T = {'centre': .012, 'wingL': .012, 'wingR': .012, 'stripL': .010, 'stripR': .010, 'boxR': .02, 'podL': .02, 'podR': .02}.get(p.name)
     if T:
         S.plate(rrect(p.w + .006, p.h + .006, rad + .003), T, 'grey', .0025, frame(p, 0, 0, -.0004))
+# quarter-turn fasteners in their dished seats
+for p in panels:
+    for u, v, r, a in p.screws:
+        M = frame(p, u, v) @ Matrix.Rotation(math.radians(a), 4, 'Z')
+        F.lathe([(r * 1.04, 0), (r * .98, .0007), (r * .55, .0011), (0, .0012)], 14, 'bolt', M)
+        F.box((r * 1.7, r * .30, .0002), (0, 0, .00118), 'knob', 0, M)
 # strips: a turned-down edge to the coaming, and the wing panels' and centre panel's mounting lugs (photo)
 for s, p in ((-1, sl), (1, sr)):
     M = frame(p)
@@ -601,7 +636,7 @@ for s in (-1, 1):
 for s in (-1, 1):
     F.tube(catmull([E(s * .085, -.90, .87), E(s * .10, -.98, .74), E(s * .085, -1.08, .62), E(s * .07, -1.10, .45)], 6), .010, 'cable', 8)
     F.tube(catmull([E(s * .515, -.37, .46), E(s * .508, -.42, .55), E(s * .506, -.47, .64), E(s * .490, -.50, .76)], 6), .009, 'cable', 8)
-    F.tube(catmull([E(s * .535, -.375, .30), E(s * .515, -.395, .46), E(s * .508, -.45, .56), E(s * .506, -.50, .65), E(s * .490, -.53, .76)], 6), .006, 'orange' if s > 0 else 'cable', 8)
+    F.tube(catmull([E(s * .535, -.375, .30), E(s * .515, -.395, .46), E(s * .508, -.45, .56), E(s * .506, -.50, .65), E(s * .490, -.53, .76)], 6), .006, 'cable', 8)
 hose = catmull([E(.30, -.62, -.42), E(.27, -.55, -.36), E(.24, -.60, -.24), E(.215, -.70, -.12)], 12)
 F.lathe([(0, 0), (.02, 0), (.02, .03), (0, .03)], 14, 'bezel', Matrix.Translation(E(.30, -.625, -.42)))
 for i, q in enumerate(hose[:-1]): F.tube([q, hose[i + 1]], .0155 if i % 2 else .0125, 'rubber', 10, False)
@@ -652,9 +687,7 @@ for s in (-1, 1):
         S.loft([[q - side * w / 2 + V((0, -.0015, -.0015)), q + side * w / 2 + V((0, -.0015, -.0015)), q + side * w / 2, q - side * w / 2] for q in pts], paint)
     f = lambda x, y, z: RB @ V((x, y, z))
     ribbon([f(s * .07, .82, .055), f(s * .09, .66, .058), f(s * .10, .45, .060), f(s * .11, .25, .058), f(s * .14, .09, .060)], .042, 'webbing', V((1, 0, 0)))
-    ribbon([E(s * .215, -.755, .03), E(s * .16, -.738, .10), E(s * .09, -.735, .15), E(s * .035, -.738, .19)], .040, 'strap', V((0, 1, 0)))
-    ribbon([E(s * .055, -.79, .47), E(s * .050, -.755, .42), E(s * .040, -.742, .32), E(s * .018, -.738, .23)], .030, 'strap', V((1, 0, 0)))
-F.lathe([(0, 0), (.036, 0), (.036, .012), (.030, .018), (.012, .018), (.012, .022), (0, .022)], 20, 'steel', Matrix.Translation(E(0, -.742, .20)))
+F.lathe([(0, 0), (.036, 0), (.036, .012), (.030, .018), (.012, .018), (.012, .022), (0, .022)], 20, 'steel', Matrix.Translation(E(0, -.572, .146)) @ Matrix.Rotation(math.radians(-62), 4, 'X'))
 for s in (-1, 1): S.box((.030, .10, .055), (s * .20, .10, .02), 'seat', .006, RB)
 
 # ================= controls: one object each, origin at the pivot =================
@@ -811,6 +844,10 @@ for s, n in ((-1, 'l'), (1, 'r')):
     for q in (-1, 1): g.box((.005, .15, .030), (q * .054, 0, .012), 'floor', .0015, PM_)
     ob = g.build('mv_pedal_' + n, C_CTL); ob.matrix_world = Matrix.Translation(E(s * .165, -.775, 1.045))
 
+# ---- the pilot ----
+pilot_legs.build(Geo, C_CTL, C_SHELL, catmull)
+wrists = pilot_arms.build(Geo, C_CTL, catmull, Matrix.Translation(E(0, -1.12, .585)) @ GR, E(0, -1.12, .585), E(qd.c[0], -.70, qd.c[2] - .020))
+
 # ---- standby compass, hung from the right windscreen post (photo) ----
 CS = .78
 cp = mir(BASE, 1).lerp(TOP, .70) + V((-.030, -.035, -.045))
@@ -856,25 +893,30 @@ geo = node('ShaderNodeNewGeometry')
 vc = node('ShaderNodeVertexColor', layer_name='Col'); pv = node('ShaderNodeAttribute', attribute_name='Prop')
 sepp = node('ShaderNodeSeparateColor'); LK(pv.outputs['Color'], sepp.inputs[0])
 rough0, metal0, wear0 = sepp.outputs[0], sepp.outputs[1], sepp.outputs[2]
-bev = node('ShaderNodeBevel', samples=6); bev.inputs['Radius'].default_value = .004
+bev = node('ShaderNodeBevel', samples=6); bev.inputs['Radius'].default_value = .003
 dp = node('ShaderNodeVectorMath', operation='DOT_PRODUCT'); LK(bev.outputs[0], dp.inputs[0]); LK(geo.outputs['Normal'], dp.inputs[1])
 edge = math_('MULTIPLY', math_('SUBTRACT', 1, dp.outputs['Value']), 9, True)
 ao = node('ShaderNodeAmbientOcclusion', samples=6); ao.inputs['Distance'].default_value = .16
 occ = ao.outputs['AO']
 big, fine, chips = noise(7), noise(160, 3), noise(48, 6, .72)
-wearm = math_('MULTIPLY', math_('MULTIPLY', edge, math_('GREATER_THAN', chips, .50)), wear0, True)
-wearm = math_('MULTIPLY', wearm, 1.7, True)
-spots = math_('MULTIPLY', math_('GREATER_THAN', chips, .715), wear0, True)
+wearm = math_('MULTIPLY', math_('MULTIPLY', edge, math_('GREATER_THAN', chips, .585)), wear0, True)
+wearm = math_('MULTIPLY', wearm, 1.4, True)
+spots = math_('MULTIPLY', math_('GREATER_THAN', chips, .755), wear0, True)
 bare = math_('MAXIMUM', wearm, math_('MULTIPLY', spots, .7))
-base = mix(1.0, vc.outputs[0], mix(big, (.80, .80, .78), (1.16, 1.16, 1.15)), 'MULTIPLY')
+base = mix(1.0, vc.outputs[0], mix(big, (.86, .86, .84), (1.12, 1.12, 1.11)), 'MULTIPLY')
 base = mix(math_('MULTIPLY', fine, .10), base, (.5, .5, .48))
 base = mix(bare, base, (.48, .49, .49))
-grime = math_('MULTIPLY', math_('POWER', math_('SUBTRACT', 1, occ), 1.4), .45, True)
-base = mix(grime, base, (.045, .040, .034))
-aob = math_('ADD', math_('MULTIPLY', occ, .50), .50)
+grime = math_('MULTIPLY', math_('MULTIPLY', math_('POWER', math_('SUBTRACT', 1, occ), 1.2), .62), math_('ADD', .45, big), True)
+base = mix(grime, base, (.050, .043, .034))
+sepn = node('ShaderNodeSeparateXYZ'); LK(geo.outputs['Normal'], sepn.inputs[0])
+dust = math_('MULTIPLY', math_('MULTIPLY', math_('SUBTRACT', sepn.outputs[2], .55), .30, True), noise(22, 5), True)
+base = mix(dust, base, (.34, .31, .26))
+edgeline = math_('MULTIPLY', math_('MULTIPLY', edge, wear0), .16, True)      # paint thinned and polished along edges
+base = mix(edgeline, base, (.42, .42, .41))
+aob = math_('ADD', math_('MULTIPLY', occ, .22), .78)       # the light itself is baked below
 comb = node('ShaderNodeCombineColor'); [LK(aob, comb.inputs[i]) for i in range(3)]
 albedo = mix(1.0, base, comb.outputs[0], 'MULTIPLY')
-roughf = math_('ADD', math_('ADD', rough0, math_('MULTIPLY', math_('SUBTRACT', big, .5), .22)), math_('MULTIPLY', bare, -.22), True)
+roughf = math_('ADD', math_('ADD', math_('ADD', rough0, math_('MULTIPLY', math_('SUBTRACT', noise(30, 5, .7), .5), .34)), math_('MULTIPLY', bare, -.20)), math_('MULTIPLY', dust, .8), True)
 metalf = math_('MAXIMUM', metal0, math_('MULTIPLY', bare, .75))
 orm = node('ShaderNodeCombineColor'); LK(occ, orm.inputs[0]); LK(roughf, orm.inputs[1]); LK(metalf, orm.inputs[2])
 bump = node('ShaderNodeBump'); bump.inputs['Strength'].default_value = .16; bump.inputs['Distance'].default_value = .0012
@@ -882,6 +924,7 @@ LK(fine, bump.inputs['Height']); LK(bev.outputs[0], bump.inputs['Normal'])
 LK(albedo, bsdf.inputs['Base Color']); LK(roughf, bsdf.inputs['Roughness']); LK(metalf, bsdf.inputs['Metallic']); LK(bump.outputs[0], bsdf.inputs['Normal'])
 shell = S.build('shell', C_SHELL, kind='shell', smooth=35)
 man = L.manifest()
+man['wrists'] = {k: [round(v.x, 4), round(v.z, 4), round(-v.y, 4)] for k, v in wrists.items()}
 ao_ = L.Panel('aoaIndexer', .030, .062, (-hw - .032, -.166, .775), (1, 0, 0), (0, math.cos(math.radians(14)), math.sin(math.radians(14))))
 ao_.dials.append(dict(name='aoaidx', u=0, v=0, w=.024, h=.048, round=False, glow=True))
 man['panels']['aoaIndexer'] = L.manifest()['panels']['aoaIndexer']
@@ -992,13 +1035,116 @@ if A.bake:
     shell.data.materials[0] = fin
     for o in C_GLASS.objects: o.hide_render = False
 
+def round_edges():
+    """Shade the chamfers as rounded edges: big faces keep their own direction, the narrow ones between them blend."""
+    obs = [o for o in bpy.data.objects if o.type == 'MESH' and o is not shell and o.name != 'panels' and o not in list(C_GLASS.objects)]
+    for o in obs:
+        m = o.modifiers.new('round', 'WEIGHTED_NORMAL'); m.keep_sharp = True; m.weight = 100
+    dg = bpy.context.evaluated_depsgraph_get(); done = {}
+    for o in obs: done[o] = bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
+    for o, me in done.items(): o.modifiers.clear(); o.data = me
+round_edges()
+
+
+def bake_light(size, samples):
+    """How much of the sky's light reaches each place, with what bounces off the cockpit round it (1 = open sky). It goes into the red of the
+    shell's and panels' surface pictures and into the attribute _AO of everything else; the game multiplies its sky light by it."""
+    t0 = time.time()
+    sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.use_denoising = False; sc.cycles.max_bounces = 5; sc.cycles.diffuse_bounces = 4
+    w = bpy.data.worlds.new('dome'); sc.world = w; w.use_nodes = True; n = w.node_tree
+    tc, se, mr = n.nodes.new('ShaderNodeTexCoord'), n.nodes.new('ShaderNodeSeparateXYZ'), n.nodes.new('ShaderNodeMapRange')
+    n.links.new(tc.outputs['Generated'], se.inputs[0]); n.links.new(se.outputs[2], mr.inputs[0])
+    mr.inputs['From Min'].default_value, mr.inputs['From Max'].default_value, mr.inputs['To Min'].default_value, mr.inputs['To Max'].default_value = -.05, .05, .40, 1.0
+    n.links.new(mr.outputs[0], n.nodes['Background'].inputs[1]); n.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1)
+    def matt(name, im=None):
+        m = bpy.data.materials.new(name); m.use_nodes = True; q = m.node_tree; b = q.nodes['Principled BSDF']; b.inputs['Roughness'].default_value = 1; b.inputs['Specular IOR Level'].default_value = 0
+        if im: c = q.nodes.new('ShaderNodeTexImage'); c.image = im
+        else: c = q.nodes.new('ShaderNodeVertexColor'); c.layer_name = 'Col'
+        q.links.new(c.outputs[0], b.inputs['Base Color']); return m
+    face = bpy.data.objects['panels']
+    parts = [o for o in bpy.data.objects if o.type == 'MESH' and o not in (shell, face) and o not in list(C_GLASS.objects)]
+    keep = {o: (o.hide_render, [m for m in o.data.materials]) for o in bpy.data.objects if o.type == 'MESH'}
+    for o in list(C_GLASS.objects) + parts: o.hide_render = True
+    pushes = {'ctl_' + c['id'] for c in controls if c['kind'] == 'push'}
+    def stand_in(obs, name):
+        v, f, c = [], [], []
+        for o in obs:
+            k = len(v); mw = o.matrix_world; v += [mw @ q.co for q in o.data.vertices]
+            f += [[k + i for i in q.vertices] for q in o.data.polygons]
+            a = np.zeros(len(o.data.loops) * 4, np.float32); o.data.color_attributes['Col'].data.foreach_get('color', a); c.append(a)
+        me = bpy.data.meshes.new(name); me.from_pydata(v, [], f)
+        me.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER').data.foreach_set('color', np.concatenate(c))
+        me.color_attributes.new('Light', 'FLOAT_COLOR', 'CORNER')
+        me.materials.append(matt(name)); ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); return ob
+    btn, rest = [o for o in parts if o.name in pushes], [o for o in parts if o.name not in pushes]
+    A1, A2 = stand_in(rest, 'light_rest'), stand_in(btn, 'light_push')
+    def go(ob, im=None):
+        for o in bpy.data.objects: o.select_set(False)
+        ob.select_set(True); bpy.context.view_layer.objects.active = ob
+        if im:
+            q = ob.data.materials[0].node_tree; t = q.nodes.new('ShaderNodeTexImage'); t.image = im
+            for x in q.nodes: x.select = False
+            t.select = True; q.nodes.active = t
+        else: ob.data.color_attributes.active_color = ob.data.color_attributes['Light']
+        bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=8, use_clear=bool(im), target='IMAGE_TEXTURES' if im else 'VERTEX_COLORS')
+        print('light on', ob.name, round(time.time() - t0), 's', flush=True)
+    shell.data.materials[0] = matt('light_shell', bpy.data.images['shell_color'])
+    face.data.materials[0] = matt('light_face', ti.image)
+    sc.cycles.samples = samples * 2
+    for ob, obs in ((A1, rest), (A2, btn)):
+        go(ob); a = np.zeros(len(ob.data.loops) * 4, np.float32); ob.data.color_attributes['Light'].data.foreach_get('color', a); a = a.reshape(-1, 4)[:, :3].mean(1); k = 0
+        for o in obs:
+            n_ = len(o.data.loops)
+            if o.name.startswith(('mv_thigh', 'mv_shin', 'mv_boot', 'mv_uarm', 'mv_farm', 'mv_hand', 'pilot')):      # cloth: one value a point, evened out with its neighbours, so no facets show
+                a[k:k + n_] = pilot_legs.even(o.data, a[k:k + n_])
+            at = o.data.attributes.new('_AO', 'FLOAT', 'CORNER'); at.data.foreach_set('value', np.clip(a[k:k + n_], 0, 1)); k += n_
+    sc.cycles.samples = samples
+    A2.hide_render = True
+    for ob, (w_, h_), orm_ in ((face, (size, size // 2), orm_img_), (shell, (size, size), bpy.data.images['shell_orm'])):
+        im = bpy.data.images.new('light_' + ob.name, w_, h_, float_buffer=True, is_data=True); go(ob, im)
+        if ob is face: A2.hide_render = False
+        a = np.zeros(w_ * h_ * 4, np.float32); im.pixels.foreach_get(a); a = np.clip(a.reshape(h_, w_, 4)[..., :3].mean(2), 0, 1)
+        a = L.blur(a, 1) * .7 + a * .3
+        W_, H_ = orm_.size
+        big = np.asarray(L.Image.fromarray(a).resize((W_, H_), L.Image.BICUBIC))
+        o = np.zeros(W_ * H_ * 4, np.float32); orm_.pixels.foreach_get(o); o = o.reshape(H_, W_, 4); o[..., 0] = np.clip(big, 0, 1); orm_.pixels.foreach_set(o.ravel())
+        orm_.filepath_raw = f'{A.out}/{ob.name}-orm.png'; orm_.file_format = 'PNG'; orm_.save()
+        bpy.data.images.remove(im)
+    for o in (A1, A2): bpy.data.objects.remove(o)
+    for o, (h, ms) in keep.items():
+        o.hide_render = h
+        for i, m in enumerate(ms): o.data.materials[i] = m
+orm_img_ = bpy.data.images['panels-orm.png']
+if A.bake: bake_light(A.light, A.samples * 5)
+
+
 def export():
-    bpy.data.materials['panels'].node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 1
-    bpy.ops.export_scene.gltf(filepath=f'{A.out}/gr4-cockpit.glb', export_format='GLB', export_yup=True, export_apply=False, export_animations=False,
+    path = f'{A.out}/gr4-cockpit.glb'
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_apply=False, export_animations=False,
                               export_image_format='WEBP', export_image_quality=92, export_vertex_color='ACTIVE', export_all_vertex_colors=False,
-                              export_tangents=False, export_extras=False, export_cameras=False, export_lights=False)
-    bpy.data.materials['panels'].node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 0
-    print('glb', os.path.getsize(f'{A.out}/gr4-cockpit.glb'))
+                              export_tangents=False, export_extras=False, export_attributes=True, export_cameras=False, export_lights=False)
+    lettering_in_alpha(path)
+    print('glb', os.path.getsize(path))
+
+
+def lettering_in_alpha(path):
+    """Give the panels' colour picture an alpha that says how brightly each point is lit at night: .5 dark to 1 full (never near 0, where
+    some decoders throw the colour away). The material is opaque, so only the game's own shader reads it."""
+    raw = open(path, 'rb').read(); n = struct.unpack('<I', raw[12:16])[0]
+    j = json.loads(raw[20:20 + n]); data = raw[28 + n:]
+    mat = next(q for q in j['materials'] if q['name'] == 'panels')
+    tex = j['textures'][mat['pbrMetallicRoughness']['baseColorTexture']['index']]
+    im = j['images'][tex['extensions']['EXT_texture_webp']['source']]
+    both = col_img.convert('RGB'); both.putalpha(lit_img.point(lambda v: 128 + v // 2))
+    buf = io.BytesIO(); both.save(buf, 'WEBP', quality=92, method=5, exact=True, alpha_quality=100)
+    out = b''
+    for i, v in enumerate(j['bufferViews']):
+        q = buf.getvalue() if i == im['bufferView'] else data[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]
+        out += b'\0' * (-len(out) % 4); v['byteOffset'], v['byteLength'] = len(out), len(q); out += q
+    out += b'\0' * (-len(out) % 4); j['buffers'][0]['byteLength'] = len(out)
+    head = json.dumps(j, separators=(',', ':')).encode(); head += b' ' * (-len(head) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(head) + len(out)) + struct.pack('<I4s', len(head), b'JSON') + head + struct.pack('<I4s', len(out), b'BIN\0') + out)
 export()
 
 for im in bpy.data.images:

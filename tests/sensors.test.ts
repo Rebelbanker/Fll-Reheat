@@ -7,6 +7,11 @@ import {
   type AtmosphereField, type LosTerrain,
 } from '../src/sim';
 import { aircraftById } from '../src/data/aircraft';
+import { groundContent } from '../src/data/ground';
+import { RwrSystem } from '../src/sim/avionics/rwr';
+import { WsoDirector } from '../src/sim/avionics/wso';
+import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
+import type { GroundTarget } from '../src/sim/combat/groundTargets';
 import { weaponLibrary } from '../src/data/weapons';
 import { loadSpec } from './helpers';
 
@@ -113,6 +118,21 @@ describe('what seekers see of real geometry', () => {
     const o = observeHeat(aim9, { x: 0, y: 0, z: 300 }, target({ x: 0, y: 8000, z: 300 }), { ...env, los: terr });
     expect(o.obs.blocked).toBe('terrain');
     expect(o.obs.snr).toBe(0);
+  });
+
+  it('the navigator and a Sea Eagle in flight find no ship behind a mountain', () => {
+    const ship = { uid: 'kirov', type: groundContent().types.find((t) => t.id === 'ship-kirov')!, pos: { x: 0, y: 16_000, z: 0 }, headingRad: 0, damage: 0, destroyed: false } as GroundTarget;
+    for (const [heightM, found] of [[1500, false], [1, true]] as const) {
+      const los = hillTerrain(0, 8000, heightM, 1500);
+      const wso = new WsoDirector();
+      wso.step(0.1, { pos: { x: 0, y: 0, z: 200 }, vel: { x: 0, y: 240, z: 0 }, q: qFlying({ x: 0, y: 1, z: 0 }), weightOnWheels: false } as never, {
+        stores: [], ground: [ship], designatedUid: null, selectedAgWeapon: weaponLibrary().get('sea-eagle')!, lgbInFlight: false, radar: new AirborneRadar(), rwr: new RwrSystem(), env: { ...env, los },
+      });
+      expect(wso.status.weaponLock.locked).toBe(found);
+      const m = { weapon: weaponLibrary().get('sea-eagle')!, groundTargetUid: 'sunk', st: { pos: { x: 0, y: 0, z: 10 }, vel: { x: 0, y: 280, z: 0 } }, guide: {}, seeker: { state: {} } } as never;
+      const sees = (g: GroundTarget) => lineOfSight(los, { x: 0, y: 0, z: 10 }, { ...g.pos, z: 15 }).clear;
+      expect(updateAgMissileTarget(m, [ship], undefined, sees)?.uid ?? null).toBe(found ? 'kirov' : null);
+    }
   });
 });
 

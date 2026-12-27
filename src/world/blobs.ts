@@ -31,6 +31,30 @@ export async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+/** Gives a buffer's memory back at once. Without this Chrome keeps hundreds of MB of used-up loading buffers until it next tidies up, minutes later. */
+export function freeBytes(bytes: Uint8Array): void {
+  (bytes.buffer as ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }).transfer?.(0);
+}
+
+/**
+ * Inflates straight into `out`, piece by piece, so a big file never sits in memory twice. False when the size does not match; `out` is then partly written.
+ */
+export async function inflateInto(bytes: Uint8Array, out: Uint8Array): Promise<boolean> {
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return at === out.length;
+    if (at + value.length > out.length) {
+      await reader.cancel();
+      return false;
+    }
+    out.set(value, at);
+    at += value.length;
+    freeBytes(value);
+  }
+}
+
 /** Loads world files by injecting <script> tags. `base` is the folder that holds index.js, e.g. "./world/". */
 export class ScriptBlobSource implements BlobSource {
   private pending = new Map<string, Array<(b64: string | null) => void>>();

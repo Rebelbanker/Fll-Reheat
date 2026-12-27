@@ -5,7 +5,7 @@ import { DEG, G0, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale
 import type { CarriedStore, WeaponSpec } from '../weapons';
 import { Battlespace, blankObject, type BattleEntity, type SensorUnit } from '../battle/battlespace';
 import { engineHeat } from '../battle/sensorCheck';
-import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
+import { K_OPTICAL, K_RADAR, lineOfSight } from '../sensors/lineOfSight';
 import { observeHeat, observeSun, sunInCone } from '../sensors/observe';
 import { angleBetween, rotateTowards } from '../sensors/seeker';
 import { Rng } from '../battle/rng';
@@ -2643,12 +2643,12 @@ export class Engagement {
       const desigTgt = byUid(this.strike.designatedUid);
       if (lockTgt && lockTgt.type.kind === 'ship' && lockTgt.type.faction !== 'nato') return lockTgt;
       if (desigTgt && desigTgt.type.kind === 'ship' && desigTgt.type.faction !== 'nato') return desigTgt;
-      // Active-radar AShM fallback: acquire nearest live hostile warship within 115 km (preferring forward hemisphere).
+      // Active-radar AShM fallback: the nearest live hostile warship the crew know of within 115 km (preferring forward hemisphere).
       const nose = normalize(qRotate(me.q, { x: 1, y: 0, z: 0 }));
       let best: GroundTarget | null = null;
       let bestScore = Infinity;
       for (const g of this.strike.ground) {
-        if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato' || isCivilShip(g)) continue;
+        if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato' || isCivilShip(g) || !this.wso.knowsOf(g)) continue;
         const d = sub(g.pos, me.pos);
         const R = length(d);
         if (R > 115_000) continue;
@@ -3169,7 +3169,7 @@ export class Engagement {
     const armMissiles = this.missiles
       .filter((m) => !m.done && m.weapon.class === 'agm-arm')
       .map((m) => ({ pos: m.st.pos, vel: m.st.vel }));
-    this.samDefense.stepArmBlink(armMissiles, this.time, dt, this.strike.ground, this.b.rng);
+    this.samDefense.stepArmBlink(armMissiles, this.time, dt, this.strike.ground, this.b.rng, this.b.env.los);
     const samEvents = this.samDefense.step(
       dt,
       this.time,
@@ -3410,7 +3410,10 @@ export class Engagement {
   }
 
   private updateAgTarget(m: MissileInFlight): GroundTarget | null {
-    return updateAgMissileTarget(m, this.strike.ground, (uid) => this.samDefense.isSuppressed(uid, this.time));
+    const los = this.b.env.los;
+    const inView = (g: GroundTarget): boolean =>
+      !los || lineOfSight(los, m.st.pos, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) }, { k: K_RADAR }).clear;
+    return updateAgMissileTarget(m, this.strike.ground, (uid) => this.samDefense.isSuppressed(uid, this.time), inView);
   }
 
   private guidanceCommand(m: MissileInFlight, dt: number): Vec3 {

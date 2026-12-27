@@ -854,7 +854,7 @@ export class WingmanDirector {
         }
       }
     }
-    const picked = this.pickBestGroundTarget(eng, this.state.pos, 80_000);
+    const picked = this.pickBestGroundTarget(eng, this.state.pos, 80_000, false, true);
     if (picked) {
       this.state.targetId = picked.target.uid;
       this.state.targetKind = 'ground';
@@ -2140,6 +2140,8 @@ export class WingmanDirector {
     const to = sub(t.entity.pos, this.state.pos);
     const nose = qRotate(this.state.q, { x: 1, y: 0, z: 0 });
     if (dot(nose, to) < Math.cos(60 * DEG) * length(to)) this.illuminatingId = null;
+    // A mountain in between breaks the lock, as it does for every other radar.
+    else if (eng.b.env.los && !lineOfSight(eng.b.env.los, this.state.pos, t.entity.pos, { k: K_RADAR }).clear) this.illuminatingId = null;
   }
 
   private updateSelfLase(eng: Engagement): void {
@@ -2714,6 +2716,8 @@ export class WingmanDirector {
     near: Vec3,
     maxRadiusM: number,
     secondPass = false,
+    /** Not a briefed target area: a ship must have been found by the leader's crew, or be in his own radar's view. */
+    unbriefed = false,
   ): { target: GroundTarget; weapon: WingmanWeaponStock } | null {
     const hostiles = eng.strike.ground.filter(
       (g) => !g.destroyed && g.type.kind !== 'marker' && !g.type.scoring && g.type.faction !== 'nato'
@@ -2734,6 +2738,8 @@ export class WingmanDirector {
       if (this.inFlightAt(eng, gt.uid) >= (gt.type.kind === 'ship' ? 2 : 1)) continue;
       const w = this.pickBestWeaponForGround(gt, false);
       if (!w) continue;
+      if (unbriefed && !eng.wso.knowsOf(gt) && eng.b.env.los
+        && !lineOfSight(eng.b.env.los, this.state.pos, { x: gt.pos.x, y: gt.pos.y, z: gt.pos.z + Math.max(2, gt.type.sizeM[2] * 0.5) }, { k: K_RADAR }).clear) continue;
       const dSelf = Math.hypot(gt.pos.x - this.state.pos.x, gt.pos.y - this.state.pos.y);
       // Turning round over the defences for one more is how attackers are lost: take what lies ahead, or go home.
       if (secondPass) {

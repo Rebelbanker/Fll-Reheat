@@ -8,7 +8,7 @@ import {
 import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
-import { PAVED_UP_M, makeCrater } from './craterMesh';
+import { PAVED_UP_M, drape, makeCrater, makeDrapedCrater } from './craterMesh';
 import { DamageView } from './damageView';
 import type { ExplosionPreset } from './explosionFx';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
@@ -204,6 +204,9 @@ interface TargetDraw {
 interface BombDraw { group: Group; bomb: BombMesh; retarded: boolean; deployS: number }
 interface SplashRing { mesh: Mesh; mat: MeshBasicMaterial; bornAt: number; lifeS: number }
 
+/** A crater of this flight: `z` is the height it lies at, `rim` a sum of the heights round it that shows when the ground is drawn anew. */
+interface Hole { x: number; y: number; r: number; z: number; rim: number; mesh: Mesh; paved: boolean }
+
 export class StrikeView {
   readonly group = new Group();
   private strike: Strike | null = null;
@@ -232,6 +235,13 @@ export class StrikeView {
     this.drawnLift = fn;
   }
 
+  private drawnGround: ((x: number, y: number) => number) | null = null;
+
+  /** The ground as it is drawn, for the craters that lie on it. */
+  setDrawnGround(fn: (x: number, y: number) => number): void {
+    this.drawnGround = fn;
+  }
+
   private runwayTop: ((x: number, y: number) => number | null) | null = null;
 
   /** The height a runway is drawn at (null off the runways), for the holes in it. */
@@ -254,7 +264,7 @@ export class StrikeView {
   private laidAt = -1e9;
 
   constructor(private readonly fx: EffectSink) {
-    this.group.add(this.craterGroup, this.gunTracers.mesh);
+    this.group.add(this.craterGroup, this.gunTracers.mesh, ...this.primers);
     this.boom = new DamageView({
       smoke: (p, t, life, size, shade) => fx.smoke(p, t, life, size, shade),
       vapour: (p, t, life, size, shade) => fx.smoke(p, t, life, size, shade),
@@ -298,6 +308,8 @@ export class StrikeView {
     this.targets.clear();
     for (const b of this.bombs.values()) this.group.remove(b.group);
     this.bombs.clear();
+    for (const h of this.holes) if (!h.paved) h.mesh.geometry.dispose();
+    this.holes = [];
     this.craterGroup.clear();
     this.craters = 0;
     for (const s of this.splashes) {
@@ -792,19 +804,65 @@ export class StrikeView {
         s.mat.opacity = 0.72 * (1 - t) * (1 - t);
       }
     }
+    if (this.primed < 30) {
+      this.primed++;
+      for (const m of this.primers) {
+        m.frustumCulled = false;
+        m.position.set(camX, -50, camZ);
+        m.visible = this.primed < 30;
+      }
+    }
     // Craters, as the next flights will still see them (scarView.ts).
     while (this.craters < st.craters.length) {
       const c = st.craters[this.craters++]!;
-      const mid = c.paved ? this.runwayTop?.(c.pos.x, c.pos.y) ?? null : null; // beside a runway's edge the runway goes on level
-      const h = (x: number, y: number): number =>
-        mid === null ? (this.groundAt?.(x, y) ?? c.pos.z) + (this.drawnLift?.(x, y) ?? 0) : this.runwayTop!(x, y) ?? mid;
-      const e = c.r * 1.5;
-      const up = new Vector3(h(c.pos.x - e, c.pos.y) - h(c.pos.x + e, c.pos.y), 2 * e, h(c.pos.x, c.pos.y + e) - h(c.pos.x, c.pos.y - e)).normalize();
-      const crater = makeCrater(c.r, c.pos.x + c.pos.y, up, c.paved);
-      this.curvePos(toThree({ x: c.pos.x, y: c.pos.y, z: h(c.pos.x, c.pos.y) }, crater.position));
-      crater.position.y += c.paved ? PAVED_UP_M : 0.08;
-      this.craterGroup.add(crater);
+      const { x, y } = c.pos;
+      const hole: Hole = { x, y, r: c.r, z: 0, rim: Number.NaN, mesh: makeDrapedCrater(c.r, x + y), paved: c.paved === true };
+      if (c.paved) {
+        const mid = this.runwayTop?.(x, y) ?? null; // beside a runway's edge the runway goes on level
+        const h = (px: number, py: number): number => (mid === null ? this.crust(px, py) : this.runwayTop!(px, py) ?? mid);
+        const e = c.r * 1.5;
+        const up = new Vector3(h(x - e, y) - h(x + e, y), 2 * e, h(x, y + e) - h(x, y - e)).normalize();
+        hole.mesh.geometry.dispose();
+        hole.mesh = makeCrater(c.r, x + y, up, true);
+        hole.z = h(x, y) + PAVED_UP_M;
+      } else {
+        this.settle(hole);
+      }
+      this.holes.push(hole);
+      this.craterGroup.add(hole.mesh);
     }
+    // Close up the ground is drawn finer as it loads.
+    if (nowS - this.settledS > 1.5 || nowS < this.settledS) {
+      this.settledS = nowS;
+      for (const h of this.holes) if (!h.paved && Math.hypot(h.x - camX, -h.y - camZ) < 6000) this.settle(h);
+    }
+    for (const h of this.holes) this.curvePos(h.mesh.position.set(h.x, h.z, -h.y));
+  }
+
+  private holes: Hole[] = [];
+  /** A crater of each kind, too small to see, drawn in the first frames: their shaders are made then, not when the first bomb of the flight bursts. */
+  private readonly primers = [makeDrapedCrater(1e-4, 0), makeCrater(1e-4, 0, new Vector3(0, 1, 0), true)];
+  private primed = 0;
+
+  private settledS = -Infinity;
+
+  /** The ground as it is on screen (m), or the deck of a bridge over it. `drawnLift` knows the decks, but the ground only to half a metre or so. */
+  private crust(x: number, y: number): number {
+    const sim = this.groundAt?.(x, y) ?? 0;
+    const ground = this.drawnGround?.(x, y) ?? sim;
+    const deck = sim + (this.drawnLift?.(x, y) ?? 0);
+    return deck > ground + 2 ? deck : ground;
+  }
+
+  /** Lays a crater on the ground, or leaves it when that has not moved. */
+  private settle(h: Hole): void {
+    const mid = this.crust(h.x, h.y);
+    const e = h.r * 3;
+    const rim = this.crust(h.x + e, h.y) + 3 * this.crust(h.x - e, h.y) + 5 * this.crust(h.x, h.y + e) + 7 * this.crust(h.x, h.y - e);
+    if (Math.abs(mid + 0.08 - h.z) < 0.02 && Math.abs(rim - h.rim) < 0.1) return;
+    h.z = mid + 0.08;
+    h.rim = rim;
+    drape(h.mesh, (east, north) => this.crust(h.x + east, h.y + north) - mid);
   }
 
   /** Shells in flight: where each was last seen (three.js axes, and its real height above the sea). */

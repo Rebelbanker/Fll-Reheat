@@ -5,7 +5,8 @@ import { isBatchInViewSector, quantizeHeadingSector } from '../world/frustumCull
 import { LC_CELLS, LC_CELL_M, type LandCoverField } from '../world/landcover';
 import type { LoadedWorld } from '../world/loadWorld';
 import { meshHeightAt } from '../world/tileMesh';
-import { SPECIES, TREE_STRIDE, plantTrees, type Species, type TreePlan } from '../world/trees';
+import { felledMatrix, treeFall, treeFallReach, type TreeBlast } from '../world/treeFall';
+import { CROWN_SCALE, SPECIES, TREE_STRIDE, plantTrees, type Species, type TreePlan } from '../world/trees';
 import { SCENERY_PROFILES, treeFarLevelWanted, type SceneryProfile } from '../world/scenery';
 import { treeGeometry, treeThemeById, type TreeBiomeTheme } from './treeModels';
 import { newTreeRange, newTreeSway, swayStrength, treeMaterial } from './treeMaterial';
@@ -40,7 +41,11 @@ interface TreeBatchLevelData {
   /** `pose` holds world `(x, ground - 0.4, -y, h)` and `slope` holds `(sx, sy, w)`. */
   shadowPose: Float32Array;
   shadowSlope: Float32Array;
+  /** The trees that lie on the ground, so that they can be laid again when the ground under them is drawn at another height. */
+  lying: LyingTree[];
 }
+
+interface LyingTree { matrices: Float32Array; k: number; x: number; y: number; h: number; w: number; dir: number; foot: number; tip: number }
 
 interface TreePool {
   level: 0 | 1;
@@ -82,6 +87,9 @@ export interface TreeStats {
   triangles: number;
 }
 
+/** A crater as the strike system keeps it. */
+interface Crater { pos: { x: number; y: number }; r: number; paved?: boolean }
+
 export class WorldTrees {
   readonly group = new Group();
   /** The wind the near trees sway in (see treeMaterial.ts); set each frame by `setWind`. */
@@ -102,6 +110,15 @@ export class WorldTrees {
   readonly theme: TreeBiomeTheme;
   /** Per species: the foliage colour at a tint of 0 and of 1 (linear). */
   private tint: Map<Species, [Color, Color]>;
+  private drawn: { shownHeight(x: number, y: number): number | null } | null = null;
+  /** Bombs of earlier flights, and of this one: `flown` is the strike system's own list, of which everything up to `lastFlown` is in `blasts`. */
+  private oldBlasts: TreeBlast[] = [];
+  private blasts: TreeBlast[] = [];
+  private frame = 0;
+  /** Batches whose trees fell since the last update. */
+  private felled: Array<[0 | 1, TreeBatchLevelData]> = [];
+  private flown: ReadonlyArray<Crater> | null = null;
+  private lastFlown: Crater | null = null;
   private stat: TreeStats = { batches: 0, drawn: 0, trees: 0, triangles: 0 };
 
   /** `fields` is the terrain's table of decoded ground-cover maps (it fills and empties as the aircraft moves). `profile` is the scenery tier (default: medium). */
@@ -262,7 +279,108 @@ export class WorldTrees {
         off += ps.length / 4;
       }
     }
-    return { bySpecies: bySpeciesOut, totalCount, shadowPose, shadowSlope };
+    const out = { bySpecies: bySpeciesOut, totalCount, shadowPose, shadowSlope, lying: [] };
+    for (const list of [this.oldBlasts, this.blasts]) for (const b of list) if (this.reaches(b, batch)) this.knock(out, level, b);
+    return out;
+  }
+
+  private reaches(b: TreeBlast, batch: Batch): boolean {
+    const m = BATCH_M / 2 + treeFallReach(b);
+    return Math.abs(b.x - batch.cx) < m && Math.abs(b.y - batch.cy) < m;
+  }
+
+  /** Fells the trees of one batch round a burst, in place. True if any fell. */
+  private knock(d: TreeBatchLevelData, level: 0 | 1, b: TreeBlast): boolean {
+    const reach = treeFallReach(b);
+    let any = false;
+    let off = 0;
+    for (const sp of d.bySpecies) {
+      const m = sp.matrices;
+      for (let i = 0; i < sp.count; i++) {
+        const x = sp.inst[i * 3]!;
+        const y = -sp.inst[i * 3 + 1]!;
+        if (Math.abs(x - b.x) > reach || Math.abs(y - b.y) > reach) continue;
+        const fall = treeFall(b, x, y);
+        if (fall === null) continue;
+        const k = i * 16;
+        const lying = m[k + 4] !== 0 || m[k + 6] !== 0;
+        if (lying ? fall !== 'gone' : m[k + 5] === 0) continue;
+        any = true;
+        let shade = 0;
+        if (fall === 'gone') {
+          m.fill(0, k, k + 12);
+          d.lying = d.lying.filter((t) => t.matrices !== m || t.k !== k);
+        } else {
+          const h = m[k + 5]!;
+          const w = Math.hypot(m[k]!, m[k + 2]!) / CROWN_SCALE[level]!; // the far trees' extra breadth is for a standing wood
+          const tree: LyingTree = { matrices: m, k, x, y, h, w, dir: fall, foot: Number.NaN, tip: 0 };
+          this.lay(tree);
+          d.lying.push(tree);
+          shade = w * 0.4;
+        }
+        if (d.shadowPose.length > 0) d.shadowPose[(off + i) * 4 + 3] = shade;
+      }
+      off += sp.count;
+    }
+    return any;
+  }
+
+  /** Puts a felled tree on the ground as it is drawn now: lying flat, it shows every step between that and the plain map. False if it lies there already. */
+  private lay(t: LyingTree): boolean {
+    const g = this.data.grid;
+    const smooth = (x: number, y: number) => this.sim.groundHeight(x, y);
+    const at = (x: number, y: number) => this.drawn?.shownHeight(x, y) ?? meshHeightAt(g, smooth, x, y);
+    const foot = at(t.x, t.y);
+    const tip = at(t.x + Math.cos(t.dir) * t.h, t.y + Math.sin(t.dir) * t.h);
+    if (Math.abs(foot - t.foot) < 0.05 && Math.abs(tip - t.tip) < 0.05) return false;
+    t.foot = foot;
+    t.tip = tip;
+    felledMatrix(t.matrices, t.k, t.x, t.y, foot, t.h, t.w, t.dir, tip - foot);
+    return true;
+  }
+
+  /** The terrain as it is drawn, for trees that lie on it. */
+  setDrawnGround(drawn: { shownHeight(x: number, y: number): number | null }): void {
+    this.drawn = drawn;
+  }
+
+  /** The craters earlier flights left (campaign/scars.ts). Call it before the trees are planted, or the woods round here are planted again. */
+  setOldBlasts(blasts: TreeBlast[]): void {
+    this.oldBlasts = blasts;
+    this.replant();
+  }
+
+  private replant(): void {
+    for (const batch of this.batches.values()) for (const level of [0, 1] as const) this.drop(batch, level);
+    this.poolOriginX = Number.NaN; // every pool is filled again
+  }
+
+  /** Call every frame with the strike system's craters: trees fall where a new one appears. */
+  setCraters(craters: ReadonlyArray<Crater>): void {
+    if (craters !== this.flown) {
+      this.flown = craters;
+      this.lastFlown = null;
+      if (this.blasts.length > 0) {
+        this.blasts = [];
+        this.replant();
+      }
+    }
+    const newest = craters[craters.length - 1] ?? null;
+    if (!newest || newest === this.lastFlown) return;
+    for (let i = craters.indexOf(this.lastFlown!) + 1; i < craters.length; i++) {
+      const c = craters[i]!;
+      if (c.paved) continue;
+      const b = { x: c.pos.x, y: c.pos.y, r: c.r };
+      this.blasts.push(b);
+      for (const batch of this.batches.values()) {
+        if (!this.reaches(b, batch)) continue;
+        for (const level of [0, 1] as const) {
+          const d = batch.data[level];
+          if (d && this.knock(d, level, b) && batch.visible[level]) this.felled.push([level, d]);
+        }
+      }
+    }
+    this.lastFlown = newest;
   }
 
   private drop(batch: Batch, level: 0 | 1): void {
@@ -398,10 +516,26 @@ export class WorldTrees {
       dirtyShadowMask = 0b11;
     }
 
-    const markBatchDirty = (_batch: Batch, level: 0 | 1, lvlData: TreeBatchLevelData) => {
+    const markBatchDirty = (_batch: Batch | null, level: 0 | 1, lvlData: TreeBatchLevelData) => {
       dirtyShadowMask |= 1 << level;
       for (const sp of lvlData.bySpecies) dirtyTrees.add(`${level}:${sp.species}`);
     };
+
+    for (const [level, d] of this.felled) markBatchDirty(null, level, d);
+    this.felled.length = 0;
+
+    if (++this.frame % 30 === 0) {
+      // The ground is drawn finer as the aircraft comes nearer, up to a few metres off the plain map.
+      for (const batch of this.batches.values()) {
+        for (const level of [0, 1] as const) {
+          const d = batch.data[level];
+          if (!d || !batch.visible[level]) continue;
+          let moved = false;
+          for (const t of d.lying) moved = this.lay(t) || moved;
+          if (moved) markBatchDirty(null, level, d);
+        }
+      }
+    }
 
     let drawn = 0;
     let trees = 0;

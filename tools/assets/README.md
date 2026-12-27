@@ -33,3 +33,7 @@ The project's licence rules: CC0 first, CC BY 4.0 with credit, nothing whose lic
 Missing maps get defaults (mid height, roughness 0.8, no occlusion, flat normal). Encoding is Basis Universal UASTC
 with Zstandard and mipmaps (`--etc1s` for much smaller, lower-quality files); three's `KTX2Loader` transcodes it to BC7
 on Mac and Windows.
+
+## Compressed ground pictures
+
+`python3 tools/assets/pack_bc7.py` makes the BC7 files the game prefers on High and Ultra (needs numpy and etcpak). Run it after every change to a picture in `world/mat`.

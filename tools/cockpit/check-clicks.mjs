@@ -25,22 +25,27 @@ try {
     cam.position.set(0, 0, 0);
     const solid = [];
     c.build.art.updateMatrixWorld(true);
-    c.build.art.traverse((o) => { if (o.isMesh && o.renderOrder !== 10) solid.push(o); });
+    c.build.art.traverse((o) => { if (o.isMesh && o.renderOrder !== 10 && !/^mv_(uarm|farm|hand)_/.test(o.name)) solid.push(o); }); // the arms draw back from what they cover
     const rc = c.raycaster;
     return c.build.pickables.filter((p) => p.userData.label).map((p) => {
       p.updateMatrixWorld(true);
       const at = new V(0.0013, 0.0007, 0).applyMatrix4(p.matrixWorld);
       rc.set(new V(0, 0, 0), at.clone().normalize());
       const hit = rc.intersectObjects(c.build.pickables, false)[0]?.object;
+      // Whether something covers it, from where the head is when the pilot looks that way (cockpitView.ts: it leans to that side).
+      const side = Math.sin(Math.atan2(at.x, -at.z));
+      const eye = new V(side * 0.07 * Math.min(1, Math.abs(side) * 1.4), 0, at.z > 0 ? 0.035 : (1 - Math.sqrt(1 - side * side)) * 0.035);
+      const far = at.distanceTo(eye);
+      rc.set(eye, at.clone().sub(eye).normalize());
       const wall = rc.intersectObjects(solid, false)[0];
-      const gap = wall ? at.length() - wall.distance : 0;
-      return { label: p.userData.label, wins: hit === p, by: hit?.userData.label ?? 'a display', gap: Math.round(gap * 1000), over: wall?.object.name };
+      const gap = wall ? far - wall.distance : 0;
+      return { label: p.userData.label, wins: hit === p, by: hit?.userData.label ?? 'a display', gap: Math.round(gap * 1000), over: wall ? `${wall.object.name || wall.object.material?.name} at ${wall.point.toArray().map((x) => x.toFixed(2))}` : '' };
     });
   });
   const stolen = looks.filter((l) => !l.wins);
   const hidden = looks.filter((l) => l.gap > 35);
   check(`${looks.length} controls answer to a click at their middle`, stolen.length === 0, stolen.map((s) => `${s.label} <- ${s.by}`).join('; '));
-  console.log('hidden from the resting eye point:', hidden.map((h) => `${h.label} (${h.gap} mm)`).join('; ') || 'none');
+  console.log('hidden when the pilot looks at them:', hidden.map((h) => `${h.label} (${h.gap} mm, ${h.over})`).join('; ') || 'none');
 
   const clickAt = async (label) => {
     const p = await page.evaluate((label) => {

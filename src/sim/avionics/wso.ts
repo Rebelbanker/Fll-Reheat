@@ -313,6 +313,18 @@ function pickPriorityGroundTarget(
   return best;
 }
 
+/** How long the navigator goes on counting a ship as found after losing it, s. */
+const SHIP_MEMORY_S = 180;
+/** How far the crew can pick out a ship or a site by eye or with the pod, m. */
+const CREW_SIGHT_M = 22_000;
+
+/** Clear view by eye or pod from the jet, near enough to make the target out. */
+function inCrewSight(hostPos: Vec3, g: GroundTarget, env: SensorEnvironment): boolean {
+  const at: Vec3 = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) };
+  if (length(sub(at, hostPos)) > CREW_SIGHT_M) return false;
+  return !env.los || lineOfSight(env.los, hostPos, at, { k: K_OPTICAL }).clear;
+}
+
 function pickPriorityBandit(contacts: ReadonlyArray<RadarContact>): RadarContact | null {
   let best: RadarContact | null = null;
   let bestScore = Infinity;
@@ -357,6 +369,9 @@ export class WsoDirector {
   private wasCapAlerted = false;
   private wasNavalDistracted = false;
   private simTimeS = 0;
+  /** When each ship was last on the radar, heard or seen, s. */
+  private readonly shipFoundAtS = new Map<string, number>();
+  private nextShipLookS = 0;
   private spikeLaunchS = 0;
   /** He has warned of a lock or a missile and still owes the "we're clean". */
   private warnedOfLock = false;
@@ -518,7 +533,7 @@ export class WsoDirector {
           return reply(`Target is the ${plainName(em.name)}, ${clockFromDeg(em.relBearingDeg)}, ${milesText(em.rangeM)}.`);
         }
         const hostPos = ctx.hostPos ?? { x: 0, y: 0, z: 0 };
-        const liveSam = pickPriorityGroundTarget(hostPos, ctx.ground, 'agm-arm');
+        const liveSam = pickPriorityGroundTarget(hostPos, this.known(ctx.ground), 'agm-arm');
         if (liveSam && (liveSam.type.kind === 'sam' || liveSam.type.kind === 'radar' || liveSam.type.kind === 'spaag')) {
           ctx.designateGround(liveSam.uid);
           return reply(`Nobody is on us. Target is the ${plainName(liveSam.type.name)}.`);
@@ -551,7 +566,7 @@ export class WsoDirector {
       }
       case 'nextGroundTarget': {
         const hostPos = ctx.hostPos ?? { x: 0, y: 0, z: 0 };
-        const next = pickPriorityGroundTarget(hostPos, ctx.ground, ctx.selectedAgWeaponClass ?? null, ctx.designatedUid ?? this.status.targetUid);
+        const next = pickPriorityGroundTarget(hostPos, this.known(ctx.ground), ctx.selectedAgWeaponClass ?? null, ctx.designatedUid ?? this.status.targetUid);
         if (!next) return reply('No targets left that I know of.');
         ctx.designateGround(next.uid);
         const rng = length(sub(next.pos, hostPos));
@@ -562,7 +577,7 @@ export class WsoDirector {
           return reply(`Pod is on the ${plainName(this.status.targetName)}, ${milesText(this.status.slantRangeM)}.`);
         }
         const hostPos = ctx.hostPos ?? { x: 0, y: 0, z: 0 };
-        const pick = pickPriorityGroundTarget(hostPos, ctx.ground, ctx.selectedAgWeaponClass ?? null);
+        const pick = pickPriorityGroundTarget(hostPos, this.known(ctx.ground), ctx.selectedAgWeaponClass ?? null);
         if (pick) {
           ctx.designateGround(pick.uid);
           const rng = length(sub(pick.pos, hostPos));
@@ -619,6 +634,26 @@ export class WsoDirector {
         const airCount = ctx.radar.contacts.filter((c) => c.kind === 'air').length;
         return reply(`${pod} · ${p.radarName} ${ctx.radar.mode} (${airCount} air) · ${ecm} · ${ctx.rwr.threats.length} RWR.`);
       }
+    }
+  }
+
+  /** Has the crew found this ship lately? Sites on land are known from the briefing, but ships move. */
+  knowsOf(g: GroundTarget): boolean {
+    return g.type.kind !== 'ship' || this.simTimeS - (this.shipFoundAtS.get(g.uid) ?? -Infinity) <= SHIP_MEMORY_S;
+  }
+
+  private known(ground: ReadonlyArray<GroundTarget>): GroundTarget[] {
+    return ground.filter((g) => this.knowsOf(g));
+  }
+
+  /** Notes, once a second, which ships are on the radar, heard transmitting, or in clear sight. */
+  private lookForShips(hostPos: Vec3, opts: { ground: ReadonlyArray<GroundTarget>; radar: AirborneRadar; rwr: RwrSystem; env: SensorEnvironment }): void {
+    if (this.simTimeS < this.nextShipLookS) return;
+    this.nextShipLookS = this.simTimeS + 1;
+    const found = new Set([...opts.radar.contacts.map((c) => c.id), ...opts.rwr.threats.map((t) => t.id)]);
+    for (const g of opts.ground) {
+      if (g.type.kind !== 'ship' || g.destroyed) continue;
+      if (found.has(g.uid) || inCrewSight(hostPos, g, opts.env)) this.shipFoundAtS.set(g.uid, this.simTimeS);
     }
   }
 
@@ -920,6 +955,8 @@ export class WsoDirector {
       }
     }
 
+    this.lookForShips(host.pos, opts);
+
     // 3. Automatic Strike Target Selection & Handoff after a kill
     const rawDesignated = opts.designatedUid ? opts.ground.find((g) => g.uid === opts.designatedUid) ?? null : null;
     if (
@@ -929,7 +966,7 @@ export class WsoDirector {
       this.lastDesignatedWasAlive &&
       opts.designateGround
     ) {
-      const next = pickPriorityGroundTarget(host.pos, opts.ground, opts.selectedAgWeapon?.class ?? null, rawDesignated.uid);
+      const next = pickPriorityGroundTarget(host.pos, this.known(opts.ground), opts.selectedAgWeapon?.class ?? null, rawDesignated.uid);
       if (next) {
         opts.designateGround(next.uid);
         const rng = length(sub(next.pos, host.pos));
@@ -943,19 +980,14 @@ export class WsoDirector {
       const maxAutoRangeM = isAshm ? 115_000 : 80_000;
       const needsShipReassign = isAshm && rawDesignated && !rawDesignated.destroyed && rawDesignated.type.kind !== 'ship';
       if (!opts.designatedUid || needsShipReassign) {
-        // Gate automatic target designation to real onboard radar contacts, emitting SAMs (ARM), or clear optical LOS <= 22 km
+        // Only what the jet has found: on its radar, heard transmitting (ALARM), or in clear sight.
         const radarDetectedIds = new Set(opts.radar.contacts.map((c) => c.id));
+        const heardIds = new Set(opts.rwr.threats.filter((t) => t.isEmitter).map((t) => t.id));
         const sensorGround = opts.ground.filter((g) => {
           if (g.destroyed || g.type.faction === 'nato' || g.type.scoring || isIdleBridge(g) || isCivilShip(g)) return false;
           if (radarDetectedIds.has(g.uid)) return true;
-          if (isArm && (g.type.kind === 'sam' || g.type.kind === 'radar') && g.type.id !== 'sa-13-telar') return true;
-          const gPos: Vec3 = { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(2, g.type.sizeM[2] * 0.5) };
-          const d = length(sub(gPos, host.pos));
-          if (d <= 22_000) {
-            const losOk = !opts.env.los || lineOfSight(opts.env.los, host.pos, gPos, { k: K_OPTICAL }).clear;
-            if (losOk) return true;
-          }
-          return false;
+          if (isArm && g.type.kind !== 'ship' && heardIds.has(g.uid)) return true;
+          return inCrewSight(host.pos, g, opts.env);
         });
         const autoPick = pickPriorityGroundTarget(host.pos, sensorGround, opts.selectedAgWeapon.class);
         if (autoPick && (!needsShipReassign || autoPick.type.kind === 'ship') && length(sub(autoPick.pos, host.pos)) <= maxAutoRangeM) {
@@ -1135,7 +1167,11 @@ export class WsoDirector {
       const targetName = em?.name ?? (validDesig ? designated!.type.name : null);
       const rangeM = em?.rangeM ?? (validDesig ? length(sub(designated!.pos, host.pos)) : Infinity);
       const ok = !!targetId && rangeM <= 93_000;
-      if (ok && targetName) this.say(`ALARM can hear the ${plainName(targetName)}, ${milesText(rangeM)}. Ready.`, `arm:${targetId}`, 10.0);
+      if (ok && targetName) {
+        // A chosen site that is silent or behind high ground can still be fired at: the missile flies to where it stands and listens there.
+        if (em) this.say(`ALARM can hear the ${plainName(targetName)}, ${milesText(rangeM)}. Ready.`, `arm:${targetId}`, 10.0);
+        else this.say(`ALARM is set for the ${plainName(targetName)}, ${milesText(rangeM)}. Can't hear it from here.`, `armset:${targetId}`, 30.0);
+      }
       st.weaponLock = {
         weaponClass: 'agm-arm',
         locked: ok,
@@ -1148,11 +1184,11 @@ export class WsoDirector {
             : 'ALARM: NO ACTIVE EMITTER',
       };
     } else if (w.class === 'ashm') {
-      // Prefer a locked/selected hostile ship from SEA radar, else designated live ship, else nearest live hostile warship within 110 km (inertial + active terminal radar seeker).
+      // Prefer a locked/selected hostile ship from SEA radar, else designated live ship, else the nearest hostile warship the crew have found within 110 km (inertial + active terminal radar seeker).
       const seaShip = opts.radar.contacts.find((c) => c.id === opts.radar.selectedId && c.kind === 'ship')
         ?? opts.radar.contacts.find((c) => c.kind === 'ship' && !c.civil);
       const designatedShip = designated && designated.type.kind === 'ship' && designated.type.faction !== 'nato' ? designated : null;
-      const nearestShip = pickPriorityGroundTarget(host.pos, opts.ground, 'ashm');
+      const nearestShip = pickPriorityGroundTarget(host.pos, this.known(opts.ground), 'ashm');
       const chosenShip = designatedShip
         ?? (seaShip ? opts.ground.find((g) => g.uid === seaShip.id && !g.destroyed) ?? null : null)
         ?? (nearestShip && nearestShip.type.kind === 'ship' ? nearestShip : null)

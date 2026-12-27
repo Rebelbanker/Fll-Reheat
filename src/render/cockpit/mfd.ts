@@ -1,6 +1,7 @@
 import type { CockpitSystems } from '../../app/flightSystems';
 import type { HitsRunway } from '../../cockpit/hits';
 import { CanvasTexture, LinearFilter, SRGBColorSpace } from 'three';
+import { SKY_LIGHT } from '../sky';
 import { DEG, clamp, stormScope, type AirborneRadar, type AircraftSpec, type BomberStatus, type PackageTotSnapshot, type RwrSystem, type SimState, type StormField, type WsoDirector } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
@@ -100,8 +101,10 @@ const BINGO_STEPS_KG = [1500, 2000, 2500, 3000];
 
 /** Heights for the moving map, sampled a few rows per frame so it never causes a hitch, then turned into a picture. */
 export class MovingMap {
-  static readonly N = 128;
+  static readonly N = 256;
   readonly image: HTMLCanvasElement;
+  /** The same ground as a printed chart, for a display that projects one from film. */
+  readonly chart: HTMLCanvasElement;
   private work = new Float32Array(MovingMap.N * MovingMap.N);
   private row = MovingMap.N;
   private pending = { cx: 0, cy: 0, half: 0 };
@@ -112,6 +115,9 @@ export class MovingMap {
     this.image = document.createElement('canvas');
     this.image.width = MovingMap.N;
     this.image.height = MovingMap.N;
+    this.chart = document.createElement('canvas');
+    this.chart.width = MovingMap.N;
+    this.chart.height = MovingMap.N;
   }
 
   /** Keep sampling; start a new picture when the aircraft has moved far enough from the centre of the old one or the range changed. */
@@ -126,7 +132,7 @@ export class MovingMap {
       }
       return;
     }
-    const rows = 12;
+    const rows = 8;
     const end = Math.min(N, this.row + rows);
     mapHeights(groundAt, this.pending.cx, this.pending.cy, this.pending.half, N, this.work, this.row, end);
     this.row = end;
@@ -165,7 +171,44 @@ export class MovingMap {
       }
     }
     ctx.putImageData(img, 0, 0);
+    this.paintChart(step);
     this.shown = { ...this.pending };
+  }
+
+  /** Layer tints, brown contours, a dark coast and a grid, as on the low-flying charts of the time. */
+  private paintChart(step: number): void {
+    const N = MovingMap.N;
+    const ctx = this.chart.getContext('2d')!;
+    const img = ctx.createImageData(N, N);
+    const h = this.work;
+    const far = this.pending.half > 60000;
+    const every = far ? 300 : 120;
+    const grid = far ? 50000 : 10000;
+    const west = this.pending.cx - this.pending.half;
+    const north = this.pending.cy + this.pending.half;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const k = j * N + i;
+        const z = h[k]!;
+        const right = i + 1 < N ? h[k + 1]! : z;
+        const down = j + 1 < N ? h[k + N]! : z;
+        const sea = z <= 0.5;
+        let c = sea ? [136, 172, 184] : z < 150 ? [206, 212, 172] : z < 400 ? [224, 214, 168] : z < 800 ? [220, 190, 138] : z < 1200 ? [200, 160, 112] : [236, 236, 232];
+        if (!sea) {
+          const shade = clamp(1 - ((right - z) * 0.9 - (down - z) * 0.9) / step, 0.72, 1.12);
+          c = c.map((v) => v * shade);
+          const band = Math.floor(z / every);
+          if (band !== Math.floor(right / every) || band !== Math.floor(down / every)) c = [c[0]! * 0.74, c[1]! * 0.62, c[2]! * 0.5];
+        }
+        if (sea !== right <= 0.5 || sea !== down <= 0.5) c = [44, 62, 84];
+        else if (Math.floor((west + i * step) / grid) !== Math.floor((west + (i + 1) * step) / grid) || Math.floor((north - j * step) / grid) !== Math.floor((north - (j + 1) * step) / grid)) c = c.map((v) => v * 0.86);
+        img.data[k * 4] = clamp(c[0]!, 0, 255);
+        img.data[k * 4 + 1] = clamp(c[1]!, 0, 255);
+        img.data[k * 4 + 2] = clamp(c[2]!, 0, 255);
+        img.data[k * 4 + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
 }
 
@@ -188,7 +231,7 @@ export class Mfd {
   private echoes: Float32Array | null = null;
   private echoesAt = -1e9;
 
-  constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512, autoSensor = false) {
+  constructor(readonly name: string, readonly colour: boolean, page: MfdPage, private map: MovingMap, readonly size = 512, autoSensor = false, private readonly film = false) {
     this.page = page;
     this.autoSensor = autoSensor;
     this.canvas = document.createElement('canvas');
@@ -991,8 +1034,8 @@ export class Mfd {
       const size = 2 * m.half * pxPerM;
       ctx.imageSmoothingEnabled = true;
       // Keep the topographic relief subdued in monochrome dark-green so the 4-color vectors pop cleanly
-      ctx.globalAlpha = this.colour ? 0.34 : 0.48;
-      ctx.drawImage(this.greenMap(), dx - size / 2, dy - size / 2, size, size);
+      ctx.globalAlpha = this.film ? (c.cockpitNvis ? 0.18 : 0.4 - 0.26 * Math.max(SKY_LIGHT.night, SKY_LIGHT.twilight * 0.55)) : this.colour ? 0.34 : 0.48;
+      ctx.drawImage(this.film ? this.map.chart : this.greenMap(), dx - size / 2, dy - size / 2, size, size);
       ctx.restore();
     }
 

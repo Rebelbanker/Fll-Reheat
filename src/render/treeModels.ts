@@ -101,7 +101,7 @@ function stem(b: Builder, from: V3, to: V3, r0: number, r1: number, sides: numbe
 }
 
 /** A whorl of branches: a jagged ring of `sides` points at height `yRim`, rising to a point at `yTop`, UV-mapped onto conifer boughs. */
-function whorl(b: Builder, rand: () => number, yRim: number, yTop: number, radius: number, sides: number, twist: number, jag: number, rimShade: number, topShade: number, up: number): void {
+function whorl(b: Builder, rand: () => number, yRim: number, yTop: number, radius: number, sides: number, twist: number, jag: number, rimShade: number, topShade: number, up: number, closed = false): void {
   const rim: V3[] = [];
   for (let i = 0; i < sides; i++) {
     const a = ((i + (rand() - 0.5) * 0.35) / sides) * TAU + twist;
@@ -121,6 +121,8 @@ function whorl(b: Builder, rand: () => number, yRim: number, yTop: number, radiu
     b.vert(apex, [0, 1, 0], topShade, 1, undefined, [uMid, v0 + 0.04]);
     b.vert(q, n2, rimShade, 1, undefined, [u1 - 0.06, v1 - 0.06]);
   }
+  // The far trees are drawn from outside only: without an underside, one that lies with its foot towards the eye is a hollow shell with the ground showing through.
+  if (closed) for (let i = 1; i + 1 < sides; i++) for (const p of [rim[0]!, rim[i]!, rim[i + 1]!]) b.vert(p, [0, -0.4, 0], rimShade * 0.6, 1, undefined, [uMid, v1 - 0.06]);
 }
 
 /** A flattened lump of foliage UV-mapped onto a botanical atlas quadrant (birch leaves or conifer tufts). */
@@ -176,7 +178,7 @@ function spruce(level: TreeLevel, rich: boolean): BufferGeometry {
     const yRim = 0.08 + 0.74 * t * (near ? 1 : 0.95);
     const yTop = Math.min(1, yRim + (near ? 0.24 : 0.4) * (1 - 0.35 * t));
     const radius = 0.52 * Math.pow(1 - t, 0.86) * (near ? 1 : 0.95) + 0.025;
-    whorl(b, rand, yRim, yTop, radius, sides, k * 0.95, near ? (rich ? 0.30 : 0.24) : 0.12, 0.64 + 0.18 * t, 0.94 + 0.06 * t, 0.72);
+    whorl(b, rand, yRim, yTop, radius, sides, k * 0.95, near ? (rich ? 0.30 : 0.24) : 0.12, 0.64 + 0.18 * t, 0.94 + 0.06 * t, 0.72, !near);
   }
   // The leader: a narrow top crown spike.
   if (near) whorl(b, rand, 0.88, 1, 0.055, 4, 0.3, 0.12, 0.76, 1, 0.82);
@@ -195,7 +197,7 @@ function larch(level: TreeLevel, rich: boolean): BufferGeometry {
     const yRim = 0.10 + 0.72 * t;
     const yTop = Math.min(1, yRim + (near ? 0.28 : 0.45));
     const radius = 0.50 * Math.pow(1 - t, 0.72) + 0.035;
-    whorl(b, rand, yRim, yTop, radius, sides, k * 1.15, near ? (rich ? 0.36 : 0.30) : 0.16, 0.66 + 0.16 * t, 0.94 + 0.06 * t, 0.58);
+    whorl(b, rand, yRim, yTop, radius, sides, k * 1.15, near ? (rich ? 0.36 : 0.30) : 0.16, 0.66 + 0.16 * t, 0.94 + 0.06 * t, 0.58, !near);
   }
   return b.geometry();
 }

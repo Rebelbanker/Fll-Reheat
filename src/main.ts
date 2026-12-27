@@ -2,6 +2,7 @@ import {
   AgXToneMapping, DirectionalLight, FogExp2, HemisphereLight, NoToneMapping, PerspectiveCamera, Quaternion, Scene, Vector3,
 } from 'three';
 import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
+import { meshHeightAt } from './world/tileMesh';
 import { Raycaster as ProbeRaycaster, Vector3 as ProbeVec } from 'three';
 import terrainMeta from '../content/terrain/keflavik/meta.json';
 import heightUrl from '../content/terrain/keflavik/height.f32?url';
@@ -57,7 +58,7 @@ import { SortieLog, formatMissionTime, type SortieEndReason } from './mission/de
 import { TacviewRecorder } from './mission/tacviewTape';
 import { confirmEndMission, loadSavedChoice, saveChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
 import { createGraphicsPanel } from './ui/graphicsPanel';
-import { resolveGraphicsProfile, isFoliageTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from './mission/graphics';
+import { needsFullGround, resolveGraphicsProfile, isFoliageTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from './mission/graphics';
 import { getCachedBenchmark, runHardwareBenchmark } from './render/hardwareBenchmark';
 import { showMissionBriefing } from './ui/missionBriefing';
 import { showDetailedDebriefModal } from './ui/debriefModal';
@@ -591,6 +592,11 @@ async function boot(): Promise<void> {
       snowlineM: Number(params.get('snowline') ?? activeClimate.snowlineM),
       drab: activeClimate.drab,
       materialsSupported: true,
+      // Low's ground shader leaves out what Low has switched off (?lean=0 keeps the whole shader, to compare).
+      lean: params.get('lean') !== '0' && !needsFullGround(gfxInitialProfile),
+      // Ground pictures packed for the graphics chip where it can read them (?gbc=0 loads the plain ones, to compare).
+      materialsCompressed: params.get('gbc') !== '0' && (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
+        && (renderer as unknown as { hasFeature(name: string): boolean }).hasFeature('texture-compression-bc'),
       groundRoads,
       airfields: paving,
     });
@@ -609,6 +615,7 @@ async function boot(): Promise<void> {
     // Trees in the forests (?trees=0 turns off).
     if (params.get('trees') !== '0') {
       worldTrees = new WorldTrees(loadedWorld, world, worldTerrain.landFields, scenery, seasonalTreeTheme(activePack.treeThemeId, activeClimate.snowlineM));
+      worldTrees.setDrawnGround(worldTerrain);
       scene.add(worldTrees.group);
     }
     if (activePack.isIceland && params.get('bridges') !== '0') {
@@ -1277,6 +1284,9 @@ async function boot(): Promise<void> {
   const homeForSteering = { x: homeField.x, y: homeField.y, ident: homeField.id, name: homeField.name, ends: hitsEnds.filter((e) => e.airfield === homeField.id) };
   const combatView = new CombatView(null, renderer.getMaxAnisotropy());
   combatView.setGroundAt(groundAtFn);
+  /** The ground as it is on screen now: close up from finer heights than the simulation's, elsewhere flat triangles between its posts. */
+  const drawnGroundAt = (x: number, y: number): number => worldTerrain?.shownHeight(x, y) ?? (loadedWorld ? meshHeightAt(loadedWorld.grid, groundAtFn, x, y) : groundAtFn(x, y));
+  combatView.setDrawnGround(drawnGroundAt);
   if (bridgeView) combatView.setDrawnLift((x, y) => bridgeView!.lift(x, y));
   const runwayTop = drawnRunwayHeight(loadedWorld ? airfields() : [homeAirfield], world, loadedWorld?.grid);
   combatView.setRunwayTop(runwayTop);
@@ -1291,7 +1301,7 @@ async function boot(): Promise<void> {
   const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn, smokeWind);
   scene.add(theaterAtmosphere.group);
   // Craters and wrecks of earlier flights (?scars=0 leaves them out).
-  const scarView = new ScarView(combatView.effects, (x, y) => worldTerrain?.drawnHeight(x, y) ?? groundAtFn(x, y), smokeWind, runwayTop);
+  const scarView = new ScarView(combatView.effects, drawnGroundAt, smokeWind, runwayTop);
   scene.add(scarView.group);
   // Steam over the geothermal sites (Build C4b): only when the active theater pack has geothermal sites and world is loaded.
   const steamPlumes = loadedWorld && activePack.hasGeothermalSteam ? new SteamPlumes() : null;
@@ -1663,7 +1673,9 @@ async function boot(): Promise<void> {
     });
     theaterAtmosphere.setPlan(atmoPlan);
     theaterAtmosphere.prime(startX, startY);
-    scarView.set(activeCampaign && params.get('scars') !== '0' ? activeCampaign.scars ?? [] : [], activeCampaign?.elapsedHours ?? 0, groundContent().types);
+    const scars = activeCampaign && params.get('scars') !== '0' ? activeCampaign.scars ?? [] : [];
+    scarView.set(scars, activeCampaign?.elapsedHours ?? 0, groundContent().types);
+    worldTrees?.setOldBlasts(scars.filter((s) => isCrater(s) && !s.p).map((s) => ({ x: s.x, y: s.y, r: s.a })));
     liveWar = activeCampaign && !quickCombat ? new LiveWar(activeCampaign, groundContent().types, groundAtFn) : null;
     skyWatchedS = 0;
     rampWatchedS = 0;
@@ -2256,7 +2268,7 @@ async function boot(): Promise<void> {
     airOn = !airOff && AIR_LIGHT_DIVISOR[prof.tier] > 0;
     post?.setAoQuality(prof.ao);
     post?.resize();
-    worldTerrain?.setGround({ detail: prof.detail, fineRelief: prof.fineTerrain ? 1 : 0, materials: prof.groundMaterials ? 1 : 0, reliefReachM: groundReliefReach(prof.tier) });
+    worldTerrain?.setGround({ detail: prof.detail, fineRelief: prof.fineTerrain ? 1 : 0, materials: prof.groundMaterials ? 1 : 0, reliefReachM: groundReliefReach(prof.tier), lean: !needsFullGround(prof) });
     setPhysicalSky(prof.physicalSky);
     updateSkyViewLut(camera.position.y, 1, true);
     if (horizonShadow) horizonShadow.enabled = prof.mountainShadows;
@@ -2500,6 +2512,7 @@ async function boot(): Promise<void> {
   let last = performance.now();
   let lastFogBgUpdateS = -10;
   let lastIntelLookS = -10;
+  let lastSiteHeightsS = -100;
   const mapActiveGciIds = new Set<string>();
   const mapIadsAirIds = new Set<string>();
   // Which strips the flight map paints blue. The combat quick start says "the West is NATO's", so every western strip counts,
@@ -2597,6 +2610,10 @@ async function boot(): Promise<void> {
     /** Put these craters and wrecks on the ground, as they look at campaign hour `hour`. */
     /** The wind that carries smoke at a place and height (m/s east and north), for checking pictures. */
     smokeWind: (x: number, y: number, z: number) => smokeWind.at(x, y, z),
+    /** For the check tools: change the graphics setting in flight, as the menu does. */
+    setGraphics: (tier: GraphicsTier) => applyLiveGraphics(tier),
+    /** A bomb crater of radius `r` at (x, y), as if one had just burst there. */
+    addCrater: (x: number, y: number, r: number) => { eng.strike.craters.push({ pos: { x, y, z: world.groundHeight(x, y) }, r, time: sim.state.time }); },
     setScars: (scars: Parameters<typeof scarView.set>[0], hour: number) => scarView.set(scars, hour, groundContent().types),
     /** Weapon camera state, for the check tools. */
     /** For the check tools: hold the camera at `offset` (metres, the target's forward, right, down) from target `index`, looking at it; null gives it back. */
@@ -3671,6 +3688,10 @@ async function boot(): Promise<void> {
     });
     const wxInfo = weather.info();
     const sNow = sim.state;
+    if (loadedWorld && Math.abs(sNow.time - lastSiteHeightsS) >= 10) {
+      lastSiteHeightsS = sNow.time;
+      loadedWorld.streamer.keepHeightsNear(eng.strike.ground.filter((g) => !g.destroyed && (g.type.kind === 'sam' || g.type.kind === 'radar')).map((g) => g.pos));
+    }
     const velXZ = vista ? { vx: vistaMove?.[0] ?? 0, vy: vistaMove?.[1] ?? 0 } : { vx: sNow.vel.x, vy: sNow.vel.y };
     const cullFwd = velVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
     if (loadedWorld && worldTerrain && worldBuildings) {
@@ -3689,6 +3710,7 @@ async function boot(): Promise<void> {
       roadMap?.update(camera.position.x, -camera.position.z);
       worldTrees?.setSun(SUN_DIRECTION, wxInfo.sunVisible);
       worldTrees?.setWind(wxInfo.windFromDeg, wxInfo.windMs, weather.clock);
+      if (eng) worldTrees?.setCraters(eng.strike.craters);
       worldTrees?.update(camera.position, 2, cullFwd);
       const spent = performance.now() - t0;
       worldMs += (spent - worldMs) * 0.1;

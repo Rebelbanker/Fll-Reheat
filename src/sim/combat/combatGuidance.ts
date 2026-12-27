@@ -19,6 +19,8 @@ export function updateAgMissileTarget(
   m: MissileInFlight,
   ground: ReadonlyArray<GroundTarget>,
   isGroundSuppressed?: (uid: string) => boolean,
+  /** Is the way from the missile to this target free of high ground? A seeker cannot pick up a new target through a mountain. */
+  inView: (g: GroundTarget) => boolean = () => true,
 ): GroundTarget | null {
   const live = m.groundTargetUid ? ground.find((g) => g.uid === m.groundTargetUid && !g.destroyed) ?? null : null;
   if (live) {
@@ -37,7 +39,7 @@ export function updateAgMissileTarget(
         if (g.type.kind !== 'radar' && g.type.kind !== 'sam') continue;
         if (g.type.id === 'sa-13-telar' || g.uid === live.uid || isGroundSuppressed(g.uid)) continue;
         const d = length(sub(g.pos, live.pos));
-        if (d <= bestDist) {
+        if (d <= bestDist && inView(g)) {
           bestDist = d;
           alt = g;
         }
@@ -75,6 +77,7 @@ export function updateAgMissileTarget(
       const R = length(d);
       if (R > bestR) continue;
       if (dot(vDir, normalize(d)) < 0.34) continue; // within ~70° forward seeker cone
+      if (!inView(g)) continue;
       bestR = R;
       best = g;
     }

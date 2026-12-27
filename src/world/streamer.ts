@@ -21,6 +21,9 @@ export interface StreamerOptions {
 
 export const DEFAULT_STREAMER: StreamerOptions = { heightRadiusM: 28000, imageryRadiusM: 42000, landcoverRadiusM: Math.round(9000 * Math.max(1, DETAIL_REACH)), detailRadiusM: 28000, maxInFlight: 4, lookAheadS: 25 };
 
+/** Around every radar and missile site on land the fine heights stay loaded this far out, wherever the aircraft is: the hills close to a radar decide what it sees. */
+export const SITE_HEIGHTS_M = 10_000;
+
 /** Photos closer than this are the sharp ones and load before ground cover and 20 m detail; the mid-size photos beyond it load last. */
 const NEAR_IMAGERY_M = 18000;
 
@@ -66,6 +69,8 @@ export class WorldStreamer {
   private lastPlanX = Number.NaN;
   private lastPlanY = Number.NaN;
   private failures: string[] = [];
+  /** Keys of the tiles around the sites (see keepHeightsNear). */
+  private siteTiles = new Set<number>();
 
   constructor(
     readonly grid: WorldGrid,
@@ -85,6 +90,18 @@ export class WorldStreamer {
   /** Keep the 10 m near tiles loaded within this distance (0 = never). The plan is redone on the next update. */
   setFineRadius(m: number): void {
     this.fineRadiusM = Math.max(0, m);
+    this.lastPlanX = Number.NaN;
+  }
+
+  /** Keep the fine heights around these points loaded, for line of sight. They load last, after everything around the aircraft. Call again when the points change. */
+  keepHeightsNear(points: ReadonlyArray<{ x: number; y: number }>): void {
+    const g = this.grid;
+    const keep = new Set<number>();
+    for (const t of g.land.values()) {
+      if (points.some((p) => g.distanceToTile(t.tx, t.ty, p.x, p.y) < SITE_HEIGHTS_M)) keep.add(g.key(t.tx, t.ty));
+    }
+    if (keep.size === this.siteTiles.size && [...keep].every((k) => this.siteTiles.has(k))) return;
+    this.siteTiles = keep;
     this.lastPlanX = Number.NaN;
   }
 
@@ -137,6 +154,7 @@ export class WorldStreamer {
     this.lastPlanX = x;
     this.lastPlanY = y;
     this.jobs = this.collect(this.probes(x, y, vx, vy), this.opts.heightRadiusM, this.opts.imageryRadiusM);
+    for (const t of this.grid.land.values()) if (this.siteTiles.has(this.grid.key(t.tx, t.ty))) this.jobs.push({ kind: 'h', tx: t.tx, ty: t.ty, dist: Infinity });
   }
 
   private evict(x: number, y: number, vx: number, vy: number): void {
@@ -154,7 +172,7 @@ export class WorldStreamer {
         this.fine.delete(key);
         this.state.delete(fid);
       }
-      if (this.state.get(hid) === 'loaded' && dist(t.tx, t.ty) > this.opts.heightRadiusM * 1.35) {
+      if (this.state.get(hid) === 'loaded' && !this.siteTiles.has(key) && dist(t.tx, t.ty) > this.opts.heightRadiusM * 1.35) {
         this.heights.drop(t.tx, t.ty);
         this.state.delete(hid);
       }

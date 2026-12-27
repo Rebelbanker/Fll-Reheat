@@ -1,7 +1,7 @@
-import { DoubleSide } from 'three';
+import { Color, DoubleSide, Vector3 } from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  Fn, If, abs, atan, clamp, cos, dFdy, dot, float, floor, fract, length, max, mix, normalView, positionLocal, positionView, pow, sin, smoothstep, step, uniform, vec2, vec3, vec4,
+  Fn, If, abs, atan, clamp, cos, dFdy, dot, float, floor, fract, fwidth, length, max, mix, normalView, positionLocal, positionView, pow, sin, smoothstep, step, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import { gnoise2Node, hash21Node, hash22Node, type TslVal } from '../tsl/noiseNodes';
 import { wxTslUniforms } from '../tsl/weatherNodes';
@@ -13,6 +13,10 @@ export interface CanopyGlassUniforms {
   uNightGlow: ReturnType<typeof uniform<number>>;
   uNvis: ReturnType<typeof uniform<number>>;
   uFrost: ReturnType<typeof uniform<number>>;
+  uSunDir: { value: Vector3 };
+  uSunGlow: { value: Color };
+  /** Where the pilot's eye is, in the glass's own frame. */
+  uEye: { value: Vector3 };
 }
 
 /** Shared clear optical TSL PBR canopy glass with subtle neutral grazing Fresnel sheen, night-only CRT bounce, rain streaks, and airframe icing rim frost. */
@@ -24,6 +28,9 @@ export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: Me
   const uNightGlow = uniform(0);
   const uNvis = uniform(0);
   const uFrost = uniform(0);
+  const uSunDir = uniform(new Vector3(0, 1, 0));
+  const uSunGlow = uniform(new Color(0, 0, 0));
+  const uGlassEye = uniform(new Vector3());
 
   const vCanopyPos = positionLocal.toVarying('vCanopyPos');
   const mat = new MeshStandardNodeMaterial({
@@ -116,6 +123,25 @@ export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: Me
     return max(spine, max(barbs, fine)).mul(smoothstep(0.0, 0.10, next.sub(best)).mul(0.75).add(0.25));
   };
 
+  /**
+   * Fine scratches from years of cleaning: short straight hairs in every direction. Only those lying across the line to the sun send its light to
+   * the eye, so they show as broken rings round it. `towards` is the way to the sun on the glass, `g` the place in metres,
+   * `px` the size of a screen pixel there.
+   */
+  const hairs = (g: TslVal, size: number, towards: TslVal, px: TslVal, seed: number): TslVal => {
+    const p = g.div(size).add(seed).toVar();
+    const cell = floor(p).toVar();
+    const h = hash22Node(cell).toVar();
+    const turn = h.x.mul(3.1416);
+    const line = vec2(cos(turn), sin(turn)).toVar();
+    const d = fract(p).sub(0.5).sub(h.yx.sub(0.5).mul(0.5)).toVar();
+    const off = abs(d.x.mul(line.y).sub(d.y.mul(line.x)));
+    const along = abs(dot(d, line));
+    const w = max(px.div(size).mul(0.6), 0.004);
+    const across = float(1.0).sub(pow(dot(line, towards), 2.0));
+    return smoothstep(w, 0.0, off).mul(smoothstep(0.5, 0.2, along)).mul(pow(across, 9.0)).mul(h.y.mul(0.7).add(0.3)).mul(clamp(float(0.03).div(w), 0.0, 1.0));
+  };
+
   // For test pictures: `?wetglass=0.8` and `?iceglass=0.6` put at least that much water or ice on the glass whatever the weather.
   const asked = (name: string): number => {
     const v = typeof location === 'undefined' ? NaN : Number(new URLSearchParams(location.search).get(name) ?? NaN);
@@ -174,6 +200,27 @@ export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: Me
       over(vec4(mix(skyCol.mul(0.72), skyCol.mul(1.12), crystal), ice), float(1.0));
     });
 
+    // The sun on the glass: a thin veil of dust close to it and the scratches a little further out.
+    const toPane = vCanopyPos.sub(uGlassEye).normalize().toVar();
+    const px = fwidth(vCanopyPos.x).add(fwidth(vCanopyPos.y)).add(fwidth(vCanopyPos.z)).mul(0.5).toVar();
+    const near = max(dot(toPane, uSunDir), 0.0).toVar();
+    If(near.greaterThan(0.80).and(uSunGlow.g.greaterThan(0.001)), () => {
+      const toSun = uSunDir.sub(toPane.mul(near)).toVar();
+      const away = vec2(vCanopyPos.x, vCanopyPos.y.add(0.45)).normalize().toVar();
+      // The same two directions as g: round the canopy, and forward along it.
+      const t = vec2(toSun.x.mul(away.y).sub(toSun.y.mul(away.x)), toSun.z.negate()).toVar();
+      const towards = t.div(max(length(t), 1e-4)).toVar();
+      const ring = pow(near, 34.0).toVar();
+      const lines = hairs(g, 0.017, towards, px, 3.0).add(hairs(g, 0.010, towards, px, 71.0)).add(hairs(g, 0.026, towards, px, 131.0));
+      const light = ring.mul(lines).mul(0.8).add(pow(near, 160.0).mul(0.05)).toVar();
+      // The picture is mixed by cover, so the light has to bring its own.
+      over(vec4(uSunGlow.mul(4.0), 1.0), clamp(light, 0.0, 0.6));
+    });
+    // The pale coaming and sills mirrored low in the side panes.
+    const mirror = canFresnel.mul(smoothstep(0.22, 0.42, abs(vCanopyPos.x))).mul(smoothstep(0.16, -0.20, vCanopyPos.y)).mul(float(1.0).sub(uNightGlow));
+    alpha.addAssign(mirror.mul(0.10));
+    rgb.addAssign(skyCol.mul(mirror).mul(0.05));
+
     const crtArc = smoothstep(0.45, -0.25, vCanopyPos.y).mul(smoothstep(-0.2, 0.75, vCanopyPos.z.negate())).mul(canFresnel).mul(uNightGlow);
     const crtCol = mix(vec3(0.95, 0.62, 0.28), vec3(0.26, 0.95, 0.52), uNvis);
     rgb.addAssign(crtCol.mul(crtArc.mul(0.16)));
@@ -186,5 +233,5 @@ export function createCanopyGlassMaterial(baseColor = '#ffffff'): { material: Me
   // The drops and the ice carry their own light; the material's own white would wash them out.
   mat.colorNode = vec3(0.04);
 
-  return { material: mat, uniforms: { uRain, uTime, uFlow, uNightGlow, uNvis, uFrost } };
+  return { material: mat, uniforms: { uRain, uTime, uFlow, uNightGlow, uNvis, uFrost, uSunDir, uSunGlow, uEye: uGlassEye } };
 }

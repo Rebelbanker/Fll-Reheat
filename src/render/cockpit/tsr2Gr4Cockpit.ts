@@ -1,7 +1,9 @@
 import {
-  BufferAttribute, BufferGeometry, CircleGeometry, Color, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, CircleGeometry, Color, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3,
   type Material, type Object3D, type Texture,
 } from 'three';
+import { attribute, float, materialEmissive, mx_noise_float, positionGeometry, positionView, texture, vec3 } from 'three/tsl';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { loadBinary } from '../../data/binary';
@@ -9,8 +11,9 @@ import modelUrl from '../../../content/aircraft/tsr2/gr4-cockpit.glb?url';
 import layoutJson from '../../../content/aircraft/tsr2/gr4-cockpit.json';
 import { createCanopyGlassMaterial } from './canopyGlass';
 import { HeadUpDisplay, TSR2_HUD_DOWN } from './headUp';
-import { InstrumentAtlas, type AtlasName } from './instruments';
-import { LiveText, clickPad, type PanelFace } from './liveControls';
+import { BritishCaption, BritishInstruments } from './britishDials';
+import type { AtlasName } from './instruments';
+import { clickPad, type PanelFace } from './liveControls';
 import { Mfd, MovingMap, type CockpitContext } from './mfd';
 import type { CockpitBuild, CockpitEye } from './cockpitBuild';
 import { Switchgear, type SwitchSpec } from '../../cockpit/switchgear';
@@ -20,7 +23,7 @@ import { SKY_LIGHT } from '../sky';
 // coaming strips and consoles, with an invented 1986 fit in the style of the F-15E and other strike aircraft of the time.
 //
 // The model file holds everything solid. This file adds what the game draws: the three displays, the dials and lamps
-// (InstrumentAtlas), the worded windows (LiveText), the head-up display and the glass, and turns the moving parts.
+// (BritishInstruments), the worded windows (BritishCaption), the head-up display and the glass, and turns the moving parts.
 // Where those go comes from gr4-cockpit.json, written by the same script, so the two never drift apart.
 //
 // Every switch, knob, button and lever is its own object named ctl_<id> (covers: grd_<id>), with its origin at the pivot.
@@ -36,7 +39,7 @@ export interface ControlSpec {
   id: string; kind: string; panel: string | null; u?: number; v?: number; label: string; action: string | null; states: string[];
   w?: number; h?: number; r?: number; length?: number; axis?: string; pos?: number; angle?: number; angles?: number[];
 }
-export const GR4_LAYOUT = layoutJson as unknown as { panels: Record<string, PanelSpec>; controls: ControlSpec[]; mask: [number[], number[], number[], number[]][] };
+export const GR4_LAYOUT = layoutJson as unknown as { panels: Record<string, PanelSpec>; controls: ControlSpec[]; wrists: { l: number[]; r: number[] }; mask: [number[], number[], number[], number[]][] };
 
 /** Controls that turn with the aircraft's real state. */
 const LIVE = ['tfr_master', 'tfr_clearance', 'tfr_ride', 'master_arm', 'trigger_mode', 'bay_doors', 'fuze', 'nav_lights', 'gear_lever', 'flap_lever'] as const;
@@ -76,6 +79,61 @@ class Face implements PanelFace {
 }
 
 let template: Group | null = null;
+/** How much of the baked shade is used: the rest stands for sunlight going round inside the cockpit, which was not baked. */
+const SHADE = 0.82;
+
+/**
+ * The model carries how much of the sky's light reaches each place, worked out in Blender: in the red of the shell's and panels' surface
+ * pictures, and in the attribute _ao of everything else (with _rough, the sheen of its paint). Without it, the sky would light the footwells
+ * and the undersides of the panels as brightly as the coaming.
+ */
+function withBakedLight(mat: MeshStandardMaterial, made: Map<string, Material>, geo: BufferGeometry): Material {
+  if (mat.name === 'panels' && mat.map) return made.get(mat.name) ?? panelPaint(mat, made);
+  if (mat.name !== 'parts' && mat.name !== 'metal' && mat.name !== 'cloth') {
+    if (mat.roughnessMap) mat.aoMap = mat.roughnessMap;
+    mat.aoMapIntensity = SHADE;
+    return mat;
+  }
+  const own = made.get(mat.name);
+  if (own) return own;
+  const m = new MeshStandardNodeMaterial();
+  m.name = mat.name;
+  m.vertexColors = mat.vertexColors;
+  if (mat.name === 'metal') m.color.set('#ffe6cc');      // it mirrors only the blue sky; the real one also sees the warm grey cockpit
+  m.metalness = mat.metalness;
+  m.roughness = mat.roughness;
+  m.side = mat.side;
+  if (geo.getAttribute('_ao')) m.aoNode = attribute('_ao', 'float').sub(1).mul(SHADE).add(1);
+  if (geo.getAttribute('_rough')) m.roughnessNode = attribute('_rough', 'float');
+  if (mat.name === 'cloth') {
+    // The pilot's suit: a woven grain and faint patches, worked out rather than drawn, so it costs no picture. It fades where it would shimmer.
+    const p = positionGeometry;
+    const seen = positionView.length();
+    const grain = mx_noise_float(p.mul(vec3(520, 520, 340))).mul(float(0.3).sub(seen.mul(0.2)).max(0));
+    const patches = mx_noise_float(p.mul(38)).mul(0.14);
+    m.colorNode = vec3(grain.add(patches).add(1)); // on top of the vertex colours
+  }
+  made.set(mat.name, m);
+  return m;
+}
+
+/** The painted panels. The colour picture's alpha (.5 to 1) says how brightly each point of the lettering is lit at night. */
+function panelPaint(mat: MeshStandardMaterial, made: Map<string, Material>): Material {
+  const m = new MeshStandardNodeMaterial();
+  m.name = mat.name;
+  m.map = mat.map;
+  m.normalMap = mat.normalMap;
+  m.normalScale.copy(mat.normalScale);
+  m.aoMap = m.roughnessMap = mat.roughnessMap;
+  m.aoMapIntensity = SHADE;
+  m.roughness = mat.roughness;
+  m.metalness = 0.05;
+  m.side = mat.side;
+  m.emissive.set('#000000');
+  m.emissiveNode = materialEmissive.mul(texture(mat.map!).a.mul(2).sub(1).clamp(0, 1).pow(2.2));
+  made.set(mat.name, m);
+  return m;
+}
 
 /** Load the cockpit model once, before the cockpit is built. If it cannot be read there is no cockpit view. */
 export async function preloadGr4Cockpit(maxAnisotropy = 4): Promise<void> {
@@ -83,8 +141,11 @@ export async function preloadGr4Cockpit(maxAnisotropy = 4): Promise<void> {
   try {
     const gltf = await new GLTFLoader().parseAsync(await loadBinary(modelUrl, 'TSR-2 GR.4 cockpit'), '');
     gltf.scene.updateMatrixWorld(true);
+    const made = new Map<string, Material>();
     gltf.scene.traverse((o) => {
-      const mat = (o as Mesh).isMesh ? ((o as Mesh).material as MeshStandardMaterial) : null;
+      const mesh = o as Mesh;
+      const mat = mesh.isMesh ? (mesh.material as MeshStandardMaterial) : null;
+      if (mat && !mat.name.startsWith('glass')) mesh.material = withBakedLight(mat, made, mesh.geometry);
       for (const t of [mat?.map, mat?.normalMap, mat?.roughnessMap, mat?.emissiveMap]) if (t) t.anisotropy = maxAnisotropy;
     });
     template = gltf.scene;
@@ -205,6 +266,99 @@ class MovableControls {
   }
 }
 
+/** An arm or a leg of the pilot: two bones from a fixed root (shoulder, hip) to an end that moves with a control. The parts' origins are the two joints. */
+class Limb {
+  private readonly root: Vector3;
+  private readonly joint: Vector3;
+  private readonly upperLength: number;
+  private readonly lowerLength: number;
+  private readonly along = new Vector3();
+  private readonly out = new Vector3();
+  private readonly a = new Vector3();
+  private readonly b = new Vector3();
+  private readonly last = new Vector3(NaN, 0, 0);
+
+  constructor(readonly upper: Object3D, readonly lower: Object3D, private readonly end: Vector3) {
+    this.root = upper.position.clone();
+    this.joint = lower.position.clone();
+    this.upperLength = this.joint.distanceTo(this.root);
+    this.lowerLength = end.distanceTo(this.joint);
+  }
+
+  /** Bring the end to `target`; the joint keeps to the side where it was modelled. If that is out of reach the root comes along (the pilot leans). */
+  reach(target: Vector3): void {
+    if (this.upperLength === 0 || target.distanceToSquared(this.last) < 1e-8) return;
+    this.last.copy(target);
+    const { root, joint, end, upper, lower, along, out, a, b } = this;
+    along.subVectors(target, root);
+    const longest = (this.upperLength + this.lowerLength) * 0.995;
+    const reach = Math.min(along.length(), longest);
+    along.normalize();
+    upper.position.copy(target).addScaledVector(along, -reach);
+    out.subVectors(joint, root);
+    out.addScaledVector(along, -out.dot(along)).normalize();
+    const x = (this.upperLength ** 2 - this.lowerLength ** 2 + reach ** 2) / (2 * reach);
+    lower.position.copy(upper.position).addScaledVector(along, x).addScaledVector(out, Math.sqrt(Math.max(0, this.upperLength ** 2 - x ** 2)));
+    upper.quaternion.setFromUnitVectors(a.subVectors(joint, root).normalize(), b.subVectors(lower.position, upper.position).normalize());
+    lower.quaternion.setFromUnitVectors(a.subVectors(end, joint).normalize(), b.subVectors(target, lower.position).normalize());
+  }
+}
+
+/** How long an arm stays out of the way after the pointer was last on a control behind it (ms), and how fast it moves (per second). */
+const ARM_AWAY_MS = 2500;
+const ARM_RATE = 3.5;
+
+/** One arm with its gloved hand, which turns with the lever it holds. It is drawn back while the pointer is on a control that it hides. */
+class PilotArm {
+  private readonly limb: Limb;
+  private readonly wrist: Vector3;
+  private readonly target = new Vector3();
+  private readonly s1 = new Vector3();
+  private readonly s2 = new Vector3();
+  private awayUntil = -Infinity;
+  private away = 0;
+  private then = 0;
+
+  constructor(upper: Object3D, lower: Object3D, private readonly hand: Object3D, wrist: readonly number[]) {
+    const w = new Vector3(wrist[0], wrist[1], wrist[2]);
+    this.limb = new Limb(upper, lower, w);
+    this.wrist = w.clone().sub(hand.position);
+    this.home = hand.position.clone();
+  }
+  private readonly home: Vector3;
+
+  hold(lever: Object3D, now: number): void {
+    const dt = Math.min(0.1, Math.max(0, (now - this.then) / 1000));
+    this.then = now;
+    this.away = Math.min(1, Math.max(0, this.away + (now < this.awayUntil ? dt : -dt) * ARM_RATE));
+    const k = this.away * this.away * (3 - 2 * this.away);
+    const { hand, limb } = this;
+    hand.quaternion.copy(lever.quaternion);
+    hand.position.copy(this.home);
+    hand.position.y += 0.05 * k;
+    hand.position.z += 0.42 * k;
+    limb.reach(this.target.copy(this.wrist).applyQuaternion(hand.quaternion).add(hand.position));
+    hand.visible = limb.upper.visible = limb.lower.visible = this.away < 1;
+  }
+
+  /** Does the arm hide `point` from the eye? Then draw it back for a moment. */
+  makeWay(eye: Vector3, point: Vector3, now: number): void {
+    if (now < this.awayUntil) { this.awayUntil = now + ARM_AWAY_MS; return; }
+    const { upper, lower } = this.limb;
+    const grip = this.s1.copy(this.wrist).multiplyScalar(0.55).applyQuaternion(this.hand.quaternion).add(this.hand.position);
+    const near = (a: Vector3, b: Vector3): boolean => {
+      for (let i = 1; i <= 12; i++) {
+        const p = this.s2.lerpVectors(eye, point, i / 14);
+        const ab = b.clone().sub(a);
+        const t = Math.min(1, Math.max(0, p.clone().sub(a).dot(ab) / ab.lengthSq()));
+        if (p.distanceTo(a.clone().addScaledVector(ab, t)) < 0.075) return true;
+      }
+      return false;
+    };
+    if (near(upper.position, lower.position) || near(lower.position, this.target) || near(this.target, grip)) this.awayUntil = now + ARM_AWAY_MS;
+  }
+}
+
 export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture; maxAnisotropy?: number } = {}): CockpitBuild {
   if (!template) throw new Error('The GR.4 cockpit model has not been loaded.');
   const model = template;
@@ -225,6 +379,11 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
     glass_canopy: canopyGlass.material,
     glass_combiner: combiner,
     glass_crt: crtGlass,
+  };
+  const glassSun = (dir: Vector3, colour: Color, strength: number, eye: Vector3): void => {
+    U.uEye.value.copy(eye);
+    U.uSunDir.value.copy(dir);
+    U.uSunGlow.value.copy(colour).multiplyScalar(strength);
   };
   const controlById = new Map(GR4_LAYOUT.controls.map((c) => [c.id, c] as const));
   const controlOf = (name: string): ControlSpec | undefined => controlById.get(name.slice(4));
@@ -320,9 +479,12 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
   const dimmer = (id: string): number => DIMMER[switches.index(id)] ?? 1;
 
   // ---------------- instruments and lamps drawn by the game ----------------
-  const atlas = new InstrumentAtlas();
-  const atlasLit = new MeshStandardMaterial({ map: atlas.texture, roughness: 0.85, envMapIntensity: 0.3, emissiveMap: atlas.texture, emissive: '#5a5a5a' });
+  const atlas = new BritishInstruments();
+  // Matt faces behind coated glass.
+  const atlasLit = new MeshPhysicalMaterial({ map: atlas.texture, roughness: 0.95, specularIntensity: 0.25, envMapIntensity: 0.3, emissiveMap: atlas.texture, emissive: '#5a5a5a' });
   const atlasGlow = new MeshBasicMaterial({ map: atlas.texture, toneMapped: false });
+  /** What shines by itself besides the dials: the displays and the worded windows. Turned down at night, when the picture is brightened. */
+  const shining: MeshBasicMaterial[] = [];
   const quads: Mesh[] = [];
   for (const f of faces.values()) {
     for (const d of f.spec.dials) {
@@ -336,23 +498,53 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
       quads.push(m);
     }
   }
-  art.add(...mergeStatic(quads));
+  const dials = mergeStatic(quads);
+  // The cockpit's shade falls on the dials too, or a sun from behind lights them through the seat.
+  for (const d of dials) d.receiveShadow = true;
+  art.add(...dials);
 
-  const lamps = new Map<string, LiveText>();
+  // The glass over the round dials, slightly domed: it adds only what it mirrors, a soft arc of sky at the upper edge and a glint of the sun.
+  const dialGlass = new MeshStandardMaterial({ color: '#000000', roughness: 0.16, metalness: 0, blending: AdditiveBlending, transparent: true, depthWrite: false, envMapIntensity: 0.5 });
+  const panes: Mesh[] = [];
+  for (const f of faces.values()) {
+    for (const d of f.spec.dials) {
+      if (!d.round) continue;
+      const g = new CircleGeometry(d.w / 2 - 0.0006, 40);
+      const at = g.getAttribute('position');
+      const n = g.getAttribute('normal');
+      const v = new Vector3();
+      for (let i = 0; i < n.count; i++) {
+        v.set(at.getX(i), at.getY(i), 0).multiplyScalar(0.55 / (d.w / 2));
+        v.z = 1;
+        v.normalize();
+        n.setXYZ(i, v.x, v.y, v.z);
+      }
+      const m = new Mesh(g, dialGlass);
+      m.applyMatrix4(f.matrix(d.u, d.v, (d.flange ? 0.0058 : 0.004) + 0.0012));
+      m.updateMatrixWorld(true);
+      panes.push(m);
+    }
+  }
+  const dialPanes = mergeStatic(panes);
+  for (const p of dialPanes) { p.receiveShadow = true; p.renderOrder = 5; }
+  art.add(...dialPanes);
+
+  const lamps = new Map<string, BritishCaption>();
   for (const f of faces.values()) {
     for (const l of f.spec.lamps) {
-      const t = new LiveText(f, l.u, l.v, l.w, l.h, l.ppm);
+      const t = new BritishCaption(f, l.u, l.v, l.w, l.h, l.ppm);
       lamps.set(l.id, t);
+      shining.push(t.mesh.material as MeshBasicMaterial);
       art.add(t.mesh);
     }
   }
-  const lamp = (id: string, ...args: Parameters<LiveText['set']>) => lamps.get(id)?.set(...args);
+  const lamp = (id: string, ...args: Parameters<BritishCaption['set']>) => lamps.get(id)?.set(...args);
 
   // ---------------- the three displays ----------------
   const map = new MovingMap();
   const mfdById: Record<string, Mfd> = {
     L: new Mfd('Left display', false, 'TFR', map, 512, true),
-    C: new Mfd('Centre display', true, 'MAP', map, 512, false),
+    C: new Mfd('Centre display', true, 'MAP', map, 512, false, true),
     R: new Mfd('Right display', false, 'TGP', map, 512, false),
   };
   const mfds = [mfdById.L!, mfdById.C!, mfdById.R!];
@@ -360,6 +552,7 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
     for (const d of f.spec.displays) {
       const mfd = mfdById[d.id]!;
       const scr = new Mesh(new PlaneGeometry(d.screen, d.screen), new MeshBasicMaterial({ map: mfd.texture, toneMapped: false }));
+      shining.push(scr.material);
       scr.applyMatrix4(f.matrix(d.u, d.v, 0.0042));
       art.add(scr);
       const buttons = GR4_LAYOUT.controls.filter((c) => c.kind === 'osb' && c.id.startsWith(`osb_${d.id}_`));
@@ -480,6 +673,10 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
   const throttles = [part('mv_throttle_l'), part('mv_throttle_r')];
   const pedals = [part('mv_pedal_l'), part('mv_pedal_r')];
   const pedalZ = pedals.map((p) => p.position.z);
+  const boots = ['l', 'r'].map((s) => part(`mv_boot_${s}`));
+  const bootHome = boots.map((b) => b.position.clone());
+  const legs = ['l', 'r'].map((s, i) => new Limb(part(`mv_thigh_${s}`), part(`mv_shin_${s}`), bootHome[i]!));
+  const arms = (['l', 'r'] as const).map((s) => new PilotArm(part(`mv_uarm_${s}`), part(`mv_farm_${s}`), part(`mv_hand_${s}`), GR4_LAYOUT.wrists[s]));
   const compass = part('mv_compass');
   const amber = new Color('#ffad58');
   const nvisGreen = new Color('#38ff86');
@@ -499,19 +696,29 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
     U.uFrost.value = s.data.icingSeverity;
     const night = Math.max(SKY_LIGHT.night, SKY_LIGHT.twilight * 0.55);
     U.uNightGlow.value = night;
+    dialGlass.envMapIntensity = 0.5 * (1 - 0.85 * night);
     // The picture is brightened at night, so the warning lights are turned down with the daylight.
     crtGlass.opacity = 0.06 * (1 - 0.95 * night);      // or the floodlight shows as a spot on the displays
     atlasGlow.color.setScalar((1 - 0.6 * night) * Math.max(0.3, dimmer('lt_warn')));
-    atlasLit.emissive.set('#5a5a5a').multiplyScalar((1 - 0.5 * night) * dimmer('lt_console'));
+    for (const m of shining) m.color.setScalar(1 - 0.45 * night);
+    atlasLit.emissive.set('#6a5a48').multiplyScalar((0.16 + 0.34 * night) * dimmer('lt_console'));
     U.uNvis.value = c.cockpitNvis ? 1 : 0;
     if (legends) {
       legends.emissive.copy(c.cockpitNvis ? nvisGreen : amber);
-      legends.emissiveIntensity = (c.cockpitNvis ? Math.max(0.85, night * 1.15) : night * 0.95) * dimmer('lt_panel');
+      legends.emissiveIntensity = (c.cockpitNvis ? Math.max(0.85, night * 1.15) : 0.05 + night * 0.9) * dimmer('lt_panel');
     }
     stick.rotation.set(Math.max(-1, Math.min(1, inp.pitch / 0.72)) * 0.26, 0, -inp.roll * 0.22);
     for (const t of throttles) t.rotation.x = 0.42 - inp.throttle * 0.84;
-    pedals[0]!.position.z = pedalZ[0]! + inp.yaw * 0.045;
-    pedals[1]!.position.z = pedalZ[1]! - inp.yaw * 0.045;
+    pedals.forEach((p, i) => {
+      const push = (i === 0 ? 1 : -1) * inp.yaw * 0.045;
+      p.position.z = pedalZ[i]! + push;
+      const boot = boots[i]!;
+      boot.position.copy(bootHome[i]!);
+      boot.position.z += push;
+      legs[i]!.reach(boot.position);
+    });
+    if (throttles[0]) arms[0]!.hold(throttles[0], c.now);
+    arms[1]!.hold(stick, c.now);
     compass.rotation.y = s.data.heading;
     lever.gear_lever(inp.gearDown ? -0.5 : 0.5);
     lever.flap_lever(0.5 - Math.max(0, Math.min(1, s.flapPos)));
@@ -541,5 +748,5 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
     }
   };
 
-  return { root, art, hud, mfds, atlas, pickables, occlusionHull: buildGr4OcclusionHull(), floodScale: 0.22, floodKnob: () => dimmer('lt_flood'), update };
+  return { root, art, hud, mfds, atlas, pickables, occlusionHull: buildGr4OcclusionHull(), floodScale: 0.17, bakedLight: true, floodKnob: () => dimmer('lt_flood'), pointAt: (eye, p) => { for (const a of arms) a.makeWay(eye, p, clock); }, setSun: glassSun, update };
 }

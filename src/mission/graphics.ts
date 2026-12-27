@@ -345,3 +345,8 @@ export function selectTierFromBenchmark(avgFrameMs: number, isWebGPU: boolean): 
     summary: `${ms.toFixed(1)} ms WebGPU score · Low recommended`,
   };
 }
+
+/** True when a setting draws something the ground shader leaves out for speed on Low (GroundSettings.lean in render/worldTerrain.ts). */
+export function needsFullGround(p: Pick<GraphicsProfile, 'groundMaterials' | 'fineTerrain' | 'wetReflections'>): boolean {
+  return p.groundMaterials || p.fineTerrain || p.wetReflections;
+}

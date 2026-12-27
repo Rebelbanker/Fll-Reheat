@@ -51,6 +51,18 @@ const RAIN_RANGE_M = 22000.0;
 const RAIN_SIGMA = 0.0018;
 
 
+// Sunlight inside a cloud, fitted to a Monte Carlo calculation of light bouncing hundreds of times through 40 sample cloud fields with the sun 4 to 58
+// degrees up (light1, see BUILD-LIGHT1-cloud-light.md): the bright rim towards the sun, and the body, lit from the side and (more so towards its top)
+// from above. `gain` is brightness, `g` how much it favours looking towards the sun, `fade` how fast it dies with optical depth, `height` how much of it
+// a low sun loses (below 0: gains).
+const SUN_RIM = { gain: 0.072, g: 0.708, height: -0.35, fade: 2.68 };
+const SUN_BODY = { gain: 0.38, g: 0.153, height: 0.65, fade: 0.28 };
+const SUN_TOP = { base: 0.023, top: 0.56, height: 0.67 };
+// The sky (skyModel.ts) is drawn about twice as bright, against the sun, as the ground's sunlight is: to look right in front of that sky a cloud needs
+// 2.1 times the ground's sunlight. The sky's own light on it is taken down a little, so that sunlit tops stay below pure white.
+const CLOUD_SUN = 2.1;
+const CLOUD_SKY = 0.8;
+
 const wxHGNode = Fn(([cosTheta, g]: [TslVal, TslVal]) => {
   const g2 = g.mul(g);
   return float(1.0).sub(g2).div(pow(max(float(1.0).add(g2).sub(g.mul(2.0).mul(cosTheta)), 0.012), 1.5));
@@ -184,11 +196,12 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const bn = fract(bnRaw.add(wxTslUniforms.frame.mul(0.61803398875)));
 
     // Ray-invariant scattering terms hoisted once per pixel out of the 68-step march loop.
-    const phOct0 = mix(wxHGNode(cosS, float(-0.26)), wxHGNode(cosS, float(0.76)), 0.64).toVar();
-    const phOct1 = mix(wxHGNode(cosS, float(-0.26 * 0.52)), wxHGNode(cosS, float(0.76 * 0.52)), 0.64).toVar();
-    const phOct2 = mix(wxHGNode(cosS, float(-0.26 * 0.52 * 0.52)), wxHGNode(cosS, float(0.76 * 0.52 * 0.52)), 0.64).toVar();
-    const silverCos = pow(max(cosS, 0.0), 12.0).mul(0.72).toVar();
-    const powderCosMix = smoothstep(-0.25, 0.72, cosS).toVar();
+    const sunUp = max(wxTslUniforms.sun.z, 0.03);
+    const sunRim = wxHGNode(cosS, float(SUN_RIM.g)).mul(pow(sunUp, SUN_RIM.height)).mul(SUN_RIM.gain * CLOUD_SUN).toVar();
+    const sunBody = wxHGNode(cosS, float(SUN_BODY.g)).mul(pow(sunUp, SUN_BODY.height)).mul(SUN_BODY.gain * CLOUD_SUN).toVar();
+    const sunTop = pow(sunUp, SUN_TOP.height).mul(CLOUD_SUN).toVar();
+    const sunlight = (tau: TslVal, h: TslVal): TslVal => sunRim.mul(exp(tau.mul(-SUN_RIM.fade)))
+      .add(sunBody.add(sunTop.mul(h.mul(SUN_TOP.top).add(SUN_TOP.base))).mul(exp(tau.mul(-SUN_BODY.fade))));
     const skyTopCol = mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.28).mul(1.14).toVar();
     const skyBotCol = mix(wxTslUniforms.amb.mul(cloudUnderlight(d, camAlt)), wxTslUniforms.haze.mul(vec3(0.68, 0.74, 0.84)), 0.45).toVar();
     const raySunAlign5 = pow(max(dot(dir, normalize(atmoUniforms.sunDir)), 0.0), 5.0).toVar();
@@ -323,17 +336,13 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
         pixel: wxTslUniforms.view.y,
         time: wxTslUniforms.time as unknown as TslVal,
         sunDir: sunDir3,
-        light: (relEn, alt, dist, tau, dens, h, crease, rain, tall) => {
-          const scatter = phOct0.mul(exp(tau.mul(-1.15)))
-            .add(phOct1.mul(0.50).mul(exp(tau.mul(-1.15 * 0.42))))
-            .add(phOct2.mul(0.25).mul(exp(tau.mul(-1.15 * 0.42 * 0.42))));
-          const silver = silverCos.mul(exp(tau.mul(-0.6))).mul(float(1.0).sub(smoothstep(0.2, 0.8, dens)));
-          const sunny = wxTslUniforms.tint.mul(wxTslUniforms.view.w.mul(1.02)).mul(scatter.mul(0.88).add(silver));
+        light: (relEn, alt, dist, tau, _dens, h, crease, rain, tall) => {
+          const sunny = wxTslUniforms.tint.mul(wxTslUniforms.view.w).mul(sunlight(tau, clamp(h, 0.0, 1.0)));
           // The underside of a storm is the darkest cloud there is; its crown sees the whole sky.
           const sky = mix(skyBotCol.mul(mix(0.50, 0.30, tall)), skyTopCol, smoothstep(0.02, 0.85, h)).mul(mix(0.45, 1.0, exp(tau.mul(-0.25)))).mul(0.84);
           const cloudCol = sunny.add(sky).mul(crease);
           // Falling rain is grey against the light, snow paler.
-          const fwd = min(phOct1, 5.0).mul(0.05);
+          const fwd = min(wxHGNode(cosS, float(0.4)), 5.0).mul(0.05);
           const rainCol = wxTslUniforms.amb.mul(mix(0.42, 0.20, tall)).mul(mix(1.0, 0.72, clamp(h.mul(12.0).add(1.0), 0.0, 1.0))).add(wxTslUniforms.tint.mul(wxTslUniforms.view.w).mul(fwd));
           const raw = mix(cloudCol, rainCol, rain).toVar();
           If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
@@ -541,26 +550,17 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                           });
                         });
 
-                        // 3-octave energy-conserving Beer-Powder multi-scattering using ray-hoisted HG phases
-                        const tauBase = sunTau.negate().mul(1.15);
-                        const scatter = phOct0.mul(exp(tauBase))
-                          .add(phOct1.mul(0.50).mul(exp(tauBase.mul(0.42))))
-                          .add(phOct2.mul(0.25).mul(exp(tauBase.mul(0.42 * 0.42))));
-                        const powder = float(1.0).sub(exp(sunTau.negate().mul(1.8).sub(localDens.mul(0.45))).mul(0.54));
-                        const powderMix = mix(powder, float(1.0), powderCosMix);
-                        const sunEnergy = scatter.mul(mix(1.0, powderMix, float(0.30).mul(mix(0.4, 1.0, puff))));
-                        const silver = silverCos.mul(exp(sunTau.negate().mul(0.35))).mul(float(1.0).sub(smoothstep(0.25, 0.85, localDens)));
                         const stormBase = mix(1.0, 0.64, rainShare.mul(float(1.0).sub(smoothstep(0.02, 0.58, h01))));
 
                         const directCol = wxTslUniforms.tint
-                          .mul(wxTslUniforms.view.w.mul(1.02))
-                          .mul(sunEnergy.mul(0.88).add(silver))
+                          .mul(wxTslUniforms.view.w)
+                          .mul(sunlight(sunTau, h01))
                           .mul(mix(1.0, 0.54, rainShare.mul(float(1.0).sub(smoothstep(0.05, 0.55, h01)))));
-                        const ambCol = mix(skyBotCol, skyTopCol, smoothstep(0.04, 0.78, h01));
-                        const ambAO = mix(0.50, 1.05, exp(sunTau.negate().mul(0.22))).mul(mix(0.76, 1.10, smoothstep(0.0, 0.85, h01)));
+                        // Sky and ground light bounce around until they leave again, so none is lost inside: only the share from above changes with height.
+                        const ambCol = mix(skyBotCol, skyTopCol, h01.mul(0.87).add(0.13));
                         // The creases between billows see less of the sky and of the sun than their crowns do.
                         const crease = mix(1.0, mix(0.66, 1.06, smoothstep(0.05, 0.75, billow)).mul(relief.mul(0.17).add(1.0)), mix(0.7, 1.0, puff));
-                        const rawLit = directCol.add(ambCol.mul(ambAO).mul(0.84).mul(stormBase)).mul(crease).toVar();
+                        const rawLit = directCol.add(ambCol.mul(stormBase).mul(CLOUD_SKY)).mul(crease).toVar();
 
                         If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
                           const dLt = length(vec3(relEn.sub(wxTslUniforms.lightningPos.xy), alt.sub(wxTslUniforms.lightningPos.z)));

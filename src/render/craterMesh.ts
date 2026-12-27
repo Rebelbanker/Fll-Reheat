@@ -30,7 +30,8 @@ function scorchGeometry(deep: boolean, paved = false): BufferGeometry {
       [1.6, 0.04, 0.42, 0.4, 0.365, 0.95], [2.4, 0.02, 0.32, 0.305, 0.28, 0]] // pale: the concrete under the tarmac, or it can't be seen from the air
     : deep
     ? [[0, 0.02, 0.012, 0.011, 0.010, 0.97], [0.55, 0.02, 0.018, 0.016, 0.014, 0.96], [0.86, 0.05, 0.05, 0.042, 0.033, 0.95],
-      [1.05, 0.13, 0.10, 0.083, 0.062, 0.94], [1.35, 0.04, 0.062, 0.052, 0.041, 0.8], [2.1, 0.02, 0.06, 0.051, 0.041, 0.4], [3.4, 0.02, 0.06, 0.051, 0.041, 0]]
+      [1.05, 0.13, 0.10, 0.083, 0.062, 0.94], [1.35, 0.04, 0.062, 0.052, 0.041, 0.8], [1.72, 0.03, 0.061, 0.052, 0.041, 0.6], [2.1, 0.02, 0.06, 0.051, 0.041, 0.4],
+      [2.53, 0.02, 0.06, 0.051, 0.041, 0.27], [2.96, 0.02, 0.06, 0.051, 0.041, 0.135], [3.4, 0.02, 0.06, 0.051, 0.041, 0]]
     : [[0, 0.02, 0.014, 0.013, 0.012, 0.92], [0.7, 0.02, 0.02, 0.018, 0.016, 0.85], [1.2, 0.02, 0.028, 0.025, 0.022, 0.5], [2, 0.02, 0.03, 0.027, 0.023, 0]];
   const pos: number[] = [];
   const col: number[] = [];
@@ -71,6 +72,36 @@ RUBBLE.polygonOffsetUnits = -60;
 // and vanish under the runway. The stencil mask is part of its pipeline key and does nothing here (no stencil test), so it keeps the two apart.
 RUBBLE.stencilFuncMask = 0xfe;
 export const BURN_GEO = scorchGeometry(false);
+
+/**
+ * A fresh crater in open ground, laid on the ground as it is drawn: a flat disc 24 m out would stand clear of a fold in it and sink into the next.
+ * It is level itself, so only its place needs setting; `drape` again when the ground is drawn at other heights.
+ */
+export function makeDrapedCrater(radiusM: number, spin: number): Mesh {
+  const g = CRATER_GEO.clone();
+  const m = new Mesh(g, SCORCH);
+  m.scale.setScalar(radiusM);
+  m.rotation.y = spin;
+  m.renderOrder = 1;
+  return m;
+}
+
+/** `rise` is the height of the drawn ground at an offset (metres east, metres north) from the crater's middle, above the ground at its middle. */
+export function drape(m: Mesh, rise: (east: number, north: number) => number): void {
+  const from = CRATER_GEO.attributes.position!;
+  const to = m.geometry.attributes.position!;
+  const r = m.scale.x;
+  const c = Math.cos(m.rotation.y);
+  const s = Math.sin(m.rotation.y);
+  for (let i = 0; i < from.count; i++) {
+    const x = from.getX(i);
+    const z = from.getZ(i);
+    to.setY(i, from.getY(i) + rise((x * c + z * s) * r, (x * s - z * c) * r) / r);
+  }
+  to.needsUpdate = true;
+  m.geometry.computeVertexNormals();
+  m.geometry.computeBoundingSphere();
+}
 
 /** A fresh crater for the flight that makes it: the same as the next flight will see. Stands at the ground, tilted with `up`. */
 export function makeCrater(radiusM: number, spin: number, up: Vector3, paved = false): Mesh {

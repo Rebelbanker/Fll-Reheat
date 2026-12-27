@@ -314,6 +314,11 @@ export class CombatView {
     this.strikeView.setGroundAt(fn);
   }
 
+  /** The ground as it is drawn, for the craters that lie on it. */
+  setDrawnGround(fn: (x: number, y: number) => number): void {
+    this.strikeView.setDrawnGround(fn);
+  }
+
   /** Update Soviet warship AAA/CIWS tracers and proximity-fuzed flak bursts. */
   updateNavalFire(projectiles: ReadonlyArray<NavalProjectile>, bursts: ReadonlyArray<FlakBurstEvent>, nowS: number): void {
     this.strikeView.updateNavalFire(projectiles, bursts, nowS);

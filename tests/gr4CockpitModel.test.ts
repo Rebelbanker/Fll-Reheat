@@ -17,6 +17,11 @@ describe('TSR-2 GR.4 cockpit model', () => {
     expect(solid.filter((c) => !nodes.has(`ctl_${c.id}`)).map((c) => c.id)).toEqual([]);
   });
 
+  it('has the pilot\'s legs and arms in the parts the game bends', () => {
+    // A part under another name would just stay still, or not show.
+    expect(['thigh', 'shin', 'boot', 'uarm', 'farm', 'hand'].flatMap((p) => ['l', 'r'].map((s) => `mv_${p}_${s}`)).filter((n) => !nodes.has(n))).toEqual([]);
+  });
+
   it('leaves the runway in sight over the nose on an approach', () => {
     // Everything in front of the pilot stays at least 16 degrees below the eye: the flare is flown at about 13.
     for (const id of ['ufc', 'centre', 'wingL', 'wingR'] as const) {

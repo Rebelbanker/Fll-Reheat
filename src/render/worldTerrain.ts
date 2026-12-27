@@ -174,6 +174,13 @@ export interface GroundSettings {
    * three.js gets wrong there are written by hand (withArrayLayer in tsl/noiseNodes.ts).
    */
   materialsSupported: boolean;
+  /**
+   * True builds the ground shader without the parts Low has switched off (close-up materials, 20 m relief, wet reflections), so the graphics chip
+   * does not carry code it never runs. Switching one of them on later builds the whole shader, once (setGround).
+   */
+  lean: boolean;
+  /** The graphics chip reads BC7 pictures, so the ground materials are loaded in a quarter of the memory. */
+  materialsCompressed: boolean;
   /** How far out the stones and cracks of the ground materials have real depth, in metres; 0 = off (groundRelief.ts). */
   reliefReachM: number;
   /** The ground shader draws the roads (roadMap.ts). Fixed when the terrain is made. */
@@ -284,6 +291,7 @@ export class WorldTerrain implements TerrainMeshSource {
   };
   private materialsWanted: boolean;
   private materialsSupported: boolean;
+  private lean: boolean;
   private mountainMesh: 'off' | 'medium' | 'high';
   private patchScale: number;
   /** The far ring (level 4, 1280 m mesh, overview photo) out to the horizon; `?farring=0` turns it off (the old 75 km edge). */
@@ -296,6 +304,9 @@ export class WorldTerrain implements TerrainMeshSource {
   private fineScale: number;
   private fineDecodes = 0;
   private materialsLoaded = false;
+  private materialsAsked = false;
+  private materialsAnisotropy: number;
+  private materialsCompressed: boolean;
   /** Dry ground of coastal and lake tiles is drawn with the land shader (`?drysplit=0` turns it off). */
   private drySplit: boolean;
   private airfields?: LayoutIndex;
@@ -346,14 +357,10 @@ export class WorldTerrain implements TerrainMeshSource {
     };
     this.materialsWanted = (ground.materials ?? 1) > 0;
     this.materialsSupported = ground.materialsSupported ?? true;
-    if (this.materialsSupported) void loadMaterialArray(this.data.source, Math.min(anisotropy, 8)).then((m) => {
-      if (!m) return;
-      this.ground.uMatTex.value = m.texture;
-      this.ground.uMatSize.value = m.size;
-      this.ground.uMatAvgMip.value = Math.max(0, Math.log2(m.size) - 1);
-      this.materialsLoaded = true;
-      this.ground.uMatOn.value = this.materialsWanted ? 1 : 0;
-    }, () => undefined);
+    this.lean = ground.lean ?? false;
+    this.materialsAnisotropy = Math.min(anisotropy, 8);
+    this.materialsCompressed = ground.materialsCompressed ?? false;
+    if (this.materialsWanted) this.loadMaterials();
     // A 1x1 white texture stands in until a photo arrives, so the shader is compiled once with a texture slot and never again.
     this.blank = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace;
@@ -379,6 +386,20 @@ export class WorldTerrain implements TerrainMeshSource {
     return { texture: this.ground.uMatTex.value, on: Number(this.ground.uMatOn.value) > 0 };
   }
 
+  /** Fetches the ground materials the first time they are wanted: they are the biggest thing the game loads, and Low never draws them. */
+  private loadMaterials(): void {
+    if (!this.materialsSupported || this.materialsAsked) return;
+    this.materialsAsked = true;
+    void loadMaterialArray(this.data.source, this.materialsAnisotropy, this.materialsCompressed).then((m) => {
+      if (!m) return;
+      this.ground.uMatTex.value = m.texture;
+      this.ground.uMatSize.value = m.size;
+      this.ground.uMatAvgMip.value = Math.max(0, Math.log2(m.size) - 1);
+      this.materialsLoaded = true;
+      this.ground.uMatOn.value = this.materialsWanted ? 1 : 0;
+    }, () => undefined);
+  }
+
   /** Change the relief shading or the close-up detail while running. */
   setGround(settings: Partial<GroundSettings>): void {
     if (settings.relief !== undefined) this.ground.uRelief.value = settings.relief;
@@ -390,9 +411,18 @@ export class WorldTerrain implements TerrainMeshSource {
     if (settings.drab !== undefined) this.ground.uDrab.value = settings.drab;
     if (settings.materials !== undefined) {
       this.materialsWanted = settings.materials > 0;
+      if (this.materialsWanted) this.loadMaterials();
       this.ground.uMatOn.value = this.materialsWanted && this.materialsLoaded ? 1 : 0;
     }
     if (settings.mountainMesh !== undefined) this.mountainMesh = settings.mountainMesh;
+    if (settings.lean === false && this.lean) {
+      this.lean = false;
+      const old = [this.inlandMaterial, this.coastalMaterial];
+      this.inlandMaterial = this.makeSharedMaterial(false);
+      this.coastalMaterial = this.makeSharedMaterial(true);
+      for (const node of this.nodes.values()) this.syncNodeMaterial(node);
+      for (const m of old) m.dispose();
+    }
   }
 
   private materialFor(node: TileNode): MeshPhysicalNodeMaterial {
@@ -514,11 +544,10 @@ export class WorldTerrain implements TerrainMeshSource {
       .mul(float(1.0).sub(clamp(aSea, 0.0, 1.0)))
       .mul(rimFadeVert)
       .mul(cragDistFade)
-      .mul(this.ground.uFineRelief as unknown as TslVal)
-      .toVar();
-    const cragRidge = ridged2Node(worldXZVert.div(190.0)).sub(0.45).toVar();
-    const cragFrac = gnoise2Node(worldXZVert.div(90.0)).sub(0.5).toVar();
-    const cragDisp = cragRidge.mul(2.8).add(cragFrac.mul(1.2)).mul(cragMask).toVar();
+      .mul(this.ground.uFineRelief as unknown as TslVal);
+    const cragRidge = ridged2Node(worldXZVert.div(190.0)).sub(0.45);
+    const cragFrac = gnoise2Node(worldXZVert.div(90.0)).sub(0.5);
+    const cragDisp = this.lean ? float(0.0) : cragRidge.mul(2.8).add(cragFrac.mul(1.2)).mul(cragMask).toVar();
     // Distance blend of mountain patches (lod.ts PATCH_MORPH_*): slide each post onto the next coarser patch's surface before that swap.
     const aMorph = attribute('aMorph', 'vec2');
     const morphDist = length(vec3(worldXZVert.x, positionLocal.y, worldXZVert.y).sub(cameraPosition)).toVar();
@@ -561,7 +590,7 @@ export class WorldTerrain implements TerrainMeshSource {
       uDrab: this.ground.uDrab as unknown as TslVal,
       tileDx,
       tileDy,
-      ...(this.materialsSupported ? {
+      ...(this.materialsSupported && !this.lean ? {
         uMatTex: this.ground.uMatTex,
         uMatOn: this.ground.uMatOn as unknown as TslVal,
         uMatSize: this.ground.uMatSize as unknown as TslVal,
@@ -632,26 +661,28 @@ export class WorldTerrain implements TerrainMeshSource {
           .toVar();
         const rPos = clamp(tile.add(half).div(DETAIL_STEP_M), 0.0, DETAIL_POSTS - 1).toVar();
         const reliefHeight = worldY.toVar();
-        If(fineW.greaterThan(0.005), () => {
-          const rBase = floor(rPos).toVar();
-          const rFr = rPos.sub(rBase).toVar();
-          const reliefAt = (dx: number, dz: number): TslVal =>
-            texSampleLod(reliefTexNode, min(rBase.add(vec2(dx, dz)), vec2(DETAIL_POSTS - 1)).add(0.5).div(DETAIL_POSTS), 0);
-          const reliefTexel = (smooth
-            ? texSampleLod(reliefTexNode, rPos.add(0.5).div(DETAIL_POSTS), 0)
-            : mix(mix(reliefAt(0, 0), reliefAt(1, 0), rFr.x), mix(reliefAt(0, 1), reliefAt(1, 1), rFr.x), rFr.y)).toVar();
-          const rxz = reliefTexel.rg.toVar();
-          const nFine = vec3(rxz.x, sqrt(max(float(1.0).sub(dot(rxz, rxz)), 0.0)), rxz.y);
-          nGroundVar.assign(normalize(mix(nMesh, nFine, fineW)));
-          const hollow = reliefTexel.b.toVar();
-          hollowVar.assign(hollow.mul(fineW));
-          reliefHeight.assign(reliefTexel.a);
-          gullyShade.assign(clamp(
-            float(1.0).sub(clamp(hollow, 0.0, 1.0).mul(0.54).mul(fineW)).add(clamp(hollow.negate(), 0.0, 1.0).mul(0.08).mul(fineW)),
-            0.42,
-            1.08,
-          ));
-        });
+        if (!this.lean) {
+          If(fineW.greaterThan(0.005), () => {
+            const rBase = floor(rPos).toVar();
+            const rFr = rPos.sub(rBase).toVar();
+            const reliefAt = (dx: number, dz: number): TslVal =>
+              texSampleLod(reliefTexNode, min(rBase.add(vec2(dx, dz)), vec2(DETAIL_POSTS - 1)).add(0.5).div(DETAIL_POSTS), 0);
+            const reliefTexel = (smooth
+              ? texSampleLod(reliefTexNode, rPos.add(0.5).div(DETAIL_POSTS), 0)
+              : mix(mix(reliefAt(0, 0), reliefAt(1, 0), rFr.x), mix(reliefAt(0, 1), reliefAt(1, 1), rFr.x), rFr.y)).toVar();
+            const rxz = reliefTexel.rg.toVar();
+            const nFine = vec3(rxz.x, sqrt(max(float(1.0).sub(dot(rxz, rxz)), 0.0)), rxz.y);
+            nGroundVar.assign(normalize(mix(nMesh, nFine, fineW)));
+            const hollow = reliefTexel.b.toVar();
+            hollowVar.assign(hollow.mul(fineW));
+            reliefHeight.assign(reliefTexel.a);
+            gullyShade.assign(clamp(
+              float(1.0).sub(clamp(hollow, 0.0, 1.0).mul(0.54).mul(fineW)).add(clamp(hollow.negate(), 0.0, 1.0).mul(0.08).mul(fineW)),
+              0.42,
+              1.08,
+            ));
+          });
+        }
 
         let lakeCov: TslVal = float(0.0);
         let edgeWet: TslVal = float(0.0);
@@ -695,7 +726,7 @@ export class WorldTerrain implements TerrainMeshSource {
 
         const waterMaskInner = withWater ? clamp(water.add(lakeW), 0.0, 1.0) : float(0.0);
         const landMaskInner = float(1.0).sub(waterMaskInner);
-        const wetRefl = wetGroundReflection(vOcRel, gd.normalW, gd.wetMirror.mul(landMaskInner)).toVar();
+        const wetRefl = (this.lean ? vec4(0.0) : wetGroundReflection(vOcRel, gd.normalW, gd.wetMirror.mul(landMaskInner))).toVar();
         wetReflW.assign(wetRefl.w);
 
         const mieDist = smoothstep(4000.0, 46000.0, viewDist);
@@ -1094,6 +1125,54 @@ export class WorldTerrain implements TerrainMeshSource {
     const blend = finePostBlend(g, tx, ty, h, (a, b) => this.sim.groundHeight(a, b), node.shore, node.fineHeights ? FINE_GRID : DETAIL_GRID);
     const at = (a: number, b: number): number => blend(a, b).h;
     return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+  }
+
+  /**
+   * The height of the close-up patch that is on screen at a spot, or null where none is. Unlike `drawnHeight`, which gives the finest heights
+   * that are loaded, this is the surface as it is seen now, triangle by triangle: for what must not sink into it by a hand's breadth.
+   * It changes as the camera comes and goes, so ask again every second or so.
+   */
+  shownHeight(x: number, y: number): number | null {
+    const g = this.data.grid;
+    const tx = g.tileX(x);
+    const ty = g.tileY(y);
+    const node = this.nodes.get(g.key(tx, ty));
+    if (!node || node.level !== 0) return null;
+    const east = Math.min(Math.max(x - g.west(tx), 0), g.tileM - 0.01);
+    const south = Math.min(Math.max(g.north(ty) - y, 0), g.tileM - 0.01);
+    let size = g.tileM / PATCH_GRID;
+    const px = Math.floor(east / size);
+    const py = Math.floor(south / size);
+    const qi = py * PATCH_GRID + px;
+    let mesh = node.patches[qi] ?? null;
+    let step = DETAIL_STEP_M * node.patchStride[qi]!;
+    let u = east - px * size;
+    let v = south - py * size;
+    if (!mesh?.visible) {
+      size /= 2;
+      const kx = Math.min(Math.floor(u / size), 1);
+      const ky = Math.min(Math.floor(v / size), 1);
+      const k = qi * 4 + ky * 2 + kx;
+      mesh = node.children[k] ?? null;
+      step = node.childM[k]!;
+      u -= kx * size;
+      v -= ky * size;
+    }
+    if (!mesh?.visible || step === 0) return null;
+    const cells = Math.round(size / step);
+    const c = Math.min(Math.floor(u / step), cells - 1);
+    const r = Math.min(Math.floor(v / step), cells - 1);
+    const fx = u / step - c;
+    const fy = v / step - r;
+    const pos = mesh.geometry.getAttribute('position');
+    const at = (row: number, col: number): number => pos.getY(row * (cells + 1) + col);
+    const nw = at(r, c);
+    const ne = at(r, c + 1);
+    const sw = at(r + 1, c);
+    const se = at(r + 1, c + 1);
+    // Each cell is cut along the diagonal with the smaller drop, as in buildMountainSubTileMesh.
+    if (Math.abs(nw - se) < Math.abs(ne - sw)) return fx > fy ? nw + (ne - nw) * fx + (se - ne) * fy : nw + (se - sw) * fx + (sw - nw) * fy;
+    return fx + fy <= 1 ? nw + (ne - nw) * fx + (sw - nw) * fy : se + (sw - se) * (1 - fx) + (ne - se) * (1 - fy);
   }
 
   /** Does this tile draw distance-based mountain patches when it is at level 0? */

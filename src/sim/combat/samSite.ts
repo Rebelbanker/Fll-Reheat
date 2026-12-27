@@ -1,5 +1,5 @@
 import { DEG, G0, add, clamp, cross, dot, length, normalize, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
-import { K_OPTICAL, K_RADAR, lineOfSight } from '../sensors/lineOfSight';
+import { K_OPTICAL, K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import { daylightVisualFactor, observeFlare, observeHeat, observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import { jammingLossDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
@@ -849,6 +849,7 @@ export class SamDefenseDirector {
     dt: number,
     ground: ReadonlyArray<GroundTarget>,
     rng: Rng,
+    los: LosTerrain | null,
   ): void {
     if (!this.enabled || this.holdFire) return;
     for (const g of ground) {
@@ -880,7 +881,10 @@ export class SamDefenseDirector {
         const toSite = sub(g.pos, arm.pos);
         const dist = length(toSite);
         if (dist > 28_000 || dist < 100) continue;
-        if (dot(scale(toSite, 1 / dist), normalize(arm.vel)) > 0.5) {
+        if (
+          dot(scale(toSite, 1 / dist), normalize(arm.vel)) > 0.5
+          && (!los || lineOfSight(los, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(4, g.type.sizeM[2]) }, arm.pos, { k: K_RADAR }).clear)
+        ) {
           closingArm = true;
           break;
         }
