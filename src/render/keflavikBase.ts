@@ -9,6 +9,7 @@ import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { addParkedGear } from './theaterAtmosphere';
 import { bearingVector, type AirfieldLayout } from '../world/airfieldLayout';
 import { SKY_LIGHT } from './sky';
+import { getEnvTexture } from './textureLoader';
 import type { TslVal } from './tsl/noiseNodes';
 
 // Living 1986 NAS Keflavik Cold War NATO Air Base Scenery & Ambient Pattern Traffic.
@@ -40,8 +41,20 @@ interface TrafficActor {
   phaseOffset: number;
 }
 
+let cachedConcreteMap: ReturnType<typeof getEnvTexture> | undefined;
 function makeConcreteMat(color: string, roughness = 0.88): MeshStandardMaterial {
-  return new MeshStandardMaterial({ color, roughness, metalness: 0.05 });
+  if (cachedConcreteMap === undefined) {
+    const tex = getEnvTexture('apron-concrete-color');
+    if (tex) {
+      const cloned = tex.clone();
+      cloned.repeat.set(3, 3);
+      cloned.needsUpdate = true;
+      cachedConcreteMap = cloned;
+    } else {
+      cachedConcreteMap = null;
+    }
+  }
+  return new MeshStandardMaterial({ color, roughness, metalness: 0.05, ...(cachedConcreteMap ? { map: cachedConcreteMap } : {}) });
 }
 
 /** Build a single 3rd-generation NATO arched Hardened Aircraft Shelter (HAS) with open steel blast doors. */

@@ -128,6 +128,7 @@ function skipOutbound(mission: GeneratedMission, now: number, ctx: BomberCommand
       wm.spawnInFormation(nextSim.state);
       wm.syncRouteIndex(nextSim.state.pos, false);
     }
+    eng.advancePackageForSkip(arrival, target);
     ctx.setDemoActive(false);
     tfr.setSwitch(false);
     tfr.reset();

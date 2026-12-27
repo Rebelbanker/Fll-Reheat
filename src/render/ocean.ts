@@ -414,10 +414,11 @@ export class Ocean {
           if (i === 0) foam.assign(samp.w);
           else if (i < foamCascades) {
             // The shorter waves break on the backs of the big ones, near their crests: this also hides that their picture repeats every 200 m or so.
-            const onCrest = smoothstep(-1.3, 1.5, hgt.div(max(uParam.z.mul(0.25), 0.15)));
-            foam.assign(max(foam, samp.w.mul(onCrest).mul(1.7)));
+            const onCrest = smoothstep(-1.15, 1.35, hgt.div(max(uParam.z.mul(0.25), 0.15)));
+            foam.assign(max(foam, samp.w.mul(onCrest).mul(1.85)));
           }
         }
+        slope.mulAssign(1.18);
         foam.assign(min(foam.mul(FOAM_BOOST), 1.3));
         tail.assign(ocTailNode(float(1.5707963).div(max(fp, 0.002))));
       } else {
@@ -638,7 +639,7 @@ export class Ocean {
 
       const H = normalize(L.add(toCam));
       const NH = held(max(dot(N, H), 0.0));
-      const a2 = held(tail.add(0.00018 + 0.0026).mul(mix(0.45, 2.20, catPaw)).add(varN.mul(0.32)));
+      const a2 = held(tail.add(0.00012 + 0.0014).mul(mix(0.42, 2.00, catPaw)).add(varN.mul(0.22)));
       const dd = NH.mul(NH).mul(a2.sub(1.0)).add(1.0);
       const D = held(a2.div(dd.mul(dd).mul(3.14159265)));
       const VH = max(dot(toCam, H), 0.0);

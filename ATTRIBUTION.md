@@ -186,6 +186,7 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 | Icelandic Domed Pahoehoe Crust (Variant) (nb-pahoehoe-v2) | Terrain material layer `pahoehoe-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
 | Icelandic Russet Tundra Heath (Variant) (nb-heath-v2) | Terrain material layer `heath-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
 | Icelandic Matted Winter Meadow Grass (Variant) (nb-grass-v2) | Terrain material layer `grass-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
+| Icelandic Wind-Packed Highland Sastrugi Snow (Variant) (nb-snow-v2) | Terrain material layer `snow-v2` (`world/mat/`), NB-P2 | Full Reheat (first-party generated), Nano Banana 3 + process_nb_pbr.py . CC0 1.0 (public domain dedication). |
 
 Textures are converted to KTX2 with the Basis Universal encoder (Apache 2.0, Binomial LLC) through the `ktx2-encoder` package (MIT).
 <!-- assets:end -->

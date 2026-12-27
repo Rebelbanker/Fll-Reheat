@@ -2,6 +2,7 @@ import type { AircraftSpec } from '../aircraft';
 import { Rng } from '../battle/rng';
 import type { CountermeasureFit, CrewSpec } from '../countermeasures';
 import type { AiCasRole } from './aiCas';
+import type { AiSeadOrder } from './aiSead';
 import type { TargetData } from './engagement';
 import { trackLength, turnRadius, type Racetrack } from './targetFlight';
 
@@ -35,6 +36,8 @@ export interface AiFlightSpawn {
   baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
   /** Optional Close Air Support role for Su-25 / Mi-24V / post-relief TSR-2 flights. */
   casRole?: AiCasRole;
+  /** Optional physical BAe ALARM SEAD flight orders (package SEAD TSR-2). */
+  seadOrder?: AiSeadOrder;
 }
 
 export interface CampaignAwacsOrbitSpec {
@@ -194,6 +197,7 @@ export function buildCampaignAirTraffic(opts: {
       rtbAirfieldId?: string;
       baseOps?: { airfieldId: string; mode: 'arrival' | 'departure'; startDelayS?: number };
       casRole?: AiCasRole;
+      seadOrder?: AiSeadOrder;
     },
   ) => {
     if (team === 'red' && !hasSoviet(acId)) return;
@@ -295,10 +299,11 @@ export function buildCampaignAirTraffic(opts: {
       const baseCall = pf.callsign.split(' ')[0] ?? 'PACKAGE';
       const n = Math.max(1, Math.min(2, pf.count));
       if (pf.role === 'sead') {
-        // SEAD element flies low-level 16 km ahead of the player's corridor straight toward the SAM belt!
+        // SEAD element flies low-level 18 km ahead of the player's corridor straight toward the SAM belt!
         const leadDist = Math.min(norm * 0.45, 18_000);
         const sx = px0 + ux * leadDist;
         const sy = py0 + uy * leadDist;
+        const legM = Math.max(38_000, Math.min(75_000, norm * 0.7));
         for (let i = 0; i < n; i++) {
           const lat = i === 0 ? -1200 : 1200;
           add(
@@ -310,9 +315,18 @@ export function buildCampaignAirTraffic(opts: {
             sx + rx * lat - ux * i * 900,
             sy + ry * lat - uy * i * 900,
             hdgDeg,
-            Math.max(38_000, Math.min(75_000, norm * 0.7)),
+            legM,
             Math.max(220, pf.altM + i * 60),
-            16_000 - i * 900,
+            legM * 0.5 - i * 900,
+            {
+              seadOrder: {
+                targetPos: { x: opts.objectivePos.x, y: opts.objectivePos.y },
+                homePos: { x: px0, y: py0 },
+                alarms: 2,
+                cruiseMs: pf.cruiseKt * KT * 1.05,
+                ingressAglM: Math.max(240, pf.altM + i * 50),
+              },
+            },
           );
         }
       } else if (pf.role === 'escort') {

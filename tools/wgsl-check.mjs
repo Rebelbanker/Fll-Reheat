@@ -8,11 +8,26 @@
 // compile check, not a picture check.
 // Exit code 0: no errors. 1: a shader error, a GPU error, a page error, or more than 16 samplers in a shader stage.
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import puppeteer from 'puppeteer-core';
 
 const PORT = 4175;
-const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
+function detectChrome() {
+  const candidates = [
+    process.env.CHROME,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  throw new Error('No Chrome/Chromium binary found. Set CHROME=/path/to/chrome and re-run.');
+}
+const CHROME = detectChrome();
 const SETTLE_MS = Number(process.env.WGSL_SETTLE_MS ?? 12000);
 const SAMPLER_LIMIT = 16;
 const query = process.argv[2] ?? 'gfx=high&vista=-8000,6000,300,90,-10';

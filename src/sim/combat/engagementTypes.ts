@@ -16,6 +16,7 @@ import type { StrikeEvent } from './strike';
 import type { FriendlySamEvent, SamEvent } from './samSite';
 import type { FighterAiState } from './fighterAi';
 import type { AiCasState } from './aiCas';
+import type { AiSeadState } from './aiSead';
 import type { AiBaseTrafficState, AiLandingState, AiRunwayRef, AiTakeoffState } from '../ai/runwayOps';
 import type { NavalRadarSpec } from './navalRadar';
 
@@ -107,6 +108,8 @@ export interface CombatTarget {
   baseTraffic?: AiBaseTrafficState | null;
   /** Active Close Air Support state machine (Su-25, Mi-24V, TSR-2). */
   cas?: AiCasState | null;
+  /** Active physical AI SEAD controller (BAe ALARM package TSR-2). */
+  sead?: AiSeadState | null;
   /** Preferred recovery airfield ID for RTB landing. */
   rtbAirfieldId?: string;
 }

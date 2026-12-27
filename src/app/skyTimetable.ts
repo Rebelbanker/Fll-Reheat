@@ -93,7 +93,7 @@ export class SkyTimetable {
         s.lost = !t || !t.landed;
         continue;
       }
-      if (!s.goingHome && ctx.timeS - s.sinceS > (STAY_MIN[s.type] ?? Infinity) * 60) this.sendHome(s, t);
+      if (!s.goingHome && (ctx.timeS - s.sinceS > (STAY_MIN[s.type] ?? Infinity) * 60 || Boolean(t.cas?.rtbHandedOff))) this.sendHome(s, t);
       if (s.goingHome) this.checkHome(s, t, ctx);
     }
     this.stepStrike(ctx, out);
@@ -161,6 +161,7 @@ export class SkyTimetable {
   private sendHome(s: Slot, t: CombatTarget): void {
     s.goingHome = true;
     t.cas = null;
+    if (t.baseTraffic?.initialMode === 'arrival') return;
     const ref = this.eng.runwayOf(s.home, t.team);
     const field = ref && (s.type === 'tsr2' || s.type === 'su-25' || s.type === 'mi-24v') ? ref : null;
     if (field) {

@@ -1495,6 +1495,8 @@ export interface FighterAiStepInput {
   samEmitterPos?: Vec3 | null;
   /** Active unsuppressed hostile SAM threat rings to avoid when not in active defensive evasion. */
   samThreatZones?: ReadonlyArray<SamThreatZone>;
+  /** Active hostile AAA/SPAAG gun site firing at this fighter (breaks/climbs clear when not defensive). */
+  aaaThreatPos?: Vec3 | null;
   /** Optical atmospheric clarity (0..1) for visual pickup degradation in Icelandic cloud/rain. */
   visibilityFrac?: number;
   /** Infrared atmospheric clarity (0..1) for IRST pickup degradation in cloud/rain. */
@@ -2283,6 +2285,21 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     const uy = toPlayer.y / distToPlayer;
     const off = Math.min(3_000, distToPlayer * 0.3) * st.breakSign;
     targetPos = { x: targetPos.x + uy * off, y: targetPos.y - ux * off, z: targetPos.z };
+  }
+
+  if (st.mode !== 'defensive' && inp.aaaThreatPos) {
+    const ax = st.pos.x - inp.aaaThreatPos.x;
+    const ay = st.pos.y - inp.aaaThreatPos.y;
+    const dAaa = Math.hypot(ax, ay);
+    if (dAaa <= 3_800 && st.pos.z - inp.aaaThreatPos.z < 2_400) {
+      const ux = dAaa > 1 ? ax / dAaa : Math.cos(st.headingRad) * st.breakSign;
+      const uy = dAaa > 1 ? ay / dAaa : -Math.sin(st.headingRad) * st.breakSign;
+      targetPos = {
+        x: targetPos.x + ux * 1_800,
+        y: targetPos.y + uy * 1_800,
+        z: Math.max(targetPos.z, inp.aaaThreatPos.z + 1_800),
+      };
+    }
   }
 
   if (st.mode !== 'defensive' && inp.samThreatZones && inp.samThreatZones.length > 0) {

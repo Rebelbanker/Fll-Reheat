@@ -225,7 +225,7 @@ export class FarRing {
     canvas.width = grid.nx * FAR_ATLAS_PX;
     canvas.height = grid.ny * FAR_ATLAS_PX;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#5d6660';
+    ctx.fillStyle = '#8c969c';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const tex = new CanvasTexture(canvas);
     tex.colorSpace = SRGBColorSpace;

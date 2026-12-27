@@ -1,18 +1,29 @@
 import { attitudeFromEuler } from '../attitude';
 import { Rng } from '../battle/rng';
-import { DEG, clamp, type Quat, type Vec3 } from '../vec';
-import { canDeployTuchaSmoke, isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
+import { DEG, clamp, normalize, scale, add, type Quat, type Vec3 } from '../vec';
+import type { WeaponSpec } from '../weapons';
+import { isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
+import type { Shell } from './gun';
+import { avoidSamThreatRings, type SamThreatZone } from './samSite';
 
 // Pure-sim active 3D Close Air Support (CAS) state machine (zero DOM / three.js).
 //
-// Drives low-level CAS runs for:
-//  - Soviet Forward Ground Attack (Su-25 Frogfoot) & Assault Gunship (Mi-24V Hind-E) against NATO blocking/garrison units
-//  - Post-relief Allied CAS Strikes (RAF TSR-2) against advancing Soviet Route 1 armour & supply columns
-// Transitions gracefully: search -> ingress -> attack-run -> egress -> search, returning to patrol racetrack once
-// passes are expended or no opposing combat ground targets remain within the engagement sector.
+// Drives low-level physical ordnance CAS runs for:
+//  - Soviet Forward Ground Attack (Su-25 Frogfoot) & Assault Gunship (Mi-24V Hind-E) firing real ballistic S-8 rockets & cannon bursts
+//  - Post-relief Allied CAS Strikes (RAF TSR-2) dropping real ballistic BL755 cluster sticks
+// Transitions gracefully: search -> ingress -> attack-run -> egress -> search (plus threat-reactive evade),
+// returning to patrol racetrack once passes are expended, battle damage forces abort, or no opposing targets remain.
 
 export type AiCasRole = 'fixed-wing' | 'gunship';
-export type AiCasPhase = 'search' | 'ingress' | 'attack-run' | 'egress';
+export type AiCasPhase = 'search' | 'ingress' | 'attack-run' | 'egress' | 'evade';
+
+export interface AiCasThreatContext {
+  samZones?: ReadonlyArray<SamThreatZone>;
+  samLockPos?: Vec3 | null;
+  airThreat?: { pos: Vec3; vel: Vec3; rangeM: number } | null;
+  aaaThreat?: { pos: Vec3; rangeM: number; underFire: boolean } | null;
+  damageFrac?: number;
+}
 
 export interface AiCasState {
   role: AiCasRole;
@@ -23,8 +34,20 @@ export interface AiCasState {
   phaseTimeS: number;
   cooldownS: number;
   passesLeft: number;
+  bombsLeft: number;
+  rocketsLeft: number;
+  cannonRoundsLeft: number;
+  rtbHandedOff?: boolean;
   aimOffsetX?: number;
   aimOffsetY?: number;
+  firingBurstS?: number;
+  fireAccS?: number;
+  shotIndex?: number;
+  announcedPass?: boolean;
+  evadeThreatPos?: Vec3 | null;
+  evadeKind?: 'radar' | 'ir' | 'aaa';
+  breakSign?: 1 | -1;
+  nextDecoyS?: number;
 }
 
 export interface AiCasBombDrop {
@@ -55,7 +78,18 @@ export interface AiCasStepResult {
   reheat: number;
   attack?: AiCasAttackReport;
   dropBombs?: AiCasBombDrop[];
+  fireShells?: Shell[];
+  dispenseDecoy?: 'chaff' | 'flare' | null;
+  ecmActive?: boolean;
+  rtbReady?: boolean;
 }
+
+const S8_ROCKET_WARHEAD: NonNullable<WeaponSpec['warhead']> = {
+  type: 'blast-frag',
+  totalMassKg: 3.6,
+  explosiveKgTnt: 0.9,
+  fragments: { count: 420, massG: 4, speedMs: 1700 },
+};
 
 interface CasProfile {
   weaponLabel: string;
@@ -66,12 +100,20 @@ interface CasProfile {
   releaseMinM: number;
   releaseMaxM: number;
   maxTurnDegS: number;
-  dmgVsArmour: number;
-  dmgVsSoft: number;
+  initialBombs?: number;
+  initialRockets?: number;
+  initialCannonRounds?: number;
+  cannonRoundsPerPulse?: number;
   bombWeaponId?: string;
   stickCount?: number;
   stickGapS?: number;
   bombRunAglM?: number;
+  burstDurS?: number;
+  fireIntervalS?: number;
+  rocketSpeedMs?: number;
+  cannonMuzzleMs?: number;
+  dispersionMrad?: number;
+  cannonDmg?: { armour: number; soft: number };
 }
 
 const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
@@ -81,23 +123,37 @@ const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
     attackSpeedMs: 165,
     ingressAltM: 520,
     runInDistM: 5_000,
-    releaseMinM: 1_100,
-    releaseMaxM: 2_500,
+    releaseMinM: 750,
+    releaseMaxM: 1_850,
     maxTurnDegS: 16,
-    dmgVsArmour: 0.42,
-    dmgVsSoft: 0.78,
+    initialRockets: 28,
+    initialCannonRounds: 250,
+    cannonRoundsPerPulse: 8,
+    burstDurS: 1.4,
+    fireIntervalS: 0.10,
+    rocketSpeedMs: 620,
+    cannonMuzzleMs: 860,
+    dispersionMrad: 11,
+    cannonDmg: { armour: 0.09, soft: 0.20 },
   },
   'mi-24v': {
-    weaponLabel: 'AT-6 Spiral / S-8 Rockets',
+    weaponLabel: 'S-8 Rockets / 12.7mm YakB',
     passes: 4,
     attackSpeedMs: 68,
-    ingressAltM: 115,
+    ingressAltM: 145,
     runInDistM: 2_400,
-    releaseMinM: 800,
-    releaseMaxM: 2_000,
+    releaseMinM: 600,
+    releaseMaxM: 1_650,
     maxTurnDegS: 28,
-    dmgVsArmour: 0.48,
-    dmgVsSoft: 0.72,
+    initialRockets: 32,
+    initialCannonRounds: 200,
+    cannonRoundsPerPulse: 6,
+    burstDurS: 1.6,
+    fireIntervalS: 0.11,
+    rocketSpeedMs: 580,
+    cannonMuzzleMs: 810,
+    dispersionMrad: 13,
+    cannonDmg: { armour: 0.03, soft: 0.14 },
   },
   tsr2: {
     weaponLabel: 'BL755 Cluster',
@@ -108,8 +164,7 @@ const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
     releaseMinM: 1_200,
     releaseMaxM: 2_700,
     maxTurnDegS: 14,
-    dmgVsArmour: 0.85,
-    dmgVsSoft: 1.2,
+    initialBombs: 4,
     bombWeaponId: 'bl755',
     stickCount: 2,
     stickGapS: 0.08,
@@ -130,6 +185,10 @@ function profileFor(st: AiCasState): CasProfile {
   return CAS_PROFILES[st.aircraftId] ?? (st.role === 'gunship' ? CAS_PROFILES['mi-24v']! : CAS_PROFILES['su-25']!);
 }
 
+function hasOrdnance(st: AiCasState): boolean {
+  return st.bombsLeft > 0 || st.rocketsLeft > 0 || st.cannonRoundsLeft > 0;
+}
+
 /** Return the physical bomb weapon id for this CAS state if it uses ballistically dropped bombs, else null. */
 export function casBombWeaponId(st: AiCasState): string | null {
   return profileFor(st).bombWeaponId ?? null;
@@ -139,6 +198,10 @@ function enterAttackRun(st: AiCasState, target: GroundTarget, hdgToTgt: number, 
   st.attackHeadingRad = hdgToTgt;
   st.phase = 'attack-run';
   st.phaseTimeS = 0;
+  st.firingBurstS = 0;
+  st.fireAccS = 0;
+  st.shotIndex = 0;
+  st.announcedPass = false;
   if (isTargetObscuredBySmoke(target, ground)) {
     const ang = rng.next() * Math.PI * 2;
     const r = 22 + rng.next() * 14;
@@ -151,7 +214,7 @@ function enterAttackRun(st: AiCasState, target: GroundTarget, hdgToTgt: number, 
 }
 
 export function createAiCasState(role: AiCasRole, aircraftId: string, initialCooldownS = 4): AiCasState {
-  const prof = CAS_PROFILES[aircraftId];
+  const prof = CAS_PROFILES[aircraftId] ?? (role === 'gunship' ? CAS_PROFILES['mi-24v']! : CAS_PROFILES['su-25']!);
   return {
     role,
     aircraftId,
@@ -160,7 +223,10 @@ export function createAiCasState(role: AiCasRole, aircraftId: string, initialCoo
     attackHeadingRad: 0,
     phaseTimeS: 0,
     cooldownS: initialCooldownS,
-    passesLeft: prof?.passes ?? 4,
+    passesLeft: prof.passes,
+    bombsLeft: prof.initialBombs ?? 0,
+    rocketsLeft: prof.initialRockets ?? 0,
+    cannonRoundsLeft: prof.initialCannonRounds ?? 0,
   };
 }
 
@@ -230,6 +296,7 @@ export function stepAiCas(
     rng: Rng;
     hostilitiesOpen: boolean;
     bombForecast?: (pos: Vec3, vel: Vec3) => { pos: Vec3; timeS: number } | null;
+    threats?: AiCasThreatContext;
   },
 ): AiCasStepResult {
   const noOp = (pos: Vec3, vel: Vec3): AiCasStepResult => ({
@@ -241,26 +308,113 @@ export function stepAiCas(
     reheat: 0,
   });
 
-  if (!ctx.hostilitiesOpen || (st.passesLeft <= 0 && st.phase !== 'egress')) {
-    return noOp(pose.pos, pose.vel);
+  if (!ctx.hostilitiesOpen || (st.passesLeft <= 0 && st.phase !== 'egress' && st.phase !== 'evade')) {
+    const rtbReady = ctx.hostilitiesOpen && st.passesLeft <= 0 && !st.rtbHandedOff;
+    return { ...noOp(pose.pos, pose.vel), ...(rtbReady ? { rtbReady: true } : {}) };
   }
 
   const prof = profileFor(st);
   const opposingFaction: 'nato' | 'soviet' = ctx.team === 'red' ? 'nato' : 'soviet';
   st.phaseTimeS += ctx.dt;
+  const threats = ctx.threats;
+  const curHdg = Math.hypot(pose.vel.x, pose.vel.y) > 1 ? Math.atan2(pose.vel.x, pose.vel.y) : st.attackHeadingRad;
+
+  // 1. Battle-damage RTB abort: stop throwing a damaged airframe back into the teeth of SHORAD/SAMs
+  if ((threats?.damageFrac ?? 0) >= 0.35 && st.passesLeft > 0) {
+    st.passesLeft = 0;
+    if (st.phase === 'search' || st.phase === 'ingress' || st.phase === 'attack-run') {
+      st.phase = 'egress';
+      st.phaseTimeS = 0;
+    }
+  }
+
+  // 2. Reactive evade entry against closing fighter bounces, SAM hard-locks, or active AAA fire
+  const airTrig = Boolean(threats?.airThreat && threats.airThreat.rangeM <= (st.role === 'gunship' ? 7_500 : 11_000));
+  const samLockTrig = Boolean(threats?.samLockPos);
+  const aaaTrig = Boolean(threats?.aaaThreat?.underFire);
+  if ((airTrig || samLockTrig || aaaTrig) && st.phase !== 'evade') {
+    st.phase = 'evade';
+    st.phaseTimeS = 0;
+    st.firingBurstS = 0;
+    st.fireAccS = 0;
+    st.shotIndex = 0;
+    st.announcedPass = false;
+    st.breakSign = st.breakSign ?? (ctx.rng.chance(0.5) ? 1 : -1);
+    st.evadeKind = samLockTrig ? 'radar' : aaaTrig ? 'aaa' : 'ir';
+    st.evadeThreatPos = samLockTrig
+      ? { ...threats!.samLockPos! }
+      : aaaTrig
+        ? { ...threats!.aaaThreat!.pos }
+        : { ...threats!.airThreat!.pos };
+  }
+
+  if (st.phase === 'evade') {
+    if (samLockTrig && threats?.samLockPos) {
+      st.evadeKind = 'radar';
+      st.evadeThreatPos = { ...threats.samLockPos };
+    } else if (aaaTrig && threats?.aaaThreat) {
+      st.evadeThreatPos = { ...threats.aaaThreat.pos };
+    } else if (airTrig && threats?.airThreat) {
+      st.evadeThreatPos = { ...threats.airThreat.pos };
+    }
+    const threatPos = st.evadeThreatPos ?? pose.pos;
+    const toThreatHdg = Math.atan2(threatPos.x - pose.pos.x, threatPos.y - pose.pos.y);
+    const bSign = st.breakSign ?? 1;
+    const evadeHdg = st.role === 'gunship'
+      ? wrapPi(toThreatHdg + Math.PI + bSign * 0.45)
+      : wrapPi(toThreatHdg + bSign * (Math.PI * 0.55));
+    const ux = Math.sin(evadeHdg);
+    const uy = Math.cos(evadeHdg);
+    const gNow = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y));
+    const g1 = Math.max(0, ctx.groundAt(pose.pos.x + ux * 1_200, pose.pos.y + uy * 1_200));
+    const g2 = Math.max(0, ctx.groundAt(pose.pos.x + ux * 2_800, pose.pos.y + uy * 2_800));
+    const clearance = st.role === 'gunship' ? 45 : st.aircraftId === 'tsr2' ? 150 : 105;
+    const evSpd = st.role === 'gunship' ? 78 : st.aircraftId === 'tsr2' ? 315 : 205;
+    const evTurn = st.role === 'gunship' ? 36 : st.aircraftId === 'tsr2' ? 20 : 26;
+    const evZ = Math.max(gNow, g1, g2) + clearance;
+    const goal: Vec3 = { x: pose.pos.x + ux * 5_000, y: pose.pos.y + uy * 5_000, z: evZ };
+    const res = steerCasFlight(pose.pos, pose.vel, goal, evSpd, evTurn, 30, 36, clearance, ctx.groundAt, ctx.dt);
+
+    st.nextDecoyS = Math.max(0, (st.nextDecoyS ?? 0) - ctx.dt);
+    let dispenseDecoy: 'chaff' | 'flare' | null = null;
+    if (st.nextDecoyS <= 0) {
+      dispenseDecoy = st.evadeKind === 'radar' ? 'chaff' : 'flare';
+      st.nextDecoyS = 1.6;
+    }
+
+    const threatClear = (!threats?.airThreat || threats.airThreat.rangeM > 14_000)
+      && !threats?.samLockPos
+      && !threats?.aaaThreat?.underFire;
+    if ((st.phaseTimeS >= 6.0 && threatClear) || st.phaseTimeS >= 14.0) {
+      st.phase = st.passesLeft > 0 ? 'search' : 'egress';
+      st.phaseTimeS = 0;
+      st.cooldownS = 6;
+      st.targetUid = null;
+    }
+    return {
+      active: true,
+      ...res,
+      power: 1.0,
+      reheat: st.aircraftId === 'tsr2' ? 0.95 : 0,
+      dispenseDecoy,
+      ecmActive: st.aircraftId === 'tsr2' || st.evadeKind === 'radar',
+    };
+  }
 
   if (st.phase === 'search') {
     st.cooldownS = Math.max(0, st.cooldownS - ctx.dt);
     if (st.cooldownS > 0) return noOp(pose.pos, pose.vel);
 
     let best: GroundTarget | null = null;
-    let bestD = Infinity;
+    let bestScore = Infinity;
     for (const g of ctx.ground) {
       if (!isValidCasTarget(g, opposingFaction)) continue;
       if (Math.hypot(g.pos.x - ctx.anchorPos.x, g.pos.y - ctx.anchorPos.y) > CAS_SEARCH_RADIUS_M) continue;
       const d = Math.hypot(g.pos.x - pose.pos.x, g.pos.y - pose.pos.y);
-      if (d < bestD) {
-        bestD = d;
+      const priorityBias = g.type.kind === 'spaag' ? 6_000 : (g.type.kind === 'sam' || g.type.kind === 'radar') ? 4_500 : 0;
+      const score = d - priorityBias;
+      if (score < bestScore) {
+        bestScore = score;
         best = g;
       }
     }
@@ -270,6 +424,38 @@ export function stepAiCas(
     st.attackHeadingRad = Math.atan2(best.pos.x - pose.pos.x, best.pos.y - pose.pos.y);
     st.phase = 'ingress';
     st.phaseTimeS = 0;
+  }
+
+  if (st.phase === 'egress') {
+    const egressDur = st.role === 'gunship' ? 9 : 12;
+    const breakHdg = wrapPi(st.attackHeadingRad + 0.55);
+    const egressDist = 4_500;
+    const ex = pose.pos.x + Math.sin(breakHdg) * egressDist;
+    const ey = pose.pos.y + Math.cos(breakHdg) * egressDist;
+    const ez = Math.max(pose.pos.z + 260, ctx.groundAt(pose.pos.x, pose.pos.y) + prof.ingressAltM + 120);
+    let egressGoal: Vec3 = { x: ex, y: ey, z: ez };
+    if (threats?.samZones && threats.samZones.length > 0) {
+      egressGoal = avoidSamThreatRings(pose.pos, egressGoal, threats.samZones, ctx.groundAt, { bufferM: 2_500, headingRad: curHdg });
+    }
+    const res = steerCasFlight(
+      pose.pos, pose.vel, egressGoal,
+      prof.attackSpeedMs * 1.1, prof.maxTurnDegS * 1.25, 42, 10,
+      st.role === 'gunship' ? 75 : 140, ctx.groundAt, ctx.dt,
+    );
+    let rtbReady = false;
+    if (st.phaseTimeS >= egressDur) {
+      st.targetUid = null;
+      st.phase = 'search';
+      st.phaseTimeS = 0;
+      rtbReady = st.passesLeft <= 0 && !st.rtbHandedOff;
+    }
+    return {
+      active: true,
+      ...res,
+      power: 1.0,
+      reheat: 0,
+      ...(rtbReady ? { rtbReady: true } : {}),
+    };
   }
 
   const target = st.targetUid ? ctx.ground.find((g) => g.uid === st.targetUid && !g.destroyed) : undefined;
@@ -293,7 +479,6 @@ export function stepAiCas(
     const ux = Math.sin(st.attackHeadingRad);
     const uy = Math.cos(st.attackHeadingRad);
     const distToTgt = Math.hypot(target.pos.x - pose.pos.x, target.pos.y - pose.pos.y);
-    const curHdg = Math.hypot(pose.vel.x, pose.vel.y) > 1 ? Math.atan2(pose.vel.x, pose.vel.y) : st.attackHeadingRad;
     const hdgToTgt = Math.atan2(target.pos.x - pose.pos.x, target.pos.y - pose.pos.y);
     const hdgErr = Math.abs(wrapPi(hdgToTgt - curHdg));
 
@@ -308,8 +493,12 @@ export function stepAiCas(
       if (distIp < 1_100) {
         enterAttackRun(st, target, hdgToTgt, ctx.ground, ctx.rng);
       } else {
+        let ipGoal: Vec3 = { x: ipX, y: ipY, z: ipZ };
+        if (threats?.samZones && threats.samZones.length > 0) {
+          ipGoal = avoidSamThreatRings(pose.pos, ipGoal, threats.samZones, ctx.groundAt, { bufferM: 2_500, headingRad: curHdg });
+        }
         const res = steerCasFlight(
-          pose.pos, pose.vel, { x: ipX, y: ipY, z: ipZ },
+          pose.pos, pose.vel, ipGoal,
           prof.attackSpeedMs * 1.05, prof.maxTurnDegS, 28, 28,
           st.role === 'gunship' ? 65 : 120, ctx.groundAt, ctx.dt,
         );
@@ -361,8 +550,14 @@ export function stepAiCas(
         along = ex * ux + ey * uy;
         const cross = ex * uy - ey * ux;
         if (Math.abs(cross) <= 65 && along >= -(hs * ctx.dt) && along <= 120) {
+          const n = Math.min(prof.stickCount ?? 2, st.bombsLeft);
+          if (n <= 0) {
+            st.passesLeft = 0;
+            st.phase = 'egress';
+            st.phaseTimeS = 0;
+            return { active: true, ...res, power: 0.92, reheat: 0 };
+          }
           const inS = clamp(-along / hs, 0, ctx.dt);
-          const n = prof.stickCount ?? 2;
           const gap = prof.stickGapS ?? 0.08;
           const dropBombs: AiCasBombDrop[] = [];
           for (let i = 0; i < n; i++) {
@@ -375,7 +570,8 @@ export function stepAiCas(
               fuze: 'instant',
             });
           }
-          st.passesLeft = Math.max(0, st.passesLeft - 1);
+          st.bombsLeft = Math.max(0, st.bombsLeft - n);
+          st.passesLeft = st.bombsLeft <= 0 ? 0 : Math.max(0, st.passesLeft - 1);
           st.cooldownS = 22 + ctx.rng.next() * 14;
           st.phase = 'egress';
           st.phaseTimeS = 0;
@@ -407,7 +603,11 @@ export function stepAiCas(
       return { active: true, ...res, power: 0.92, reheat: 0 };
     }
 
-    const aimGoal = { x: target.pos.x, y: target.pos.y, z: target.pos.z + 2 };
+    const aimGoal = {
+      x: target.pos.x + (st.aimOffsetX ?? 0),
+      y: target.pos.y + (st.aimOffsetY ?? 0),
+      z: target.pos.z + 2,
+    };
     const floorAgl = st.role === 'gunship' ? 55 : 95;
     const res = steerCasFlight(
       pose.pos, pose.vel, aimGoal,
@@ -418,72 +618,114 @@ export function stepAiCas(
     const dy = target.pos.y - res.pos.y;
     const dz = (target.pos.z + 2) - res.pos.z;
     const slantM = Math.hypot(dx, dy, dz);
-    const speed = Math.max(1, Math.hypot(res.vel.x, res.vel.y, res.vel.z));
-    const closingMs = (dx * res.vel.x + dy * res.vel.y + dz * res.vel.z) / (Math.max(1, slantM) * speed) * speed;
+    const curHdg = Math.hypot(res.vel.x, res.vel.y) > 1 ? Math.atan2(res.vel.x, res.vel.y) : st.attackHeadingRad;
+    const toTgtHdg = Math.atan2(dx, dy);
+    const hdgErr = Math.abs(wrapPi(toTgtHdg - curHdg));
+    const closingMs = (dx * res.vel.x + dy * res.vel.y + dz * res.vel.z) / Math.max(1, slantM);
 
-    const inReleaseBox = slantM <= prof.releaseMaxM && (slantM >= prof.releaseMinM || closingMs < 15);
-    const overshootOrTimeout = slantM < prof.releaseMinM || st.phaseTimeS > 28;
-    if (inReleaseBox || overshootOrTimeout) {
-      const smokeMult = isTargetObscuredBySmoke(target, ctx.ground) ? 0.60 : 1.0;
-      const baseDmg = target.type.kind === 'armour' ? prof.dmgVsArmour : prof.dmgVsSoft;
-      const dmg = baseDmg * smokeMult * (0.85 + 0.30 * ctx.rng.next());
-      target.damage = Math.min(1, target.damage + dmg);
-      const destroyedNow = target.damage >= 1;
-      if (destroyedNow) {
-        target.destroyed = true;
-        target.burning = target.type.burns;
-        target.killedBy = ctx.team === 'blue' ? 'allied' : 'soviet';
-      } else if (canDeployTuchaSmoke(target) && (target.smokeCharges ?? 1) > 0 && (target.smokeRemainingS ?? 0) <= 0) {
-        target.smokeRemainingS = 14;
-        target.smokeCharges = Math.max(0, (target.smokeCharges ?? 1) - 1);
+    const burstDurS = prof.burstDurS ?? 1.4;
+    const intervalS = prof.fireIntervalS ?? 0.10;
+    const inFireCone = slantM <= prof.releaseMaxM && slantM >= prof.releaseMinM && hdgErr <= 16 * DEG;
+    const firing = (st.firingBurstS ?? 0) > 0 || (inFireCone && closingMs > 20);
+    const fireShells: Shell[] = [];
+    let attack: AiCasAttackReport | undefined;
+
+    if (firing && st.phaseTimeS <= 28 && slantM >= prof.releaseMinM * 0.75) {
+      st.firingBurstS = (st.firingBurstS ?? 0) + ctx.dt;
+      st.fireAccS = (st.fireAccS ?? 0) + ctx.dt;
+      const hs = Math.max(1, Math.hypot(res.vel.x, res.vel.y));
+      const rightX = res.vel.y / hs;
+      const rightY = -res.vel.x / hs;
+      const dispRad = (prof.dispersionMrad ?? 12) * 1e-3;
+      const moveTarget = target.moving && !target.brokenDown && (target.haltedRemainingS ?? 0) <= 0;
+
+      while ((st.fireAccS ?? 0) >= intervalS && (st.firingBurstS ?? 0) <= burstDurS) {
+        if (st.rocketsLeft <= 0 && st.cannonRoundsLeft <= 0) break;
+        st.fireAccS = (st.fireAccS ?? 0) - intervalS;
+        st.shotIndex = (st.shotIndex ?? 0) + 1;
+        const preferRocket = st.shotIndex % 2 === 1;
+        const isRocket = (preferRocket && st.rocketsLeft > 0) || st.cannonRoundsLeft <= 0;
+        if (isRocket) st.rocketsLeft = Math.max(0, st.rocketsLeft - 1);
+        else st.cannonRoundsLeft = Math.max(0, st.cannonRoundsLeft - (prof.cannonRoundsPerPulse ?? 6));
+        const muzzleMs = isRocket ? (prof.rocketSpeedMs ?? 600) : (prof.cannonMuzzleMs ?? 840);
+        const sideSign = st.shotIndex % 2 === 1 ? -1 : 1;
+        const origin: Vec3 = {
+          x: res.pos.x + rightX * sideSign * (isRocket ? 2.2 : 0.4),
+          y: res.pos.y + rightY * sideSign * (isRocket ? 2.2 : 0.4),
+          z: res.pos.z - (isRocket ? 1.1 : 0.8),
+        };
+        const losDir = normalize({ x: aimGoal.x - origin.x, y: aimGoal.y - origin.y, z: aimGoal.z - origin.z });
+        const fwdSpeed = muzzleMs + Math.max(0, res.vel.x * losDir.x + res.vel.y * losDir.y + res.vel.z * losDir.z);
+        const kDrag = 0.00043 * Math.exp(-Math.max(0, origin.z) / 8500);
+        const tof = kDrag > 1e-6 ? (Math.exp(kDrag * slantM) - 1) / (kDrag * fwdSpeed) : slantM / Math.max(100, fwdSpeed);
+        const leadM = moveTarget ? 9.5 * tof : 0;
+        const aimPt: Vec3 = {
+          x: target.pos.x + Math.sin(target.headingRad) * leadM + (st.aimOffsetX ?? 0),
+          y: target.pos.y + Math.cos(target.headingRad) * leadM + (st.aimOffsetY ?? 0),
+          z: target.pos.z + Math.max(1.2, target.type.sizeM[2] * 0.4) + 0.5 * 9.81 * tof * tof,
+        };
+        const baseDir = normalize({ x: aimPt.x - origin.x, y: aimPt.y - origin.y, z: aimPt.z - origin.z });
+        const sideAx = normalize({ x: baseDir.y, y: -baseDir.x, z: 0 });
+        const upAx = {
+          x: sideAx.y * baseDir.z - sideAx.z * baseDir.y,
+          y: sideAx.z * baseDir.x - sideAx.x * baseDir.z,
+          z: sideAx.x * baseDir.y - sideAx.y * baseDir.x,
+        };
+        const jitterS = ctx.rng.normal() * dispRad;
+        const jitterU = ctx.rng.normal() * dispRad;
+        const shotDir = normalize(add(baseDir, add(scale(sideAx, jitterS), scale(upAx, jitterU))));
+        fireShells.push({
+          pos: origin,
+          prevPos: { ...origin },
+          vel: scale(shotDir, fwdSpeed),
+          ageS: 0,
+          tracer: true,
+          incendiary: true,
+          by: '',
+          ...(isRocket
+            ? { rocketWarhead: { name: 'S-8 80mm Rocket', warhead: S8_ROCKET_WARHEAD, team: ctx.team } }
+            : { groundDmg: { ...(prof.cannonDmg ?? { armour: 0.08, soft: 0.18 }), team: ctx.team } }),
+        });
       }
 
-      st.passesLeft = Math.max(0, st.passesLeft - 1);
-      st.cooldownS = 22 + ctx.rng.next() * 14;
-      st.phase = 'egress';
-      st.phaseTimeS = 0;
-
-      return {
-        active: true,
-        ...res,
-        power: 0.96,
-        reheat: 0,
-        attack: {
+      if (!st.announcedPass && fireShells.length > 0) {
+        st.announcedPass = true;
+        attack = {
           targetUid: target.uid,
           targetName: target.type.name,
           weaponLabel: prof.weaponLabel,
           originPos: { ...res.pos },
           impactPos: { ...target.pos },
-          damageAdded: dmg,
-          destroyedNow,
-        },
-      };
+          damageAdded: 0,
+          destroyedNow: false,
+          physicalOrdnance: true,
+        };
+      }
     }
 
-    return { active: true, ...res, power: 0.92, reheat: 0 };
+    const doneBurst = (st.firingBurstS ?? 0) >= burstDurS;
+    const overshootOrTimeout = slantM < prof.releaseMinM * 0.85 || st.phaseTimeS > 28;
+    const winchesterNow = !hasOrdnance(st);
+    if (doneBurst || overshootOrTimeout || winchesterNow) {
+      st.passesLeft = winchesterNow ? 0 : Math.max(0, st.passesLeft - 1);
+      st.firingBurstS = 0;
+      st.fireAccS = 0;
+      st.shotIndex = 0;
+      st.announcedPass = false;
+      st.cooldownS = 22 + ctx.rng.next() * 14;
+      st.phase = 'egress';
+      st.phaseTimeS = 0;
+    }
+
+    return {
+      active: true,
+      ...res,
+      power: firing ? 0.96 : 0.92,
+      reheat: 0,
+      ...(fireShells.length > 0 ? { fireShells } : {}),
+      ...(attack ? { attack } : {}),
+    };
   }
 
-  // 'egress': pull up and break off before next search
-  const egressDur = st.role === 'gunship' ? 9 : 12;
-  const breakHdg = wrapPi(st.attackHeadingRad + 0.55);
-  const egressDist = 4_500;
-  const ex = pose.pos.x + Math.sin(breakHdg) * egressDist;
-  const ey = pose.pos.y + Math.cos(breakHdg) * egressDist;
-  const ez = Math.max(pose.pos.z + 260, ctx.groundAt(pose.pos.x, pose.pos.y) + prof.ingressAltM + 120);
-  const res = steerCasFlight(
-    pose.pos, pose.vel, { x: ex, y: ey, z: ez },
-    prof.attackSpeedMs * 1.1, prof.maxTurnDegS * 1.25, 42, 10,
-    st.role === 'gunship' ? 75 : 140, ctx.groundAt, ctx.dt,
-  );
-  if (st.phaseTimeS >= egressDur) {
-    st.targetUid = null;
-    st.phase = 'search';
-    st.phaseTimeS = 0;
-  }
-  return {
-    active: true,
-    ...res,
-    power: 1.0,
-    reheat: 0,
-  };
+  return noOp(pose.pos, pose.vel);
 }

@@ -85,6 +85,7 @@ export * from './ai/decisions';
 export * from './combat/hitReport';
 export * from './combat/groundWar';
 export * from './combat/aiCas';
+export * from './combat/aiSead';
 export * from './combat/qraDirector';
 export * from './ejection';
 export * from './crashPhysics';

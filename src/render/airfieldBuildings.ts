@@ -74,7 +74,7 @@ function makeMaterial(): MeshStandardNodeMaterial {
   // Ribs a third of a metre apart: seen close up, gone when they are finer than the picture.
   const rib = sin(u.mul(2 * Math.PI / 0.33)).mul(0.5).add(0.5);
   const ribShade = mix(float(1.0), mix(0.80, 1.06, rib), float(1.0).sub(smoothstep(0.06, 0.16, pu)));
-  const ironAtlas = mix(vec3(1.0), clamp(archRibCol.div(0.78), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRibDet.a)), hasArch);
+  const ironAtlas = mix(vec3(1.0), clamp(archRibCol.div(vec3(0.579, 0.606, 0.614)), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRibDet.a)), hasArch);
   const iron = paint.mul(ironAtlas).mul(ribShade).mul(mix(0.80, 1.05, grime)).mul(mix(0.88, 1.04, streak)).mul(splashShade);
   // Doors in leaves of about 6 m, a small window row high up in each, a gap of shadow between them.
   const leafM = max(face.w, 1.0);
@@ -89,9 +89,9 @@ function makeMaterial(): MeshStandardNodeMaterial {
   const window = step(abs(f.x.sub(0.5)), 0.36).mul(step(abs(f.y.sub(0.42)), 0.24)).mul(step(0.0, cell.y));
   const lot = hash21Node(floor(cell).add(vec2(p.x.div(400.0).floor(), 7.0)) as unknown as TslVal);
   const glassCol = mix(vec3(0.02, 0.028, 0.036), vec3(0.06, 0.08, 0.1), lot);
-  const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(0.76), vec3(0.55), vec3(1.38)).mul(mix(0.80, 1.08, archConcDet.a)), hasArch);
+  const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(vec3(0.558, 0.554, 0.507)), vec3(0.55), vec3(1.38)).mul(mix(0.80, 1.08, archConcDet.a)), hasArch);
   const wallCol = paint.mul(concAtlas).mul(mix(0.80, 1.05, grime)).mul(mix(0.90, 1.03, streak)).mul(splashShade);
-  const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(0.74), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRoofDet.a)), hasArch);
+  const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(vec3(0.515, 0.540, 0.543)), vec3(0.55), vec3(1.38)).mul(mix(0.82, 1.08, archRoofDet.a)), hasArch);
   const roofCol = paint.mul(roofAtlas).mul(mix(0.76, 1.06, gnoise2Node(vec2(u.div(5.0), v.div(5.0)) as unknown as TslVal))).mul(float(1.0).sub(line(fract(u.div(6.0)).sub(0.5).mul(6.0), 0.06, pu).mul(0.35)));
 
   const glazed = window.mul(is(FACE.windows)).add(is(FACE.glass)).add(pane.mul(is(FACE.doors)));

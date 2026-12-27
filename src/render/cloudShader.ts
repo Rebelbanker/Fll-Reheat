@@ -425,7 +425,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
             const rainShare = clamp(lp.w, 0.0, 1.0);
             const foot = max(tm.mul(wxTslUniforms.view.y).mul(1.85), dt.mul(0.42));
             const macroLod = clamp(log2(max(foot.div(cell.div(256.0)), 1.0)), 0.0, 4.5);
-            const detailFade = float(1.0).sub(smoothstep(10000.0, 30000.0, tm)).mul(uCloudCfg.w);
+            const detailFade = float(1.0).sub(smoothstep(16000.0, 44000.0, tm)).mul(uCloudCfg.w);
 
             // The flat cloud map is slid sideways by an amount that changes with height, so the sides of a heap curve and lean. Read straight down it
             // stands every cloud on a sheer wall. The same formula is in WeatherRig.visualCloudDensityAt.
@@ -507,7 +507,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                       const hfMod = mix(float(1.0).sub(hfFbm), hfFbm, clamp(h01.mul(1.45), 0.0, 1.0));
                       relief.assign(float(0.5).sub(hfMod).mul(2.0).mul(detailFade));
                       // Taken and given in equal parts, so the cloud does not grow as the fine noise fades with distance.
-                      dPre.addAssign(float(0.5).sub(hfMod).mul(mix(0.20, 0.46, puff)).mul(detailFade));
+                      dPre.addAssign(float(0.5).sub(hfMod).mul(mix(0.28, 0.56, puff)).mul(detailFade));
                     });
 
                     const heightDensity = mix(0.66, 1.24, smoothstep(0.05, 0.55, hEff));
@@ -565,7 +565,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
                         // Sky and ground light bounce around until they leave again, so none is lost inside: only the share from above changes with height.
                         const ambCol = mix(skyBotCol, skyTopCol, h01.mul(0.87).add(0.13));
                         // The creases between billows see less of the sky and of the sun than their crowns do.
-                        const crease = mix(1.0, mix(0.66, 1.06, smoothstep(0.05, 0.75, billow)).mul(relief.mul(0.17).add(1.0)), mix(0.7, 1.0, puff));
+                        const crease = mix(1.0, mix(0.60, 1.08, smoothstep(0.05, 0.75, billow)).mul(relief.mul(0.20).add(1.0)), mix(0.7, 1.0, puff));
                         const rawLit = directCol.add(ambCol.mul(stormBase).mul(CLOUD_SKY)).mul(crease).toVar();
 
                         If(wxTslUniforms.lightningPos.w.greaterThan(0.005), () => {
@@ -827,7 +827,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     const tKm = tDepth.mul(1e-3);
     const spread = wSum.greaterThan(5e-5).select(sqrt(max(tSquares.div(max(wSum, 1e-5)).sub(tKm.mul(tKm)), 0.0)).div(max(tKm, 0.01)), float(0.0));
     return CloudMrt(
-      vec4(col, alpha),
+      vec4(max(col, vec3(0.0)), alpha),
       vec4(clamp(tDepth.div(CLOUD_DEPTH_SCALE), 0.0, 1.0), alpha, clamp(spread, 0.0, 1.0), 1.0),
     );
   });
@@ -998,8 +998,8 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
     });
 
     return CloudMrt(
-      finalCol,
-      vec4(clamp(finalDepth, 0.0, 1.0), finalCol.a, spread, 1.0),
+      max(finalCol, vec4(0.0)),
+      vec4(clamp(finalDepth, 0.0, 1.0), clamp(finalCol.a, 0.0, 1.0), spread, 1.0),
     );
   });
 
@@ -1088,8 +1088,8 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
   // The depth test shows all of the cloud or none of it, so one mean distance tears the picture where land runs into fog. Each pixel therefore
   // takes its own distance from the stretch the cloud fills, a new one every frame, and temporal anti-aliasing turns the mix into a fade.
   const dist = texSampleLod(uCloudDepth, viewportUV, 0.0);
-  const pick = ignNode(viewportCoordinate.xy.add(uFrame.mul(5.588238))).sub(0.5).mul(3.46);
-  const tDepth = max(dist.r.mul(CLOUD_DEPTH_SCALE).mul(exp(pick.mul(smoothstep(0.08, 0.3, dist.b)).mul(dist.b))), float(10.0));
+  const pick = ignNode(viewportCoordinate.xy.add(uFrame.mul(5.588238))).sub(0.5).mul(1.45);
+  const tDepth = max(dist.r.mul(CLOUD_DEPTH_SCALE).mul(exp(pick.mul(smoothstep(0.16, 0.44, dist.b)).mul(dist.b))), float(10.0));
   const worldPos = cameraPosition.add(normalize(positionLocal).mul(tDepth));
   const viewPos = cameraViewMatrix.mul(vec4(worldPos, 1.0));
   material.fragmentNode = compFn();

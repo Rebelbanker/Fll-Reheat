@@ -1,6 +1,6 @@
 import {
   SIM_DT, WINGMAN, neutralInput, sovietBranchForGroundType, storesEffect, syncPlayer,
-  type AircraftSpec, type AutopilotTarget, type AwacsController, type AwacsStepInput, type Battlespace, type CarriedStore,
+  type AaaThreatCue, type AircraftSpec, type AutopilotTarget, type AwacsController, type AwacsStepInput, type Battlespace, type CarriedStore,
   type ControlInput, type CruiseAutopilot, type EjectionSequence, type PathHold, type Engagement, type GroundWarSystem,
   type NavalGunSystem, type PackageTotSnapshot, type Simulation, type StrikePackageDirector,
   type TerrainFollower, type Vec3, type WingmanDirector,
@@ -255,6 +255,17 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
   );
   eng.ingestAaaSpots(navalOut.spottedContacts);
   eng.setActiveGunLocks(navalGuns.activeRadarLockUids(localId));
+  if (navalGuns.hasActiveFire()) {
+    const aaaMap = new Map<string, AaaThreatCue[]>();
+    for (const t of eng.targets) {
+      if (t.id === WINGMAN || t.down || t.fall || t.landed) continue;
+      const cues = navalGuns.activeAaaThreatsFor(t.id, t.entity.pos, eng.strike.ground, t.team);
+      if (cues.length > 0) aaaMap.set(t.id, cues);
+    }
+    eng.setActiveAaaThreats(aaaMap);
+  } else {
+    eng.setActiveAaaThreats(null);
+  }
   if (navalOut.newBursts > 0) state.pendingNavalFlakAudio = Math.min(1, state.pendingNavalFlakAudio + 0.35 * navalOut.newBursts);
   for (const hit of navalOut.playerHits) {
     eng.applyExternalProjectileHit(hit, localId);

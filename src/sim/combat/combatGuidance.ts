@@ -171,6 +171,16 @@ export function computeGuidanceCommand(opts: {
       const capped = latMag > maxLat ? scale(lat, maxLat / latMag) : lat;
       return { x: capped.x, y: capped.y, z: Math.max(capped.z, 9.81 - Math.max(0, -m.st.vel.z) * 0.45) };
     }
+    if (m.weapon.class === 'agm-arm') {
+      const horiz = Math.hypot(aim.x - m.st.pos.x, aim.y - m.st.pos.y);
+      if (horiz > 10_000) {
+        const ux = (aim.x - m.st.pos.x) / horiz;
+        const uy = (aim.y - m.st.pos.y) / horiz;
+        const stepAhead = Math.min(horiz, 12_000);
+        const loftZ = Math.min(5_200, Math.max(aim.z + 1_200, aim.z + (horiz - 10_000) * 0.14));
+        aim = { x: m.st.pos.x + ux * stepAhead, y: m.st.pos.y + uy * stepAhead, z: loftZ };
+      }
+    }
     if (m.weapon.class === 'ashm') {
       const horiz = Math.hypot(aim.x - m.st.pos.x, aim.y - m.st.pos.y);
       if (horiz > 2500) {

@@ -866,15 +866,15 @@ export class Strike {
     return g ? { x: g.pos.x, y: g.pos.y, z: g.pos.z + g.type.sizeM[2] * 0.5 } : null;
   }
 
-  /** For the check tools: destroy one range target as a bomb would, so that its fireball and wreck can be looked at. */
-  destroyGround(uid: string): boolean {
+  /** For the check tools (and AI cannon kills): destroy one ground target cleanly, crediting `byId`/`byTeam` if set. */
+  destroyGround(uid: string, byId?: string, byTeam?: 'blue' | 'red'): boolean {
     const t = this.ground.find((g) => g.uid === uid && !g.destroyed);
     if (!t) return false;
     t.damage = 1;
     t.destroyed = true;
-    t.killedBy = 'player';
-    this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns });
-    if (t.bridge) this.dropVehiclesOnDeck(t);
+    t.killedBy = !byId ? 'player' : byId === 'wingman' ? 'wingman' : byTeam === 'red' ? 'soviet' : 'allied';
+    this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, ...(byId ? { byId } : {}) });
+    if (t.bridge) this.dropVehiclesOnDeck(t, byId);
     return true;
   }
 
@@ -934,8 +934,8 @@ export class Strike {
     }
   }
 
-  /** Detonate any air-to-surface warhead (bomb, LGB, cluster, Maverick, ALARM, Sea Eagle) at `pos`. */
-  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer, byId?: string, bomblet = false): void {
+  /** Detonate any air-to-surface warhead (bomb, LGB, cluster, Maverick, ALARM, Sea Eagle, S-8 rocket) at `pos`. */
+  burstWarhead(pos: Vec3, weaponName: string, w: NonNullable<WeaponSpec['warhead']>, buried: boolean, p: StrikePlayer, byId?: string, bomblet = false, byTeam?: 'blue' | 'red'): void {
     const rho = atmosphere(pos.z).density;
     const hits: Array<{ uid: string; name: string; destroyedNow: boolean; damage: number }> = [];
     for (const t of this.ground) {
@@ -943,7 +943,7 @@ export class Strike {
       if (!r) continue;
       if (r.damageAdded > 0.01) hits.push({ uid: t.uid, name: r.name, destroyedNow: r.destroyedNow, damage: t.damage });
       if (r.destroyedNow) {
-        t.killedBy = !byId ? 'player' : byId === 'wingman' ? 'wingman' : 'allied';
+        t.killedBy = !byId ? 'player' : byId === 'wingman' ? 'wingman' : byTeam === 'red' ? 'soviet' : 'allied';
         this.h.emit({ kind: 'groundKill', time: this.time, uid: t.uid, name: t.type.name, pos: { ...t.pos }, burns: t.type.burns, byId });
         if (t.bridge) this.dropVehiclesOnDeck(t, byId);
       }

@@ -1,11 +1,11 @@
 ---
 name: add-expansion-pack
-description: Step-by-step recipe for adding a new Strike Fighters 2 expansion pack (theater, scenario package doctrine, squadrons, airfields, and campaign OOB) without modifying core engine code.
+description: Step-by-step recipe for adding a new Full Reheat theater expansion pack (theater, scenario package doctrine, squadrons, airfields, and campaign OOB) without modifying core engine code.
 ---
 
-# Add SF2 Expansion Pack Workflow
+# Add Theater Expansion Pack Workflow
 
-Use this workflow when adding a new licensed Strike Fighters 2 theater or campaign expansion pack.
+Use this workflow when adding a new Full Reheat theater or campaign expansion pack.
 
 ## 1. Confirm Asset Rights & Historical Doctrine
 - Confirm all 3D models, skins, and data assets in the expansion pack are freeware/licensed with author permission (`DECISIONS.md` ADR-005).

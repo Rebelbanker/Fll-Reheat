@@ -531,6 +531,21 @@
       "usedBy": "NB-P2",
       "status": "in repo",
       "sha256": { "Color.png": "021a806c7b09d2da8d24b4136e84478215ba7695be3e1823c4963312c05170e7" }
+    },
+    {
+      "id": "nb-snow-v2",
+      "name": "Icelandic Wind-Packed Highland Sastrugi Snow (Variant)",
+      "kind": "material",
+      "origin": "generated",
+      "source": "Nano Banana 3 + process_nb_pbr.py",
+      "assetId": "nb-snow-v2",
+      "licence": "CC0-1.0",
+      "author": "Full Reheat (first-party generated)",
+      "layer": "snow-v2",
+      "maps": { "color": "Color.png", "normal": "NormalGL.png", "roughness": "Roughness.png", "ao": "AmbientOcclusion.png", "height": "Displacement.png" },
+      "usedBy": "NB-P2",
+      "status": "in repo",
+      "sha256": { "Color.png": "69d230227222472c6463de7e40c1c300ec36ad8b2fd2aa651e1389fd9e8f9254" }
     }
   ]
 }

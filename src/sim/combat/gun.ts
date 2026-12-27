@@ -1,6 +1,7 @@
 import type { Vec3Tuple } from '../aircraft';
 import { atmosphere } from '../atmosphere';
 import type { Rng } from '../battle/rng';
+import type { WeaponSpec } from '../weapons';
 import { G0, add, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import { applyDirectHit, boxDistance, type DamagePart, type DamageSpec, type DamageState, type PartHit } from './damage';
 
@@ -74,6 +75,8 @@ export interface Shell {
   tracer: boolean;
   incendiary: boolean;
   by: string;
+  rocketWarhead?: { name: string; warhead: NonNullable<WeaponSpec['warhead']>; team: 'blue' | 'red' };
+  groundDmg?: { armour: number; soft: number; team: 'blue' | 'red' };
 }
 
 export type GunMode = 'idle' | 'burst' | 'pause';

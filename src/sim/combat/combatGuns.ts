@@ -4,8 +4,9 @@ import type { Battlespace } from '../battle/battlespace';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
 import { type DamageSpec, type DamageState, type SurfaceMarkKind } from './damage';
 import { muzzleWorld, shellDamage, shellVsJet, stepGun, stepShell, SHELL_LIFE_S, type JetPose, type Shell } from './gun';
+import { canDeployTuchaSmoke, type GroundTarget } from './groundTargets';
 import { closestApproach } from './missileFlight';
-import type { Strike } from './strike';
+import type { Strike, StrikePlayer } from './strike';
 import { PLAYER, type CombatEvent, type CombatTarget } from './engagementTypes';
 
 // Pure ballistic gun subsystem: player aircraft cannon, AI defensive gunners, and swept 3D air/ground shell hit resolution.
@@ -46,6 +47,31 @@ export interface StepCombatGunsContext {
     byId: string,
     opts?: { incendiary?: boolean; localPos?: Vec3; localDir?: Vec3; caliberMm?: number; markKind?: SurfaceMarkKind },
   ) => void;
+}
+
+function findGroundShellHit(
+  s: Shell,
+  ground: ReadonlyArray<GroundTarget>,
+  filterFaction?: 'nato' | 'soviet',
+): { gt: GroundTarget; hitPt: Vec3 } | null {
+  const seg = sub(s.pos, s.prevPos);
+  const segLen2 = dot(seg, seg);
+  for (const gt of ground) {
+    if (gt.destroyed || gt.type.kind === 'marker' || gt.type.kind === 'runway' || gt.type.kind === 'bridge') continue;
+    if (filterFaction && gt.type.faction !== filterFaction) continue;
+    const hr = Math.max(4.5, gt.type.sizeM[0] * 0.55);
+    const hTop = gt.pos.z + Math.max(3.0, gt.type.sizeM[2] + 1.5);
+    const tNear = segLen2 > 1e-9 ? Math.max(0, Math.min(1, dot(sub(gt.pos, s.prevPos), seg) / segLen2)) : 1;
+    const nearPt = add(s.prevPos, scale(seg, tNear));
+    if (nearPt.z <= hTop && nearPt.z >= gt.pos.z - 2 && Math.hypot(nearPt.x - gt.pos.x, nearPt.y - gt.pos.y) <= hr) {
+      return { gt, hitPt: nearPt };
+    }
+  }
+  return null;
+}
+
+function strikePlayerFrom(player: SimState): StrikePlayer {
+  return { pos: player.pos, vel: player.vel, q: player.q, omega: player.omega, weightOnWheels: player.data.weightOnWheels };
 }
 
 /** Step player cannon, AI bomber/fighter gunners, shell ballistics, and swept air-to-air / air-to-ground hit checks. */
@@ -177,25 +203,17 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
         }
       }
       if (!hitSomething) {
-        for (const gt of strike.ground) {
-          if (gt.destroyed || gt.type.kind === 'marker' || gt.type.kind === 'runway' || gt.type.kind === 'bridge') continue;
-          const hr = Math.max(4.5, gt.type.sizeM[0] * 0.55);
-          const hTop = gt.pos.z + Math.max(3.0, gt.type.sizeM[2] + 1.5);
-          const seg = sub(s.pos, s.prevPos);
-          const segLen2 = dot(seg, seg);
-          const tNear = segLen2 > 1e-9 ? Math.max(0, Math.min(1, dot(sub(gt.pos, s.prevPos), seg) / segLen2)) : 1;
-          const nearPt = add(s.prevPos, scale(seg, tNear));
-          if (nearPt.z <= hTop && nearPt.z >= gt.pos.z - 2 && Math.hypot(nearPt.x - gt.pos.x, nearPt.y - gt.pos.y) <= hr) {
-            hitSomething = true;
-            const dmg = (gt.type.kind === 'vehicle' || gt.type.kind === 'radar' || gt.type.kind === 'sam' || gt.type.kind === 'spaag' || gt.type.kind === 'aircraft')
-              ? 0.24
-              : gt.type.kind === 'ship'
-                ? 0.025
-                : 0.07;
-            gt.damage = Math.min(1, gt.damage + dmg);
-            if (gt.damage >= 1) strike.destroyGround(gt.uid);
-            break;
-          }
+        const gHit = findGroundShellHit(s, strike.ground);
+        if (gHit) {
+          hitSomething = true;
+          const { gt } = gHit;
+          const dmg = (gt.type.kind === 'vehicle' || gt.type.kind === 'radar' || gt.type.kind === 'sam' || gt.type.kind === 'spaag' || gt.type.kind === 'aircraft')
+            ? 0.24
+            : gt.type.kind === 'ship'
+              ? 0.025
+              : 0.07;
+          gt.damage = Math.min(1, gt.damage + dmg);
+          if (gt.damage >= 1) strike.destroyGround(gt.uid);
         }
       }
       if (hitSomething || s.ageS > 2.4 || s.pos.z <= groundAt(s.pos.x, s.pos.y)) shells.splice(i, 1);
@@ -203,10 +221,10 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
     }
 
     const shooter = targets.find((t) => t.id === s.by);
-    const shooterTeam = shooter?.team ?? 'red';
+    const shooterTeam = s.rocketWarhead?.team ?? s.groundDmg?.team ?? shooter?.team ?? 'red';
     let hitTarget = false;
     // What an enemy or friendly cannon round does is the same whoever it hits: the gun's own shell data if it has it, else its points on the part struck.
-    if (shooterTeam === 'red') {
+    if (!s.rocketWarhead && shooterTeam === 'red') {
       const dmg = playerSpec;
       const hit = dmg && playerLive ? shellVsJet(s, prev, now, dmg) : null;
       if (hit && dmg) {
@@ -224,7 +242,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
         hitTarget = true;
       }
     }
-    if (!hitTarget) {
+    if (!s.rocketWarhead && !hitTarget) {
       const aiDmgPts = shooter?.fighterAi?.spec.gunDamagePoints ?? 24;
       for (const t of targets) {
         if (t.down || t.team === shooterTeam || t.id === s.by) continue;
@@ -261,6 +279,49 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
         }
       }
     }
-    if (hitTarget || s.ageS > SHELL_LIFE_S || s.pos.z <= groundAt(s.pos.x, s.pos.y)) shells.splice(i, 1);
+    if (!hitTarget && (s.rocketWarhead || s.groundDmg)) {
+      const opposingFaction: 'nato' | 'soviet' = shooterTeam === 'red' ? 'nato' : 'soviet';
+      const gHit = findGroundShellHit(s, strike.ground, opposingFaction);
+      if (gHit) {
+        hitTarget = true;
+        const { gt, hitPt } = gHit;
+        if (s.rocketWarhead) {
+          strike.burstWarhead(
+            { x: hitPt.x, y: hitPt.y, z: Math.max(hitPt.z, groundAt(hitPt.x, hitPt.y) + 0.5) },
+            s.rocketWarhead.name,
+            s.rocketWarhead.warhead,
+            false,
+            strikePlayerFrom(player),
+            s.by,
+            true,
+            s.rocketWarhead.team,
+          );
+        } else if (s.groundDmg) {
+          const dmg = gt.type.kind === 'armour' ? s.groundDmg.armour : s.groundDmg.soft;
+          gt.damage = Math.min(1, gt.damage + dmg);
+          if (gt.damage >= 1) {
+            strike.destroyGround(gt.uid, s.by, s.groundDmg.team);
+          } else if (canDeployTuchaSmoke(gt) && (gt.smokeCharges ?? 1) > 0 && (gt.smokeRemainingS ?? 0) <= 0) {
+            gt.smokeRemainingS = 14;
+            gt.smokeCharges = Math.max(0, (gt.smokeCharges ?? 1) - 1);
+          }
+        }
+      }
+    }
+    const gndZ = groundAt(s.pos.x, s.pos.y);
+    const hitGround = s.pos.z <= gndZ;
+    if (!hitTarget && hitGround && s.rocketWarhead) {
+      strike.burstWarhead(
+        { x: s.pos.x, y: s.pos.y, z: Math.max(gndZ, 0) + 0.5 },
+        s.rocketWarhead.name,
+        s.rocketWarhead.warhead,
+        false,
+        strikePlayerFrom(player),
+        s.by,
+        true,
+        s.rocketWarhead.team,
+      );
+    }
+    if (hitTarget || s.ageS > SHELL_LIFE_S || hitGround) shells.splice(i, 1);
   }
 }

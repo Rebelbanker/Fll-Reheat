@@ -43,10 +43,6 @@ export interface ActivePackageConfig {
   } | null;
 }
 
-/** Near the target the SEAD flight fires this soon after the start; after a skip that ends far out it fires this long before the strike's time. */
-const MAGNUM_AT_IP_S = 28;
-const SEAD_LEAD_S = 100;
-
 export type TotWindowState = 'EARLY' | 'ON TIME' | 'LATE' | 'WINDOW OPEN' | 'TOT PASSED';
 export type SeadPhase = 'NONE' | 'EN ROUTE' | 'PUSHING IP' | 'MAGNUM' | 'EGRESSING';
 
@@ -99,6 +95,7 @@ export class StrikePackageDirector {
   private escortCheckedIn = false;
   private seadPushed = false;
   private seadMagnumFired = false;
+  private seadEgressingCalled = false;
   private seadExpiringWarned = false;
   private onTotConfirmed = false;
   private seadPhase: SeadPhase;
@@ -106,8 +103,6 @@ export class StrikePackageDirector {
   private clockStartS = 0;
   /** True from a start at the IP, or once the player has skipped the transit. */
   private atIp: boolean;
-  /** Seconds the escorts' attack waits after a skip that ends far out, so that the radars are down when the player gets there and not before. */
-  private skipWaitS = 0;
   private rolling = false;
   private strikeTotS: number;
   /** Speed the plan expects, m/s: used until the player is up to speed. */
@@ -121,24 +116,22 @@ export class StrikePackageDirector {
     this.seadPhase = cfg.seadFlight ? 'EN ROUTE' : 'NONE';
   }
 
-  /** The strike's time, and the escorts' wait, for a run in from here. */
+  /** The strike's time for a run in from here. */
   private timeRunIn(distM: number, speedMs: number): void {
     this.strikeTotS = Math.round(Math.max(115, distM / Math.max(SKIP_ATTACK_MS, speedMs) + 25));
-    this.skipWaitS = Math.max(0, this.strikeTotS - SEAD_LEAD_S - MAGNUM_AT_IP_S);
   }
 
-  /** Step coordinated package timeline, execute AI SEAD ALARM suppression, and compute live HUD TOT guidance. */
+  /** Step coordinated package timeline, observe live AI SEAD ALARM launches, and compute live HUD TOT guidance. */
   step(
     simTimeS: number,
     playerPos: Vec3,
     playerGroundSpeedMs: number,
-    eng: Pick<Engagement, 'samDefense' | 'strike'>,
-    rng: Rng,
+    eng: Pick<Engagement, 'samDefense' | 'strike' | 'targets' | 'missiles'>,
+    _rng: Rng,
     liveStatus?: { seadAlive?: boolean; escortAlive?: boolean },
   ): PackageStepResult {
     const callouts: PackageCallout[] = [];
     const seadImpacts: PackageSeadImpact[] = [];
-    const seadAlive = liveStatus?.seadAlive ?? true;
     const escortAlive = liveStatus?.escortAlive ?? true;
 
     const distM = Math.hypot(this.cfg.targetPos.x - playerPos.x, this.cfg.targetPos.y - playerPos.y);
@@ -191,13 +184,31 @@ export class StrikePackageDirector {
       }
     }
 
-    // 2. Synchronized AI SEAD Element (e.g. RAF TSR-2 BANSHEE 1-2 with BAe ALARM)
-    if (this.cfg.seadFlight && seadAlive && this.cfg.hostilitiesOpen) {
-      const seadLead = this.cfg.seadFlight.callsign.split(' ')[0] + ' 1';
-      const pushAt = this.atIp ? 14 + this.skipWaitS : Math.max(25, this.cfg.seadFlight.totS - 35);
-      const magnumAt = this.atIp ? MAGNUM_AT_IP_S + this.skipWaitS : Math.max(40, this.cfg.seadFlight.totS);
+    // 2. Physical AI SEAD Element Observation (e.g. RAF TSR-2 BANSHEE 1-2 firing real BAe ALARMs)
+    const seadPrefix = this.cfg.seadFlight?.callsign.split(' ')[0]?.toUpperCase() ?? null;
+    const liveSeadJets = this.cfg.seadFlight && this.cfg.hostilitiesOpen
+      ? eng.targets.filter((t) =>
+          t.team === 'blue'
+          && !t.down
+          && !t.fall
+          && !(t.damage?.destroyed ?? false)
+          && Boolean(t.sead)
+          && (!seadPrefix || t.data.name.toUpperCase().startsWith(seadPrefix)),
+        )
+      : [];
+    const seadAlive = Boolean(this.cfg.seadFlight) && (liveStatus?.seadAlive ?? (liveSeadJets.length > 0));
+    const seadIds = new Set(liveSeadJets.map((t) => t.id));
+    const hasActiveSeadAlarm = seadIds.size > 0
+      && eng.missiles.some((m) => !m.done && m.weapon.class === 'agm-arm' && seadIds.has(m.shooterId ?? ''));
 
-      if (!this.seadPushed && clockS >= pushAt) {
+    if (this.cfg.seadFlight && liveSeadJets.length > 0 && this.cfg.hostilitiesOpen) {
+      const seadLead = this.cfg.seadFlight.callsign.split(' ')[0] + ' 1';
+      const anyEngaging = liveSeadJets.some((t) => t.sead?.phase === 'engage');
+      const totalLaunched = liveSeadJets.reduce((sum, t) => sum + (t.sead?.launchedCount ?? 0), 0);
+      const lastTargetName = liveSeadJets.find((t) => t.sead?.lastTargetName)?.sead?.lastTargetName ?? null;
+      const allEgressing = liveSeadJets.every((t) => t.sead?.phase === 'egress');
+
+      if (!this.seadPushed && (anyEngaging || totalLaunched > 0)) {
         this.seadPushed = true;
         this.seadPhase = 'PUSHING IP';
         const aheadS = Math.abs(this.cfg.seadFlight.totOffsetS);
@@ -209,93 +220,50 @@ export class StrikePackageDirector {
         });
       }
 
-      if (!this.seadMagnumFired && clockS >= magnumAt) {
+      if (!this.seadMagnumFired && totalLaunched > 0) {
         this.seadMagnumFired = true;
         this.seadPhase = 'MAGNUM';
+        const tgtPhrase = lastTargetName ?? 'hostile SAM emitters';
+        callouts.push({
+          callsign: seadLead,
+          text: `${seadLead}, MAGNUM! BAe ALARM away on ${tgtPhrase}!`,
+          spoken: `${seadLead}, Magnum! Alarm away on ${tgtPhrase}!`,
+          priority: 'urgent',
+        });
+      }
 
-        // Execute real 115-second defensive EMCON radar suppression across the Soviet SAM belt!
-        const suppressDurS = 115;
-        const sup = eng.samDefense.suppressArea(
-          this.cfg.targetPos.x,
-          this.cfg.targetPos.y,
-          58_000,
-          simTimeS,
-          suppressDurS,
-          eng.strike.ground,
-        );
-
-        // Hard-kill or damage 1 emitting land Soviet SAM radar/launcher in the target belt (realistic BAe ALARM loft impact!)
-        const landSams = eng.strike.ground.filter(
-          (g) => !g.destroyed
-            && g.type.faction !== 'nato'
-            && (g.type.kind === 'radar' || g.type.kind === 'sam')
-            && g.type.id !== 'sa-13-telar'
-            && Math.hypot(g.pos.x - this.cfg.targetPos.x, g.pos.y - this.cfg.targetPos.y) <= 58_000,
-        );
-        if (landSams.length > 0) {
-          // Prioritize dedicated fire-control radars first, then TEL/TELAR launchers
-          landSams.sort((a, b) => (a.type.kind === 'radar' ? 0 : 1) - (b.type.kind === 'radar' ? 0 : 1));
-          const victim = landSams[0]!;
-          const killed = rng.chance(0.72);
-          if (killed) {
-            victim.damage = 1;
-            victim.destroyed = true;
-            victim.burning = true;
-            victim.killedBy = 'allied';
-          } else {
-            victim.damage = Math.min(0.85, victim.damage + 0.45);
-          }
-          seadImpacts.push({
-            pos: { ...victim.pos },
-            targetName: victim.type.name,
-            destroyed: killed,
-            suppressedCount: sup.suppressedCount,
-          });
+      if (!this.seadEgressingCalled && allEgressing) {
+        this.seadEgressingCalled = true;
+        this.seadPhase = 'EGRESSING';
+        if (totalLaunched > 0) {
           callouts.push({
             callsign: seadLead,
-            text: killed
-              ? `${seadLead}, MAGNUM! BAe ALARM direct hit — ${victim.type.name} DESTROYED, ${sup.suppressedCount} SAM radar${sup.suppressedCount === 1 ? '' : 's'} forced dark for ~2 min! Push on TOT!`
-              : `${seadLead}, MAGNUM! BAe ALARM away — ${sup.suppressedCount} Soviet SAM radar${sup.suppressedCount === 1 ? '' : 's'} shut down in EMCON (~2 min slot)! Push on TOT!`,
-            spoken: killed
-              ? `${seadLead}, Magnum! Alarm direct hit, hostile radar destroyed, SAM belt suppressed, push on time on target!`
-              : `${seadLead}, Magnum! Alarm away, hostile SAM radars dark, push on time on target!`,
-            priority: 'urgent',
-          });
-        } else if (sup.suppressedCount > 0) {
-          seadImpacts.push({
-            pos: { x: this.cfg.targetPos.x, y: this.cfg.targetPos.y, z: 12 },
-            targetName: this.cfg.targetName,
-            destroyed: false,
-            suppressedCount: sup.suppressedCount,
-          });
-          callouts.push({
-            callsign: seadLead,
-            text: `${seadLead}, MAGNUM! BAe ALARM volley forcing ${sup.suppressedCount} Soviet naval SAM radar${sup.suppressedCount === 1 ? '' : 's'} off the air (~2 min slot) — push on TOT!`,
-            spoken: `${seadLead}, Magnum! Alarm away, hostile ship radars suppressed, push on time on target!`,
-            priority: 'urgent',
+            text: `${seadLead} Winchester ALARM, egressing west!`,
+            spoken: `${seadLead}, Winchester Alarm, egressing west!`,
+            priority: 'normal',
           });
         } else {
           callouts.push({
             callsign: seadLead,
-            text: `${seadLead} over target corridor — no active Soviet SAM emitters detected, maintaining loiter cover.`,
-            spoken: `${seadLead}, target corridor clear of SAM emitters, holding cover.`,
+            text: `${seadLead} over target corridor — no active Soviet SAM emitters detected, egressing west.`,
+            spoken: `${seadLead}, target corridor clear of SAM emitters, egressing west.`,
             priority: 'normal',
           });
         }
       }
     }
 
-    const suppressLeftS = eng.samDefense.activeSuppressionRemainingS(simTimeS);
+    const suppressLeftS = Math.max(eng.samDefense.activeSuppressionRemainingS(simTimeS), hasActiveSeadAlarm ? 30 : 0);
 
     // 3. Warn the player 20 s before SEAD suppression expires (if they are running late!)
-    if (this.cfg.seadFlight && seadAlive && this.seadMagnumFired && !this.seadExpiringWarned && suppressLeftS > 0 && suppressLeftS <= 22) {
+    if (this.cfg.seadFlight && seadAlive && this.seadMagnumFired && !this.seadExpiringWarned && suppressLeftS > 0 && suppressLeftS <= 22 && !hasActiveSeadAlarm) {
       this.seadExpiringWarned = true;
       this.seadPhase = 'EGRESSING';
       const seadLead = this.cfg.seadFlight.callsign.split(' ')[0] + ' 1';
       callouts.push({
         callsign: seadLead,
-        text: `${seadLead} Winchester ALARM, egressing west at Mach 1.1 — Soviet SAM radars coming back hot in 20 seconds!`,
-        spoken: `${seadLead}, Winchester Alarm, egressing west! Hostile radars coming back hot in twenty seconds!`,
+        text: `${seadLead} — Soviet SAM radars coming back hot in 20 seconds!`,
+        spoken: `${seadLead}, hostile radars coming back hot in twenty seconds!`,
         priority: 'urgent',
       });
     } else if (this.seadMagnumFired && suppressLeftS <= 0 && this.seadPhase === 'MAGNUM') {

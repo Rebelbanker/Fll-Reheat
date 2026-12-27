@@ -795,8 +795,75 @@ export class SamDefenseDirector {
   }
 
   /**
+   * Suppress a single hostile SAM or warship fire-control radar (plus its supporting FCR within 3.5 km) until `nowS + durationS`.
+   * Returns true if the site was suppressed.
+   */
+  suppressSite(
+    uid: string,
+    nowS: number,
+    durationS: number,
+    ground: ReadonlyArray<GroundTarget>,
+  ): boolean {
+    const g = ground.find((x) => x.uid === uid && !x.destroyed && !x.burning && !x.withdrawing && x.type.faction !== 'nato');
+    if (!g) return false;
+    const baseSpec = SAM_CATALOG[g.type.id];
+    if (!baseSpec || baseSpec.guidanceMode === 'ir') return false;
+    const until = nowS + Math.max(10, durationS);
+    let st = this.sites.get(g.uid);
+    if (!st) {
+      st = {
+        uid: g.uid,
+        spec: baseSpec,
+        ammoLeft: baseSpec.ammo,
+        lockS: 0,
+        cooldownS: 3,
+        locking: false,
+        lockedTargetId: null,
+        salvoQueued: 0,
+        salvoTargetId: null,
+        salvoTimerS: 0,
+        dishAzRad: g.headingRad,
+        suppressedUntilS: until,
+      };
+      this.sites.set(g.uid, st);
+    } else {
+      st.suppressedUntilS = Math.max(st.suppressedUntilS ?? 0, until);
+      st.lockS = 0;
+      st.locking = false;
+      st.lockedTargetId = null;
+      st.salvoQueued = 0;
+      st.salvoTargetId = null;
+    }
+    if (baseSpec.requiresRadarType) {
+      for (const r of ground) {
+        if (r.destroyed || r.type.id !== baseSpec.requiresRadarType) continue;
+        if (Math.hypot(r.pos.x - g.pos.x, r.pos.y - g.pos.y) < 3500) {
+          const rst = this.sites.get(r.uid);
+          if (!rst) {
+            this.sites.set(r.uid, {
+              uid: r.uid,
+              spec: baseSpec,
+              ammoLeft: 0,
+              lockS: 0,
+              cooldownS: 3,
+              locking: false,
+              lockedTargetId: null,
+              salvoQueued: 0,
+              salvoTargetId: null,
+              salvoTimerS: 0,
+              suppressedUntilS: until,
+            });
+          } else {
+            rst.suppressedUntilS = Math.max(rst.suppressedUntilS ?? 0, until);
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
    * Suppress hostile SAM & warship fire-control radars within `radiusM` of `(centerX, centerY)` until `nowS + durationS`.
-   * Models Soviet SAM crews executing defensive EMCON radar shutdown when an AI SEAD flight fires BAe ALARM missiles!
    */
   suppressArea(
     centerX: number,
@@ -806,51 +873,11 @@ export class SamDefenseDirector {
     durationS: number,
     ground: ReadonlyArray<GroundTarget>,
   ): { suppressedCount: number; suppressedNames: string[] } {
-    const until = nowS + Math.max(10, durationS);
     const suppressedNames: string[] = [];
     for (const g of ground) {
-      if (g.destroyed || g.burning || g.withdrawing || g.type.faction === 'nato') continue;
-      const baseSpec = SAM_CATALOG[g.type.id];
-      if (!baseSpec || baseSpec.guidanceMode === 'ir') continue;
       if (Math.hypot(g.pos.x - centerX, g.pos.y - centerY) > radiusM) continue;
-      let st = this.sites.get(g.uid);
-      if (!st) {
-        st = { uid: g.uid, spec: baseSpec, ammoLeft: baseSpec.ammo, lockS: 0, cooldownS: 3, locking: false, lockedTargetId: null, salvoQueued: 0, salvoTargetId: null, salvoTimerS: 0, suppressedUntilS: until };
-        this.sites.set(g.uid, st);
-      } else {
-        st.suppressedUntilS = Math.max(st.suppressedUntilS ?? 0, until);
-        st.lockS = 0;
-        st.locking = false;
-        st.lockedTargetId = null;
-        st.salvoQueued = 0;
-        st.salvoTargetId = null;
-      }
-      suppressedNames.push(baseSpec.name);
-      // Also mark dedicated FCR radars (SA-10 / SA-6) within range as suppressed in RWR truth state
-      if (baseSpec.requiresRadarType) {
-        for (const r of ground) {
-          if (r.destroyed || r.type.id !== baseSpec.requiresRadarType) continue;
-          if (Math.hypot(r.pos.x - g.pos.x, r.pos.y - g.pos.y) < 3500) {
-            const rst = this.sites.get(r.uid);
-            if (!rst) {
-              this.sites.set(r.uid, {
-                uid: r.uid,
-                spec: baseSpec,
-                ammoLeft: 0,
-                lockS: 0,
-                cooldownS: 3,
-                locking: false,
-                lockedTargetId: null,
-                salvoQueued: 0,
-                salvoTargetId: null,
-                salvoTimerS: 0,
-                suppressedUntilS: until,
-              });
-            } else {
-              rst.suppressedUntilS = Math.max(rst.suppressedUntilS ?? 0, until);
-            }
-          }
-        }
+      if (this.suppressSite(g.uid, nowS, durationS, ground)) {
+        suppressedNames.push(SAM_CATALOG[g.type.id]!.name);
       }
     }
     return { suppressedCount: suppressedNames.length, suppressedNames };
@@ -873,8 +900,8 @@ export class SamDefenseDirector {
   }
 
   /**
-   * Model Soviet SAM operators detecting incoming anti-radiation missiles (BAe ALARM) inside 28 km
-   * and executing defensive EMCON radar blink (~55% probability per ARM exposure window for 25 s).
+   * Model Soviet SAM operators detecting incoming anti-radiation missiles (BAe ALARM) inside scaled radar range
+   * and executing defensive EMCON radar blink (~55% probability per ARM exposure window for 30-42 s).
    */
   stepArmBlink(
     armMissiles: ReadonlyArray<{ pos: Vec3; vel: Vec3 }>,
@@ -909,14 +936,16 @@ export class SamDefenseDirector {
       }
       if ((st.suppressedUntilS ?? 0) > timeS) continue;
 
+      const rdrPos = this.radarOriginOf(g, baseSpec, ground);
+      const detectRangeM = Math.min(40_000, Math.max(24_000, (baseSpec.radar.refRangeM ?? 28_000) * 0.62));
       let closingArm = false;
       for (const arm of armMissiles) {
-        const toSite = sub(g.pos, arm.pos);
+        const toSite = sub(rdrPos, arm.pos);
         const dist = length(toSite);
-        if (dist > 28_000 || dist < 100) continue;
+        if (dist > detectRangeM || dist < 100) continue;
         if (
           dot(scale(toSite, 1 / dist), normalize(arm.vel)) > 0.5
-          && (!los || lineOfSight(los, { x: g.pos.x, y: g.pos.y, z: g.pos.z + Math.max(4, g.type.sizeM[2]) }, arm.pos, { k: K_RADAR }).clear)
+          && (!los || lineOfSight(los, { x: rdrPos.x, y: rdrPos.y, z: rdrPos.z + Math.max(4, g.type.sizeM[2]) }, arm.pos, { k: K_RADAR }).clear)
         ) {
           closingArm = true;
           break;
@@ -930,40 +959,9 @@ export class SamDefenseDirector {
       st.armDetectS = (st.armDetectS ?? 0) + dt;
       if (st.armDetectS >= 4.5) {
         if (rng.chance(0.55)) {
-          const until = timeS + 25;
-          st.suppressedUntilS = Math.max(st.suppressedUntilS ?? 0, until);
-          st.lockS = 0;
-          st.locking = false;
-          st.lockedTargetId = null;
-          st.salvoQueued = 0;
-          st.salvoTargetId = null;
           st.iffHesitating = false;
           st.armDetectS = 0;
-          if (baseSpec.requiresRadarType) {
-            for (const r of ground) {
-              if (r.destroyed || r.type.id !== baseSpec.requiresRadarType) continue;
-              if (Math.hypot(r.pos.x - g.pos.x, r.pos.y - g.pos.y) < 3500) {
-                const rst = this.sites.get(r.uid);
-                if (!rst) {
-                  this.sites.set(r.uid, {
-                    uid: r.uid,
-                    spec: baseSpec,
-                    ammoLeft: 0,
-                    lockS: 0,
-                    cooldownS: 3,
-                    locking: false,
-                    lockedTargetId: null,
-                    salvoQueued: 0,
-                    salvoTargetId: null,
-                    salvoTimerS: 0,
-                    suppressedUntilS: until,
-                  });
-                } else {
-                  rst.suppressedUntilS = Math.max(rst.suppressedUntilS ?? 0, until);
-                }
-              }
-            }
-          }
+          this.suppressSite(g.uid, timeS, 30 + rng.next() * 12, ground);
         } else {
           // Wait out this ARM approach rather than re-rolling every tick
           st.armDetectS = -20;

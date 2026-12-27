@@ -509,8 +509,8 @@ export class CombatView {
     }
     const tr: Array<{ p: Vector3; size: number }> = [];
     for (const sh of eng.shells) {
-      if (!sh.tracer || tr.length >= 60) continue;
-      tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: 0.5 });
+      if (!sh.tracer || tr.length >= 120) continue;
+      tr.push({ p: toThree({ x: sh.pos.x + sh.vel.x * ahead, y: sh.pos.y + sh.vel.y * ahead, z: sh.pos.z + sh.vel.z * ahead }, new Vector3()), size: sh.rocketWarhead ? 1.15 : 0.5 });
     }
     this.tracers.set(tr, pxScale);
     this.dots.set(this.dotItems);

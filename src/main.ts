@@ -1585,6 +1585,7 @@ async function boot(): Promise<void> {
           rtbAirfieldId: fl.rtbAirfieldId,
           baseOps: fl.baseOps,
           casRole: fl.casRole,
+          seadOrder: fl.seadOrder,
         });
         // They have been up for a while, each for a time of its own.
         traffic?.enter(slotName(fl), flight, -600 * ((aiFlights.indexOf(fl) * 0.37) % 1));

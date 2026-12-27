@@ -99,6 +99,7 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
       playerDamage: tsr2.damage,
       playerAircraftId: tsr2.id,
       playerFuelCapacityKg: tsr2.mass.fuelCapacityKg,
+      hostileWeapons: weapons,
       hostilitiesOpen: true,
       seed: 1986,
     });
@@ -124,12 +125,16 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
       countermeasureLookup: (ac) => fitFor(ac.countermeasures, ac.id),
     });
     for (const fl of aiFlights) {
-      eng.addTarget(fl.data, fl.track, fl.s0, fl.team, { escortPlayer: fl.escortPlayer, weaponIdOverride: fl.weaponIdOverride });
+      eng.addTarget(fl.data, fl.track, fl.s0, fl.team, {
+        escortPlayer: fl.escortPlayer,
+        weaponIdOverride: fl.weaponIdOverride,
+        seadOrder: fl.seadOrder,
+      });
     }
     expect(eng.targets.some((t) => t.team === 'blue' && t.data.id === 'tsr2')).toBe(true);
     expect(eng.targets.some((t) => t.team === 'blue' && t.data.id === 'lightning-f6')).toBe(true);
 
-    // 4. Step 35 seconds of fixed-timestep flight + StrikePackageDirector + TacviewRecorder
+    // 4. Step up to 65 seconds of fixed-timestep flight + real BANSHEE BAe ALARM SEAD + StrikePackageDirector + TacviewRecorder
     const pkgDir = new StrikePackageDirector({
       packageNumber: pkg.packageNumber,
       packName: pkg.packName,
@@ -149,7 +154,8 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
 
     const ctrl = { ...neutralInput(), throttle: 0.82 };
     let magnumHeard = false;
-    const totalSteps = Math.round(35 / SIM_DT);
+    let alarmSeen = false;
+    const totalSteps = Math.round(85 / SIM_DT);
     const combatStride = 6; // step combat & sensors at 20 Hz while 6-DOF flight physics runs at full 120 Hz SIM_DT
     const combatDt = SIM_DT * combatStride;
     for (let step = 0; step < totalSteps; step++) {
@@ -157,6 +163,7 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
       if (step % combatStride !== 0) continue;
       eng.syncPlayer(sim.state, storesFx.rcsM2);
       eng.step(combatDt);
+      if (eng.missiles.some((m) => m.weapon.id === 'alarm')) alarmSeen = true;
       const res = pkgDir.step(sim.state.time, sim.state.pos, sim.state.data.groundSpeed, eng, eng.b.rng);
       if (res.callouts.some((c) => /MAGNUM/i.test(c.text))) magnumHeard = true;
       if (step % (combatStride * 20) === 0) {
@@ -167,11 +174,22 @@ describe('Headless Full-Sortie End-to-End Campaign Loop', () => {
           ground: eng.strike.ground.map((g) => ({ uid: g.uid, x: g.pos.x, y: g.pos.y, destroyed: g.destroyed, burning: Boolean(g.burning) })),
         });
       }
+      const supOrHit = eng.samDefense.activeSuppressionRemainingS(sim.state.time) > 0
+        || eng.strike.ground.some((g) => g.type.kind === 'ship' && (g.damage > 0 || g.destroyed));
+      if (step >= Math.round(35 / SIM_DT) && magnumHeard && alarmSeen && supOrHit) break;
     }
 
     expect(sim.state.crashed).toBeNull();
+    expect(alarmSeen).toBe(true);
     expect(magnumHeard).toBe(true);
-    expect(eng.samDefense.activeSuppressionRemainingS(sim.state.time)).toBeGreaterThan(80);
+    const seadLaunched = eng.targets
+      .filter((t) => t.sead)
+      .reduce((sum, t) => sum + (t.sead?.launchedCount ?? 0), 0);
+    expect(seadLaunched).toBeGreaterThan(0);
+    expect(
+      eng.samDefense.activeSuppressionRemainingS(sim.state.time) > 0
+      || eng.strike.ground.some((g) => g.type.kind === 'ship' && (g.damage > 0 || g.destroyed)),
+    ).toBe(true);
 
     // 5. Simulate sinking a Soviet warship & expending 2 ordnance stores, then finalize Tacview + Campaign Turn
     const liveShip = eng.strike.ground.find((g) => g.type.kind === 'ship' && !g.destroyed);

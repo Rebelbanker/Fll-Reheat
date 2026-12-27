@@ -851,18 +851,25 @@ export class NavalGunSystem {
     return new Set(this.activeRadarLockedMap.get(targetId));
   }
 
+  /** Fast check to skip per-target AAA cue queries when no gun battery has active locks, shells, or bursts. */
+  hasActiveFire(): boolean {
+    return this.projectiles.length > 0 || this.bursts.length > 0 || this.activeRadarLockedMap.size > 0;
+  }
+
   /**
    * Read-only query returning active hostile AAA/flak threats tracking or firing near `pos`.
-   * Used by friendly AI pilots (Wingman) to jink out-of-plane and exit lethal AAA/SPAAG envelopes.
+   * Used by friendly and Soviet AI pilots to jink out-of-plane and exit lethal AAA/SPAAG envelopes.
    */
-  activeAaaThreatsFor(targetId: string, pos: Vec3, ground: ReadonlyArray<GroundTarget>): AaaThreatCue[] {
+  activeAaaThreatsFor(targetId: string, pos: Vec3, ground: ReadonlyArray<GroundTarget>, team: 'blue' | 'red' = 'blue'): AaaThreatCue[] {
     const lockedSet = this.activeRadarLockedMap.get(targetId);
     const byUid = new Map<string, { gt: GroundTarget; radarLocked: boolean; underFire: boolean }>();
     const groundByUid = new Map<string, GroundTarget>();
     for (const g of ground) {
-      if (!g.destroyed && g.type.faction !== 'nato' && g.type.faction !== 'neutral') {
-        groundByUid.set(g.uid, g);
-      }
+      if (g.destroyed) continue;
+      const hostileGun = team === 'blue'
+        ? (g.type.faction !== 'nato' && g.type.faction !== 'neutral')
+        : g.type.faction === 'nato';
+      if (hostileGun) groundByUid.set(g.uid, g);
     }
 
     const ensureEntry = (gt: GroundTarget) => {
@@ -902,7 +909,9 @@ export class NavalGunSystem {
     }
 
     for (const p of this.projectiles) {
-      if (p.faction === 'nato' || p.targetOrdnanceId) continue;
+      if (p.targetOrdnanceId) continue;
+      const hostileProj = team === 'blue' ? p.faction !== 'nato' : p.faction === 'nato';
+      if (!hostileProj) continue;
       const gt = groundByUid.get(p.shipUid);
       if (!gt) continue;
       const toTgt = sub(pos, p.pos);

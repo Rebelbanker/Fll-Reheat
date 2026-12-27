@@ -757,7 +757,7 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   - Added ECM `burnThroughM` calculation in `threatRings.ts` with dashed-vs-solid inner rings on the TSR-2 HSD (`mfd.ts`), and `chaffCorridorAttenuation` in `observe.ts` integrated into `battlespace.ts` and `samSite.ts`.
 - **Consequences**: TSR-2 pilots gain complete BVR launch-to-impact awareness and visual ECM route margins; RAF Lightning escorts draw Soviet fighters cleanly away from the strike jet while staying survivable; AI BVR shot discipline matches real missile kinematics.
 
-## ADR-093: Olympus 22R SFC Calibration, Brayton-Cycle Engine Physics & Unified Fuel Planner
+## ADR-094: Olympus 22R SFC Calibration, Brayton-Cycle Engine Physics & Unified Fuel Planner
 - **Date**: 2026-12-27
 - **Context**: A review of TSR-2 propulsion and fuel burn found `sfcDry` (`0.635 lb/lbf/h`) and `sfcReheat` (`1.836`) tuned like a low-bypass turbofan rather than a straight Olympus 22R turbojet (~`0.80–0.85` dry / `~2.1` wet), flat subsonic `sfcMachFactor` below M0.9 with no part-throttle SFC hook, non-additive partial-reheat fuel flow, no sea-level compressor-case `P3` pressure cap, optimistic clean subsonic `cd0` / `inducedHard.fromCl = 0.3`, and three diverging cruise-burn formulas (`campaign/fuelPlan.ts` `1.48×` L/D hack vs `sim/ai/fuelPlan.ts` `0.004 kg/m` floor vs `mfd.ts` hardcoded constants vs live 6-DOF sim).
 - **Decision**:
@@ -766,7 +766,7 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   - Unified `src/campaign/fuelPlan.ts`, `src/sim/ai/fuelPlan.ts`, and `src/render/cockpit/mfd.ts` onto `estimateOptimalCruiseBurn()`.
 - **Consequences**: TSR-2 unrefueled combat radius aligns with historical specs (~750–780 NM clean w/ bay aux tank, ~575–595 NM internal bay strike, ~380–545 NM external ordnance), low-level dash pays realistic ram-drag and part-throttle penalties, and briefing planners, `Shift+N` skip burns, AI wingman Bingo/Joker calls, cockpit MPD range, and live 6-DOF fuel burn match 1:1.
 
-## ADR-094: Ground Effect, Transonic Aerodynamics, Asymmetric Drag/Windmilling, Auto-Rudder Trim & Ballistic Atmospheric Consistency
+## ADR-095: Ground Effect, Transonic Aerodynamics, Asymmetric Drag/Windmilling, Auto-Rudder Trim & Ballistic Atmospheric Consistency
 - **Date**: 2026-12-27
 - **Context**: Remaining flight-physics and ballistics gaps included missing ground effect near runways, constant roll/damping scalars across Mach, no transonic shock buffet, zero dead-engine windmilling drag, zero yaw moment from asymmetric external pylon drag or wing-tank leaks, no automatic rudder trim for players without rudder pedals in a semi-arcade sim, sea-level-only cannon shell drag with no wind drift, and ISA-only density/thrust in bombs, missiles, and DLZ flyouts.
 - **Decision**:
@@ -775,7 +775,7 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   - Propagated `deltaT` from `Simulation` → `Engagement` → `Strike`/`bombs.ts`, `combatGuns.ts`/`gun.ts`, `missileFlight.ts`, `dlz.ts`, and `samSite.ts`; added altitude `air.sigma` drag and crosswind drift to cannon shells (`stepShell`, `leadAim`), plus altitude nozzle vacuum pressure-thrust gain (mid-altitude-centered ~+6–8% from sea level to stratosphere) in `thrustAt()`.
 - **Consequences**: Landings and takeoffs feel cushioned near the tarmac, pushing through Mach 1 shakes the airframe without introducing unhistorical tuck on TSR-2, single-pylon loads and dead engines require realistic energy management while `assist` keeps coordinated flight accessible without rudder pedals, and March 1986 cold-air density and wind act consistently on aircraft, bombs, shells, and missiles.
 
-## ADR-095: TFR Radar Shadow/Rain Physics & Unified Negative-G / Push-Pull Pilot Physiology
+## ADR-096: TFR Radar Shadow/Rain Physics & Unified Negative-G / Push-Pull Pilot Physiology
 - **Date**: 2026-12-27
 - **Context**: `TerrainFollower` (`src/sim/tfr.ts`) and the MFD TFR scope previously sampled raw `groundHeight()` behind sharp ridges with no Ku-band rain attenuation or steep-bank antenna gimbal protection, while `stepGreyOut()` (`src/sim/gLoad.ts`) modeled only gradual positive-G greyout, duplicating negative-G redout ad-hoc inside `cockpitFx.ts` with no rapid-onset lag or push-pull tolerance loss.
 - **Decision**:
@@ -783,7 +783,7 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   - Added `createGPhysiology()` and `stepGPhysiology()` in `src/sim/gLoad.ts` modeling positive-G rapid-onset sensitivity, negative-G redout (`-1.5 G` to `-3.2 G`), and the push-pull effect (up to `1.8 G` +G tolerance penalty after negative-G unloading), wired into `src/main.ts` and `src/ui/cockpitFx.ts`.
 - **Consequences**: Low-level TFR runs in heavy weather or across sharp ridges require realistic vigilance instead of X-ray terrain peeking, and pushing over ridges before pulling up carries genuine physiological G-strain.
 
-## ADR-096: AAA, CIWS & Naval Flak Aerodynamic Shell Drag and Wind-Compensated Lead
+## ADR-097: AAA, CIWS & Naval Flak Aerodynamic Shell Drag and Wind-Compensated Lead
 - **Date**: 2026-12-27
 - **Context**: Ground AAA (`ZSU-23-4`, `ZU-23`, `M163 VADS`), CIWS (`AK-630`), and naval DP flak (`AK-130`, `AK-100`, `SM-5-1`, `AK-726`, `AK-725`, `ZIF-31B`, `V-11`, `2M-3M`) previously integrated projectiles in a vacuum (`pos += vel * dt; vel.z -= 9.81 * dt`) with a vacuum 2-pass lead solver, unrealistically keeping light 20–30 mm rounds at muzzle velocity out to max range and letting straight-line flight feel indistinguishable from maneuvering against gunfire.
 - **Decision**:
@@ -792,7 +792,7 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   - Wired `windAt`, `deltaT`, and `timeS` from `src/app/frameLoop.ts` into `navalGuns.step()`.
 - **Consequences**: Light 20–30 mm AAA/CIWS shells shed kinetic energy rapidly beyond 1.5–2 km while heavy 100–130 mm DP shells retain velocity cleanly; longer time-of-flight makes gentle jinking effective at defeating medium-range gunfire while directors still track steady flight paths accurately.
 
-## ADR-097: The Game Is Named Full Reheat
+## ADR-098: The Game Is Named Full Reheat
 - **Date**: 2026-12-27
 - **Context**: Alex: "Full Reheat is the name of the game." The working title was Strike Fighters 2 Modern, and "Strike Fighters" belongs to Third Wire Productions.
 - **Decision**: The game is a modern Cold War sim with an RAF fast jets "what if" theme that is built to take Strike Fighters 2 mods. Use Full Reheat wherever the game names itself; the playable is `Play-Full-Reheat.html`. "Strike Fighters 2" and "SF2" stay only where they mean the other game: its mods, key layout and difficulty style.

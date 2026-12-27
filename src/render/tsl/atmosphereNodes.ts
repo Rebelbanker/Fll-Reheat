@@ -285,7 +285,7 @@ const lowSunNode = (): TslVal => max(smoothstep(0.05, 0.5, atmoUniforms.skyLight
 /** 1 for far rays that graze the visible horizon (`dirY`: height of the unit view ray). */
 const hazeGrazeNode = (dirY: TslVal, distM: TslVal, camAltM: TslVal): TslVal => {
   const dip = sqrt(max(camAltM, 0.0).mul(2.0).div(PLANET_RADIUS_M));
-  return float(1.0).sub(smoothstep(0.0, 0.012, dirY.negate().sub(dip))).mul(smoothstep(8000.0, 30000.0, distM));
+  return float(1.0).sub(smoothstep(0.0, 0.028, dirY.negate().sub(dip))).mul(smoothstep(8000.0, 30000.0, distM));
 };
 
 /**
@@ -320,7 +320,7 @@ export const hazeSkyAtHorizonNode = Fn(([viewDir, distM, camAltM]: [TslVal, TslV
 export const evalValleyMistNode = Fn(([worldXZ, viewDir, distM, camAltM, targetAltM, skyAtHorizon]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
   const lowBand = hazeMeanScaleNode(camAltM, targetAltM, float(95.0));
   const nearGate = smoothstep(220.0, 2400.0, distM);
-  const wxBoost = float(0.22)
+  const wxBoost = float(0.15)
     .add(atmoUniforms.wet.mul(0.45))
     .add(atmoUniforms.overcast.mul(0.26))
     .add(atmoUniforms.skyLight.y.mul(0.32))
@@ -337,10 +337,8 @@ export const evalValleyMistNode = Fn(([worldXZ, viewDir, distM, camAltM, targetA
   const mistBase = mix(atmoUniforms.horizon, vec3(0.80, 0.87, 0.94), 0.32);
   const sunAlign = pow(max(dot(normalize(viewDir), normalize(atmoUniforms.sunDir)), 0.0), 4.0);
   const mistCol = mistBase.add(atmoUniforms.sunTint.mul(sunAlign).mul(0.30).mul(atmoUniforms.sunStrength));
-  // At dusk, dawn and night the mist is lit by the dim twilight sky, not the daytime pale blue-white above: a fixed pale mist over the low land and
-  // the sea made a bright grey band right under the dark red horizon sky (the Mac pictures of 2026-12-16, views at tod 18.2 and 5.9). So the
-  // mist takes the sky's own colour just above the horizon in that direction when the sun is low.
-  return vec4(mix(mistCol, skyAtHorizon, lowSunNode().mul(atmoUniforms.skyMatch)), mistAlpha);
+  // Smoothly tie horizon/valley mist toward the sky horizon radiance in both twilight and clear-day distance so no bright beige ribbon forms at sea.
+  return vec4(mix(mistCol, skyAtHorizon, max(lowSunNode(), float(0.45)).mul(atmoUniforms.skyMatch)), mistAlpha);
 });
 
 /**

@@ -397,9 +397,9 @@ export class WorldBuildings {
     const cornerBoard = step(wallHalf.sub(0.16), abs(wallU)).mul(isIron).mul(float(1.0).sub(isLarge));
     // Dark under the eaves of a house and under the coping of a flat roof.
     const underRoof = mix(1.0, 0.62, smoothstep(0.55, 0.0, bldMeta.y.mul(float(0.655)).sub(wallV).abs()).mul(step(bldY01, 0.66)));
-    const ironAtlas = mix(vec3(1.0), clamp(archIronCol.div(0.78), vec3(0.60), vec3(1.38)), hasArch);
-    const sidingAtlas = mix(vec3(1.0), clamp(archSidingCol.div(0.82), vec3(0.65), vec3(1.32)), hasArch);
-    const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(0.76), vec3(0.60), vec3(1.35)), hasArch);
+    const ironAtlas = mix(vec3(1.0), clamp(archIronCol.div(vec3(0.579, 0.606, 0.614)), vec3(0.60), vec3(1.38)), hasArch);
+    const sidingAtlas = mix(vec3(1.0), clamp(archSidingCol.div(vec3(0.667, 0.674, 0.637)), vec3(0.65), vec3(1.32)), hasArch);
+    const concAtlas = mix(vec3(1.0), clamp(archConcCol.div(vec3(0.558, 0.554, 0.507)), vec3(0.60), vec3(1.35)), hasArch);
     const resAtlas = mix(sidingAtlas, ironAtlas, isIron);
     const wallCol = mix(mix(resWall.mul(resAtlas), vec3(0.40, 0.40, 0.385), cornerBoard), comWall.mul(concAtlas), isLarge)
       .mul(float(1.0).add(ironRib))
@@ -414,7 +414,7 @@ export class WorldBuildings {
     const roofLuma = dot(instCol, vec3(0.299, 0.587, 0.114));
     const roofMuted = mix(vec3(roofLuma), instCol, 1.08).max(0.01).mul(0.50);
     const rib = sin(bldLocalM.x.mul(18.0)).mul(0.055).mul(isPitchedRoof);
-    const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(0.74), vec3(0.60), vec3(1.38)).mul(mix(0.85, 1.08, archRoofDet.a)), hasArch);
+    const roofAtlas = mix(vec3(1.0), clamp(archRoofCol.div(vec3(0.515, 0.540, 0.543)), vec3(0.60), vec3(1.38)).mul(mix(0.85, 1.08, archRoofDet.a)), hasArch);
     const pitchedRoofCol = roofMuted.mul(roofAtlas).mul(float(1.0).add(rib)).mul(mix(0.86, 1.06, gnoise2Node(bldLocalM.xz.div(4.5).add(bldSeed.mul(17.0)))));
 
     // Flat tar/EPDM/gravel decks with rooftop HVAC/skylight details inside recessed rim; concrete parapet rim above y = 0.975

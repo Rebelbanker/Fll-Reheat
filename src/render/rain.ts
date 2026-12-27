@@ -1,7 +1,7 @@
 import { BufferAttribute, Color, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Vector3, Vector4 } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
-  attribute, cameraPosition, clamp, cross, float, Fn, If, length, mix, mod, modelViewMatrix, normalize, positionGeometry, smoothstep, uniform,
+  attribute, cameraPosition, clamp, cross, float, Fn, fract, If, length, mix, mod, modelViewMatrix, normalize, positionGeometry, smoothstep, uniform,
   varying, vec2, vec3, vec4, cameraProjectionMatrix,
 } from 'three/tsl';
 
@@ -55,8 +55,8 @@ export class Rain {
     const vAlpha = varying(float(0.0), 'vRainAlpha');
 
     const vCorner = varying(corner, 'vRainCorner');
-    // A snowflake is a soft round spot (drawn out along its path), a raindrop a plain streak.
-    const spot = float(1.0).sub(smoothstep(0.25, 1.0, length(vec2(vCorner.x.mul(2.0).sub(1.0), vCorner.y))));
+    // A snowflake is a soft feather-edged flake, a raindrop a crisp thin streak.
+    const spot = float(1.0).sub(smoothstep(0.08, 1.0, length(vec2(vCorner.x.mul(2.0).sub(1.0), vCorner.y))));
 
     const vertNode = Fn(() => {
       const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar();
@@ -68,25 +68,30 @@ export class Rain {
         const speed = length(this.uVel);
         const dir = this.uVel.div(speed.max(0.001));
         const rawLen = speed.mul(this.uParam.z).min(this.uParam.w);
-        // Parked snow forms plump drifting flakes rather than long rain streaks; at jet speed flakes stream past the canopy cleanly
+        const flakeVar = mix(float(0.48), float(1.15), fract(seedAttr.w.mul(23.7)));
+        // Parked snow forms delicate drifting flakes rather than large bright disks; at jet speed flakes stream cleanly
         const snowSlow = float(1.0).sub(smoothstep(12.0, 55.0, speed));
-        const len = mix(rawLen, rawLen.mul(0.20).max(0.035), this.uSnow.mul(snowSlow));
+        const len = mix(rawLen, rawLen.mul(0.18).max(0.024).mul(flakeVar), this.uSnow.mul(snowSlow));
         const dist = length(rel);
         const head = rel;
         const tail = rel.sub(dir.mul(len));
         const side = normalize(cross(dir, rel).add(vec3(0.0001)));
         const width = dist
           .mul(this.uParam.y)
-          .mul(float(1.1).add(this.uWisp.mul(0.85)).add(this.uSnow.mul(1.9)))
-          .max(mix(float(0.018), float(0.055), this.uSnow))
+          .mul(float(1.1).add(this.uWisp.mul(0.85)).add(this.uSnow.mul(0.85)))
+          .mul(mix(float(1.0), flakeVar, this.uSnow))
+          .max(mix(float(0.018), float(0.022), this.uSnow))
           .toVar();
         const p = mix(head, tail, corner.x).add(side.mul(corner.y).mul(width).mul(0.5));
         const mv = modelViewMatrix.mul(vec4(cameraPosition.add(p), 1.0));
         clipOut.assign(cameraProjectionMatrix.mul(mv));
         const thin = clamp(float(0.018).div(width.max(0.018)), 0.35, 1.0);
+        const nearFade = smoothstep(2.2, 8.5, dist);
+        const snowAlphaFade = mix(float(1.0), mix(float(0.55), float(1.0), flakeVar).mul(nearFade), this.uSnow);
         alphaOut.assign(
           float(1.0).sub(corner.x.mul(mix(float(0.8), float(0.45), this.uSnow)))
-            .mul(mix(mix(thin, float(0.65), this.uWisp), float(0.82), this.uSnow))
+            .mul(mix(mix(thin, float(0.65), this.uWisp), float(0.56), this.uSnow))
+            .mul(snowAlphaFade)
             .mul(float(1.0).sub(smoothstep(25.0, 48.0, dist)))
             .mul(float(0.35).add(this.uParam.x.mul(0.65))),
         );
@@ -101,7 +106,7 @@ export class Rain {
       fog: false,
       vertexNode: vertNode,
       colorNode: this.uColour,
-      opacityNode: vAlpha.mul(mix(float(1.0), spot, this.uSnow)).mul(mix(mix(float(0.55), float(0.92), this.uSnow), float(0.20), this.uWisp)),
+      opacityNode: vAlpha.mul(mix(float(1.0), spot, this.uSnow)).mul(mix(mix(float(0.55), float(0.72), this.uSnow), float(0.20), this.uWisp)),
       alphaTest: 0.005,
     });
     // Keep corner/positionGeometry referenced cleanly
@@ -140,7 +145,7 @@ export class Rain {
     this.uParam.value.set(active, pixelRad, EXPOSURE_S, MAX_STREAK_M);
     this.uWisp.value = Math.max(0, Math.min(1, wisp));
     this.uSnow.value = sf;
-    const bright = Math.min(1.2, light * (1 + wisp * 0.25 + sf * 0.14));
+    const bright = Math.min(1.05, Math.max(0.20, light * (0.85 + wisp * 0.20)));
     const rTint = 0.78 + sf * 0.17;
     const gTint = 0.82 + sf * 0.15;
     const bTint = 0.90 + sf * 0.10;
