@@ -74,7 +74,7 @@ Everything else (aerodynamic tables, engine lapse, gear springs, control gains, 
 | What | Detail |
 | --- | --- |
 | Files | `Aircraft/TSR2/model/` (`base.obj`, `base.mtl`, PBR texture maps) and `Aircraft/TSR2/textures/` (the same maps), supplied by Alex. |
-| Origin and licence | **Not yet recorded.** The files do not say who made them or under what terms. Alex to confirm the source (for example the artist, the website or the AI tool used) and that the model may be redistributed with a freeware release, then this entry gets completed. Until then the project cannot claim a licence for the model. |
+| Origin and licence | Supplied by Alex, who confirmed on 2026-12-28 that it may be shared with the game. Who made it is not recorded in the files. It is a placeholder and will be replaced by a model made for this project. |
 | What we did to it | `tools/model/obj_to_glb.py` converts it to `content/aircraft/tsr2/tsr2.glb` (one compact file). The shape and textures are unchanged; the paint map is re-saved as JPEG and the three maps are packed into the GLB. Scale, turn and position are set in `aircraft.json` ("visual"). |
 
 ### Wingtip AIM-9L Sidewinders (Build 12)
