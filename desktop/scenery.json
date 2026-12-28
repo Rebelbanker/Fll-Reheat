@@ -1,26 +1,71 @@
 {
-  "version": "1",
+  "version": "scenery-1",
   "base": "https://github.com/Rebelbanker/Full-Reheat/releases/download/scenery-1/",
   "parts": [
     {
-      "file": "d10_00.tgz",
-      "size": 150727711,
-      "sha256": "ea4f3626d62aa380ed0a5e8ad3862dd508d703d815b388d74fa82ee6c1e84692"
+      "file": "iceland-01.tgz",
+      "size": 150777880,
+      "sha256": "7c22b4d24a077b3b9d17ebb204c126a8a1cec08a600efdbf274876bb11124feb"
     },
     {
-      "file": "d10_01.tgz",
-      "size": 158929535,
-      "sha256": "033112d35bf2abc26eef77c98f8abdb188052de9f0687eea853406143dd768ba"
+      "file": "iceland-02.tgz",
+      "size": 150619228,
+      "sha256": "fb5d0619bf54150c9b084f525af8dcf2ef1e3f1ea9e2ac7f1ccf68ed65569de1"
     },
     {
-      "file": "d10_02.tgz",
-      "size": 169944469,
-      "sha256": "a8aab49779665a51828209bbe30b491244656bd3a71ffe0b5f59d8b05e3376c3"
+      "file": "iceland-03.tgz",
+      "size": 150717458,
+      "sha256": "9cbab90f76bf72aad8ff56d7c211030073da4f3d08d3e032d060665e65e61e35"
     },
     {
-      "file": "oslo.tgz",
-      "size": 220479296,
-      "sha256": "0bf0c35aba921b9503c949f523f69e530497f3c360aae8c73f3510bf9d75fcd4"
+      "file": "iceland-04.tgz",
+      "size": 151078584,
+      "sha256": "d272ae6206c01effdb953231a621c4ff8b4fca55b0509c37a80fba172680e33e"
+    },
+    {
+      "file": "iceland-05.tgz",
+      "size": 151193478,
+      "sha256": "1d49c93fee60caa21b79d313ce50273ebce08e541ddaaf5ee71b1ed19f1039fc"
+    },
+    {
+      "file": "iceland-06.tgz",
+      "size": 150813444,
+      "sha256": "35ce462e547af40e130b97c0a389a78acbc30cbeea9cfa65acfbfc9c5469b1c6"
+    },
+    {
+      "file": "iceland-07.tgz",
+      "size": 150706441,
+      "sha256": "94728e95b1af5f423ee63bba9ff9060f58a6bd0211bd597576a4656a708fbaf1"
+    },
+    {
+      "file": "iceland-08.tgz",
+      "size": 150592135,
+      "sha256": "671c7cf0f957872575d15e6f296bc4c24e2db11a736f784b21974f6feef51607"
+    },
+    {
+      "file": "iceland-09.tgz",
+      "size": 153834631,
+      "sha256": "b39ef2c08d106fa8bdabbe9a178a942d23902f7db71f92ec440920c05c764247"
+    },
+    {
+      "file": "iceland-10.tgz",
+      "size": 151898613,
+      "sha256": "eadc4ff905d130a8af31ca4439c070a2da0dd3cb1cbff2521187fc66acc65986"
+    },
+    {
+      "file": "iceland-11.tgz",
+      "size": 39028944,
+      "sha256": "0a602bcaa3793ac3b62c5c2bdef44f5555fe8028a8217ba6eb89acaa8e6cc332"
+    },
+    {
+      "file": "oslo-01.tgz",
+      "size": 152481148,
+      "sha256": "bfb03758d1b3441a3ee0b106cee9a39407377a4b135aad5e6be9bde35b883763"
+    },
+    {
+      "file": "oslo-02.tgz",
+      "size": 66962421,
+      "sha256": "3ed5d7a43cdefa4da6806e6b5c739a0bf7e6a08a91f3512341d7edec31b5e6c9"
     }
   ]
 }
