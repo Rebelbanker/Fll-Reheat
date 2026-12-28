@@ -45,8 +45,8 @@ const { base, parts } = JSON.parse(readFileSync(join(import.meta.dirname, 'scene
 const published = (await fetch(base + parts[0].file, { method: 'HEAD' })).ok;
 if (!published) console.log('NOT CHECKED: the scenery download, because its release is not public yet.');
 
-async function session(name, env, match, look) {
-  const child = spawn(exe, [`--remote-debugging-port=${PORT}`], { env: { ...process.env, ...env }, stdio: 'inherit' });
+async function session(name, env, match, look, flags = []) {
+  const child = spawn(exe, [`--remote-debugging-port=${PORT}`, ...flags], { env: { ...process.env, ...env }, stdio: 'inherit' });
   try {
     let browser;
     for (let i = 0; !browser; i++) {
@@ -77,16 +77,19 @@ await session('start', {}, 'start.html', async (page) => {
   console.log('Scenery:', await page.$eval('#text', (b) => b.textContent));
 });
 
-// Low graphics: these machines have no real graphics card, so this checks that the game loads and flies, not how fast or how pretty.
-await session('game', { FULL_REHEAT_TEST: '?menu=0&gfx=low' }, 'fullreheat://game/', async (page) => {
-  console.log('WebGPU offered:', await page.evaluate(() => Boolean(navigator.gpu)));
-  await page.waitForFunction(() => Boolean(window.__sf2), { timeout: 280_000 });
+// GitHub's machines have no graphics card, and drawing WebGPU on the processor takes minutes a frame. So the game is drawn here with the
+// software WebGL that the project's other picture checks use. It shows that the installed game loads, flies and draws, not how it looks or
+// how fast it runs on a real card: try that on a real computer before a release.
+const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=WebGPU'];
+await session('game', { FULL_REHEAT_TEST: '?menu=0&gfx=low&demo=takeoff' }, 'fullreheat://game/', async (page) => {
+  await page.evaluate(() => { window.smokeErrors = []; window.addEventListener('error', (e) => window.smokeErrors.push(e.message)); });
+  await page.waitForFunction(() => window.__sf2?.ready, { timeout: 240_000, polling: 1000 });
   const first = await page.evaluate(() => ({ frames: window.__sf2.frames, t: window.__sf2.state().time }));
   await page.waitForFunction((f) => window.__sf2.frames > f.frames + 5 && window.__sf2.state().time > f.t, { timeout: 200_000, polling: 1000 }, first);
-  console.log('The game runs:', await page.evaluate(() => JSON.stringify({ frames: window.__sf2.frames, seconds: window.__sf2.state().time })));
+  console.log('The game runs:', await page.evaluate(() => JSON.stringify({ frames: window.__sf2.frames, seconds: window.__sf2.state().time, errors: window.smokeErrors })));
   if (published) for (const f of ['world/index.js', 'world/mat/snow-v2_a7.js', 'packs/oslo-1986/world/index.js']) {
     const status = await page.evaluate((u) => fetch(u).then((r) => r.status), f);
     if (status !== 200) throw new Error(`${f} is not in the scenery (${status})`);
   }
-});
+}, SOFTWARE);
 process.exit(0);
