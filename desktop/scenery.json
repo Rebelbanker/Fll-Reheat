@@ -1,0 +1,26 @@
+{
+  "version": "1",
+  "base": "https://github.com/Rebelbanker/Full-Reheat/releases/download/scenery-1/",
+  "parts": [
+    {
+      "file": "d10_00.tgz",
+      "size": 150727711,
+      "sha256": "ea4f3626d62aa380ed0a5e8ad3862dd508d703d815b388d74fa82ee6c1e84692"
+    },
+    {
+      "file": "d10_01.tgz",
+      "size": 158929535,
+      "sha256": "033112d35bf2abc26eef77c98f8abdb188052de9f0687eea853406143dd768ba"
+    },
+    {
+      "file": "d10_02.tgz",
+      "size": 169944469,
+      "sha256": "a8aab49779665a51828209bbe30b491244656bd3a71ffe0b5f59d8b05e3376c3"
+    },
+    {
+      "file": "oslo.tgz",
+      "size": 220479296,
+      "sha256": "0bf0c35aba921b9503c949f523f69e530497f3c360aae8c73f3510bf9d75fcd4"
+    }
+  ]
+}

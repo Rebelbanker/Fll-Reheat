@@ -7,7 +7,13 @@ A freeware, open-source, browser-based modern sim of 1986 Cold War air combat wi
 
 ---
 
-## Just play it (no install)
+## Mac and Windows apps
+
+A proper app with nothing else to install: open it, press **Fly**, and let it fetch the full Iceland scenery once. How to build it: [`desktop/README.md`](desktop/README.md).
+
+---
+
+## Just play it in a browser (no install)
 
 Double-click **`Play-Full-Reheat.html`** (about 80 MB) or launch **`Play-Full-Reheat.exe`** on Windows. The game, 3D aircraft, cockpit, Web Audio sound synthesis, WebGPU/WebGL shaders, and built-in Keflavík terrain are self-contained inside that single HTML file — no server and no internet connection required. Click the view once to capture keyboard focus, then press `H` at any time for Controls, Joystick axis/button mapping, and Graphics/Realism settings. Rebuild the offline bundle after any code change with `npm run play`.
 

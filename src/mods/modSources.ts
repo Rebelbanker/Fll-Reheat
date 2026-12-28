@@ -155,7 +155,7 @@ function unpack(zipName: string, bytes: Uint8Array): ModFolder[] {
 }
 
 async function readServer(): Promise<ModFolder[]> {
-  if (!/^https?:$/.test(location.protocol)) return [];
+  if (!/^(https?|fullreheat):$/.test(location.protocol)) return []; // fullreheat: is the desktop app (desktop/main.cjs)
   const list = await fetch('mods/index.json', { cache: 'no-store' }).then((r) => (r.ok && /json/.test(r.headers.get('content-type') ?? '') ? r.json() : null), () => null) as { files?: Array<{ path: string; size: number }> } | null;
   const files = (list?.files ?? []).flatMap((f) => {
     const path = cleanPath(String(f.path));

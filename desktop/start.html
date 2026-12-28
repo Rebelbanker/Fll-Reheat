@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Full Reheat</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { height: 100vh; display: grid; grid-template-columns: 450px 1fr; background: #10161d; color: #e9e4d6; font: 15px/1.5 system-ui, sans-serif; user-select: none; overflow: hidden; }
+  img { width: 450px; height: 600px; object-fit: cover; display: block; }
+  main { padding: 44px 40px 28px; display: flex; flex-direction: column; }
+  h1 { font-size: 24px; line-height: 1.25; }
+  .lead { color: #b5bbc0; margin: 6px 0 26px; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #ffd27a; outline-offset: 3px; }
+  #fly { width: 100%; padding: 15px; border-radius: 6px; background: #d9731f; color: #150b03; font-size: 20px; font-weight: 700; }
+  #fly:hover { background: #ee8731; }
+  section { margin-top: 26px; }
+  h2 { font-size: 15px; margin-bottom: 4px; }
+  #text { color: #b5bbc0; min-height: 68px; }
+  #get { margin-top: 12px; padding: 9px 16px; border-radius: 6px; background: #2b3946; }
+  #get:hover { background: #394b5b; }
+  progress { width: 100%; height: 8px; margin-top: 12px; accent-color: #d9731f; }
+  [hidden] { display: none !important; }
+  footer { margin-top: auto; display: flex; gap: 18px; align-items: baseline; }
+  footer button, #version { white-space: nowrap; }
+  footer button { background: none; padding: 0; color: #d6c49a; text-decoration: underline; text-underline-offset: 3px; }
+  #version { margin-left: auto; color: #7f8a93; font-size: 13px; }
+</style>
+<img src="start.jpg" alt="Full Reheat: a camouflaged TSR-2 low over the Icelandic coast">
+<main>
+  <h1>Iceland, March 1986</h1>
+  <p class="lead">In the game, press H at any time for the controls.</p>
+  <button id="fly" autofocus>Fly</button>
+  <section>
+    <h2 id="head"></h2>
+    <p id="text" role="status"></p>
+    <progress id="bar" hidden></progress>
+    <button id="get"></button>
+  </section>
+  <footer>
+    <button data-do="manual">Manual</button>
+    <button data-do="mods">Mods folder</button>
+    <button data-do="help">Get help</button>
+    <span id="version"></span>
+  </footer>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const gb = (n) => (n / 1e9).toFixed(1);
+  let next = 'scenery';
+  function show(s) {
+    $('version').textContent = `Version ${s.version}`;
+    const begun = s.have > 0;
+    $('head').textContent = s.ready ? 'Full scenery installed' : s.busy ? 'Downloading the full scenery' : 'Get the full scenery';
+    $('text').textContent = s.ready ? 'All of Iceland and the Oslo theatre are ready.'
+      : s.problem ? s.problem
+      : s.busy ? `${gb(s.have)} of ${gb(s.total)} GB. You can fly around Keflavik while you wait.`
+      : begun ? `${gb(s.have)} of ${gb(s.total)} GB downloaded so far.`
+      : `Without it you fly around Keflavik only. A one-time ${gb(s.total)} GB download adds all of Iceland and the Oslo theatre.`;
+    $('bar').hidden = s.ready || !(s.busy || begun);
+    $('bar').max = s.total; $('bar').value = s.have;
+    $('get').hidden = s.ready;
+    $('get').textContent = s.busy ? 'Pause' : begun ? 'Continue' : 'Download';
+    next = s.busy ? 'pause' : 'scenery';
+  }
+  $('fly').onclick = () => app.do('fly');
+  $('get').onclick = () => app.do(next);
+  for (const b of document.querySelectorAll('[data-do]')) b.onclick = () => app.do(b.dataset.do);
+  app.onState(show);
+  app.state().then(show);
+</script>
+</html>

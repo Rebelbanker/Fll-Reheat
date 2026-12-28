@@ -15,3 +15,5 @@ assets/src/
 # Leftover copies made by merge and patch tools
 *.orig
 *.rej
+# The desktop app's installers (desktop/, npm run dist:mac / dist:win)
+/desktop/release/

@@ -1,0 +1,50 @@
+name: Mac and Windows apps
+
+# Builds the installers, opens each one on a real Mac and a real Windows machine, and keeps them for download on the run's page.
+# To give them to players, attach them to a release (see desktop/README.md).
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: ['desktop-app']
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, kind: mac, file: Full-Reheat-Mac.dmg }
+          - { os: windows-latest, kind: win, file: Full-Reheat-Windows-Setup.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npm run dist:${{ matrix.kind }}
+        working-directory: desktop
+      - name: Install it and open the game
+        run: node desktop/smoke.mjs ${{ matrix.kind }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.kind }}
+          path: |
+            desktop/release/${{ matrix.file }}
+            desktop/release/smoke-*.png
+          if-no-files-found: warn

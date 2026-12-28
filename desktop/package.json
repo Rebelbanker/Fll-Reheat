@@ -1,0 +1,24 @@
+{
+  "name": "full-reheat-desktop",
+  "productName": "Full Reheat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Full Reheat: a modern sim of 1986 Cold War air combat.",
+  "author": "Alex Jones",
+  "license": "MIT",
+  "homepage": "https://github.com/Rebelbanker/Full-Reheat",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test scenery.test.cjs",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "tar": "^8.2.3"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

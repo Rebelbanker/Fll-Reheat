@@ -1,0 +1,49 @@
+# Installers for people who just want to fly. Run from desktop/ after `npm run build` in the folder above.
+appId: com.fullreheat.game
+productName: Full Reheat
+directories:
+  output: release
+files:
+  - main.cjs
+  - scenery.cjs
+  - scenery.json
+  - preload.cjs
+  - start.html
+  - start.jpg
+  - package.json
+extraResources:
+  - from: ../dist
+    to: game
+  - from: ../tsr2manual.html
+    to: tsr2manual.html
+  - from: ../LICENSE
+    to: LICENSE.txt
+  - from: ../ATTRIBUTION.md
+    to: ATTRIBUTION.md
+electronLanguages: [en, en-US]
+mac:
+  category: public.app-category.simulation-games
+  icon: build/icon.png
+  target:
+    - target: dmg
+      arch: [universal]
+  # No Apple certificate yet: signed "ad hoc" so Apple-silicon Macs will run it. With a Developer ID, remove these three lines.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+dmg:
+  title: Full Reheat
+  artifactName: Full-Reheat-Mac.dmg
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  runAfterFinish: true
+  artifactName: Full-Reheat-Windows-Setup.exe
+  # The scenery and the saved games live in the player's own folder and survive an update.
+  deleteAppDataOnUninstall: false
