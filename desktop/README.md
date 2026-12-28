@@ -23,7 +23,7 @@ npm run dist:win                 # on Windows:   release/Full-Reheat-Windows-Set
 
 ## Publish
 
-Download the two installers from the workflow run's page, make a GitHub release (a pre-release while this is a beta), attach them, and use
+`publish.sh` did this for the first beta: double-clicked on the Mac beside the release files, it signs in once and uploads everything. By hand: download the two installers from the workflow run's page, make a GitHub release (a pre-release while this is a beta), attach them, and use
 `RELEASE.md` as its text. The scenery release named in `scenery.json` must be public first.
 
 ## The scenery
