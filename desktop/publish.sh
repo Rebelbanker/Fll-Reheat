@@ -44,7 +44,7 @@ done
 echo "  yes"
 
 echo; echo "3 of 3  Mac and Windows apps"
-[ -f "2 app/Full-Reheat-Windows-Setup.exe" ] || gh run download $RUN -R $R -n win -D "2 app" || stop "Could not fetch the Windows installer."
+[ -f "2 app/Full-Reheat-Windows-Setup.exe" ] || { t=$(mktemp -d ./.windows.XXXXXX) && gh run download $RUN -R $R -n win -D "$t" && mv "$t/Full-Reheat-Windows-Setup.exe" "2 app/"; } || stop "Could not fetch the Windows installer."
 make_release $APP desktop-app "Full Reheat 0.1.0 beta" "app text.txt" || stop "Could not start the app release."
 for f in "2 app/Full-Reheat-Mac.dmg" "2 app/Full-Reheat-Windows-Setup.exe"; do send $APP "$f" || stop "Could not send $(basename "$f"). Check the internet connection."; done
 gh release edit $APP -R $R --draft=false --prerelease >/dev/null || stop "Could not publish the apps."
