@@ -1,5 +1,5 @@
 import type { AircraftSpec } from './aircraft';
-import { alphaForLift, dampMachScale, flapEffect, liftCoefficient, rollMachScale } from './aero';
+import { alphaForLift, dampMachScale, flapEffect, liftCoefficient, rollMachScale, rudderMachScale } from './aero';
 import { DEG, G0, clamp, lerp, smoothstep } from './vec';
 import { lookup, type Table } from './tables';
 
@@ -15,6 +15,11 @@ import { lookup, type Table } from './tables';
 
 /** Lowest angle of attack the assist will command (negative-g and push-over limit). */
 const ALPHA_MIN = -20 * DEG;
+
+/** Share of the gain at which the automatic rudder trim would start to swing the nose by itself: low enough to stay calm with slow actuators and heavy stores. */
+const RUDDER_TRIM_MARGIN = 0.2;
+/** Fastest the rudder trim ever works, radians of rudder per second for each radian of sideslip. */
+const RUDDER_TRIM_MAX = 1.4;
 
 /** Load-factor reference against cos(bank) below 60 degrees of bank (above that it is 1 / cos(bank)). */
 const BANK_FACTOR: Table = [[-1, 0], [-0.5, 0], [0, 1], [0.5, 2]];
@@ -121,6 +126,26 @@ export interface SurfaceCommand {
 /** The angle of attack (radians) the flight computer allows on a clean wing. In full-envelope mode a stick held well back gets a few degrees more. */
 const alphaLimit = (spec: AircraftSpec, input: ControlInput): number =>
   (spec.assist.alphaLimitDeg + (input.fullEnvelope ? (spec.aero.highAlpha?.fullEnvelopeExtraDeg ?? 0) * smoothstep(0.5, 0.95, input.pitch) : 0)) * DEG;
+
+/**
+ * How fast the automatic rudder trim may work. An integrator on sideslip takes damping out of the nose's side-to-side swing, and a slow or
+ * heavy jet has little to spare: above (yaw damping x yaw stiffness / rudder power) the swing grows by itself, whatever the pilot does.
+ * So the gain follows that limit for the present speed, height and weight.
+ */
+export function rudderTrimGain(spec: AircraftSpec, fd: Pick<FlightData, 'tas' | 'mach' | 'qbar' | 'massKg'>): number {
+  const a = spec.aero;
+  const as = spec.assist;
+  const g = spec.geometry;
+  const V = Math.max(fd.tas, 20);
+  const izz = spec.mass.inertiaKgM2.izz * Math.max(0.4, fd.massKg / spec.mass.referenceMassKg);
+  const qS = fd.qbar * g.wingAreaM2;
+  const rudder = Math.max(0.005, Math.abs(a.cnDeltaRPerRad) * rudderMachScale(fd.mach));
+  const swing = (qS * g.spanM) / izz;
+  const damping =
+    swing * ((Math.abs(a.cnR) * dampMachScale(fd.mach) * g.spanM) / (2 * V) + rudder * as.gainYawRate) + (qS * Math.abs(a.cyBetaPerRad)) / (fd.massKg * V);
+  const stiffness = Math.max(0, lookup(a.cnBetaPerRad, fd.mach)) + rudder * as.gainSideslip;
+  return Math.min(RUDDER_TRIM_MAX, (RUDDER_TRIM_MARGIN * damping * stiffness) / rudder);
+}
 
 export function commandSurfaces(
   spec: AircraftSpec,
@@ -253,7 +278,7 @@ export function commandSurfaces(
   if (lam > 0.001 && fd.qbar > 500) {
     if (Math.abs(input.yaw) < 0.05) {
       // Automatically trims out steady asymmetric yaw (single-pylon drag, engine-out thrust/windmilling) for players without rudder pedals.
-      betaIntOut = clamp(betaInt - 1.4 * fd.beta * dt, -0.75 * rMax, 0.75 * rMax);
+      betaIntOut = clamp(betaInt - rudderTrimGain(spec, fd) * fd.beta * dt, -0.75 * rMax, 0.75 * rMax);
     }
   } else {
     betaIntOut = lerp(betaInt, 0, 0.1);

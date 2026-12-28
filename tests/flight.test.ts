@@ -3,14 +3,16 @@
 // and which are estimated).
 import { describe, expect, it } from 'vitest';
 import {
-  DEG, SIM_DT, Simulation, atmosphere, flatRunwayWorld, groundEffectFactors, makeTakeoffPilot, neutralInput, run,
+  DEG, SIM_DT, Simulation, atmosphere, flatRunwayWorld, groundEffectFactors, loadoutEffect, makeTakeoffPilot, neutralInput, run,
   runwayCoords, runwayFrame, startOnRunway, transonicBuffet, windmillingDragAreaM2,
 } from '../src/sim';
+import { weaponLibrary } from '../src/data/weapons';
 import { FT, loadSpec, loadWorld, runway } from './helpers';
 
 const spec = loadSpec();
 const world = loadWorld();
 const rw = runwayFrame(runway);
+const weapons = weaponLibrary();
 
 function takeoff(opts = {}, seconds = 75) {
   const sim = startOnRunway(spec, world, runway);
@@ -72,6 +74,21 @@ describe('take-off from Keflavik', () => {
     expect(sim.state.flapPos).toBeLessThan(0.01);
     expect(d.nz).toBeGreaterThan(0.5);
     expect(d.nz).toBeLessThan(1.6);
+  });
+
+  it('does not swing its nose from side to side with 24 Mavericks and a crosswind', () => {
+    const heavy = loadoutEffect(spec, 'mer-tankbuster', weapons).effect;
+    const windy = { ...flatRunwayWorld(runway, 0), wind: { x: 3, y: 0, z: 0 } };
+    const jet = startOnRunway(spec, windy, runway, { stores: heavy });
+    const { controller } = makeTakeoffPilot(runway);
+    let late = 0;
+    for (let i = 0; i < 60 / SIM_DT; i++) {
+      jet.step(controller(jet));
+      if (i > 45 / SIM_DT) late = Math.max(late, Math.abs(jet.state.data.beta / DEG));
+    }
+    expect(jet.state.crashed).toBeNull();
+    expect(jet.state.data.weightOnWheels).toBe(false);
+    expect(late).toBeLessThan(1);
   });
 
   it('stays near the centreline', () => {
