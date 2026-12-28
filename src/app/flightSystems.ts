@@ -60,6 +60,7 @@ export interface FlightSystemsDeps {
   setGearDown: (down: boolean) => void;
   extinguish: () => void;
   gearClunk: () => void;
+  brakeChute?: () => void;
   flash: (text: string, now: number, durationMs?: number) => void;
 }
 
@@ -285,7 +286,7 @@ export class FlightSystems {
       // ---- landing ----
       case 'brakeChute': {
         const text = this.systems.pullChute(sim);
-        if (this.systems.chute === 'open') d.gearClunk();
+        if (this.systems.chute === 'open') (d.brakeChute ?? d.gearClunk)();
         return say(text);
       }
       case 'emergencyGear': {

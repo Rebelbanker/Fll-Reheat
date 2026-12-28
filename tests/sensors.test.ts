@@ -7,9 +7,10 @@ import {
   type AtmosphereField, type LosTerrain,
 } from '../src/sim';
 import { aircraftById } from '../src/data/aircraft';
+import { flyableById } from '../src/data/flyable';
 import { groundContent } from '../src/data/ground';
 import { RwrSystem } from '../src/sim/avionics/rwr';
-import { BLUE_VIXEN_SPEC } from '../src/sim/avionics/radar';
+import { BLUE_VIXEN_SPEC, playerRadarProfileFor } from '../src/sim/avionics/radar';
 import { WsoDirector } from '../src/sim/avionics/wso';
 import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
 import { evaluateFighterRadar, F15C_FIGHTER_SPEC } from '../src/sim/combat/fighterAi';
@@ -156,6 +157,13 @@ describe('what seekers see of real geometry', () => {
       { id: 'toward', name: 'Toward', pos: { x: 0, y: 35_000, z: 3_000 }, symbol: '29', fwd: { x: 0, y: -1, z: 0 }, fovDeg: 60 },
     ], env, true);
     expect(rwr.threats.map((t) => t.id)).toEqual(['toward']);
+  });
+
+  it('gives the flyable MiG-29 its N019 Rubin AA-only radar profile', () => {
+    const profile = playerRadarProfileFor('mig-29', flyableById('mig-29'));
+    expect(profile.name).toBe('N019 Rubin');
+    expect(profile.maxRangeIndex).toBe(3);
+    expect(profile.supportedModes).toEqual(['RWS', 'TWS', 'STT', 'OFF']);
   });
 });
 

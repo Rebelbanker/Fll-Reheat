@@ -7,6 +7,7 @@ import {
   runwayCoords, runwayFrame, startOnRunway, transonicBuffet, windmillingDragAreaM2,
 } from '../src/sim';
 import { weaponLibrary } from '../src/data/weapons';
+import { stereoPanFromSimPos } from '../src/app/audioController';
 import { FT, loadSpec, loadWorld, runway } from './helpers';
 
 const spec = loadSpec();
@@ -149,5 +150,13 @@ describe('crashing', () => {
     for (let i = 0; i < 20 / SIM_DT && !sim.state.crashed; i++) sim.step({ ...neutralInput(), throttle: 0.8, gearDown: false, assist: false });
     expect(sim.state.crashed).not.toBeNull();
     expect(typeof sim.state.crashed).toBe('string');
+  });
+
+  it('pans 3D audio left, center, and right relative to the camera', () => {
+    const camPos = { x: 0, y: 100, z: 0 };
+    const camRight = { x: 1, y: 0, z: 0 };
+    expect(stereoPanFromSimPos({ x: 500, y: 0, z: 100 }, camPos, camRight)).toBeCloseTo(0.92, 5);
+    expect(stereoPanFromSimPos({ x: -500, y: 0, z: 100 }, camPos, camRight)).toBeCloseTo(-0.92, 5);
+    expect(stereoPanFromSimPos({ x: 0, y: 1000, z: 100 }, camPos, camRight)).toBeCloseTo(0, 5);
   });
 });

@@ -251,7 +251,7 @@ export class LightningSystem {
     stormIntensity: number,
     cloudBaseM: number,
     groundHeightAt?: (eastM: number, northM: number) => number,
-    onThunder?: (distanceM: number, peak: number) => void,
+    onThunder?: (distanceM: number, peak: number, relEastNorth?: { east: number; north: number }) => void,
     storms?: StormField,
   ): void {
     if (!this.active && storms && !this.forceMode) {
@@ -268,7 +268,7 @@ export class LightningSystem {
       const cell = cells.find((c) => (pick -= 1 / flashGapS(c)) <= 0) ?? cells[0]!;
       const distM = this.spawnStrike(camPos, camForward, cloudBaseM, cell.strength, groundHeightAt, cell);
       // Thunder is not heard much beyond 20 km.
-      if (distM < 22_000) onThunder?.(distM, this.boltPeak);
+      if (distM < 22_000) onThunder?.(distM, this.boltPeak, { east: this.boltPos.x, north: this.boltPos.y });
       return;
     }
     const activeStorm = this.forceMode ? Math.max(0.85, stormIntensity) : stormIntensity;
@@ -308,7 +308,7 @@ export class LightningSystem {
       this.flashIntensity = Math.min(1, Math.max(0.25, env) * this.boltPeak);
       this.uGain.value = this.flashIntensity;
       wxTslUniforms.lightningPos.value.set(this.boltPos.x, this.boltPos.y, this.boltPos.z, this.flashIntensity * 1.15);
-      onThunder?.(distM, this.boltPeak);
+      onThunder?.(distM, this.boltPeak, { east: this.boltPos.x, north: this.boltPos.y });
     }
   }
 

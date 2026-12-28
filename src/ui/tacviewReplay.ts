@@ -81,12 +81,20 @@ function drawChevron(ctx: CanvasRenderingContext2D, px: number, py: number, hdgR
   ctx.restore();
 }
 
+export interface TacviewReplayOptions {
+  packId?: string;
+  homeId?: string;
+}
+
 export function createTacviewReplayWidget(
   tape: TacviewTape,
   timeline: ReadonlyArray<TimelineEntry>,
   onTimeUpdate?: (timeS: number) => void,
+  opts?: TacviewReplayOptions,
 ): TacviewReplayHandle {
-  const allAirfields = airfields().filter((a) => MAJOR_AIRFIELDS.has(a.id));
+  const isIceland = !opts?.packId || opts.packId === 'iceland-1986';
+  const allAirfields = isIceland ? airfields().filter((a) => MAJOR_AIRFIELDS.has(a.id)) : airfields();
+  const homeId = opts?.homeId ?? (isIceland ? 'BIKF' : allAirfields[0]?.id ?? '');
 
   let playing = true;
   let speedIdx = tape.durationS > 180 ? 2 : tape.durationS > 60 ? 1 : 0; // Start at 4x/2x/1x depending on sortie length
@@ -138,7 +146,7 @@ export function createTacviewReplayWidget(
 
   const header = el('div', { class: 'tacview-head' },
     el('span', { class: 'tacview-title' }, 'TACVIEW TACTICAL REPLAY'),
-    el('span', { class: 'tacview-hint' }, 'Drag to pan · Scroll to zoom · Click timeline or altitude strip to jump'),
+    el('span', { class: 'tacview-hint' }, 'Drag pan · Scroll zoom · Space play/pause · ←/→ scrub · [ / ] speed · F follow'),
   );
 
   const root = el('div', { class: 'tacview-wrap' }, header, mapCanvas, profileCanvas, controls);
@@ -204,6 +212,7 @@ export function createTacviewReplayWidget(
   }, { passive: false });
 
   let scrubbing = false;
+  let hoverX: number | null = null;
   const scrubFromClientX = (clientX: number) => {
     const rect = profileCanvas.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
@@ -216,8 +225,41 @@ export function createTacviewReplayWidget(
     profileCanvas.setPointerCapture(e.pointerId);
   });
   profileCanvas.addEventListener('pointermove', (e) => {
+    const rect = profileCanvas.getBoundingClientRect();
+    hoverX = e.clientX - rect.left;
     if (scrubbing) scrubFromClientX(e.clientX);
   });
+  profileCanvas.addEventListener('pointerleave', () => {
+    hoverX = null;
+    profileCanvas.title = '';
+  });
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (disposed || e.defaultPrevented) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!playing && playheadS >= tape.durationS - 0.1) playheadS = 0;
+      playing = !playing;
+      syncButtons();
+    } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault();
+      const step = (e.shiftKey ? 15 : 5) * (e.code === 'ArrowRight' ? 1 : -1);
+      playheadS = Math.max(0, Math.min(tape.durationS, playheadS + step));
+      onTimeUpdate?.(playheadS);
+    } else if (e.key === '[' || e.key === ']') {
+      e.preventDefault();
+      speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, speedIdx + (e.key === ']' ? 1 : -1)));
+      syncButtons();
+    } else if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      followPlayer = !followPlayer;
+      if (followPlayer) view.halfW = Math.min(view.halfW, 45_000);
+      syncButtons();
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
   const endScrub = () => { scrubbing = false; };
   profileCanvas.addEventListener('pointerup', endScrub);
   profileCanvas.addEventListener('pointercancel', endScrub);
@@ -299,46 +341,48 @@ export function createTacviewReplayWidget(
     }
     ctx.stroke();
 
-    // 3. Iceland landmass + glaciers
-    ctx.save();
-    ctx.beginPath();
-    ICELAND_COAST.forEach(([x, y], i) => {
-      const [px, py] = toPx(x, y);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.closePath();
-    ctx.fillStyle = '#13242b';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(130, 198, 225, 0.34)';
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-
-    for (const gl of ICELAND_GLACIERS) {
-      const [gx, gy] = toPx(gl.x, gl.y);
+    // 3. Iceland landmass + glaciers (omitted on other theater packs so Oslo does not render Iceland's coast)
+    if (isIceland) {
       ctx.save();
-      ctx.translate(gx, gy);
-      ctx.rotate(-gl.rot);
       ctx.beginPath();
-      ctx.ellipse(0, 0, Math.max(2, gl.rx * pxPerM), Math.max(2, gl.ry * pxPerM), 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(198, 224, 240, 0.12)';
+      ICELAND_COAST.forEach(([x, y], i) => {
+        const [px, py] = toPx(x, y);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fillStyle = '#13242b';
       ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 198, 225, 0.34)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      for (const gl of ICELAND_GLACIERS) {
+        const [gx, gy] = toPx(gl.x, gl.y);
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.rotate(-gl.rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(2, gl.rx * pxPerM), Math.max(2, gl.ry * pxPerM), 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(198, 224, 240, 0.12)';
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.restore();
     }
-    ctx.restore();
 
-    // 4. Major NATO Airfields
+    // 4. Airfields
     ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     for (const af of allAirfields) {
       const [ax, ay] = toPx(af.x, af.y);
       if (ax < -20 || ax > W + 20 || ay < -20 || ay > H + 20) continue;
-      ctx.strokeStyle = af.id === 'BIKF' ? '#7dff8e' : '#6cb4d8';
+      ctx.strokeStyle = af.id === homeId ? '#7dff8e' : '#6cb4d8';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(ax, ay, af.id === 'BIKF' ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.arc(ax, ay, af.id === homeId ? 4.5 : 3.2, 0, Math.PI * 2);
       ctx.stroke();
       if (showLabels) {
-        ctx.fillStyle = af.id === 'BIKF' ? '#95ffaa' : 'rgba(165, 212, 236, 0.78)';
+        ctx.fillStyle = af.id === homeId ? '#95ffaa' : 'rgba(165, 212, 236, 0.78)';
         ctx.fillText(af.id, ax + 6, ay + 3);
       }
     }
@@ -661,6 +705,8 @@ export function createTacviewReplayWidget(
     }
 
     // Timeline event tick marks along the scrubber
+    let hoverEv: { ev: TimelineEntry; x: number } | null = null;
+    let bestHoverDist = 12;
     for (const ev of timeline) {
       const x = Math.max(1, Math.min(W - 1, (ev.timeS / dur) * W));
       const col = ev.tag === 'KILL'
@@ -672,6 +718,13 @@ export function createTacviewReplayWidget(
             : '#7cc4ff';
       ctx.fillStyle = col;
       ctx.fillRect(x - 1, 2, 2.5, ev.tag === 'KILL' || ev.tag === 'DMG' ? 10 : 6);
+      if (hoverX !== null) {
+        const d = Math.abs(x - hoverX);
+        if (d < bestHoverDist) {
+          bestHoverDist = d;
+          hoverEv = { ev, x };
+        }
+      }
     }
 
     // Playhead vertical cursor
@@ -689,6 +742,28 @@ export function createTacviewReplayWidget(
     ctx.fillText(`ALT (max ${tape.maxAltFt.toLocaleString()}ft)`, 6, 11);
     ctx.fillStyle = '#ffd24a';
     ctx.fillText(`SPD (max ${tape.maxSpeedKt}kt)`, 124, 11);
+
+    if (hoverEv) {
+      const { ev, x } = hoverEv;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 1.5, 0, 3, 14);
+      const fullLabel = `${formatMissionTime(ev.timeS)} [${ev.tag}] ${ev.text}`;
+      profileCanvas.title = fullLabel;
+      const shown = fullLabel.length > 56 ? `${fullLabel.slice(0, 55)}…` : fullLabel;
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(shown).width + 10;
+      const bx = Math.max(4, Math.min(W - tw - 4, x - tw * 0.5));
+      const by = Math.max(15, H - 19);
+      ctx.fillStyle = 'rgba(7, 18, 30, 0.94)';
+      ctx.fillRect(bx, by, tw, 16);
+      ctx.strokeStyle = 'rgba(124, 196, 255, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, tw, 16);
+      ctx.fillStyle = '#e6f5ff';
+      ctx.fillText(shown, bx + 5, by + 11);
+    } else if (profileCanvas.title) {
+      profileCanvas.title = '';
+    }
   };
 
   const renderLoop = (nowMs: number) => {
@@ -743,6 +818,7 @@ export function createTacviewReplayWidget(
     dispose() {
       disposed = true;
       cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown);
     },
   };
 }

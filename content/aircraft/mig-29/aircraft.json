@@ -1000,6 +1000,12 @@
       }
     ]
   },
+  "avionics": {
+    "hasRwr": true,
+    "crewCount": 1,
+    "radarProfileId": "mig-29",
+    "cockpitId": "standard"
+  },
   "visual": {
     "model": "mig-29.procedural",
     "yawDeg": 0,
@@ -1065,6 +1071,7 @@
         "limits.*",
         "signatures.*",
         "damage.*",
+        "avionics.*",
         "visual.*"
       ],
       "status": "estimated",

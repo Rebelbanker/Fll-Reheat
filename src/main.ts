@@ -3,7 +3,6 @@ import {
 } from 'three';
 import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
 import { meshHeightAt } from './world/tileMesh';
-import { Raycaster as ProbeRaycaster, Vector3 as ProbeVec } from 'three';
 import terrainMeta from '../content/terrain/keflavik/meta.json';
 import heightUrl from '../content/terrain/keflavik/height.f32?url';
 import { aircraftLibrary, aircraftModelUrl } from './data/aircraft';
@@ -30,16 +29,14 @@ import { buildCampaignAtmospherePlan, buildFreeFlightAtmospherePlan, clearRoundP
 import { fitFor } from './data/countermeasures';
 import { loadBinary } from './data/binary';
 import {
-  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_BULLSEYE, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, createGPhysiology, stepGPhysiology, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, overspeedWarning, rippleWords, attitudeFromEuler, SIM_DT, WEATHER_PRESETS, angleBetween, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
+  AwacsController, CrashSequence, CruiseAutopilot, DEFAULT_WEATHER_ID, EjectionSequence, Engagement, GroundWarSystem, ICELAND_BULLSEYE, ICELAND_GCI_SITES, LoadoutError, NavalGunSystem, PLAYER, RadioChatterDirector, PathHold, StrikePackageDirector, createGPhysiology, stepGPhysiology, TerrainFollower, WINGMAN, WingmanDirector, bomberStatus, buildCampaignAirTraffic, rippleWords, SIM_DT, WEATHER_PRESETS, isIdleBridge, length, loadoutEffect, makeBridgeTargets, makeSensorCheck, makeTakeoffPilot, makeTerrainWorld, onRunway,
   neutralInput, parseDem, racetrackState, resolveLoadout, runwayFrame, startAirborne, startOnRunway, storesEffect, TFR_CLEARANCES_FT, storesToDraw, sub, syncPlayer, tasFromKias,
   qRotate, sovietBranchForGroundType, trackLength, trimThrottle, turnRadius, weatherField, weatherPreset, windFavouredDirection, generateWeatherMap, StormHazards,
   type AiRunwayRef, type AwacsRequest, type AwacsStepInput, type Battlespace, type CombatEvent, type PackageTotSnapshot, type QraBaseConfig, type Vec3, type ControlInput, type LosTerrain, type Racetrack, type RunwaySpec, type Simulation, type WingmanOrder, type World, type WsoOrder,
   describeBlow, hazeVisibilityM, type NavigatorView,
   ContrailField,
   trailAirAt,
-  trailBands,
   MountainWind,
-  routeAdvanceBearing,
 } from './sim';
 import { CREW_ALERTNESS, type CrewAlertnessId } from './sim/ai/senses';
 import { daylightVisualFactor } from './sim/sensors/observe';
@@ -56,10 +53,8 @@ import { buildDefaultMissionRoute, summarizeRouteLegs, type PlannedWaypoint } fr
 import { createLandingTracker, findNearestFriendlyAirfield, stepLandingCompletion, type FriendlyAirfieldRef } from './mission/landing';
 import { SortieLog, formatMissionTime, type SortieEndReason } from './mission/debrief';
 import { TacviewRecorder } from './mission/tacviewTape';
-import { confirmEndMission, loadSavedChoice, saveChoice, showMissionScreen, type WorldInfo } from './ui/missionScreen';
-import { createGraphicsPanel } from './ui/graphicsPanel';
-import { needsFullGround, resolveGraphicsProfile, isFoliageTier, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from './mission/graphics';
-import { getCachedBenchmark, runHardwareBenchmark } from './render/hardwareBenchmark';
+import { confirmEndMission, showMissionScreen, type WorldInfo } from './ui/missionScreen';
+import { needsFullGround, resolveGraphicsProfile, isFoliageTier, type FoliageTier, type GraphicsTier } from './mission/graphics';
 import { showMissionBriefing } from './ui/missionBriefing';
 import { showDetailedDebriefModal } from './ui/debriefModal';
 import { CameraHudBar, cameraModeToBarId, type CameraBarAction } from './ui/cameraBar';
@@ -95,7 +90,7 @@ import type { AiFlightSpawn } from './sim';
 import type { WarNews } from './campaign/engine';
 import { roadPace } from './campaign/roadMarch';
 import { HORIZON, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, makeEnvironmentCloudDome, setMoon, makeSky, setPhysicalSky, setPlanetCurvature, setSun, updateSkyViewLut } from './render/sky';
-import { DEFAULT_TIME_OF_DAY_ID, LATITUDE_DEG, clockText, hourAfter, parseHour, sunPosition, timeOfDayPreset } from './sim/timeOfDay';
+import { DEFAULT_TIME_OF_DAY_ID, LATITUDE_DEG, hourAfter, parseHour, sunPosition, timeOfDayPreset } from './sim/timeOfDay';
 import { MARCH_1986_SEASON, airTemperatureC, climatePreset } from './sim/season';
 import { applyClimateTslUniforms } from './render/tsl/climateNodes';
 import { SteamPlumes } from './render/steamPlumes';
@@ -107,7 +102,6 @@ import { SeaWind, shelteredWindOf, surfaceWindOf } from './render/seaWind';
 import { HAZE_STRENGTH, createGroundHazeFogNode, installGroundHaze } from './render/groundHaze';
 import { runwayApproaches } from './cockpit/hits';
 import { seaStateFromBeaufort } from './render/oceanSpectrum';
-import { cascadeFields } from './render/oceanFftMath';
 import { WorldBuildings } from './render/worldBuildings';
 import { NightLights } from './render/nightLights';
 import { LightningSystem } from './render/lightning';
@@ -178,6 +172,9 @@ import { LOW_ARRIVAL_FT, LOW_ARRIVAL_MS, lowArrivalAltitudeM, missileReach } fro
 import { dispatchKeyEvent } from './app/inputDispatcher';
 import { createFixedStepRunner, stepSimulationTick, type SimulationTickState } from './app/frameLoop';
 import { LocalSessionTransport } from './app/sessionTransport';
+import { createFlightAudioController, stereoPanFromRelEn, stereoPanFromSimPos, type FlightAudioController } from './app/audioController';
+import { createLiveGraphicsController } from './app/liveGraphics';
+import { installDebugBridge } from './app/debugBridge';
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -832,7 +829,8 @@ async function boot(): Promise<void> {
   const awacs = new AwacsController();
   const radioChatter = new RadioChatterDirector();
   const cockpitFx = new CockpitOverlayFx(document.body);
-  let prevWeightOnWheels = !airPlace;
+  let flightAudio!: FlightAudioController;
+  const tmpCamRight = new Vector3(1, 0, 0);
   const newWingman = (): WingmanDirector => new WingmanDirector({ spec, weapons, countermeasures: playerCm });
   // Losses can leave the squadron with no second jet or no crew for it; then you fly alone unless toggled off or Sandbox.
   const canFlyWing = Boolean(activeCampaign && (sandboxUnlimited || squadronCanFlyWingman(activeCampaign)));
@@ -882,9 +880,6 @@ async function boot(): Promise<void> {
   configureWingman();
   let padlockOn = false;
   let gunlessWarnAt = 0;
-  let prevMachAbove1 = false;
-  let prevHeatLevel = 0;
-  let lastHeatS = -Infinity;
   let lastWaypointHeadingRad: number | undefined;
   let lastWaypointLabel: string | undefined;
   let manualWaypointIndex: number | null = null;
@@ -1104,9 +1099,7 @@ async function boot(): Promise<void> {
     awacs.reset();
     radioChatter.reset();
     cockpitFx.reset();
-    prevWeightOnWheels = !airPlace;
-    prevHeatLevel = 0;
-    lastHeatS = -Infinity;
+    flightAudio?.reset(!airPlace);
     padlockOn = false;
     manualWaypointIndex = null;
     helpCall = null;
@@ -1286,6 +1279,7 @@ async function boot(): Promise<void> {
     setGearDown: (down) => { keys.gearDown = down; },
     extinguish: () => { if (eng.extinguishPlayerFire().ok) sound.halonHiss(); },
     gearClunk: () => sound.gearClunk(),
+    brakeChute: () => sound.brakeChute(),
     flash: (text, t, ms) => hud.flash(text, t, ms),
   });
   /** Where "home" is on the head-up display: the home airfield, or the nearest friendly one if home has been lost. */
@@ -1994,6 +1988,7 @@ async function boot(): Promise<void> {
   const theaterMap = new TheaterMap(document.body);
   theaterMap.setPack(activePack.id, loadedWorld?.mapVectors ?? null);
   const crewComms = new CrewComms(eng.wso.profile, sound, params.get('sound') !== '0', document.body);
+  flightAudio = createFlightAudioController({ sound, cockpitFx, crewComms }, !airPlace);
   const kneeboard = new Kneeboard(document.body);
   crewComms.getSimTimeS = () => sim.state.time;
   crewComms.onLogEntry = (entry) => kneeboard.pushComms(entry);
@@ -2248,106 +2243,34 @@ async function boot(): Promise<void> {
     if (!on && perfOverlay) { perfOverlay.dispose(); perfOverlay = null; }
   };
   // ---- Live Graphics Settings (mounted inside the H menu Settings tab) ----
-  let liveGfxTier: GraphicsTier = mission.graphics;
-  let liveGfxOverrides: GraphicsOverrides | undefined = mission.graphicsOverrides;
-  let liveBench = getCachedBenchmark();
-  let liveBenchRunning = false;
-  const liveBackend: 'WebGPU' | 'WebGL2' =
-    (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true ? 'WebGPU' : 'WebGL2';
-
-  const applyLiveGraphics = (tier: GraphicsTier, overrides?: GraphicsOverrides): void => {
-    liveGfxTier = tier;
-    liveGfxOverrides = overrides;
-    const prof = resolveGraphicsProfile(tier, overrides);
-    weather.setQuality(prof.clouds);
-    sunShadow.setQuality(prof.shadows);
-    worldBuildings?.setShadowRange(sunShadow.maxFarM);
-    // The drawing size is changed only when the choice really changes it: a resize destroys and rebuilds every full-size picture, and doing
-    // that for every switch (Glow, Ground Materials ...) froze the game in flight.
-    const upscale = post !== null && canUpscale(prof.taa);
-    const wantRatio = Math.min(window.devicePixelRatio, prof.maxDpr) * (upscale ? 1 : prof.resolutionScale);
-    post?.setRenderScale(upscale ? prof.resolutionScale : 1);
-    if (Math.abs(wantRatio - renderer.getPixelRatio()) > 1e-6) {
-      renderer.setPixelRatio(wantRatio);
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    }
-    // A choice made here wins over the address it started with (the address only mirrors the last saved choice).
-    post?.setBloom(prof.bloom);
-    post?.setTaa(prof.taa);
-    post?.setAutoExposure(prof.autoExposure);
-    post?.setSeaReflections(prof.seaReflections);
-    wetReflUniforms.on.value = prof.wetReflections ? 1 : 0;
-    post?.setAirLight(airOff ? 0 : AIR_LIGHT_DIVISOR[prof.tier]);
-    airOn = !airOff && AIR_LIGHT_DIVISOR[prof.tier] > 0;
-    post?.setAoQuality(prof.ao);
-    activeMotionBlur = motionBlurForTier(prof.tier);
-    post?.setMotionBlur(activeMotionBlur);
-    post?.resize();
-    worldTerrain?.setGround({ detail: prof.detail, fineRelief: prof.fineTerrain ? 1 : 0, materials: prof.groundMaterials ? 1 : 0, reliefReachM: groundReliefReach(prof.tier), lean: !needsFullGround(prof) });
-    setPhysicalSky(prof.physicalSky);
-    updateSkyViewLut(camera.position.y, 1, true);
-    if (horizonShadow) horizonShadow.enabled = prof.mountainShadows;
-    liveGfxPanel?.setState({ tier: liveGfxTier, overrides: liveGfxOverrides, benchmark: liveBench, benchmarkRunning: liveBenchRunning, liveBackend });
-    if (grassCarpet) {
-      grassCarpet.setTier(prof.foliage);
-    } else if (prof.foliage !== 'off' && params.get('foliage') !== '0' && activeClimate.grassCoverScale > 0.01) {
-      grassCarpet = new GrassCarpet(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldMask, prof.foliage);
+  const { panel: liveGfxPanel, applyLiveGraphics } = createLiveGraphicsController({
+    initialTier: mission.graphics,
+    initialOverrides: mission.graphicsOverrides,
+    renderer,
+    scene,
+    camera,
+    post,
+    weather,
+    sunShadow,
+    worldBuildings,
+    worldTerrain,
+    horizonShadow,
+    getGrassCarpet: () => grassCarpet,
+    createGrassCarpet: (tier) => {
+      if (params.get('foliage') === '0' || activeClimate.grassCoverScale <= 0.01) return null;
+      grassCarpet = new GrassCarpet(loadedWorld, world, worldTerrain?.landFields ?? null, airfieldMask, tier);
       scene.add(grassCarpet.group);
-      grassCarpet.prime(sim.state.pos.x, sim.state.pos.y);
-    }
-    const saved = loadSavedChoice();
-    saved.graphics = tier;
-    if (overrides && Object.keys(overrides).length > 0) saved.graphicsOverrides = overrides;
-    else delete saved.graphicsOverrides;
-    saveChoice(saved);
-  };
-
-  const liveGfxPanel = createGraphicsPanel({
-    compact: true,
-    live: true,
-    describeResolution: () => {
-      const w = renderer.domElement.width;
-      const h = renderer.domElement.height;
-      const world = post?.worldSize;
-      const inner = world && world.w < w ? `, world at ${world.w} × ${world.h}` : '';
-      return `Drawing ${w} × ${h} pixels${inner} (window ${window.innerWidth} × ${window.innerHeight} at ${renderer.getPixelRatio().toFixed(2)}×) · ${liveBackend}`;
+      return grassCarpet;
     },
-    perfOverlay: {
-      get: () => perfOverlay !== null,
-      set: setPerfOverlay,
-      note: gpuTimer ? 'GPU time per pass is on' : 'GPU time per pass starts from the next flight (WebGPU only)',
-    },
-    initial: {
-      tier: liveGfxTier,
-      overrides: liveGfxOverrides,
-      benchmark: liveBench,
-      benchmarkRunning: liveBenchRunning,
-      liveBackend,
-    },
-    onChange: (tier, overrides) => applyLiveGraphics(tier, overrides),
-    onRerunBenchmark: () => {
-      if (liveBenchRunning) return;
-      liveBenchRunning = true;
-      liveGfxPanel.setState({
-        tier: liveGfxTier,
-        overrides: liveGfxOverrides,
-        benchmark: liveBench,
-        benchmarkRunning: true,
-        liveBackend,
-      });
-      void runHardwareBenchmark(renderer).then((res) => {
-        liveBenchRunning = false;
-        liveBench = res;
-        applyLiveGraphics(res.recommended, undefined);
-        liveGfxPanel.setState({
-          tier: liveGfxTier,
-          overrides: liveGfxOverrides,
-          benchmark: liveBench,
-          benchmarkRunning: false,
-          liveBackend,
-        });
-      });
-    },
+    airOff,
+    canUpscale,
+    motionBlurForTier: (t) => motionBlurForTier(t),
+    setAirOn: (on) => { airOn = on; },
+    setActiveMotionBlur: (blur) => { activeMotionBlur = blur; },
+    getPerfOverlay: () => perfOverlay !== null,
+    setPerfOverlay,
+    hasGpuTimer: gpuTimer !== null,
+    getPlayerPos: () => ({ x: sim.state.pos.x, y: sim.state.pos.y }),
   });
   hud.setSettingsPanel(liveGfxPanel.element);
   let helpCloseAsked = false;
@@ -2559,171 +2482,67 @@ async function boot(): Promise<void> {
     drawH: renderer.domElement.height,
     tier: gfxInitialProfile.tier,
   });
-  const api = {
-    /** Moves the `?vista=` camera (same five numbers), so that one loaded page can take many pictures. */
-    setVista: (v: number[]): void => void vista?.splice(0, vista.length, ...v),
-    /** How much of each air effect is showing (0..1), for tools. */
-    airfx: Object.assign(() => ({ ...airfx.shown, level: airfxLevel }), { setDebug: (d: typeof airfx.debug) => { airfx.debug = d; } }),
-    /** The condensation trails, and what the air at a place does to one (for tools). */
-    contrails: { field: trails, moveVista: (v: number[]) => { if (vista) v.forEach((n, i) => { vista[i] = n; }); }, airAt: (x: number, y: number, z: number) => trailAirAt(weather.system, x, y, z), bands: (x: number, y: number) => trailBands((z) => trailAirAt(weather.system, x, y, z)) },
-    /** Steam over the geothermal sites (Build C4b): puffs alive and update counters; null without the whole-Iceland world (for tools). */
-    steam: () => (steamPlumes ? { alive: steamPlumes.aliveCount(performance.now() / 1000), ...steamPlumes.stats, newest: steamPlumes.newest() } : null),
-    /** The time of day in the game: solar hour, clock text and how high the sun is (for tools). */
-    tod: () => ({ hour: todHour, clock: clockText(todHour), sunElevationDeg: Math.asin(SUN_DIRECTION.y) * (180 / Math.PI), post: post !== null }),
-    ready: false,
-    get frames() { return frames; },
+  const api = installDebugBridge({
     buildId: __BUILD_ID__,
-    state: () => sim.state,
-    /** The picture itself, for the check tools (they hide things one at a time to find what covers what). */
+    vista,
+    airfx,
+    airfxLevel,
+    trails,
+    weather,
+    steamPlumes,
+    getTodHour: () => todHour,
+    post,
+    getFrames: () => frames,
+    getSim: () => sim,
     scene,
     camera,
-    /** What the quick-start screen chose (or the address asked for), and the ground height at a point, for the tools. */
+    renderer,
     mission,
-    /** The loadout flown and what it adds (W0). */
-    loadout: { id: loadout?.id ?? null, name: loadout?.name ?? null, massKg: storesFx.massKg, dragAreaM2: storesFx.dragAreaM2, rcsM2: storesFx.rcsM2 },
-    /** The engagement (W3): the targets, the missiles in flight, what is left on the rails. */
-    combat: () => eng,
-    /** Test hook: hit the player's jet (a damage part id and hit points), as the tail gun would. */
-    hitPlayer: (partId: string, points: number, incendiary = false) => eng.hitPlayer(partId, points, 'test', { incendiary }),
-    hitTarget: (index: number, partId: string, points: number, incendiary = false) => eng.hitTargetPart(index, partId, points, incendiary),
-    /** For the check tools: shoots a ray up through the model at (x right, z back) from 4 m below it and lists the heights (model y, m) where it hits the hull and fittings. */
-    probeModel: (x: number, z: number): number[] => {
-      model.root.updateMatrixWorld(true);
-      const rc = new ProbeRaycaster(new ProbeVec(x, -4, z).applyMatrix4(model.root.matrixWorld), new ProbeVec(0, 1, 0).transformDirection(model.root.matrixWorld));
-      return rc.intersectObject(model.root, true).map((h) => +model.root.worldToLocal(h.point.clone()).y.toFixed(2));
-    },
-    /** Terrain following (W1): the autopilot, for the check tools (`tfr.toggle()`, `tfr.mode`). */
+    loadout: loadout ? { id: loadout.id, name: loadout.name } : null,
+    storesFx,
+    getEng: () => eng,
+    getModelRoot: () => model.root,
     tfr,
-    /** The bomber's switches and sights as the HUD sees them (W1), and the strike system itself (range targets, bombs, craters). */
-    bomber: () => bomberStatus(tfr, eng),
-    /**
-     * For the check tools: run the world forward `seconds` of simulated time right now, without drawing, holding the controls in `hold`
-     * over the pilot's own (for example `{ pitch: 0.1 }`). Returns what the jet was doing at the end.
-     */
-    advance: (seconds: number, hold: Partial<ControlInput> = {}) => {
-      const keep = manual;
-      manual = { ...manual, ...hold };
-      for (let i = 0; i < seconds / SIM_DT && !sim.state.crashed; i++) stepWorld();
-      manual = keep;
-      const d = sim.state.data;
-      return { t: sim.state.time, cas: d.cas / KT_MS, aglM: d.altitudeAgl, altM: d.altitudeMsl, gamma: d.gamma, nz: d.nz, mode: tfr.mode, crashed: sim.state.crashed };
-    },
-    /** For the check tools: the war during this flight, its air traffic, and the log for the debrief. */
-    war: () => ({ live: liveWar, traffic, ramp, log: sortieLog }),
-    /** `n` places along the road nearest to here, `gapM` apart, with the compass heading of the road. */
-    scarRoad: (x: number, y: number, n: number, gapM: number) => {
-      const near = [...roadRoutes.north, ...roadRoutes.south].reduce((a, b) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b));
-      const route = roadRoutes.north.includes(near) ? roadRoutes.north : roadRoutes.south;
-      const out: Array<{ x: number; y: number; a: number }> = [];
-      for (let p: { x: number; y: number } = near; out.length < n;) {
-        const b = routeAdvanceBearing(p.x, p.y, route);
-        out.push({ ...p, a: (b.headingRad * 180) / Math.PI });
-        p = { x: p.x + b.ux * gapM, y: p.y + b.uy * gapM };
-      }
-      return out;
-    },
-    /** Put these craters and wrecks on the ground, as they look at campaign hour `hour`. */
-    /** The wind that carries smoke at a place and height (m/s east and north), for checking pictures. */
-    smokeWind: (x: number, y: number, z: number) => smokeWind.at(x, y, z),
-    /** For the check tools: change the graphics setting in flight, as the menu does. */
-    setGraphics: (tier: GraphicsTier) => applyLiveGraphics(tier),
-    /** A bomb crater of radius `r` at (x, y), as if one had just burst there. */
-    addCrater: (x: number, y: number, r: number) => { eng.strike.craters.push({ pos: { x, y, z: world.groundHeight(x, y) }, r, time: sim.state.time }); },
-    setScars: (scars: Parameters<typeof scarView.set>[0], hour: number) => scarView.set(scars, hour, groundContent().types),
-    /** Weapon camera state, for the check tools. */
-    /** For the check tools: hold the camera at `offset` (metres, the target's forward, right, down) from target `index`, looking at it; null gives it back. */
-    checkCam: (index: number, offset: [number, number, number] | null) => {
-      if (!offset) { checkCam = null; weaponCam = null; return; }
-      checkCam = { index, offset: { x: offset[0], y: offset[1], z: offset[2] } };
-      weaponCam = { look: 'weapon', kind: 'missile', weaponId: '__check__', label: 'CHECK', holdUntil: Number.POSITIVE_INFINITY, at: new Vector3(), lookAt: new Vector3() };
-    },
-    /** The player's active physics crash hulk, or null. */
-    wreck: () => crashSeq.hulk,
-    weaponCam: () => (weaponCam ? { look: weaponCam.look, kind: weaponCam.kind, missileId: weaponCam.weaponId, holding: weaponCam.holdUntil !== null } : null),
-    /** The sensor check (W0), or null when it is off: `battle()`, `sensorCheck(true|false)`. */
-    battle: () => battle,
-    sensorCheck: (on: boolean) => { if (on && !battle) startSensorCheck(); else if (!on && battle) stopSensorCheck(); },
-    groundAt: (x: number, y: number) => world.groundHeight(x, y),
-    /** For the check tools: the mountain-shadow height map (where it is centred, how often it was redrawn) and one height read back from it. */
-    horizon: () => horizonShadow?.info() ?? null,
-    /** For the check tools: switch the Build G1 picture features on or off while running. */
-    fx: (o: { taa?: boolean; wetRefl?: boolean | number; seaRefl?: boolean | 'debug'; autoExposure?: boolean; mtnShadow?: boolean | 'debug'; delight?: number; autoTarget?: number }) => {
-      if (o.taa !== undefined) post?.setTaa(o.taa);
-      if (o.wetRefl !== undefined) {
-        wetReflUniforms.on.value = o.wetRefl === false ? 0 : 1;
-        wetReflUniforms.gain.value = typeof o.wetRefl === 'number' ? o.wetRefl : 1;
-      }
-      if (o.seaRefl !== undefined) {
-        post?.setSeaReflections(o.seaRefl !== false);
-        post?.setSeaReflectionDebug(o.seaRefl === 'debug');
-      }
-      if (o.autoExposure !== undefined) post?.setAutoExposure(o.autoExposure);
-      if (o.autoTarget !== undefined) post?.configureAutoExposure({ targetLum: o.autoTarget });
-      if (o.mtnShadow !== undefined && horizonShadow) {
-        horizonShadow.enabled = o.mtnShadow !== false;
-        horizonShadow.debug = o.mtnShadow === 'debug';
-      }
-      if (o.delight !== undefined) worldTerrain?.setGround({ delight: o.delight });
-    },
-    /** For the check tools: turn the orbit camera (degrees; yaw 0 is behind the aircraft) and read the way the camera faces. */
-    cam: (yawDeg: number, pitchDeg?: number, dist?: number) => {
-      rig.yawOffset = yawDeg * (Math.PI / 180);
-      rig.orbitYawDeg = yawDeg;
-      if (pitchDeg !== undefined) rig.setPitchDeg(pitchDeg);
-      if (dist !== undefined) rig.distance = dist;
-    },
-    camHeadingDeg: () => { const d = camera.getWorldDirection(new Vector3()); return (Math.atan2(d.x, -d.z) * 180 / Math.PI + 360) % 360; },
-    /** For the check tools: how often the sky reflections were redrawn. */
-    envDraws: () => envState.draws,
-    /** For the check tools: eye adaptation (gain, measured average brightness) and the number of temporal-AA frames resolved. */
-    post: () => (post ? { world: post.worldSize, taaFrames: post.taaFrames, exposure: post.exposure, seaRefl: post.seaReflectionsOn } : null),
-    autoExposure: () => post?.autoExposureInfo() ?? Promise.resolve(null),
-    seaReflStats: () => post?.seaReflectionStats() ?? Promise.resolve(null),
-    horizonHeight: (east: number, north: number) => horizonShadow?.debugHeightAt(east, north) ?? Promise.resolve(null),
-    /** For the check tools: the runway ends that the highway in the sky leads to. */
-    hitsEnds: () => hitsEnds,
-    /** For the check tools: an attitude from heading, pitch and roll (radians), to put the jet somewhere pointing a given way. */
-    attitude: (heading: number, pitch: number, roll: number) => attitudeFromEuler(heading, pitch, roll),
+    getManual: () => manual,
+    setManual: (next) => { manual = next; },
+    stepWorld: () => stepWorld(),
+    getLiveWar: () => liveWar,
+    getTraffic: () => traffic,
+    getRamp: () => ramp,
+    getSortieLog: () => sortieLog,
+    roadRoutes,
+    smokeWind,
+    applyLiveGraphics: (tier) => applyLiveGraphics(tier),
+    groundAt: groundAtFn,
+    scarView,
+    setCheckCam: (c) => { checkCam = c; },
+    getWeaponCam: () => weaponCam,
+    setWeaponCam: (w) => { weaponCam = w; },
+    getWreck: () => crashSeq.hulk,
+    getBattle: () => battle,
+    startSensorCheck,
+    stopSensorCheck,
+    horizonShadow,
+    worldTerrain,
     rig,
-    /** The cockpit view (null if the aircraft has none). */
+    getEnvDraws: () => envState.draws,
+    hitsEnds,
     cockpit,
-    /** The cockpit's systems (app/flightSystems.ts), for the check tools. */
     systems,
-    /** The weather: `weather.setPreset('storm')`, `weather.info()`, and the simulation's weather behind them (`weather.system`). */
-    weather,
-    /** For tools/check-fft.mjs: the sea itself, and the slow CPU copy of its maths. */
     ocean,
-    fftReference: cascadeFields,
-    /** Build C0: frame times (mean, 95th percentile, worst), JS time and GPU ms per pass (with `?perf=1`). */
-    perf: perfSnapshot,
-    /** Build C0: forget the frame times so far (the fly-through calls it once the scenery has loaded). */
+    perfSnapshot,
     perfReset: () => { perfFrames.clear(); perfCpu.clear(); },
-    /** Drawing cost and streaming state, for the screenshot tool and for checking performance on a real GPU. */
-    stats: () => ({
-      perf: perfSnapshot(),
-      calls: renderer.info.render.drawCalls,
-      triangles: renderer.info.render.triangles,
-      geometries: renderer.info.memory.geometries,
-      textures: renderer.info.memory.textures,
-      worldMs: +worldMs.toFixed(2),
-      worldMsWorst: +worldMsWorst.toFixed(1),
-      vista: vista ? [Math.round(vista[0]!), Math.round(vista[1]!)] : null,
-      terrain: worldTerrain?.stats() ?? null,
-      buildings: worldBuildings?.stats() ?? null,
-      roads: worldRoads?.stats() ?? null,
-      roadside: roadside?.stats() ?? null,
-      roadMap: roadMap?.stats() ?? null,
-      trees: worldTrees?.stats() ?? null,
-      treeShadows: worldTrees?.shadowInfo() ?? null,
-      scenery: scenery.level,
-      groundHaze,
-      ocean: (() => { const o = ocean.info(); return { mode: o.mode, cascades: o.cascades, grid: o.grid, waves: o.waves, hs: +o.hs.toFixed(2), foamThreshold: +o.foamThreshold.toFixed(3), windMs: +o.windMs.toFixed(1) }; })(),
-      weather: weather.info(),
-      loading: loadedWorld?.streamer.loading ?? 0,
-      problems: loadedWorld?.streamer.problems ?? [],
-    }),
-  };
-  (window as unknown as { __sf2: typeof api }).__sf2 = api;
+    getWorldMs: () => worldMs,
+    getWorldMsWorst: () => worldMsWorst,
+    worldBuildings,
+    worldRoads,
+    roadside,
+    roadMap,
+    worldTrees,
+    sceneryLevel: scenery.level,
+    groundHaze,
+    loadedWorld,
+  });
 
   const stepWorld = (): void => {
     stepSimulationTick({
@@ -2989,8 +2808,11 @@ async function boot(): Promise<void> {
 
     const leverAt = systems.afterSteps(now);
     if (leverAt !== null) keys.throttle = leverAt;
+    tmpCamRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
     if (tickState.pendingNavalFlakAudio > 0.05 && !paused) {
-      sound.flakBurst(tickState.pendingNavalFlakAudio);
+      const latestFlak = navalGuns.bursts[navalGuns.bursts.length - 1];
+      const flakPan = latestFlak ? stereoPanFromSimPos(latestFlak.pos, camera.position, tmpCamRight) : 0;
+      sound.flakBurst(tickState.pendingNavalFlakAudio, flakPan);
       cockpit?.addImpulse(Math.min(0.85, tickState.pendingNavalFlakAudio * 0.9));
       tickState.pendingNavalFlakAudio = 0;
     }
@@ -3017,6 +2839,7 @@ async function boot(): Promise<void> {
         wingmanCallsign: wingman?.state.callsign,
         groundOrSea,
         sound,
+        panTo: (pos) => stereoPanFromSimPos(pos, camera.position, tmpCamRight),
         hud,
         crewComms,
         radioChatter,
@@ -3258,102 +3081,31 @@ async function boot(): Promise<void> {
       const t = eng.targets[0]!;
       hud.flash(`${t.data.name} at ${Math.round(t.track.z / 0.3048).toLocaleString('en-US')} ft, crossing about 40 km ahead. T picks it, Backspace picks a Sidewinder, Enter fires.`, now, 7000);
     }
-    // The seeker's tone: a growl that rises as it sees the target, a steady note when locked.
-    {
-      const r = eng.rail;
-      const o = r?.last?.obs;
-      const inView = r && o && !o.blocked && angleBetween(r.state.pointing, o.dir) <= (r.spec.fovDeg / 2) * (Math.PI / 180);
-      sound.seeker(inView ? Math.min(1, o.snr / (r.spec.acquireSnr * 4)) : 0, r?.state.mode === 'tracking', !!r && !paused);
-      sound.airbrake(sim.state.speedBrakePos, sim.state.data.tas, !paused && !sim.state.crashed);
-      sound.vulcan(eng.playerGunFiring && !paused);
-      const rwrTop = eng.rwr.threats.some((t) => t.level === 'launch')
-        ? 'launch'
-        : eng.rwr.threats.some((t) => t.level === 'lock')
-          ? 'lock'
-          : eng.rwr.threats.length > 0
-            ? 'search'
-            : 'none';
-      if (!paused && !sim.state.crashed) {
-        const nowS = now / 1000;
-        const nEng = Math.max(1, sim.state.engines.length);
-        const rpmAvg = sim.state.engines.reduce((s, e) => s + e.n, 0) / nEng;
-        const rhAvg = sim.state.engines.reduce((s, e) => s + e.reheat, 0) / nEng;
-        const camDist = inCockpit() ? 0 : camera.position.distanceTo(curPos);
-        // Subtle fly-by / tower Doppler pitch shift based on radial closing velocity toward camera
-        let doppler = 1.0;
-        if (!inCockpit() && (rig.mode === 'flyby' || rig.mode === 'tower') && camDist > 8) {
-          toThree(sim.state.vel, velVec);
-          const toCamX = (camera.position.x - curPos.x) / camDist;
-          const toCamY = (camera.position.y - curPos.y) / camDist;
-          const toCamZ = (camera.position.z - curPos.z) / camDist;
-          const closing = velVec.x * toCamX + velVec.y * toCamY + velVec.z * toCamZ;
-          doppler = 340 / Math.max(200, Math.min(540, 340 - closing * 0.45));
-        }
-        sound.engine({
-          rpm: rpmAvg,
-          reheat: rhAvg,
-          casMs: sim.state.data.cas,
-          tasMs: sim.state.data.tas,
-          aoaDeg: (sim.state.data.alpha * 180) / Math.PI,
-          buffet: spec.aero.highAlpha ? sim.state.data.buffet : undefined,
-          nz: sim.state.data.nz,
-          groundSpeedMs: sim.state.data.groundSpeed,
-          weightOnWheels: sim.state.data.weightOnWheels,
-          inCockpit: inCockpit(),
-          cameraDistM: camDist,
-          doppler,
-          alive: !sim.state.crashed && !ejection.active,
-        });
-        sound.rwrTone(rwrTop, nowS);
-        if (!prevMachAbove1 && sim.state.data.mach >= 1.0) {
-          sound.sonicBoom();
-          cockpit?.addImpulse(0.45);
-        }
-        prevMachAbove1 = sim.state.data.mach >= 0.98;
-        // Touchdown tyre chirp & oleo thump when wheels kiss the runway
-        if (!prevWeightOnWheels && sim.state.data.weightOnWheels && landingTracker.hasBeenAirborne) {
-          sound.touchdownChirp(Math.max(1.2, -sim.state.vel.z));
-          cockpit?.addImpulse(Math.min(0.9, 0.35 + Math.abs(sim.state.vel.z) * 0.12));
-        }
-        prevWeightOnWheels = sim.state.data.weightOnWheels;
-        // Authentic RAF cockpit audio warnings: overspeed clacker, low-AGL terrain pull-up, bingo caution
-        if (overspeedWarning(sim.state, spec)) sound.overspeedClacker(nowS);
-        // Temperature limit (TSR-2): a tone when the countdown starts, and again when the limit takes the power away.
-        const heatLevel = sim.state.heatLimited ? 2 : spec.propulsion.heatSoak.releaseHeat !== undefined && sim.state.heatMinutesLeft !== null ? 1 : 0;
-        if (heatLevel > prevHeatLevel && (heatLevel === 2 || nowS - lastHeatS > 20)) sound.masterCaution(nowS);
-        if (heatLevel > 0) lastHeatS = nowS;
-        prevHeatLevel = heatLevel;
-        if (!sim.state.data.weightOnWheels && sim.state.data.altitudeAgl < 42 && sim.state.vel.z < -8 && !sim.state.gearPos) {
-          sound.pullUpTone(nowS);
-        }
-        if (sim.state.fuelKg < missionCapKg * 0.14 && !sim.state.data.weightOnWheels) {
-          sound.masterCaution(nowS);
-        }
-      } else {
-        sound.engine({
-          rpm: 0, reheat: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
-          groundSpeedMs: 0, weightOnWheels: true, inCockpit: true, cameraDistM: 0, alive: false,
-        });
-      }
-      // Update visceral G-greyout/redout & cockpit windscreen rain streaks (rain stops above cloud deck tops!)
-      const localPrecip = sim.state.pos.z < 3200
-        ? (weather.system.sampleMapAt(sim.state.pos.x, sim.state.pos.y)?.precip ?? weather.system.target.rain)
-        : 0;
-      cockpitFx.update({
-        dt,
-        nz: sim.state.data.nz,
-        casMs: sim.state.data.cas,
-        precip: localPrecip,
-        inCockpit: inCockpit() && !weaponCam,
-        active: !paused && !sim.state.crashed && !ejection.active,
-        icingSeverity: sim.state.data.icingSeverity,
-        greyOut: gPhys.greyOut,
-        redOut: gPhys.redOut,
-      });
-      sound.rainPatter(localPrecip, sim.state.data.cas, inCockpit() && !weaponCam, !paused && !sim.state.crashed);
-      sound.pause(paused);
-      if (paused) crewComms.setPaused(true);
-    }
+    // Update seeker growl, engine/reheat/wind/buffet/G-suit audio, RWR/cockpit tones, and G/rain overlays
+    toThree(sim.state.vel, velVec);
+    const localPrecip = sim.state.pos.z < 3200
+      ? (weather.system.sampleMapAt(sim.state.pos.x, sim.state.pos.y)?.precip ?? weather.system.target.rain)
+      : 0;
+    flightAudio.updateFrame({
+      dt,
+      nowMs: now,
+      paused,
+      simState: sim.state,
+      spec,
+      eng,
+      missionCapKg,
+      ejectionActive: ejection.active,
+      hasBeenAirborne: landingTracker.hasBeenAirborne,
+      inCockpit: inCockpit(),
+      weaponCamActive: weaponCam !== null,
+      cameraMode: rig.mode,
+      cameraPosThree: camera.position,
+      aircraftPosThree: curPos,
+      aircraftVelThree: velVec,
+      localPrecip,
+      gPhys,
+      addCockpitImpulse: (str) => cockpit?.addImpulse(str),
+    });
 
     const bomber = bomberStatus(tfr, eng);
     const a = stepRunner.alpha(paused || Boolean(sim.state.crashed));
@@ -3680,8 +3432,9 @@ async function boot(): Promise<void> {
       const baseLayer = weather.system.state.layers[0];
       const cloudBaseM = baseLayer && baseLayer.cover > 0.05 ? baseLayer.baseM : 1400;
       const ltDt = params.get('lightning') === '1' ? Math.max(dt, 0.016) : paused || sim.state.crashed !== null ? 0 : dt;
-      lightning.update(ltDt, camera.position, camFwd, stormStrength, cloudBaseM, groundAtFn, (distM, peak) => {
-        sound.thunder(distM, peak);
+      lightning.update(ltDt, camera.position, camFwd, stormStrength, cloudBaseM, groundAtFn, (distM, peak, relEn) => {
+        tmpCamRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        sound.thunder(distM, peak, relEn ? stereoPanFromRelEn(relEn.east, relEn.north, tmpCamRight) : 0);
       }, weather.system.storms);
       weather.setLightningFlash(lightning.flashIntensity);
     }

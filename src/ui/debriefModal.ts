@@ -177,7 +177,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<Deb
         rows[lit]?.row.classList.remove('active');
         rows[now]?.row.classList.add('active');
         lit = now;
-      });
+      }, { packId: opts.map?.packId ?? opts.campaign?.nextState.packId, homeId: opts.map?.homeId });
     }
     return el('div', { class: 'debrief-page' }, replay?.element ?? null, heading(canReplay ? 'What happened, click a line to jump there' : 'What happened'), list);
   };
@@ -257,7 +257,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<Deb
         // Space is the trigger in flight, so a press left over from the fight must not close the page.
         stop();
         if (onReplay()) replay!.togglePlay();
-      } else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
+      } else if ((e.code === 'ArrowRight' || e.code === 'ArrowLeft') && !onReplay()) {
         stop();
         open((current + (e.code === 'ArrowRight' ? 1 : makers.length - 1)) % makers.length);
       } else if (e.code === 'Escape' || (e.code === 'Enter' && !(document.activeElement instanceof HTMLButtonElement && box.contains(document.activeElement)))) {

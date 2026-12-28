@@ -31,6 +31,10 @@ export interface EngineAudioInput {
   cameraDistM: number;
   /** Optional Doppler pitch multiplier (1.0 in cockpit/chase, ~0.75..1.35 in fly-by/tower). */
   doppler?: number;
+  /** Mach number for transonic shock buffet rumble. */
+  mach?: number;
+  /** Blown-flap bleed air intensity (0..1) when flaps are extended on blown-flap aircraft. */
+  flapBlowActive?: number;
   /** False when crashed or engines completely dead. */
   alive: boolean;
 }
@@ -306,18 +310,21 @@ export class Sound {
     const rhVol = reheat * (inp.inCockpit ? 0.15 : 0.34) * distAtten;
     this.reheatGain.gain.setTargetAtTime(rhVol, t, 0.07);
 
-    // 4. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed!)
+    // 4. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed) + blown-flap bleed hiss
     const kias = inp.casMs / 0.514444;
     const windFrac = Math.max(0, Math.min(1, (kias - 160) / 720));
-    this.windFilter?.frequency.setTargetAtTime(520 + windFrac * 1400, t, 0.08);
-    const windVol = inp.inCockpit ? windFrac * windFrac * 0.16 : windFrac * 0.04 * distAtten;
+    const blowFrac = Math.max(0, Math.min(1, inp.flapBlowActive ?? 0));
+    this.windFilter?.frequency.setTargetAtTime(520 + windFrac * 1400 + blowFrac * 650, t, 0.08);
+    const windVol = (inp.inCockpit ? windFrac * windFrac * 0.16 : windFrac * 0.04 * distAtten) + (inp.inCockpit ? blowFrac * 0.032 : 0);
     this.windGain.gain.setTargetAtTime(windVol, t, 0.08);
 
-    // 5. Aerodynamic buffet (high AoA > 13°, transonic 0.96–1.04 Mach, or runway roll rumble)
+    // 5. Aerodynamic buffet (high AoA > 13°, transonic 0.95–1.06 Mach shock, or runway roll rumble)
     const aoaBuf = inp.weightOnWheels ? 0 : inp.buffet ?? Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
     const rwyBuf = inp.weightOnWheels ? Math.max(0, Math.min(1, (inp.groundSpeedMs - 10) / 80)) * 0.65 : 0;
     const speedBuf = !inp.weightOnWheels && kias > 740 ? Math.min(0.45, (kias - 740) / 360) : 0;
-    const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16) * (inp.inCockpit ? 1.0 : 0.35));
+    const mach = inp.mach ?? 0;
+    const transonicBuf = !inp.weightOnWheels && mach > 0.95 && mach < 1.06 ? Math.sin(((mach - 0.95) / 0.11) * Math.PI) * 0.42 : 0;
+    const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16 + transonicBuf * 0.22) * (inp.inCockpit ? 1.0 : 0.35));
     this.buffetGain.gain.setTargetAtTime(bufVol, t, 0.06);
 
     // 6. Anti-G suit inflation hiss above +4.2 G in cockpit view
@@ -518,7 +525,16 @@ export class Sound {
     this.lockGain.gain.setTargetAtTime(on && locked ? 0.12 : 0, t, 0.03);
   }
 
-  private burstOfNoise(delayS: number, durS: number, cutoffHz: number, volume: number): void {
+  private outputFor(pan = 0): AudioNode {
+    const master = this.master!;
+    if (!this.ctx || Math.abs(pan) < 0.02 || typeof this.ctx.createStereoPanner !== 'function') return master;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = Math.max(-0.92, Math.min(0.92, pan));
+    panner.connect(master);
+    return panner;
+  }
+
+  private burstOfNoise(delayS: number, durS: number, cutoffHz: number, volume: number, pan = 0): void {
     if (!this.ctx || !this.noise || !this.master) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
@@ -530,7 +546,7 @@ export class Sound {
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(volume, t + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0005, t + durS);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.outputFor(pan));
     src.start(t);
     src.stop(t + durS + 0.05);
   }
@@ -553,12 +569,12 @@ export class Sound {
   }
 
   /** A cannon burst from `distanceM` away: a ripple of short cracks lasting `durS` (the sound arrives late from far off). */
-  cannon(distanceM: number, durS: number): void {
+  cannon(distanceM: number, durS: number, pan = 0): void {
     const vol = Math.min(0.5, 700 / Math.max(distanceM, 250));
     if (vol < 0.03) return;
     const lag = Math.min(distanceM / 340, 8);
     const n = Math.min(14, Math.max(3, Math.round(durS * 8)));
-    for (let i = 0; i < n; i++) this.burstOfNoise(lag + (i * durS) / n, 0.06, 2500, vol * (0.7 + 0.3 * Math.random()));
+    for (let i = 0; i < n; i++) this.burstOfNoise(lag + (i * durS) / n, 0.06, 2500, vol * (0.7 + 0.3 * Math.random()), pan);
   }
 
   launch(): void {
@@ -566,10 +582,10 @@ export class Sound {
   }
 
   /** A burst `distanceM` away: sound takes time to arrive and fades with distance. */
-  boom(distanceM: number): void {
+  boom(distanceM: number, pan = 0): void {
     const vol = Math.min(0.9, 1200 / Math.max(distanceM, 300));
     if (vol < 0.02) return;
-    this.burstOfNoise(Math.min(distanceM / 340, 20), 1.6, 300, vol);
+    this.burstOfNoise(Math.min(distanceM / 340, 20), 1.6, 300, vol, pan);
   }
 
   /** Cockpit ICS headset mic-click squelch before a WSO/RIO callout (plus brief double-chirp on urgent warnings). */
@@ -625,6 +641,13 @@ export class Sound {
   gearClunk(): void {
     this.burstOfNoise(0, 0.24, 340, 0.32);
     this.burstOfNoise(0.16, 0.14, 720, 0.18);
+  }
+
+  /** Brake parachute mortar pop, fabric billow, and harness arrest tug. */
+  brakeChute(): void {
+    this.burstOfNoise(0, 0.14, 780, 0.38);
+    this.burstOfNoise(0.06, 0.45, 420, 0.28);
+    this.burstOfNoise(0.14, 0.22, 160, 0.30);
   }
 
   /** Transonic pressure thump when crossing Mach 1.0. */
@@ -693,7 +716,7 @@ export class Sound {
   }
 
   /** Nearby proximity flak crack / naval shell impact thump. */
-  flakBurst(intensity = 0.5): void {
+  flakBurst(intensity = 0.5, pan = 0): void {
     if (!this.ctx || !this.master || !this.noise) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -707,7 +730,7 @@ export class Sound {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(amp, t + 0.015);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.outputFor(pan));
     src.start(t);
     src.stop(t + 0.38);
   }
@@ -747,12 +770,13 @@ export class Sound {
   }
 
   /** Distance-delayed thunderstorm crack & deep rolling rumble (343 m/s propagation). */
-  thunder(distanceM: number, strength = 1): void {
+  thunder(distanceM: number, strength = 1, pan = 0): void {
     if (!this.ctx || !this.master || !this.noise) return;
     const delay = Math.max(0.05, Math.min(18, Math.max(0, distanceM) / 343));
     const t = this.ctx.currentTime + delay;
     const distAtt = Math.max(0.18, Math.min(1.0, 4200 / Math.max(distanceM, 1800)));
     const amp = Math.min(0.85, 0.55 * strength * distAtt);
+    const out = this.outputFor(pan);
 
     // Sharp initial thunderclap crack (brighter when close)
     if (distanceM < 9000) {
@@ -766,7 +790,7 @@ export class Sound {
       cg.gain.setValueAtTime(0.001, t);
       cg.gain.linearRampToValueAtTime(amp * 0.75, t + 0.03);
       cg.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-      crack.connect(cf).connect(cg).connect(this.master);
+      crack.connect(cf).connect(cg).connect(out);
       crack.start(t);
       crack.stop(t + 0.60);
     }
@@ -785,7 +809,7 @@ export class Sound {
     rg.gain.setValueAtTime(amp * 0.62, t + 0.85);
     rg.gain.linearRampToValueAtTime(amp * 0.72, t + 1.15);
     rg.gain.exponentialRampToValueAtTime(0.0008, t + 4.1);
-    roll.connect(rf).connect(rg).connect(this.master);
+    roll.connect(rf).connect(rg).connect(out);
     roll.start(t);
     roll.stop(t + 4.2);
   }

@@ -100,6 +100,30 @@ const AI_23B_SPEC: SeekerSpec = {
   },
 };
 
+const N019_RUBIN_SPEC: SeekerSpec = {
+  kind: 'radar',
+  band: 'radar-x',
+  fovDeg: 120,
+  beamDeg: 3.6,
+  gimbalDeg: 60,
+  trackRateDegS: 50,
+  memoryS: 2.5,
+  settleS: 0.3,
+  acquireSnr: 0.7,
+  loseSnr: 0.35,
+  noiseDeg: 0.32,
+  refRangeM: 42_000,
+  radar: {
+    notchMs: 26,
+    clutterElevDeg: 2.5,
+    maxRangeM: 110_000,
+    dopplerGateMs: 20,
+    clutterLossDb: 8.5,
+    multipathAltM: 250,
+    multipathNoiseDeg: 2.2,
+  },
+};
+
 export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>> = {
   tsr2: {
     aircraftId: 'tsr2',
@@ -124,6 +148,14 @@ export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>>
     supportedModes: ['RWS', 'STT', 'OFF'],
     maxRangeIndex: 2,
     elGimbalDeg: 25,
+  },
+  'mig-29': {
+    aircraftId: 'mig-29',
+    name: 'N019 Rubin',
+    spec: N019_RUBIN_SPEC,
+    supportedModes: ['RWS', 'TWS', 'STT', 'OFF'],
+    maxRangeIndex: 3,
+    elGimbalDeg: 28,
   },
 };
 

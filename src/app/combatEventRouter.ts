@@ -20,12 +20,13 @@ export interface CombatEventRouterContext {
   groundOrSea: (eastM: number, northM: number) => number;
   sound: {
     clunk(): void;
-    boom(distM: number): void;
+    boom(distM: number, pan?: number): void;
     launch(): void;
     pop(): void;
-    cannon(distM: number, durS: number): void;
+    cannon(distM: number, durS: number, pan?: number): void;
     thump(strength: number): void;
   };
+  panTo?: (pos: { x: number; y: number; z: number }) => number;
   hud: {
     flash(text: string, nowMs: number, durationMs?: number): void;
   };
@@ -78,7 +79,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     }
 
     case 'bombBurst': {
-      sound.boom(distTo(e.pos));
+      sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
       if (e.bomblet) return;
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'explosion', label: e.hits.length > 0 ? 'HIT' : undefined });
       // Somebody else's bomb or missile (the wingman's): he reports it himself, and it is not the player's hit.
@@ -142,7 +143,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         });
       }
       if (distTo(e.impactPos) <= 25_000) {
-        if (!e.physicalOrdnance) sound.boom(distTo(e.impactPos));
+        if (!e.physicalOrdnance) sound.boom(distTo(e.impactPos), ctx.panTo?.(e.impactPos));
         if (e.team === 'blue') {
           const msg = e.physicalOrdnance
             ? `Bombs away (${e.weaponLabel}) on ${e.targetName}!`
@@ -219,7 +220,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         if (e.byPlayer !== false && e.hits.length > 0 && !e.killed) sortieLog.recordWeaponHit(simState.time, words);
       }
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: e.killed ? 'kill' : 'explosion', label: e.killed ? `SPLASH ${e.targetName ?? ''}`.trim() : 'BURST' });
-      if (distM < 12_000) sound.boom(distM);
+      if (distM < 12_000) sound.boom(distM, ctx.panTo?.(e.pos));
       return;
     }
 
@@ -227,7 +228,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (e.byPlayer === false) return;
       const fooled = e.fooledBy === 'flare' ? 'went for a flare, then ' : e.fooledBy === 'chaff' ? 'went for the chaff, then ' : e.fooledBy === 'sun' ? 'went for the sun, then ' : '';
       hud.flash(`Missed: the missile ${fooled}${e.reason}${Number.isFinite(e.closestM) ? ` (closest ${Math.round(e.closestM)} m)` : ''}`, now, 4500);
-      if (e.reason !== 'hit the ground' && e.reason !== 'lost its target') sound.boom(distTo(e.pos));
+      if (e.reason !== 'hit the ground' && e.reason !== 'lost its target') sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
       return;
     }
 
@@ -279,7 +280,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       } else {
         const victimName = eng.targets.find((t) => t.id === e.targetId)?.data.name ?? 'Allied flight';
         if (distTo(e.pos) < 35_000) hud.flash(`${victimName} hit by ${e.systemName}!`, now, 4000);
-        sound.boom(distTo(e.pos));
+        sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
       }
       return;
     }
@@ -302,7 +303,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'gunBurst': {
       const distM = distTo(e.pos);
-      if (distM < 6_000) sound.cannon(distM, e.durS);
+      if (distM < 6_000) sound.cannon(distM, e.durS, ctx.panTo?.(e.pos));
       // Only warn the player when the shooter is actually firing at the player (never for distant AI-vs-AI dogfights!)
       const aimedAtPlayer = e.targetId === undefined || e.targetId === PLAYER;
       if (aimedAtPlayer && distM < 3_500 && !ctx.getGunWarned()) {
@@ -398,7 +399,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'crash':
       hud.flash(`The ${e.targetName} has hit the ${ctx.groundOrSea(e.pos.x, e.pos.y) > 0 ? 'ground' : 'sea'}`, now, 5000);
-      sound.boom(distTo(e.pos));
+      sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
       return;
   }
 }
