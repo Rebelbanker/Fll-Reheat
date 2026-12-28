@@ -28,8 +28,9 @@ Download the two installers from the workflow run's page, make a GitHub release 
 
 ## The scenery
 
-The parts are files on the GitHub release `scenery-1`. Each holds `world/...` or `packs/oslo-1986/world/...`. If the scenery changes, publish
-the parts under a new release name and change `version`, `base` and the part list in `scenery.json`; the app then fetches all of it again.
+The parts are files on the GitHub release `scenery-1`. Each holds `world/...` or `packs/oslo-1986/world/...`. If the scenery changes, make
+the parts and `scenery.json` with `node desktop/pack-scenery.mjs <game folder> <output folder> scenery-2` and publish them under that new
+name; the app then fetches all of it again.
 Plain ground pictures that have a packed twin (`world/mat/*_a7.js`, `*_b7.js`) are left out: every Mac and PC graphics chip reads the packed ones.
 
 ## Signing
