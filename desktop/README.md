@@ -21,6 +21,11 @@ npm run dist:win                 # on Windows:   release/Full-Reheat-Windows-Set
 
 `.github/workflows/desktop.yml` does all of it on GitHub's machines. For a new version, change `version` in `package.json`.
 
+## Publish
+
+Download the two installers from the workflow run's page, make a GitHub release (a pre-release while this is a beta), attach them, and use
+`RELEASE.md` as its text. The scenery release named in `scenery.json` must be public first.
+
 ## The scenery
 
 The parts are files on the GitHub release `scenery-1`. Each holds `world/...` or `packs/oslo-1986/world/...`. If the scenery changes, publish

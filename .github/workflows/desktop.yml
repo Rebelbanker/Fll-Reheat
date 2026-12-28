@@ -1,11 +1,10 @@
 name: Mac and Windows apps
 
 # Builds the installers, opens each one on a real Mac and a real Windows machine, and keeps them for download on the run's page.
-# To give them to players, attach them to a release (see desktop/README.md).
+# To give them to players, a person puts them on a GitHub release (see desktop/README.md).
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
     branches: ['desktop-app']
 
 permissions:

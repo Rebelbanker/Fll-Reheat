@@ -1,7 +1,7 @@
 // Installs the finished app the way a player would and checks that it opens and the game starts. Used by .github/workflows/desktop.yml:
 //   node desktop/smoke.mjs mac|win
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -29,6 +29,22 @@ console.log(`Installed: ${exe}`);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** A picture of the whole screen, as the player would see it. Only for people to look at: a machine that will not give one does not fail the check. */
+function picture(name) {
+  const file = join(release, `smoke-${kind}-${name}.png`);
+  try {
+    if (kind === 'mac') execFileSync('screencapture', ['-x', file], { timeout: 20_000 });
+    else {
+      execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${file}')`], { timeout: 30_000 });
+    }
+  } catch (e) { console.log(`(no picture of ${name}: ${e.message})`); }
+}
+
+// Until the scenery release is public the download cannot be checked, and the log says so.
+const { base, parts } = JSON.parse(readFileSync(join(import.meta.dirname, 'scenery.json'), 'utf8'));
+const published = (await fetch(base + parts[0].file, { method: 'HEAD' })).ok;
+if (!published) console.log('NOT CHECKED: the scenery download, because its release is not public yet.');
+
 async function session(name, env, match, look) {
   const child = spawn(exe, [`--remote-debugging-port=${PORT}`], { env: { ...process.env, ...env }, stdio: 'inherit' });
   try {
@@ -44,8 +60,7 @@ async function session(name, env, match, look) {
       await sleep(500);
     }
     await look(page);
-    const shot = page.screenshot({ path: join(release, `smoke-${kind}-${name}.png`) });
-    await Promise.race([shot, sleep(60_000).then(() => console.log(`(no picture of ${name})`))]).catch((e) => console.log(`(no picture of ${name}: ${e.message})`));
+    picture(name);
     await browser.disconnect();
   } finally {
     child.kill();
@@ -56,12 +71,22 @@ async function session(name, env, match, look) {
 await session('start', {}, 'start.html', async (page) => {
   await page.waitForFunction(() => document.getElementById('version').textContent !== '', { timeout: 30_000 });
   console.log('Start window:', await page.$eval('#fly', (b) => b.textContent), '|', await page.$eval('#text', (b) => b.textContent));
+  if (!published) return;
+  await page.click('#get'); // the real download, from the real address
+  await page.waitForFunction(() => document.getElementById('get').hidden, { timeout: 15 * 60_000, polling: 2000 });
+  console.log('Scenery:', await page.$eval('#text', (b) => b.textContent));
 });
 
 // Low graphics: these machines have no real graphics card, so this checks that the game loads and flies, not how fast or how pretty.
 await session('game', { FULL_REHEAT_TEST: '?menu=0&gfx=low' }, 'fullreheat://game/', async (page) => {
   console.log('WebGPU offered:', await page.evaluate(() => Boolean(navigator.gpu)));
   await page.waitForFunction(() => Boolean(window.__sf2), { timeout: 280_000 });
-  console.log('The game started.');
+  const first = await page.evaluate(() => ({ frames: window.__sf2.frames, t: window.__sf2.state().time }));
+  await page.waitForFunction((f) => window.__sf2.frames > f.frames + 5 && window.__sf2.state().time > f.t, { timeout: 200_000, polling: 1000 }, first);
+  console.log('The game runs:', await page.evaluate(() => JSON.stringify({ frames: window.__sf2.frames, seconds: window.__sf2.state().time })));
+  if (published) for (const f of ['world/index.js', 'world/mat/snow-v2_a7.js', 'packs/oslo-1986/world/index.js']) {
+    const status = await page.evaluate((u) => fetch(u).then((r) => r.status), f);
+    if (status !== 200) throw new Error(`${f} is not in the scenery (${status})`);
+  }
 });
 process.exit(0);
