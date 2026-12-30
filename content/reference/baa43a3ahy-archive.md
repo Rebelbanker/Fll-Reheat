@@ -55,6 +55,11 @@ Sources: `status/1832097388082950516` (*MiG-23ML or MiG-23MLA?*), `status/212371
   - `BSV` (free space / high alt): vs Tu-16 **`72 km`** search / **`52 km`** track; vs MiG-21 **`53 km`** search / **`35 km`** track.
   - `MV` (*Малые Высоты* — low altitude / clutter): vs Tu-16 **`24 km`** search / **`14 km`** track; vs MiG-21 **`19 km`** search / **`10.5 km`** track.
   - `BSV-ΔH` (`Hs = 2 * Hc`, Tu-16 at `2.5–5 km`): **`54 km`** search / **`39.5 km`** track.
+- **`Sapfir-23D-III` (`RP-23`) Modes & Gimbals (`VVS-Nr.: B 396313`, `@mrrpmia status/2134261571480080704`–`2134261586281837048`)**:
+  - `BSV`: `>1.5 km` own / `>2.5 km` target; `±30°` az × `12°` bar, `+41° / -37°` manual el slew, `±52°` auto-track cone, `±70°` roll / `±35°` pitch antenna stabilization.
+  - `BSV-ΔH`: `±4 km` altitude band suppression; `BSV-SC`: `2 μs` / `6 μs` MTI chaff & cloud clutter filter.
+  - `SMV`: `<1.5 km` look-up (`600–2,500 m` target alt), manual slew only, `VHS 9 km / HHS 4.5 km / SC 7.5 km` chaff gates.
+  - `MV`: `<1.5 km` look-down (`50–1,000 m` target alt), `±30° × -8.5°` fixed bar (**non-slewable**), `D_min = ΔH / sin 1.5°`.
 
 - **Bomber Detection & Lock Comparison Diagram (`status/2134396409461805557`)**:
   - `Sapfir-23L`: High alt `35–50 km` (`25–35` lock / `35–50` detect); low-alt clutter `5–18 km` (`5–15` lock / `8–18` detect).
@@ -97,6 +102,10 @@ Sources: `status/1832097388082950516` (*MiG-23ML or MiG-23MLA?*), `status/212371
   - Projected onto closed, low-contrast cloud layer: **Tu-16 `19 km`**, **MiG-23 `13 km`**.
   - Projected onto sunlit cumulus cloud: **Tu-16 `8 km`**, **MiG-23 `5–6 km`**.
   - Values increase considerably in afterburner; background disturbance falls sharply at night / below clouds.
+- **`TP-23` Hardware & Scan Specs (`VVS-Nr.: B 396313`, `@mrrpmia status/2133505511014490182`–`2133511219457753119`)**:
+  - Weight **`51 kg`** (`ASP-23D` ~`45 kg`); `±30°` az × `+3°..-12°` el gimbal; `32` scan lines, `13' × 36'` IFOV, `0.5°` angular resolution, `0.6 s` frame scan (`14 rev/s` 4-lens drum), `2.5–4°/s` max track rate, `6 min` warm-up, `2 h` continuous operation.
+- **`OLS-27 / OEPS-27` (`Su-27`, cooled `InSb`, Table 1-2, `@mrrpmia status/2137561603939909841`–`2137561607228248153`)**:
+  - `ЗПС` (rear) non-AB: **`50 km`** sunny / **`35 km`** cloudy; `M > 2.0` full power: **`100 km`** sunny / **`65 km`** cloudy; `KN` mode locks the first target detected.
 - **`KOLS` vs `TP-23M` (`26Sh1`)**: Pilots report `TP-23M` had equal or slightly longer range than `KOLS` (`status/2064808673877127371`). `KOLS` uses a 14-element `PbSe` cross-array Peltier-cooled to `~ -80 °C` (`status/1974493290679373878`).
 - **`ASP-17ML` "Metka" Cueing** (`status/1825963485383328092`): Manual pre-launch IR seeker steering for `R-60`, `R-60M`, `R-13M1`, and guidance for `Kh-23`/`Kh-23M`.
 
@@ -104,7 +113,9 @@ Sources: `status/1832097388082950516` (*MiG-23ML or MiG-23MLA?*), `status/212371
 - `SPO-10 Sirena-3M`: `MiG-21MF/bis`, `MiG-23MS/MF/ML`.
 - `SPO-15LM` (`L006LM`): `MiG-23MLD` (`23-18` & `23-22`), Iraqi `MiG-25PD`, `MiG-29`, `Su-27S/SK`.
 - `Lazur` datalink on tactical `MiG-23`s (`Raduga` on PVO `MiG-23P`).
-- **`Su-27SK` (`Р.Е.` 1990–1994, `status/1944332541999067142`)**: `N001E` `550 kg`, `6231R-9` IFF interrogator `23 kg`, `6202R-1` IFF transponder `50 kg`, `SPO-15LM` `20 kg`, `11G6` receiver `20 kg`, `Gardeniya 1FEE` (`L203I-E`) pods `75 kg`.
+- **`Su-27SK` (`Р.Е.` 1990–1994, `status/1944332541999067142`)**: `N001E` `550 kg`, `6231R-9` IFF interrogator `23 kg`, `6202R-1` IFF transponder `50 kg`, `SPO-15LM` `20 kg`, `11G6` receiver `20 kg`, `Gardeniya 1FEE` (`L203I-E`) pods `75 kg` (`Smalta` → `Sorbtsiya` ECM per `@mrrpmia status/2137561600580063577`).
+- **`SPS-141` (`VVS-Nr.: C 484 450`, `@mrrpmia status/2136915197269061985`)**: Sweep-triggered TWS jammer mode (`ПЕРЕДАЧА` transmit on RWR illumination, `ПРИЕМ` off-sweep).
+- **China `Q-6` (`Qiang-6`, `@mrrpmia status/2136435198917058942`–`2136435219901337696`)**: Swept-wing strike study blending `MiG-23BN/MS` aerodynamics with `F-111` (`AN/APQ-113`/`110`), powered by `WS-6` (`~122 kN`), cancelled 1989.
 - **`Su-24M`** (`status/2110296927917002789`): `Orion-A` attack radar + `Relyef` TFR.
 
 ---
@@ -300,11 +311,11 @@ Sources: `@mrrpmia` (`https://x.com/mrrpmia/status/2137923483011269004`–`21379
 
 ## 6. Air-to-Air Weapons & Ground C2
 
-- **SARH**: `R-23R` (`~13 km` SL / `25 km` high alt head-on; `3.5–4 km` SL / `10–11 km` at 15 km / `15 km` at 18 km tail-on; matches `AIM-7E-2`), `R-24R` (`~18 km` SL / `33–34 km` at 10–18 km head-on; `6 km` SL / `12–13 km` at 15 km / `19–20 km` at 18 km tail-on; `243 kg`, `35 kg` WH; `<= 5G` target), `AIM-7F` (`18 km` SL / `45 km` high alt).
+- **SARH / Mid-Range IR (`R-23` Family)**: `R-23R` (`~13 km` SL / `25 km` high alt head-on; `3.5–4 km` SL / `10–11 km` at 15 km / `15 km` at 18 km tail-on; `VVS-Nr.: B 452266` polar `@mrrpmia status/2133572267611492523`: `8.5 km` SL → `25 km` cap at `7.5–20 km` front, `~5 km` at `15 km` → `11–12.5 km` at `20–23 km` rear, `~7.6 km` at `5 km` under active jamming; matches `AIM-7E-2`), `R-23T` (`5 km` alt polar: `8.2–8.7 km` rear, `5.2–6.0 km` dry / `7+ km` AB beam, `1.8–2.1 km` dry / `5.3 km` AB front), `R-24R` (`~18 km` SL / `33–34 km` at 10–18 km head-on; `6 km` SL / `12–13 km` at 15 km / `19–20 km` at 18 km tail-on; `243 kg`, `35 kg` WH; `<= 5G` target), `AIM-7F` (`18 km` SL / `45 km` high alt).
 - **IR**: `R-3S` (`3.0–3.2 km` rear), `R-13M` (`4.2–4.3 km` rear; matches `AIM-9H`), `R-60/M` (`43.5 kg`, `2,095 × 120 mm`, `3.0 / 3.5 kg` WH, `600 m/s`, `~2.3 km` beam / `4.3–4.4 km` tail, `<= 8G` target, `<= M1.75` launch; Hungarian MiG-21bis A/G dive `20–30°`, `1.9–2.4 km` slant), `R-73` (`105 kg`, `7.4 kg` WH, cleared on `23-18` MLDs via `AKVS` + `P-72-1D` in 1984), `AIM-9L` (`2.5 km` at `25–30°`, `4.7 km` at `60°`, `6.2 km` at `120°`).
 - **Ground C2**: Syrian `Vektor-2VE` (`status/2063013647723430365`): `14` SAM sites + `6` interceptors, `40` tracks over `250 km`.
 
 ---
 
 ## 7. Confirmed Gaps (Not Covered by `@BaA43A3aHY`)
-No dedicated data posted for **`D-30F6`** (`MiG-31`), **`R-195`** (`Su-25`), **`NK-25 / NK-32`** (`Tu-22M3 / Tu-160`), **`R27V-300 / RD-36-35FV`** (`Yak-38` lift jets), **`Pegasus`** (`Harrier`), **`Olympus 22R`** (`TSR-2`), or **ground SAM / Soviet naval radar parameters**.
+No dedicated data posted yet for **`D-30F6`** (`MiG-31`), **`8TP / 8TK`** (`MiG-31` IRST) or full **`RP-31 Zaslon`** manual (`@mrrpmia status/2137928042714730824` future topic), **`R-195`** (`Su-25`), **`NK-25 / NK-32`** (`Tu-22M3 / Tu-160`), **`R27V-300 / RD-36-35FV`** (`Yak-38` lift jets), **`Pegasus`** (`Harrier`), **`Olympus 22R`** (`TSR-2`), or **ground SAM / Soviet naval radar parameters**.

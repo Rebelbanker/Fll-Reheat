@@ -449,6 +449,24 @@
   },
   "assist": {
     "nzMax": 8.5,
+    "nzMaxByMach": [
+      [
+        0,
+        8.5
+      ],
+      [
+        0.84,
+        8.5
+      ],
+      [
+        0.86,
+        7.5
+      ],
+      [
+        2.35,
+        7.5
+      ]
+    ],
     "nzMin": -3,
     "alphaLimitDeg": 21,
     "rollRateMaxDegPerS": 175,

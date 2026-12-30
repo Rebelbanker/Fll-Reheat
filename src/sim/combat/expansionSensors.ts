@@ -334,6 +334,22 @@ export const EXPANSION_FIGHTER_RADARS: Readonly<Record<string, FighterRadarSpec>
     ecmVulnScale: 0.95,
     minAltM: 45,
   },
+  'ps-46a': {
+    name: 'Ericsson PS-46/A',
+    rwrSymbol: '37',
+    refRangeM: 60_000,
+    maxRangeM: 110_000,
+    fovDeg: 60,
+    elFovDeg: 35,
+    lookDownClutterDb: 21.0,
+    trackSnrDb: 4.5,
+    tailAspectLossDb: 5.5,
+    tailLossLookDownOnly: true,
+    lowAltMultipathDb: 7.5,
+    notchMs: 28,
+    ecmVulnScale: 0.72,
+    minAltM: 35,
+  },
 };
 
 /** Calibrated FighterIrstSpec profiles keyed by expansion-catalog IRST ID. */
@@ -367,12 +383,21 @@ export const EXPANSION_FIGHTER_IRSTS: Readonly<Record<string, FighterIrstSpec>> 
   },
   'oeps-27': {
     name: 'OEPS-27 IRST',
-    rearRangeM: 22_000,
-    frontRangeM: 9_000,
-    reheatMult: 1.75,
+    rearRangeM: 50_000,
+    frontRangeM: 12_000,
+    reheatMult: 1.9,
     fovDeg: 55,
     minElDeg: -15,
     lookDownClutterScale: 0.45,
+  },
+  '8tp': {
+    name: '8TP IRST',
+    rearRangeM: 35_000,
+    frontRangeM: 10_000,
+    reheatMult: 1.8,
+    fovDeg: 60,
+    minElDeg: -15,
+    lookDownClutterScale: 0.50,
   },
 };
 

@@ -103,7 +103,7 @@ Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0,
 ### 3.5 `gear`, `controls`, `assist`, `limits`
 - **`gear`**: Spring-damper oleo struts (`attachM`, `freeLengthM`, `strokeM`, `springNPerM`, `dampCompressNsPerM`, `dampReboundNsPerM`), steering (`steer: true`), differential brakes (`left`/`right`), `crashPoints[]` for fuselage/wingtip/tail strikes, and optional `drawing` (`GearDrawing`) for animated 3D folding struts & spinning tyres.
 - **`controls`**: Max surface deflections (`Deg`), hydraulic actuator slew rates (`DegPerS`), and `flapRatePerS`.
-- **`assist`**: Flight control augmentation (`nzMax`, `nzMin`, `alphaLimitDeg`, `rollRateMaxDegPerS`, low-speed blend, ground tail-strike `groundPitchLimitDeg`, and overspeed throttle guard `overspeedBandKt`/`overspeedLeadS`).
+- **`assist`**: Flight control augmentation (`nzMax`, optional Mach-dependent `nzMaxByMach`, optional stores-weight `nzMaxHeavy`/`heavyStoresKg`, `nzMin`, `alphaLimitDeg`, `rollRateMaxDegPerS`, low-speed blend, ground tail-strike `groundPitchLimitDeg`, and overspeed throttle guard `overspeedBandKt`/`overspeedLeadS`).
 - **`limits`**: `machMax`, structural placard speed `vmoKias` (calibrated/indicated airspeed — e.g. `900` kt for TSR-2), quadratic `overstress` breakup (`excessFrac`, `failTimeS`), `maxTouchdownSinkMs`, `maxGearSpeedMs`.
 
 ### 3.6 `stations`, `loadouts`, `signatures`, `damage`, `countermeasures`
@@ -191,7 +191,7 @@ AI interceptors and escorts do **not** share generic range sliders; every airfra
 | `f-4j` | **AN/AWG-10** (`70 / 110 km`) | `16.0 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
 | `sea-harrier` | **Ferranti Blue Fox** (`35 / 55 km`) | `19.0 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
 | `lightning-f6` | **AI.23B Airpass** (`28 / 45 km`) | `21.1 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |
-| `mig-31` | **RP-31 Zaslon PESA** (`140 / 200 km`) | `15.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | None | `-16°` / `±45°` / `1.0×` |
+| `mig-31` | **RP-31 Zaslon PESA** (`140 / 200 km`) | `15.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | **8TP** (`-15°`) | `-16°` / `±45°` / `1.0×` |
 | `su-27s` | **N001 Mech** (`72 / 150 km`) | `14.3 dB` / `+5.5 dB` | `25 m/s` · `0.85×` | **OEPS-27** (`-15°`) | `-22°` / `±24°` / `1.0×` |
 | `mig-29` | **N019 Rubin** (`66 / 110 km`) | `17.7 dB` / `+6.5 dB` | `26 m/s` · `0.90×` | **OLS-29** (`-15°`) | `-22°` / `±28°` / `1.0×` |
 | `mig-23mld` | **Sapfir-23MLA-2 (N008)** (`62 / 80 km`) | `16.5 dB` / `+5.5 dB` | `30 m/s` · `1.00×` | **TP-23M** (`-14°`) | `-16°` / `±52°` / `1.0×` |

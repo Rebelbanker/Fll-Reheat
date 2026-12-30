@@ -1,0 +1,395 @@
+{
+  "schemaVersion": 1,
+  "id": "mig-21bis",
+  "name": "Mikoyan MiG-21bis Fishbed-L/N",
+  "mass": {
+    "emptyKg": 5843,
+    "crewKg": 100,
+    "fuelCapacityKg": 2265,
+    "defaultFuelKg": 2150,
+    "referenceMassKg": 7500,
+    "inertiaKgM2": {
+      "ixx": 14500,
+      "iyy": 54000,
+      "izz": 65000,
+      "ixz": 0
+    }
+  },
+  "geometry": {
+    "wingAreaM2": 23.0,
+    "spanM": 7.15,
+    "meanChordM": 3.22,
+    "lengthM": 14.7,
+    "heightM": 4.12
+  },
+  "aero": {
+    "alphaZeroDeg": -0.7,
+    "clAlphaPerRad": [
+      [0, 2.75],
+      [0.6, 2.95],
+      [0.9, 3.25],
+      [1.1, 3.0],
+      [1.5, 2.45],
+      [2.1, 1.95]
+    ],
+    "alphaStallDeg": 28,
+    "stallBlendDeg": 3.5,
+    "cd0": [
+      [0, 0.0175],
+      [0.7, 0.0185],
+      [0.9, 0.025],
+      [1.05, 0.039],
+      [1.4, 0.041],
+      [2.1, 0.036]
+    ],
+    "inducedK": [
+      [0, 0.22],
+      [0.8, 0.245],
+      [1.1, 0.29],
+      [1.6, 0.34],
+      [2.1, 0.38]
+    ],
+    "inducedHard": { "fromCl": 0.45, "k": 0.19 },
+    "cdGear": 0.022,
+    "flaps": [
+      { "name": "UP", "dCl": 0, "dCd": 0, "kInduced": 0.08, "dCm": 0, "thrustLoss": 0 },
+      { "name": "TAKEOFF", "dCl": 0.42, "dCd": 0.018, "kInduced": 0.08, "dCm": -0.04, "thrustLoss": 0 },
+      { "name": "LAND", "dCl": 0.72, "dCd": 0.046, "kInduced": 0.08, "dCm": -0.07, "thrustLoss": 0 }
+    ],
+    "cyBetaPerRad": -0.78,
+    "cyDeltaRPerRad": 0.14,
+    "cm0": 0.012,
+    "cmAlphaPerRad": [
+      [0, -0.42],
+      [0.8, -0.50],
+      [1.1, -0.82],
+      [2.1, -1.12]
+    ],
+    "cmQ": -4.2,
+    "cmDeltaEPerRad": [
+      [0, -1.02],
+      [0.9, -1.08],
+      [1.2, -0.86],
+      [2.1, -0.66]
+    ],
+    "clBetaPerRad": -0.055,
+    "clP": -0.34,
+    "clR": 0.07,
+    "clDeltaAPerRad": 0.12,
+    "clDeltaRPerRad": 0.01,
+    "cnBetaPerRad": [
+      [0, 0.12],
+      [0.9, 0.14],
+      [1.3, 0.16],
+      [2.1, 0.13]
+    ],
+    "cnR": -0.40,
+    "cnP": -0.03,
+    "cnDeltaRPerRad": -0.085
+  },
+  "propulsion": {
+    "engineCount": 1,
+    "lateralOffsetM": 0,
+    "dryThrustSeaLevelN": 40210,
+    "reheatThrustSeaLevelN": 69630,
+    "idleThrustFraction": 0.04,
+    "intakeRecovery": [
+      [0, 1],
+      [1, 1],
+      [1.4, 0.97],
+      [1.8, 0.92],
+      [2.1, 0.87]
+    ],
+    "thrustPerPtDry": [
+      [0, 1],
+      [0.4, 0.92],
+      [0.8, 0.78],
+      [1, 0.72],
+      [1.5, 0.64],
+      [2.2, 0.62]
+    ],
+    "thrustPerPtReheat": [
+      [0, 1],
+      [0.4, 0.92],
+      [0.8, 0.83],
+      [1, 0.80],
+      [1.5, 0.78],
+      [2.2, 0.76]
+    ],
+    "inletTempExponent": 1.4,
+    "inletTempLapseMax": 1.25,
+    "inletTempFadeStartK": 438,
+    "inletTempFadeEndK": 462,
+    "inletTempFadeFloor": 0.2,
+    "sfcMachFactor": [
+      [0, 1],
+      [0.5, 1.13],
+      [0.9, 1.25],
+      [2, 1.60],
+      [2.4, 1.72]
+    ],
+    "heatSoak": {
+      "soakStartK": 340,
+      "refTempK": 428,
+      "budgetMinutes": 45,
+      "heatExponent": 2,
+      "coolTimeConstantS": 1200,
+      "limiterDropK": 80
+    },
+    "spoolUpS": 2.4,
+    "spoolDownS": 1.5,
+    "reheatLightS": 1.0,
+    "sfcDry": 0.0000269,
+    "sfcMinDry": 0.0000240,
+    "sfcReheat": 0.0000626,
+    "idleNByAltM": [
+      [0, 0.34],
+      [5000, 0.44],
+      [10000, 0.55],
+      [13000, 0.65]
+    ],
+    "highMachIdle": { "mach": 1.4, "minN": 0.70 },
+    "militaryDetent": 0.8,
+    "reheatDetent": 0.85,
+    "machLimiter": 2.05
+  },
+  "gear": {
+    "retractTimeS": 7,
+    "wheelBrakeFriction": 0.58,
+    "maxSteerDeg": 55,
+    "steerFadeSpeedMs": 40,
+    "units": [
+      {
+        "name": "nose",
+        "kind": "wheel",
+        "attachM": [4.5, 0, 0.62],
+        "freeLengthM": 1.45,
+        "strokeM": 0.35,
+        "springNPerM": 54450,
+        "dampCompressNsPerM": 11325,
+        "dampReboundNsPerM": 16425,
+        "retractable": true,
+        "steer": true,
+        "brake": "none",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [4.5, 0, 0.62],
+          "wheelRadiusM": 0.24,
+          "wheelWidthM": 0.18,
+          "axles": 1,
+          "axleSpacingM": 0.7,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.08,
+          "retract": "forward"
+        }
+      },
+      {
+        "name": "main-left",
+        "kind": "wheel",
+        "attachM": [-0.85, -1.35, 0.62],
+        "freeLengthM": 1.45,
+        "strokeM": 0.35,
+        "springNPerM": 167250,
+        "dampCompressNsPerM": 34800,
+        "dampReboundNsPerM": 50475,
+        "retractable": true,
+        "steer": false,
+        "brake": "left",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [-0.85, -0.85, 0.32],
+          "wheelRadiusM": 0.30,
+          "wheelWidthM": 0.22,
+          "axles": 1,
+          "axleSpacingM": 0.9,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.10,
+          "retract": "aft-inboard"
+        }
+      },
+      {
+        "name": "main-right",
+        "kind": "wheel",
+        "attachM": [-0.85, 1.35, 0.62],
+        "freeLengthM": 1.45,
+        "strokeM": 0.35,
+        "springNPerM": 167250,
+        "dampCompressNsPerM": 34800,
+        "dampReboundNsPerM": 50475,
+        "retractable": true,
+        "steer": false,
+        "brake": "right",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [-0.85, 0.85, 0.32],
+          "wheelRadiusM": 0.30,
+          "wheelWidthM": 0.22,
+          "axles": 1,
+          "axleSpacingM": 0.9,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.10,
+          "retract": "aft-inboard"
+        }
+      }
+    ],
+    "crashPoints": [
+      { "name": "nose", "posM": [7.0, 0, 0.35] },
+      { "name": "left wingtip", "posM": [-1.8, -3.57, 0.1] },
+      { "name": "right wingtip", "posM": [-1.8, 3.57, 0.1] },
+      { "name": "fin", "posM": [-6.5, 0, -2.75] },
+      { "name": "belly", "posM": [0, 0, 0.85] },
+      { "name": "tail", "posM": [-6.9, 0, 0.45] }
+    ]
+  },
+  "controls": {
+    "elevatorLimitDeg": 25,
+    "aileronLimitDeg": 22,
+    "rudderLimitDeg": 25,
+    "elevatorRateDegPerS": 50,
+    "aileronRateDegPerS": 72,
+    "rudderRateDegPerS": 60,
+    "flapRatePerS": 0.15
+  },
+  "assist": {
+    "nzMax": 8.0,
+    "nzMin": -3.0,
+    "alphaLimitDeg": 22,
+    "rollRateMaxDegPerS": 195,
+    "fullAuthorityMs": 72,
+    "blendStartMs": 48,
+    "gainAlpha": 1.3,
+    "gainPitchRate": 0.55,
+    "gainNzIntegral": 0.25,
+    "gainRollRate": 0.3,
+    "gainYawRate": 0.25,
+    "gainSideslip": 0.8,
+    "directElevatorFraction": 0.8,
+    "directAileronFraction": 0.8,
+    "directRudderFraction": 0.6,
+    "directPitchDamper": 0.25,
+    "directRollDamper": 0.15,
+    "directYawDamper": 0.25,
+    "groundPitchLimitDeg": 10,
+    "overspeedBandKt": 15,
+    "overspeedLeadS": 3
+  },
+  "limits": {
+    "machMax": 2.05,
+    "vmoKias": 702,
+    "maxTouchdownSinkMs": 5.5,
+    "maxGearSpeedMs": 135
+  },
+  "stations": [
+    { "id": "pylon-l", "name": "Left inner pylon", "kind": "pylon", "posM": [-0.9, -1.75, 0.4], "maxKg": 250, "pylonMassKg": 25, "pylonDragAreaM2": 0.015 },
+    { "id": "pylon-r", "name": "Right inner pylon", "kind": "pylon", "posM": [-0.9, 1.75, 0.4], "maxKg": 250, "pylonMassKg": 25, "pylonDragAreaM2": 0.015 },
+    { "id": "rail-l", "name": "Left outer rail", "kind": "pylon", "posM": [-1.2, -2.55, 0.4], "maxKg": 120, "pylonMassKg": 15, "pylonDragAreaM2": 0.01 },
+    { "id": "rail-r", "name": "Right outer rail", "kind": "pylon", "posM": [-1.2, 2.55, 0.4], "maxKg": 120, "pylonMassKg": 15, "pylonDragAreaM2": 0.01 }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "GCI Point Intercept",
+      "blurb": "Twin R-60M IR missiles for lightweight supersonic point defense.",
+      "stores": [
+        { "station": "rail-l", "weapon": "r-60m" },
+        { "station": "rail-r", "weapon": "r-60m" }
+      ]
+    },
+    { "id": "clean", "name": "Clean", "blurb": "Clean airframe.", "stores": [] }
+  ],
+  "signatures": {
+    "radar": {
+      "tables": [
+        {
+          "band": "x",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [
+            [2.7, 3.5, 5.9, 14, 4.9, 3.2, 3.0],
+            [3.0, 3.9, 6.6, 14, 5.4, 3.6, 3.3],
+            [3.3, 4.3, 7.3, 14, 5.9, 4.0, 3.6]
+          ]
+        },
+        {
+          "band": "s",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [
+            [2.7, 3.5, 5.9, 14, 4.9, 3.2, 3.0],
+            [3.0, 3.9, 6.6, 14, 5.4, 3.6, 3.3],
+            [3.3, 4.3, 7.3, 14, 5.9, 4.0, 3.6]
+          ]
+        },
+        {
+          "band": "vhf",
+          "azDeg": [0, 30, 60, 90, 120, 150, 180],
+          "elDeg": [-55, 0, 55],
+          "m2": [
+            [2.7, 3.5, 5.9, 14, 4.9, 3.2, 3.0],
+            [3.0, 3.9, 6.6, 14, 5.4, 3.6, 3.3],
+            [3.3, 4.3, 7.3, 14, 5.9, 4.0, 3.6]
+          ]
+        }
+      ],
+      "gearDownM2": 1.6,
+      "bayOpenM2": 0,
+      "flickerCorrelationDeg": 3
+    },
+    "infrared": {
+      "tailpipe": { "idle": 0.35, "military": 1.4, "reheat": 3.8 },
+      "plume": { "idle": 0.08, "military": 0.55, "reheat": 6.2 },
+      "skinPerMach2": 0.14
+    },
+    "visual": { "presentedAreaM2": { "front": 5.5, "side": 21.0, "top": 34.0 } }
+  },
+  "damage": {
+    "pointsPerM3": 4,
+    "minEnginesRunning": 0,
+    "fireExplodeChancePerS": 0.02,
+    "burnPointsPerS": 6,
+    "parts": [
+      { "id": "cockpit", "name": "cockpit and crew", "kind": "crew", "box": [[2.6, -0.55, -0.75], [5.4, 0.55, 0.6]], "hp": 100, "onDestroyed": "kill" },
+      { "id": "fuselage-fwd", "name": "forward fuselage", "kind": "structure", "box": [[0, -0.7, -0.75], [6.6, 0.7, 0.75]], "structuralFactor": 3, "onDestroyed": "kill" },
+      { "id": "fuselage-aft", "name": "rear fuselage", "kind": "structure", "box": [[-6.8, -0.75, -0.75], [0, 0.75, 0.75]], "structuralFactor": 3, "onDestroyed": "kill" },
+      { "id": "tank-main", "name": "main fuel tank", "kind": "fuel", "box": [[-1.8, -0.55, -0.4], [1.8, 0.55, 0.5]], "hp": 150, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{ "kind": "leak", "leakKgS": 5 }] },
+      { "id": "wing-l", "name": "left wing", "kind": "structure", "box": [[-2.7, -3.5, -0.25], [1.2, -0.65, 0.25]], "structuralFactor": 5, "onDestroyed": "none", "effects": [{ "kind": "lift", "side": -1, "share": 2, "dragM2": 0.4 }, { "kind": "roll", "share": 0.8 }] },
+      { "id": "wing-r", "name": "right wing", "kind": "structure", "box": [[-2.7, 0.65, -0.25], [1.2, 3.5, 0.25]], "structuralFactor": 5, "onDestroyed": "none", "effects": [{ "kind": "lift", "side": 1, "share": 2, "dragM2": 0.4 }, { "kind": "roll", "share": 0.8 }] },
+      { "id": "tailplane", "name": "tailplanes", "kind": "control", "box": [[-6.6, -1.7, -0.3], [-4.5, 1.7, 0.3]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{ "kind": "pitch", "share": 1 }, { "kind": "roll", "share": 0.4 }] },
+      { "id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-6.6, -0.25, -2.7], [-3.8, 0.25, -0.5]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{ "kind": "yaw", "share": 1 }] },
+      { "id": "engine-1", "name": "engine", "kind": "engine", "box": [[-6.8, -0.6, -0.5], [-4.4, 0.6, 0.5]], "hp": 150, "onDestroyed": "engine-out", "fireChance": 0.3, "burnChanceOnHit": 0.25, "engine": 0 }
+    ]
+  },
+  "visual": {
+    "model": "mig-21bis.procedural",
+    "yawDeg": 0,
+    "noseToCgM": 7.0,
+    "topAboveCgM": 2.75,
+    "exhaustM": [[-6.9, 0, 0]],
+    "exhaustRadiusM": 0.44,
+    "cockpitEyeM": [3.8, 0, -0.58],
+    "wingtipM": [[-1.8, -3.57, 0.08], [-1.8, 3.57, 0.08]]
+  },
+  "provenance": [
+    {
+      "fields": [
+        "geometry.wingAreaM2", "geometry.spanM", "geometry.lengthM", "geometry.heightM",
+        "mass.emptyKg", "mass.fuelCapacityKg", "propulsion.engineCount",
+        "propulsion.dryThrustSeaLevelN", "propulsion.reheatThrustSeaLevelN",
+        "propulsion.sfcDry", "propulsion.sfcReheat", "limits.machMax", "limits.vmoKias", "assist.nzMax"
+      ],
+      "status": "cited",
+      "note": "Mikoyan MiG-21bis Type 75A specs & @BaA43A3aHY data: Tumansky R25-300 (40.21 kN dry / 69.63 kN normal PF / 97.1 kN ChR), SFC 0.95 / 2.21 kg/kgf·h, 5,843 kg empty, 2,265 kg TS-1 (2,885 L), Vmo 1,300 km/h (702 KIAS), Mach 2.05."
+    },
+    {
+      "fields": [
+        "mass.*", "geometry.meanChordM", "aero.*", "propulsion.*", "gear.*",
+        "controls.*", "assist.*", "limits.*", "signatures.*", "damage.*", "visual.*", "stations.*", "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published MiG-21bis dimensions, R25-300 propulsion curves, and Fishbed-L/N STR/acceleration benchmarks."
+    }
+  ]
+}

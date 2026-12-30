@@ -734,7 +734,7 @@ export class Simulation {
     d.heading = e.heading;
     d.pitch = e.pitch;
     d.roll = e.roll;
-    d.gLimit = gLimit(this.spec, this.stores.massKg);
+    d.gLimit = gLimit(this.spec, this.stores.massKg, aero.mach);
     d.gamma = speed > 1 ? Math.asin(clamp(s.vel.z / speed, -1, 1)) : 0;
     d.groundSpeed = groundSpeed;
     d.verticalSpeed = s.vel.z;

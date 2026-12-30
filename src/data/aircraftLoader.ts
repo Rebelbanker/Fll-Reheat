@@ -92,6 +92,16 @@ function crossChecks(spec: AircraftSpec): string[] {
       }
     }
   }
+  if (spec.assist.nzMaxByMach) {
+    for (let i = 0; i < spec.assist.nzMaxByMach.length; i++) {
+      const [mach, nz] = spec.assist.nzMaxByMach[i]!;
+      if (nz <= 0) problems.push('All g-limits in "assist.nzMaxByMach" must be positive.');
+      if (i > 0 && mach <= spec.assist.nzMaxByMach[i - 1]![0]) {
+        problems.push('The Mach values in "assist.nzMaxByMach" must increase from one row to the next.');
+        break;
+      }
+    }
+  }
   const ids = new Set<string>();
   for (const st of spec.stations ?? []) {
     if (ids.has(st.id)) problems.push(`Two stations are called "${st.id}".`);

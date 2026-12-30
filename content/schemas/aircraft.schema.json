@@ -770,6 +770,9 @@
         "nzMax": {
           "$ref": "#/$defs/pos"
         },
+        "nzMaxByMach": {
+          "$ref": "#/$defs/table"
+        },
         "nzMaxHeavy": {
           "$ref": "#/$defs/pos"
         },

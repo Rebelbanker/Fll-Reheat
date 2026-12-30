@@ -861,7 +861,7 @@
       "highAltTrackKm": { "bomber": 35 },
       "lowAltDetectKm": { "fighter3m2": 20, "bomber": 20 },
       "lowAltTrackKm": { "bomber": 15 },
-      "notes": "MiG-23M radar; detects F-4E at 20 km (0.5-1.5 km alt) rising to 40 km (4-6 km alt)."
+      "notes": "MiG-23M radar (VVS-Nr. B 396313, @mrrpmia status/2134261571480080704): detects F-4E at 20 km (0.5-1.5 km alt) rising to 40 km (4-6 km alt); +/-30 deg az x 12 deg bar, +41/-37 deg slew, +/-52 deg auto-track, +/-70 deg roll / +/-35 deg pitch stab; BSV (>1.5/2.5 km), BSV-dH (+/-4 km), BSV-SC (2/6 us MTI), SMV (<1.5 km look-up 600-2500 m, VHS 9/HHS 4.5/SC 7.5 km), MV (<1.5 km look-down 50-1000 m, non-slewable +/-30 x -8.5 deg, D_min = dH/sin 1.5 deg)."
     },
     "sapfir-23e": {
       "name": "Sapfir-23E",
@@ -1026,7 +1026,7 @@
       "overcastBomberKm": 19,
       "sunlitCloudFighterKm": 5.5,
       "sunlitCloudBomberKm": 8,
-      "notes": "MiG-23M/MF IRST table at H=10 km (Tu-16 bomber 30-35 km clear; MiG-23 fighter 23 km clear; values rise sharply in afterburner and improve at night)."
+      "notes": "MiG-23M/MF IRST table at H=10 km (Tu-16 bomber 30-35 km clear; MiG-23 fighter 23 km clear; values rise sharply in afterburner and improve at night). VVS-Nr. B 396313 (@mrrpmia status/2133505511014490182): 51 kg (ASP-23D ~45 kg), +/-30 deg az x +3..-12 deg el, 32 lines, 13x36 arcmin IFOV, 0.5 deg res, 0.6 s frame scan (14 rev/s 4-lens drum), 2.5-4 deg/s max track rate, 6 min warm-up, 2 h continuous."
     },
     "tp-23m": {
       "name": "TP-23M (izd. 26Sh1)",
@@ -1063,7 +1063,20 @@
       "overcastBomberKm": 20,
       "sunlitCloudFighterKm": 5.5,
       "sunlitCloudBomberKm": 8.5,
-      "notes": "Su-27S IRST + laser rangefinder."
+      "detector": "Cooled InSb",
+      "notes": "Su-27S IRST + laser rangefinder. Table 1-2 (@mrrpmia status/2137561603939909841): ZPS non-AB 50 km sunny / 35 km cloudy; M>2.0 full power 100 km sunny / 65 km cloudy; KN mode locks first target detected."
+    },
+    "8tp": {
+      "name": "8TP (TP-8)",
+      "clearSkyFighterKm": 35,
+      "clearSkyBomberKm": 50,
+      "earthBgFighterKm": 14,
+      "earthBgBomberKm": 20,
+      "overcastFighterKm": 20,
+      "overcastBomberKm": 28,
+      "sunlitCloudFighterKm": 9,
+      "sunlitCloudBomberKm": 13,
+      "notes": "MiG-31 retractable chin IRST (passive search/track with Zaslon fusion; dedicated manual thread pending on @mrrpmia status/2137928042714730824)."
     }
   },
   "fighters": {
@@ -1135,7 +1148,7 @@
     "mig-21bis": {
       "name": "Mikoyan MiG-21bis (Type 75A) Fishbed-L/N",
       "faction": "ussr",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 5843,
       "internalFuelL": 2885,
       "internalFuelKgT1": 2395,
@@ -1297,7 +1310,7 @@
     "mig-25pd": {
       "name": "Mikoyan MiG-25PD/PDS Foxbat-E",
       "faction": "ussr",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 18800,
       "engineId": "r15bd-300",
       "engineCount": 2,
@@ -1450,7 +1463,7 @@
       "engineId": null,
       "engineCount": 2,
       "radarId": "n007",
-      "irstId": null,
+      "irstId": "8tp",
       "rwr": "SPO-15",
       "datalink": "APD-518",
       "maxMach": 2.83,
@@ -1490,7 +1503,7 @@
     "f-16a-blk15": {
       "name": "General Dynamics F-16A Block 15 Fighting Falcon",
       "faction": "nato",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 7360,
       "engineId": "f100-pw-200",
       "engineCount": 1,
@@ -1504,7 +1517,7 @@
     "f-14a": {
       "name": "Grumman F-14A Tomcat",
       "faction": "nato",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 18190,
       "engineId": "tf30-p-412a",
       "engineCount": 2,
@@ -1740,7 +1753,7 @@
     "ja-37": {
       "name": "Saab JA 37 Viggen",
       "faction": "nato",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 9500,
       "internalFuelL": 5300,
       "engineId": "rm8b",
@@ -2192,7 +2205,16 @@
       "maxLaunchKmSLTailOn": 3.8,
       "maxLaunchKmHighTailOn": 11,
       "maxTargetG": 5,
-      "notes": "1983 Czech manual: ~13 km SL / 25 km (9-17 km alt) head-on; 3.5-4 km SL / 10-11 km (15 km alt) / 15 km (18 km alt) tail-on; close match to AIM-7E-2."
+      "notes": "1983 Czech manual: ~13 km SL / 25 km (9-17 km alt) head-on; 3.5-4 km SL / 10-11 km (15 km alt) / 15 km (18 km alt) tail-on; close match to AIM-7E-2. VVS-Nr. B 452266 polar (@mrrpmia status/2133572267611492523): 8.5 km SL -> 25 km cap at 7.5-20 km front; ~5 km at 15 km -> 11-12.5 km at 20-23 km rear; ~7.6 km at 5 km under active jamming."
+    },
+    "r-23t": {
+      "name": "Vympel R-23T (AA-7B Apex)",
+      "class": "aam-ir",
+      "maxLaunchKmSLHeadOn": 5.3,
+      "maxLaunchKmSLTailOn": 8.7,
+      "aspectDeg": 180,
+      "maxTargetG": 5,
+      "notes": "VVS-Nr. B 452266 5 km alt polar (@mrrpmia status/2133572267611492523): 8.2-8.7 km rear, 5.2-6.0 km dry / 7+ km AB beam, 1.8-2.1 km dry / 5.3 km AB front."
     },
     "r-24r": {
       "name": "Vympel R-24R (AA-7C Apex)",

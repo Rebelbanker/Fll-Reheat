@@ -1676,7 +1676,7 @@ export class Engagement {
           const fighterBranch = sovietBranchForFighterId(t.data.id);
           const hasSovietGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
             || this.targets.some((o) => o.team === 'red' && o.data.id === 'a-50' && this.alive(o))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && o.fighterAi?.radarLocked);
+            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
           gciVector = hasSovietGci
             ? this.iads.vectorForFighter(t.fighterAi.pos, anchorPos, {
                 branch: fighterBranch,
@@ -1832,7 +1832,7 @@ export class Engagement {
         else if (!isBlue && !gciVector && t.fighterAi.mode === 'cap' && fighterStyle(t.fighterAi.spec.aircraftId).sweeps) {
           const hasSweepGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
             || this.targets.some((o) => o.team === 'red' && o.data.id === 'a-50' && this.alive(o))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && o.fighterAi?.radarLocked);
+            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
           if (hasSweepGci) {
             sweepToward = this.iads.vectorForFighter(t.fighterAi.pos, t.fighterAi.homePos, {
               branch: sovietBranchForFighterId(t.data.id), aircraftId: t.data.id, timeS: this.time,
@@ -3567,8 +3567,16 @@ export class Engagement {
     }
     if (playerEnt) {
       stepFoxhoundRelay({
-        time: this.time, localPilotId: this.localPilotId, targets: this.targets, isAlive: (t) => this.alive(t), entityOf: (id) => this.b.entity(id),
-        iads: this.iads, navalRadar: this.navalRadar,
+        time: this.time,
+        localPilotId: this.localPilotId,
+        playerEnt,
+        playerAlive: !this.player.crashed && !(this.playerDamage?.destroyed ?? false),
+        env: this.b.env,
+        groundAt: this.groundAt,
+        targets: this.targets,
+        isAlive: (t) => this.alive(t),
+        iads: this.iads,
+        navalRadar: this.navalRadar,
       });
     }
     this.trackEngagements();

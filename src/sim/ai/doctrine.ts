@@ -54,6 +54,12 @@ export const FIGHTER_STYLES: Record<string, FighterStyle> = {
   // Sees and shoots first, and stays.
   'f-15c': style({ closeFight: 'turn', prefers: { fighter: 0.7, highValue: 0.8, other: 1 }, oddsLimit: 3, dashBurnKgS: 8 }),
   'sea-harrier': style({ closeFight: 'turn', fuelMargin: 1.15, oddsLimit: 1.5, dashBurnKgS: 3 }),
+  // Expansion pack fighter doctrines
+  'mig-25pd': style({ closeFight: 'standoff', breakAwayM: 8500, breakAwayS: 16, passes: 1, prefers: { fighter: 1.15, highValue: 0.6, other: 1 }, oddsLimit: 1, controlled: true, dashBurnKgS: 11 }),
+  'mig-21bis': style({ closeFight: 'slash', breakAwayM: 1800, passes: 2, fuelMargin: 1.25, oddsLimit: 1.5, controlled: true, dashBurnKgS: 4.5, snapUp: true }),
+  'f-16a': style({ closeFight: 'turn', prefers: { fighter: 0.7, highValue: 0.9, other: 1 }, oddsLimit: 2.5, dashBurnKgS: 5 }),
+  'ja-37': style({ closeFight: 'slash', breakAwayM: 2200, passes: 2, prefers: { fighter: 0.8, highValue: 0.8, other: 1 }, oddsLimit: 2, controlled: true, dashBurnKgS: 6 }),
+  'f-14a': style({ closeFight: 'standoff', breakAwayM: 7500, breakAwayS: 15, prefers: { fighter: 0.85, highValue: 0.65, other: 1 }, oddsLimit: 2.5, dashBurnKgS: 9 }),
 };
 
 export function fighterStyle(aircraftId: string | undefined): FighterStyle {

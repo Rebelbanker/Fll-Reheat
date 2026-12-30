@@ -242,31 +242,78 @@ function buildTwinFinFighter(id: string, L: number, S: number, H: number): Proce
   const tails: Group[] = [];
   const cg = L * 0.48;
   const isF15 = id === 'f-15c';
+  const isF14 = id === 'f-14a';
   const isMig31 = id === 'mig-31';
-  const bodyMat = isF15 ? MAT.usafGrey : isMig31 ? MAT.sovietLightGrey : MAT.sovietBlueGrey;
-  const badgeMat = isF15 ? MAT.blue : MAT.red;
+  const isFox = isMig31 || id === 'mig-25pd';
+  const bodyMat = isF15 ? MAT.usafGrey : isF14 ? MAT.navyGrey : isFox ? MAT.sovietLightGrey : MAT.sovietBlueGrey;
+  const badgeMat = isF15 || isF14 ? MAT.blue : MAT.red;
 
-  g.add(latheFuselage([[0, 0.0], [1.4, 0.45], [3.5, 0.72], [7.0, 0.92], [L * 0.72, 0.96], [L * 0.95, 0.75]], cg, bodyMat, 0.75, isF15 || isMig31 ? 1.15 : 1.0));
-  const nose = new Mesh(new ConeGeometry(0.46, 2.1, 14).rotateX(-Math.PI / 2), isF15 ? MAT.usafDark : MAT.radome);
+  g.add(latheFuselage([[0, 0.0], [1.4, 0.45], [3.5, 0.72], [7.0, 0.92], [L * 0.72, 0.96], [L * 0.95, 0.75]], cg, bodyMat, 0.75, isF15 || isF14 || isFox ? 1.15 : 1.0));
+  const nose = new Mesh(new ConeGeometry(0.46, 2.1, 14).rotateX(-Math.PI / 2), isF15 || isF14 ? MAT.usafDark : MAT.radome);
   nose.position.set(0, 0, -cg + 0.95);
   g.add(nose);
-  addCanopy(g, cg, L * 0.25, 0.72, 0.50, 0.46, isMig31 ? 2.2 : 1.75);
+  addCanopy(g, cg, L * 0.25, 0.72, 0.50, 0.46, isMig31 || isF14 ? 2.2 : 1.75);
 
   // Twin side intakes / engine nacelles
-  const nacX = isF15 ? 1.05 : isMig31 ? 1.12 : id === 'su-27s' ? 1.15 : 0.85;
+  const nacX = isF15 ? 1.05 : isFox ? 1.12 : isF14 ? 1.25 : id === 'su-27s' ? 1.15 : 0.85;
   for (const s of [-1, 1]) {
     addBox(g, 0.85, 0.88, L * 0.56, bodyMat, s * nacX, -0.08, L * 0.63 - cg);
     addBox(g, 0.76, 0.74, 0.25, MAT.dark, s * nacX, -0.08, L * 0.35 - cg);
-    addNozzle(g, isMig31 ? 0.54 : 0.44, 0.9, s * nacX * 0.88, -0.1, L * 0.94 - cg);
+    addNozzle(g, isFox ? 0.54 : 0.44, 0.9, s * nacX * 0.88, -0.1, L * 0.94 - cg);
   }
-  // Blended LERX + cropped delta wings
-  addWingPair(g, cg, L * 0.34, L * 0.74, L * 0.64, L * 0.78, nacX + 0.25, S / 2, 0.08, -0.05, 0.22, bodyMat);
-  // Twin vertical fins (canted outward on MiG-29/MiG-31)
+  // Blended LERX + wings (swept shoulder wings on F-14A, cropped delta on others)
+  if (isF14) {
+    addWingPair(g, cg, L * 0.42, L * 0.65, L * 0.58, L * 0.76, nacX + 0.3, S / 2, 0.14, 0.08, 0.22, bodyMat);
+  } else {
+    addWingPair(g, cg, L * 0.34, L * 0.74, L * 0.64, L * 0.78, nacX + 0.25, S / 2, 0.08, -0.05, 0.22, bodyMat);
+  }
+  // Twin vertical fins (canted outward on MiG-29/MiG-25PD/MiG-31/F-14A)
   const cant = isF15 || id === 'su-27s' ? 0 : 0.14;
   for (const s of [-1, 1]) {
     addFin(g, cg, L * 0.70, L * 0.94, L * 0.82, L * 0.95, 0.35, H * 0.66, 0.18, bodyMat, s * (nacX + 0.1), -s * cant, badgeMat);
   }
   addTailplanes(g, tails, cg, L * 0.88, nacX + 0.2, S * 0.34, -0.08, 2.4, 1.0, 1.3, 0.15, bodyMat);
+  return { group: g, tails };
+}
+
+function buildSingleFinSupersonic(id: string, L: number, S: number, H: number): ProceduralAirframe {
+  const g = new Group();
+  const tails: Group[] = [];
+  const cg = L * 0.48;
+  const isMig21 = id === 'mig-21bis';
+  const isF16 = id === 'f-16a';
+  const bodyMat = isMig21 ? MAT.sovietLightGrey : isF16 ? MAT.usafGrey : MAT.rafDarkGrey;
+  const badgeMat = isMig21 ? MAT.red : isF16 ? MAT.blue : MAT.yellow;
+
+  g.add(latheFuselage([[0, 0.0], [1.2, 0.42], [3.4, 0.66], [L * 0.68, 0.72], [L * 0.95, 0.56]], cg, bodyMat, 0.92, 0.92));
+  if (isMig21) {
+    addBox(g, 0.88, 0.88, 0.3, MAT.dark, 0, 0, -cg + 0.2);
+    const cone = new Mesh(new ConeGeometry(0.28, 0.85, 12).rotateX(-Math.PI / 2), MAT.radome);
+    cone.position.set(0, 0, -cg + 0.3);
+    g.add(cone);
+  } else {
+    const nose = new Mesh(new ConeGeometry(0.42, 1.9, 14).rotateX(-Math.PI / 2), isF16 ? MAT.usafDark : MAT.radome);
+    nose.position.set(0, -0.04, -cg + 0.9);
+    g.add(nose);
+    if (isF16) addBox(g, 0.96, 0.52, L * 0.24, bodyMat, 0, -0.56, L * 0.34 - cg);
+    else {
+      for (const s of [-1, 1]) addBox(g, 0.52, 0.68, L * 0.36, bodyMat, s * 0.72, 0, L * 0.46 - cg);
+    }
+  }
+  addCanopy(g, cg, L * 0.25, 0.64, 0.40, 0.40, isF16 ? 1.85 : 1.55);
+  addNozzle(g, 0.48, 0.95, 0, 0, L * 0.96 - cg);
+
+  if (id === 'ja-37') {
+    addWingPair(g, cg, L * 0.26, L * 0.38, L * 0.34, L * 0.42, 0.66, S * 0.26, 0.32, 0.08, 0.14, bodyMat);
+    addWingPair(g, cg, L * 0.42, L * 0.86, L * 0.68, L * 0.88, 0.66, S / 2, -0.08, -0.04, 0.18, bodyMat);
+  } else if (isF16) {
+    addWingPair(g, cg, L * 0.38, L * 0.72, L * 0.56, L * 0.72, 0.60, S / 2, 0.04, 0, 0.18, bodyMat);
+    addTailplanes(g, tails, cg, L * 0.86, 0.62, S * 0.30, -0.06, 1.9, 0.8, 1.0, 0.14, bodyMat);
+  } else {
+    addWingPair(g, cg, L * 0.36, L * 0.76, L * 0.62, L * 0.76, 0.56, S / 2, 0, -0.04, 0.18, bodyMat);
+    addTailplanes(g, tails, cg, L * 0.87, 0.58, S * 0.28, -0.08, 1.7, 0.7, 0.9, 0.14, bodyMat);
+  }
+  addFin(g, cg, L * 0.70, L * 0.95, L * 0.82, L * 0.95, 0.42, H * 0.66, 0.18, bodyMat, 0, 0, badgeMat);
   return { group: g, tails };
 }
 
@@ -496,7 +543,8 @@ export function buildSimpleAircraftMesh(aircraftId: string, spec?: Pick<Aircraft
 
   if (id === 'f-4j') return buildF4jPhantom();
   if (id === 'lightning-f6' || id === 'tsr2') return buildLightning(L, S, H);
-  if (id === 'f-15c' || id === 'su-27s' || id === 'mig-29' || id === 'mig-31') return buildTwinFinFighter(id, L, S, H);
+  if (id === 'f-15c' || id === 'f-14a' || id === 'su-27s' || id === 'mig-29' || id === 'mig-25pd' || id === 'mig-31') return buildTwinFinFighter(id, L, S, H);
+  if (id === 'mig-21bis' || id === 'f-16a' || id === 'ja-37') return buildSingleFinSupersonic(id, L, S, H);
   if (id === 'tu-22m3' || id === 'su-24m' || id === 'mig-23mld') return buildSwingWing(id, L, S, H);
   if (id === 'sea-harrier' || id === 'yak-38' || id === 'su-25' || id === 'tu-16k') return buildSubsonicJet(id, L, S, H);
   if (id === 'c-130h' || id === 'c-141b' || id === 'vc10-c1' || id === 'e-3a' || id === 'p-3c' || id === 'tu-95' || id === 'il-76md' || id === 'an-12' || id === 'an-22' || id === 'a-50') {
@@ -524,8 +572,13 @@ const FALLBACK_DIMS: Record<string, [number, number, number]> = {
   'tu-16k': [34.80, 32.99, 10.36],
   'su-27s': [21.94, 14.70, 5.92],
   'mig-29': [17.32, 11.36, 4.73],
+  'mig-25pd': [23.82, 14.01, 6.10],
   'mig-31': [22.69, 13.46, 6.15],
   'mig-23mld': [16.71, 13.97, 4.82],
+  'mig-21bis': [14.70, 7.15, 4.12],
+  'f-16a': [15.06, 9.96, 4.88],
+  'ja-37': [16.40, 10.60, 5.90],
+  'f-14a': [19.10, 19.55, 4.88],
   'yak-38': [16.37, 7.32, 4.25],
   'su-24m': [22.53, 17.64, 6.19],
   'su-25': [15.53, 14.36, 4.80],

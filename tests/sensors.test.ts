@@ -13,7 +13,11 @@ import { RwrSystem } from '../src/sim/avionics/rwr';
 import { BLUE_VIXEN_SPEC, playerRadarProfileFor } from '../src/sim/avionics/radar';
 import { WsoDirector } from '../src/sim/avionics/wso';
 import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
-import { evaluateFighterIrst, evaluateFighterRadar, F15C_FIGHTER_SPEC, fighterAiSpecFor, MIG23_FIGHTER_SPEC, registerFighterAiSpec } from '../src/sim/combat/fighterAi';
+import { stepFoxhoundRelay } from '../src/sim/combat/engagementIadsStep';
+import { createFighterAi, evaluateFighterIrst, evaluateFighterRadar, F15C_FIGHTER_SPEC, fighterAiSpecFor, MIG21BIS_FIGHTER_SPEC, MIG23_FIGHTER_SPEC, MIG31_FIGHTER_SPEC, registerFighterAiSpec } from '../src/sim/combat/fighterAi';
+import { NavalRadarNetwork } from '../src/sim/combat/navalRadar';
+import { SovietIads } from '../src/sim/combat/sovietIads';
+import { gLimit } from '../src/sim/gLoad';
 import { EXPANSION_FIGHTER_RADARS } from '../src/sim/combat/expansionSensors';
 import { expansionCatalog } from '../src/data/expansionCatalog';
 import type { GroundTarget } from '../src/sim/combat/groundTargets';
@@ -199,6 +203,56 @@ describe('what seekers see of real geometry', () => {
     }
     registerFighterAiSpec({ ...MIG23_FIGHTER_SPEC, aircraftId: 'mig-21bis', radar: EXPANSION_FIGHTER_RADARS['rp-22sm'] });
     expect(fighterAiSpecFor('mig-21bis')?.radar?.name).toBe('RP-22SM Sapfir-21M');
+    registerFighterAiSpec(MIG21BIS_FIGHTER_SPEC);
+  });
+
+  it('enforces Mach G-limits, equips MiG-31 8TP + expansion specs, and caps Zaslon APD-518 relay at 10 tracks', () => {
+    const mig31 = aircraftById('mig-31');
+    const mig23 = aircraftById('mig-23mld');
+    expect(gLimit(mig31, 0, 0.5)).toBeCloseTo(5.0, 2);
+    expect(gLimit(mig31, 0, 1.1)).toBeCloseTo(4.5, 2);
+    expect(gLimit(mig31, 0, 1.8)).toBeCloseTo(5.0, 2);
+    expect(gLimit(mig23, 0, 0.5)).toBeCloseTo(8.5, 2);
+    expect(gLimit(mig23, 0, 1.2)).toBeCloseTo(7.5, 2);
+
+    expect(MIG31_FIGHTER_SPEC.irst?.name).toBe('8TP IRST');
+    for (const id of ['mig-25pd', 'mig-21bis', 'f-16a', 'ja-37', 'f-14a']) {
+      expect(fighterAiSpecFor(id)?.aircraftId).toBe(id);
+    }
+
+    const ai = createFighterAi({ x: 0, y: 0, z: 10_000 }, 0, 300, { x: 0, y: 0, z: 10_000 }, false, MIG31_FIGHTER_SPEC, mig31);
+    ai.radarEmitting = true;
+    const redFox = {
+      id: 'fox-1',
+      team: 'red',
+      data: { id: 'mig-31', name: 'MiG-31', signatures: mig31.signatures!, power: { power: 1, reheat: 1 }, cruiseMs: 300 },
+      entity: { id: 'fox-1', name: 'MiG-31', pos: { x: 0, y: 0, z: 10_000 }, vel: { x: 0, y: 300, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 }, engine: { power: 0.9, reheat: 0 } },
+      fighterAi: ai,
+    } as never;
+    const playerEnt = { id: 'me', name: 'Player', pos: { x: 0, y: 55_000, z: 10_000 }, vel: { x: 0, y: -250, z: 0 }, signatures: mig23.signatures } as never;
+    const blueTargets = Array.from({ length: 11 }, (_, i) => ({
+      id: `b-${i}`,
+      team: 'blue',
+      data: { id: 'f-15c', name: `Eagle ${i}`, signatures: mig23.signatures!, power: { power: 1, reheat: 0 }, cruiseMs: 250 },
+      entity: { id: `b-${i}`, name: `Eagle ${i}`, pos: { x: (i - 5) * 1_200, y: 60_000 + i * 1_500, z: 10_000 }, vel: { x: 0, y: -250, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 }, engine: { power: 0.8, reheat: 0 }, signatures: mig23.signatures },
+    } as never));
+
+    const iads = new SovietIads();
+    const navalRadar = new NavalRadarNetwork();
+    stepFoxhoundRelay({
+      time: 0,
+      localPilotId: 'me',
+      playerEnt,
+      playerAlive: true,
+      env: { los: null, air: null } as never,
+      groundAt: () => 0,
+      targets: [redFox, ...blueTargets],
+      isAlive: () => true,
+      iads,
+      navalRadar,
+    });
+    expect(navalRadar.tracks.size).toBe(10);
+    expect(iads.tracksForBranch('pvo', 1.5).length).toBe(10);
   });
 });
 

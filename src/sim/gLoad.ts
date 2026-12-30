@@ -1,11 +1,13 @@
 import type { AircraftSpec } from './aircraft';
+import { lookup } from './tables';
 import { clamp, lerp, smoothstep } from './vec';
 
-/** The most g the flight control system allows with this weight of stores: the clean limit, easing down to the heavy one as stores are added. */
-export function gLimit(spec: AircraftSpec, storesKg: number): number {
-  const { nzMax, nzMaxHeavy, heavyStoresKg } = spec.assist;
-  if (nzMaxHeavy === undefined || heavyStoresKg === undefined) return nzMax;
-  return lerp(nzMax, nzMaxHeavy, clamp(storesKg / heavyStoresKg, 0, 1));
+/** The most g the flight control system allows with this weight of stores and Mach number: clean limit, easing down with stores if configured. */
+export function gLimit(spec: AircraftSpec, storesKg: number, mach = 0): number {
+  const { nzMax, nzMaxByMach, nzMaxHeavy, heavyStoresKg } = spec.assist;
+  const cleanLimit = nzMaxByMach ? lookup(nzMaxByMach, mach) : nzMax;
+  if (nzMaxHeavy === undefined || heavyStoresKg === undefined) return cleanLimit;
+  return lerp(cleanLimit, Math.min(cleanLimit, nzMaxHeavy), clamp(storesKg / heavyStoresKg, 0, 1));
 }
 
 /** Greying begins above this much held g, and is as deep as it gets at the second figure. */

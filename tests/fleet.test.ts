@@ -13,7 +13,9 @@ const ALL_AIRCRAFT_IDS = [
   // NATO support & transport
   'c-130h', 'c-141b', 'vc10-c1', 'e-3a', 'p-3c', 'hh-3e',
   // Soviet combat
-  'su-27s', 'mig-29', 'mig-31', 'mig-23mld', 'yak-38', 'su-24m', 'su-25',
+  'su-27s', 'mig-29', 'mig-31', 'mig-25pd', 'mig-23mld', 'mig-21bis', 'yak-38', 'su-24m', 'su-25',
+  // Expansion NATO combat
+  'f-16a', 'ja-37', 'f-14a',
   // Soviet bombers, transports & helicopters
   'tu-95', 'tu-22m3', 'tu-16k', 'il-76md', 'an-12', 'an-22', 'a-50', 'mi-24v', 'mi-8', 'ka-27',
 ] as const;

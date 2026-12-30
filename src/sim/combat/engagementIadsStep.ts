@@ -1,10 +1,12 @@
+import { attitudeFromEuler, bodyAxes } from '../attitude';
 import type { AircraftSpec } from '../aircraft';
 import type { CountermeasureFit } from '../countermeasures';
 import type { BattleEntity, BattleEnvironment } from '../battle/battlespace';
 import type { Rng } from '../battle/rng';
 import type { SensedObject } from '../sensors/observe';
-import type { Vec3 } from '../vec';
+import { length, sub, type Vec3 } from '../vec';
 import type { CombatEvent, CombatTarget } from './engagementTypes';
+import { evaluateFighterRadar, MIG31_FIGHTER_SPEC } from './fighterAi';
 import type { GroundTarget } from './groundTargets';
 import type { NatoAwacsUnit, NatoIads } from './natoIads';
 import type { NavalRadarNetwork, NavalTrackedAircraft } from './navalRadar';
@@ -117,38 +119,97 @@ export function stepEngagementIads(input: EngagementIadsStepInput): void {
   }
 }
 
-/** MiG-31 Foxhound APD-518 relay: it passes on what its own radar holds now, so this runs at every step, unlike the networks above. */
-export function stepFoxhoundRelay(input: Pick<EngagementIadsStepInput, 'time' | 'localPilotId' | 'targets' | 'isAlive' | 'entityOf' | 'iads' | 'navalRadar'>): void {
-  const { time, localPilotId, targets, isAlive, entityOf, iads, navalRadar } = input;
+/**
+ * MiG-31 Foxhound APD-518 relay (`RP-31 Zaslon` PESA): sweeps its ±70° nose cone across all live NATO aircraft
+ * and relays up to 10 simultaneous tracked contacts into Soviet IADS and naval PVO GCI channels every step.
+ */
+export function stepFoxhoundRelay(
+  input: Pick<
+    EngagementIadsStepInput,
+    'time' | 'localPilotId' | 'playerEnt' | 'playerAlive' | 'env' | 'groundAt' | 'targets' | 'isAlive' | 'iads' | 'navalRadar'
+  >,
+): void {
+  const { time, localPilotId, playerEnt, playerAlive, env, groundAt, targets, isAlive, iads, navalRadar } = input;
+  const contacts: Array<{ id: string; name: string; isPlayer: boolean; ent: BattleEntity; rcsM2: number; ecmDb: number }> = [];
+  if (playerAlive) {
+    contacts.push({
+      id: localPilotId,
+      name: playerEnt.name,
+      isPlayer: true,
+      ent: playerEnt,
+      rcsM2: (playerEnt.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (playerEnt.storesRcsM2 ?? 0),
+      ecmDb: playerEnt.ecmDb ?? 0,
+    });
+  }
+  for (const o of targets) {
+    if (o.team !== 'blue' || !isAlive(o)) continue;
+    contacts.push({
+      id: o.id,
+      name: o.data.name,
+      isPlayer: false,
+      ent: o.entity,
+      rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (o.entity.storesRcsM2 ?? 0),
+      ecmDb: o.entity.ecmDb ?? 0,
+    });
+  }
+  if (contacts.length === 0) return;
+
   for (const t of targets) {
-    if (t.team !== 'red' || t.data.id !== 'mig-31' || !isAlive(t) || !t.fighterAi?.radarLocked || !t.fighterAi.targetId) continue;
-    const trackedEnt = entityOf(t.fighterAi.targetId);
-    if (!trackedEnt) continue;
-    iads.ingestAirborneTrack({
-      sourceId: t.id,
-      sourceName: t.data.name,
-      radarName: `${t.fighterAi.spec.radar?.name ?? 'RP-31 Zaslon PESA'} (APD-518)`,
-      sourcePos: t.entity.pos,
-      sourceBranch: 'pvo',
-      targetId: t.fighterAi.targetId,
-      targetName: trackedEnt.name,
-      isPlayer: t.fighterAi.targetId === localPilotId,
-      targetPos: trackedEnt.pos,
-      targetVel: trackedEnt.vel,
-      timeS: time,
-    });
-    navalRadar.injectAirborneGciTrack({
-      sourceId: t.id,
-      sourceName: t.data.name,
-      radarName: t.fighterAi.spec.radar?.name ?? 'RP-31 Zaslon PESA',
-      sourcePos: t.entity.pos,
-      sourceBranch: 'pvo',
-      targetId: t.fighterAi.targetId,
-      targetName: trackedEnt.name,
-      isPlayer: t.fighterAi.targetId === localPilotId,
-      targetPos: trackedEnt.pos,
-      targetVel: trackedEnt.vel,
-      timeS: time,
-    });
+    const ai = t.fighterAi;
+    if (t.team !== 'red' || t.data.id !== 'mig-31' || !isAlive(t) || !ai || (!ai.radarEmitting && !ai.radarLocked)) continue;
+    const radar = ai.spec.radar ?? MIG31_FIGHTER_SPEC.radar;
+    if (!radar) continue;
+    const q = attitudeFromEuler(ai.headingRad, ai.pitchRad, ai.bankRad);
+    const fwd = bodyAxes(q).f;
+    const hits: Array<{ c: (typeof contacts)[number]; locked: boolean; rangeM: number; snr: number }> = [];
+    for (const c of contacts) {
+      const check = evaluateFighterRadar(radar, t.entity.pos, t.entity.vel, fwd, c.ent.pos, c.ent.vel, {
+        targetRcsM2: c.rcsM2,
+        targetEcmDb: c.ecmDb,
+        los: env.los,
+        groundAt,
+        air: env.air,
+        fighterQ: q,
+      });
+      const isStt = Boolean(ai.radarLocked && ai.targetId === c.id);
+      if (check.detected || isStt) {
+        hits.push({
+          c,
+          locked: isStt,
+          rangeM: length(sub(c.ent.pos, t.entity.pos)),
+          snr: check.snr,
+        });
+      }
+    }
+    hits.sort((a, b) => Number(b.locked) - Number(a.locked) || b.snr - a.snr || a.rangeM - b.rangeM);
+    const radarName = radar.name;
+    for (const h of hits.slice(0, 10)) {
+      iads.ingestAirborneTrack({
+        sourceId: t.id,
+        sourceName: t.data.name,
+        radarName: `${radarName} (APD-518)`,
+        sourcePos: t.entity.pos,
+        sourceBranch: 'pvo',
+        targetId: h.c.id,
+        targetName: h.c.name,
+        isPlayer: h.c.isPlayer,
+        targetPos: h.c.ent.pos,
+        targetVel: h.c.ent.vel,
+        timeS: time,
+      });
+      navalRadar.injectAirborneGciTrack({
+        sourceId: t.id,
+        sourceName: t.data.name,
+        radarName,
+        sourcePos: t.entity.pos,
+        sourceBranch: 'pvo',
+        targetId: h.c.id,
+        targetName: h.c.name,
+        isPlayer: h.c.isPlayer,
+        targetPos: h.c.ent.pos,
+        targetVel: h.c.ent.vel,
+        timeS: time,
+      });
+    }
   }
 }

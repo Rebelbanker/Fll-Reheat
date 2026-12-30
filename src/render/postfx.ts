@@ -151,9 +151,14 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
   const uAoParams = uniform(new Vector4(0.75, 0.72, 1.0, 1.77));
   const uFullRes = uniform(new Vector2(1280, 720));
 
+  // The middle of the depth pixel that holds `at`. A half-size pixel's own middle falls exactly between two depth pixels: which of them the chip then
+  // read flipped every few dozen rows, the depth no longer belonged to the place it was turned into, and grey lines ran across the ground and the aircraft.
+  // So every depth is read at, and turned back into a place with, the middle of the pixel it came from.
+  const pixelMid = (at: TslVal): TslVal => floor(clamp(at, 0.001, 0.999).mul(uFullRes)).add(0.5).div(uFullRes);
+
   const fragFn = Fn(() => {
     const out = vec4(1.0, 1.0, 1.0, 1.0).toVar();
-    const uv0 = clamp(viewportUV, 0.001, 0.999).toVar();
+    const uv0 = pixelMid(viewportUV.add(vec2(0.25).div(uFullRes))).toVar();
     const d0 = tDepth.sample(uv0).r.toVar();
 
     If(d0.lessThan(0.99998), () => {
@@ -200,7 +205,7 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
           const dir2 = vec2(ang.cos(), ang.sin()).toVar();
           Loop(2, ({ i: sIdx }) => {
             const r = float(sIdx).add(0.35).add(j2.mul(0.30)).mul(0.5);
-            const suv = clamp(uv0.add(dir2.mul(uvRad).mul(r)), 0.002, 0.998);
+            const suv = pixelMid(uv0.add(dir2.mul(uvRad).mul(r))).toVar();
             const sd = tDepth.sample(suv).r;
             const sPos = getViewPosition(suv, sd, pInv);
             const diff = sPos.sub(posV).toVar();
@@ -233,11 +238,14 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
             const mUv = getScreenPosition(mPos, proj).toVar();
             const inBounds = mUv.x.greaterThan(0.002).and(mUv.x.lessThan(0.998)).and(mUv.y.greaterThan(0.002)).and(mUv.y.lessThan(0.998));
             If(inBounds, () => {
-              const md = tDepth.sample(mUv).r;
-              const sV = getViewPosition(mUv, md, pInv);
+              const sUv = pixelMid(mUv).toVar();
+              const md = tDepth.sample(sUv).r;
+              const sV = getViewPosition(sUv, md, pInv).toVar();
+              // Only something standing out of this surface can shade it: seen at a flat angle, one pixel of the surface itself is metres deep.
+              const above = dot(sV.sub(posV), nrmV);
               const dz = sV.z.sub(mPos.z).toVar();
               const sHit = smoothstep(thickMin, thickMin.mul(2.4), dz).mul(float(1.0).sub(smoothstep(thickMax.mul(0.65), thickMax, dz)));
-              hit.assign(max(hit, sHit));
+              hit.assign(max(hit, sHit.mul(smoothstep(thickMin.mul(0.35), thickMin, above))));
             });
           });
 

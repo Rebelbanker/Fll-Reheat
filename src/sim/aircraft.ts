@@ -231,6 +231,7 @@ export interface AircraftSpec {
   assist: {
     /** Most g with nothing carried, and (optional) with a heavy load; heavyStoresKg is the weight of stores that counts as heavy (gLoad.ts). */
     nzMax: number;
+    nzMaxByMach?: Table;
     nzMaxHeavy?: number;
     heavyStoresKg?: number;
     nzMin: number;
