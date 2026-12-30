@@ -18,15 +18,15 @@
     "loseSnr": 0.5,
     "noiseDeg": 0.16,
     "refRangeM": 36000,
-    "radar": { "notchMs": 18, "clutterElevDeg": 0, "maxRangeM": 68000, "dopplerGateMs": 11, "clutterLossDb": 2.0, "multipathAltM": 35, "multipathNoiseDeg": 0.7, "minAltM": 15, "jamFactor": 0.35 }
+    "radar": { "notchMs": 18, "clutterElevDeg": 0, "maxRangeM": 46000, "dopplerGateMs": 11, "clutterLossDb": 2.0, "multipathAltM": 35, "multipathNoiseDeg": 0.7, "minAltM": 15, "jamFactor": 0.35 }
   },
-  "motor": { "propellantKg": 65, "boostThrustN": 30000, "boostTimeS": 3.5, "sustainThrustN": 4000, "sustainTimeS": 12 },
+  "motor": { "propellantKg": 58, "boostThrustN": 28000, "boostTimeS": 3.1, "sustainThrustN": 3200, "sustainTimeS": 7.5 },
   "aero": {
     "refAreaM2": 0.0324,
-    "cdMach": [[0, 0.5], [0.8, 0.5], [1.0, 0.85], [1.2, 0.9], [2.0, 0.7], [4.0, 0.55]],
+    "cdMach": [[0, 0.70], [0.8, 0.75], [1.0, 1.20], [1.2, 1.28], [2.0, 1.02], [4.0, 0.82]],
     "maxG": 28
   },
-  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 75, "reliability": 0.92, "maxTargetG": 9, "tauS": 0.17, "apn": true, "loft": { "minRangeM": 18000, "apexAngleDeg": 18, "diveRangeM": 11000 } },
+  "guidance": { "law": "pn", "navGain": 4.0, "maxFlightS": 50, "minSpeedMs": 230, "reliability": 0.92, "maxTargetG": 9, "tauS": 0.17, "apn": true, "loft": { "minRangeM": 18000, "apexAngleDeg": 18, "diveRangeM": 11000 } },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 39.5,
@@ -45,7 +45,7 @@
     {
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*"],
       "status": "estimated",
-      "note": "Seeker, motor, drag and guidance numbers estimated to give about Mach 4 and roughly 45 km (cited); the TSR-2's radar must keep illuminating the target (W4). Its monopulse receiver sorts echoes by Doppler (CM1): chaff, which moves with the air, only competes with a target flying nearly across its line of sight (within 15 m/s, estimated). Not offered until W4 and not drawn yet."
+      "note": "Seeker, motor (shorter Mk 52/Hoopoe burn), drag and guidance calibrated to ~20 km SL / ~45 km high-alt head-on (cited) while preserving inverse monopulse ECCM against chaff (15 m/s gate) and low-altitude multipath. Not offered until W4 and not drawn yet."
     },
     {
       "fields": ["warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],

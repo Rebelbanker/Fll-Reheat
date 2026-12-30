@@ -29,7 +29,7 @@
     "acquireSnr": 1.0,
     "loseSnr": 0.6,
     "noiseDeg": 0.26,
-    "refRangeM": 13500,
+    "refRangeM": 7500,
     "ir": {
       "sees": { "tailpipe": 1.0, "plume": 0.5, "skin": 0.6 },
       "sunSnr": 45,
@@ -83,7 +83,7 @@
     {
       "fields": ["seeker.ir.sees.plume", "seeker.ir.sees.skin"],
       "status": "estimated",
-      "note": "Lowered 2026-12-04: the head-on lock was longer than the AIM-9L's. Now about 6 km against a subsonic fighter coming head-on (AIM-9L about 7 km) and about 20 km from behind; head-on shots remain best against fast targets with hot skins."
+      "note": "Calibrated 2026-12-30 with refRangeM 7,500 m: dry fighter IR lock (~4.3 km front-quarter / ~5.0 km beam / ~11.3 km rear) stays properly below 1977 AIM-9L while supersonic Mach 1.6 Tu-22M3 bomber locks reach 16.8 km head-on / 20 km rear via kinetic skin heating."
     },
     {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]

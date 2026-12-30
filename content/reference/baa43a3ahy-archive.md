@@ -278,6 +278,24 @@ Fuel densities (`status/1750178556045402119`, `status/2131052631300665760`): `T-
   - Low-alt `1 km`, `600 → 1,300 km/h`: `MiG-23ML` `~38 s`, `MiG-21bis` `~42 s`.
 - **`F-4E Blk 31` Climb Rate (`41,185 lb` clean, `status/1836024515907785109`)**: `37,500 ft/min` (`5k`), `33,500` (`10k`), `24,500` (`20k`), `15,600` (`36k` at `M1.55–1.60`, `0` at `M2.07`), `10,800` (`40k` at `M1.48–1.60`, `0` at `M2.06`).
 
+### 5.1 MiG-25PD/PDS vs. MiG-31 Operating Envelopes, G-Loads, Acceleration & Zaslon 10-Target Test
+Sources: `@mrrpmia` (`https://x.com/mrrpmia/status/2137923483011269004`–`2137928042714730824`) & `@BaA43A3aHY` (`status/2137935701681279479`, `status/2138267414240592114`).
+
+| Parameter | `MiG-25PD/PDS` (`FIG. 1` / `FIG. 10`) | `MiG-31` (`Рис. 3.1` / `Fig. 4.9`) |
+| --- | --- | --- |
+| High-Speed IAS / Mach Limit | `1,200 km/h` (`M 1.71` @ `10 km`; `1,000 km/h` & `M 1.5` w/ drop tank); `M 2.83` (`H = 16.7–21.6 km`) | `1,500 km/h` to `8 km` (`M 1.88`), stepping to `1,200 km/h` (`12–17.3 km`); `M 2.83` |
+| Min Evolutionary IAS | `400 km/h` (`0–16 km`); `500–600 km/h` upper boundary | `450 km/h` (`0–5.3 km`) → `500 km/h` (`5.3–10 km`) |
+| Service Ceiling (AB) | `22.4 km` clean (`24 t`), `21.5 km` (`4× R-40`, `25.8 t`), `21.0 km` (`2× R-40 + 4× R-60`, `25.2 t`) | `20.9 km` @ `M 2.50` / `20.6 km` @ `M 2.35` / `19.1 km` @ `M 2.83` (`4× R-33`, `29 t`) |
+| Dry Mil Envelope (`33 t`) | — | Peak `~10.5 km` @ `M 0.90`; `H = 0` @ `M ~0.98–1.0` |
+| Operational G-Limit (`n_y макс^э`) | `4.5 G` across envelope (`30 tf`: `3.0 G` avail. @ `20 km` `M 2.4`, `4.05 G` @ `M 2.83`) | `5.0 G` (`M < 0.80` & `M > 1.45`), `4.5 G` (`M 0.80–1.45`; `35 t`: `5.0 G` @ `15 km M 2.13` & `18 km M 2.77`) |
+| Sustained G (`Fig. 4.10`, `34 t` AB) | — | `1 km M0.78`: `4.5 G` \| `5 km M0.94`: `3.3 G` \| `10 km M1.88`: `2.7 G` \| `15 km M2.0 / 2.3`: `1.35 / 1.6 G` |
+
+- **Acceleration (`Fig. 4.3`, `FIG. 14`, `FIG. 15`, & `H = 8 km` Overlay)**:
+  - **`H = 8 km` (`M 0.80 → 1.40`)**: `MiG-25PD` (`4× R-40D`, `30 t`) `0 → 10 s` (`M0.90`) → `29 s` (`1.00`) → `55 s` (`1.10`) → `77 s` (`1.20`) → `98 s` (`1.30`, `~32.5 km`, `~0.95 tf` fuel) → `120 s` (`1.40`) vs. `MiG-31` (`clean`, `31 t`) `0 → 10 s` (`0.90`) → `20 s` (`1.00`) → `40.5 s` (`1.20`) → `61 s` (`1.40`) → `71 s` (`1.50`) → `76 s` (`1.55`).
+  - **`H = 2 km` (`MiG-31` clean, `31 t`)**: `M 0.51 → 0.60 / 0.80 / 0.90` in `~6 / 18 / 24 s`.
+  - **`H = 18 km` (`M 2.35 → 2.60`)**: `MiG-25PD` (`4× R-40`, `25 t`) `~75 s` upper / `~90 s` lower boundary (`0.77–0.93 tf` from `M 2.2`, `60–75 km`) vs. `MiG-31` (`4× R-33`) `~160 s`. Low-alt (`< 5 km`): `MiG-25` `15–20 IAS/s` vs. `MiG-31` `19–20.5 IAS/s`.
+- **`RP-31 Zaslon` 10-Target Flight Test (Feb 15, 1978, `status/2137928042714730824`)**: Across 10 inbound targets (`20–65 km` cross-range), initial detection marks span `~155–200 km` and continuous simultaneous tracks establish at `~110–160 km` (`#2` `200 / 160 km`, `#3` `193 / 140 km`, `#1` `190 / 127 km`, `#4` `190 / 130 km`, `#8` `187 / 160–118 km`, `#7` `180 / 146 km`, `#10` `180 / 112 km`, `#6` `156 / 122 km`, `#9` `155 / 110 km`).
+
 ---
 
 ## 6. Air-to-Air Weapons & Ground C2

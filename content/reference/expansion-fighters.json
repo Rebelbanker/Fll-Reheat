@@ -950,7 +950,7 @@
       "name": "RP-31 / N007 Zaslon PESA",
       "faction": "ussr",
       "massKg": 1495.0,
-      "notes": "MiG-31 Foxhound PESA radar (6.42% of 23,280 kg empty)."
+      "notes": "MiG-31 Foxhound PESA radar (6.42% of 23,280 kg empty). Feb 15, 1978 10-target tracking flight test (@mrrpmia status/2137928042714730824): initial detections 155-200 km, continuous simultaneous tracking 110-160 km across 10 inbound targets."
     },
     "apq-120": {
       "name": "AN/APQ-120",
@@ -1307,8 +1307,9 @@
       "datalink": "Lazur / Vozdukh",
       "maxMach": 2.83,
       "armedMaxMach": 2.35,
+      "maxG": 4.5,
       "typicalWeapons": ["r-40", "r-60m"],
-      "notes": "2x R-40 + 4x R-60 limited to M 2.35; Iraqi PDs carried TP-26Sh1 + SPO-15."
+      "notes": "2x R-40 + 4x R-60 limited to M 2.35; Iraqi PDs carried TP-26Sh1 + SPO-15. Manual FIG. 1 / FIG. 10 (@mrrpmia status/2137923483011269004): V_ind 1,200 km/h (M 1.71 at 10 km; 1,000 km/h & M 1.5 with drop tank), ceiling 22.4 km clean (24 t) / 21.5 km with 4x R-40 (25.8 t) / 21.0 km with 2x R-40 + 4x R-60 (25.2 t); 4.5 G limit with 3.0 G available at 20 km & M 2.4 (4.05 G at M 2.83)."
     },
     "mig-29-912": {
       "name": "Mikoyan MiG-29 (9.12) Fulcrum-A",
@@ -1455,7 +1456,8 @@
       "maxMach": 2.83,
       "maxG": 5.0,
       "sustainedTurnDegS": { "sl_or_1km": 11.2, "mid_15kft": 7.0, "high_25k_30kft": 2.7, "notes": "Clean, 50% TS-1 (30,861 kg): 11.2 at 3,300 ft, 7.0 at 16,400 ft, 2.7 at 32,800 ft; leeward nose spoiler for lateral stability." },
-      "typicalWeapons": ["r-33"]
+      "typicalWeapons": ["r-33"],
+      "notes": "Manual Fig. 3.1 / 4.9 (@mrrpmia status/2137923483011269004): V_ind 1,500 km/h to 8 km (M 1.88), stepping to 1,200 km/h above 12 km up to M 2.83; 4x R-33 (29 t) ceiling 20.9 km at M 2.5 (19.1 km at M 2.83); dry Mil (33 t) max ~10.5 km at M 0.90; G-limit 5.0 G dipping to 4.5 G over M 0.80-1.45."
     },
     "f-4e": {
       "name": "McDonnell Douglas F-4E Phantom II (Blk 51 slatted)",
@@ -2389,6 +2391,21 @@
       "f-4j-blk28": 18.69,
       "f-4e-blk41": 18.11,
       "f-105d": 17.1
+    },
+    "mig25VsMig31ManualBenchmarks": {
+      "accelH8km_s": {
+        "mig-25pd_4xR40D_30t": { "M0.80": 0, "M0.90": 10, "M1.00": 29, "M1.10": 55, "M1.20": 77, "M1.30": 98, "M1.40": 120, "fig14_M08_to_M130_distKm": 32.5, "fig14_M08_to_M130_fuelTf": 0.95 },
+        "mig-31_clean_31t": { "M0.80": 0, "M0.90": 10, "M1.00": 20, "M1.10": 30.5, "M1.20": 40.5, "M1.30": 51, "M1.40": 61, "M1.50": 71, "M1.55": 76 }
+      },
+      "accelH2km_mig31_clean_31t_s": { "M0.51": 0, "M0.60": 6, "M0.80": 18, "M0.90": 24 },
+      "accelH18km_M235_to_M260_s": {
+        "mig-25pd_4xR40_25t_upper": 75,
+        "mig-25pd_4xR40_25t_lower": 90,
+        "mig-31_4xR33": 160
+      },
+      "mig31SustainedG_34t_Fig4_10": { "1km_M078": 4.5, "5km_M094": 3.3, "10km_M188": 2.7, "15km_M200": 1.35, "15km_M230": 1.6 },
+      "mig31AvailableG_35t_Fig4_9": { "0km_M056": 5.0, "5km_M090": 4.5, "10km_M138": 4.5, "15km_M213": 5.0, "18km_M277": 5.0 },
+      "mig25pAvailableG_30tf_Fig10": { "0km_M065": 4.5, "5km_M127": 4.5, "10km_M155": 4.5, "15km_M200": 4.5, "20km_M240": 3.0, "20km_M283": 4.05 }
     }
   }
 }

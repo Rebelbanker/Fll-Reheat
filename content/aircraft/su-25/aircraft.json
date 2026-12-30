@@ -224,8 +224,9 @@
     "spoolUpS": 5.5,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
-    "sfcDry": 0.000022,
-    "sfcReheat": 0.000022,
+    "sfcDry": 0.0000249,
+    "sfcMinDry": 0.0000232,
+    "sfcReheat": 0.0000249,
     "militaryDetent": 0.85,
     "reheatDetent": 0.95,
     "machLimiter": 0.82

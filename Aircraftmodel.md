@@ -187,14 +187,14 @@ AI interceptors and escorts do **not** share generic range sliders; every airfra
 
 | Aircraft (`id`) | Onboard Radar (Ref / Max) | Look-Down Clutter / Multipath | Notch / ECCM | IRST (`minElDeg`) | Cockpit Belly / Blind-Six / Crew Dwell |
 | --- | --- | --- | --- | --- | --- |
-| `f-15c` | **AN/APG-63** (`76 / 120 km`) | `2.5 dB` / `+2.5 dB` | `18 m/s` · `0.65×` | None | `-24°` / `±22°` / `1.0×` |
-| `f-4j` | **AN/AWG-10** (`38 / 60 km`) | `7.5 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
-| `sea-harrier` | **Ferranti Blue Fox** (`22 / 35 km`) | `12.5 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
-| `lightning-f6` | **AI.23B Airpass** (`18 / 28 km`) | `15.0 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |
-| `mig-31` | **RP-31 Zaslon PESA** (`68 / 105 km`) | `5.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | None | `-16°` / `±45°` / `1.0×` |
-| `su-27s` | **N001 Mech** (`44 / 68 km`) | `7.5 dB` / `+5.5 dB` | `25 m/s` · `0.85×` | **OEPS-27** (`-15°`) | `-22°` / `±24°` / `1.0×` |
-| `mig-29` | **N019 Rubin** (`34 / 52 km`) | `8.5 dB` / `+6.5 dB` | `26 m/s` · `0.90×` | **OLS-29** (`-15°`) | `-22°` / `±28°` / `1.0×` |
-| `mig-23mld` | **Sapfir-23MLA** (`24 / 36 km`) | `11.5 dB` / `+9.0 dB` | `30 m/s` · `1.00×` | **TP-23M** (`-14°`) | `-16°` / `±52°` / `1.0×` |
+| `f-15c` | **AN/APG-63** (`100 / 160 km`) | `6.3 dB` / `+2.5 dB` | `18 m/s` · `0.65×` | None | `-24°` / `±22°` / `1.0×` |
+| `f-4j` | **AN/AWG-10** (`70 / 110 km`) | `16.0 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
+| `sea-harrier` | **Ferranti Blue Fox** (`35 / 55 km`) | `19.0 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
+| `lightning-f6` | **AI.23B Airpass** (`28 / 45 km`) | `21.1 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |
+| `mig-31` | **RP-31 Zaslon PESA** (`140 / 200 km`) | `15.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | None | `-16°` / `±45°` / `1.0×` |
+| `su-27s` | **N001 Mech** (`72 / 150 km`) | `14.3 dB` / `+5.5 dB` | `25 m/s` · `0.85×` | **OEPS-27** (`-15°`) | `-22°` / `±24°` / `1.0×` |
+| `mig-29` | **N019 Rubin** (`66 / 110 km`) | `17.7 dB` / `+6.5 dB` | `26 m/s` · `0.90×` | **OLS-29** (`-15°`) | `-22°` / `±28°` / `1.0×` |
+| `mig-23mld` | **Sapfir-23MLA-2 (N008)** (`62 / 80 km`) | `16.5 dB` / `+5.5 dB` | `30 m/s` · `1.00×` | **TP-23M** (`-14°`) | `-16°` / `±52°` / `1.0×` |
 | `yak-38` | None (ship GCI + eyeball) | — | — | None | `-17°` / `±55°` / `1.0×` |
 
 ### 5.3 Coarse AAA Spot Vectors vs. Precision GCI / AWACS
