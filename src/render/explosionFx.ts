@@ -7,6 +7,7 @@ import {
   abs, clamp, Discard, dot, exp, float, Fn, max, mix, normalView, positionView, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { CrashDebrisPiece } from '../sim';
+import type { BlastPictures } from './blastPictures';
 import { toThree } from './frames';
 import { armorMaps } from './pbrTextures';
 import { atmoUniforms } from './tsl/atmosphereNodes';
@@ -215,6 +216,8 @@ const SHOCK_GEO = new SphereGeometry(1, 24, 16);
 
 export class ExplosionManager {
   readonly group = new Group();
+  /** The baked explosions (blastPictures.ts); null while they load and where the graphics chip cannot read them: puffs do the work then. */
+  pictures: BlastPictures | null = null;
   private readonly shocks: ActiveShockwave[] = [];
   private readonly lights: ActiveBlastLight[] = [];
   private readonly debrisMeshes = new Map<number, DebrisDraw>();
@@ -304,8 +307,20 @@ export class ExplosionManager {
     glow.add(pos, nowS, flashLife, R * (preset === 'waterSplash' ? 0.95 : 1.35), 1.0, 0, 2.0, 0);
     glow.add(pos, nowS + 0.02, flashLife * 1.25, R * 0.95, 0.85, 0, 3.0, 0);
 
+    if (this.pictures) {
+      const kind = preset === 'waterSplash' ? 'water' : preset === 'groundBlast' ? 'ground' : 'air';
+      this.pictures.add(pos, nowS, {
+        kind, radiusM: R,
+        fire: preset === 'airburst' ? 0.72 : 1,
+        shade: kind === 'water' ? 0.94 : kind === 'ground' ? 0.08 : preset === 'airburst' ? 0.26 : 0.035,
+      });
+    }
+    const drawn = this.pictures !== null;
+
     // 4. Boiling pyroclastic black-body fireball + dense soot cloud
-    if (pyro && preset !== 'waterSplash') {
+    if (drawn) {
+      // The picture has the fire.
+    } else if (pyro && preset !== 'waterSplash') {
       const pyroCount = preset === 'airburst'
         ? Math.min(18, Math.max(10, Math.round(R * 0.85)))
         : Math.min(34, Math.max(16, Math.round(R * 1.15)));
@@ -353,7 +368,7 @@ export class ExplosionManager {
     }
 
     // 5. Dense billowing smoke / soot / water mist
-    const smokeCount = preset === 'airburst'
+    const smokeCount = drawn ? 0 : preset === 'airburst'
       ? Math.min(18, Math.max(10, Math.round(R * 0.8)))
       : Math.min(34, Math.max(14, Math.round(R * 1.1)));
     for (let i = 0; i < smokeCount; i++) {
@@ -377,7 +392,9 @@ export class ExplosionManager {
     }
 
     // 6. Ground-hugging radial dust/shock ring OR towering sea-spray geyser
-    if (water || preset === 'waterSplash') {
+    if (drawn) {
+      // The picture has the dust and the spray.
+    } else if (water || preset === 'waterSplash') {
       for (let i = 0; i < 20; i++) {
         const a = (i / 20) * Math.PI * 2 + rnd(-0.1, 0.1);
         const r = R * rnd(0.1, 0.48);

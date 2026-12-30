@@ -130,6 +130,13 @@ DUMMY_WHITE.needsUpdate = true;
 
 const lumNode = (c: TslVal) => dot(c, vec3(0.2126, 0.7152, 0.0722));
 
+const safeRgb = (c: TslVal, hi = 65000.0): TslVal =>
+  vec3(
+    c.x.greaterThanEqual(0.0).and(c.x.lessThanEqual(65000.0)).select(min(c.x, float(hi)), float(0.0)),
+    c.y.greaterThanEqual(0.0).and(c.y.lessThanEqual(65000.0)).select(min(c.y, float(hi)), float(0.0)),
+    c.z.greaterThanEqual(0.0).and(c.z.lessThanEqual(65000.0)).select(min(c.z, float(hi)), float(0.0)),
+  );
+
 function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
   mat: NodeMaterial;
   uProj: ReturnType<typeof uniform<Matrix4>>;
@@ -174,7 +181,8 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
 
         const dpdx = abs(dL.sub(d0)).lessThan(abs(dR.sub(d0))).select(posV.sub(pL), pR.sub(posV)).toVar();
         const dpdy = abs(dD.sub(d0)).lessThan(abs(dU.sub(d0))).select(posV.sub(pD), pU.sub(posV)).toVar();
-        const nRaw = normalize(cross(dpdx, dpdy)).toVar();
+        const nCross = cross(dpdx, dpdy);
+        const nRaw = nCross.div(max(length(nCross), 1e-6)).toVar();
         const nrmV = dot(nRaw, posV.negate()).lessThan(0.0).select(nRaw.negate(), nRaw).toVar();
 
         const j1 = ignNode(viewportCoordinate.xy).toVar();
@@ -206,7 +214,7 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
         const aoRaw = clamp(float(1.0).sub(aoSum.div(8.0).mul(1.45)), 0.18, 1.0);
         const aoFade = float(1.0).sub(smoothstep(450.0, 1200.0, viewDist));
         const ao = mix(float(1.0), aoRaw, uAoParams.x.mul(aoFade)).toVar();
-        const noV = max(dot(nrmV, normalize(posV.negate())), 0.0);
+        const noV = max(dot(nrmV, posV.negate().div(max(viewDist, 1e-4))), 0.0);
         const specOcc = clamp(pow(ao, float(1.0).add(float(1.25).mul(float(1.0).sub(noV)))), 0.10, 1.0).toVar();
 
         // 2. Screen-space contact shadows (6 IGN-jittered depth-buffer march steps along sun direction)
@@ -306,14 +314,14 @@ function makeDownMaterial(first: boolean): {
   const uKnee = uniform(BLOOM_KNEE);
 
   const tap = (ox: number, oy: number): TslVal => {
-    const c = texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb.toVar();
+    const c = safeRgb(texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb, 64.0).toVar();
     if (first) {
       const b = max(c.r, max(c.g, c.b));
       const soft = clamp(b.sub(uThreshold).add(uKnee), 0.0, uKnee.mul(2.0));
       const softSq = soft.mul(soft).div(uKnee.mul(4.0).add(1e-4));
       c.mulAssign(max(softSq, b.sub(uThreshold)).div(max(b, 1e-4)));
     }
-    return min(c, vec3(first ? 12.0 : 64.0));
+    return safeRgb(c, first ? 12.0 : 64.0);
   };
 
   const fragFn = Fn(() => {
@@ -343,16 +351,16 @@ function makeDownMaterial(first: boolean): {
       const w2 = float(0.125).div(float(1.0).add(lumNode(g2)));
       const w3 = float(0.125).div(float(1.0).add(lumNode(g3)));
       const w4 = float(0.5).div(float(1.0).add(lumNode(g4)));
-      const outRgb = g0.mul(w0).add(g1.mul(w1)).add(g2.mul(w2)).add(g3.mul(w3)).add(g4.mul(w4)).div(w0.add(w1).add(w2).add(w3).add(w4)).toVar();
+      const outRgb = g0.mul(w0).add(g1.mul(w1)).add(g2.mul(w2)).add(g3.mul(w3)).add(g4.mul(w4)).div(max(w0.add(w1).add(w2).add(w3).add(w4), 1e-4)).toVar();
       // Subtle horizontal anamorphic optical streak strictly on super-HDR sources (> 2.2 linear HDR: flares, reheat, sun)
       const hStreak = (ox: number): TslVal => {
-        const s = texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, 0.0).mul(uTexel)), 0.001, 0.999), 0.0).rgb;
+        const s = safeRgb(texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, 0.0).mul(uTexel)), 0.001, 0.999), 0.0).rgb, 12.0);
         const sb = max(s.r, max(s.g, s.b));
-        return min(s, vec3(12.0)).mul(smoothstep(2.2, 5.5, sb));
+        return s.mul(smoothstep(2.2, 5.5, sb));
       };
       const anam = hStreak(-5.0).mul(0.16).add(hStreak(-2.5).mul(0.28)).add(hStreak(2.5).mul(0.28)).add(hStreak(5.0).mul(0.16));
       outRgb.addAssign(anam.mul(vec3(0.82, 0.92, 1.15)).mul(0.32));
-      return vec4(outRgb, 1.0);
+      return vec4(safeRgb(outRgb, 24.0), 1.0);
     }
     return vec4(g0.mul(0.125).add(g1.mul(0.125)).add(g2.mul(0.125)).add(g3.mul(0.125)).add(g4.mul(0.5)), 1.0);
   });
@@ -377,7 +385,7 @@ function makeUpMaterial(): {
   const uWeight = uniform(1.0);
 
   const sampleOff = (ox: number, oy: number): TslVal =>
-    texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb;
+    safeRgb(texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb, 64.0);
 
   const fragFn = Fn(() => {
     const s = sampleOff(-1, 1).add(sampleOff(1, 1)).add(sampleOff(-1, -1)).add(sampleOff(1, -1));
@@ -582,7 +590,7 @@ export class PostFx {
       });
 
       const scene = texSampleLod(this.tScene, sampUv, 0.0);
-      const c = scene.rgb.toVar();
+      const c = safeRgb(scene.rgb, 65000.0).toVar();
       const gate = float(1.0).sub(this.uCover.mul(clamp(scene.a, 0.0, 1.0))).toVar();
 
       // Reconstruct view & world position once for velocity motion blur + deferred dynamic point lights
@@ -612,15 +620,15 @@ export class PostFx {
       // Subtle Contrast-Adaptive Sharpening (CAS)
       If(hazed.lessThan(0.5), () => {
         const px = vec2(1.0).div(max(this.uRes, vec2(1.0)));
-        const nN = texSampleLod(this.tScene, clamp(sampUv.add(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb;
-        const nS = texSampleLod(this.tScene, clamp(sampUv.sub(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb;
-        const nE = texSampleLod(this.tScene, clamp(sampUv.add(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb;
-        const nW = texSampleLod(this.tScene, clamp(sampUv.sub(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb;
+        const nN = safeRgb(texSampleLod(this.tScene, clamp(sampUv.add(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb, 65000.0);
+        const nS = safeRgb(texSampleLod(this.tScene, clamp(sampUv.sub(vec2(0.0, px.y)), 0.001, 0.999), 0.0).rgb, 65000.0);
+        const nE = safeRgb(texSampleLod(this.tScene, clamp(sampUv.add(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb, 65000.0);
+        const nW = safeRgb(texSampleLod(this.tScene, clamp(sampUv.sub(vec2(px.x, 0.0)), 0.001, 0.999), 0.0).rgb, 65000.0);
         const mn = min(c, min(min(nN, nS), min(nE, nW)));
         const mx = max(c, max(max(nN, nS), max(nE, nW)));
         const amp = clamp(min(mn, vec3(2.0).sub(mx)).div(max(mx, vec3(1e-4))), 0.0, 1.0);
-        const w = float(-0.18).mul(sqrt(max(amp.r, max(amp.g, amp.b))));
-        c.assign(max(c.add(nN.add(nS).add(nE).add(nW).mul(w)).div(float(1.0).add(w.mul(4.0))), vec3(0.0)));
+        const w = float(-0.18).mul(sqrt(max(max(amp.r, max(amp.g, amp.b)), 0.0)));
+        c.assign(max(c.add(nN.add(nS).add(nE).add(nW).mul(w)).div(max(float(1.0).add(w.mul(4.0)), 0.1)), vec3(0.0)));
       });
 
       // Subtle radial canopy-edge chromatic dispersion (zero displacement inside central HUD zone)
@@ -686,7 +694,7 @@ export class PostFx {
       });
 
       If(this.uBloomOn.greaterThan(0.5), () => {
-        c.addAssign(texSampleLod(this.tBloom, viewportUV, 0.0).rgb.mul(this.uBloom).mul(gate));
+        c.addAssign(safeRgb(texSampleLod(this.tBloom, viewportUV, 0.0).rgb, 32.0).mul(this.uBloom).mul(gate));
       });
 
       If(this.uSunGlare.z.greaterThan(0.002), () => {
@@ -696,12 +704,13 @@ export class PostFx {
         const corona = exp(sunR.negate().mul(3.4)).mul(0.22).add(exp(sunR.negate().mul(11.0)).mul(0.18));
         const streak = exp(abs(sd.y).negate().mul(32.0)).mul(exp(abs(sd.x).negate().mul(2.4))).mul(0.20);
         const ghostD = glUv.sub(vec2(1.0).sub(this.uSunGlare.xy)).mul(vec2(this.uSunGlare.w, 1.0));
-        const ghost = exp(pow(length(ghostD).sub(0.11).mul(26.0), 2.0).negate()).mul(0.045);
+        const gRing = length(ghostD).sub(0.11).mul(26.0);
+        const ghost = exp(gRing.mul(gRing).negate()).mul(0.045);
         c.addAssign(vec3(this.uSunColor).mul(corona.add(streak).add(ghost)).mul(this.uSunGlare.z).mul(gate));
       });
 
       // Soft cloud-interior milk-out veil (gated so cockpit instruments stay sharp inside dense cloud)
-      c.assign(mix(c, this.uCloudVeil.xyz, this.uCloudVeil.w.mul(gate)));
+      c.assign(safeRgb(mix(c, this.uCloudVeil.xyz, this.uCloudVeil.w.mul(gate)), 65000.0));
 
       // Khronos AgX filmic tone mapping with restrained soft highlight shoulder
       const room = float(1.0).sub(this.uShoulder);

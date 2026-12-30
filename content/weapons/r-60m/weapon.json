@@ -29,9 +29,9 @@
     "acquireSnr": 1.15,
     "loseSnr": 0.7,
     "noiseDeg": 0.55,
-    "refRangeM": 6500,
+    "refRangeM": 4600,
     "ir": {
-      "sees": { "tailpipe": 1.0, "plume": 0.9, "skin": 0.45 },
+      "sees": { "tailpipe": 1.0, "plume": 0.9, "skin": 0.30 },
       "sunSnr": 45,
       "sunConeDeg": 10,
       "decoyRejection": 0.72, "flareProofChance": 0.06
@@ -39,14 +39,14 @@
   },
   "motor": {
     "propellantKg": 11,
-    "boostThrustN": 7200,
-    "boostTimeS": 3.2,
+    "boostThrustN": 8200,
+    "boostTimeS": 3.3,
     "sustainThrustN": 0,
     "sustainTimeS": 0
   },
   "aero": {
     "refAreaM2": 0.0113,
-    "cdMach": [[0, 0.55], [0.8, 0.62], [1.0, 1.05], [1.2, 1.12], [2.0, 0.95], [2.6, 0.85]],
+    "cdMach": [[0, 0.45], [0.8, 0.50], [1.0, 0.82], [1.2, 0.86], [2.0, 0.74], [2.6, 0.66]],
     "maxG": 24,
     "cnAlphaPerRad": 26,
     "cnMax": 12
@@ -55,7 +55,7 @@
     "law": "pn",
     "navGain": 3.4,
     "maxFlightS": 20,
-    "minSpeedMs": 165, "reliability": 0.64, "maxTargetG": 6.5, "tauS": 0.34
+    "minSpeedMs": 165, "reliability": 0.64, "maxTargetG": 7.5, "tauS": 0.34
   },
   "warhead": {
     "type": "blast-frag",
@@ -78,7 +78,7 @@
     {
       "fields": ["physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "seeker.*", "motor.*", "aero.*", "guidance.*", "fuze.*"],
       "status": "estimated",
-      "note": "Fitted to our missile flight & IR seeker physics: short 3.2 s rocket burn and 20 s max flight time give lethal ~1-4.5 km close-in shots, while its smaller 3.5 kg warhead and modest 0.85 flare decoy rejection mean cutting reheat and popping flares reliably defeats it."
+      "note": "Fitted to missile flight & IR seeker physics: 3.3 s rocket burn and refRangeM 4,600 m yield ~2.5-4.5 km dry rear/beam lock and ~3.8 km SL tail-on flyout matching manual 2.3 km beam / 4.4 km tail-on envelopes, while 0.72 flare decoy rejection keeps cutting reheat + flares effective."
     },
     {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
   ]

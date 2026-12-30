@@ -114,7 +114,10 @@ export const horizonVisNode = Fn(([relEn, worldY]: [TslVal, TslVal]) => {
     const nearUv = toMapUv(relEn.add(horizonUniforms.nearOff), NEAR_MAP).toVar();
     // 1 on the near map, fading to the far one along its rim.
     const nearW = float(1.0).sub(smoothstep(0.46, 0.495, edgeOf(nearUv))).toVar();
-    const lit = (sh: TslVal): TslVal => smoothstep(sh.y.negate(), sh.y, worldY.sub(sh.x));
+    const lit = (sh: TslVal): TslVal => {
+      const hw = max(sh.y, 0.5);
+      return smoothstep(hw.negate(), hw, worldY.sub(sh.x));
+    };
     const nearV = float(1.0).toVar();
     const farV = float(1.0).toVar();
     If(nearW.greaterThan(0.0), () => {

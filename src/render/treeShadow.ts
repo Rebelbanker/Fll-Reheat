@@ -10,6 +10,8 @@ export const SHADOW_MAX_LENGTH = 6;
 export const SHADOW_NO_SUN = 0.02;
 export const SHADOW_FULL_SUN = 0.14;
 export const SHADOW_DARKNESS = 0.5;
+/** How dark a leafless tree's shadow is against a full one's. */
+const BARE_SHADOW = 0.4;
 
 export interface TreeShadowSun {
   dirX: number;
@@ -48,7 +50,7 @@ export type TreeShadowMaterial = NodeMaterial & {
 
 /**
  * TSL material for instanced ground-projected tree shadows.
- * Reads `aTreePose` (xyz batch-local tree foot, w height m) and `aSlope` (xy ground rise/m, z crown width m).
+ * Reads `aTreePose` (xyz batch-local tree foot, w height m) and `aSlope` (xy ground rise/m, z crown width m, below zero for a tree without leaves, whose shadow is thinner).
  */
 export function treeShadowMaterial(
   level: 0 | 1 = 0,
@@ -82,7 +84,7 @@ export function treeShadowMaterial(
 
   mat.vertexNode = Fn(() => {
     const h = aTreePose.w;
-    const w = aSlope.z;
+    const w = abs(aSlope.z);
     const r = w.mul(0.5);
     const len = max(h.mul(uTSNode.z), r);
     const base = aTreePose.xyz;
@@ -98,7 +100,7 @@ export function treeShadowMaterial(
     const presence = level === 1
       ? s.mul(float(1.0).sub(smoothstep(uRangeNode.z, uRangeNode.w, dist)))
       : float(1.0).sub(s);
-    vFade.assign(uTSNode.w.mul(presence));
+    vFade.assign(uTSNode.w.mul(presence).mul(mix(1.0, BARE_SHADOW, step(aSlope.z, 0.0))));
     vLoc.assign(vec2(u, v));
     vSize.assign(vec2(r, len));
     return cameraProjectionMatrix.mul(cameraViewMatrix).mul(world);

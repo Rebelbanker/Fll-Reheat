@@ -57,57 +57,22 @@
     "alphaStallDeg": 30,
     "stallBlendDeg": 3.5,
     "cd0": [
-      [
-        0,
-        0.018
-      ],
-      [
-        0.7,
-        0.019
-      ],
-      [
-        0.9,
-        0.024
-      ],
-      [
-        1.05,
-        0.04
-      ],
-      [
-        1.3,
-        0.041
-      ],
-      [
-        1.8,
-        0.033
-      ],
-      [
-        2.5,
-        0.028
-      ]
+      [0, 0.0122],
+      [0.7, 0.0128],
+      [0.9, 0.022],
+      [1.05, 0.04],
+      [1.3, 0.041],
+      [1.8, 0.033],
+      [2.5, 0.028]
     ],
     "inducedK": [
-      [
-        0,
-        0.162
-      ],
-      [
-        0.8,
-        0.178
-      ],
-      [
-        1.1,
-        0.196
-      ],
-      [
-        1.6,
-        0.23
-      ],
-      [
-        2.5,
-        0.264
-      ]
+      [0, 0.128],
+      [0.8, 0.142],
+      [1.1, 0.19],
+      [1.6, 0.23],
+      [2.5, 0.264]
     ],
+    "inducedHard": { "fromCl": 0.55, "k": 0.14 },
     "cdGear": 0.022,
     "flaps": [
       {
@@ -341,7 +306,9 @@
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
     "sfcDry": 0.0000213,
-    "sfcReheat": 0.000056,
+    "sfcMinDry": 0.000019,
+    "sfcReheat": 0.0000544,
+    "highMachIdle": { "mach": 1.2, "minN": 0.62 },
     "militaryDetent": 0.8,
     "reheatDetent": 0.85,
     "machLimiter": 2.35
@@ -1051,7 +1018,7 @@
         "limits.machMax"
       ],
       "status": "cited",
-      "note": "Sukhoi Su-27S Flanker-B published specs: length 21.94 m, span 14.70 m, wing area 62.0 m2, empty 16,380 kg, internal fuel 9,400 kg, twin AL-31F (75.2 kN dry / 122.6 kN reheat), Mach 2.35."
+      "note": "Sukhoi Su-27S Flanker-B published specs: length 21.94 m, span 14.70 m, wing area 62.0 m2, empty 16,380 kg, internal fuel 9,400 kg, twin AL-31F (75.2 kN dry / 122.6 kN reheat, Mil SFC 0.75 / Max AB SFC 1.92 kg/kgf·h per AL-31F Table 1.1), Mach 2.35."
     },
     {
       "fields": [

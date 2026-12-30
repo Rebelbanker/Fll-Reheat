@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { aircraftById } from '../src/data/aircraft';
 import { weaponLibrary } from '../src/data/weapons';
 import { evaluateMissionFuel, estimateFuelBurnRates } from '../src/campaign/fuelPlan';
-import { atmosphere, computeEngineOutput, dryCruiseKgPerM, estimateOptimalCruiseBurn, intakeState, newEngine, stepEngine, type EngineState } from '../src/sim';
+import { atmosphere, computeEngineOutput, dryCruiseKgPerM, estimateOptimalCruiseBurn, idleSpoolFloor, intakeState, N_IDLE, newEngine, stepEngine, type EngineState } from '../src/sim';
 import { lookup } from '../src/sim/tables';
 import { loadSpec } from './helpers';
 
@@ -107,5 +107,27 @@ describe('Brayton-cycle TSFC and fuel-planner consistency', () => {
       kind: 'RECON', homeX: 0, homeY: 0, ipX: 410 * 1852, ipY: 0, targetX: 430 * 1852, targetY: 0, transitAltFt: 30000,
     });
     expect(f4Plan.verdict).toBe('insufficient');
+  });
+
+  it('models cruise minimum-SFC bucket and altitude/high-Mach idle spool floors', () => {
+    const f4j = aircraftById('f-4j');
+    const slAir = atmosphere(0);
+    const eMil = newEngine();
+    eMil.n = 1;
+    computeEngineOutput(f4j, eMil, slAir, 0, 0, 0);
+    const eCruise = newEngine();
+    // spool = 0.78 -> fraction ~= 0.70 near optimal 0.72 bucket
+    eCruise.n = N_IDLE + (1 - N_IDLE) * 0.78;
+    computeEngineOutput(f4j, eCruise, slAir, 0, 0, 0);
+    expect(eMil.fuelFlowKgS / eMil.thrustN).toBeCloseTo(f4j.propulsion.sfcDry, 6);
+    expect(eCruise.fuelFlowKgS / eCruise.thrustN).toBeLessThan(eMil.fuelFlowKgS / eMil.thrustN * 0.94);
+
+    const mig23 = aircraftById('mig-23mld');
+    expect(idleSpoolFloor(mig23, 0, 0.5)).toBeGreaterThan(N_IDLE);
+    expect(idleSpoolFloor(mig23, 10_000, 0.85)).toBeGreaterThan(idleSpoolFloor(mig23, 0, 0.5) + 0.15);
+    expect(idleSpoolFloor(mig23, 10_000, 1.7)).toBeGreaterThanOrEqual(0.7);
+    const eIdle = newEngine();
+    for (let i = 0; i < 200; i++) stepEngine(mig23, eIdle, 0, true, 0.1, 10_000, 1.7);
+    expect(eIdle.n).toBeCloseTo(idleSpoolFloor(mig23, 10_000, 1.7), 2);
   });
 });

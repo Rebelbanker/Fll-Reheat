@@ -151,50 +151,55 @@ export function lineOfSight(t: LosTerrain, a: Vec3, b: Vec3, opts: LosOptions = 
   // tipped the balance (near a sensor it adds well under a metre).
   const blockKind = (ground: number): LosBlock => (ground <= SEA_LEVEL_BLOCK_M ? 'horizon' : 'terrain');
   const pyr = t.pyramid ?? null;
-  const topLevel = pyr ? pyr.levels.length - 1 : -1;
   const lowestOn = (s0: number, s1: number) => {
     let m = Math.min(zAt(s0), zAt(s1));
     if (sLow > s0 && sLow < s1) m = Math.min(m, zAt(sLow));
     return m;
   };
   let i = 1;
+  // The level the walk is on. It starts at the top, goes down a level when a block is not wholly below the line and up one after a skip,
+  // so a long line does not try every size again at every step.
+  let level = pyr ? Math.min(pyr.levels.length - 1, 12) : -1;
+  const top0 = level;
   while (i * step < d) {
     const s = i * step;
     if (pyr) {
-      // Skip the biggest block around this point that lies wholly below the line.
+      const px = a.x + ux * (s + 1e-6);
+      const py = a.y + uy * (s + 1e-6);
       let skipTo = -1;
-      for (let L = Math.min(topLevel, 12); L >= 0; L--) {
-        const px = a.x + ux * (s + 1e-6);
-        const py = a.y + uy * (s + 1e-6);
-        const size = pyr.size(L);
-        const cell = pyr.cell(L, px, py);
+      for (let L = level; L >= 0; L--) {
+        const size = pyr.stepM * (1 << L);
+        const c = Math.floor((px - pyr.x0) / size);
+        const r = Math.floor((pyr.yTop - py) / size);
+        const dim = pyr.dims[L]!;
         // Outside the grid the ground is open sea (height 0, plus the margin).
-        const top = cell ? pyr.max(L, cell[0], cell[1]) : pyr.marginM;
-        const cx0 = cell ? pyr.x0 + cell[0] * size : Math.floor((px - pyr.x0) / size) * size + pyr.x0;
-        const cyTop = cell ? pyr.yTop - cell[1] * size : pyr.yTop - Math.floor((pyr.yTop - py) / size) * size;
+        const top = c < 0 || r < 0 || c >= dim[0] || r >= dim[1] ? pyr.marginM : pyr.levels[L]![r * dim[0] + c]!;
+        level = L;
+        // The line itself at this point is already too low for the block: no need to work out where it leaves.
+        if (top + margin >= za + (dz * s) / d - (s * (d - s)) / kR) continue;
         // Distance along the line to the block's exit.
-        let exit = Infinity;
+        const cx0 = c * size + pyr.x0;
+        const cyTop = pyr.yTop - r * size;
+        let exit = d;
         if (ux > 1e-12) exit = Math.min(exit, (cx0 + size - a.x) / ux);
         else if (ux < -1e-12) exit = Math.min(exit, (cx0 - a.x) / ux);
         if (uy > 1e-12) exit = Math.min(exit, (cyTop - a.y) / uy);
         else if (uy < -1e-12) exit = Math.min(exit, (cyTop - size - a.y) / uy);
-        exit = Math.min(exit, d);
         if (exit <= s) continue;
         const low = lowestOn(s, exit);
         if (top + margin < low) {
-          out.minClearanceM = Math.min(out.minClearanceM, low - top);
+          if (low - top < out.minClearanceM) out.minClearanceM = low - top;
           skipTo = exit;
           break;
         }
       }
       if (skipTo > 0) {
         i = Math.max(i + 1, Math.ceil(skipTo / step - 1e-9));
+        if (level < top0) level++;
         continue;
       }
     }
-    const x = a.x + ux * s;
-    const y = a.y + uy * s;
-    const ground = Math.max(t.heightAt(x, y), 0);
+    const ground = Math.max(t.heightAt(a.x + ux * s, a.y + uy * s), 0);
     out.samples++;
     const gap = zAt(s) - ground;
     out.minClearanceM = Math.min(out.minClearanceM, gap);
@@ -202,6 +207,8 @@ export function lineOfSight(t: LosTerrain, a: Vec3, b: Vec3, opts: LosOptions = 
       return { clear: false, blockedBy: blockKind(ground), blockedAtM: s, minClearanceM: gap, samples: out.samples };
     }
     i++;
+    // The ground is close here: try only the small blocks next.
+    if (level < 1) level = 1;
   }
   return out;
 }

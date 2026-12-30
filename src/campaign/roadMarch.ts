@@ -1,4 +1,4 @@
-import { Rng } from '../sim';
+import { Rng, isAirDefence } from '../sim';
 import type { CampaignState, GroundFormation, GroundFront, PersistentUnit } from './types';
 
 // How a Soviet column gets along the ring road of 1986 (ADR-064), after the drive on Kyiv in 2022: one road, groups strung out over kilometres,
@@ -43,12 +43,25 @@ const AFTER_SCOUTS_M = 2_400;
 const BETWEEN_GROUPS_M = 700;
 const BEFORE_TRAIN_M = 1_500;
 
+/** Share the anti-aircraft vehicles out over the groups, second in each, so that none drives without cover while there are enough of them. */
+function spreadAirDefence(body: PersistentUnit[]): PersistentUnit[] {
+  const guns = body.filter((u) => isAirDefence(u.typeId));
+  const rest = body.filter((u) => !isAirDefence(u.typeId));
+  const out: PersistentUnit[] = [];
+  for (let groups = Math.ceil(body.length / GROUP); groups > 0; groups--) {
+    const cover = guns.splice(0, Math.ceil(guns.length / groups));
+    const others = rest.splice(0, GROUP - cover.length);
+    out.push(...others.slice(0, 1), ...cover, ...others.slice(1));
+  }
+  return [...out, ...guns, ...rest];
+}
+
 /** Metres behind the head of the column for every vehicle on the march: two scouts, the main body in groups of four, the trucks last. */
 export function marchOffsets(units: ReadonlyArray<PersistentUnit>): Map<string, number> {
   const live = units.filter((u) => !u.destroyed && !u.brokenDown);
   const scouts = live.filter((u) => SCOUTS.has(u.typeId)).slice(0, 2);
   const train = live.filter((u) => TRAIN.has(u.typeId));
-  const body = live.filter((u) => !scouts.includes(u) && !train.includes(u));
+  const body = spreadAirDefence(live.filter((u) => !scouts.includes(u) && !train.includes(u)));
   const out = new Map<string, number>();
   let at = 0;
   const place = (list: PersistentUnit[], gapBefore: number): void => {

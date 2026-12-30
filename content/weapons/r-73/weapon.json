@@ -36,12 +36,12 @@
   "motor": { "propellantKg": 26, "boostThrustN": 12500, "boostTimeS": 3.8, "sustainThrustN": 0, "sustainTimeS": 0 },
   "aero": {
     "refAreaM2": 0.0227,
-    "cdMach": [[0, 0.52], [0.8, 0.58], [1.0, 0.98], [1.2, 1.05], [2.0, 0.88], [2.8, 0.76]],
+    "cdMach": [[0, 0.46], [0.8, 0.52], [1.0, 0.86], [1.2, 0.92], [2.0, 0.78], [2.8, 0.68]],
     "maxG": 28,
     "cnAlphaPerRad": 28,
     "cnMax": 14
   },
-  "guidance": { "law": "pn", "navGain": 3.7, "maxFlightS": 30, "minSpeedMs": 165, "reliability": 0.72, "maxTargetG": 8.5, "tauS": 0.24 },
+  "guidance": { "law": "pn", "navGain": 3.7, "maxFlightS": 30, "minSpeedMs": 165, "reliability": 0.72, "maxTargetG": 9.5, "tauS": 0.24 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 7.4,

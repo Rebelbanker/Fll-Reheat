@@ -4,6 +4,8 @@ import { frontPosition } from '../src/campaign/state';
 import type { CampaignState, PersistentUnit, SortieReport } from '../src/campaign/types';
 import { groundContent } from '../src/data/ground';
 import { GroundWarSystem, type GroundTarget } from '../src/sim';
+import { AirWatch } from '../src/sim/combat/takeCover';
+import { Rng } from '../src/sim/battle/rng';
 
 const idle: SortieReport = { missionId: 'test', kind: 'RECON', destroyedUids: [], reconConfirmed: true, playerCrashed: false, landedAtAirfield: 'BIKF', airKills: 0 };
 const southUnits = (c: CampaignState): PersistentUnit[] =>
@@ -49,5 +51,22 @@ describe('Soviet columns on the 1986 ring road (ADR-064)', () => {
     expect(wreckM - column[2]!.roadTrack!.distM).toBeLessThan(60);
     run(180);
     expect(column[2]!.roadTrack!.distM).toBeGreaterThan(wreckM + 200);
+  });
+
+  it('leave the road for a jet they can see coming, but not for one behind a mountain, nor without fuel (ADR-103)', () => {
+    const type = groundContent().types.find((t) => t.id === 'kamaz-fuel')!;
+    const scattered = (heightAt: () => number, haltedRemainingS = 0): number => {
+      const column = Array.from({ length: 10 }, (_, i): GroundTarget => ({
+        uid: `v${i}`, type, pos: { x: i * 50, y: 0, z: 10 }, headingRad: 0, damage: 0, destroyed: false, mobile: true, frontId: 'south', haltedRemainingS,
+        roadTrack: { routeId: 'south', distM: i * 50, laneOffsetM: 2.2, mode: 'road-march', direction: 1 },
+      }) as GroundTarget);
+      const watch = new AirWatch({ heightAt }, new Rng(7));
+      const jet = { pos: { x: 200, y: -6_000, z: 160 }, vel: { x: 0, y: 250, z: 0 }, team: 'blue' as const };
+      for (let t = 0; t < 22; t += 0.1) { jet.pos.y += 25; watch.step(0.1, column, () => [jet], false, null); }
+      return column.filter((g) => g.roadTrack!.mode === 'evade-air').length;
+    };
+    expect(scattered(() => 10)).toBeGreaterThanOrEqual(6);
+    expect(scattered(() => 900)).toBe(0);
+    expect(scattered(() => 10, 1e6)).toBe(0);
   });
 });

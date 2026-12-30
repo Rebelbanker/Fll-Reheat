@@ -100,6 +100,7 @@ export interface DebugBridgeContext {
   sceneryLevel: SceneryLevel;
   groundHaze: boolean;
   loadedWorld: LoadedWorld | null;
+  blast: (x: number, y: number, z: number, radiusM: number, water: boolean, onGround: boolean) => void;
 }
 
 /** Install the `window.__sf2` inspection and automation handle and return it. */
@@ -122,6 +123,8 @@ export function installDebugBridge(ctx: DebugBridgeContext) {
     steam: () => (steamPlumes ? { alive: steamPlumes.aliveCount(performance.now() / 1000), ...steamPlumes.stats, newest: steamPlumes.newest() } : null),
     /** The time of day in the game: solar hour, clock text and how high the sun is (for tools). */
     tod: () => ({ hour: ctx.getTodHour(), clock: clockText(ctx.getTodHour()), sunElevationDeg: Math.asin(SUN_DIRECTION.y) * (180 / Math.PI), post: post !== null }),
+    /** Sets off an explosion (map east, north, height above sea; radius in metres), for tools. */
+    blast: ctx.blast,
     ready: false,
     get frames() { return ctx.getFrames(); },
     buildId: ctx.buildId,

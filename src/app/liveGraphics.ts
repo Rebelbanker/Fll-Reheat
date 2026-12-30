@@ -3,6 +3,7 @@ import type { WebGPURenderer } from 'three/webgpu';
 import { needsFullGround, resolveGraphicsProfile, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from '../mission/graphics';
 import { AIR_LIGHT_DIVISOR } from '../render/airLight';
 import { groundReliefReach } from '../render/groundRelief';
+import { erosionWanted } from '../render/tsl/erosionFilter';
 import { getCachedBenchmark, runHardwareBenchmark } from '../render/hardwareBenchmark';
 import type { HorizonShadow } from '../render/horizonShadow';
 import type { PostFx } from '../render/postfx';
@@ -95,6 +96,7 @@ export function createLiveGraphicsController(ctx: LiveGraphicsContext): LiveGrap
       materials: prof.groundMaterials ? 1 : 0,
       reliefReachM: groundReliefReach(prof.tier),
       lean: !needsFullGround(prof),
+      erosion: erosionWanted(prof.tier),
     });
     setPhysicalSky(prof.physicalSky);
     updateSkyViewLut(ctx.camera.position.y, 1, true);

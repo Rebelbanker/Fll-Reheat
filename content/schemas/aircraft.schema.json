@@ -500,8 +500,23 @@
         "sfcDry": {
           "$ref": "#/$defs/pos"
         },
+        "sfcMinDry": {
+          "$ref": "#/$defs/pos"
+        },
         "sfcReheat": {
           "$ref": "#/$defs/pos"
+        },
+        "idleNByAltM": {
+          "$ref": "#/$defs/table"
+        },
+        "highMachIdle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mach", "minN"],
+          "properties": {
+            "mach": { "$ref": "#/$defs/pos" },
+            "minN": { "type": "number", "minimum": 0.3, "maximum": 0.9 }
+          }
         },
         "militaryDetent": {
           "$ref": "#/$defs/frac"

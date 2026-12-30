@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { SPECIES, type Species } from '../world/trees';
 import { ATLAS_UV } from './floraAtlas';
+import { bakedTree, type BakedKind } from './bakedTrees';
 
 // The tree models. Each is built from a few dozen triangles, but shaped the way the real tree is, because from a jet the outline and the light-and-dark
 // layering are what you read:
@@ -28,6 +29,10 @@ export interface TreeBiomeTheme {
   label: string;
   tints: Record<Species, readonly [string, string]>;
   builders: Record<Species, TreeGeometryBuilder>;
+  /** The EZ-Tree models that stand in for the near ones once they are loaded (bakedTrees.ts). A theme without them keeps the simple models close up too. */
+  baked?: Record<Species, BakedKind>;
+  /** The species that stand without leaves: their shadows are thinner. */
+  bare?: readonly Species[];
 }
 
 /** Triangles of each model: [near, far] per species (exported so tests and the performance budget can see them). `rich` counts the richer near models. */
@@ -376,6 +381,7 @@ export const SUBARCTIC_TREE_THEME: TreeBiomeTheme = {
   label: 'Sub-Arctic / North Atlantic',
   tints: FOLIAGE_TINT,
   builders: { 0: spruce, 1: pine, 2: larch, 3: birch },
+  baked: { 0: 'spruce', 1: 'pine', 2: 'larch', 3: 'birch' },
 };
 
 export const TEMPERATE_TREE_THEME: TreeBiomeTheme = {
@@ -388,6 +394,7 @@ export const TEMPERATE_TREE_THEME: TreeBiomeTheme = {
     3: ['#366126', '#5c8536'],
   },
   builders: { 0: spruce, 1: pine, 2: temperateBroadleaf, 3: temperateBroadleaf },
+  baked: { 0: 'spruce', 1: 'pine', 2: 'broadleaf', 3: 'broadleaf' },
 };
 
 export const ARID_TREE_THEME: TreeBiomeTheme = {
@@ -403,8 +410,8 @@ export const ARID_TREE_THEME: TreeBiomeTheme = {
 };
 
 /** The same woods in winter: spruce and pine stay green, birch, larch and other leaf trees are bare. */
-export const SUBARCTIC_WINTER_THEME: TreeBiomeTheme = { ...SUBARCTIC_TREE_THEME, id: 'subarctic-winter', label: 'Sub-Arctic, winter', builders: { 0: spruce, 1: pine, 2: bareLarch, 3: bareBirch } };
-export const TEMPERATE_WINTER_THEME: TreeBiomeTheme = { ...TEMPERATE_TREE_THEME, id: 'temperate-winter', label: 'Temperate forest, winter', builders: { 0: spruce, 1: pine, 2: bareBroadleaf, 3: bareBirch } };
+export const SUBARCTIC_WINTER_THEME: TreeBiomeTheme = { ...SUBARCTIC_TREE_THEME, id: 'subarctic-winter', label: 'Sub-Arctic, winter', bare: [2, 3], builders: { 0: spruce, 1: pine, 2: bareLarch, 3: bareBirch }, baked: { 0: 'spruce', 1: 'pine', 2: 'bare-larch', 3: 'bare-birch' } };
+export const TEMPERATE_WINTER_THEME: TreeBiomeTheme = { ...TEMPERATE_TREE_THEME, id: 'temperate-winter', label: 'Temperate forest, winter', bare: [2, 3], builders: { 0: spruce, 1: pine, 2: bareBroadleaf, 3: bareBirch }, baked: { 0: 'spruce', 1: 'pine', 2: 'bare-broadleaf', 3: 'bare-birch' } };
 
 /** The winter version of a theme when there is one and snow lies on low ground, otherwise the theme itself. */
 export function seasonalTreeTheme(id: string | undefined, snowlineM: number): string {
@@ -435,6 +442,8 @@ const cache = new Map<string, BufferGeometry>();
 /** The geometry for a species slot at a level (0 near and detailed, 1 far and plain) for a theater tree theme. Built once and shared. */
 export function treeGeometry(species: Species, level: TreeLevel, rich = false, themeId = 'subarctic'): BufferGeometry {
   const theme = treeThemeById(themeId);
+  const grown = level === 0 && theme.baked ? bakedTree(theme.baked[species], 'near') : null;
+  if (grown) return grown;
   const r = rich && level === 0;
   const key = `${theme.id}:${species}:${level}:${r ? 'rich' : 'std'}`;
   let g = cache.get(key);

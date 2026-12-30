@@ -39,7 +39,7 @@ export interface EngagementIadsStepInput {
   events: CombatEvent[];
 }
 
-/** Step Soviet/NATO air-search radars, AWACS, QRA scramble director, and MiG-31 APD-518 track relays. */
+/** Step Soviet/NATO air-search radars, AWACS, and the QRA scramble director. */
 export function stepEngagementIads(input: EngagementIadsStepInput): void {
   const {
     dt, time, localPilotId, playerEnt, playerAlive, playerPos, targets, ground,
@@ -115,8 +115,11 @@ export function stepEngagementIads(input: EngagementIadsStepInput): void {
       events.push({ kind: 'qraScramble', time, ...n });
     }
   }
+}
 
-  // MiG-31 Foxhound APD-518 Airborne Mini-GCI Relay
+/** MiG-31 Foxhound APD-518 relay: it passes on what its own radar holds now, so this runs at every step, unlike the networks above. */
+export function stepFoxhoundRelay(input: Pick<EngagementIadsStepInput, 'time' | 'localPilotId' | 'targets' | 'isAlive' | 'entityOf' | 'iads' | 'navalRadar'>): void {
+  const { time, localPilotId, targets, isAlive, entityOf, iads, navalRadar } = input;
   for (const t of targets) {
     if (t.team !== 'red' || t.data.id !== 'mig-31' || !isAlive(t) || !t.fighterAi?.radarLocked || !t.fighterAi.targetId) continue;
     const trackedEnt = entityOf(t.fighterAi.targetId);

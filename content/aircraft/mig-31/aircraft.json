@@ -3,11 +3,11 @@
   "id": "mig-31",
   "name": "Mikoyan MiG-31 Foxhound",
   "mass": {
-    "emptyKg": 21820,
+    "emptyKg": 23280,
     "crewKg": 200,
     "fuelCapacityKg": 16350,
     "defaultFuelKg": 14500,
-    "referenceMassKg": 36520,
+    "referenceMassKg": 37980,
     "inertiaKgM2": {
       "ixx": 320233,
       "iyy": 752073,
@@ -1011,7 +1011,7 @@
         "limits.machMax"
       ],
       "status": "cited",
-      "note": "Mikoyan MiG-31 Foxhound published specs: length 22.69 m, span 13.46 m, wing area 61.6 m2, empty 21,820 kg, fuel 16,350 kg, twin D-30F6 (93.2 kN dry / 152 kN reheat), Mach 2.83. Historical 1986 audit: baseline operational MiG-31 (Izdeliye 01) interceptors flew without chaff/flare dispensers installed."
+      "note": "Mikoyan MiG-31 Foxhound published specs: length 22.69 m, span 13.46 m, wing area 61.6 m2, empty 23,280 kg (including 1,495 kg N007 Zaslon radar), fuel 16,350 kg, twin D-30F6 (93.2 kN dry / 152 kN reheat), Mach 2.83. Historical 1986 audit: baseline operational MiG-31 (Izdeliye 01) interceptors flew without chaff/flare dispensers installed."
     },
     {
       "fields": [

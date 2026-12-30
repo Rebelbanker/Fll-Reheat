@@ -1,5 +1,6 @@
 import { atmosphere } from '../atmosphere';
 import type { AircraftSpec } from '../aircraft';
+import type { Signatures } from '../signatures';
 import type { SimState } from '../sim';
 import { DEG, G0, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
 import type { CarriedStore, WeaponSpec } from '../weapons';
@@ -56,7 +57,7 @@ import { aiIlluminating, checkMissileFuzeAgainstAirframe, computeGuidanceCommand
 import { stepCombatGuns, type PlayerGunRuntime } from './combatGuns';
 import { resolveAircraftGun } from '../avionics/aircraftTraits';
 import { listAgMissilesOnBoard, listAirToAirStores, pickBalancedAgMissileStore, selectNextAgWeaponSlot } from './engagementWeapons';
-import { stepEngagementIads } from './engagementIadsStep';
+import { stepEngagementIads, stepFoxhoundRelay } from './engagementIadsStep';
 import { computeSamBurstGeometry } from './engagementDamage';
 
 export type MasterMode = 'nav' | 'aa' | 'ag';
@@ -81,6 +82,13 @@ const SEEKER_EVERY = 2;
 /** Fragments are checked against targets out to this distance. */
 const BURST_REACH_M = 120;
 
+/** Scale IRST acquisition range by target dry military IR signature relative to a MiG-23MLD baseline (2.65). */
+function targetIrScaleOf(sig?: Signatures | null): number {
+  const ir = sig?.infrared;
+  if (!ir) return 1.0;
+  return clamp((ir.tailpipe.military + ir.plume.military) / 2.65, 0.65, 1.65);
+}
+
 /** Sample maximum terrain height (m MSL) ahead along an aircraft's horizontal velocity vector. */
 function sampleAheadTerrain(groundAt: (x: number, y: number) => number, pos: Vec3, vel: Vec3, lookS: ReadonlyArray<number> = [0, 2, 5, 9]): number {
   let peak = 0;
@@ -90,6 +98,13 @@ function sampleAheadTerrain(groundAt: (x: number, y: number) => number, pos: Vec
   }
   return peak;
 }
+
+/** AI fighter pilots look round this often: in or near a fight, and with no enemy within LOOK_CLOSE_M. */
+const LOOK_CLOSE_S = 0.1;
+const LOOK_FAR_S = 1;
+const LOOK_CLOSE_M = 80_000;
+/** The radar networks and the fighters on alert look twice a second by themselves. The tracks they carry on between looks, which fighters steer by, move this often. */
+const IADS_STEP_S = 0.1;
 
 /** A flight-mate this close who has had a missile in view this long calls it. */
 const MATE_CALL_RANGE_M = 5_000;
@@ -1251,6 +1266,18 @@ export class Engagement {
     return best;
   }
 
+  /** Is this fighter in or near a fight: an enemy aircraft within LOOK_CLOSE_M, or his own radar-guided missile on its way? */
+  private fightIsClose(t: CombatTarget, playerAlive: boolean): boolean {
+    const p = t.entity.pos;
+    const near = (q: Vec3): boolean => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 + (q.z - p.z) ** 2 < LOOK_CLOSE_M ** 2;
+    if (t.team === 'red' && playerAlive && near(this.player.pos)) return true;
+    if (this.targets.some((o) => o.team !== t.team && near(o.entity.pos) && this.alive(o))) return true;
+    return this.missiles.some((m) => !m.done && m.shooterId === t.id && m.weapon.class === 'aam-sarh');
+  }
+
+  /** Time since the radar networks last ran; full at the start, so that they run on the first step. */
+  private iadsDueS = IADS_STEP_S;
+
   private stepTargets(dt: number): void {
     const redJammers = this.targets
       .filter((o) => o.team === 'red' && o.data.id === 'tu-16k' && this.alive(o))
@@ -1503,6 +1530,7 @@ export class Engagement {
         let tgtPos: Vec3 = this.player.pos;
         let tgtVel: Vec3 = this.player.vel;
         let tgtReheat = playerReheat;
+        let tgtIrScale = 1.0;
         let tgtAlive = false;
         let tgtRcsM2 = 5.5;
         let tgtEcmDb = 0;
@@ -1517,7 +1545,25 @@ export class Engagement {
         let tgtAcquired = { visual: false, radar: false, irst: false, memory: false };
         let gciVector: ReturnType<NavalRadarNetwork['vectorForFighter']> = null;
 
-        if (isBlue) {
+        // The pilot's look round, with everything he can sense from, is the costly part, so it is not done at every step.
+        const lookEveryS = threatMsl || threatSam || this.fightIsClose(t, playerAlive) ? LOOK_CLOSE_S : LOOK_FAR_S;
+        const lookS = t.look ? Math.min(this.time - t.look.atS, LOOK_FAR_S) : dt;
+        const lastTarget = t.look?.targetId ? this.b.entity(t.look.targetId) : undefined;
+        const targetGone = Boolean(t.look?.targetId) && (!lastTarget || (t.look!.targetId === PLAYER ? !playerAlive : !this.targets.some((o) => o.id === t.look!.targetId && this.alive(o))));
+        const looksNow = !t.look || targetGone || lookS >= lookEveryS - 1e-6;
+        if (!looksNow) {
+          // Between looks he keeps the target he chose, where it is now, or where he reckons it is if he has lost sight of it.
+          const l = t.look!;
+          chosenId = l.targetId;
+          gciVector = l.gciVector;
+          if (lastTarget) {
+            tgtPos = l.acquired.memory ? { x: l.pos.x + l.vel.x * lookS, y: l.pos.y + l.vel.y * lookS, z: l.pos.z + l.vel.z * lookS } : lastTarget.pos;
+            tgtVel = l.acquired.memory ? l.vel : lastTarget.vel;
+            ({ reheat: tgtReheat, irScale: tgtIrScale, rcsM2: tgtRcsM2, ecmDb: tgtEcmDb, visualAreaM2: tgtVisualAreaM2, radarEmitting: tgtRadarEmitting,
+              radarLockingMe: tgtRadarLockingMe, fwd: tgtFwd, bvrArmed: tgtBvrArmed, dogfighter: tgtDogfighter, acquired: tgtAcquired, knownFighters, contrail: tgtContrail } = l);
+            tgtAlive = true;
+          }
+        } else if (isBlue) {
           // Blue NATO fighter / escort: acquire Soviet aircraft through real NADGE/E-3A GCI (when present),
           // per-aircraft onboard radar (AN/APG-63, AI.24, AN/AWG-10, Blue Fox, AI.23B), and Mark-1 visual ID!
           const anchor = t.fighterAi.escortPlayer ? this.player.pos : t.fighterAi.homePos;
@@ -1571,6 +1617,7 @@ export class Engagement {
               pos: o.entity.pos,
               vel: o.entity.vel,
               inReheat: o.entity.engine.reheat > 0.15,
+              targetIrScale: targetIrScaleOf(o.entity.signatures),
               rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 8.0) + (o.entity.storesRcsM2 ?? 0),
               ecmDb: o.entity.ecmDb ?? 0,
               isFighter: Boolean(o.fighterAi || o.fighterRole),
@@ -1587,7 +1634,7 @@ export class Engagement {
             });
           }
           const picked = selectFighterTarget(t.fighterAi, blueCandidates, {
-            senses: { contacts: this.contactsOf(t.id), dt, skill: pilotSkill },
+            senses: { contacts: this.contactsOf(t.id), dt: lookS, skill: pilotSkill },
             hostilitiesOpen: this.hostilitiesOpen,
             gciVector,
             alliedTargetIds,
@@ -1608,6 +1655,7 @@ export class Engagement {
             tgtPos = c.pos;
             tgtVel = c.vel;
             tgtReheat = c.inReheat;
+            tgtIrScale = c.targetIrScale ?? 1.0;
             tgtAlive = true;
             tgtRcsM2 = c.rcsM2;
             tgtEcmDb = c.ecmDb;
@@ -1679,6 +1727,7 @@ export class Engagement {
               pos: this.player.pos,
               vel: this.player.vel,
               inReheat: playerReheat,
+              targetIrScale: targetIrScaleOf(playerEnt?.signatures),
               rcsM2: playerBaseRcs + (playerEnt?.storesRcsM2 ?? 0),
               ecmDb: playerEnt?.ecmDb ?? 0,
               isFighter: playerIsFighter,
@@ -1714,6 +1763,7 @@ export class Engagement {
               pos: o.entity.pos,
               vel: o.entity.vel,
               inReheat: o.entity.engine.reheat > 0.15,
+              targetIrScale: targetIrScaleOf(o.entity.signatures),
               rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (o.entity.storesRcsM2 ?? 0),
               ecmDb: o.entity.ecmDb ?? 0,
               isFighter: Boolean(o.fighterAi || o.fighterRole),
@@ -1731,7 +1781,7 @@ export class Engagement {
           }
 
           const picked = selectFighterTarget(t.fighterAi, redCandidates, {
-            senses: { contacts: this.contactsOf(t.id), dt, skill: pilotSkill },
+            senses: { contacts: this.contactsOf(t.id), dt: lookS, skill: pilotSkill },
             hostilitiesOpen: this.hostilitiesOpen,
             gciVector,
             alliedTargetIds,
@@ -1753,6 +1803,7 @@ export class Engagement {
             tgtPos = c.pos;
             tgtVel = c.vel;
             tgtReheat = c.inReheat;
+            tgtIrScale = c.targetIrScale ?? 1.0;
             tgtAlive = true;
             tgtRcsM2 = c.rcsM2;
             tgtEcmDb = c.ecmDb;
@@ -1777,7 +1828,8 @@ export class Engagement {
           }
         }
         let sweepToward: Vec3 | null = null;
-        if (!isBlue && !gciVector && t.fighterAi.mode === 'cap' && fighterStyle(t.fighterAi.spec.aircraftId).sweeps) {
+        if (!looksNow) sweepToward = t.look!.sweepToward;
+        else if (!isBlue && !gciVector && t.fighterAi.mode === 'cap' && fighterStyle(t.fighterAi.spec.aircraftId).sweeps) {
           const hasSweepGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
             || this.targets.some((o) => o.team === 'red' && o.data.id === 'a-50' && this.alive(o))
             || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && o.fighterAi?.radarLocked);
@@ -1787,6 +1839,13 @@ export class Engagement {
               maxAlertRadiusM: SWEEP_HEAR_M, maxLeashM: SWEEP_HEAR_M, fighterSpeedMs: t.fighterAi.speedMs,
             })?.targetPos ?? null;
           }
+        }
+        if (looksNow) {
+          t.look = {
+            atS: this.time, targetId: chosenId, gciVector, sweepToward, pos: tgtPos, vel: tgtVel, reheat: tgtReheat, irScale: tgtIrScale, rcsM2: tgtRcsM2, ecmDb: tgtEcmDb,
+            visualAreaM2: tgtVisualAreaM2, radarEmitting: tgtRadarEmitting, radarLockingMe: tgtRadarLockingMe, fwd: tgtFwd, bvrArmed: tgtBvrArmed, dogfighter: tgtDogfighter,
+            acquired: tgtAcquired, knownFighters, contrail: tgtContrail, irSeekerReady: true,
+          };
         }
         if (t.data.id === 'f-15c' && isBlue && playerAlive && this.hostilitiesOpen) this.eagleWarning(t);
 
@@ -1818,7 +1877,8 @@ export class Engagement {
               y: Math.cos(t.fighterAi.headingRad) * cosPf,
               z: Math.sin(t.fighterAi.pitchRad),
             };
-            irSeekerReady = this.irSeekerSees(irSpec, e.pos, fFwd, chosenId);
+            if (looksNow) t.look!.irSeekerReady = this.irSeekerSees(irSpec, e.pos, fFwd, chosenId);
+            irSeekerReady = t.look!.irSeekerReady;
           }
           const toTgtDist = length(sub(tgtPos, e.pos));
           const toTgtDir = toTgtDist > 1 ? scale(sub(tgtPos, e.pos), 1 / toTgtDist) : { x: 1, y: 0, z: 0 };
@@ -1877,6 +1937,7 @@ export class Engagement {
           playerPos: tgtPos,
           playerVel: tgtVel,
           playerInReheat: tgtReheat,
+          playerIrScale: tgtIrScale,
           playerAlive: tgtAlive,
           hasHostileTarget: Boolean(chosenId),
           playerRcsM2: tgtRcsM2,
@@ -3471,9 +3532,12 @@ export class Engagement {
     this.stepPlayerDamage(dt);
     // Step Soviet shipborne air-search radars, IADS, NATO IADS, AWACS, QRA, and MiG-31 relays BEFORE fighters choose vectors!
     const playerEnt = this.b.entity(PLAYER);
-    if (playerEnt) {
+    this.iadsDueS += dt;
+    if (playerEnt && this.iadsDueS >= IADS_STEP_S - 1e-6) {
+      const iadsDt = Math.round(this.iadsDueS * 1000) / 1000; // exact, so that the networks' own half seconds add up
+      this.iadsDueS = 0;
       stepEngagementIads({
-        dt,
+        dt: iadsDt,
         time: this.time,
         localPilotId: this.localPilotId,
         playerEnt,
@@ -3499,6 +3563,12 @@ export class Engagement {
           });
         },
         events: this.events,
+      });
+    }
+    if (playerEnt) {
+      stepFoxhoundRelay({
+        time: this.time, localPilotId: this.localPilotId, targets: this.targets, isAlive: (t) => this.alive(t), entityOf: (id) => this.b.entity(id),
+        iads: this.iads, navalRadar: this.navalRadar,
       });
     }
     this.trackEngagements();

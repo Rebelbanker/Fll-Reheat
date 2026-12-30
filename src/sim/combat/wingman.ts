@@ -332,6 +332,11 @@ function defaultWeaponsFor(aircraftId: string): WingmanWeaponStock[] {
   ];
 }
 
+/** The wingman works out his fuel for home this often. */
+const FUEL_CHECK_S = 1;
+/** More fuel gone than this since the last look (a dropped or holed tank): he looks again at once. */
+const FUEL_DROP_KG = 25;
+
 export class WingmanDirector {
   readonly state: WingmanState;
   private readonly kit: WingmanKit;
@@ -944,7 +949,12 @@ export class WingmanDirector {
     }
 
     this.checkDamage(me);
-    this.checkFuel();
+    this.fuelCheckS -= dt;
+    if (this.fuelCheckS <= 0 || this.fuelAtCheckKg - this.state.fuelKg > FUEL_DROP_KG) {
+      this.fuelCheckS = FUEL_CHECK_S;
+      this.fuelAtCheckKg = this.state.fuelKg;
+      this.checkFuel();
+    }
     if (this.state.fuelKg <= 1 && !this.state.landed && !this.saidFlameout && !this.airframe!.sim.state.data.weightOnWheels) {
       this.saidFlameout = true;
       eng.crashPiloted(WINGMAN, `${this.state.callsign} flamed out — tanks dry`);
@@ -1298,6 +1308,10 @@ export class WingmanDirector {
     this.state.condition = 'damaged';
     this.headHome('damage', this.route.length > 0 ? 'I am hit — breaking off and heading home.' : 'I am hit — holding on your wing.');
   }
+
+  /** Seconds to the next look at the fuel. Working out the fuel for home solves the engine for a cruise, too much for every step. */
+  private fuelCheckS = 0;
+  private fuelAtCheckKg = 0;
 
   private checkFuel(): void {
     const est = computeBingoJokerKg(

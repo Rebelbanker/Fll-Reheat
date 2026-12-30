@@ -29,7 +29,7 @@
     "radar": {
       "notchMs": 36,
       "clutterElevDeg": 2.0,
-      "maxRangeM": 32000,
+      "maxRangeM": 35000,
       "dopplerGateMs": 24,
       "clutterLossDb": 11.0,
       "multipathAltM": 110,
@@ -38,15 +38,15 @@
       "jamFactor": 1.25
     }
   },
-  "motor": { "propellantKg": 74, "boostThrustN": 34000, "boostTimeS": 4.2, "sustainThrustN": 4500, "sustainTimeS": 7.5 },
+  "motor": { "propellantKg": 74, "boostThrustN": 31000, "boostTimeS": 4.0, "sustainThrustN": 3000, "sustainTimeS": 5.5 },
   "aero": {
     "refAreaM2": 0.0314,
-    "cdMach": [[0, 0.52], [0.8, 0.56], [1.0, 0.92], [1.2, 0.96], [2.0, 0.76], [3.5, 0.62]],
+    "cdMach": [[0, 0.75], [0.8, 0.82], [1.0, 1.30], [1.2, 1.38], [2.0, 1.12], [3.5, 0.92]],
     "maxG": 15,
     "cnAlphaPerRad": 20,
     "cnMax": 10
   },
-  "guidance": { "law": "pn", "navGain": 3.1, "maxFlightS": 48, "minSpeedMs": 210, "reliability": 0.62, "maxTargetG": 4.5, "tauS": 0.46 },
+  "guidance": { "law": "pn", "navGain": 3.1, "maxFlightS": 40, "minSpeedMs": 250, "reliability": 0.62, "maxTargetG": 5.0, "tauS": 0.46 },
   "warhead": {
     "type": "expanding-rod",
     "totalMassKg": 35,
@@ -64,7 +64,7 @@
     {
       "fields": ["seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.explosiveKgTnt", "warhead.fragments.*", "warhead.sprayHalfAngleDeg", "fuze.armingS", "fuze.proximityM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*"],
       "status": "estimated",
-      "note": "Tuned to real-world 1980s combat performance rather than brochure 50 km figure: ~14-22 km practical head-on shot, heavy look-down clutter loss (9 dB), wide 32 m/s Doppler notch, 18 G airframe limit, and strong susceptibility to Sky Shadow ECM, chaff, and low-level multipath."
+      "note": "Tuned to post-1982 Soviet MLD manual head-on (~18 km SL / ~34 km high) and tail-on (~5-6 km SL / ~13-14 km high) envelopes, with heavy look-down clutter loss (11 dB), 36 m/s Doppler notch, 15 G airframe limit, and susceptibility to Sky Shadow ECM, chaff, and low-level multipath."
     },
     {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures). The R-23/R-24 family is reported unable to follow a target above 5 g."}
   ]

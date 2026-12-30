@@ -20,6 +20,7 @@ export type EnvTextureId =
   | 'standalone-terrain-detail'
   | 'flora-color'
   | 'flora-detail'
+  | 'tree-atlas'
   | 'arch-atlas-color'
   | 'arch-atlas-detail'
   | 'naval-hull-bump'
@@ -47,6 +48,7 @@ const TEX_META: Record<EnvTextureId, TextureMeta> = {
   'standalone-terrain-detail': { srgb: true, wrap: RepeatWrapping, flipY: true },
   'flora-color': { srgb: true, wrap: ClampToEdgeWrapping, flipY: true },
   'flora-detail': { srgb: false, wrap: ClampToEdgeWrapping, flipY: true },
+  'tree-atlas': { srgb: true, wrap: ClampToEdgeWrapping, flipY: true },
   'arch-atlas-color': { srgb: true, wrap: ClampToEdgeWrapping, flipY: false },
   'arch-atlas-detail': { srgb: false, wrap: ClampToEdgeWrapping, flipY: false },
   'naval-hull-bump': { srgb: false, wrap: RepeatWrapping, flipY: true, redBytes: true },

@@ -21,6 +21,9 @@ export interface SceneryProfile {
   treeFarM: number;
   /** Near trees use the richer models (about 1.5 to 1.7 times the triangles). */
   treeRich: boolean;
+  /** Trees within this many metres are drawn with every spray of leaves, and from there out to `treeMidM` with a lighter model of the same tree (0 = neither). */
+  treeCloseM: number;
+  treeMidM: number;
   /** Near trees bend in the wind. */
   treeSway: boolean;
   /** Every tree throws a shadow on the ground. */
@@ -32,9 +35,9 @@ export interface SceneryProfile {
 }
 
 export const SCENERY_PROFILES: Record<SceneryLevel, SceneryProfile> = {
-  low: { level: 'low', treeDensity: 0.7, treeNearM: 0, treeFarM: 2000, treeRich: false, treeSway: false, treeShadows: false, terrainReach: 0.8, buildingReach: 0.7 },
-  medium: { level: 'medium', treeDensity: 1, treeNearM: 800, treeFarM: 3000, treeRich: false, treeSway: true, treeShadows: true, terrainReach: 1, buildingReach: 1 },
-  high: { level: 'high', treeDensity: 1.4, treeNearM: 1000, treeFarM: 4500, treeRich: true, treeSway: true, treeShadows: true, terrainReach: 1.5, buildingReach: 1.4 },
+  low: { level: 'low', treeDensity: 0.7, treeNearM: 0, treeFarM: 2000, treeRich: false, treeCloseM: 0, treeMidM: 0, treeSway: false, treeShadows: false, terrainReach: 0.8, buildingReach: 0.7 },
+  medium: { level: 'medium', treeDensity: 1, treeNearM: 800, treeFarM: 3000, treeRich: false, treeCloseM: 35, treeMidM: 130, treeSway: true, treeShadows: true, terrainReach: 1, buildingReach: 1 },
+  high: { level: 'high', treeDensity: 1.4, treeNearM: 1000, treeFarM: 4500, treeRich: true, treeCloseM: 70, treeMidM: 240, treeSway: true, treeShadows: true, terrainReach: 1.5, buildingReach: 1.4 },
 };
 
 export function isSceneryLevel(v: string | null | undefined): v is SceneryLevel {

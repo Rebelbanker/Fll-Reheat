@@ -426,7 +426,7 @@ export class Simulation {
       const e = s.engines[i]!;
       const tf = fxd.thrust[i] ?? 1;
       // A destroyed engine is shut down (it spools down as if starved of fuel); a hurt one loses reheat below 55% and scales dry thrust.
-      stepEngine(spec, e, lever, hasFuel && tf > 0, dt);
+      stepEngine(spec, e, lever, hasFuel && tf > 0, dt, s.pos.z, s.data.mach);
       if (tf <= 0 || !hasFuel) {
         e.reheat = 0;
         e.thrustN = 0;

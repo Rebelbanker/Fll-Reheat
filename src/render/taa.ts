@@ -52,6 +52,13 @@ const CUT_M = 600;
 const DUMMY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
 DUMMY.needsUpdate = true;
 
+const safeRgb = (c: TslVal): TslVal =>
+  vec3(
+    c.x.greaterThanEqual(0.0).and(c.x.lessThanEqual(65000.0)).select(c.x, float(0.0)),
+    c.y.greaterThanEqual(0.0).and(c.y.lessThanEqual(65000.0)).select(c.y, float(0.0)),
+    c.z.greaterThanEqual(0.0).and(c.z.lessThanEqual(65000.0)).select(c.z, float(0.0)),
+  );
+
 export class TemporalAA {
   private histories: RenderTarget[] = [];
   private readCount = 0;
@@ -214,8 +221,14 @@ export class TemporalAA {
   private makeResolve(): NodeMaterial {
     const lum = (c: TslVal): TslVal => dot(c, vec3(0.2126, 0.7152, 0.0722));
     // Colours are blended squashed into 0..1 (so one very bright pixel, such as the sun, cannot swamp its neighbours), then expanded again.
-    const squash = (c: TslVal): TslVal => c.div(float(1.0).add(lum(c)));
-    const expand = (c: TslVal): TslVal => c.div(max(float(1.0).sub(lum(c)), 0.02));
+    const squash = (c: TslVal): TslVal => {
+      const s = safeRgb(c);
+      return s.div(float(1.0).add(lum(s)));
+    };
+    const expand = (c: TslVal): TslVal => {
+      const s = clamp(safeRgb(c), vec3(0.0), vec3(0.985));
+      return s.div(max(float(1.0).sub(lum(s)), 0.02));
+    };
 
     const frag = Fn(() => {
       const uv = viewportUV.toVar();
@@ -272,8 +285,14 @@ export class TemporalAA {
   /** The blend when the finished picture is larger than the drawn one (see UPSCALING at the top). */
   private makeUpscale(): NodeMaterial {
     const lum = (c: TslVal): TslVal => dot(c, vec3(0.2126, 0.7152, 0.0722));
-    const squash = (c: TslVal): TslVal => c.div(float(1.0).add(lum(c)));
-    const expand = (c: TslVal): TslVal => c.div(max(float(1.0).sub(lum(c)), 0.02));
+    const squash = (c: TslVal): TslVal => {
+      const s = safeRgb(c);
+      return s.div(float(1.0).add(lum(s)));
+    };
+    const expand = (c: TslVal): TslVal => {
+      const s = clamp(safeRgb(c), vec3(0.0), vec3(0.985));
+      return s.div(max(float(1.0).sub(lum(s)), 0.02));
+    };
 
     const frag = Fn(() => {
       const uv = viewportUV.toVar();
@@ -366,7 +385,7 @@ export class TemporalAA {
       // Trust the new frame by how well it covers this pixel; without usable history take all of it.
       const take = inside.and(this.uFeedback.greaterThan(0.0)).select(float(1.0).sub(keep).mul(mix(float(0.06), float(1.5), cover)), float(1.0)).toVar();
       const blended = mix(hist, take.greaterThan(0.999).select(curA.rgb, cur.rgb), take);
-      return vec4(clamp(expand(max(blended, vec3(0.0))), vec3(0.0), vec3(65000.0)), alpha);
+      return vec4(min(expand(blended), vec3(65000.0)), alpha);
     });
 
     const mat = new NodeMaterial();

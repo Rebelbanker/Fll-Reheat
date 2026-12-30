@@ -25,6 +25,7 @@ import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { MissileTrailSystem } from './missileTrail';
 import { AIRCRAFT_LOD, chooseUnitTier, dotRangeM, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
 import type { SmokeWind } from './smokeWind';
+import { BlastPictures } from './blastPictures';
 import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 
 // What the engagement looks like (build W3 + documentary DCS VFX upgrade):
@@ -245,6 +246,15 @@ export class CombatView {
     );
   }
 
+  /** Loads the baked explosions (ADR-100). Until they are there, or if they cannot be read, explosions are drawn with puffs. */
+  async loadBlastPictures(half: boolean): Promise<void> {
+    const pictures = await BlastPictures.load(half);
+    if (!pictures) return;
+    pictures.wind = this.smoke.wind;
+    this.group.add(pictures.mesh);
+    this.explosions.pictures = pictures;
+  }
+
   /** Trigger a shared multi-stage explosion (used by missile impacts, aircraft kills & player ground crashes). */
   triggerCrashBlast(pos: Vec3, nowS: number, radiusM: number, water: boolean, onGround: boolean): void {
     const p = toThree(pos, new Vector3());
@@ -299,6 +309,7 @@ export class CombatView {
   /** The wind that carries all smoke and missile trails. */
   setSmokeWind(wind: SmokeWind, groundAt: (x: number, y: number) => number): void {
     this.smoke.wind = this.vapour.wind = this.missileTrails.wind = wind;
+    if (this.explosions.pictures) this.explosions.pictures.wind = wind;
     this.strikeView.setSmokeWind(wind, groundAt);
   }
 
@@ -672,6 +683,7 @@ export class CombatView {
     for (const id of this.chaffSeen.keys()) if (!liveChaff.has(id)) this.chaffSeen.delete(id);
     this.flares.set(cores, pxScale);
     this.explosions.update(nowS);
+    this.explosions.pictures?.update(nowS, camera);
     this.strikeView.update(nowS, ahead, this.lastCamX, this.lastCamZ, { pos: camera.position, pxScale });
     this.missileTrails.update(nowS);
     this.smoke.update(nowS);

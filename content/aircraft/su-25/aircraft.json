@@ -45,40 +45,16 @@
     "alphaStallDeg": 22,
     "stallBlendDeg": 3,
     "cd0": [
-      [
-        0,
-        0.023
-      ],
-      [
-        0.65,
-        0.025
-      ],
-      [
-        0.8,
-        0.032
-      ],
-      [
-        0.92,
-        0.062
-      ],
-      [
-        1.05,
-        0.095
-      ]
+      [0, 0.0165],
+      [0.65, 0.0175],
+      [0.8, 0.026],
+      [0.92, 0.06],
+      [1.05, 0.095]
     ],
     "inducedK": [
-      [
-        0,
-        0.15
-      ],
-      [
-        0.7,
-        0.17
-      ],
-      [
-        0.95,
-        0.24
-      ]
+      [0, 0.072],
+      [0.7, 0.082],
+      [0.95, 0.18]
     ],
     "cdGear": 0.024,
     "flaps": [
@@ -245,7 +221,7 @@
       "coolTimeConstantS": 1200,
       "limiterDropK": 80
     },
-    "spoolUpS": 2.6,
+    "spoolUpS": 5.5,
     "spoolDownS": 1.6,
     "reheatLightS": 1.1,
     "sfcDry": 0.000022,
@@ -976,7 +952,7 @@
         "visual.*"
       ],
       "status": "estimated",
-      "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+      "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation; Su-25 R-95Sh spoolUpS 5.5 s reflects non-VEN R13-300 derivative."
     },
     {
       "fields": [

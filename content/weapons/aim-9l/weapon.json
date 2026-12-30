@@ -17,9 +17,9 @@
     "acquireSnr": 1.0,
     "loseSnr": 0.6,
     "noiseDeg": 0.18,
-    "refRangeM": 12000,
+    "refRangeM": 8500,
     "ir": {
-      "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 1.0 },
+      "sees": { "tailpipe": 1.0, "plume": 1.0, "skin": 0.70 },
       "sunSnr": 40,
       "sunConeDeg": 6,
       "decoyRejection": 1.85, "flareProofChance": 0.42
@@ -52,7 +52,7 @@
     {
       "fields": ["seeker.*"],
       "status": "estimated",
-      "note": "Seeker numbers are sim-lite estimates: a narrow cooled all-aspect seeker that sees the tail pipe, the plume and the hot skin. Lock range in clear air against a fighter tail at military power about 12 km; head-on much shorter because only the plume and skin show."
+      "note": "Seeker numbers are sim-lite estimates tuned toward comparative polar charts (~8.5 km ref range, cooled all-aspect seeker seeing tailpipe, plume and 0.70 skin so dry front-quarter locks tighten realistically while tail locks on large aircraft remain well past 8 km)."
     },
     {
       "fields": ["motor.*", "aero.*", "guidance.*"],

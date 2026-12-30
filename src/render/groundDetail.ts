@@ -568,7 +568,8 @@ export function createGroundDetailNode(
     const northBias = clamp(N.z.mul(-115.0), -75.0, 95.0).toVar();
     const lowFlat = float(1.0).sub(smoothstep(0.02, 0.12, slopeBroad)).mul(float(1.0).sub(smoothstep(250.0, 500.0, worldY))).toVar();
     const gullyDrift = macroR.sub(0.5).mul(145.0).mul(float(1.0).sub(lowFlat.mul(0.85))).toVar();
-    const gullySnowShift = erosion.mul(-165.0).mul(float(1.0).sub(lowFlat));
+    // Hollows hold snow longer (ribs shed it: ribShed below). The other way round left grey smudges in the hollows of open snowfields.
+    const gullySnowShift = max(erosion, 0.0).mul(90.0).mul(float(1.0).sub(lowFlat));
     const snowElev = worldY
       .add(northBias)
       .add(macroA.sub(0.5).mul(260.0))
@@ -595,9 +596,12 @@ export function createGroundDetailNode(
         const h = (n: TslVal): TslVal => fract(sin(n.mul(17.13).add(seed)).mul(9631.7));
         return mix(h(i), h(i.add(1.0)), smoothstep(0.30, 0.70, fract(x)));
       };
-      const butt = step1(bedAlong.div(43.0), 1.0).toVar();
-      const crag = step1(bedAlong.div(11.0), 5.0).sub(0.5).mul(float(1.0).sub(smoothstep(1500.0, 5000.0, depth))).toVar();
-      const rag = texSampleLod(b.uNoiseTex, vec2(bedAlong.div(170.0), worldY.div(75.0)), clamp(depth.div(1400.0), 0.0, 3.0)).toVar();
+      // Where the hill turns from one axis to the other the two pictures are blended: a plain switch left straight cuts and little stairs in rock and snow.
+      const turn = smoothstep(-0.12, 0.12, abs(N.x).sub(abs(N.z))).toVar();
+      const both = (f: (along: TslVal) => TslVal): TslVal => mix(f(wM.x), f(wM.y), turn);
+      const butt = both((a) => step1(a.div(43.0), 1.0)).toVar();
+      const crag = both((a) => step1(a.div(11.0), 5.0)).sub(0.5).mul(float(1.0).sub(smoothstep(1500.0, 5000.0, depth))).toVar();
+      const rag = both((a) => texSampleLod(b.uNoiseTex, vec2(a.div(170.0), worldY.div(75.0)), clamp(depth.div(1400.0), 0.0, 3.0))).toVar();
       const y = worldY.add(butt.sub(0.5).mul(8.0)).add(crag.mul(4.5)).add(rag.r.sub(0.5).mul(7.0)).add(macroB.sub(0.5).mul(34.0)).add(macroR.sub(0.5).mul(16.0)).add(mesoW.sub(0.5).mul(7.0));
       const q = y.div(23.0).add(sin(y.div(61.0)).mul(0.62)).add(sin(y.div(17.3)).mul(0.13)).toVar();
       const id = floor(q);

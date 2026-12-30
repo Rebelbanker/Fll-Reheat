@@ -9,6 +9,7 @@ import { alongBridgeM, bridgeGap, bridgeLengthM, isIdleBridge } from './bridges'
 import { PIERCE_MS, addCrater, clearStripM, isCut, onRunway, runwayState, stripNeededM } from './runwayCuts';
 import { runwayFrame, type RunwaySpec } from '../world';
 import { burstOnGround, canDeployTuchaSmoke, insideFootprint, isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
+import { takeCover } from './takeCover';
 
 // The bomber's side of the fight (build W1): choosing a bomb, the bay doors, the master arm switch, releasing a ripple of bombs, bombs falling,
 // fuzes, bursts on the ground, and what they do to ground targets (and, if the pilot is careless, to the jet). The flight of the bomb is in
@@ -521,6 +522,11 @@ export class Strike {
       if (gt.smokeRemainingS !== undefined && gt.smokeRemainingS > 0) {
         gt.smokeRemainingS = Math.max(0, gt.smokeRemainingS - dt);
       }
+      const tr = gt.roadTrack;
+      if (tr?.scareMemoryS) {
+        tr.scareMemoryS = Math.max(0, tr.scareMemoryS - dt);
+        if (tr.scareMemoryS === 0) tr.scares = 0;
+      }
       const sc = gt.scoot;
       if (sc && !sc.done) {
         if (sc.delayS > 0) {
@@ -534,6 +540,8 @@ export class Strike {
             sc.active = false;
             sc.done = true;
             if (!gt.roadTrack) { gt.moving = false; gt.offroad = false; }
+            // It has to drive back to the road.
+            else if (gt.roadTrack.mode === 'road-march') gt.roadTrack.mode = 'rejoin-road';
           } else {
             const step = Math.min(rem, SAM_SCOOT_SPEED_MS * dt);
             const nx = gt.pos.x + (dx / rem) * step;
@@ -544,6 +552,8 @@ export class Strike {
               sc.active = false;
               sc.done = true;
               if (!gt.roadTrack) { gt.moving = false; gt.offroad = false; }
+            // It has to drive back to the road.
+            else if (gt.roadTrack.mode === 'road-march') gt.roadTrack.mode = 'rejoin-road';
             } else {
               gt.headingRad = Math.atan2(dx, dy);
               gt.pos.x = nx;
@@ -559,8 +569,7 @@ export class Strike {
   }
 
   /** React nearby ground units to an airstrike detonation: off-road dispersal, 81mm Tucha smoke, and slow SAM scoot. */
-  private reactGroundUnitsToBlast(pos: Vec3): void {
-    const RADIUS_M = 420;
+  private reactGroundUnitsToBlast(pos: Vec3, RADIUS_M = 420): void {
     for (const gt of this.ground) {
       if (gt.destroyed) continue;
       const k = gt.type.kind;
@@ -568,12 +577,7 @@ export class Strike {
       const d = Math.hypot(gt.pos.x - pos.x, gt.pos.y - pos.y);
       if (d > RADIUS_M) continue;
       if (gt.roadTrack) {
-        if (gt.roadTrack.mode === 'road-march' && this.h.rng.chance(0.85)) {
-          gt.roadTrack.mode = 'evade-air';
-          gt.roadTrack.evadeTimerS = 22 + this.h.rng.next() * 16;
-          gt.roadTrack.offroadX = undefined;
-          gt.roadTrack.offroadY = undefined;
-        }
+        if (this.h.rng.chance(0.85)) takeCover(gt, this.h.rng);
       } else if (gt.type.faction !== 'nato' && gt.mobile && this.h.rng.chance(0.80)) {
         gt.haltedRemainingS = Math.max(gt.haltedRemainingS ?? 0, 14 + this.h.rng.next() * 18);
       }
@@ -590,6 +594,14 @@ export class Strike {
       }
     }
   }
+
+  /** Cannon shells strike near them. */
+  underGunfire(pos: Vec3): void {
+    if (this.time < this.nextGunScareS) return;
+    this.nextGunScareS = this.time + 0.25;
+    this.reactGroundUnitsToBlast(pos, 150);
+  }
+  private nextGunScareS = 0;
 
   /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged; burning ships turn NE to withdraw). */
   private stepShips(dt: number): void {
@@ -965,7 +977,7 @@ export class Strike {
       if (this.craters.length > MAX_CRATERS) this.craters.shift();
     }
     this.h.emit({ kind: 'bombBurst', time: this.time, pos, weapon: weaponName, buried, water, hits, score, byId, ...(bomblet ? { bomblet } : {}) });
-    if (!water && !bomblet) this.reactGroundUnitsToBlast(pos);
+    if (!water) this.reactGroundUnitsToBlast(pos);
 
     // The jet itself: the blast and the fragments of its own bomb.
     this.h.onWarheadBurst?.(pos, weaponName, w, buried, byId);

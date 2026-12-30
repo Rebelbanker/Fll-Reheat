@@ -31,6 +31,23 @@ export function windmillingDragAreaM2(spec: AircraftSpec, mach = 0): number {
 
 export const newEngine = (): EngineState => ({ n: N_IDLE, reheat: 0, thrustN: 0, fuelFlowKgS: 0 });
 
+/**
+ * Effective idle spool floor from optional altitude flameout scheduling (`idleNByAltM`)
+ * and high-Mach coast-down RPM interlocks (`highMachIdle`).
+ */
+export function idleSpoolFloor(spec: AircraftSpec, altM = 0, mach = 0): number {
+  let floor = N_IDLE;
+  const p = spec.propulsion;
+  if (p.idleNByAltM && p.idleNByAltM.length > 0) {
+    floor = Math.max(floor, clamp(lookup(p.idleNByAltM, altM), N_IDLE, 0.9));
+  }
+  if (p.highMachIdle && mach > p.highMachIdle.mach) {
+    const blend = clamp((mach - p.highMachIdle.mach) / 0.15, 0, 1);
+    floor = Math.max(floor, N_IDLE + (clamp(p.highMachIdle.minN, N_IDLE, 0.9) - N_IDLE) * blend);
+  }
+  return floor;
+}
+
 /** The throttle lever (0..1) as dry power (0..1) and a reheat demand (0..1). */
 export function leverToDemand(spec: AircraftSpec, lever: number): { dry: number; reheat: number } {
   const p = spec.propulsion;
@@ -41,10 +58,11 @@ export function leverToDemand(spec: AircraftSpec, lever: number): { dry: number;
   };
 }
 
-export function stepEngine(spec: AircraftSpec, e: EngineState, lever: number, hasFuel: boolean, dt: number): void {
+export function stepEngine(spec: AircraftSpec, e: EngineState, lever: number, hasFuel: boolean, dt: number, altM = 0, mach = 0): void {
   const p = spec.propulsion;
   const demand = leverToDemand(spec, hasFuel ? lever : 0);
-  const nTarget = hasFuel ? N_IDLE + (1 - N_IDLE) * demand.dry : 0;
+  const nIdle = idleSpoolFloor(spec, altM, mach);
+  const nTarget = hasFuel ? nIdle + (1 - nIdle) * demand.dry : 0;
   const tau = nTarget > e.n ? p.spoolUpS : p.spoolDownS;
   e.n += ((nTarget - e.n) * dt) / tau;
   e.n = clamp(e.n, 0, 1);
@@ -121,7 +139,20 @@ export function computeEngineOutput(spec: AircraftSpec, e: EngineState, air: Air
   // part-throttle efficiency hook at low dry power, and additive afterburner fuel flow.
   // Computed on un-bled core thrust so flap-bleed drag doesn't confer a phantom fuel discount.
   const sqrtTheta = Math.sqrt(Math.max(0.5, air.temperature / T_STD_K));
-  const partThrottle = 1 + 0.85 * Math.pow(Math.max(0, 0.8 - fraction), 2);
+  let partThrottle: number;
+  if (p.sfcMinDry !== undefined && p.sfcMinDry < p.sfcDry) {
+    const minRatio = clamp(p.sfcMinDry / p.sfcDry, 0.5, 1);
+    const optFrac = 0.72;
+    if (fraction >= optFrac) {
+      const u = (fraction - optFrac) / (1 - optFrac);
+      partThrottle = minRatio + (1 - minRatio) * u * u;
+    } else {
+      const d = optFrac - fraction;
+      partThrottle = minRatio + 1.05 * d * d;
+    }
+  } else {
+    partThrottle = 1 + 0.85 * Math.pow(Math.max(0, 0.8 - fraction), 2);
+  }
   const dryFlow = dryPart * p.sfcDry * sqrtTheta * lookup(p.sfcMachFactor, mach) * partThrottle;
 
   let abFlow = 0;
@@ -177,7 +208,7 @@ export function solveTrimmedBurnAt(
   const maxDryN = eng.thrustN * ec;
 
   if (dragN <= maxDryN) {
-    let lo = N_IDLE;
+    let lo = idleSpoolFloor(spec, altM, mach);
     let hi = 1;
     for (let i = 0; i < 24; i++) {
       const mid = 0.5 * (lo + hi);

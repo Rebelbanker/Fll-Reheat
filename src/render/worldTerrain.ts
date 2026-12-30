@@ -32,6 +32,7 @@ import { horizonUniforms, horizonVisNode, type TerrainMeshSource } from './horiz
 import { applyPlanetCurvatureLocalNode, atmoUniforms } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, hash22Node, ridged2Node, texBilinearLod0, texSampleLod, texTrilinear, texTrilinearNoSampler, type TslVal } from './tsl/noiseNodes';
+import { EROSION, erodedNormal } from './tsl/erosionFilter';
 import { wxCloudShadowTintNode, wxTslUniforms, wxGroundSunVisNode } from './tsl/weatherNodes';
 
 // The whole country as tiles. Each land tile (12.8 km square) is a mesh at one of four levels of detail, picked by distance
@@ -179,6 +180,8 @@ export interface GroundSettings {
    * does not carry code it never runs. Switching one of them on later builds the whole shader, once (setGround).
    */
   lean: boolean;
+  /** Fine gullies in the light of steep slopes (tsl/erosionFilter.ts): built into the shader only where wanted, High and up. */
+  erosion: boolean;
   /** The graphics chip reads BC7 pictures, so the ground materials are loaded in a quarter of the memory. */
   materialsCompressed: boolean;
   /** How far out the stones and cracks of the ground materials have real depth, in metres; 0 = off (groundRelief.ts). */
@@ -292,6 +295,7 @@ export class WorldTerrain implements TerrainMeshSource {
   private materialsWanted: boolean;
   private materialsSupported: boolean;
   private lean: boolean;
+  private erosion: boolean;
   private mountainMesh: 'off' | 'medium' | 'high';
   private patchScale: number;
   /** The far ring (level 4, 1280 m mesh, overview photo) out to the horizon; `?farring=0` turns it off (the old 75 km edge). */
@@ -358,6 +362,7 @@ export class WorldTerrain implements TerrainMeshSource {
     this.materialsWanted = (ground.materials ?? 1) > 0;
     this.materialsSupported = ground.materialsSupported ?? true;
     this.lean = ground.lean ?? false;
+    this.erosion = ground.erosion ?? false;
     this.materialsAnisotropy = Math.min(anisotropy, 8);
     this.materialsCompressed = ground.materialsCompressed ?? false;
     if (this.materialsWanted) this.loadMaterials();
@@ -415,8 +420,10 @@ export class WorldTerrain implements TerrainMeshSource {
       this.ground.uMatOn.value = this.materialsWanted && this.materialsLoaded ? 1 : 0;
     }
     if (settings.mountainMesh !== undefined) this.mountainMesh = settings.mountainMesh;
-    if (settings.lean === false && this.lean) {
-      this.lean = false;
+    const erosion = settings.erosion ?? this.erosion;
+    if ((settings.lean === false && this.lean) || erosion !== this.erosion) {
+      if (settings.lean === false) this.lean = false;
+      this.erosion = erosion;
       const old = [this.inlandMaterial, this.coastalMaterial];
       this.inlandMaterial = this.makeSharedMaterial(false);
       this.coastalMaterial = this.makeSharedMaterial(true);
@@ -571,34 +578,39 @@ export class WorldTerrain implements TerrainMeshSource {
     const photoUv = uv().toVar();
     const photoUvDx = dFdx(photoUv).mul(renderScaleUniforms.mip).toVar();
     const photoUvDy = dFdy(photoUv).mul(renderScaleUniforms.mip).toVar();
-    const nGroundVar = nMesh.toVar();
-    const hollowVar = float(0.0).toVar();
+    // Made inside the shader function (evalTerrain), never out here: three.js writes the starting value of a variable made outside again before every
+    // read, so what the function had worked out was lost. That kept the 20 m normals and the hollowness out of the light until build erosion1.
+    const makeGround = () => {
+      const nGroundVar = nMesh.toVar();
+      const hollowVar = float(0.0).toVar();
 
-    const groundEval = createGroundDetailNode(this.data.grid.tileM, {
-      uNoiseTex: this.ground.uNoiseTex,
-      uGroundNrmTex: this.ground.uGroundNrmTex,
-      uLandTex: landTexNode,
-      uHasLand,
-      uNoiseOff: uNoiseOffNodes,
-      uTileOriginKm: uTileOriginKm as unknown as TslVal,
-      uRelief: this.ground.uRelief as unknown as TslVal,
-      uDetail: this.ground.uDetail as unknown as TslVal,
-      vNrm: nGroundVar,
-      vNrmBroad: nMesh,
-      vErosion: hollowVar,
-      uSnowline: this.ground.uSnowline as unknown as TslVal,
-      uDrab: this.ground.uDrab as unknown as TslVal,
-      tileDx,
-      tileDy,
-      ...(this.materialsSupported && !this.lean ? {
-        uMatTex: this.ground.uMatTex,
-        uMatOn: this.ground.uMatOn as unknown as TslVal,
-        uMatSize: this.ground.uMatSize as unknown as TslVal,
-        uMatAvgMip: this.ground.uMatAvgMip as unknown as TslVal,
-        toCam,
-        uReliefReach: this.ground.uReliefReach as unknown as TslVal,
-      } : {}),
-    });
+      const groundEval = createGroundDetailNode(this.data.grid.tileM, {
+        uNoiseTex: this.ground.uNoiseTex,
+        uGroundNrmTex: this.ground.uGroundNrmTex,
+        uLandTex: landTexNode,
+        uHasLand,
+        uNoiseOff: uNoiseOffNodes,
+        uTileOriginKm: uTileOriginKm as unknown as TslVal,
+        uRelief: this.ground.uRelief as unknown as TslVal,
+        uDetail: this.ground.uDetail as unknown as TslVal,
+        vNrm: nGroundVar,
+        vNrmBroad: nMesh,
+        vErosion: hollowVar,
+        uSnowline: this.ground.uSnowline as unknown as TslVal,
+        uDrab: this.ground.uDrab as unknown as TslVal,
+        tileDx,
+        tileDy,
+        ...(this.materialsSupported && !this.lean ? {
+          uMatTex: this.ground.uMatTex,
+          uMatOn: this.ground.uMatOn as unknown as TslVal,
+          uMatSize: this.ground.uMatSize as unknown as TslVal,
+          uMatAvgMip: this.ground.uMatAvgMip as unknown as TslVal,
+          toCam,
+          uReliefReach: this.ground.uReliefReach as unknown as TslVal,
+        } : {}),
+      });
+      return { nGroundVar, hollowVar, groundEval };
+    };
     const lakeNodes = withWater ? createLakeNodes(this.data.grid.tileM, landTexNode, this.ground.uNoiseTex, this.ocean.tsl) : null;
 
     const TerrainEvalStruct = struct(
@@ -617,6 +629,7 @@ export class WorldTerrain implements TerrainMeshSource {
     );
 
     const evalTerrain = Fn(() => {
+      const { nGroundVar, hollowVar, groundEval } = makeGround();
       // The sea's own position and pixel spacing, worked out here, before any branch. Left to the first use, three.js filled the position in inside the land
       // branch only; where that branch begins, 75 m off the shore, neighbouring pixels then disagreed and a dashed white line ran along every coast.
       const seaRel = vOcRel.xz.toVar();
@@ -684,6 +697,16 @@ export class WorldTerrain implements TerrainMeshSource {
           });
         }
 
+        // Fine gullies on steep slopes, in the light only (tsl/erosionFilter.ts). The rock, the snow line and the photo keep the measured slope.
+        const gullyTilt = vec3(0.0).toVar();
+        if (this.erosion) {
+          const pxM = sqrt(length(tileDx).mul(length(tileDy))).mul(1.25);
+          const er = erodedNormal(EROSION, tile.add(uTileOriginKm.mul(1000.0)), nGroundVar, pxM, float(1.0).sub(water).mul(mix(0.6, 1.0, smoothstep(300.0, 1600.0, viewDist))));
+          gullyTilt.assign(er.normal.sub(nGroundVar));
+          hollowVar.subAssign(er.ridge.mul(0.35));
+          gullyShade.mulAssign(clamp(float(1.0).add(er.ridge.mul(0.3)), 0.6, 1.1));
+        }
+
         let lakeCov: TslVal = float(0.0);
         let edgeWet: TslVal = float(0.0);
         if (withWater && lakeNodes) {
@@ -720,7 +743,7 @@ export class WorldTerrain implements TerrainMeshSource {
         const shadeTint = mix(wxCloudShadowTintNode(groundSun), mix(vec3(0.90, 0.94, 1.0), vec3(1.0), groundSun), gd.snowMask);
         landAlbedo.assign(wettedAlbedo.mul(shadeTint));
         snowLight.assign(gd.snowMask);
-        landNormalW.assign(gd.normalW);
+        landNormalW.assign(this.erosion ? normalize(gd.normalW.add(gullyTilt)) : gd.normalW);
         landRoughness.assign(gd.roughness);
         landSpec.assign(gd.specWeight);
 

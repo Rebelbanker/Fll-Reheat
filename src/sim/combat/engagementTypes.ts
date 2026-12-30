@@ -1,3 +1,4 @@
+import type { NavalGciVector } from './navalRadar';
 import type { AircraftSpec } from '../aircraft';
 import type { Signatures } from '../signatures';
 import { attitudeFromEuler } from '../attitude';
@@ -59,9 +60,35 @@ export interface CountermeasureState {
   nextLookS: number;
 }
 
+export interface FighterLook {
+  /** Engagement time of the look, s. */
+  atS: number;
+  targetId: string | null;
+  gciVector: NavalGciVector | null;
+  sweepToward: Vec3 | null;
+  pos: Vec3;
+  vel: Vec3;
+  reheat: boolean;
+  irScale: number;
+  rcsM2: number;
+  ecmDb: number;
+  visualAreaM2: number | undefined;
+  radarEmitting: boolean;
+  radarLockingMe: boolean;
+  fwd: Vec3 | undefined;
+  bvrArmed: boolean;
+  dogfighter: boolean;
+  acquired: { visual: boolean; radar: boolean; irst: boolean; memory: boolean };
+  knownFighters: number;
+  contrail: number | undefined;
+  irSeekerReady: boolean;
+}
+
 export interface CombatTarget {
   id: string;
   team: 'blue' | 'red';
+  /** What an AI fighter pilot saw and chose at his last look round. */
+  look?: FighterLook;
   data: TargetData;
   entity: BattleEntity;
   track: Racetrack;

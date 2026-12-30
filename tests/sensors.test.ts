@@ -13,7 +13,9 @@ import { RwrSystem } from '../src/sim/avionics/rwr';
 import { BLUE_VIXEN_SPEC, playerRadarProfileFor } from '../src/sim/avionics/radar';
 import { WsoDirector } from '../src/sim/avionics/wso';
 import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
-import { evaluateFighterRadar, F15C_FIGHTER_SPEC } from '../src/sim/combat/fighterAi';
+import { evaluateFighterIrst, evaluateFighterRadar, F15C_FIGHTER_SPEC, fighterAiSpecFor, MIG23_FIGHTER_SPEC, registerFighterAiSpec } from '../src/sim/combat/fighterAi';
+import { EXPANSION_FIGHTER_RADARS } from '../src/sim/combat/expansionSensors';
+import { expansionCatalog } from '../src/data/expansionCatalog';
 import type { GroundTarget } from '../src/sim/combat/groundTargets';
 import { observeRadar } from '../src/sim/sensors/observe';
 import { weaponLibrary } from '../src/data/weapons';
@@ -164,6 +166,39 @@ describe('what seekers see of real geometry', () => {
     expect(profile.name).toBe('N019 Rubin');
     expect(profile.maxRangeIndex).toBe(3);
     expect(profile.supportedModes).toEqual(['RWS', 'TWS', 'STT', 'OFF']);
+  });
+
+  it('MiG-23MLD N008 radar detects high-alt tail-on and low-alt land targets cleanly, and TP-23M scales with IR/cloud', () => {
+    const n008 = MIG23_FIGHTER_SPEC.radar!;
+    const hiTail = evaluateFighterRadar(n008, { x: 0, y: 0, z: 8_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 46_000, z: 8_000 }, { x: 0, y: 250, z: 0 }, { targetRcsM2: 3, los: null, groundAt: () => 50 });
+    expect(hiTail.detected).toBe(true);
+    const loLand = evaluateFighterRadar(n008, { x: 0, y: 0, z: 3_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 16_000, z: 250 }, { x: 0, y: -250, z: 0 }, { targetRcsM2: 3, los: null, groundAt: () => 50 });
+    expect(loLand.detected).toBe(true);
+
+    const tp23m = MIG23_FIGHTER_SPEC.irst!;
+    const fighterClear = evaluateFighterIrst(tp23m, { x: 0, y: 0, z: 10_000 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 22_000, z: 10_000 }, { x: 0, y: 250, z: 0 }, { targetIrScale: 1.0, los: null });
+    const bomberClear = evaluateFighterIrst(tp23m, { x: 0, y: 0, z: 10_000 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 22_000, z: 10_000 }, { x: 0, y: 250, z: 0 }, { targetIrScale: 1.4, los: null });
+    const sunlitCloud = blobSky(0, 22_000, 10_000, 2_000, 0.8);
+    const bomberCloud = evaluateFighterIrst(tp23m, { x: 0, y: 0, z: 10_000 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 22_000, z: 10_000 }, { x: 0, y: 250, z: 0 }, { targetIrScale: 1.4, los: null, air: sunlitCloud, sunDir: { x: 0, y: -0.9, z: 0.42 } });
+    expect(fighterClear.detected).toBe(false);
+    expect(bomberClear.detected).toBe(true);
+    expect(bomberCloud.detected).toBe(false);
+  });
+
+  it('expansion-pack reference catalog links resolve cleanly and custom fighters register via registerFighterAiSpec', () => {
+    const cat = expansionCatalog();
+    for (const f of Object.values(cat.fighters)) {
+      if (f.engineId) expect(cat.engines[f.engineId]).toBeDefined();
+      if (f.radarId) expect(cat.radars[f.radarId]).toBeDefined();
+      if (f.irstId) expect(cat.irsts[f.irstId]).toBeDefined();
+    }
+    for (const radar of Object.values(EXPANSION_FIGHTER_RADARS)) {
+      const hit = evaluateFighterRadar(radar, { x: 0, y: 0, z: 8_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 10_000, z: 8_000 }, { x: 0, y: -250, z: 0 }, { targetRcsM2: 5, los: null, groundAt: () => 0 });
+      expect(hit.detected).toBe(true);
+      expect(Number.isFinite(hit.snr)).toBe(true);
+    }
+    registerFighterAiSpec({ ...MIG23_FIGHTER_SPEC, aircraftId: 'mig-21bis', radar: EXPANSION_FIGHTER_RADARS['rp-22sm'] });
+    expect(fighterAiSpecFor('mig-21bis')?.radar?.name).toBe('RP-22SM Sapfir-21M');
   });
 });
 

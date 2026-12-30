@@ -223,6 +223,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
     const shooter = targets.find((t) => t.id === s.by);
     const shooterTeam = s.rocketWarhead?.team ?? s.groundDmg?.team ?? shooter?.team ?? 'red';
     let hitTarget = false;
+    let struckGround = false;
     // What an enemy or friendly cannon round does is the same whoever it hits: the gun's own shell data if it has it, else its points on the part struck.
     if (!s.rocketWarhead && shooterTeam === 'red') {
       const dmg = playerSpec;
@@ -284,6 +285,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
       const gHit = findGroundShellHit(s, strike.ground, opposingFaction);
       if (gHit) {
         hitTarget = true;
+        struckGround = true;
         const { gt, hitPt } = gHit;
         if (s.rocketWarhead) {
           strike.burstWarhead(
@@ -322,6 +324,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
         s.rocketWarhead.team,
       );
     }
+    if (s.groundDmg && !s.rocketWarhead && (hitGround || struckGround)) strike.underGunfire(s.pos);
     if (hitTarget || s.ageS > SHELL_LIFE_S || hitGround) shells.splice(i, 1);
   }
 }

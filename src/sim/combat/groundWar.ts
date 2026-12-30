@@ -1,9 +1,11 @@
 import { SOVIET_NIGHT_PACE } from '../nightMarch';
 import { Rng } from '../battle/rng';
 import { K_OPTICAL, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
+import type { AtmosphereField } from '../sensors/transmission';
 import type { Vec3 } from '../vec';
 import { bridgeDeck, bridgeLengthM, bridgeRoadHeight, bridgeUid, canSwim, settleBridge, type BridgeDeck, type BridgeSite } from './bridges';
 import { canDeployTuchaSmoke, isTargetObscuredBySmoke, type GroundTarget, type GroundTargetType } from './groundTargets';
+import { AirWatch, isAirDefence, type WatchedJet } from './takeCover';
 
 // Pure-TypeScript Living Ground War & Battlefield Atmosphere Simulation (zero DOM / three.js).
 //
@@ -539,6 +541,8 @@ export class GroundWarSystem {
     reykjavikPort: ReadonlyArray<{ x: number; y: number }>;
   };
   private sovietPace: number;
+  private dark: boolean;
+  private readonly airWatch: AirWatch;
   private readonly roadPace: (routeId: 'north' | 'south', frac: number) => number;
   /** Wrecks on the road that nobody has pushed off it yet. */
   private readonly roadblocks: Array<{ routeId: 'north' | 'south'; distM: number; clearAtS: number }> = [];
@@ -567,6 +571,8 @@ export class GroundWarSystem {
     };
     this.los = cfg.los ?? null;
     this.roadPace = cfg.roadPace ?? (() => 1);
+    this.dark = cfg.dark ?? false;
+    this.airWatch = new AirWatch(this.los, new Rng(((cfg.seed ?? 1986) ^ 0x41495257) >>> 0 || 1));
     this.sovietPace = cfg.dark ? SOVIET_NIGHT_PACE : 1;
     this.feeders = {
       southBeach: cfg.feeders?.southBeach ? [...cfg.feeders.southBeach] : [],
@@ -626,6 +632,7 @@ export class GroundWarSystem {
   /** Drain physical unit-vs-unit ground combat kill events accumulated since the last drain. */
   /** Night falls or lifts, or the shooting starts, during the flight. */
   setConditions(dark: boolean, hostilitiesOpen: boolean): void {
+    this.dark = dark;
     this.sovietPace = dark ? SOVIET_NIGHT_PACE : 1;
     this.hostilitiesOpen = hostilitiesOpen;
   }
@@ -752,9 +759,12 @@ export class GroundWarSystem {
     ground: GroundTarget[],
     observerPos: Vec3,
     groundAt: (x: number, y: number) => number,
+    /** Aircraft in the air, for the sentries to look out for. */
+    sky?: { jets: () => ReadonlyArray<WatchedJet>; air: AtmosphereField | null },
   ): void {
     if (dt <= 0) return;
     this.clockS += dt;
+    if (sky && this.hostilitiesOpen) this.airWatch.step(dt, ground, sky.jets, this.dark, sky.air);
     this.noteDownBridges(ground);
     if (this.clockS >= this.settleBridgesAtS) {
       this.settleBridgesAtS = this.clockS + 3;
@@ -992,6 +1002,8 @@ export class GroundWarSystem {
           } else {
             nextDistM = Math.max(nextDistM, lead + spacingM);
           }
+          // Too close behind one that has just come back onto the road: wait, don't back up.
+          if ((nextDistM - tr.distM) * tr.direction < 0) nextDistM = tr.distM;
           nextDistM = Math.max(0, Math.min(cr.totalM, nextDistM));
           if (!swimmer && leadHeldAt && nextDistM !== freeM) gt.heldAtBridge = leadHeldAt;
         }
@@ -1171,9 +1183,11 @@ export class GroundWarSystem {
             const roadPt = projectOntoRoute(cr, gt.pos.x, gt.pos.y, tr.direction);
             const sideSign = unitSlotCounter % 2 === 0 ? 1 : -1;
             unitSlotCounter++;
+            // Anti-aircraft vehicles only pull over: they cover the others.
+            const cover = isAirDefence(gt.type.id);
             const slot = findDryOffroadSlot(
               roadPt.x, roadPt.y, roadPt.uy, -roadPt.ux, -roadPt.ux, -roadPt.uy,
-              sideSign, 25, 72, 0, groundAt, this.rng,
+              sideSign, cover ? 12 : 25, cover ? 16 : 72, 0, groundAt, this.rng,
             );
             tr.offroadX = slot.x;
             tr.offroadY = slot.y;
@@ -1256,7 +1270,7 @@ export class GroundWarSystem {
           const dx = goalX - gt.pos.x;
           const dy = goalY - gt.pos.y;
           const rem = Math.hypot(dx, dy);
-          if (rem <= 12 || cr.totalM <= 1e-3) {
+          if (rem <= 2 || cr.totalM <= 1e-3) {
             tr.distM = proj.distM;
             tr.mode = 'road-march';
             gt.offroad = false;

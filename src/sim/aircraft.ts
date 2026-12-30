@@ -197,7 +197,13 @@ export interface AircraftSpec {
     spoolDownS: number;
     reheatLightS: number;
     sfcDry: number;
+    /** Optional minimum dry cruise TSFC (kg/N/s), reached around ~72% dry thrust (below Mil sfcDry). */
+    sfcMinDry?: number;
     sfcReheat: number;
+    /** Optional altitude-scheduled idle spool floor: [altitudeM, minN] pairs (e.g. R29/R35-300 high-alt flameout protection). */
+    idleNByAltM?: Table;
+    /** Optional high-Mach coast-down idle RPM interlock holding spool n >= minN above mach. */
+    highMachIdle?: { mach: number; minN: number };
     /** Throttle lever position where dry power reaches its maximum. */
     militaryDetent: number;
     /** Lever position where reheat starts. */

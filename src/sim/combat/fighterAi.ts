@@ -24,7 +24,7 @@ import { computeAaDlz, missileTtgS } from './dlz';
 
 // Historically grounded 1986 Cold War Interceptor & Carrier-Defense Fighter AI (pure sim, deterministic):
 //  - Yak-38M Forger-A (TAKR Kiev): subsonic M0.90, no radar, shipborne GCI only, 37 NM leash, 2x R-60M + 23mm.
-//  - MiG-23MLD Flogger-K (Airhead supplying): Sapfir-23MLA (weak look-down/ECM), 2x R-24R SARH + 2x R-60M, slash-and-extend.
+//  - MiG-23MLD Flogger-K (Airhead supplying): Sapfir-23MLA-2 / N008 (weak look-down/ECM), 2x R-24R SARH + 2x R-60M, slash-and-extend.
 //  - MiG-29 (9.12) Fulcrum-A (Airhead fighter-ops): N019 Rubin, short legs, 2x R-27R SARH + 2x R-73 IR + 30mm.
 //  - Su-27S Flanker-B (Airhead fighter-ops): N001 Mech, long sweep legs, 2x R-27R SARH + 2x R-73 IR + 30mm.
 //  - MiG-31 Foxhound (Akureyri BIAR): RP-31 Zaslon PESA, Mach 2.35 high-alt BVR barrier, 4x R-33 SARH (8G bomber-killer), never turns close-in.
@@ -73,6 +73,8 @@ export interface FighterRadarSpec {
   tailAspectLossDb?: number;
   /** Track margin (dB) in that tail-chase mode, if it differs from trackSnrDb. */
   tailTrackSnrDb?: number;
+  /** True for pulse-in-BSV / quasi-CW-in-look-down radars (e.g. Sapfir-23), where rear-aspect closing-rate loss only occurs when looking down into clutter. */
+  tailLossLookDownOnly?: boolean;
   /** Extra multipath clutter attenuation (dB) against very-low-level (<120 m AGL) targets over rugged terrain/sea. */
   lowAltMultipathDb?: number;
   /** Zero-Doppler notch blind speed when looking down into surface clutter (m/s). */
@@ -201,12 +203,12 @@ export const YAK38_FIGHTER_SPEC: FighterAiSpec = {
 
 export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   aircraftId: 'mig-23mld',
-  // Constant Peg (4477th TES) MiG-23MLD Flogger-K (shares cramped KM-1 headrest / periscope cockpit with MiG-27!):
+  // Constant Peg (4477th TES) & post-1982 Soviet MiG-23MLD Flogger-K (izd. 23-18):
   // Blistering low-alt transonic acceleration, awful high-G energy bleed ("Looping Hog"), huge ±52° blind six,
-  // Sapfir-23MLA (narrow ±22° elevation, weak look-down/ECM, Lazur EMCON snap-on), TP-23M passive IRST,
-  // 2x R-24R SARH + 2x R-60M mixed-salvo slash-and-extend!
-  maxG: 6.2,
-  maxMach: 1.65,
+  // Sapfir-23MLA-2 / N008 (narrow ±22° elevation, weak look-down/ECM, Lazur EMCON snap-on), TP-23M passive IRST,
+  // 2x R-24R SARH + 2x R-60M mixed-salvo slash-and-extend (domestic 23-18s also cleared R-73 via AKVS + P-72-1D in 1984).
+  maxG: 7.5,
+  maxMach: 2.15,
   startFuelKg: 3500,
   bingoFuelKg: 850,
   gciAlertRadiusM: 165_000,
@@ -217,22 +219,22 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   patrolMach: 0.75,
   interceptMach: [0.95, 1.4],
   radar: {
-    name: 'Sapfir-23MLA (High Lark)',
+    name: 'Sapfir-23MLA-2 (N008)',
     rwrSymbol: '23',
-    // Calibrated to the published N003E (export Sapfir-23ML) figures, 2026-12-19, taking a MiG-21 as 3 m2 head-on
-    // (a Tu-16 then comes out at about 10 m2, which fits): search / track in the head-on "BSV" mode 53 / 35 km against a
-    // MiG-21 and 72 / 52 km against a Tu-16; tail-chase "MV" mode 19 / 10.5 km and 24 / 14 km; look-down "BSV-dH" (fighter
-    // at twice the target's height, Tu-16 at 2.5-5 km) 54 / 39.5 km. Low-level look-down is not published: the clutter
-    // figure keeps it where the game had it (weak, as these radars were) against a jet on the deck over land.
+    // Calibrated to N003/N008 MiG-23ML/MLD combat manuals (3 m² fighter & 10 m² Tu-16):
+    // high-alt BSV search/track 53/38.8 km vs 3 m², 72/52.4 km vs 10 m²; BSV-dH look-down ~53.5/39.0 km vs 10 m²;
+    // MLD N008 low-alt clutter ~24.5/17.9 km vs 10 m² bomber and ~18.2/13.2 km vs 3 m² at 200 m AGL over land;
+    // rear-aspect MV/closing-rate loss applies only when looking down into clutter (`tailLossLookDownOnly: true`).
     refRangeM: 62_000,
     maxRangeM: 80_000,
     fovDeg: 52,
     elFovDeg: 22,
-    lookDownClutterDb: 25.0,
-    trackSnrDb: 6.4,
-    tailAspectLossDb: 18.5,
-    tailTrackSnrDb: 9.8,
-    lowAltMultipathDb: 9.0,
+    lookDownClutterDb: 16.5,
+    trackSnrDb: 5.5,
+    tailAspectLossDb: 7.5,
+    tailTrackSnrDb: 6.5,
+    tailLossLookDownOnly: true,
+    lowAltMultipathDb: 5.5,
     notchMs: 30,
     ecmVulnScale: 1.0,
     emconSnapRangeM: 22_000,
@@ -240,11 +242,12 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   },
   irst: {
     name: 'TP-23M IRST',
-    rearRangeM: 12_000,
-    frontRangeM: 4_500,
+    rearRangeM: 20_000,
+    frontRangeM: 6_500,
     reheatMult: 1.65,
     fovDeg: 30,
     minElDeg: -14,
+    lookDownClutterScale: 0.40,
   },
   cockpit: { rearBlindHalfAngleDeg: 52, sideLookFactor: 0.72, visualReactionDelayS: 2.2, bellyBlindDeg: -16 },
   mixedSalvoDoctrine: true,
@@ -254,7 +257,7 @@ export const MIG23_FIGHTER_SPEC: FighterAiSpec = {
   bvrMissiles: 2,
   bvrWeaponId: 'r-24r',
   bvrMinRangeM: 5_000,
-  bvrMaxRangeM: 21_000,
+  bvrMaxRangeM: 28_000,
   gunRounds: 200,
   gunMuzzleMs: 715,
   gunDamagePoints: 34,
@@ -577,17 +580,26 @@ export const SEA_HARRIER_FIGHTER_SPEC: FighterAiSpec = {
   gunDamagePoints: 68,
 };
 
+const fighterAiRegistry = new Map<string, FighterAiSpec>([
+  ['yak-38', YAK38_FIGHTER_SPEC],
+  ['mig-23mld', MIG23_FIGHTER_SPEC],
+  ['mig-29', MIG29_FIGHTER_SPEC],
+  ['su-27s', SU27_FIGHTER_SPEC],
+  ['mig-31', MIG31_FIGHTER_SPEC],
+  ['lightning-f6', LIGHTNING_F6_FIGHTER_SPEC],
+  ['f-15c', F15C_FIGHTER_SPEC],
+  ['f-4j', F4J_FIGHTER_SPEC],
+  ['sea-harrier', SEA_HARRIER_FIGHTER_SPEC],
+]);
+
+/** Register or override a fighter AI specification (used by theater expansion packs). */
+export function registerFighterAiSpec(spec: FighterAiSpec): void {
+  if (!spec.aircraftId) return;
+  fighterAiRegistry.set(spec.aircraftId, spec);
+}
+
 export function fighterAiSpecFor(aircraftId: string): FighterAiSpec | null {
-  if (aircraftId === 'yak-38') return YAK38_FIGHTER_SPEC;
-  if (aircraftId === 'mig-23mld') return MIG23_FIGHTER_SPEC;
-  if (aircraftId === 'mig-29') return MIG29_FIGHTER_SPEC;
-  if (aircraftId === 'su-27s') return SU27_FIGHTER_SPEC;
-  if (aircraftId === 'mig-31') return MIG31_FIGHTER_SPEC;
-  if (aircraftId === 'lightning-f6') return LIGHTNING_F6_FIGHTER_SPEC;
-  if (aircraftId === 'f-15c') return F15C_FIGHTER_SPEC;
-  if (aircraftId === 'f-4j') return F4J_FIGHTER_SPEC;
-  if (aircraftId === 'sea-harrier') return SEA_HARRIER_FIGHTER_SPEC;
-  return null;
+  return fighterAiRegistry.get(aircraftId) ?? null;
 }
 
 export function fighterUpFromState(st: { headingRad: number; pitchRad: number; bankRad: number }): Vec3 {
@@ -692,10 +704,12 @@ export function evaluateFighterRadar(
     if (corridor.snrScale < 1) snr *= corridor.snrScale;
   }
 
-  // Tail-chase mode: a target flying away from the fighter (rear hemisphere) is seen much closer in (MiG-23 "MV" mode).
+  // Tail-chase mode: a target flying away from the fighter (rear hemisphere) is seen closer in when clutter-limited.
+  // Pulse-in-BSV radars (e.g. Sapfir-23) only suffer this closing-rate loss when looking down into surface clutter.
   const tSpeed = length(targetVel);
   const awayCos = tSpeed > 1 ? -dot(targetVel, dir) / tSpeed : 0; // 1 = flying straight at the fighter, -1 = straight away
-  const tailFrac = radar.tailAspectLossDb ? clamp(-awayCos / 0.5, 0, 1) : 0;
+  const applyTailLoss = Boolean(radar.tailAspectLossDb) && (!radar.tailLossLookDownOnly || lookDown);
+  const tailFrac = applyTailLoss ? clamp(-awayCos / 0.5, 0, 1) : 0;
   if (tailFrac > 0) snr *= 10 ** (-(radar.tailAspectLossDb! * tailFrac) / 10);
 
   // Real 1980s look-down clutter + very-low-level multipath degradation (worse over rugged land & sea skimmers!)
@@ -769,9 +783,12 @@ export function evaluateFighterIrst(
   opts: {
     fighterUp?: Vec3;
     targetInReheat?: boolean;
+    targetIrScale?: number;
     visibilityFrac?: number;
     los: LosTerrain | null;
     groundAt?: (x: number, y: number) => number;
+    air?: AtmosphereField | null;
+    sunDir?: Vec3;
   },
 ): FighterIrstCheck {
   const to = sub(targetPos, fighterPos);
@@ -809,7 +826,28 @@ export function evaluateFighterIrst(
     lookDownThermalScale = 1 - (1 - effClutter) * lowFrac;
   }
 
-  const maxR = baseRange * (opts.targetInReheat ? irst.reheatMult : 1.0) * vis * lookDownThermalScale;
+  let cloudBgScale = 1.0;
+  if (opts.air) {
+    let cloudPresent = opts.air.cloudExtinctionAt(targetPos.x, targetPos.y, targetPos.z) > 0;
+    if (!cloudPresent && worldElDeg >= -5.0) {
+      for (const band of opts.air.cloudBands()) {
+        if (targetPos.z >= band.baseM - 1500 && targetPos.z <= band.topM + 1500) {
+          const midZ = 0.5 * (band.baseM + band.topM);
+          if (opts.air.cloudExtinctionAt(targetPos.x, targetPos.y, midZ) > 0) {
+            cloudPresent = true;
+            break;
+          }
+        }
+      }
+    }
+    if (cloudPresent) {
+      const sunlitCumulus = (opts.sunDir?.z ?? 0) > 0.15 && worldElDeg >= -5.0;
+      cloudBgScale = sunlitCumulus ? 0.35 : 0.57;
+    }
+  }
+
+  const irScale = clamp(opts.targetIrScale ?? 1.0, 0.65, 1.65);
+  const maxR = baseRange * (opts.targetInReheat ? irst.reheatMult : 1.0) * vis * lookDownThermalScale * irScale * cloudBgScale;
   if (R > maxR) {
     return { detected: false, rangeM: R, offNoseDeg, blockedBy: vis < 0.7 ? 'weather' : 'range' };
   }
@@ -1086,6 +1124,8 @@ export interface FighterTargetCandidate {
   pos: Vec3;
   vel: Vec3;
   inReheat: boolean;
+  /** Infrared signature scale relative to a MiG-23MLD dry baseline (1.0). */
+  targetIrScale?: number;
   rcsM2: number;
   ecmDb: number;
   isFighter: boolean;
@@ -1223,9 +1263,12 @@ export function selectFighterTarget(
       && evaluateFighterIrst(spec.irst, st.pos, curFwd, c.pos, c.vel, {
         fighterUp,
         targetInReheat: c.inReheat,
+        targetIrScale: c.targetIrScale,
         visibilityFrac: c.irVisibilityFrac ?? c.visibilityFrac ?? visClarity,
         los: opts.los,
         groundAt: opts.groundAt,
+        air: opts.air,
+        sunDir: opts.sunDir,
       }).detected,
     );
 
@@ -1458,6 +1501,7 @@ export interface FighterAiStepInput {
   playerPos: Vec3;
   playerVel: Vec3;
   playerInReheat: boolean;
+  playerIrScale?: number;
   playerAlive: boolean;
   /** When false (e.g. Lightning F.6 escort with no red bandits in range), fighter stays on high-cover escort / CAP. */
   hasHostileTarget?: boolean;
@@ -1786,9 +1830,12 @@ export function stepFighterAi(st: FighterAiState, inp: FighterAiStepInput): Figh
     ? evaluateFighterIrst(spec.irst, st.pos, curFwd, inp.playerPos, inp.playerVel, {
         fighterUp,
         targetInReheat: inp.playerInReheat,
+        targetIrScale: inp.playerIrScale,
         visibilityFrac: irClarity,
         los: inp.los,
         groundAt: inp.groundAt,
+        air: inp.air,
+        sunDir: inp.sunDir,
       })
     : null;
   const irstDetected = Boolean(irstCheck?.detected) && (inp.acquired?.irst ?? true);

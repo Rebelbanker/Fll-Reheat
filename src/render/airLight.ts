@@ -26,9 +26,13 @@ import { wxSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 export const AIR_LIGHT_DIVISOR = { low: 0, medium: 4, high: 3, ultra: 2 } as const;
 const STEPS = 14;
 const REACH_M = 14000;
+const MAX_STORED_DIST = REACH_M * 1.5;
 const AIR_MAP = 768;
 const AVERAGE_SPOTS = 24;
 const NEAR_EXTENT_M = NEAR_MAP.size * NEAR_MAP.texelM;
+
+const finiteRange = (x: TslVal, lo: number, hi: number, fallback: number): TslVal =>
+  x.greaterThanEqual(lo).and(x.lessThanEqual(hi)).select(x, float(fallback));
 
 /** How much sea spray and mist hangs along the cliffs for a surface wind (m/s): a trace from the swell alone, full from a gale. */
 export function cliffMistAmount(windMs: number): number {
@@ -61,7 +65,7 @@ export interface AirLightFrame {
   clock: number;
 }
 
-const blank = new DataTexture(new Float32Array([0, 0, 1, 1e5]), 1, 1, RGBAFormat, FloatType);
+const blank = new DataTexture(new Float32Array([0, 0, 1, MAX_STORED_DIST]), 1, 1, RGBAFormat, FloatType);
 blank.needsUpdate = true;
 
 /** What the frame blending needs to lay the result over the world picture. */
@@ -76,6 +80,7 @@ export const airLightUniforms = {
 export function airOverNode(at: TslVal, dist: TslVal): { apply(col: TslVal): TslVal } {
   const u = airLightUniforms;
   const air = vec3(0.0, 0.0, 1.0).toVar();
+  const dClamped = min(finiteRange(dist, 0.0, 1.0e6, REACH_M), float(REACH_M)).toVar();
   If(u.on.greaterThan(0.5), () => {
     const p = at.mul(u.size).sub(0.5).toVar();
     const base = floor(p).toVar();
@@ -85,21 +90,28 @@ export function airOverNode(at: TslVal, dist: TslVal): { apply(col: TslVal): Tsl
     // The four small pixels around, those at another distance counting for next to nothing: no halo along a ridge.
     for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
       const s = texSampleLod(u.tex, clamp(base.add(vec2(ox + 0.5, oy + 0.5)).div(u.size), 0.0, 1.0), 0).toVar();
+      const sx = finiteRange(s.x, -4.0, 8.0, 0.0);
+      const sy = finiteRange(s.y, 0.0, 4.0, 0.0);
+      const sz = finiteRange(s.z, 0.0, 1.0, 1.0);
+      const sw = finiteRange(s.w, 0.0, MAX_STORED_DIST, MAX_STORED_DIST);
       const wx = ox ? f.x : float(1.0).sub(f.x);
       const wy = oy ? f.y : float(1.0).sub(f.y);
-      const off = abs(min(s.w, REACH_M).sub(min(dist, REACH_M))).div(min(dist, REACH_M).mul(0.06).add(4.0));
+      const off = abs(min(sw, REACH_M).sub(dClamped)).div(dClamped.mul(0.06).add(4.0));
       const w = wx.mul(wy).add(0.02).div(off.mul(off).add(0.02));
-      sum.addAssign(s.xyz.mul(w));
+      sum.addAssign(vec3(sx, sy, sz).mul(w));
       wSum.addAssign(w);
     }
-    air.assign(sum.div(wSum));
+    air.assign(sum.div(max(wSum, 1e-4)));
   });
   const sunCol = vec3(wxTslUniforms.tint).mul(wxTslUniforms.light.y).mul(1.35);
   const skyCol = vec3(wxTslUniforms.amb).mul(wxTslUniforms.light.y).mul(0.62);
   // Air in more sun than the average adds sunlight. Air in less sun takes some of the light away in every colour alike: taking the sun's own colour
   // off a dark sea would turn it blue.
-  const add = sunCol.mul(max(air.x, 0.0)).add(skyCol.mul(air.y)).toVar();
-  const keep = air.z.mul(max(exp(min(air.x, 0.0).mul(2.5)), 0.55)).toVar();
+  const airX = clamp(finiteRange(air.x, -4.0, 8.0, 0.0), -4.0, 8.0).toVar();
+  const airY = clamp(finiteRange(air.y, 0.0, 4.0, 0.0), 0.0, 4.0).toVar();
+  const airZ = clamp(finiteRange(air.z, 0.0, 1.0, 1.0), 0.0, 1.0).toVar();
+  const add = sunCol.mul(max(airX, 0.0)).add(skyCol.mul(airY)).toVar();
+  const keep = airZ.mul(max(exp(min(airX, 0.0).mul(2.5)), 0.55)).toVar();
   return { apply: (col) => col.mul(keep).add(add) };
 }
 
@@ -267,7 +279,12 @@ export class AirLight {
           crest.assign(h);
         });
       });
-      return vec4(top, spray, crest, plume);
+      return vec4(
+        finiteRange(top, -500.0, 5000.0, 0.0),
+        finiteRange(spray, 0.0, 1.0, 0.0),
+        finiteRange(crest, -500.0, 5000.0, 0.0),
+        finiteRange(plume, 0.0, 1.0, 0.0),
+      );
     })();
     return mat;
   }
@@ -280,20 +297,24 @@ export class AirLight {
       const p = floor(viewportUV.mul(size)).add(0.5).toVar();
       const at = (ox: number, oy: number): TslVal => texSampleLod(this.tRaw, clamp(p.add(vec2(ox, oy)), vec2(0.5), size.sub(0.5)).div(size), 0);
       const mid = at(0, 0).toVar();
-      const here = min(mid.w, REACH_M).toVar();
-      const sum = mid.xyz.toVar();
+      const midW = finiteRange(mid.w, 0.0, MAX_STORED_DIST, MAX_STORED_DIST).toVar();
+      const midRgb = vec3(finiteRange(mid.x, -4.0, 8.0, 0.0), finiteRange(mid.y, 0.0, 4.0, 0.0), finiteRange(mid.z, 0.0, 1.0, 1.0));
+      const here = min(midW, REACH_M).toVar();
+      const sum = midRgb.toVar();
       const wSum = float(1.0).toVar();
       for (let oy = -2; oy <= 2; oy++) {
         for (let ox = -2; ox <= 2; ox++) {
           if (ox === 0 && oy === 0) continue;
           const s = at(ox, oy).toVar();
-          const off = min(s.w, REACH_M).sub(here).div(here.mul(0.10).add(6.0));
+          const sW = finiteRange(s.w, 0.0, MAX_STORED_DIST, MAX_STORED_DIST);
+          const sRgb = vec3(finiteRange(s.x, -4.0, 8.0, 0.0), finiteRange(s.y, 0.0, 4.0, 0.0), finiteRange(s.z, 0.0, 1.0, 1.0));
+          const off = min(sW, REACH_M).sub(here).div(here.mul(0.10).add(6.0));
           const w = exp(off.mul(off).negate()).mul(Math.exp(-(ox * ox + oy * oy) / 6)).toVar();
-          sum.addAssign(s.xyz.mul(w));
+          sum.addAssign(sRgb.mul(w));
           wSum.addAssign(w);
         }
       }
-      return vec4(sum.div(wSum), mid.w);
+      return vec4(sum.div(max(wSum, 1e-4)), midW);
     })();
     return mat;
   }
@@ -305,18 +326,26 @@ export class AirLight {
       const depth = this.tDepth.sample(at).r.toVar();
       const posV = getViewPosition(at, depth, this.uProjInv).toVar();
       const isSky = depth.greaterThan(0.99999);
-      const dist = isSky.select(float(1.0e5), length(posV)).toVar();
-      const dir = this.uRot.mul(vec4(normalize(posV), 0.0)).xyz.toVar();
+      const posLen = length(posV).toVar();
+      const dist = isSky.select(float(MAX_STORED_DIST), min(finiteRange(posLen, 0.0, MAX_STORED_DIST, MAX_STORED_DIST), float(MAX_STORED_DIST))).toVar();
+      const dir = this.uRot.mul(vec4(posV.div(max(posLen, 1e-4)), 0.0)).xyz.toVar();
       const en = vec2(dir.x, dir.z.negate()).toVar();
       // The sea leaves no depth behind, so the walk stops at sea level by itself.
       const toSea = max(this.uCam.y, 0.0).div(max(dir.y.negate(), 1e-5));
       const reach = min(min(dist, toSea), float(REACH_M)).toVar();
-      const average = averageSun().toVarying('vAverageSun') as TslVal;
+      const average = finiteRange(averageSun().toVarying('vAverageSun') as TslVal, 0.0, 1.0, 0.5).toVar();
       const jit = fract(ignNode(at.mul(airLightUniforms.size)).add(this.uFrame.mul(0.61803))).toVar();
       const sunCos = dot(vec3(en, dir.y), wxTslUniforms.sun).toVar();
       const fwd = max(sunCos, 0.0).toVar();
-      const phHaze = float(0.35).add(pow(fwd, 5.0).mul(1.4)).add(pow(fwd, 40.0).mul(2.2)).toVar();
-      const phDrop = float(0.55).add(pow(fwd, 6.0).mul(1.3)).toVar();
+      const f2 = fwd.mul(fwd).toVar();
+      const f4 = f2.mul(f2).toVar();
+      const f5 = f4.mul(fwd);
+      const f6 = f4.mul(f2);
+      const f8 = f4.mul(f4);
+      const f16 = f8.mul(f8);
+      const f40 = f16.mul(f16).mul(f8);
+      const phHaze = float(0.35).add(f5.mul(1.4)).add(f40.mul(2.2)).toVar();
+      const phDrop = float(0.55).add(f6.mul(1.3)).toVar();
       const sun = float(0.0).toVar();
       const sky = float(0.0).toVar();
       const left = float(1.0).toVar();
@@ -332,27 +361,36 @@ export class AirLight {
         const edge = max(abs(mapUv.x.sub(0.5)), abs(mapUv.y.sub(0.5)));
         If(this.uMapOn.greaterThan(0.5).and(edge.lessThan(0.495)).and(z.lessThan(2600.0)), () => {
           const m = texSampleLod(this.tMap, mapUv, 0).toVar();
-          If(m.y.add(m.w).greaterThan(0.01), () => {
+          const mx = finiteRange(m.x, -500.0, 5000.0, 0.0);
+          const my = finiteRange(m.y, 0.0, 1.0, 0.0);
+          const mz = finiteRange(m.z, -500.0, 5000.0, 0.0);
+          const mw = finiteRange(m.w, 0.0, 1.0, 0.0);
+          If(my.add(mw).greaterThan(0.01), () => {
             const world = vec2(this.uCam.x, this.uCam.z).add(rel).sub(this.uDrift);
             const puff = texSampleLod(wxTslUniforms.noiseTex, world.div(1900.0).add(vec2(z.div(2600.0), 0.0)), 1.0).r.toVar();
             // Snow streams off a crest in threads along the wind: the same noise, drawn out 5 times that way.
             const wd = this.uWindDir;
             const thread = texSampleLod(wxTslUniforms.noiseTex, vec2(dot(world, wd).div(3100.0), world.y.mul(wd.x).sub(world.x.mul(wd.y)).div(620.0)), 0.5).r.toVar();
-            const tall = max(m.x, 25.0).mul(0.45);
-            const spray = m.y.mul(this.uAir.y).mul(exp(max(z, 0.0).div(tall).negate())).mul(smoothstep(0.25, 0.75, puff).mul(1.5).add(0.15));
-            const off = z.sub(m.z).sub(5.0).div(13.0);
-            const plume = m.w.mul(this.uAir.z).mul(exp(off.mul(off).negate())).mul(smoothstep(0.42, 0.68, thread).mul(smoothstep(0.2, 0.6, puff)).mul(2.2));
-            thick.assign(spray.add(plume).mul(smoothstep(0.495, 0.44, edge)));
+            const tall = max(mx, 25.0).mul(0.45);
+            const spray = my.mul(this.uAir.y).mul(exp(max(z, 0.0).div(tall).negate())).mul(smoothstep(0.25, 0.75, puff).mul(1.5).add(0.15));
+            const off = z.sub(mz).sub(5.0).div(13.0);
+            const plume = mw.mul(this.uAir.z).mul(exp(off.mul(off).negate())).mul(smoothstep(0.42, 0.68, thread).mul(smoothstep(0.2, 0.6, puff)).mul(2.2));
+            thick.assign(finiteRange(spray.add(plume).mul(smoothstep(0.495, 0.44, edge)), 0.0, 0.5, 0.0));
           });
         });
-        const lit = wxSunVisNode(rel, z).mul(horizonVisNode(rel, z)).toVar();
+        const lit = finiteRange(wxSunVisNode(rel, z).mul(horizonVisNode(rel, z)), 0.0, 1.0, 1.0).toVar();
         const haze = this.uAir.x.mul(exp(max(z, 0.0).div(-1100.0))).mul(dt);
         const stop = float(1.0).sub(exp(thick.mul(dt).negate())).toVar();
         sun.addAssign(left.mul(haze.mul(lit.sub(average)).mul(phHaze).add(stop.mul(lit).mul(phDrop))));
         sky.addAssign(left.mul(stop));
         left.mulAssign(float(1.0).sub(stop));
       });
-      return vec4(sun, sky, left, dist);
+      return vec4(
+        finiteRange(sun, -4.0, 8.0, 0.0),
+        finiteRange(sky, 0.0, 4.0, 0.0),
+        finiteRange(left, 0.0, 1.0, 1.0),
+        dist,
+      );
     })();
     return mat;
   }

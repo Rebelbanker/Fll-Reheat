@@ -55,7 +55,7 @@ export default defineConfig({
   // Relative paths so the built folder works from any address (a preview link, GitHub Pages, a USB stick).
   base: './',
   // Terrain height tiles and the 3D aircraft are plain binary files; treat them as assets so `?url` imports work.
-  assetsInclude: ['**/*.f32', '**/*.glb', '**/*.webp'],
+  assetsInclude: ['**/*.f32', '**/*.glb', '**/*.webp', '**/*.bin'],
   define: {
     __BUILD_ID__: JSON.stringify(buildId),
   },

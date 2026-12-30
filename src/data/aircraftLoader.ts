@@ -42,6 +42,22 @@ function crossChecks(spec: AircraftSpec): string[] {
   if (p.reheatThrustSeaLevelN < p.dryThrustSeaLevelN) {
     problems.push('"propulsion.reheatThrustSeaLevelN" is lower than the dry thrust. Reheat should add thrust.');
   }
+  if (p.sfcMinDry !== undefined && p.sfcMinDry > p.sfcDry) {
+    problems.push('"propulsion.sfcMinDry" must not exceed "propulsion.sfcDry".');
+  }
+  if (p.idleNByAltM) {
+    for (let i = 0; i < p.idleNByAltM.length; i++) {
+      const [alt, nVal] = p.idleNByAltM[i]!;
+      if (i > 0 && alt <= p.idleNByAltM[i - 1]![0]) {
+        problems.push('The altitude values in "propulsion.idleNByAltM" must increase from one row to the next.');
+        break;
+      }
+      if (nVal < 0.3 || nVal > 0.9) {
+        problems.push('The idle spool values in "propulsion.idleNByAltM" must lie between 0.3 and 0.9.');
+        break;
+      }
+    }
+  }
   if (p.militaryDetent >= p.reheatDetent) {
     problems.push('"propulsion.militaryDetent" must be lower than "propulsion.reheatDetent".');
   }

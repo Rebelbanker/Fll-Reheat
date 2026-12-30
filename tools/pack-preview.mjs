@@ -13,8 +13,8 @@ if (process.argv[2]) {
   console.log(`copied the world cut ${process.argv[2]} -> preview/world`);
 }
 for (const name of readdirSync('preview/assets')) {
-  if (!/\.(f32|glb)$/.test(name)) continue;
-  const json = name.replace(/\.(f32|glb)$/, '.json');
+  if (!/\.(f32|bin|glb)$/.test(name)) continue;
+  const json = name.replace(/\.(f32|bin|glb)$/, '.json');
   writeFileSync(`preview/assets/${json}`, JSON.stringify({ base64: readFileSync(`preview/assets/${name}`).toString('base64') }));
   rmSync(`preview/assets/${name}`);
   for (const js of readdirSync('preview/assets').filter((f) => f.endsWith('.js'))) {

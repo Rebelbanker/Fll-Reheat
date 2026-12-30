@@ -9,7 +9,10 @@ import { felledMatrix, treeFall, treeFallReach, type TreeBlast } from '../world/
 import { CROWN_SCALE, SPECIES, TREE_STRIDE, plantTrees, type Species, type TreePlan } from '../world/trees';
 import { SCENERY_PROFILES, treeFarLevelWanted, type SceneryProfile } from '../world/scenery';
 import { treeGeometry, treeThemeById, type TreeBiomeTheme } from './treeModels';
-import { newTreeRange, newTreeSway, swayStrength, treeMaterial } from './treeMaterial';
+import { newTreeHandover, newTreeRange, newTreeSway, swayStrength, treeMaterial, type TreeHandover, type TreeRung } from './treeMaterial';
+import { bakedTree, triangles as trianglesOf } from './bakedTrees';
+import { CloseTrees, type Stand } from './closeTrees';
+import { getEnvTexture } from './textureLoader';
 import { setTreeShadowSun, shadowQuad, treeShadowMaterial, treeShadowSun } from './treeShadow';
 import { travelDirection } from './oceanSpectrum';
 
@@ -101,6 +104,9 @@ export class WorldTrees {
   /** Per level: the material for every tree's ground shadow (see treeShadow.ts); both read one sun, set each frame by `setSun`. */
   private sunUniform = { value: new Vector4(0, 1, 1, 0) };
   private shadowMaterials: [ReturnType<typeof treeShadowMaterial>, ReturnType<typeof treeShadowMaterial>];
+  /** The full trees round the aircraft (closeTrees.ts), and the distances they hand over to this class's near level at. */
+  private close: CloseTrees | null = null;
+  private handover: TreeHandover | null = null;
   private batches = new Map<string, Batch>();
   private treePools = new Map<string, TreePool>();
   private shadowPools: [TreeShadowPool | null, TreeShadowPool | null] = [null, null];
@@ -137,7 +143,17 @@ export class WorldTrees {
       ]),
     );
     this.range = newTreeRange(profile.treeNearM, profile.treeFarM);
+    // The models grown with EZ-Tree, if this theme has them and they came: full trees round the aircraft, lighter ones behind those.
+    const grown = this.theme.baked && profile.treeMidM > 0 && getEnvTexture('tree-atlas') && bakedTree('spruce', 'near') ? this.theme.baked : null;
+    this.handover = grown ? newTreeHandover(profile.treeCloseM, profile.treeMidM, this.theme.id.endsWith('-winter')) : null;
     this.materials = [treeMaterial(0, this.sway, this.range, profile.treeSway), treeMaterial(1, this.sway, this.range)];
+    if (grown) {
+      const rung = (r: TreeRung) => {
+        const make = (depthOnly: boolean) => treeMaterial(0, this.sway, this.range, profile.treeSway, this.handover, r, depthOnly);
+        return { lit: make(false), depth: make(true) };
+      };
+      this.close = new CloseTrees(this.group, { close: rung('close'), mid: rung('mid'), near: rung('near') }, grown, profile.treeCloseM, profile.treeMidM, profile.treeNearM + 30);
+    }
     this.shadowMaterials = [treeShadowMaterial(0, this.sunUniform, this.range), treeShadowMaterial(1, this.sunUniform, this.range)];
   }
 
@@ -164,7 +180,7 @@ export class WorldTrees {
     mesh.frustumCulled = false;
     mesh.visible = false;
     this.group.add(mesh);
-    const pool: TreePool = { level, species, mesh, geo: geometry, instAttr, tris: geometry.getAttribute('position').count / 3, cap };
+    const pool: TreePool = { level, species, mesh, geo: geometry, instAttr, tris: trianglesOf(geometry), cap };
     this.treePools.set(key, pool);
     return pool;
   }
@@ -231,7 +247,7 @@ export class WorldTrees {
         const ground = meshHeightAt(g, smooth, x, y);
         slope[i * 3] = (meshHeightAt(g, smooth, x + SLOPE_STEP_M, y) - meshHeightAt(g, smooth, x - SLOPE_STEP_M, y)) / (2 * SLOPE_STEP_M);
         slope[i * 3 + 1] = -(meshHeightAt(g, smooth, x, y + SLOPE_STEP_M) - meshHeightAt(g, smooth, x, y - SLOPE_STEP_M)) / (2 * SLOPE_STEP_M);
-        slope[i * 3 + 2] = w;
+        slope[i * 3 + 2] = this.theme.bare?.includes(species) ? -w : w;
         pose[i * 4] = x;
         pose[i * 4 + 1] = ground - 0.4;
         pose[i * 4 + 2] = -y;
@@ -398,6 +414,7 @@ export class WorldTrees {
         const d = batch.data[level];
         if (!batch.visible[level] || !d || d.totalCount === 0) continue;
         shadowTotals[level] += d.totalCount;
+        if (level === 0 && this.close) continue; // closeTrees.ts draws these
         for (const sp of d.bySpecies) {
           const key = `${level}:${sp.species}`;
           if (dirtyTrees && !dirtyTrees.has(key)) continue;
@@ -496,7 +513,7 @@ export class WorldTrees {
   }
 
   /** Call every frame with the camera position (three axes). At most `maxNew` batch levels are built per call within `budgetMs` ms. */
-  update(camera: { x: number; z: number }, maxNew = 2, camFwd?: { x: number; z: number }, budgetMs = 2.0): void {
+  update(camera: { x: number; y?: number; z: number }, maxNew = 2, camFwd?: { x: number; z: number }, budgetMs = 2.0): void {
     const tStart = maxNew < 500 && typeof performance !== 'undefined' ? performance.now() : 0;
     const cx = camera.x;
     const cy = -camera.z;
@@ -584,8 +601,9 @@ export class WorldTrees {
             drawn += lvlData.bySpecies.length;
             trees += lvlData.totalCount;
             for (const sp of lvlData.bySpecies) {
+              if (level === 0 && this.close) break;
               const pool = this.treePools.get(`${level}:${sp.species}`);
-              const tris = pool ? pool.tris : treeGeometry(sp.species, level, this.profile.treeRich).getAttribute('position').count / 3;
+              const tris = pool ? pool.tris : trianglesOf(treeGeometry(sp.species, level, this.profile.treeRich, this.theme.id));
               triangles += sp.count * tris;
             }
           }
@@ -604,6 +622,7 @@ export class WorldTrees {
       drawn += lvlData.bySpecies.length;
       trees += lvlData.totalCount;
       for (const sp of lvlData.bySpecies) {
+        if (level === 0 && this.close) break;
         const pool = this.ensureTreePool(level, sp.species, sp.count);
         triangles += sp.count * pool.tris;
       }
@@ -625,7 +644,19 @@ export class WorldTrees {
     if (rebuildAll || dirtyTrees.size > 0 || dirtyShadowMask !== 0) {
       this.rebuildPools(this.poolOriginX, this.poolOriginY, rebuildAll ? null : dirtyTrees, dirtyShadowMask);
     }
+    if (this.close && this.handover) {
+      const height = Math.max(0, (camera.y ?? 0) - meshHeightAt(g, (x, y) => this.sim.groundHeight(x, y), cx, cy));
+      this.handover.height.value = height;
+      const changed = rebuildAll || [...dirtyTrees].some((k) => k.startsWith('0:'));
+      this.close.update([...this.standsNear(cx, cy)], cx, cy, height, camFwd ? { e: camFwd.x, n: -camFwd.z } : null, this.poolOriginX, this.poolOriginY, changed);
+      triangles += this.close.triangles;
+    }
     this.stat = { batches: this.batches.size, drawn, trees, triangles };
+  }
+
+  private *standsNear(x: number, y: number): Generator<Stand> {
+    const reach = BATCH_M / 2 + this.profile.treeNearM + 100;
+    for (const b of this.batches.values()) if (b.visible[0] && b.data[0] && Math.abs(b.cx - x) < reach && Math.abs(b.cy - y) < reach) yield* b.data[0].bySpecies;
   }
 
   /** Tell the shadows where the sun is: `sun` is the unit vector towards it (three axes) and `sunVisible` the share of its light that gets through the cloud (0..1). */

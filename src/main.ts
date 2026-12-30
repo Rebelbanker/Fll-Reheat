@@ -114,12 +114,14 @@ import { julianDay, moonPosition, moonStrength } from './sim/moon';
 import { LAMP_GLOW_M, Roadside } from './render/roadside';
 import { RoadMap } from './render/roadMap';
 import { WorldTrees } from './render/worldTrees';
+import { loadBakedTrees } from './render/bakedTrees';
 import { WorldGroundCover } from './render/worldGroundCover';
 import { GrassCarpet } from './render/grassCarpet';
 import { buildAirfieldSurfaceMask } from './world/airfieldMask';
 import { LayoutIndex, alertStands, halfSpanM, roadOutside, withoutBuildings } from './world/airfieldLayout';
 import { sceneryFromParams } from './world/scenery';
 import { groundReliefReach } from './render/groundRelief';
+import { erosionWanted } from './render/tsl/erosionFilter';
 import { WorldTerrain } from './render/worldTerrain';
 import { AIR_LIGHT_DIVISOR, snowPlumeAmount } from './render/airLight';
 import { updateSnowDrift } from './render/tsl/snowDrift';
@@ -460,7 +462,10 @@ async function boot(): Promise<void> {
   renderer.info.autoReset = false;
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('view').appendChild(renderer.domElement);
-  await preloadEnvironmentTextures(renderer.getMaxAnisotropy());
+  await Promise.all([
+    preloadEnvironmentTextures(renderer.getMaxAnisotropy()),
+    new URLSearchParams(location.search).get('grown') === '0' ? null : loadBakedTrees().catch((e) => console.warn('The full tree models did not load:', e)),
+  ]);
   upgradePbrSurfaceTextures(renderer.getMaxAnisotropy());
   // The graphics profile (tier plus the H-menu choices) decides; an address option of 0 still forces a feature off.
   const aoParam = params.get('ao');
@@ -600,6 +605,7 @@ async function boot(): Promise<void> {
       materialsSupported: true,
       // Low's ground shader leaves out what Low has switched off (?lean=0 keeps the whole shader, to compare).
       lean: params.get('lean') !== '0' && !needsFullGround(gfxInitialProfile),
+      erosion: erosionWanted(gfxInitialProfile.tier),
       // Ground pictures packed for the graphics chip where it can read them (?gbc=0 loads the plain ones, to compare).
       materialsCompressed: params.get('gbc') !== '0' && (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
         && (renderer as unknown as { hasFeature(name: string): boolean }).hasFeature('texture-compression-bc'),
@@ -620,7 +626,7 @@ async function boot(): Promise<void> {
     // Real roads (?roads=0 turns them off, leaving the photo's own faint roads).
     // Trees in the forests (?trees=0 turns off).
     if (params.get('trees') !== '0') {
-      worldTrees = new WorldTrees(loadedWorld, world, worldTerrain.landFields, scenery, seasonalTreeTheme(activePack.treeThemeId, activeClimate.snowlineM));
+      worldTrees = new WorldTrees(loadedWorld, world, worldTerrain.landFields, scenery, seasonalTreeTheme(activePack.treeThemeId, Number(params.get('snowline') ?? activeClimate.snowlineM)));
       worldTrees.setDrawnGround(worldTerrain);
       scene.add(worldTrees.group);
     }
@@ -1303,6 +1309,13 @@ async function boot(): Promise<void> {
     return weather.system.smokeWindAt(x, y, z, z - Math.max(0, g), g > 0);
   });
   combatView.setSmokeWind(smokeWind, groundAtFn);
+  // Baked explosions where the graphics chip reads BC7 pictures (?blast=0 keeps the older puffs, to compare).
+  const readsBc7 = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
+    ? (renderer as unknown as { hasFeature(name: string): boolean }).hasFeature('texture-compression-bc')
+    : Boolean((renderer.backend as unknown as { extensions?: { has(name: string): boolean } }).extensions?.has('EXT_texture_compression_bptc'));
+  if (readsBc7 && params.get('blast') !== '0') {
+    combatView.loadBlastPictures(gfxInitialProfile.tier === 'low').catch((e) => console.warn('Explosion pictures did not load:', e));
+  }
   const theaterAtmosphere = new TheaterAtmosphereView(combatView.effects, groundAtFn, smokeWind);
   scene.add(theaterAtmosphere.group);
   // Craters and wrecks of earlier flights (?scars=0 leaves them out).
@@ -2483,6 +2496,7 @@ async function boot(): Promise<void> {
     tier: gfxInitialProfile.tier,
   });
   const api = installDebugBridge({
+    blast: (x, y, z, radiusM, water, onGround) => combatView.triggerCrashBlast({ x, y, z }, performance.now() / 1000, radiusM, water, onGround),
     buildId: __BUILD_ID__,
     vista,
     airfx,

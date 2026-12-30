@@ -249,7 +249,7 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const texAsphalt = asphTexCol.mul(vec3(0.84, 0.86, 0.90)).mul(mix(0.88, 1.12, blotch)).mul(mix(1.0, 0.84, mended));
   const asphaltCol = mix(procAsphalt, texAsphalt, hasAsphalt);
   const concreteDetail = mix(vec3(1.0), clamp(concreteSample.div(vec3(0.526, 0.481, 0.405)), vec3(0.55), vec3(1.40)), hasConcrete);
-  const concreteCol = vec3(0.175, 0.172, 0.165).mul(concreteDetail).mul(mix(0.92, 1.05, tone)).mul(mix(0.76, 1.08, blotch)).mul(float(1.0).sub(joint.mul(0.62)));
+  const concreteCol = vec3(0.115, 0.113, 0.108).mul(concreteDetail).mul(mix(0.92, 1.05, tone)).mul(mix(0.76, 1.08, blotch)).mul(float(1.0).sub(joint.mul(0.62)));
   const tuft = smoothstep(0.60, 0.72, gnoise2Node(p.div(4.3)).mul(0.6).add(detA.b.mul(0.45)));
   const oldCol = mix(vec3(0.125, 0.122, 0.116).mul(mix(0.78, 1.15, blotch)), vec3(0.095, 0.088, 0.062), tuft.mul(0.6));
   const gravelCol = mix(vec3(0.072, 0.066, 0.058), vec3(0.128, 0.118, 0.104), blotch.mul(0.6).add(detA.b.mul(0.4)));

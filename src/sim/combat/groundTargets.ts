@@ -3,6 +3,7 @@ import { blastKpa, fragmentSpeed, poisson, type WarheadSpec } from './damage';
 import type { Vec3 } from '../vec';
 import { alongBridgeM, type BridgeState } from './bridges';
 import type { RunwayState } from './runwayCuts';
+import { canDrive } from './takeCover';
 
 // Things on the ground to bomb (build W1): trucks, tanks, a radar van, a missile launcher, a bunker, a hangar, a runway section, and a bombing
 // circle that only measures where a bomb landed. Each is a box with a few numbers for how it dies:
@@ -71,6 +72,9 @@ export interface GroundRoadTrack {
   bypassM?: number;
   /** Remaining hold time (seconds) off-road after an airstrike blast before rejoining Route 1. */
   evadeTimerS?: number;
+  /** Air attacks it remembers, and for how much longer (s): see takeCover.ts. */
+  scares?: number;
+  scareMemoryS?: number;
   /** Optional dry-land beach/port feeder waypoints traversed during 'disembarking' before entering Route 1. */
   feederPts?: Array<{ x: number; y: number }>;
   feederIdx?: number;
@@ -349,7 +353,7 @@ export function scheduleMobileSamScoot(
   minDelayS = 18,
   maxDelayS = 32,
 ): boolean {
-  if (g.destroyed || !isMobileSamType(g.type.id) || g.scoot) return false;
+  if (!canDrive(g) || !isMobileSamType(g.type.id) || g.scoot) return false;
   const startGround = groundAt(g.pos.x, g.pos.y);
   const requireDryLand = startGround > 0.2;
   const pairedRadar = g.type.id === 'sa-6-tel'

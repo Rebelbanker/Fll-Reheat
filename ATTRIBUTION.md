@@ -148,13 +148,20 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 - The TSR-2 GR.4 cockpit model (`content/aircraft/tsr2/gr4-cockpit.glb`, made by `tools/cockpit/build_gr4.py` in Blender) is original work. Its shape was judged by eye from a 360 degree photograph of the prototype's front cockpit that Alex supplied; sizes are estimates, and the photograph is not in the game or in the model's textures. The panel labels are painted with Liberation Sans (SIL Open Font License 1.1). Paint, scratches and shading are computed.
 - The moving map is drawn from the game's own height data (see Terrain). The latitude and longitude on the navigation screen are worked out roughly from the game's map frame.
 
+## Explosions
+
+`content/fx/blasts.bin` and `content/fx/blasts.json` are original: made by `tools/fx/bake_explosions.py`, this project's own fluid simulation. No outside pictures or footage were used.
+
 ## Software
 
 | Library | Licence |
 | --- | --- |
 | three.js | MIT, Copyright (c) 2010-2025 three.js authors. https://threejs.org |
 | Ajv | MIT. https://ajv.js.org |
+| Advanced Terrain Erosion Filter and Phacelle Noise | Code: `src/render/tsl/erosionFilter.ts` (rewritten for three.js TSL, slopes only) | Rune Skovbo Johansen, 2025, https://www.shadertoy.com/view/wXcfWn ; after Luke Mitchell's C# version, https://github.com/lpmitchell/AdvancedTerrainErosion . Mozilla Public License 2.0, which covers that file only. |
 | Vite, Vitest | MIT |
+| EZ-Tree 1.1.0 (tree models in `content/flora/`, leaves in `content/textures/tree-atlas.webp`; used ahead of time only) | MIT, Copyright (c) Daniel Greenheck. https://github.com/dgreenheck/ez-tree |
+| Bark in `content/textures/tree-atlas.webp` | Poly Haven, CC0 (oak `bark_brown_02` and a second bark), https://polyhaven.com ; TextureCan, CC0 (birch and pine), https://www.texturecan.com |
 | TypeScript | Apache-2.0 |
 | tsx, puppeteer-core (development only) | MIT, Apache-2.0 |
 | rasterio, pyproj, numpy, pillow, opencv, shapely, duckdb, pyarrow, scipy (world data tools, development only) | BSD / MIT-style |

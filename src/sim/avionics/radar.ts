@@ -100,6 +100,8 @@ const AI_23B_SPEC: SeekerSpec = {
   },
 };
 
+// Uses observeRadar()'s 1 m² reference with acquireSnr: 0.7 (~60 km vs 3 m² / ~70 km vs 5.5 m²),
+// matching AI MIG29_FIGHTER_SPEC (refRangeM: 66_000 against a ~5.5 m² baseline).
 const N019_RUBIN_SPEC: SeekerSpec = {
   kind: 'radar',
   band: 'radar-x',

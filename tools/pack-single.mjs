@@ -13,7 +13,7 @@ const jsName = assets.find((f) => f.endsWith('.js'));
 if (!jsName) throw new Error('No built game found. Run `npm run build` first.');
 
 let js = readFileSync(`dist/assets/${jsName}`, 'utf8');
-for (const name of assets.filter((f) => /\.(f32|glb|jpg|jpeg|png|webp)$/.test(f))) {
+for (const name of assets.filter((f) => /\.(f32|bin|glb|jpg|jpeg|png|webp)$/.test(f))) {
   const mime = /\.png$/i.test(name) ? 'image/png'
     : /\.webp$/i.test(name) ? 'image/webp'
     : /\.jpe?g$/i.test(name) ? 'image/jpeg'

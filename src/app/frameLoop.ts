@@ -168,7 +168,13 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
   eng.syncPlayer(sim.state, sim.stores.rcsM2);
   eng.step(SIM_DT);
 
-  groundWar.step(SIM_DT, eng.strike.ground, sim.state.pos, groundAt);
+  groundWar.step(SIM_DT, eng.strike.ground, sim.state.pos, groundAt, {
+    air: eng.b.env.air,
+    jets: () => [
+      ...(sim.state.crashed || ejection.active ? [] : [{ pos: sim.state.pos, vel: sim.state.vel, team: 'blue' as const }]),
+      ...eng.targets.filter((t) => !t.down && !t.fall && !t.landed).map((t) => ({ pos: t.entity.pos, vel: t.entity.vel, team: t.team })),
+    ],
+  });
   const nowMs = (ctx.nowMs ?? (() => performance.now()))();
   for (const ge of groundWar.drainEvents()) {
     tacview.recordFlash({
