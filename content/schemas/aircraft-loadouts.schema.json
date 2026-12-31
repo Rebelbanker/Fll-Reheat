@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/aircraft-loadouts.schema.json",
+  "title": "Aircraft modular stations & loadouts definition (loadouts.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "stations", "loadouts"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "stations": { "type": "array" },
+    "loadouts": { "type": "array" },
+    "provenance": { "type": "array" }
+  }
+}

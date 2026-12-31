@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "30mm GSh-301",
+    "caliberMm": 30,
+    "maxRounds": 150,
+    "muzzleMs": 860,
+    "stepS": 0.04,
+    "roundsPerBurst": 1,
+    "damage": 68
+  },
+  "radar": {
+    "name": "N019 Rubin (Slot Back)",
+    "rwrSymbol": "29",
+    "refRangeM": 66000,
+    "maxRangeM": 110000,
+    "fovDeg": 60,
+    "elFovDeg": 28,
+    "lookDownClutterDb": 17.7,
+    "trackSnrDb": 6,
+    "tailAspectLossDb": 8,
+    "lowAltMultipathDb": 6.5,
+    "notchMs": 26,
+    "ecmVulnScale": 0.9,
+    "emconSnapRangeM": 26000,
+    "minAltM": 18,
+    "player": {
+      "supportedModes": [
+        "RWS",
+        "TWS",
+        "STT",
+        "OFF"
+      ],
+      "maxRangeIndex": 3,
+      "elGimbalDeg": 28,
+      "beamDeg": 3.6,
+      "trackRateDegS": 50,
+      "acquireSnr": 0.7,
+      "loseSnr": 0.35,
+      "clutterLossDb": 8.5,
+      "dopplerGateMs": 20,
+      "multipathAltM": 250,
+      "seekerRefRangeM": 42000
+    }
+  },
+  "irst": {
+    "name": "OLS-29 IRST",
+    "rearRangeM": 18000,
+    "frontRangeM": 7500,
+    "reheatMult": 1.75,
+    "fovDeg": 45,
+    "minElDeg": -15
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Mikoyan MiG-29 (9.12) Fulcrum-A modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

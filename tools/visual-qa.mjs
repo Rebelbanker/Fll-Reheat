@@ -75,15 +75,24 @@ try {
   const browser = await puppeteer.launch({
     executablePath: chromePath,
     headless: 'new',
-    args: [
-      '--no-sandbox',
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
-      '--ignore-gpu-blocklist',
-      '--enable-webgl',
-      `--window-size=${W},${H}`,
-    ],
+    args: process.env.QA_METAL === '1'
+      ? [
+        '--no-sandbox',
+        '--use-gl=angle',
+        '--use-angle=metal',
+        '--ignore-gpu-blocklist',
+        '--enable-webgl',
+        `--window-size=${W},${H}`,
+      ]
+      : [
+        '--no-sandbox',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--ignore-gpu-blocklist',
+        '--enable-webgl',
+        `--window-size=${W},${H}`,
+      ],
     defaultViewport: { width: W, height: H },
   });
 
@@ -94,7 +103,7 @@ try {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
     await page.goto(`http://localhost:${PORT}/?pr=1&${job.query}`, { waitUntil: 'load' });
-    await page.waitForFunction('window.__sf2 && window.__sf2.ready', { timeout: 120000 });
+    await page.waitForFunction('window.__sf2 && window.__sf2.ready', { timeout: 240000 });
     await new Promise((r) => setTimeout(r, 1200));
 
     const outPath = resolve(OUT_DIR, `${job.name}.png`);

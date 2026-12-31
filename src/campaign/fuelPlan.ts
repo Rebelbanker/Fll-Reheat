@@ -101,8 +101,9 @@ export function missionFuelCapacityKg(
   customStores?: CustomStoreList,
 ): { baseFuelKg: number; bayAuxFuelKg: number; totalFuelKg: number } {
   const baseFuelKg = spec.mass.fuelCapacityKg;
-  const bayAuxFuelKg = spec.id === 'tsr2' && hasEmptyBombBay(spec, loadoutId, customStores)
-    ? TSR2_BAY_AUX_FUEL_KG
+  const auxCap = spec.role?.bayAuxFuelKg ?? 0;
+  const bayAuxFuelKg = auxCap > 0 && hasEmptyBombBay(spec, loadoutId, customStores)
+    ? auxCap
     : 0;
   return { baseFuelKg, bayAuxFuelKg, totalFuelKg: baseFuelKg + bayAuxFuelKg };
 }

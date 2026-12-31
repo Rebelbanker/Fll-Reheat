@@ -1409,7 +1409,7 @@
     "su-24m": {
       "name": "Sukhoi Su-24M Fencer-D",
       "faction": "ussr",
-      "inLiveSim": true,
+      "inLiveSim": false,
       "emptyKg": 22300,
       "wingAreaM2": 55.2,
       "engineId": "al-21f-3-su24",
@@ -1897,7 +1897,7 @@
     "f-4j": {
       "name": "McDonnell Douglas F-4J Phantom II (Blk 46)",
       "faction": "nato",
-      "inLiveSim": true,
+      "inLiveSim": false,
       "emptyKg": 14152,
       "internalFuelL": 7540,
       "wingAreaM2": 49.24,

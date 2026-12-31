@@ -5,7 +5,7 @@ import {
   MeshStandardMaterial, Quaternion, SphereGeometry, Vector3, type Material, type Object3D,
 } from 'three';
 import type { AirbaseAtmosphere, BasePropPlacement, CampaignAtmospherePlan, ParkedAircraftPlacement } from '../campaign/atmospherePlan';
-import type { AmbientBurst, AmbientTracer, BattleZone } from '../sim';
+import { registeredAircraftSpec, type AmbientBurst, type AmbientTracer, type BattleZone } from '../sim';
 import { toThree } from './frames';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import type { EffectSink } from './strikeView';
@@ -70,10 +70,7 @@ const box = (w: number, h: number, l: number, m: Material, x = 0, y = 0, z = 0):
 
 /** Estimate parking elevation above ground so procedural aircraft meshes sit naturally on landing gear struts. */
 function parkedGearHeightM(aircraftId: string): number {
-  if (aircraftId === 'c-141b' || aircraftId === 'vc10-c1' || aircraftId === 'e-3a' || aircraftId === 'il-76md' || aircraftId === 'an-22') return 3.3;
-  if (aircraftId === 'c-130h' || aircraftId === 'p-3c' || aircraftId === 'an-12') return 2.6;
-  if (aircraftId === 'hh-3e' || aircraftId === 'mi-8' || aircraftId === 'mi-24v') return 1.5;
-  return 2.0;
+  return registeredAircraftSpec(aircraftId)?.role?.parkedGearHeightM ?? 2.0;
 }
 
 /** Simple tricycle landing gear, struts and tyres, under a parked jet whose middle stands `gearH` above the ramp. */

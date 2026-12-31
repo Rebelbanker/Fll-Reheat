@@ -2,7 +2,16 @@
   "schemaVersion": 1,
   "id": "a-50",
   "name": "Beriev A-50 Mainstay",
-  "flyable": false,
+  "role": {
+    "category": "awacs",
+    "commandBranch": "pvo",
+    "natoReportingName": "Mainstay",
+    "defaultCallsign": "Mainstay 1",
+    "highValue": true,
+    "hvaRetrogradeM": 72000,
+    "gearLiftM": 3.1,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 92000,
     "crewKg": 1200,
@@ -997,7 +1006,17 @@
         25.25,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "soviet-light-grey",
+      "badge": "red",
+      "highWing": true,
+      "tTail": true,
+      "sweptWing": true,
+      "awacsDome": true,
+      "fuselageRadiusM": 2.4
+    }
   },
   "provenance": [
     {
@@ -1039,6 +1058,13 @@
       ],
       "status": "estimated",
       "note": "Beriev A-50 Mainstay (Il-76MD airframe derivative) retained APP-50 rear sponson self-protection dispensers (48 flares, 96 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

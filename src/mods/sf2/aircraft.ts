@@ -343,7 +343,43 @@ export function convertSf2Aircraft(src: Sf2Source, base: AircraftSpec, weapons: 
   } else notes.push('It has no weapon stations in its files, so it gets our usual pylons and weapons.');
 
   const guns = ofKind(/(FIXED|INTERNAL)?GUN$/).filter((g) => g.has('GunTypeName'));
-  spec.avionics = { hasRwr: ofKind(/RADARWARNING|RWR|AVIONICS|ECM/).length > 0, crewCount: ofKind(/PILOTCOCKPIT/).length > 1 ? 2 : 1, radarProfileId: 'f-4j', cockpitId: 'standard', gun: guns.length > 0 ? gunFrom(guns) : null };
+  const md = src.data.section('MissionData');
+  const roleWord = (md?.text('AircraftRole') ?? src.main.section('AircraftData')?.text('PrimaryRoles') ?? '').toUpperCase();
+  const category = /TRANSPORT|CARGO/.test(roleWord)
+    ? 'transport'
+    : /BOMBER/.test(roleWord)
+      ? (machMax > 1.2 ? 'supersonic-bomber' : 'bomber')
+      : /ATTACK|STRIKE/.test(roleWord)
+        ? 'strike'
+        : 'fighter';
+  spec.role = {
+    category,
+    carrierBased: /^true$/i.test(md?.text('CarrierBased') ?? ''),
+  };
+  const ds = src.data.section('DetectSystem');
+  const radarRangeKm = ds?.num('MaxVisibleDistance') ?? ds?.num('RadarMaxRange') ?? 0;
+  spec.avionics = {
+    hasRwr: ofKind(/RADARWARNING|RWR|AVIONICS|ECM/).length > 0 || /^true$/i.test(ds?.text('HasRWR') ?? ''),
+    crewCount: ofKind(/PILOTCOCKPIT/).length > 1 ? 2 : 1,
+    cockpitId: 'standard',
+    gun: guns.length > 0 ? gunFrom(guns) : null,
+    ...(radarRangeKm > 5
+      ? {
+          radar: {
+            name: ds?.text('RadarName') ?? `${spec.name} Radar`,
+            rwrSymbol: 'SF',
+            refRangeM: Math.round(radarRangeKm * 750),
+            maxRangeM: Math.round(radarRangeKm * 1000),
+            fovDeg: ds?.num('RadarAzimuthLimit') ?? 55,
+            elFovDeg: ds?.num('RadarElevationLimit') ?? 30,
+            lookDownClutterDb: 16,
+            trackSnrDb: 5.5,
+            notchMs: 26,
+            ecmVulnScale: 0.9,
+          },
+        }
+      : {}),
+  };
 
   if (spec.countermeasures) {
     const holders = systems.filter((s) => (s.num('NumChaff') ?? 0) + (s.num('NumFlare') ?? 0) > 0);
@@ -369,7 +405,7 @@ export function convertSf2Aircraft(src: Sf2Source, base: AircraftSpec, weapons: 
   };
 
   spec.provenance = [
-    { fields: ['aero.*', 'mass.*', 'geometry.*', 'propulsion.*', 'limits.*', 'controls.*', 'assist.*', 'stations.*', 'loadouts.*', 'avionics.*', 'visual.*'], status: 'estimated', note: 'Read from the Strike Fighters 2 files of this mod.' },
+    { fields: ['role.*', 'aero.*', 'mass.*', 'geometry.*', 'propulsion.*', 'limits.*', 'controls.*', 'assist.*', 'stations.*', 'loadouts.*', 'avionics.*', 'ai.*', 'cockpit.*', 'visual.*'], status: 'estimated', note: 'Read from the Strike Fighters 2 files of this mod.' },
     { fields: ['gear.*', 'signatures.*', 'damage.*', 'countermeasures.*'], status: 'estimated', note: `Scaled to size from our ${base.name}.` },
   ];
 
@@ -383,7 +419,7 @@ export function convertSf2Aircraft(src: Sf2Source, base: AircraftSpec, weapons: 
 
 /** Which of our simple shapes to show, at the mod's own size, until its own model can be read. */
 const standIn = (spanM: number, machMax: number, engines: number): string =>
-  spanM > 24 ? 'c-141b' : machMax < 1.1 ? 'sea-harrier' : engines > 1 ? 'f-15c' : 'lightning-f6';
+  spanM > 24 ? 'c-141b' : machMax < 1.1 ? 'su-25' : engines > 1 ? 'f-15c' : 'f-16a';
 
 function gunFrom(guns: readonly IniSection[]): AircraftGunSpec {
   const type = guns[0]!.text('GunTypeName')!;

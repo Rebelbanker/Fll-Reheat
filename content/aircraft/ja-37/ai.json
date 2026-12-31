@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 7.5,
+    "maxMach": 2,
+    "startFuelKg": 4300,
+    "bingoFuelKg": 950,
+    "gciAlertRadiusM": 190000,
+    "maxLeashM": 150000,
+    "visualRangeM": 18500,
+    "doctrine": "slash-intercept",
+    "patrolAltM": 8000,
+    "patrolMach": 0.8,
+    "interceptMach": [
+      0.98,
+      1.55
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 28,
+      "sideLookFactor": 0.92,
+      "visualReactionDelayS": 1,
+      "bellyBlindDeg": -21
+    },
+    "missiles": 2,
+    "missileWeaponId": "aim-9l",
+    "bvrMissiles": 2,
+    "bvrWeaponId": "skyflash",
+    "bvrMinRangeM": 5000,
+    "bvrMaxRangeM": 30000,
+    "gunRounds": 150,
+    "gunMuzzleMs": 1050,
+    "gunDamagePoints": 65
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 2200,
+    "passes": 2,
+    "prefers": {
+      "fighter": 0.8,
+      "highValue": 0.8,
+      "other": 1
+    },
+    "oddsLimit": 2,
+    "controlled": true,
+    "dashBurnKgS": 6
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Saab JA 37 Viggen AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

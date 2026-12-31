@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left underwing pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        -2.5,
+        0.45
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 40,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right underwing pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        2.5,
+        0.45
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 40,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "rail-l",
+      "name": "Left wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -1.2,
+        -4.95,
+        0.2
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "rail-r",
+      "name": "Right wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -1.2,
+        4.95,
+        0.2
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Air Superiority CAP",
+      "blurb": "Wingtip AIM-9L Sidewinders for high-G close-in dogfighting.",
+      "stores": [
+        {
+          "station": "rail-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published F-16A Block 15 dimensions, F100-PW-200 curves, and comparative turn benchmarks."
+    }
+  ]
+}

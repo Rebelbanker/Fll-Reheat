@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "mi-8",
   "name": "Mil Mi-8MTV Hip",
-  "flyable": false,
+  "role": {
+    "category": "utility-helo",
+    "commandBranch": "army",
+    "natoReportingName": "Hip-C",
+    "defaultCallsign": "Hip 1",
+    "gearLiftM": 1.5,
+    "parkedGearHeightM": 1.5
+  },
   "mass": {
     "emptyKg": 7260,
     "crewKg": 300,
@@ -915,7 +922,12 @@
         10.64,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "helicopter",
+      "scheme": "soviet-camo",
+      "badge": "red"
+    }
   },
   "provenance": [
     {
@@ -957,6 +969,13 @@
       ],
       "status": "estimated",
       "note": "Mi-8MTV Hip (1986 Afghanistan-era standard) carried 4x ASO-2V blocks along the rear fuselage sides (128 cartridges: 96 flares, 32 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

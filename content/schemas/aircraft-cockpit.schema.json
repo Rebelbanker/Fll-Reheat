@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/aircraft-cockpit.schema.json",
+  "title": "Aircraft modular cockpit definition (cockpit.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "layoutId": { "enum": ["gr4", "standard"] },
+    "cockpitEyeM": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "seatRisesWithGearM": { "type": "number", "minimum": 0, "maximum": 0.5 },
+    "hideExteriorInCockpit": { "type": "boolean" },
+    "fireLampLabel": { "type": "string", "minLength": 1 },
+    "showPackageTotOnHud": { "type": "boolean" },
+    "presets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "front": {
+          "type": "object", "additionalProperties": false, "required": ["pitch", "fov"],
+          "properties": { "pitch": { "type": "number" }, "fov": { "type": "number", "exclusiveMinimum": 0 } }
+        },
+        "wide": {
+          "type": "object", "additionalProperties": false, "required": ["pitch", "fov"],
+          "properties": { "pitch": { "type": "number" }, "fov": { "type": "number", "exclusiveMinimum": 0 } }
+        },
+        "narrow": {
+          "type": "object", "additionalProperties": false, "required": ["pitch", "fov"],
+          "properties": { "pitch": { "type": "number" }, "fov": { "type": "number", "exclusiveMinimum": 0 } }
+        },
+        "tilted": {
+          "type": "object", "additionalProperties": false, "required": ["pitch", "fov"],
+          "properties": { "pitch": { "type": "number" }, "fov": { "type": "number", "exclusiveMinimum": 0 } }
+        }
+      }
+    }
+  }
+}

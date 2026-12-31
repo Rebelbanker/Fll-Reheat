@@ -6,6 +6,7 @@ export * from './attitude';
 export * from './atmosphere';
 export * from './tables';
 export * from './aircraft';
+export * from './aircraftRegistry';
 export * from './aero';
 export * from './engine';
 export * from './thermal';

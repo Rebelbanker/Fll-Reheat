@@ -17,8 +17,8 @@ Register a `ScenarioPackageDoctrine` via `registerPackageDoctrine(...)` (never o
 - Configure `roles.strike`, `roles.sead`, `roles.escort`, and optional `roles.recon` with valid `aircraftId`s from `content/aircraft/`, `loadoutId`s, `callsignPrefix`, `cruiseKt`, `cruiseAltFt`, `totOffsetS` (negative = pushes ahead of Strike TOT), and `aircraftCount`.
 
 ## 3. Wire Theater Data & Campaign State
-- **Airfields & Terrain**: Add theater airfields under `content/airfields/` and optional streamed terrain tiles under `world/`.
-- **Aircraft, Weapons & Ground/Naval OOB**: Add any new specs under `content/aircraft/`, `content/weapons/`, and `content/ground/targets.json`.
+- **Airfields & Terrain**: Add theater airfields under `content/airfields/`, pack manifests in `packs/<pack-id>/theater.json` (built with `tools/world/build_pack.py`), and optional streamed terrain tiles under `world/`.
+- **Aircraft, Weapons & Ground/Naval OOB**: Follow `.agents/skills/add-aircraft/SKILL.md` to add any missing modular aircraft folders under `content/aircraft/<id>/` (referencing published benchmarks in `content/reference/expansion-fighters.json`) and calibrate them with `npx vite-node tools/lab/aircraft-audit.ts <id>`. Add new weapons or ground/naval OOB entries under `content/weapons/` and `content/ground/targets.json`.
 - **Campaign Modules**: Keep all campaign logic in `src/campaign/` pure (zero `three` or DOM imports) and pass `{ packId }` into `buildStrikePackage(...)`.
 
 ## 4. Tests, Documentation & Packaging

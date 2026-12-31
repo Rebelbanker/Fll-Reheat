@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "in-l",
+      "name": "Left inner wing pylon (APU-470)",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        -2.55,
+        0.32
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 34,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "in-r",
+      "name": "Right inner wing pylon (APU-470)",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        2.55,
+        0.32
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 34,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "mid-l",
+      "name": "Left mid wing rail (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -1.25,
+        -3.55,
+        0.28
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "mid-r",
+      "name": "Right mid wing rail (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -1.25,
+        3.55,
+        0.28
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "out-l",
+      "name": "Left outer wing rail (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -1.6,
+        -4.45,
+        0.24
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "out-r",
+      "name": "Right outer wing rail (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -1.6,
+        4.45,
+        0.24
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Frontal Aviation CAP (2x R-27R + 4x R-73)",
+      "blurb": "Standard 1986 MiG-29 (9.12) air-defense load: two R-27R SARH and four R-73 high-off-boresight IR missiles.",
+      "stores": [
+        {
+          "station": "in-l",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "in-r",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "mid-l",
+          "weapon": "r-73"
+        },
+        {
+          "station": "mid-r",
+          "weapon": "r-73"
+        },
+        {
+          "station": "out-l",
+          "weapon": "r-73"
+        },
+        {
+          "station": "out-r",
+          "weapon": "r-73"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-29 (9.12) Fulcrum-A authentic pylon stations and standard theater combat loadouts."
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        -1.75,
+        0.4
+      ],
+      "maxKg": 250,
+      "pylonMassKg": 25,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.9,
+        1.75,
+        0.4
+      ],
+      "maxKg": 250,
+      "pylonMassKg": 25,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "rail-l",
+      "name": "Left outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        -2.55,
+        0.4
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rail-r",
+      "name": "Right outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        2.55,
+        0.4
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "GCI Point Intercept",
+      "blurb": "Twin R-60M IR missiles for lightweight supersonic point defense.",
+      "stores": [
+        {
+          "station": "rail-l",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "r-60m"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published MiG-21bis dimensions, R25-300 propulsion curves, and Fishbed-L/N STR/acceleration benchmarks."
+    }
+  ]
+}

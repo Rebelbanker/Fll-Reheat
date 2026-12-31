@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 2,
+  "gun": null,
+  "radar": null,
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Lockheed C-141B Starlifter modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

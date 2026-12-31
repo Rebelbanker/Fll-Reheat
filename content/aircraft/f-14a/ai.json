@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 7.5,
+    "maxMach": 2.34,
+    "startFuelKg": 7348,
+    "bingoFuelKg": 1550,
+    "gciAlertRadiusM": 250000,
+    "maxLeashM": 220000,
+    "visualRangeM": 19500,
+    "doctrine": "bvr-barrier",
+    "patrolAltM": 9500,
+    "patrolMach": 0.8,
+    "interceptMach": [
+      1,
+      1.75
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 24,
+      "sideLookFactor": 0.96,
+      "visualReactionDelayS": 0.95,
+      "bellyBlindDeg": -24,
+      "crewVisualDwellScale": 0.7
+    },
+    "missiles": 4,
+    "missileWeaponId": "aim-9l",
+    "bvrMissiles": 4,
+    "bvrWeaponId": "aim-7m",
+    "bvrMinRangeM": 6500,
+    "bvrMaxRangeM": 46000,
+    "gunRounds": 675,
+    "gunMuzzleMs": 1030,
+    "gunDamagePoints": 42
+  },
+  "style": {
+    "closeFight": "standoff",
+    "breakAwayM": 7500,
+    "breakAwayS": 15,
+    "prefers": {
+      "fighter": 0.85,
+      "highValue": 0.65,
+      "other": 1
+    },
+    "oddsLimit": 2.5,
+    "dashBurnKgS": 9
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Grumman F-14A Tomcat AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

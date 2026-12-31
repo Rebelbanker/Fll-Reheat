@@ -1,4 +1,5 @@
 import { atmosphere } from '../atmosphere';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import type { AircraftSpec } from '../aircraft';
 import type { Signatures } from '../signatures';
 import type { SimState } from '../sim';
@@ -947,10 +948,11 @@ export class Engagement {
     const sead = !baseSpec && !cas && opts?.seadOrder ? createAiSeadState(opts.seadOrder) : null;
     let elementLeadId = opts?.elementLeadId;
     // Soviet fighters always fly themselves; so does a friendly fighter type that comes with its aircraft data.
-    if (baseSpec && (team === 'red' || data.id === 'lightning-f6' || data.airframe)) {
-      if (!data.airframe) throw new Error(`${data.name}: a fighter needs its aircraft data (TargetData.airframe) to fly.`);
+    if (baseSpec && (team === 'red' || data.airframe || registeredAircraftSpec(data.id)?.role?.category === 'fighter')) {
+      const airframe = data.airframe ?? registeredAircraftSpec(data.id);
+      if (!airframe) throw new Error(`${data.name}: a fighter needs its aircraft data (TargetData.airframe) to fly.`);
       const fSpec = opts?.weaponIdOverride ? { ...baseSpec, missileWeaponId: opts.weaponIdOverride } : baseSpec;
-      const isCarrierCap = team === 'red' && data.id === 'yak-38';
+      const isCarrierCap = team === 'red' && Boolean(airframe.role?.carrierBased);
       const kiev = isCarrierCap
         ? this.strike.ground.find((g) => !g.destroyed && !g.burning && !g.withdrawing && g.type.id === 'ship-kiev')
         : undefined;
@@ -961,15 +963,15 @@ export class Engagement {
         kiev ? kiev.pos : st.pos,
         isCarrierCap && Boolean(kiev),
         fSpec,
-        data.airframe,
+        airframe,
         this.runways.map((r) => r.runway),
       );
       if (opts?.initialFuelFrac !== undefined && Number.isFinite(opts.initialFuelFrac)) {
         const minFuel = Math.min(fighterAi.spec.startFuelKg, fighterAi.spec.bingoFuelKg * 1.15);
         fighterAi.fuelKg = clamp(fighterAi.spec.startFuelKg * opts.initialFuelFrac, minFuel, fighterAi.airframe.maxFuelKg);
       }
-      // A pair breaks to opposite sides.
-      if (data.id === 'lightning-f6') fighterAi.breakSign = this.targets.length % 2 === 0 ? 1 : -1;
+      // A pair breaks to opposite sides when configured.
+      if (airframe.ai?.alternatingPairBreak) fighterAi.breakSign = this.targets.length % 2 === 0 ? 1 : -1;
       if (team === 'blue' && opts?.escortPlayer) {
         fighterAi.escortPlayer = true;
         fighterAi.rtbPos = { x: this.homeBase.x, y: this.homeBase.y, z: (this.homeBase.elevationM ?? 50) + 2150 };
@@ -1000,7 +1002,7 @@ export class Engagement {
           { weapon: this.hostileWeapons.get(fighterAi.spec.missileWeaponId), count: fighterAi.missilesLeft },
           { weapon: fighterAi.spec.bvrWeaponId ? this.hostileWeapons.get(fighterAi.spec.bvrWeaponId) : undefined, count: fighterAi.bvrMissilesLeft },
         ]);
-        fighterAi.airframe = createRunwayAiAirframe(data.airframe, fighterAi, rl.runway, this.groundAt, {
+        fighterAi.airframe = createRunwayAiAirframe(airframe, fighterAi, rl.runway, this.groundAt, {
           reverse: rl.reverse,
           alongM: rl.alongM,
           offsetM: rl.offsetM,
@@ -1012,7 +1014,7 @@ export class Engagement {
         entity.q = { ...fighterAi.q };
         entity.mach = 0;
         entity.engine = { power: 0.2, reheat: 0 };
-        const vs = stallSpeedMs(data.airframe, fighterAi.airframe.sim.state.data.massKg, Math.max(0, entity.pos.z));
+        const vs = stallSpeedMs(airframe, fighterAi.airframe.sim.state.data.massKg, Math.max(0, entity.pos.z));
         const rotateSpeedMs = clamp(vs * 1.18, 62, 88);
         takeoff = createAiTakeoffState(rwRef, {
           reverse: rl.reverse,
@@ -1280,8 +1282,8 @@ export class Engagement {
 
   private stepTargets(dt: number): void {
     const redJammers = this.targets
-      .filter((o) => o.team === 'red' && o.data.id === 'tu-16k' && this.alive(o))
-      .map((o) => ({ id: o.id, pos: o.entity.pos, powerDb: 7 }));
+      .filter((o) => o.team === 'red' && this.alive(o) && ((o.data.airframe ?? registeredAircraftSpec(o.data.id))?.avionics?.standoffJammerDb ?? 0) > 0)
+      .map((o) => ({ id: o.id, pos: o.entity.pos, powerDb: (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.avionics?.standoffJammerDb ?? 7 }));
     const blueEnemySamZones = this.samDefense.liveThreatZones(this.strike.ground, this.time);
     const redEnemySamZones = this.samDefense.liveFriendlyThreatZones(this.strike.ground, this.time);
     for (const t of this.targets) {
@@ -1568,7 +1570,7 @@ export class Engagement {
           // per-aircraft onboard radar (AN/APG-63, AI.24, AN/AWG-10, Blue Fox, AI.23B), and Mark-1 visual ID!
           const anchor = t.fighterAi.escortPlayer ? this.player.pos : t.fighterAi.homePos;
           const hasNatoGci = this.strike.ground.some((g) => g.type.faction === 'nato' && Boolean(NATO_RADAR_SPECS[g.type.id]))
-            || this.targets.some((o) => o.team === 'blue' && o.data.id === 'e-3a' && this.alive(o));
+            || this.targets.some((o) => o.team === 'blue' && this.alive(o) && (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.category === 'awacs');
           gciVector = hasNatoGci
             ? this.natoIads.vectorForFighter(t.fighterAi.pos, anchor, {
                 timeS: this.time,
@@ -1591,7 +1593,7 @@ export class Engagement {
           const blueCandidates: FighterTargetCandidate[] = [];
           for (const o of this.targets) {
             if (o.team !== 'red' || !this.alive(o)) continue;
-            const isHighVal = o.data.id === 'tu-22m3' || o.data.id === 'tu-95' || o.data.id === 'tu-16k' || o.data.id === 'a-50';
+            const isHighVal = Boolean((o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.highValue);
             const chasingAlly = Boolean(
               o.fighterAi?.targetId && (allyIds.has(o.fighterAi.targetId) || o.fighterAi.targetId === PLAYER || o.fighterAi.targetId === WINGMAN)
               && (o.fighterAi.mode === 'intercept' || o.fighterAi.mode === 'dogfight'),
@@ -1675,8 +1677,8 @@ export class Engagement {
           const anchorPos = t.fighterAi.carrierTethered && kiev ? kiev.pos : t.fighterAi.homePos;
           const fighterBranch = sovietBranchForFighterId(t.data.id);
           const hasSovietGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'a-50' && this.alive(o))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
+            || this.targets.some((o) => o.team === 'red' && this.alive(o) && (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.category === 'awacs')
+            || this.targets.some((o) => o.team === 'red' && this.alive(o) && ((o.data.airframe ?? registeredAircraftSpec(o.data.id))?.avionics?.gciRelayTracks ?? 0) > 0 && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
           gciVector = hasSovietGci
             ? this.iads.vectorForFighter(t.fighterAi.pos, anchorPos, {
                 branch: fighterBranch,
@@ -1715,7 +1717,8 @@ export class Engagement {
             if (ally.fighterAi?.targetId) alliedTargetIds.add(ally.fighterAi.targetId);
           }
 
-          const playerIsFighter = this.playerAircraftId !== 'tsr2';
+          const playerSpec = registeredAircraftSpec(this.playerAircraftId);
+          const playerIsFighter = playerSpec?.role?.category === 'fighter';
           const redCandidates: FighterTargetCandidate[] = [];
           if (playerAlive) {
             const playerBaseRcs = playerEnt?.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5;
@@ -1743,7 +1746,7 @@ export class Engagement {
           }
           for (const o of this.targets) {
             if (o.team !== 'blue' || !this.alive(o)) continue;
-            const isHighVal = o.data.id === 'tsr2' || o.data.id === 'e-3a' || o.data.id === 'p-3c';
+            const isHighVal = Boolean((o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.highValue);
             const chasingAlly = Boolean(
               o.fighterAi?.targetId && redAllyIds.has(o.fighterAi.targetId) && (o.fighterAi.mode === 'intercept' || o.fighterAi.mode === 'dogfight'),
             );
@@ -1831,8 +1834,8 @@ export class Engagement {
         if (!looksNow) sweepToward = t.look!.sweepToward;
         else if (!isBlue && !gciVector && t.fighterAi.mode === 'cap' && fighterStyle(t.fighterAi.spec.aircraftId).sweeps) {
           const hasSweepGci = this.strike.ground.some((g) => g.type.faction !== 'nato' && Boolean(NAVAL_RADAR_SPECS[g.type.id]?.canVectorFighters))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'a-50' && this.alive(o))
-            || this.targets.some((o) => o.team === 'red' && o.data.id === 'mig-31' && this.alive(o) && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
+            || this.targets.some((o) => o.team === 'red' && this.alive(o) && (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.category === 'awacs')
+            || this.targets.some((o) => o.team === 'red' && this.alive(o) && ((o.data.airframe ?? registeredAircraftSpec(o.data.id))?.avionics?.gciRelayTracks ?? 0) > 0 && (o.fighterAi?.radarEmitting || o.fighterAi?.radarLocked));
           if (hasSweepGci) {
             sweepToward = this.iads.vectorForFighter(t.fighterAi.pos, t.fighterAi.homePos, {
               branch: sovietBranchForFighterId(t.data.id), aircraftId: t.data.id, timeS: this.time,
@@ -1847,7 +1850,7 @@ export class Engagement {
             acquired: tgtAcquired, knownFighters, contrail: tgtContrail, irSeekerReady: true,
           };
         }
-        if (t.data.id === 'f-15c' && isBlue && playerAlive && this.hostilitiesOpen) this.eagleWarning(t);
+        if ((t.data.airframe ?? registeredAircraftSpec(t.data.id))?.ai?.friendlyInterceptWarning && isBlue && playerAlive && this.hostilitiesOpen) this.eagleWarning(t);
 
         if (chosenId !== t.fighterAi.targetId) {
           t.fighterAi.shotAcquireS = 0;
@@ -2096,8 +2099,9 @@ export class Engagement {
         for (const m of this.missiles) {
           if (m.done || (m.team ?? 'blue') === t.team || m.seeker.targetId !== t.id) continue;
           const d = length(sub(m.st.pos, e.pos));
+          const heavyNoJink = Boolean((t.data.airframe ?? registeredAircraftSpec(t.data.id))?.role?.heavyNoJink);
           const triggerSarh = m.weapon.class === 'aam-sarh' && d < 24_000 && (hasRwr || Boolean(seenMissiles?.has(m.id)));
-          const triggerSpottedIr = t.data.id !== 'tu-95' && m.weapon.class === 'aam-ir' && d < 8_000 && Boolean(seenMissiles?.has(m.id));
+          const triggerSpottedIr = !heavyNoJink && m.weapon.class === 'aam-ir' && d < 8_000 && Boolean(seenMissiles?.has(m.id));
           if (triggerSarh || triggerSpottedIr) {
             activeRadarAaThreat = m;
             break;
@@ -2146,7 +2150,7 @@ export class Engagement {
           nextChaffS: t.samEvade?.nextChaffS ?? this.time,
           kind: 'radar',
         };
-      } else if (aaaCue && !onGroundBaseOps && !t.cas && !t.sead && t.data.id !== 'tu-95') {
+      } else if (aaaCue && !onGroundBaseOps && !t.cas && !t.sead && !(t.data.airframe ?? registeredAircraftSpec(t.data.id))?.role?.heavyNoJink) {
         const breakSign: 1 | -1 = t.samEvade?.breakSign ?? (t.id.charCodeAt(t.id.length - 1) % 2 === 0 ? 1 : -1);
         t.samEvade = {
           active: true,
@@ -2214,14 +2218,15 @@ export class Engagement {
         }
         // 1) High-value AWACS / Maritime Patrol retrograde: NATO E-3A (<68 km) & P-3C (<45 km) pull west;
         //    Soviet A-50 Mainstay (<72 km from opposing fighters) pulls east toward Kola!
-        const isAwacs = t.data.id === 'e-3a';
-        const isPatrol = t.data.id === 'p-3c';
-        const isRedAwacs = t.data.id === 'a-50';
+        const tRole = (t.data.airframe ?? registeredAircraftSpec(t.data.id))?.role;
+        const isAwacs = t.team === 'blue' && tRole?.category === 'awacs';
+        const isRedAwacs = t.team === 'red' && tRole?.category === 'awacs';
+        const retroM = tRole?.hvaRetrogradeM ?? (isRedAwacs ? 72_000 : isAwacs ? 68_000 : 0);
         let forceAbortDir: number | null = null;
         let forceAbortSpeedMult = isAwacs ? 1.08 : 0.96;
         let forceAbortReheat = 0;
-        if (isAwacs || isPatrol || isRedAwacs) {
-          const triggerR = isRedAwacs ? 72_000 : isAwacs ? 68_000 : 45_000;
+        if (retroM > 0) {
+          const triggerR = retroM;
           const wasRetro = t.samEvade?.emitterUid === 'hva-retro';
           const hystM = wasRetro ? 17_000 : 0;
           // It judges each fighter by what that fighter could do (missile reach plus the ground it covers while this slow aircraft
@@ -2249,9 +2254,8 @@ export class Engagement {
         }
         // 1b) Supersonic Tu-22M3 Backfire & Airlifter fighter-bounce survival escape
         if (forceAbortDir === null && this.hostilitiesOpen && !onGroundBaseOps && !t.cas && !t.sead) {
-          const isBackfire = t.data.id === 'tu-22m3';
-          const isAirlifter = t.data.id === 'il-76md' || t.data.id === 'an-22' || t.data.id === 'an-12'
-            || t.data.id === 'c-141b' || t.data.id === 'c-130h' || t.data.id === 'vc10-c1';
+          const isBackfire = tRole?.category === 'supersonic-bomber';
+          const isAirlifter = tRole?.category === 'transport' || tRole?.category === 'turboprop-transport';
           if (isBackfire) {
             const airThreat = this.detectNonFighterAirThreat(t, hasRwr, 22_000);
             const holdDash = t.samEvade?.emitterUid === 'backfire-dash' && this.time <= t.samEvade.untilS;
@@ -3734,15 +3738,24 @@ export class Engagement {
           fovDeg: rdr.fovDeg,
         };
       }
-      if (t.data.id === 'a-50') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: 'A50', locking: false, launching: false, maxRangeM: 280_000 };
-      if (t.data.id === 'tu-22m3') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '22', locking: false, launching: false, maxRangeM: 120_000, fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }), fovDeg: 60 };
-      if (t.data.id === 'tu-95') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: '95', locking: false, launching: false, maxRangeM: 140_000, fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }), fovDeg: 60 };
-      if (t.data.id === 'ka-27') return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: 'HD', locking: false, launching: false, maxRangeM: 65_000 };
+      const emitter = (t.data.airframe ?? registeredAircraftSpec(t.data.id))?.avionics?.searchEmitter;
+      if (emitter) {
+        return {
+          id: t.id,
+          name: t.data.name,
+          pos: t.entity.pos,
+          symbol: emitter.symbol,
+          locking: false,
+          launching: false,
+          maxRangeM: emitter.maxRangeM,
+          ...(emitter.fovDeg ? { fwd: qRotate(t.entity.q, { x: 1, y: 0, z: 0 }), fovDeg: emitter.fovDeg } : {}),
+        };
+      }
       return { id: t.id, name: t.data.name, pos: t.entity.pos, symbol: null };
     });
     const radarJammers = this.targets
-      .filter((t) => t.team === 'red' && t.data.id === 'tu-16k' && this.alive(t))
-      .map((t) => ({ id: t.id, pos: t.entity.pos, powerDb: 7 }));
+      .filter((t) => t.team === 'red' && this.alive(t) && ((t.data.airframe ?? registeredAircraftSpec(t.data.id))?.avionics?.standoffJammerDb ?? 0) > 0)
+      .map((t) => ({ id: t.id, pos: t.entity.pos, powerDb: (t.data.airframe ?? registeredAircraftSpec(t.data.id))?.avionics?.standoffJammerDb ?? 7 }));
     this.radar.step(dt, { pos: me.pos, vel: me.vel, q: me.q }, liveAir, this.strike.ground, this.b.env, false, radarJammers);
     const samRwr = this.samDefense.rwrState(this.strike.ground, this.time, PLAYER);
     const hasPlayerRwr = aircraftHasRwr(this.playerAircraftId);

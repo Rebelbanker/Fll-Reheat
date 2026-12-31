@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left glove pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.5,
+        -1.9,
+        0.45
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 45,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right glove pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.5,
+        1.9,
+        0.45
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 45,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "rail-l",
+      "name": "Left Sidewinder rail",
+      "kind": "pylon",
+      "posM": [
+        -0.6,
+        -2.35,
+        0.5
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rail-r",
+      "name": "Right Sidewinder rail",
+      "kind": "pylon",
+      "posM": [
+        -0.6,
+        2.35,
+        0.5
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Carrier Fleet Air Defense BARCAP",
+      "blurb": "AIM-7M Sparrow + AIM-9L Sidewinder carrier air defense loadout.",
+      "stores": [
+        {
+          "station": "pylon-l",
+          "weapon": "aim-7m"
+        },
+        {
+          "station": "pylon-r",
+          "weapon": "aim-7m"
+        },
+        {
+          "station": "rail-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published F-14A dimensions, TF30-P-412A curves, and comparative STR benchmarks."
+    }
+  ]
+}

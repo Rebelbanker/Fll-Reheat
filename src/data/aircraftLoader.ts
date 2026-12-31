@@ -1,6 +1,9 @@
 import Ajv from 'ajv';
 import type { AircraftSpec } from '../sim/aircraft';
 import schema from '../../content/schemas/aircraft.schema.json';
+import avionicsSchema from '../../content/schemas/aircraft-avionics.schema.json';
+import aiSchema from '../../content/schemas/aircraft-ai.schema.json';
+import cockpitSchema from '../../content/schemas/aircraft-cockpit.schema.json';
 import signaturesSchema from '../../content/schemas/signatures.schema.json';
 import countermeasuresSchema from '../../content/schemas/countermeasures.schema.json';
 import damageSchema from '../../content/schemas/damage.schema.json';
@@ -29,7 +32,99 @@ const ajv = new Ajv({ allErrors: true, strict: false });
 ajv.addSchema(signaturesSchema);
 ajv.addSchema(countermeasuresSchema);
 ajv.addSchema(damageSchema);
+ajv.addSchema(avionicsSchema);
+ajv.addSchema(aiSchema);
+ajv.addSchema(cockpitSchema);
 const validate = ajv.compile(schema);
+
+type JsonObj = Record<string, unknown>;
+const isJsonObj = (v: unknown): v is JsonObj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function stripModuleMeta(mod: JsonObj): { body: JsonObj; provenance: Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }> } {
+  const { schemaVersion: _sv, provenance: rawProv, ...body } = mod;
+  const provenance = Array.isArray(rawProv)
+    ? (rawProv as Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }>)
+    : [];
+  return { body, provenance };
+}
+
+function prefixProvenance(
+  entries: Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }>,
+  sectionPrefix: string | null,
+): Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }> {
+  if (!sectionPrefix) return entries;
+  return entries.map((e) => ({
+    ...e,
+    fields: e.fields.map((f) => {
+      if (f === '*') return `${sectionPrefix}.*`;
+      if (f === sectionPrefix || f.startsWith(`${sectionPrefix}.`)) return f;
+      return `${sectionPrefix}.${f}`;
+    }),
+  }));
+}
+
+/**
+ * Assemble an aircraft folder's modular files (aircraft.json + optional avionics.json, loadouts.json, ai.json, cockpit.json,
+ * or custom relative paths named in `aircraft.json`'s `modules` field, like SF2's AvionicsDataFile / LoadoutFile / CockpitDataFile).
+ */
+export function composeAircraftFolder(baseRaw: unknown, resolveModule: (relPath: string) => unknown | undefined): unknown {
+  if (!isJsonObj(baseRaw)) return baseRaw;
+  const out: JsonObj = structuredClone(baseRaw);
+  const explicit = isJsonObj(out.modules) ? (out.modules as Record<string, string | undefined>) : {};
+  const provenance: Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }> = Array.isArray(out.provenance)
+    ? structuredClone(out.provenance as Array<{ fields: string[]; status: 'cited' | 'estimated'; note: string; url?: string }>)
+    : [];
+
+  const loadSlot = (slot: 'avionics' | 'loadouts' | 'ai' | 'cockpit', defaultFile: string): JsonObj | null => {
+    const rel = explicit[slot] ?? defaultFile;
+    const found = resolveModule(rel);
+    if (found === undefined) {
+      if (explicit[slot]) {
+        throw new AircraftDataError([`Module "${slot}" points to "${rel}", which was not found.`]);
+      }
+      return null;
+    }
+    if (!isJsonObj(found)) {
+      throw new AircraftDataError([`Module "${rel}" must hold a JSON object { ... }.`]);
+    }
+    return structuredClone(found);
+  };
+
+  const av = loadSlot('avionics', 'avionics.json');
+  if (av) {
+    const { body, provenance: p } = stripModuleMeta(av);
+    out.avionics = isJsonObj(out.avionics) ? { ...out.avionics, ...body } : body;
+    provenance.push(...prefixProvenance(p, 'avionics'));
+  }
+
+  const ld = loadSlot('loadouts', 'loadouts.json');
+  if (ld) {
+    const { body, provenance: p } = stripModuleMeta(ld);
+    if ('stations' in body) out.stations = body.stations;
+    if ('loadouts' in body) out.loadouts = body.loadouts;
+    provenance.push(...prefixProvenance(p, null));
+  }
+
+  const ai = loadSlot('ai', 'ai.json');
+  if (ai) {
+    const { body, provenance: p } = stripModuleMeta(ai);
+    out.ai = isJsonObj(out.ai) ? { ...out.ai, ...body } : body;
+    provenance.push(...prefixProvenance(p, 'ai'));
+  }
+
+  const ck = loadSlot('cockpit', 'cockpit.json');
+  if (ck) {
+    const { body, provenance: p } = stripModuleMeta(ck);
+    out.cockpit = isJsonObj(out.cockpit) ? { ...out.cockpit, ...body } : body;
+    if (Array.isArray(body.cockpitEyeM) && isJsonObj(out.visual) && !out.visual.cockpitEyeM) {
+      out.visual = { ...out.visual, cockpitEyeM: body.cockpitEyeM };
+    }
+    provenance.push(...prefixProvenance(p, 'cockpit'));
+  }
+
+  out.provenance = provenance;
+  return out;
+}
 
 /** A few extra sanity checks that a schema cannot express. */
 function crossChecks(spec: AircraftSpec): string[] {

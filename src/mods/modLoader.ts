@@ -1,7 +1,7 @@
 import type { AircraftSpec, ProvenanceEntry } from '../sim/aircraft';
 import type { WeaponSpec } from '../sim/weapons';
 import { LoadoutError, resolveLoadout } from '../sim/weapons';
-import { AircraftDataError, parseAircraft } from '../data/aircraftLoader';
+import { AircraftDataError, composeAircraftFolder, parseAircraft } from '../data/aircraftLoader';
 import { DataFileError, unlabelledFields } from '../data/dataErrors';
 import { parseWeapon } from '../data/weaponLoader';
 import { fitFor } from '../data/countermeasures';
@@ -161,9 +161,29 @@ export async function loadMod(folder: ModFolder, game: GameLibrary): Promise<Loa
     const name = baseName(dir);
     try {
       const given = await readJson(f);
-      const raw = { schemaVersion: 1, ...based(given, game.aircraft, 'aircraft'), id: slug(name) } as Json;
+      const siblingCache = new Map<string, Json>();
+      const modPaths = ['avionics.json', 'loadouts.json', 'ai.json', 'cockpit.json'];
+      if (isObject(given.modules)) {
+        for (const rel of Object.values(given.modules)) {
+          if (typeof rel === 'string' && rel.length > 0) modPaths.push(rel);
+        }
+      }
+      for (const rel of modPaths) {
+        const parts = `${dir}/${rel}`.split('/');
+        const stack: string[] = [];
+        for (const p of parts) {
+          if (!p || p === '.') continue;
+          if (p === '..') stack.pop();
+          else stack.push(p);
+        }
+        const resolved = stack.join('/');
+        const mf = findFile(files, resolved);
+        if (mf) siblingCache.set(rel, await readJson(mf));
+      }
+      const composed = composeAircraftFolder(given, (rel) => siblingCache.get(rel)) as Json;
+      const raw = { schemaVersion: 1, ...based(composed, game.aircraft, 'aircraft'), id: slug(name) } as Json;
       if (taken.has(raw.id as string)) throw new Error(`There is already an aircraft called "${String(raw.id)}". Give the folder another name.`);
-      labelRest(raw, ['provenance', 'schemaVersion', 'id', 'name', 'flyable']);
+      labelRest(raw, ['provenance', 'schemaVersion', 'id', 'name', 'flyable', 'modules']);
       const spec = parseAircraft(raw);
       checkCarries(spec, weapons);
       const own = spec.visual && /\.glb$/i.test(spec.visual.model) ? findFile(files, `${dir}/${spec.visual.model}`) ?? null : null;
@@ -188,7 +208,7 @@ export async function loadMod(folder: ModFolder, game: GameLibrary): Promise<Loa
 
 /** Find SF2 aircraft: a folder with an .INI of the same name that points to a data file. */
 async function loadSf2Aircraft(mod: LoadedMod, files: ModFile[], inOrder: readonly ModFile[], taken: Set<string>, weapons: ReadonlyMap<string, WeaponSpec>, game: GameLibrary): Promise<void> {
-  const base = game.aircraft.get('f-4j');
+  const base = [...game.aircraft.values()].find((a) => a.role?.category === 'fighter') ?? game.aircraft.values().next().value;
   if (!base) return;
   for (const f of inOrder) {
     const dir = folderOf(f.path);

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-lo",
+      "name": "Left outer wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        -2.55,
+        0.25
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 42,
+      "pylonDragAreaM2": 0.032
+    },
+    {
+      "id": "pylon-li",
+      "name": "Left inner wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.8,
+        -1.65,
+        0.28
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 42,
+      "pylonDragAreaM2": 0.032
+    },
+    {
+      "id": "pylon-ri",
+      "name": "Right inner wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -0.8,
+        1.65,
+        0.28
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 42,
+      "pylonDragAreaM2": 0.032
+    },
+    {
+      "id": "pylon-ro",
+      "name": "Right outer wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        2.55,
+        0.25
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 42,
+      "pylonDragAreaM2": 0.032
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Kiev Carrier CAP (2x R-60M)",
+      "blurb": "Two R-60M (AA-8 Aphid) short-range IR missiles for close-in fleet air defense.",
+      "stores": [
+        {
+          "station": "pylon-lo",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "r-60m"
+        }
+      ]
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "cited",
+      "note": "Yakovlev Yak-38M Forger published 1986 specs: length 16.37 m, span 7.32 m, clipped wing area 18.5 m2 (high ~540 kg/m2 combat wing loading), empty 7,385 kg, internal fuel 2,750 kg (short ~100-135 NM carrier CAP radius), single non-afterburning R-28V-300 lift-cruise engine (66.7 kN SL dry; 2x RD-38 lift jets used only for VTOL), subsonic max Mach ~0.88-0.92, 4 underwing pylons carrying 2x R-60M (AA-8 Aphid) IR missiles and UPK-23-250 23mm GSh-23L gunpods, no airborne intercept radar. Historical 1986 audit: neither Yak-38 nor Yak-38M carried chaff or flare dispensers."
+    }
+  ]
+}

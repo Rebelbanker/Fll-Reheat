@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 8,
+    "maxMach": 2.05,
+    "startFuelKg": 2265,
+    "bingoFuelKg": 520,
+    "gciAlertRadiusM": 110000,
+    "maxLeashM": 75000,
+    "visualRangeM": 14500,
+    "doctrine": "point-defense",
+    "patrolAltM": 5000,
+    "patrolMach": 0.74,
+    "interceptMach": [
+      0.95,
+      1.45
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 42,
+      "sideLookFactor": 0.78,
+      "visualReactionDelayS": 1.5,
+      "bellyBlindDeg": -18
+    },
+    "preferSternConversion": true,
+    "missiles": 4,
+    "missileWeaponId": "r-60m",
+    "bvrMissiles": 0,
+    "gunRounds": 200,
+    "gunMuzzleMs": 715,
+    "gunDamagePoints": 34
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 1800,
+    "passes": 2,
+    "fuelMargin": 1.25,
+    "oddsLimit": 1.5,
+    "controlled": true,
+    "dashBurnKgS": 4.5,
+    "snapUp": true
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-21bis Fishbed-L/N AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

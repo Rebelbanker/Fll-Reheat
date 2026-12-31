@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { attitudeFromEuler } from '../attitude';
 import { Rng } from '../battle/rng';
 import { DEG, clamp, normalize, scale, add, type Quat, type Vec3 } from '../vec';
@@ -368,9 +369,10 @@ export function stepAiCas(
     const gNow = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y));
     const g1 = Math.max(0, ctx.groundAt(pose.pos.x + ux * 1_200, pose.pos.y + uy * 1_200));
     const g2 = Math.max(0, ctx.groundAt(pose.pos.x + ux * 2_800, pose.pos.y + uy * 2_800));
-    const clearance = st.role === 'gunship' ? 45 : st.aircraftId === 'tsr2' ? 150 : 105;
-    const evSpd = st.role === 'gunship' ? 78 : st.aircraftId === 'tsr2' ? 315 : 205;
-    const evTurn = st.role === 'gunship' ? 36 : st.aircraftId === 'tsr2' ? 20 : 26;
+    const isLowStrike = Boolean(registeredAircraftSpec(st.aircraftId)?.role?.lowLevelStrike);
+    const clearance = st.role === 'gunship' ? 45 : isLowStrike ? 150 : 105;
+    const evSpd = st.role === 'gunship' ? 78 : isLowStrike ? 315 : 205;
+    const evTurn = st.role === 'gunship' ? 36 : isLowStrike ? 20 : 26;
     const evZ = Math.max(gNow, g1, g2) + clearance;
     const goal: Vec3 = { x: pose.pos.x + ux * 5_000, y: pose.pos.y + uy * 5_000, z: evZ };
     const res = steerCasFlight(pose.pos, pose.vel, goal, evSpd, evTurn, 30, 36, clearance, ctx.groundAt, ctx.dt);
@@ -395,9 +397,9 @@ export function stepAiCas(
       active: true,
       ...res,
       power: 1.0,
-      reheat: st.aircraftId === 'tsr2' ? 0.95 : 0,
+      reheat: isLowStrike ? 0.95 : 0,
       dispenseDecoy,
-      ecmActive: st.aircraftId === 'tsr2' || st.evadeKind === 'radar',
+      ecmActive: isLowStrike || st.evadeKind === 'radar',
     };
   }
 

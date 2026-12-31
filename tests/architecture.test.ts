@@ -57,13 +57,17 @@ describe('content/ referential integrity & preserved invariants', () => {
     }
   });
 
-  it('every loadout weapon and countermeasure referenced across all aircraft.json files exists in content/', () => {
+  it('every loadout weapon and countermeasure referenced across all aircraft files exists in content/', () => {
     for (const acId of aircraftIds) {
       const spec = JSON.parse(readFileSync(`${rootDir}content/aircraft/${acId}/aircraft.json`, 'utf8')) as {
         loadouts?: Array<{ id: string; stores?: Array<{ station?: string; weapon?: string }> | Record<string, string | null> }>;
         countermeasures?: { dispensers?: Array<{ decoy?: string; cartridge?: string; store?: string }> };
       };
-      for (const lo of spec.loadouts ?? []) {
+      const modLoadoutsPath = `${rootDir}content/aircraft/${acId}/loadouts.json`;
+      const modLoadouts = existsSync(modLoadoutsPath)
+        ? (JSON.parse(readFileSync(modLoadoutsPath, 'utf8')) as { loadouts?: typeof spec.loadouts }).loadouts ?? []
+        : [];
+      for (const lo of [...(spec.loadouts ?? []), ...modLoadouts]) {
         const rawStores = lo.stores;
         const wids: string[] = Array.isArray(rawStores)
           ? rawStores.map((s) => s.weapon).filter((w): w is string => typeof w === 'string' && w.length > 0)

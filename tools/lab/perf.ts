@@ -2,7 +2,7 @@
 // Used by `npm run lab` and by tests/aiPerformance.test.ts, which holds the AI types to their published figures.
 import { aircraftById } from '../../src/data/aircraft';
 import { weaponLibrary } from '../../src/data/weapons';
-import { atmosphere, computeEngineOutput, alphaForLift, dragCoefficient, fighterAiSpecFor, missileLoadEffect, DEG, G0, type AircraftSpec } from '../../src/sim';
+import { atmosphere, calibratedAirspeed, computeEngineOutput, alphaForLift, dragCoefficient, fighterAiSpecFor, missileLoadEffect, DEG, G0, type AircraftSpec } from '../../src/sim';
 
 export const FT = 0.3048;
 export const KT = 0.514444;
@@ -32,18 +32,20 @@ export function drag(spec: AircraftSpec, load: PerfLoad, altM: number, mach: num
 /** Fastest level flight reached by accelerating from Mach 0.5 (no diving through a drag rise), as a Mach number within the aircraft's limits. */
 export function maxLevelMach(spec: AircraftSpec, load: PerfLoad, altM: number, reheat: boolean): number {
   const air = atmosphere(altM);
-  // The limits a pilot would respect: the Mach limit and the speed limit on the airspeed indicator.
-  let limit = spec.limits.machMax;
+  // The limits a pilot would respect: the Mach limit and the calibrated-airspeed limit on the airspeed indicator (matching sim.ts).
+  const limit = spec.limits.machMax;
   const vmo = spec.limits.vmoKias;
-  if (vmo) {
-    // Equivalent airspeed as a stand-in for indicated airspeed.
-    const vTas = (vmo * KT) / Math.sqrt(air.density / 1.225);
-    limit = Math.min(limit, vTas / air.soundSpeed);
-  }
   let best = 0;
-  // High up it cannot hold a slow speed level, so it starts the run from a climbing speed there.
-  const from = altM > 8_000 ? (spec.limits.machMax > 1.2 ? 0.9 : 0.7) : 0.5;
+  // High up it cannot hold a slow speed level, so it starts the run from a climbing speed there (supersonic above 14 km).
+  const from = altM > 14_000 && spec.limits.machMax > 2.3
+    ? 1.75
+    : altM > 14_000 && spec.limits.machMax > 2.0
+      ? 1.25
+      : altM > 8_000
+        ? (spec.limits.machMax > 1.2 ? 0.9 : 0.7)
+        : 0.5;
   for (let m = from; m <= limit + 1e-9; m += 0.005) {
+    if (vmo && calibratedAirspeed(m, air.pressure) / KT > vmo + 0.5) break;
     if (engine(spec, altM, m, reheat ? 1 : 0).thrustN < drag(spec, load, altM, m).dragN) break;
     best = m;
   }
@@ -131,7 +133,11 @@ export function summarise(spec: AircraftSpec, load: PerfLoad, patrol: { altM: nu
     lowMaxKt: (lowM * aLow) / KT,
     lowMaxMach: lowM,
     lowDryKt: (dryM * aLow) / KT,
-    highMaxMach: Math.max(maxLevelMach(spec, full, 11_000, true), maxLevelMach(spec, full, 13_000, true)),
+    highMaxMach: Math.max(
+      maxLevelMach(spec, full, 11_000, true),
+      maxLevelMach(spec, full, 13_000, true),
+      maxLevelMach(spec, full, 17_500, true),
+    ),
     climbMs: climbRate(spec, full, low),
     sustainedDegS: turn.degS,
     sustainedG: turn.g,

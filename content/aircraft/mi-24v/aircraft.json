@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "mi-24v",
   "name": "Mil Mi-24V Hind-E",
-  "flyable": false,
+  "role": {
+    "category": "attack-helo",
+    "commandBranch": "army",
+    "natoReportingName": "Hind-E",
+    "defaultCallsign": "Hind 1",
+    "gearLiftM": 1.5,
+    "parkedGearHeightM": 1.5
+  },
   "mass": {
     "emptyKg": 8500,
     "crewKg": 200,
@@ -915,7 +922,13 @@
         8.65,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "helicopter",
+      "scheme": "soviet-camo",
+      "badge": "red",
+      "gunship": true
+    }
   },
   "provenance": [
     {
@@ -957,6 +970,13 @@
       ],
       "status": "estimated",
       "note": "Mi-24V Hind-E carried 4x ASO-2V blocks on the tail boom (128 cartridges, flare-heavy against MANPADS: 96 flares, 32 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

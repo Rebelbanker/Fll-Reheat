@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { DEG, length, qRotate, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
 import { transmission } from '../sensors/transmission';
@@ -13,12 +14,9 @@ import type { CombatEvent, CombatTarget, CountermeasureState, MissileInFlight } 
  * fit: a receiver added in a hurry with its flare and chaff dispensers, as the RAF did its Harriers for the Falklands in 1982.
  */
 export function aircraftHasRwr(aircraftId: string): boolean {
-  return aircraftId !== 'yak-38'
-    && aircraftId !== 'an-12'
-    && aircraftId !== 'an-22'
-    && aircraftId !== 'mi-8'
-    && aircraftId !== 'ka-27'
-    && aircraftId !== 'hh-3e';
+  const spec = registeredAircraftSpec(aircraftId);
+  if (spec?.avionics?.hasRwr !== undefined) return spec.avionics.hasRwr;
+  return true;
 }
 
 /** A crew looks round for missiles this often, seconds. */

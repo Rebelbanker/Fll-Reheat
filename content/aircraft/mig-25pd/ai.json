@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 4.5,
+    "maxMach": 2.35,
+    "startFuelKg": 11500,
+    "bingoFuelKg": 2200,
+    "gciAlertRadiusM": 220000,
+    "maxLeashM": 195000,
+    "visualRangeM": 15000,
+    "doctrine": "slash-intercept",
+    "patrolAltM": 11500,
+    "patrolMach": 0.85,
+    "interceptMach": [
+      1.15,
+      2.25
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 44,
+      "sideLookFactor": 0.76,
+      "visualReactionDelayS": 1.7,
+      "bellyBlindDeg": -16
+    },
+    "preferSternConversion": true,
+    "missiles": 4,
+    "missileWeaponId": "r-60m",
+    "bvrMissiles": 2,
+    "bvrWeaponId": "r-24r",
+    "bvrMinRangeM": 8000,
+    "bvrMaxRangeM": 38000,
+    "gunRounds": 0,
+    "gunMuzzleMs": 860,
+    "gunDamagePoints": 0
+  },
+  "style": {
+    "closeFight": "standoff",
+    "breakAwayM": 8500,
+    "breakAwayS": 16,
+    "passes": 1,
+    "prefers": {
+      "fighter": 1.15,
+      "highValue": 0.6,
+      "other": 1
+    },
+    "oddsLimit": 1,
+    "controlled": true,
+    "dashBurnKgS": 11
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-25PD Foxbat-E AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

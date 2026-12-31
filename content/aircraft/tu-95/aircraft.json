@@ -2,7 +2,16 @@
   "schemaVersion": 1,
   "id": "tu-95",
   "name": "Tupolev Tu-95MS Bear-H",
-  "flyable": false,
+  "role": {
+    "category": "bomber",
+    "commandBranch": "vmf",
+    "natoReportingName": "Bear-D",
+    "defaultCallsign": "Bear 1",
+    "highValue": true,
+    "heavyNoJink": true,
+    "gearLiftM": 2.5,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 90000,
     "crewKg": 700,
@@ -1013,7 +1022,16 @@
         25.05,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "soviet-light-grey",
+      "badge": "red",
+      "turboprop": true,
+      "contraProp": true,
+      "sweptWing": true,
+      "fuselageRadiusM": 1.55
+    }
   },
   "provenance": [
     {
@@ -1055,6 +1073,13 @@
       ],
       "status": "estimated",
       "note": "Tu-95MS Bear-H carried APP-50 dispensers in the main undercarriage fairings (128x 50mm cartridges: 64 flares, 64 chaff), matching content/targets/tu-95/target.json."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

@@ -12,7 +12,7 @@ import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { srgbToLinearNode } from './tsl/noiseNodes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
-import { PLAYER, flareHeat, qRotate, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3 } from '../sim';
+import { PLAYER, flareHeat, qRotate, registeredAircraftSpec, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3 } from '../sim';
 import { EjectionView } from './ejectionView';
 import { ExplosionManager, createRocketMotorPlume, type RocketMotorMesh } from './explosionFx';
 import { velocityAttitude } from '../sim/combat/engagement';
@@ -384,12 +384,15 @@ export class CombatView {
     if (low) root.add(low);
     const sizeM = full ? objectSizeM(full) : 8;
     // Attach additive supersonic afterburner reheat cones at each engine exhaust nozzle (body [fwd, right, down] -> model [right, -down, -fwd])
+    const tSpec = t.data.airframe ?? registeredAircraftSpec(t.data.id);
     const exhaustBody: Array<readonly [number, number, number]> =
       t.data.enginesM && t.data.enginesM.length > 0
         ? t.data.enginesM
-        : t.data.id === 'mig-23mld' || t.data.id === 'yak-38'
-          ? [[-7.2, 0, 0.1]]
-          : [[-8.2, -0.75, 0.1], [-8.2, 0.75, 0.1]];
+        : tSpec?.visual?.exhaustM && tSpec.visual.exhaustM.length > 0
+          ? tSpec.visual.exhaustM
+          : (tSpec?.propulsion.engineCount ?? 2) === 1
+            ? [[-7.2, 0, 0.1]]
+            : [[-8.2, -0.75, 0.1], [-8.2, 0.75, 0.1]];
     const reheatPlumes: RocketMotorMesh[] = [];
     const isHostile = t.team === 'red';
     for (const noz of exhaustBody) {
@@ -487,9 +490,9 @@ export class CombatView {
           }
         }
         // Signature smoky RD-33 / R-35 / R-28 exhaust trail on 1980s Soviet jets at high military/combat power!
-        const smokySoviet = t.team === 'red' && (e.engine?.power ?? 0) > 0.72
-          && (t.data.id === 'mig-29' || t.data.id === 'mig-23mld' || t.data.id === 'yak-38' || t.data.id === 'mig-31');
-        if (smokySoviet && d.exhaustBody.length > 0) {
+        const smokyExhaust = (e.engine?.power ?? 0) > 0.72
+          && Boolean((t.data.airframe ?? registeredAircraftSpec(t.data.id))?.visual?.smokyExhaust);
+        if (smokyExhaust && d.exhaustBody.length > 0) {
           const noz = d.exhaustBody[Math.floor(Math.random() * d.exhaustBody.length)]!;
           this.bodyPoint(t, [noz[0] - 2.2, noz[1], noz[2]], ahead, this.tmp);
           this.vapour.add(this.tmp, nowS, reheatOn ? 4.5 : 3.2, reheatOn ? 3.2 : 2.4, 0.28);

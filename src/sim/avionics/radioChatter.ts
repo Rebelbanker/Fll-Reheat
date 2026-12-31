@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import type { Vec3 } from '../vec';
 import { ICELAND_BULLSEYE, bearingDegFrom, cardinalTrack, natoReportingName } from './awacs';
 import type { WsoCallout } from './wso';
@@ -135,7 +136,8 @@ function buildLiveChatterCandidates(
     const altFt = Math.max(1000, Math.round((Math.max(0, f.pos.z) / FT_M) / 500) * 500);
     const ang = angelsOf(f.pos.z);
 
-    if (f.aircraftId === 'c-141b' || f.aircraftId === 'c-130h' || f.aircraftId === 'vc10-c1') {
+    const fCat = registeredAircraftSpec(f.aircraftId)?.role?.category;
+    if (fCat === 'transport' || fCat === 'turboprop-transport') {
       if (f.baseOpsPhase === 'hold-short' || f.baseOpsPhase === 'turnaround') continue;
       const stage = f.baseOpsPhase === 'approach' || f.baseOpsPhase === 'final'
         ? `on approach ${inp.homeAirfield.name}`
@@ -149,7 +151,7 @@ function buildLiveChatterCandidates(
         priority: 'normal',
         category: 'chatter',
       });
-    } else if (f.aircraftId === 'f-15c' || f.aircraftId === 'lightning-f6') {
+    } else if (fCat === 'fighter') {
       let nearestRed: LiveRadioFlightSnapshot | null = null;
       let nearestM = 80 * NM_M;
       for (const r of redFlights) {
@@ -169,7 +171,7 @@ function buildLiveChatterCandidates(
         priority: 'normal',
         category: 'chatter',
       });
-    } else if (f.aircraftId === 'p-3c') {
+    } else if (fCat === 'patrol') {
       out.push({
         callsign: cs,
         text: `${awacsCtrl}, ${cs} Orion patrol ${distHomeNm} NM ${dir} angels ${ang}, sonobuoy screen active.`,
@@ -181,7 +183,8 @@ function buildLiveChatterCandidates(
   }
 
   for (const r of redFlights) {
-    if (r.aircraftId !== 'il-76md' && r.aircraftId !== 'an-22' && r.aircraftId !== 'an-12' && r.aircraftId !== 'tu-22m3' && r.aircraftId !== 'tu-95') continue;
+    const rCat = registeredAircraftSpec(r.aircraftId)?.role?.category;
+    if (rCat !== 'transport' && rCat !== 'turboprop-transport' && rCat !== 'bomber' && rCat !== 'supersonic-bomber') continue;
     const brg = String(Math.round(bearingDegFrom(ICELAND_BULLSEYE, r.pos))).padStart(3, '0');
     const rng = Math.max(1, Math.round(Math.hypot(r.pos.x - ICELAND_BULLSEYE.x, r.pos.y - ICELAND_BULLSEYE.y) / NM_M));
     const ang = angelsOf(r.pos.z);

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "fus-l",
+      "name": "Left fuselage missile pylon",
+      "kind": "pylon",
+      "posM": [
+        2.2,
+        -0.85,
+        0.55
+      ],
+      "maxKg": 250,
+      "pylonMassKg": 18,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "fus-r",
+      "name": "Right fuselage missile pylon",
+      "kind": "pylon",
+      "posM": [
+        2.2,
+        0.85,
+        0.55
+      ],
+      "maxKg": 250,
+      "pylonMassKg": 18,
+      "pylonDragAreaM2": 0.012
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "qra",
+      "name": "QRA Red Top Intercept",
+      "blurb": "Authentic RAF Binbrook QRA fit: 2× Hawker Siddeley Red Top bomber-killer IR missiles (31 kg warhead) + twin 30mm ADEN Mk.4 cannons (240 rounds).",
+      "stores": [
+        {
+          "station": "fus-l",
+          "weapon": "red-top"
+        },
+        {
+          "station": "fus-r",
+          "weapon": "red-top"
+        }
+      ]
+    },
+    {
+      "id": "escort-aim9l",
+      "name": "Escort AIM-9L War-Mod",
+      "blurb": "1986 war-emergency TSR-2 escort fit: 2× AIM-9L all-aspect Sidewinders + twin 30mm ADEN Mk.4 cannons (240 rounds).",
+      "stores": [
+        {
+          "station": "fus-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "fus-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe for maximum Mach 2 climb performance.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 8.5,
+    "maxMach": 2.25,
+    "startFuelKg": 5800,
+    "bingoFuelKg": 1300,
+    "gciAlertRadiusM": 220000,
+    "maxLeashM": 190000,
+    "visualRangeM": 18000,
+    "doctrine": "sweep-intercept",
+    "patrolAltM": 7600,
+    "patrolMach": 0.75,
+    "interceptMach": [
+      0.95,
+      1.4
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 22,
+      "sideLookFactor": 0.96,
+      "visualReactionDelayS": 0.8,
+      "bellyBlindDeg": -24
+    },
+    "missiles": 4,
+    "missileWeaponId": "aim-9l",
+    "bvrMissiles": 4,
+    "bvrWeaponId": "aim-7m",
+    "bvrMinRangeM": 7000,
+    "bvrMaxRangeM": 42000,
+    "gunRounds": 940,
+    "gunMuzzleMs": 1050,
+    "gunDamagePoints": 40
+  },
+  "style": {
+    "closeFight": "turn",
+    "prefers": {
+      "fighter": 0.7,
+      "highValue": 0.8,
+      "other": 1
+    },
+    "oddsLimit": 3,
+    "dashBurnKgS": 8
+  },
+  "qraGroundTypeId": "qra-f15c",
+  "friendlyInterceptWarning": true,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 McDonnell Douglas F-15C Eagle AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

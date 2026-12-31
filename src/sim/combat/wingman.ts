@@ -1,6 +1,7 @@
 import type { RunwayState } from './runwayCuts';
 import { DISPENSE_S } from './strike';
 import type { AircraftSpec } from '../aircraft';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import {
   createAiAirframe,
   createRunwayAiAirframe,
@@ -315,17 +316,10 @@ function weaponSuitability(cls: WeaponClass, gt: GroundTarget): number {
 }
 
 /** The fit assumed if nobody says what he is carrying. */
-function defaultWeaponsFor(aircraftId: string): WingmanWeaponStock[] {
-  if (aircraftId === 'lightning-f6') {
+function defaultWeaponsFor(spec: AircraftSpec): WingmanWeaponStock[] {
+  if (spec.role?.category === 'fighter') {
     return [{ weaponId: 'aim-9l', name: 'AIM-9L Sidewinder', weaponClass: 'aam-ir', count: 2 }];
   }
-  if (aircraftId === 'f-4j') {
-    return [
-      { weaponId: 'aim-7m', name: 'AIM-7M Sparrow', weaponClass: 'aam-sarh', count: 4 },
-      { weaponId: 'aim-9l', name: 'AIM-9L Sidewinder', weaponClass: 'aam-ir', count: 4 },
-    ];
-  }
-  // TSR-2 default strike mix (when setLoadout is not explicitly provided)
   return [
     { weaponId: 'agm-65d', name: 'AGM-65D Maverick', weaponClass: 'agm-tv', count: 4 },
     { weaponId: 'aim-9l', name: 'AIM-9L Sidewinder', weaponClass: 'aam-ir', count: 2 },
@@ -410,7 +404,8 @@ export class WingmanDirector {
   constructor(kit: WingmanKit) {
     this.kit = kit;
     const aircraftId = kit.spec.id;
-    const callsign = aircraftId === 'f-4j' ? 'DEVIL 2' : aircraftId === 'lightning-f6' ? 'LIGHTNING 2' : 'VULCAN 2';
+    const leadCallsign = (kit.spec.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase();
+    const callsign = leadCallsign.replace(/\s*1$/, ' 2');
     const data = targetDataFromAircraft(kit.spec, 450, callsign);
     // His flares and chaff go out when this director says, not by the engagement's crew drill.
     data.countermeasures = kit.countermeasures ? { dispensers: kit.countermeasures.dispensers } : undefined;
@@ -443,7 +438,7 @@ export class WingmanDirector {
       targetId: null,
       targetKind: null,
       targetName: null,
-      weapons: defaultWeaponsFor(aircraftId),
+      weapons: defaultWeaponsFor(kit.spec),
       aamLeft: 0,
       agmLeft: 0,
       chaffLeft: carriedKind('chaff'),
@@ -524,9 +519,10 @@ export class WingmanDirector {
   /** TSR-2 carries its +2,200 kg internal bomb-bay auxiliary fuel tank when its bay is empty (ADR-003). */
   private maxFuelCapKg(): number {
     const base = this.kit.spec.mass.fuelCapacityKg;
-    if (this.kit.spec.id !== 'tsr2') return base;
-    const bayLoaded = this.loadedStores.some((s) => s.station.id === 'bay');
-    return bayLoaded ? base : base + 2200;
+    const aux = this.kit.spec.role?.bayAuxFuelKg ?? 0;
+    if (aux <= 0) return base;
+    const bayLoaded = this.loadedStores.some((s) => s.station.kind === 'bay' || s.station.id === 'bay');
+    return bayLoaded ? base : base + aux;
   }
 
   /**
@@ -1280,7 +1276,7 @@ export class WingmanDirector {
     eng.atc.release(WINGMAN);
     if (lastWords) this.pushCallout(lastWords, 'urgent');
     else {
-      const awacs = eng.targets.some((o) => o.team === 'blue' && o.data.id === 'e-3a' && !o.down && !o.fall);
+      const awacs = eng.targets.some((o) => o.team === 'blue' && !o.down && !o.fall && (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.category === 'awacs');
       this.pushCallout(`${this.state.callsign} is down.`, 'urgent', awacs ? 'MAGIC' : 'LOKI');
     }
   }
@@ -2849,7 +2845,7 @@ export class WingmanDirector {
   }
 
   private isStrikeJet(): boolean {
-    return this.state.aircraftId === 'tsr2';
+    return Boolean(this.kit.spec.role?.jettisonOnBounce ?? (this.kit.spec.role?.category === 'strike'));
   }
 
   private formationPoint(player: SimState, combatSpread = false): Vec3 {

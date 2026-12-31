@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { DEG, clamp, dot, length, normalize, qRotateInv, sub, type Quat, type Vec3 } from '../vec';
 import { K_OPTICAL, lineOfSight } from '../sensors/lineOfSight';
 import { spotTimeS } from '../ai/senses';
@@ -64,51 +65,35 @@ export interface WsoProfile {
   tialdLabel: string;
   hasBombBay: boolean;
   primaryRole: 'strike' | 'intercept';
+  rearVisualCapM?: number;
 }
 
-export function wsoProfileFor(aircraftId?: string | null, crewCount: 1 | 2 = 1): WsoProfile {
-  if (aircraftId === 'f-4j') {
+export function wsoProfileFor(aircraftId?: string | null, crewCount?: 1 | 2): WsoProfile {
+  const spec = registeredAircraftSpec(aircraftId);
+  const b = spec?.avionics?.backseat;
+  if (b) {
     return {
-      aircraftId: 'f-4j',
-      callsign: 'RIO',
-      accent: 'en-US',
-      menuTitle: 'RIO · F-4J PHANTOM II (AN/AWG-10)',
-      radarName: 'AN/AWG-10',
-      ecmName: 'ALQ-101',
-      tialdLabel: 'PAVE SPIKE',
-      hasBombBay: false,
-      primaryRole: 'intercept',
+      aircraftId: spec!.id,
+      ...b,
     };
   }
-  if (aircraftId === 'lightning-f6') {
-    return {
-      aircraftId: 'lightning-f6',
-      callsign: 'GCI',
-      accent: 'en-GB',
-      menuTitle: 'RAF GCI · LIGHTNING F.6 (AI.23B AIRPASS)',
-      radarName: 'AI.23B Airpass',
-      ecmName: 'ECM',
-      tialdLabel: 'NONE',
-      hasBombBay: false,
-      primaryRole: 'intercept',
-    };
-  }
-  if (aircraftId && !aircraftId.startsWith('tsr2')) {
-    // Any other aircraft: a mod, or one of ours that has no crewman of its own. Alone, the pilot hears the ground controller instead.
+  const effCrew = crewCount ?? spec?.avionics?.crewCount ?? 1;
+  if (aircraftId) {
     return {
       aircraftId,
-      callsign: crewCount === 2 ? 'WSO' : 'GCI',
+      callsign: effCrew === 2 ? 'WSO' : 'GCI',
       accent: 'en-GB',
-      menuTitle: crewCount === 2 ? 'WSO · RADAR AND DEFENCES' : 'GROUND CONTROL · RADAR AND DEFENCES',
-      radarName: 'Radar',
+      menuTitle: effCrew === 2 ? 'WSO · RADAR AND DEFENCES' : 'GROUND CONTROL · RADAR AND DEFENCES',
+      radarName: spec?.avionics?.radar?.name ?? 'Radar',
       ecmName: 'ECM',
       tialdLabel: 'POD',
-      hasBombBay: false,
-      primaryRole: 'intercept',
+      hasBombBay: Boolean(spec?.stations?.some((s) => s.kind === 'bay')),
+      primaryRole: spec?.role?.category === 'strike' ? 'strike' : 'intercept',
+      rearVisualCapM: 7_500,
     };
   }
   return {
-    aircraftId: aircraftId ?? 'tsr2',
+    aircraftId: 'tsr2',
     callsign: 'WSO',
     accent: 'en-GB',
     menuTitle: 'WSO · TSR-2 GR.4 NAV-ATTACK',
@@ -117,6 +102,7 @@ export function wsoProfileFor(aircraftId?: string | null, crewCount: 1 | 2 = 1):
     tialdLabel: 'TIALD',
     hasBombBay: true,
     primaryRole: 'strike',
+    rearVisualCapM: 4_500,
   };
 }
 
@@ -899,7 +885,7 @@ export class WsoDirector {
         const rel = relBearingAndRange(host, b.pos);
         const absBrg = Math.abs(rel.relBearingDeg);
         const isRear = absBrg > 115;
-        const baseCap = isRear ? (p.aircraftId === 'tsr2' ? 4_500 : 7_500) : 11_500;
+        const baseCap = isRear ? (p.rearVisualCapM ?? 7_500) : 11_500;
         if (rel.rangeM >= baseCap * 1.85) continue;
         if (opts.env.los && !lineOfSight(opts.env.los, host.pos, b.pos, { k: K_OPTICAL }).clear) continue;
         const visT = transmission(opts.env.air, host.pos, b.pos, 'visible').t;

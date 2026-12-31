@@ -2,7 +2,13 @@
   "schemaVersion": 1,
   "id": "hh-3e",
   "name": "Sikorsky HH-3E Jolly Green Giant",
-  "flyable": false,
+  "role": {
+    "category": "utility-helo",
+    "commandBranch": "usaf",
+    "defaultCallsign": "Jolly 1",
+    "gearLiftM": 1.5,
+    "parkedGearHeightM": 1.5
+  },
   "mass": {
     "emptyKg": 6051,
     "crewKg": 300,
@@ -915,7 +921,12 @@
         9.45,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "helicopter",
+      "scheme": "raf-camo",
+      "badge": "blue"
+    }
   },
   "provenance": [
     {
@@ -951,6 +962,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

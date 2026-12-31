@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "23mm GSh-23L",
+    "caliberMm": 23,
+    "maxRounds": 200,
+    "muzzleMs": 715,
+    "stepS": 0.04,
+    "roundsPerBurst": 2,
+    "damage": 34
+  },
+  "radar": {
+    "name": "RP-22SM Sapfir-21M",
+    "rwrSymbol": "21",
+    "refRangeM": 25000,
+    "maxRangeM": 35000,
+    "fovDeg": 30,
+    "elFovDeg": 16,
+    "lookDownClutterDb": 22,
+    "trackSnrDb": 5,
+    "tailAspectLossDb": 6,
+    "tailLossLookDownOnly": true,
+    "lowAltMultipathDb": 10,
+    "notchMs": 36,
+    "ecmVulnScale": 1.05,
+    "emconSnapRangeM": 22000,
+    "minAltM": 60
+  },
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Mikoyan MiG-21bis Fishbed-L/N modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

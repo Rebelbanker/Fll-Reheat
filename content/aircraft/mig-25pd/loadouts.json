@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        -3.2,
+        0.55
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 40,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        3.2,
+        0.55
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 40,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "rail-l",
+      "name": "Left outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.8,
+        -4.6,
+        0.5
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 20,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "rail-r",
+      "name": "Right outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.8,
+        4.6,
+        0.5
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 20,
+      "pylonDragAreaM2": 0.015
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "PVO High-Altitude Intercept",
+      "blurb": "Long-range SARH + R-60M self-defense rails for Mach 2.35+ barrier intercept.",
+      "stores": [
+        {
+          "station": "pylon-l",
+          "weapon": "r-24r"
+        },
+        {
+          "station": "pylon-r",
+          "weapon": "r-24r"
+        },
+        {
+          "station": "rail-l",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "r-60m"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published MiG-25PD geometry, R15BD-300 propulsion curves, and Foxbat/Foxhound envelope benchmarks."
+    }
+  ]
+}

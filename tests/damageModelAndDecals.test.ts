@@ -3,11 +3,11 @@ import { aircraftById } from '../src/data/aircraft';
 import { weaponLibrary } from '../src/data/weapons';
 import {
   Engagement,
-  MIG29_FIGHTER_SPEC,
   Rng,
   applyDirectHit,
   computeAirframeFx,
   createFighterAi,
+  fighterAiSpecFor,
   flatWorld,
   needsLimp,
   neutralInput,
@@ -31,7 +31,7 @@ describe('Damage Model (Wings/Controls, Engines/Thrust, Weapons Inop, 3D AAA/Exp
   const weapons = weaponLibrary();
   const world = flatWorld();
   const tsr2 = aircraftById('tsr2');
-  const f4j = aircraftById('f-4j');
+  const f15c = aircraftById('f-15c');
   const mig29Spec = aircraftById('mig-29');
 
   it('kills reheat below 55% engine capability and zeros thrust when player engine is destroyed', () => {
@@ -66,8 +66,9 @@ describe('Damage Model (Wings/Controls, Engines/Thrust, Weapons Inop, 3D AAA/Exp
     fxCtrlLoss.pitch = 0.35;
     fxCtrlLoss.dragM2 = 1.4;
 
-    const cleanAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
-    const hurtAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, MIG29_FIGHTER_SPEC, aircraftById('mig-29'));
+    const mig29Ai = fighterAiSpecFor('mig-29')!;
+    const cleanAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, mig29Ai, aircraftById('mig-29'));
+    const hurtAi = createFighterAi({ x: 0, y: 0, z: 5000 }, 0, 260, { x: 0, y: 0, z: 5000 }, false, mig29Ai, aircraftById('mig-29'));
 
     for (let i = 0; i < 80; i++) {
       const targetAtEast = { x: 4000, y: 2000, z: 5000 };
@@ -102,17 +103,17 @@ describe('Damage Model (Wings/Controls, Engines/Thrust, Weapons Inop, 3D AAA/Exp
     expect(Math.abs(hurtAi.headingRad)).toBeLessThan(Math.abs(cleanAi.headingRad));
 
     // Engagement integration: destroy both engines on AI MiG-29 -> zero thrust glide, loses reheat & IR hotspots
-    const sim = startAirborne(f4j, world, { x: 0, y: -30000, altitudeMslM: 5000, headingRad: 0, speedMs: 260, fuelKg: 4000 });
+    const sim = startAirborne(f15c, world, { x: 0, y: -30000, altitudeMslM: 5000, headingRad: 0, speedMs: 260, fuelKg: 4000 });
     const eng = new Engagement({
       env: CLEAR_ENV,
       player: sim.state,
-      playerSignatures: f4j.signatures ?? null,
+      playerSignatures: f15c.signatures ?? null,
       playerStoresRcsM2: 0,
       stores: [],
       groundAt: () => 0,
       hostileWeapons: weapons,
       hostilitiesOpen: true,
-      playerAircraftId: 'f-4j',
+      playerAircraftId: 'f-15c',
       seed: 19,
     });
     const mig = eng.addTarget(

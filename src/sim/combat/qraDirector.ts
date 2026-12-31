@@ -1,5 +1,6 @@
 import type { Rng } from '../battle/rng';
 import type { AircraftSpec } from '../aircraft';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import type { CountermeasureFit } from '../countermeasures';
 import { QRA_VISUAL_SCRAMBLE_RANGE_M } from '../ai/runwayOps';
 import { DEG, type Vec3 } from '../vec';
@@ -14,14 +15,19 @@ import type { GroundTarget, GroundTargetType } from './groundTargets';
 // monitors friendly radar tracks within scramble alert range, counts down a realistic 45-90 s alert delay,
 // removes surviving parked jets from ground targets, and spawns them on runway climbout.
 
-export const QRA_GROUND_TYPE_FOR_AIRCRAFT: Record<string, string> = {
-  'lightning-f6': 'qra-lightning',
-  'f-15c': 'qra-f15c',
-  'mig-23mld': 'qra-mig23',
-  'mig-29': 'qra-mig29',
-  'su-27s': 'qra-su27',
-  'mig-31': 'qra-mig31',
-};
+const qraGroundTypes = new Map<string, string>();
+
+export function registerQraGroundType(aircraftId: string, groundTypeId: string): void {
+  qraGroundTypes.set(aircraftId, groundTypeId);
+}
+
+export function unregisterQraGroundType(aircraftId: string): void {
+  qraGroundTypes.delete(aircraftId);
+}
+
+export function qraGroundTypeFor(aircraftId: string): string | undefined {
+  return qraGroundTypes.get(aircraftId) ?? registeredAircraftSpec(aircraftId)?.ai?.qraGroundTypeId;
+}
 
 export interface QraBaseConfig {
   airfieldId: string;
@@ -123,7 +129,7 @@ export class QraDirector {
     const spawned: GroundTarget[] = [];
     for (let i = 0; i < configs.length; i++) {
       const cfg = configs[i]!;
-      const typeId = QRA_GROUND_TYPE_FOR_AIRCRAFT[cfg.aircraftId];
+      const typeId = qraGroundTypeFor(cfg.aircraftId);
       const gt = typeId ? typeById.get(typeId) : undefined;
       if (!cfg.operational || cfg.count <= 0 || !gt) continue;
 

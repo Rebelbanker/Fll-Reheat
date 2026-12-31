@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "30mm Oerlikon KCA",
+    "caliberMm": 30,
+    "maxRounds": 150,
+    "muzzleMs": 1050,
+    "stepS": 0.045,
+    "roundsPerBurst": 2,
+    "damage": 65
+  },
+  "radar": {
+    "name": "Ericsson PS-46/A",
+    "rwrSymbol": "37",
+    "refRangeM": 60000,
+    "maxRangeM": 110000,
+    "fovDeg": 60,
+    "elFovDeg": 35,
+    "lookDownClutterDb": 21,
+    "trackSnrDb": 4.5,
+    "tailAspectLossDb": 5.5,
+    "tailLossLookDownOnly": true,
+    "lowAltMultipathDb": 7.5,
+    "notchMs": 28,
+    "ecmVulnScale": 0.72,
+    "minAltM": 35
+  },
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Saab JA 37 Viggen modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

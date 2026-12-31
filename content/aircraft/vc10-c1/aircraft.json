@@ -2,7 +2,13 @@
   "schemaVersion": 1,
   "id": "vc10-c1",
   "name": "Vickers VC10 C.1",
-  "flyable": false,
+  "role": {
+    "category": "transport",
+    "commandBranch": "raf",
+    "defaultCallsign": "Ascot 1",
+    "gearLiftM": 3.1,
+    "parkedGearHeightM": 3.3
+  },
   "mass": {
     "emptyKg": 66200,
     "crewKg": 500,
@@ -997,7 +1003,16 @@
         22.27,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "usaf-white",
+      "badge": "blue",
+      "tTail": true,
+      "rearEngines": true,
+      "sweptWing": true,
+      "fuselageRadiusM": 2.05
+    }
   },
   "provenance": [
     {
@@ -1033,6 +1048,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

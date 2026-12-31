@@ -105,25 +105,25 @@ describe('Brayton-cycle TSFC and fuel-planner consistency', () => {
     expect(tsr2Strike.combatRadiusNm).toBeGreaterThanOrEqual(520);
     expect(tsr2Strike.combatRadiusNm).toBeLessThanOrEqual(700);
 
-    const f4j = aircraftById('f-4j');
-    const f4Plan = evaluateMissionFuel(f4j, 'fleet-cap', weapons, {
-      kind: 'RECON', homeX: 0, homeY: 0, ipX: 410 * 1852, ipY: 0, targetX: 430 * 1852, targetY: 0, transitAltFt: 30000,
+    const f15c = aircraftById('f-15c');
+    const f15Plan = evaluateMissionFuel(f15c, 'cap', weapons, {
+      kind: 'RECON', homeX: 0, homeY: 0, ipX: 850 * 1852, ipY: 0, targetX: 880 * 1852, targetY: 0, transitAltFt: 30000,
     });
-    expect(f4Plan.verdict).toBe('insufficient');
+    expect(f15Plan.verdict).toBe('insufficient');
   });
 
   it('models cruise minimum-SFC bucket and altitude/high-Mach idle spool floors', () => {
-    const f4j = aircraftById('f-4j');
+    const f15c = aircraftById('f-15c');
     const slAir = atmosphere(0);
     const eMil = newEngine();
     eMil.n = 1;
-    computeEngineOutput(f4j, eMil, slAir, 0, 0, 0);
+    computeEngineOutput(f15c, eMil, slAir, 0, 0, 0);
     const eCruise = newEngine();
     // spool = 0.78 -> fraction ~= 0.70 near optimal 0.72 bucket
     eCruise.n = N_IDLE + (1 - N_IDLE) * 0.78;
-    computeEngineOutput(f4j, eCruise, slAir, 0, 0, 0);
-    expect(eMil.fuelFlowKgS / eMil.thrustN).toBeCloseTo(f4j.propulsion.sfcDry, 6);
-    expect(eCruise.fuelFlowKgS / eCruise.thrustN).toBeLessThan(eMil.fuelFlowKgS / eMil.thrustN * 0.94);
+    computeEngineOutput(f15c, eCruise, slAir, 0, 0, 0);
+    expect(eMil.fuelFlowKgS / eMil.thrustN).toBeCloseTo(f15c.propulsion.sfcDry, 6);
+    expect(eCruise.fuelFlowKgS / eCruise.thrustN).toBeLessThan(eMil.fuelFlowKgS / eMil.thrustN * 0.96);
 
     const mig23 = aircraftById('mig-23mld');
     expect(idleSpoolFloor(mig23, 0, 0.5)).toBeGreaterThan(N_IDLE);

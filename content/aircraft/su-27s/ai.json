@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 7.8,
+    "maxMach": 1.85,
+    "startFuelKg": 6800,
+    "bingoFuelKg": 1300,
+    "gciAlertRadiusM": 200000,
+    "maxLeashM": 175000,
+    "visualRangeM": 17000,
+    "doctrine": "sweep-intercept",
+    "patrolAltM": 6500,
+    "patrolMach": 0.75,
+    "interceptMach": [
+      0.95,
+      1.4
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 24,
+      "sideLookFactor": 0.95,
+      "visualReactionDelayS": 1.1,
+      "bellyBlindDeg": -22
+    },
+    "mixedSalvoDoctrine": true,
+    "preferSternConversion": true,
+    "missiles": 4,
+    "missileWeaponId": "r-73",
+    "bvrMissiles": 4,
+    "bvrWeaponId": "r-27r",
+    "bvrMinRangeM": 6000,
+    "bvrMaxRangeM": 30000,
+    "gunRounds": 150,
+    "gunMuzzleMs": 860,
+    "gunDamagePoints": 62
+  },
+  "style": {
+    "closeFight": "turn",
+    "prefers": {
+      "fighter": 0.65,
+      "highValue": 0.9,
+      "other": 1.1
+    },
+    "oddsLimit": 2.5,
+    "controlled": true,
+    "dashBurnKgS": 7,
+    "sweeps": true
+  },
+  "qraGroundTypeId": "qra-su27",
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Sukhoi Su-27S Flanker-B AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { makeTakeoffPilot, type TakeoffPilotLog } from '../demoPilot';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { attitudeFromEuler } from '../attitude';
 import { ControlInput, holdLoadFactor, neutralInput } from '../controls';
 import type { Simulation } from '../sim';
@@ -456,17 +457,15 @@ export interface AiBaseTrafficState {
 }
 
 export function gearLiftMForAircraft(aircraftId: string): number {
-  if (aircraftId === 'an-22') return 3.2;
-  if (aircraftId === 'c-141b' || aircraftId === 'il-76md' || aircraftId === 'vc10-c1' || aircraftId === 'e-3a') return 3.1;
-  if (aircraftId === 'c-130h' || aircraftId === 'an-12') return 2.5;
-  return 2.2;
+  return registeredAircraftSpec(aircraftId)?.role?.gearLiftM ?? 2.2;
 }
 
 export function baseTrafficSpeeds(aircraftId: string): { vApproachMs: number; vRotateMs: number; vClimbMs: number } {
-  if (aircraftId === 'c-141b' || aircraftId === 'il-76md' || aircraftId === 'vc10-c1') {
+  const cat = registeredAircraftSpec(aircraftId)?.role?.category;
+  if (cat === 'transport') {
     return { vApproachMs: 72, vRotateMs: 76, vClimbMs: 118 };
   }
-  if (aircraftId === 'c-130h' || aircraftId === 'an-12' || aircraftId === 'an-22') {
+  if (cat === 'turboprop-transport') {
     return { vApproachMs: 62, vRotateMs: 66, vClimbMs: 102 };
   }
   return { vApproachMs: 70, vRotateMs: 74, vClimbMs: 115 };

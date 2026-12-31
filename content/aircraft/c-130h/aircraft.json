@@ -2,7 +2,13 @@
   "schemaVersion": 1,
   "id": "c-130h",
   "name": "Lockheed C-130H Hercules",
-  "flyable": false,
+  "role": {
+    "category": "turboprop-transport",
+    "commandBranch": "raf",
+    "defaultCallsign": "Albert 1",
+    "gearLiftM": 2.5,
+    "parkedGearHeightM": 2.6
+  },
   "mass": {
     "emptyKg": 34400,
     "crewKg": 500,
@@ -1013,7 +1019,16 @@
         20.2,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "raf-camo",
+      "badge": "blue",
+      "turboprop": true,
+      "highWing": true,
+      "sweptWing": false,
+      "fuselageRadiusM": 2.05
+    }
   },
   "provenance": [
     {
@@ -1049,6 +1064,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

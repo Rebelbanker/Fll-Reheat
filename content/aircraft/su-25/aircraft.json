@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "su-25",
   "name": "Sukhoi Su-25 Frogfoot",
-  "flyable": false,
+  "role": {
+    "category": "strike",
+    "commandBranch": "army",
+    "natoReportingName": "Frogfoot-A",
+    "defaultCallsign": "Frogfoot 1",
+    "gearLiftM": 2.2,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 9800,
     "crewKg": 100,
@@ -46,16 +53,40 @@
     "alphaStallDeg": 22,
     "stallBlendDeg": 3,
     "cd0": [
-      [0, 0.0165],
-      [0.65, 0.0175],
-      [0.8, 0.026],
-      [0.92, 0.06],
-      [1.05, 0.095]
+      [
+        0,
+        0.0165
+      ],
+      [
+        0.65,
+        0.0175
+      ],
+      [
+        0.8,
+        0.026
+      ],
+      [
+        0.92,
+        0.06
+      ],
+      [
+        1.05,
+        0.095
+      ]
     ],
     "inducedK": [
-      [0, 0.072],
-      [0.7, 0.082],
-      [0.95, 0.18]
+      [
+        0,
+        0.072
+      ],
+      [
+        0.7,
+        0.082
+      ],
+      [
+        0.95,
+        0.18
+      ]
     ],
     "cdGear": 0.024,
     "flaps": [
@@ -920,7 +951,15 @@
         7.18,
         0.1
       ]
-    ]
+    ],
+    "smokyExhaust": true,
+    "procedural": {
+      "archetype": "subsonic-jet",
+      "scheme": "soviet-camo",
+      "badge": "red",
+      "sideEnginePods": true,
+      "fuselageRadiusM": 0.78
+    }
   },
   "provenance": [
     {
@@ -962,6 +1001,13 @@
       ],
       "status": "estimated",
       "note": "Su-25 Frogfoot (1986 post-Afghanistan standard) carried 8x ASO-2V 32-round blocks on engine nacelles/tailcone (256 cartridges total: 128 flares, 128 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

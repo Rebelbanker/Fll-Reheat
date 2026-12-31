@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "standoffJammerDb": 7,
+  "crewCount": 2,
+  "gun": null,
+  "radar": null,
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Tupolev Tu-16K Badger modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

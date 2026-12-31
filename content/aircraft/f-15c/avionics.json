@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "20mm M61A1 Vulcan",
+    "caliberMm": 20,
+    "maxRounds": 940,
+    "muzzleMs": 1050,
+    "stepS": 0.04,
+    "roundsPerBurst": 4,
+    "damage": 40
+  },
+  "radar": {
+    "name": "AN/APG-63",
+    "rwrSymbol": "15",
+    "refRangeM": 100000,
+    "maxRangeM": 160000,
+    "fovDeg": 60,
+    "elFovDeg": 55,
+    "lookDownClutterDb": 6.3,
+    "trackSnrDb": 3.9,
+    "tailAspectLossDb": 4,
+    "lowAltMultipathDb": 2.5,
+    "notchMs": 18,
+    "ecmVulnScale": 0.65,
+    "minAltM": 18,
+    "player": {
+      "supportedModes": [
+        "RWS",
+        "TWS",
+        "STT",
+        "OFF"
+      ],
+      "maxRangeIndex": 4,
+      "elGimbalDeg": 55,
+      "clutterLossDb": 5,
+      "dopplerGateMs": 18,
+      "seekerRefRangeM": 64000
+    }
+  },
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 McDonnell Douglas F-15C Eagle modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

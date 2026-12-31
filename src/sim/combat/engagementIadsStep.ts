@@ -1,12 +1,13 @@
 import { attitudeFromEuler, bodyAxes } from '../attitude';
 import type { AircraftSpec } from '../aircraft';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import type { CountermeasureFit } from '../countermeasures';
 import type { BattleEntity, BattleEnvironment } from '../battle/battlespace';
 import type { Rng } from '../battle/rng';
 import type { SensedObject } from '../sensors/observe';
 import { length, sub, type Vec3 } from '../vec';
 import type { CombatEvent, CombatTarget } from './engagementTypes';
-import { evaluateFighterRadar, MIG31_FIGHTER_SPEC } from './fighterAi';
+import { evaluateFighterRadar } from './fighterAi';
 import type { GroundTarget } from './groundTargets';
 import type { NatoAwacsUnit, NatoIads } from './natoIads';
 import type { NavalRadarNetwork, NavalTrackedAircraft } from './navalRadar';
@@ -78,14 +79,16 @@ export function stepEngagementIads(input: EngagementIadsStepInput): void {
   const redAwacs: Array<{ id: string; name: string; obj: SensedObject; alive: boolean }> = [];
   for (const t of targets) {
     if (!isAlive(t)) continue;
+    const tSpec = t.data.airframe ?? registeredAircraftSpec(t.data.id);
     if (t.team === 'red') {
       redAir.push({ id: t.id, name: t.data.name, isPlayer: false, obj: t.entity, alive: true });
-      if (t.data.id === 'tu-16k') {
-        redJammers.push({ id: t.id, pos: t.entity.pos, powerDb: 7 });
-      } else if (t.data.id === 'a-50') {
+      const jamDb = tSpec?.avionics?.standoffJammerDb;
+      if (jamDb && jamDb > 0) {
+        redJammers.push({ id: t.id, pos: t.entity.pos, powerDb: jamDb });
+      } else if (tSpec?.role?.category === 'awacs') {
         redAwacs.push({ id: t.id, name: t.data.name, obj: t.entity, alive: true });
       }
-    } else if (t.team === 'blue' && t.data.id === 'e-3a') {
+    } else if (t.team === 'blue' && tSpec?.role?.category === 'awacs') {
       natoAwacs.push({ id: t.id, name: t.data.name, obj: t.entity, alive: true });
     }
   }
@@ -156,8 +159,10 @@ export function stepFoxhoundRelay(
 
   for (const t of targets) {
     const ai = t.fighterAi;
-    if (t.team !== 'red' || t.data.id !== 'mig-31' || !isAlive(t) || !ai || (!ai.radarEmitting && !ai.radarLocked)) continue;
-    const radar = ai.spec.radar ?? MIG31_FIGHTER_SPEC.radar;
+    const tSpec = t.data.airframe ?? registeredAircraftSpec(t.data.id);
+    const relayCap = tSpec?.avionics?.gciRelayTracks ?? 0;
+    if (t.team !== 'red' || relayCap <= 0 || !isAlive(t) || !ai || (!ai.radarEmitting && !ai.radarLocked)) continue;
+    const radar = ai.spec.radar ?? tSpec?.avionics?.radar;
     if (!radar) continue;
     const q = attitudeFromEuler(ai.headingRad, ai.pitchRad, ai.bankRad);
     const fwd = bodyAxes(q).f;
@@ -183,7 +188,7 @@ export function stepFoxhoundRelay(
     }
     hits.sort((a, b) => Number(b.locked) - Number(a.locked) || b.snr - a.snr || a.rangeM - b.rangeM);
     const radarName = radar.name;
-    for (const h of hits.slice(0, 10)) {
+    for (const h of hits.slice(0, relayCap)) {
       iads.ingestAirborneTrack({
         sourceId: t.id,
         sourceName: t.data.name,

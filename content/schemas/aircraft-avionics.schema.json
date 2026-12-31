@@ -1,0 +1,136 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/aircraft-avionics.schema.json",
+  "title": "Aircraft modular avionics definition (avionics.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "hasRwr": { "type": "boolean" },
+    "hasTfr": { "type": "boolean" },
+    "jammerDb": { "type": "number", "exclusiveMinimum": 0, "maximum": 30 },
+    "standoffJammerDb": { "type": "number", "exclusiveMinimum": 0, "maximum": 30 },
+    "gciRelayTracks": { "type": "integer", "minimum": 1, "maximum": 32 },
+    "crewCount": { "enum": [1, 2] },
+    "radarProfileId": { "type": "string", "minLength": 1 },
+    "cockpitId": { "type": "string", "minLength": 1 },
+    "gun": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "caliberMm", "maxRounds", "muzzleMs", "stepS", "roundsPerBurst", "damage"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "caliberMm": { "type": "number", "exclusiveMinimum": 0 },
+            "maxRounds": { "type": "integer", "minimum": 1 },
+            "muzzleMs": { "type": "number", "exclusiveMinimum": 0 },
+            "stepS": { "type": "number", "exclusiveMinimum": 0 },
+            "roundsPerBurst": { "type": "integer", "minimum": 1 },
+            "damage": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      ]
+    },
+    "radar": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "rwrSymbol", "refRangeM", "maxRangeM", "fovDeg", "lookDownClutterDb", "trackSnrDb", "notchMs", "ecmVulnScale"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "rwrSymbol": { "type": "string", "minLength": 1 },
+            "refRangeM": { "type": "number", "exclusiveMinimum": 0 },
+            "maxRangeM": { "type": "number", "exclusiveMinimum": 0 },
+            "fovDeg": { "type": "number", "exclusiveMinimum": 0 },
+            "elFovDeg": { "type": "number", "exclusiveMinimum": 0 },
+            "lookDownClutterDb": { "type": "number", "minimum": 0 },
+            "lookDownLossDb": { "type": "number", "minimum": 0 },
+            "trackSnrDb": { "type": "number", "minimum": 0 },
+            "tailAspectLossDb": { "type": "number", "minimum": 0 },
+            "tailTrackSnrDb": { "type": "number", "minimum": 0 },
+            "tailLossLookDownOnly": { "type": "boolean" },
+            "lowAltMultipathDb": { "type": "number", "minimum": 0 },
+            "notchMs": { "type": "number", "minimum": 0 },
+            "ecmVulnScale": { "type": "number", "minimum": 0 },
+            "emconSnapRangeM": { "type": "number", "minimum": 0 },
+            "minAltM": { "type": "number", "minimum": 0 },
+            "player": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "supportedModes": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "enum": ["RWS", "TWS", "STT", "SEA", "GMTI", "OFF"] }
+                },
+                "maxRangeIndex": { "type": "integer", "minimum": 0, "maximum": 6 },
+                "elGimbalDeg": { "type": "number", "exclusiveMinimum": 0 },
+                "beamDeg": { "type": "number", "exclusiveMinimum": 0 },
+                "trackRateDegS": { "type": "number", "exclusiveMinimum": 0 },
+                "acquireSnr": { "type": "number", "exclusiveMinimum": 0 },
+                "loseSnr": { "type": "number", "exclusiveMinimum": 0 },
+                "clutterLossDb": { "type": "number", "minimum": 0 },
+                "dopplerGateMs": { "type": "number", "minimum": 0 },
+                "multipathAltM": { "type": "number", "minimum": 0 },
+                "seekerRefRangeM": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "irst": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "rearRangeM", "frontRangeM", "reheatMult", "fovDeg"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "rearRangeM": { "type": "number", "exclusiveMinimum": 0 },
+            "frontRangeM": { "type": "number", "exclusiveMinimum": 0 },
+            "reheatMult": { "type": "number", "exclusiveMinimum": 0 },
+            "fovDeg": { "type": "number", "exclusiveMinimum": 0 },
+            "minElDeg": { "type": "number" },
+            "lookDownClutterScale": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        }
+      ]
+    },
+    "searchEmitter": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["symbol", "maxRangeM"],
+          "properties": {
+            "symbol": { "type": "string", "minLength": 1 },
+            "maxRangeM": { "type": "number", "exclusiveMinimum": 0 },
+            "fovDeg": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      ]
+    },
+    "backseat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["callsign", "accent", "menuTitle", "radarName", "ecmName", "tialdLabel", "hasBombBay", "primaryRole"],
+      "properties": {
+        "callsign": { "enum": ["WSO", "RIO", "GCI"] },
+        "accent": { "enum": ["en-GB", "en-US"] },
+        "menuTitle": { "type": "string", "minLength": 1 },
+        "radarName": { "type": "string", "minLength": 1 },
+        "ecmName": { "type": "string", "minLength": 1 },
+        "tialdLabel": { "type": "string", "minLength": 1 },
+        "hasBombBay": { "type": "boolean" },
+        "primaryRole": { "enum": ["strike", "intercept"] },
+        "rearVisualCapM": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

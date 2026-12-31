@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Mesh } from 'three';
+import { aircraftById } from '../src/data/aircraft';
 import {
   makeLowMesh  ,
 } from '../src/render/unitLod';
@@ -10,7 +11,7 @@ import { groundContent } from '../src/data/ground';
 describe('unit distance levels (build U1)', () => {
   it('every aircraft and ground unit gets a one-draw-call low mesh with no more triangles than its model', () => {
     for (const id of ['mig-29', 'f-15c', 'tu-95', 'e-3a', 'mi-24v', 'tsr2']) {
-      const full = buildSimpleAircraftMesh(id)!.group;
+      const full = buildSimpleAircraftMesh(id, aircraftById(id))!.group;
       let tris = 0;
       full.traverse((o) => {
         const m = o as Mesh;

@@ -2,6 +2,7 @@
 
 A freeware, open-source, browser-based modern sim of 1986 Cold War air combat with an RAF fast-jets "what if" theme — the **BAC TSR-2** entered RAF service, and the North Atlantic turned hot. It is built to take drop-in Strike Fighters 2 aircraft mods (see [`mods/README.md`](mods/README.md)).
 
+- **FAQ, modding & AI aircraft skills**: See [`FAQ.md`](FAQ.md) and [`mods/README.md`](mods/README.md) for using the built-in `add-aircraft` / `add-expansion-pack` skills, modular SF2-inspired aircraft files, variant sharing, and drop-in mods.
 - **Aircrew manual**: Open [`tsr2manual.html`](tsr2manual.html) for the interactive TSR-2 GR.4 manual (systems, switch-by-switch cockpit diagrams, and key caps).
 - **Full key map**: See [`CONTROLS.md`](CONTROLS.md) for all 153 commands, browser remaps, and notes.
 
@@ -30,8 +31,8 @@ Double-click **`Play-Full-Reheat.html`** (about 80 MB) or launch **`Play-Full-Re
 
 ### Flyable aircraft, fleet & mods
 - **BAC TSR-2 GR.4**: Photoreal baked 3D cockpit with British dials, animated pilot legs and arms, wide-angle HUD, 3 MFDs (`ADI`, `TFR`, `HSI`, `ENG`, `MAP`, `RDR`, `HSD`), built-in ECM jammer, and AI WSO backseater.
-- The TSR-2 is the only flyable aircraft for now; others join when they are complete and polished.
-- **28 theater aircraft**, the rest flown by the computer, across NATO and Soviet OOBs (`tsr2`, `f-4j`, `f-15c`, `lightning-f6`, `sea-harrier`, `e-3a`, `p-3c`, `vc10-c1`, `c-130h`, `c-141b`, `hh-3e`, `mig-23mld`, `mig-29`, `mig-31`, `su-24m`, `su-25`, `su-27s`, `tu-16k`, `tu-22m3`, `tu-95`, `a-50`, `yak-38`, `an-12`, `an-22`, `il-76md`, `ka-27`, `mi-8`, `mi-24v`) plus drop-in mods ([`mods/README.md`](mods/README.md)).
+- The TSR-2 is the only flyable aircraft for now (**ADR-107**); others join when they are complete and polished.
+- **30 modular aircraft** (**25** active NATO/Soviet theater aircraft + **5** calibrated expansion fighters `f-14a`, `f-16a`, `ja-37`, `mig-21bis`, `mig-25pd`, using an SF2-inspired `aircraft.json` + `avionics.json` + `loadouts.json` + `ai.json` + `cockpit.json` split across `tsr2`, `f-15c`, `lightning-f6`, `e-3a`, `p-3c`, `vc10-c1`, `c-130h`, `c-141b`, `hh-3e`, `mig-23mld`, `mig-29`, `mig-31`, `su-25`, `su-27s`, `tu-16k`, `tu-22m3`, `tu-95`, `a-50`, `yak-38`, `an-12`, `an-22`, `il-76md`, `ka-27`, `mi-8`, `mi-24v`, plus the 5 expansion fighters) and drop-in mods ([`mods/README.md`](mods/README.md)).
 
 ### Flight physics, sensors & weapons
 - **100 Hz deterministic 6-DOF flight model**: Olympus 22R Brayton-cycle propulsion & SFC curves, blown flaps, slim-delta vortex lift, ground effect, transonic shock buffet, high-alpha departure/spin (guarded computer for keyboard, full-envelope for joystick), negative-G / push-pull pilot physiology, and terrain-following radar (`TFR`) with grazing-ray radar shadow and Ku-band rain attenuation.
@@ -69,12 +70,26 @@ Full 153-command layout: [`CONTROLS.md`](CONTROLS.md). Clickable cockpit control
 
 ---
 
+## Adding aircraft, mods & using AI skills (FAQ)
+
+See [`FAQ.md`](FAQ.md) for the full FAQ, SF2-inspired modular file table, and modder rules.
+
+- **Drop-in mods & SF2 `.INI` imports**: Put a JSON mod (`basedOn` + overrides) or a *Strike Fighters 2* `Objects/Aircraft/<Name>/` folder into `mods/` and load it from the start screen's **Mods** button — no build required ([`mods/README.md`](mods/README.md)).
+- **Built-in AI workflow skills (`.agents/skills/`)**:
+  - **Add or tune aircraft** ([`.agents/skills/add-aircraft/SKILL.md`](.agents/skills/add-aircraft/SKILL.md)): Ask your AI assistant *"Use `add-aircraft` to add `<aircraft>` from `content/reference/expansion-fighters.json`"* or *"Use `add-aircraft` to create an `<variant>` using `modules` / `basedOn`."* Zero engine `.ts` edits are required for Stage-1 AI/expansion aircraft.
+  - **Add theater expansion packs** ([`.agents/skills/add-expansion-pack/SKILL.md`](.agents/skills/add-expansion-pack/SKILL.md)): Plug in new theaters, `ScenarioPackageDoctrine` flight packages, and squadrons.
+  - **Verify visually** ([`.agents/skills/visual-qa/SKILL.md`](.agents/skills/visual-qa/SKILL.md)): Capture and inspect headless Chrome screenshots via `npm run visual-qa`.
+- **Audit flight performance & schemas**: Run `npx vite-node tools/lab/aircraft-audit.ts [id]` to check modular files, `provenance`, **ADR-004** countermeasures, **ADR-107** `"flyable"` rules, and flight-manual benchmarks (`SL Max`, `High M`, climb, sustained turn, range).
+
+---
+
 ## For developers
 
 ```bash
 npm install               # install dependencies
 npm run dev               # local Vite dev server
-npm run check             # tsc --noEmit && vitest run (61 files, 171 tests)
+npm run check             # tsc --noEmit && vitest run (62 files, 186 tests)
+npx vite-node tools/lab/aircraft-audit.ts   # audit modular aircraft files & performance
 npm run ship              # full verification + Vite build + Play-Full-Reheat.html pack
 npm run play              # production build + Play-Full-Reheat.html pack
 npm run wgsl-check        # validate WebGPU WGSL compilation & <=16 sampler budget

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 7.5,
+    "maxMach": 2.15,
+    "startFuelKg": 3500,
+    "bingoFuelKg": 850,
+    "gciAlertRadiusM": 165000,
+    "maxLeashM": 115000,
+    "visualRangeM": 14500,
+    "doctrine": "slash-intercept",
+    "patrolAltM": 5200,
+    "patrolMach": 0.75,
+    "interceptMach": [
+      0.95,
+      1.4
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 52,
+      "sideLookFactor": 0.72,
+      "visualReactionDelayS": 2.2,
+      "bellyBlindDeg": -16
+    },
+    "mixedSalvoDoctrine": true,
+    "preferSternConversion": true,
+    "missiles": 2,
+    "missileWeaponId": "r-60m",
+    "bvrMissiles": 2,
+    "bvrWeaponId": "r-24r",
+    "bvrMinRangeM": 5000,
+    "bvrMaxRangeM": 28000,
+    "gunRounds": 200,
+    "gunMuzzleMs": 715,
+    "gunDamagePoints": 34
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 2400,
+    "passes": 1,
+    "oddsLimit": 1,
+    "controlled": true,
+    "dashBurnKgS": 5.5
+  },
+  "qraGroundTypeId": "qra-mig23",
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-23MLD Flogger-K AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

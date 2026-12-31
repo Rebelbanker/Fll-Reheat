@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { DEG, clamp, dot, length, normalize, qRotateInv, scale, sub, type Vec3 } from '../vec';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import type { SensedObject, SensorEnvironment } from '../sensors/observe';
@@ -33,7 +34,8 @@ export function sovietBranchForGroundType(typeId: string): SovietBranch {
 
 /** Map any Soviet fighter aircraft ID to its owning aviation command branch. */
 export function sovietBranchForFighterId(aircraftId: string): SovietBranch {
-  if (aircraftId === 'yak-38') return 'vmf';
+  const b = registeredAircraftSpec(aircraftId)?.role?.commandBranch;
+  if (b === 'vmf' || b === 'army') return b;
   return 'pvo';
 }
 

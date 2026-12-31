@@ -2,7 +2,15 @@
   "schemaVersion": 1,
   "id": "yak-38",
   "name": "Yakovlev Yak-38M Forger",
-  "flyable": false,
+  "role": {
+    "category": "fighter",
+    "commandBranch": "vmf",
+    "natoReportingName": "Forger-A",
+    "defaultCallsign": "Forger 1",
+    "carrierBased": true,
+    "gearLiftM": 2.2,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 7385,
     "crewKg": 100,
@@ -46,17 +54,44 @@
     "alphaStallDeg": 15.5,
     "stallBlendDeg": 3,
     "cd0": [
-      [0, 0.022],
-      [0.65, 0.024],
-      [0.8, 0.034],
-      [0.88, 0.06],
-      [0.95, 0.105],
-      [1.05, 0.15]
+      [
+        0,
+        0.022
+      ],
+      [
+        0.65,
+        0.024
+      ],
+      [
+        0.8,
+        0.034
+      ],
+      [
+        0.88,
+        0.06
+      ],
+      [
+        0.95,
+        0.105
+      ],
+      [
+        1.05,
+        0.15
+      ]
     ],
     "inducedK": [
-      [0, 0.22],
-      [0.7, 0.25],
-      [0.95, 0.35]
+      [
+        0,
+        0.22
+      ],
+      [
+        0.7,
+        0.25
+      ],
+      [
+        0.95,
+        0.35
+      ]
     ],
     "cdGear": 0.024,
     "flaps": [
@@ -854,79 +889,16 @@
         3.66,
         0.1
       ]
-    ]
+    ],
+    "smokyExhaust": true,
+    "procedural": {
+      "archetype": "subsonic-jet",
+      "scheme": "soviet-navy-blue",
+      "badge": "red",
+      "vtolForger": true,
+      "fuselageRadiusM": 0.78
+    }
   },
-  "stations": [
-    {
-      "id": "pylon-lo",
-      "name": "Left outer wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -1.2,
-        -2.55,
-        0.25
-      ],
-      "maxKg": 500,
-      "pylonMassKg": 42,
-      "pylonDragAreaM2": 0.032
-    },
-    {
-      "id": "pylon-li",
-      "name": "Left inner wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -0.8,
-        -1.65,
-        0.28
-      ],
-      "maxKg": 500,
-      "pylonMassKg": 42,
-      "pylonDragAreaM2": 0.032
-    },
-    {
-      "id": "pylon-ri",
-      "name": "Right inner wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -0.8,
-        1.65,
-        0.28
-      ],
-      "maxKg": 500,
-      "pylonMassKg": 42,
-      "pylonDragAreaM2": 0.032
-    },
-    {
-      "id": "pylon-ro",
-      "name": "Right outer wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -1.2,
-        2.55,
-        0.25
-      ],
-      "maxKg": 500,
-      "pylonMassKg": 42,
-      "pylonDragAreaM2": 0.032
-    }
-  ],
-  "loadouts": [
-    {
-      "id": "cap",
-      "name": "Kiev Carrier CAP (2x R-60M)",
-      "blurb": "Two R-60M (AA-8 Aphid) short-range IR missiles for close-in fleet air defense.",
-      "stores": [
-        {
-          "station": "pylon-lo",
-          "weapon": "r-60m"
-        },
-        {
-          "station": "pylon-ro",
-          "weapon": "r-60m"
-        }
-      ]
-    }
-  ],
   "provenance": [
     {
       "fields": [
@@ -939,9 +911,7 @@
         "propulsion.engineCount",
         "propulsion.dryThrustSeaLevelN",
         "propulsion.reheatThrustSeaLevelN",
-        "limits.machMax",
-        "stations.*",
-        "loadouts.*"
+        "limits.machMax"
       ],
       "status": "cited",
       "note": "Yakovlev Yak-38M Forger published 1986 specs: length 16.37 m, span 7.32 m, clipped wing area 18.5 m2 (high ~540 kg/m2 combat wing loading), empty 7,385 kg, internal fuel 2,750 kg (short ~100-135 NM carrier CAP radius), single non-afterburning R-28V-300 lift-cruise engine (66.7 kN SL dry; 2x RD-38 lift jets used only for VTOL), subsonic max Mach ~0.88-0.92, 4 underwing pylons carrying 2x R-60M (AA-8 Aphid) IR missiles and UPK-23-250 23mm GSh-23L gunpods, no airborne intercept radar. Historical 1986 audit: neither Yak-38 nor Yak-38M carried chaff or flare dispensers."
@@ -970,6 +940,13 @@
       ],
       "status": "estimated",
       "note": "Tuned for AI flight (2026-12-04): fuel flow raised toward the short published range (500 to 680 km). The engine has no reheat, so both figures are the same. Sources: https://aerospaceweb.org/aircraft/fighter/yak38 and https://www.redstar.gr/en/russian-aerial-means/aircraft/yakovlev/yak-38-attack-aircraft-with-v-stol.html"
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

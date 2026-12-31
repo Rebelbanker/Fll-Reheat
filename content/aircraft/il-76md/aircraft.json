@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "il-76md",
   "name": "Ilyushin Il-76MD Candid",
-  "flyable": false,
+  "role": {
+    "category": "transport",
+    "commandBranch": "vvs",
+    "natoReportingName": "Candid-B",
+    "defaultCallsign": "Candid 1",
+    "gearLiftM": 3.1,
+    "parkedGearHeightM": 3.3
+  },
   "mass": {
     "emptyKg": 89000,
     "crewKg": 600,
@@ -997,7 +1004,16 @@
         25.25,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "soviet-light-grey",
+      "badge": "red",
+      "highWing": true,
+      "tTail": true,
+      "sweptWing": true,
+      "fuselageRadiusM": 2.4
+    }
   },
   "provenance": [
     {
@@ -1039,6 +1055,13 @@
       ],
       "status": "estimated",
       "note": "Il-76MD Candid-B military transport carried APP-50R 50mm countermeasure dispensers in rear fuselage/gear pods (192 rounds modeled: 96 flares, 96 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

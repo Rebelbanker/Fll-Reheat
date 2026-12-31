@@ -2,7 +2,15 @@
   "schemaVersion": 1,
   "id": "ka-27",
   "name": "Kamov Ka-27 Helix",
-  "flyable": false,
+  "role": {
+    "category": "utility-helo",
+    "commandBranch": "vmf",
+    "natoReportingName": "Helix-A",
+    "defaultCallsign": "Helix 1",
+    "carrierBased": true,
+    "gearLiftM": 1.5,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 6500,
     "crewKg": 300,
@@ -875,7 +883,13 @@
         7.95,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "helicopter",
+      "scheme": "soviet-navy-blue",
+      "badge": "red",
+      "coaxialRotor": true
+    }
   },
   "provenance": [
     {
@@ -910,6 +924,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

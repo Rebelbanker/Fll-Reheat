@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/aircraft-ai.schema.json",
+  "title": "Aircraft modular AI & tactical doctrine definition (ai.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "fighter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxG", "maxMach", "startFuelKg", "bingoFuelKg", "maxLeashM",
+        "visualRangeM", "missiles", "bvrMissiles", "gunRounds", "gunMuzzleMs", "gunDamagePoints"
+      ],
+      "properties": {
+        "maxG": { "type": "number", "exclusiveMinimum": 0 },
+        "maxMach": { "type": "number", "exclusiveMinimum": 0 },
+        "startFuelKg": { "type": "number", "exclusiveMinimum": 0 },
+        "bingoFuelKg": { "type": "number", "minimum": 0 },
+        "gciAlertRadiusM": { "type": "number", "exclusiveMinimum": 0 },
+        "maxLeashM": { "type": "number", "exclusiveMinimum": 0 },
+        "visualRangeM": { "type": "number", "exclusiveMinimum": 0 },
+        "doctrine": {
+          "enum": ["carrier-cap", "slash-intercept", "point-defense", "sweep-intercept", "bvr-barrier", "escort-bnz"]
+        },
+        "patrolAltM": { "type": "number", "minimum": 0 },
+        "patrolMach": { "type": "number", "exclusiveMinimum": 0 },
+        "interceptMach": {
+          "type": "array",
+          "items": { "type": "number", "exclusiveMinimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "cockpit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rearBlindHalfAngleDeg", "sideLookFactor", "visualReactionDelayS"],
+          "properties": {
+            "rearBlindHalfAngleDeg": { "type": "number", "minimum": 0, "maximum": 180 },
+            "sideLookFactor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1.5 },
+            "visualReactionDelayS": { "type": "number", "minimum": 0 },
+            "bellyBlindDeg": { "type": "number" },
+            "lookDownCamoFactor": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "crewVisualDwellScale": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }
+          }
+        },
+        "mixedSalvoDoctrine": { "type": "boolean" },
+        "preferSternConversion": { "type": "boolean" },
+        "missiles": { "type": "integer", "minimum": 0 },
+        "missileWeaponId": { "type": "string", "minLength": 1 },
+        "bvrMissiles": { "type": "integer", "minimum": 0 },
+        "bvrWeaponId": { "type": "string", "minLength": 1 },
+        "bvrMinRangeM": { "type": "number", "minimum": 0 },
+        "bvrMaxRangeM": { "type": "number", "minimum": 0 },
+        "gunRounds": { "type": "integer", "minimum": 0 },
+        "gunMuzzleMs": { "type": "number", "minimum": 0 },
+        "gunDamagePoints": { "type": "number", "minimum": 0 }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "closeFight": { "enum": ["turn", "slash", "standoff"] },
+        "breakAwayM": { "type": "number", "minimum": 0 },
+        "breakAwayS": { "type": "number", "minimum": 0 },
+        "passes": { "type": "number", "minimum": 1 },
+        "fuelMargin": { "type": "number", "exclusiveMinimum": 0 },
+        "prefers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fighter", "highValue", "other"],
+          "properties": {
+            "fighter": { "type": "number", "exclusiveMinimum": 0 },
+            "highValue": { "type": "number", "exclusiveMinimum": 0 },
+            "other": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "oddsLimit": { "type": "number", "exclusiveMinimum": 0 },
+        "bvrRangeFrac": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 },
+        "controlled": { "type": "boolean" },
+        "shelters": { "type": "boolean" },
+        "dashBurnKgS": { "type": "number", "exclusiveMinimum": 0 },
+        "sweeps": { "type": "boolean" },
+        "snapUp": { "type": "boolean" }
+      }
+    },
+    "qraGroundTypeId": { "type": "string", "minLength": 1 },
+    "alternatingPairBreak": { "type": "boolean" },
+    "friendlyInterceptWarning": { "type": "boolean" }
+  }
+}

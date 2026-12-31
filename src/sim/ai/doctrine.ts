@@ -1,5 +1,8 @@
+import type { AircraftAiStyleConfig } from '../aircraft';
+import { registeredAircraftSpec } from '../aircraftRegistry';
+
 // How each type fights, and how its side directs it (AI overhaul stage 3). Data only: the decisions are in decisions.ts.
-// Every figure is an estimate from the aircraft dossier's descriptions (claude/AI-AIRCRAFT-DOSSIER.md); none is a published number.
+// Loaded per aircraft from content/aircraft/<id>/ai.json (spec.ai.style), with optional runtime overrides.
 
 export interface FighterStyle {
   /** 'turn' stays and manoeuvres; 'slash' makes a pass and gets away; 'standoff' keeps its distance. */
@@ -34,35 +37,26 @@ const BASE: FighterStyle = {
   oddsLimit: 2, bvrRangeFrac: 1, controlled: false, shelters: false, dashBurnKgS: 5, sweeps: false, snapUp: false,
 };
 
-const style = (o: Partial<FighterStyle>): FighterStyle => ({ ...BASE, ...o });
+const toFighterStyle = (o?: AircraftAiStyleConfig): FighterStyle => ({ ...BASE, ...o });
 
-export const FIGHTER_STYLES: Record<string, FighterStyle> = {
-  // Fleet picket: eyes only, a short-range shot of opportunity, home to the ships.
-  'yak-38': style({ closeFight: 'slash', breakAwayM: 1200, passes: 2, fuelMargin: 1.15, oddsLimit: 1, controlled: true, shelters: true, dashBurnKgS: 2.5 }),
-  // One fast controller-led pass, missiles, extend.
-  'mig-23mld': style({ closeFight: 'slash', breakAwayM: 2400, passes: 1, oddsLimit: 1, controlled: true, dashBurnKgS: 5.5 }),
-  // Late launch, deadly close in, leaves early on fuel.
-  'mig-29': style({ closeFight: 'turn', fuelMargin: 1.3, bvrRangeFrac: 0.7, oddsLimit: 1.5, controlled: true, dashBurnKgS: 5 }),
-  // Sweeps ahead, long shots, clears the escorts, can stay.
-  'su-27': style({ closeFight: 'turn', prefers: { fighter: 0.65, highValue: 0.9, other: 1.1 }, oddsLimit: 2.5, controlled: true, dashBurnKgS: 7, sweeps: true }),
-  // High and far back: big and high targets, never dogfights.
-  'mig-31': style({ closeFight: 'standoff', breakAwayM: 9500, breakAwayS: 18, prefers: { fighter: 1.25, highValue: 0.55, other: 1 }, oddsLimit: 1, controlled: true, dashBurnKgS: 9 }),
-  // Needs vectors, one sprint and pass, home early.
-  'lightning-f6': style({ closeFight: 'slash', breakAwayM: 1600, passes: 1, fuelMargin: 1.25, prefers: { fighter: 0.85, highValue: 0.75, other: 1 }, oddsLimit: 3, dashBurnKgS: 6, snapUp: true }),
-  // Radar missiles first, then slash.
-  'f-4j': style({ closeFight: 'slash', breakAwayM: 2000, passes: 2, oddsLimit: 2, dashBurnKgS: 8 }),
-  // Sees and shoots first, and stays.
-  'f-15c': style({ closeFight: 'turn', prefers: { fighter: 0.7, highValue: 0.8, other: 1 }, oddsLimit: 3, dashBurnKgS: 8 }),
-  'sea-harrier': style({ closeFight: 'turn', fuelMargin: 1.15, oddsLimit: 1.5, dashBurnKgS: 3 }),
-  // Expansion pack fighter doctrines
-  'mig-25pd': style({ closeFight: 'standoff', breakAwayM: 8500, breakAwayS: 16, passes: 1, prefers: { fighter: 1.15, highValue: 0.6, other: 1 }, oddsLimit: 1, controlled: true, dashBurnKgS: 11 }),
-  'mig-21bis': style({ closeFight: 'slash', breakAwayM: 1800, passes: 2, fuelMargin: 1.25, oddsLimit: 1.5, controlled: true, dashBurnKgS: 4.5, snapUp: true }),
-  'f-16a': style({ closeFight: 'turn', prefers: { fighter: 0.7, highValue: 0.9, other: 1 }, oddsLimit: 2.5, dashBurnKgS: 5 }),
-  'ja-37': style({ closeFight: 'slash', breakAwayM: 2200, passes: 2, prefers: { fighter: 0.8, highValue: 0.8, other: 1 }, oddsLimit: 2, controlled: true, dashBurnKgS: 6 }),
-  'f-14a': style({ closeFight: 'standoff', breakAwayM: 7500, breakAwayS: 15, prefers: { fighter: 0.85, highValue: 0.65, other: 1 }, oddsLimit: 2.5, dashBurnKgS: 9 }),
-};
+const styleRegistry = new Map<string, FighterStyle>();
+
+export function registerFighterStyle(aircraftId: string, config?: AircraftAiStyleConfig): void {
+  styleRegistry.set(aircraftId, toFighterStyle(config));
+}
+
+export function unregisterFighterStyle(aircraftId: string): void {
+  styleRegistry.delete(aircraftId);
+}
 
 export function fighterStyle(aircraftId: string | undefined): FighterStyle {
   if (!aircraftId) return BASE;
-  return FIGHTER_STYLES[aircraftId] ?? FIGHTER_STYLES[Object.keys(FIGHTER_STYLES).find((k) => aircraftId.startsWith(k)) ?? ''] ?? BASE;
+  const direct = styleRegistry.get(aircraftId);
+  if (direct) return direct;
+  const fromSpec = registeredAircraftSpec(aircraftId)?.ai?.style;
+  if (fromSpec) return toFighterStyle(fromSpec);
+  for (const [k, v] of styleRegistry) {
+    if (aircraftId.startsWith(k) || k.startsWith(aircraftId)) return v;
+  }
+  return BASE;
 }

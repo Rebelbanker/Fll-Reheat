@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "lightning-f6",
   "name": "BAC Lightning F.6",
-  "flyable": false,
+  "role": {
+    "category": "fighter",
+    "commandBranch": "raf",
+    "defaultCallsign": "Cobra 1",
+    "blurb": "BAC Lightning F.6 RAF interceptor: twin stacked Avon 302R reheat engines, AI.23B Airpass radar, twin 30mm ADEN cannon, and two Red Top / AIM-9L missiles.",
+    "gearLiftM": 2.2,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 12591,
     "crewKg": 100,
@@ -58,20 +65,56 @@
     "alphaStallDeg": 19,
     "stallBlendDeg": 3.5,
     "cd0": [
-      [0, 0.02],
-      [0.7, 0.021],
-      [0.9, 0.025],
-      [1.05, 0.035],
-      [1.3, 0.039],
-      [1.8, 0.032],
-      [2.2, 0.0285]
+      [
+        0,
+        0.02
+      ],
+      [
+        0.7,
+        0.021
+      ],
+      [
+        0.9,
+        0.025
+      ],
+      [
+        1.05,
+        0.035
+      ],
+      [
+        1.3,
+        0.039
+      ],
+      [
+        1.8,
+        0.032
+      ],
+      [
+        2.2,
+        0.0285
+      ]
     ],
     "inducedK": [
-      [0, 0.25],
-      [0.8, 0.28],
-      [1.1, 0.3],
-      [1.6, 0.33],
-      [2.5, 0.36]
+      [
+        0,
+        0.25
+      ],
+      [
+        0.8,
+        0.28
+      ],
+      [
+        1.1,
+        0.3
+      ],
+      [
+        1.6,
+        0.33
+      ],
+      [
+        2.5,
+        0.36
+      ]
     ],
     "cdGear": 0.022,
     "flaps": [
@@ -238,14 +281,38 @@
       ]
     ],
     "thrustPerPtReheat": [
-      [0, 1],
-      [0.4, 0.94],
-      [0.8, 0.85],
-      [1, 0.78],
-      [1.5, 0.8],
-      [2, 0.88],
-      [2.2, 0.87],
-      [3, 0.82]
+      [
+        0,
+        1
+      ],
+      [
+        0.4,
+        0.94
+      ],
+      [
+        0.8,
+        0.85
+      ],
+      [
+        1,
+        0.78
+      ],
+      [
+        1.5,
+        0.8
+      ],
+      [
+        2,
+        0.88
+      ],
+      [
+        2.2,
+        0.87
+      ],
+      [
+        3,
+        0.82
+      ]
     ],
     "inletTempExponent": 1.4,
     "inletTempLapseMax": 1.25,
@@ -486,72 +553,6 @@
     "maxTouchdownSinkMs": 5.5,
     "maxGearSpeedMs": 135
   },
-  "stations": [
-    {
-      "id": "fus-l",
-      "name": "Left fuselage missile pylon",
-      "kind": "pylon",
-      "posM": [
-        2.2,
-        -0.85,
-        0.55
-      ],
-      "maxKg": 250,
-      "pylonMassKg": 18,
-      "pylonDragAreaM2": 0.012
-    },
-    {
-      "id": "fus-r",
-      "name": "Right fuselage missile pylon",
-      "kind": "pylon",
-      "posM": [
-        2.2,
-        0.85,
-        0.55
-      ],
-      "maxKg": 250,
-      "pylonMassKg": 18,
-      "pylonDragAreaM2": 0.012
-    }
-  ],
-  "loadouts": [
-    {
-      "id": "qra",
-      "name": "QRA Red Top Intercept",
-      "blurb": "Authentic RAF Binbrook QRA fit: 2× Hawker Siddeley Red Top bomber-killer IR missiles (31 kg warhead) + twin 30mm ADEN Mk.4 cannons (240 rounds).",
-      "stores": [
-        {
-          "station": "fus-l",
-          "weapon": "red-top"
-        },
-        {
-          "station": "fus-r",
-          "weapon": "red-top"
-        }
-      ]
-    },
-    {
-      "id": "escort-aim9l",
-      "name": "Escort AIM-9L War-Mod",
-      "blurb": "1986 war-emergency TSR-2 escort fit: 2× AIM-9L all-aspect Sidewinders + twin 30mm ADEN Mk.4 cannons (240 rounds).",
-      "stores": [
-        {
-          "station": "fus-l",
-          "weapon": "aim-9l"
-        },
-        {
-          "station": "fus-r",
-          "weapon": "aim-9l"
-        }
-      ]
-    },
-    {
-      "id": "clean",
-      "name": "Clean",
-      "blurb": "Clean airframe for maximum Mach 2 climb performance.",
-      "stores": []
-    }
-  ],
   "signatures": {
     "radar": {
       "tables": [
@@ -1045,7 +1046,12 @@
         5.31,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "stacked-delta",
+      "scheme": "raf-silver",
+      "badge": "red"
+    }
   },
   "provenance": [
     {
@@ -1077,8 +1083,6 @@
         "signatures.*",
         "damage.*",
         "visual.*",
-        "stations.*",
-        "loadouts.*",
         "countermeasures.*"
       ],
       "status": "estimated",
@@ -1090,6 +1094,13 @@
       ],
       "status": "cited",
       "note": "Rolls-Royce Avon Mk.302 sea-level static dry SFC 0.95 kg/kgf·h (0.0000269 kg/N/s), with subsonic ventral-tank drag tuned so internal range matches published figures."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

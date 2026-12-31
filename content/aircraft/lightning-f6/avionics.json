@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "30mm ADEN",
+    "caliberMm": 30,
+    "maxRounds": 240,
+    "muzzleMs": 790,
+    "stepS": 0.05,
+    "roundsPerBurst": 2,
+    "damage": 68
+  },
+  "radar": {
+    "name": "AI.23B Airpass",
+    "rwrSymbol": "AI",
+    "refRangeM": 28000,
+    "maxRangeM": 45000,
+    "fovDeg": 45,
+    "elFovDeg": 25,
+    "lookDownClutterDb": 21.1,
+    "trackSnrDb": 6.2,
+    "lowAltMultipathDb": 11,
+    "notchMs": 35,
+    "ecmVulnScale": 1,
+    "minAltM": 55,
+    "player": {
+      "supportedModes": [
+        "RWS",
+        "STT",
+        "OFF"
+      ],
+      "maxRangeIndex": 2,
+      "elGimbalDeg": 25,
+      "beamDeg": 4.5,
+      "trackRateDegS": 36,
+      "acquireSnr": 0.9,
+      "loseSnr": 0.45,
+      "clutterLossDb": 15,
+      "dopplerGateMs": 30,
+      "multipathAltM": 320,
+      "seekerRefRangeM": 18000
+    }
+  },
+  "irst": null,
+  "backseat": {
+    "callsign": "GCI",
+    "accent": "en-GB",
+    "menuTitle": "RAF GCI · LIGHTNING F.6 (AI.23B AIRPASS)",
+    "radarName": "AI.23B Airpass",
+    "ecmName": "ECM",
+    "tialdLabel": "NONE",
+    "hasBombBay": false,
+    "primaryRole": "intercept"
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 BAC Lightning F.6 modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

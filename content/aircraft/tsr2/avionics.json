@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "hasTfr": true,
+  "jammerDb": 9,
+  "crewCount": 2,
+  "gun": null,
+  "radar": {
+    "name": "Blue Vixen",
+    "rwrSymbol": "BV",
+    "refRangeM": 90000,
+    "maxRangeM": 185200,
+    "fovDeg": 60,
+    "elFovDeg": 35,
+    "lookDownClutterDb": 5.5,
+    "trackSnrDb": 4,
+    "notchMs": 26,
+    "ecmVulnScale": 0.65,
+    "minAltM": 15,
+    "player": {
+      "supportedModes": [
+        "RWS",
+        "TWS",
+        "STT",
+        "SEA",
+        "GMTI",
+        "OFF"
+      ],
+      "maxRangeIndex": 4,
+      "elGimbalDeg": 35,
+      "beamDeg": 3.5,
+      "trackRateDegS": 60,
+      "acquireSnr": 0.6,
+      "loseSnr": 0.3,
+      "clutterLossDb": 5.5,
+      "dopplerGateMs": 18,
+      "seekerRefRangeM": 52000
+    }
+  },
+  "irst": null,
+  "backseat": {
+    "callsign": "WSO",
+    "accent": "en-GB",
+    "menuTitle": "WSO · TSR-2 GR.4 NAV-ATTACK",
+    "radarName": "Blue Vixen",
+    "ecmName": "Jammer",
+    "tialdLabel": "TIALD",
+    "hasBombBay": true,
+    "primaryRole": "strike"
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 BAC TSR-2 modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

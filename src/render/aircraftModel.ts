@@ -491,26 +491,23 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   /** The small lamps: a bright point with a thin halo, so that the night exposure does not turn the glow into a solid ball. */
   const navGlow = makeGlowTex([[0, 1], [0.12, 0.5], [0.35, 0.12], [0.7, 0.02], [1, 0]]);
 
-  const isPhantom = spec.id === 'f-4j';
   const halfSpan = Math.max(4.5, (spec.geometry.spanM || 11.3) * 0.5);
   // Anchor wingtip navigation lights directly to spec.visual.wingtipM ([fwd, right, down] -> model [right, -down, -fwd])!
   const wt = spec.visual?.wingtipM;
   const portPos = wt?.[0]
     ? new Vector3(wt[0][1], -wt[0][2], -wt[0][0])
-    : new Vector3(-halfSpan, isPhantom ? -0.36 : -0.4, isPhantom ? 3.4 : 9.5);
+    : new Vector3(-halfSpan, -0.4, 9.5);
   const stbdPos = wt?.[1]
     ? new Vector3(wt[1][1], -wt[1][2], -wt[1][0])
-    : new Vector3(halfSpan, isPhantom ? -0.36 : -0.4, isPhantom ? 3.4 : 9.5);
+    : new Vector3(halfSpan, -0.4, 9.5);
   const finCrash = spec.gear.crashPoints.find((c) => c.name === 'fin');
-  const finTopY = finCrash ? -finCrash.posM[2] : (spec.visual?.topAboveCgM ?? (isPhantom ? 3.12 : 3.6));
-  const finTailZ = finCrash ? -finCrash.posM[0] : (isPhantom ? 8.35 : 14.3);
+  const finTopY = finCrash ? -finCrash.posM[2] : (spec.visual?.topAboveCgM ?? 3.6);
+  const finTailZ = finCrash ? -finCrash.posM[0] : 14.3;
   const bellyFwd = spec.gear.crashPoints.find((c) => c.name === 'belly forward');
-  const bellyY = bellyFwd ? -bellyFwd.posM[2] + 0.04 : (isPhantom ? -0.95 : -2.36);
+  const bellyY = bellyFwd ? -bellyFwd.posM[2] + 0.04 : -2.36;
 
-  // The red lamps of the TSR-2 sit on the skin of its model: the spine is 0.22 m above the centre of gravity there, the belly 2.4 m below.
-  const isTsr2 = spec.id === 'tsr2';
-  const dorsalY = isTsr2 ? 0.25 : isPhantom ? 1.12 : 1.32;
-  const ventralY = isTsr2 ? -2.43 : bellyY;
+  const dorsalY = spec.visual?.beaconDorsalM ?? 1.32;
+  const ventralY = spec.visual?.beaconVentralM ?? bellyY;
 
   const makeLightBeacon = (hex: string, pos: Vector3, spriteScale: number, bulbR = 0.09, name?: string) => {
     const glowTex = name ? navGlow : lampGlow;
@@ -538,8 +535,8 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   const portLight = makeLightBeacon('#ff2a24', portPos, 0.7, 0.05, 'nav-light-port');
   const stbdLight = makeLightBeacon('#28ff68', stbdPos, 0.7, 0.05, 'nav-light-stbd');
   const tailLight = makeLightBeacon('#f2f8ff', new Vector3(0, finTopY - 0.35, finTailZ + 0.35), 0.6, 0.045, 'nav-light-tail');
-  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, dorsalY, isPhantom ? 1.6 : 1.5), 0.9, 0.06, 'beacon-dorsal');
-  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, ventralY, isPhantom ? -2.2 : -2.5), 0.9, 0.06, 'beacon-ventral');
+  const dorsalStrobe = makeLightBeacon('#ff3b28', new Vector3(0, dorsalY, 1.5), 0.9, 0.06, 'beacon-dorsal');
+  const ventralStrobe = makeLightBeacon('#ff3b28', new Vector3(0, ventralY, -2.5), 0.9, 0.06, 'beacon-ventral');
   const finStrobe = makeLightBeacon('#ffffff', new Vector3(0, finTopY + 0.04, finTailZ - 0.15), 1.0, 0.05, 'strobe-fin');
   const strobePoint = new PointLight('#ff4030', 0, 18, 1.5);
   strobePoint.position.copy(dorsalStrobe.grp.position);

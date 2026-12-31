@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "in-l",
+      "name": "Left inner wing pylon (BD3-25)",
+      "kind": "pylon",
+      "posM": [
+        -0.2,
+        -2.1,
+        0.35
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 38,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "in-r",
+      "name": "Right inner wing pylon (BD3-25)",
+      "kind": "pylon",
+      "posM": [
+        -0.2,
+        2.1,
+        0.35
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 38,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "mid-l",
+      "name": "Left mid wing pylon (BD3-25)",
+      "kind": "pylon",
+      "posM": [
+        -0.35,
+        -3.3,
+        0.32
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 38,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "mid-r",
+      "name": "Right mid wing pylon (BD3-25)",
+      "kind": "pylon",
+      "posM": [
+        -0.35,
+        3.3,
+        0.32
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 38,
+      "pylonDragAreaM2": 0.025
+    },
+    {
+      "id": "out-l",
+      "name": "Left outer self-defense rail (APU-60)",
+      "kind": "pylon",
+      "posM": [
+        -0.55,
+        -5.6,
+        0.25
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "out-r",
+      "name": "Right outer self-defense rail (APU-60)",
+      "kind": "pylon",
+      "posM": [
+        -0.55,
+        5.6,
+        0.25
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cas",
+      "name": "Close Air Support (4x Bomb + 2x R-60M)",
+      "blurb": "Low-level battlefield strike load with four HE general-purpose bombs and twin R-60M self-defense IR missiles.",
+      "stores": [
+        {
+          "station": "in-l",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "in-r",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "mid-l",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "mid-r",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "out-l",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "out-r",
+          "weapon": "r-60m"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "1986 Sukhoi Su-25 Frogfoot authentic pylon stations and standard theater combat loadouts."
+    }
+  ]
+}

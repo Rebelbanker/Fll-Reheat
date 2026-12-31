@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 7.8,
+    "maxMach": 1.75,
+    "startFuelKg": 3300,
+    "bingoFuelKg": 850,
+    "gciAlertRadiusM": 175000,
+    "maxLeashM": 110000,
+    "visualRangeM": 16000,
+    "doctrine": "point-defense",
+    "patrolAltM": 5000,
+    "patrolMach": 0.72,
+    "interceptMach": [
+      0.95,
+      1.4
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 28,
+      "sideLookFactor": 0.9,
+      "visualReactionDelayS": 1.3,
+      "bellyBlindDeg": -22
+    },
+    "mixedSalvoDoctrine": true,
+    "preferSternConversion": true,
+    "missiles": 4,
+    "missileWeaponId": "r-73",
+    "bvrMissiles": 2,
+    "bvrWeaponId": "r-27r",
+    "bvrMinRangeM": 5500,
+    "bvrMaxRangeM": 26000,
+    "gunRounds": 150,
+    "gunMuzzleMs": 860,
+    "gunDamagePoints": 62
+  },
+  "style": {
+    "closeFight": "turn",
+    "fuelMargin": 1.3,
+    "bvrRangeFrac": 0.7,
+    "oddsLimit": 1.5,
+    "controlled": true,
+    "dashBurnKgS": 5
+  },
+  "qraGroundTypeId": "qra-mig29",
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-29 (9.12) Fulcrum-A AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

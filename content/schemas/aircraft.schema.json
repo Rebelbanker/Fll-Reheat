@@ -65,6 +65,45 @@
       "type": "boolean",
       "description": "True: the player can pick it on the start screen. False or left out: only the computer flies it. Aircraft in a mod are always on offer."
     },
+    "role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category"],
+      "properties": {
+        "category": {
+          "enum": [
+            "fighter", "strike", "bomber", "supersonic-bomber", "transport",
+            "turboprop-transport", "awacs", "patrol", "ew", "attack-helo", "utility-helo"
+          ]
+        },
+        "commandBranch": {
+          "enum": ["pvo", "vvs", "vmf", "army", "raf", "usaf", "usn", "usmc", "nato"]
+        },
+        "natoReportingName": { "type": "string", "minLength": 1 },
+        "defaultCallsign": { "type": "string", "minLength": 1 },
+        "blurb": { "type": "string" },
+        "notInCampaign": { "type": "boolean" },
+        "carrierBased": { "type": "boolean" },
+        "lowLevelStrike": { "type": "boolean" },
+        "bayAuxFuelKg": { "type": "number", "minimum": 0 },
+        "jettisonOnBounce": { "type": "boolean" },
+        "highValue": { "type": "boolean" },
+        "heavyNoJink": { "type": "boolean" },
+        "hvaRetrogradeM": { "type": "number", "exclusiveMinimum": 0 },
+        "gearLiftM": { "type": "number", "exclusiveMinimum": 0 },
+        "parkedGearHeightM": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "avionics": { "type": "string", "minLength": 1 },
+        "loadouts": { "type": "string", "minLength": 1 },
+        "ai": { "type": "string", "minLength": 1 },
+        "cockpit": { "type": "string", "minLength": 1 }
+      }
+    },
     "name": {
       "type": "string",
       "minLength": 1
@@ -1080,6 +1119,56 @@
               "description": "Radius at the rear end, metres."
             }
           }
+        },
+        "smokyExhaust": { "type": "boolean" },
+        "beaconDorsalM": { "type": "number" },
+        "beaconVentralM": { "type": "number" },
+        "procedural": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["archetype"],
+          "properties": {
+            "archetype": {
+              "enum": [
+                "stacked-delta", "twin-fin-fighter", "single-fin-fighter",
+                "swing-wing", "subsonic-jet", "transport-awacs", "helicopter"
+              ]
+            },
+            "scheme": {
+              "enum": [
+                "raf-grey", "raf-camo", "raf-silver", "usaf-grey", "usaf-white",
+                "navy-grey", "soviet-blue-grey", "soviet-light-grey", "soviet-white",
+                "soviet-camo", "soviet-navy-blue"
+              ]
+            },
+            "badge": { "enum": ["red", "blue", "yellow"] },
+            "wideFuselage": { "type": "boolean" },
+            "longCanopy": { "type": "boolean" },
+            "nacelleOffsetM": { "type": "number", "minimum": 0 },
+            "largeNozzle": { "type": "boolean" },
+            "sweptWing": { "type": "boolean" },
+            "cantedFins": { "type": "boolean" },
+            "canards": { "type": "boolean" },
+            "chinIntake": { "type": "boolean" },
+            "noseShockCone": { "type": "boolean" },
+            "ventralFin": { "type": "boolean" },
+            "heavyBomber": { "type": "boolean" },
+            "sideEnginePods": { "type": "boolean" },
+            "wingRootPods": { "type": "boolean" },
+            "vtolHarrier": { "type": "boolean" },
+            "vtolForger": { "type": "boolean" },
+            "fuselageRadiusM": { "type": "number", "exclusiveMinimum": 0 },
+            "turboprop": { "type": "boolean" },
+            "contraProp": { "type": "boolean" },
+            "highWing": { "type": "boolean" },
+            "tTail": { "type": "boolean" },
+            "rearEngines": { "type": "boolean" },
+            "twinTailFins": { "type": "boolean" },
+            "madBoom": { "type": "boolean" },
+            "awacsDome": { "type": "boolean" },
+            "gunship": { "type": "boolean" },
+            "coaxialRotor": { "type": "boolean" }
+          }
         }
       }
     },
@@ -1122,48 +1211,13 @@
       "$ref": "https://full-reheat.example/schemas/damage.schema.json"
     },
     "avionics": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "hasRwr": {
-          "type": "boolean"
-        },
-        "jammerDb": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 30
-        },
-        "crewCount": {
-          "enum": [1, 2]
-        },
-        "radarProfileId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "cockpitId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "gun": {
-          "oneOf": [
-            { "type": "null" },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["name", "caliberMm", "maxRounds", "muzzleMs", "stepS", "roundsPerBurst", "damage"],
-              "properties": {
-                "name": { "type": "string", "minLength": 1 },
-                "caliberMm": { "$ref": "#/$defs/pos" },
-                "maxRounds": { "type": "integer", "minimum": 1 },
-                "muzzleMs": { "$ref": "#/$defs/pos" },
-                "stepS": { "$ref": "#/$defs/pos" },
-                "roundsPerBurst": { "type": "integer", "minimum": 1 },
-                "damage": { "$ref": "#/$defs/pos" }
-              }
-            }
-          ]
-        }
-      }
+      "$ref": "https://full-reheat.example/schemas/aircraft-avionics.schema.json"
+    },
+    "ai": {
+      "$ref": "https://full-reheat.example/schemas/aircraft-ai.schema.json"
+    },
+    "cockpit": {
+      "$ref": "https://full-reheat.example/schemas/aircraft-cockpit.schema.json"
     }
   }
 }

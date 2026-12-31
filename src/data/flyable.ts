@@ -62,14 +62,11 @@ function defaultLoadouts(spec: AircraftSpec, stations: StationSpec[]): LoadoutSp
   return out;
 }
 
-const STANDARD_AVIONICS: AircraftAvionicsSpec = { hasRwr: true, crewCount: 1, radarProfileId: 'f-4j', cockpitId: 'standard' };
-
-/** Aircraft that already have everything of their own, their cockpit included. */
-const COMPLETE = new Set(['tsr2', 'f-4j', 'lightning-f6']);
+const STANDARD_AVIONICS: AircraftAvionicsSpec = { hasRwr: true, crewCount: 1, cockpitId: 'standard' };
 
 /** The aircraft with everything a pilot needs. Returns the same object when nothing is missing. */
 export function makeFlyable(spec: AircraftSpec): AircraftSpec {
-  if (COMPLETE.has(spec.id)) return spec;
+  if (spec.flyable && spec.visual?.cockpitEyeM && spec.stations && spec.loadouts && spec.avionics) return spec;
   const visual = spec.visual ?? defaultVisual(spec);
   const stations = spec.stations ?? defaultStations(spec);
   const half = round(spec.geometry.spanM / 2);

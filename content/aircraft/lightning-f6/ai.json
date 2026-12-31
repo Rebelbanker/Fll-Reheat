@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 6.5,
+    "maxMach": 2.05,
+    "startFuelKg": 4200,
+    "bingoFuelKg": 1150,
+    "gciAlertRadiusM": 185000,
+    "maxLeashM": 140000,
+    "visualRangeM": 18500,
+    "doctrine": "escort-bnz",
+    "patrolAltM": 7500,
+    "patrolMach": 0.85,
+    "interceptMach": [
+      0.95,
+      1.4
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 32,
+      "sideLookFactor": 0.88,
+      "visualReactionDelayS": 0.9,
+      "bellyBlindDeg": -17
+    },
+    "missiles": 2,
+    "missileWeaponId": "red-top",
+    "bvrMissiles": 0,
+    "gunRounds": 240,
+    "gunMuzzleMs": 790,
+    "gunDamagePoints": 68
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 1600,
+    "passes": 1,
+    "fuelMargin": 1.25,
+    "prefers": {
+      "fighter": 0.85,
+      "highValue": 0.75,
+      "other": 1
+    },
+    "oddsLimit": 3,
+    "dashBurnKgS": 6,
+    "snapUp": true
+  },
+  "qraGroundTypeId": "qra-lightning",
+  "alternatingPairBreak": true,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 BAC Lightning F.6 AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

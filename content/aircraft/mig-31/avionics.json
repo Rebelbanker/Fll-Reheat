@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "gciRelayTracks": 10,
+  "crewCount": 2,
+  "gun": {
+    "name": "23mm GSh-6-23",
+    "caliberMm": 23,
+    "maxRounds": 260,
+    "muzzleMs": 860,
+    "stepS": 0.03,
+    "roundsPerBurst": 4,
+    "damage": 34
+  },
+  "radar": {
+    "name": "RP-31 Zaslon PESA",
+    "rwrSymbol": "31",
+    "refRangeM": 140000,
+    "maxRangeM": 200000,
+    "fovDeg": 70,
+    "elFovDeg": 45,
+    "lookDownClutterDb": 15.5,
+    "trackSnrDb": 5.5,
+    "tailAspectLossDb": 6,
+    "lowAltMultipathDb": 4.5,
+    "notchMs": 22,
+    "ecmVulnScale": 0.7,
+    "emconSnapRangeM": 0,
+    "minAltM": 18
+  },
+  "irst": {
+    "name": "8TP IRST",
+    "rearRangeM": 35000,
+    "frontRangeM": 10000,
+    "reheatMult": 1.8,
+    "fovDeg": 60,
+    "minElDeg": -15,
+    "lookDownClutterScale": 0.5
+  },
+  "backseat": {
+    "callsign": "WSO",
+    "accent": "en-GB",
+    "menuTitle": "NAV · MIG-31 FOXHOUND (RP-31 ZASLON)",
+    "radarName": "RP-31 Zaslon",
+    "ecmName": "ECM",
+    "tialdLabel": "8TP",
+    "hasBombBay": false,
+    "primaryRole": "intercept",
+    "rearVisualCapM": 8500
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Mikoyan MiG-31 Foxhound modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

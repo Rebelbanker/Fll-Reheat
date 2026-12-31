@@ -84,7 +84,7 @@ function skipOutbound(mission: GeneratedMission, now: number, ctx: BomberCommand
   const { eng, tfr, flash } = ctx;
   const sim = ctx.getSim();
   if (skipWaiting === sim) return;
-  const low = ctx.spec.id === 'tsr2';
+  const low = Boolean(ctx.spec.role?.lowLevelStrike);
   const target = { x: mission.targetX, y: mission.targetY };
   const arrival = chooseSkipArrival({
     from: { x: sim.state.pos.x, y: sim.state.pos.y },

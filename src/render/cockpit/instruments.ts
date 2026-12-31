@@ -130,7 +130,7 @@ export class InstrumentAtlas {
     const warn = this.lights.some((l) => l.on && l.level === 'warning') || anyFire || rwrLaunch;
     region('mwarn', (w, h) => this.lamp(w, h, ['MASTER', 'WARNING'], '#ff3a2a', c.now < this.lampTestUntil || (warn && Math.floor(c.now / 300) % 2 === 0)));
     region('aoaidx', (w, h) => this.aoaIndexer(c, w, h));
-    region('firel', (w, h) => this.lamp(w, h, [c.spec.id === 'tsr2' ? 'ENG FIRE' : 'L FIRE'], '#ff3a2a', fireFlash || c.now < this.lampTestUntil));
+    region('firel', (w, h) => this.lamp(w, h, [c.spec.cockpit?.fireLampLabel ?? 'L FIRE'], '#ff3a2a', fireFlash || c.now < this.lampTestUntil));
     region('firer', (w, h) => this.lamp(w, h, ['R FIRE'], '#ff3a2a', fireFlash || c.now < this.lampTestUntil));
     this.texture.needsUpdate = true;
   }
@@ -516,7 +516,7 @@ export class InstrumentAtlas {
     const tfrFlyUp = b?.tfr.mode === 'flyup';
     const bayOpen = Boolean(b && (b.bayDoor > 0.05 || b.bayCommand === 'open'));
     const blcOn = c.s.flapPos >= 0.4 && c.s.engines.some((e) => e.thrustN > 2000);
-    const isTsr2 = c.spec.id === 'tsr2';
+    const hasTfr = Boolean(c.spec.avionics?.hasTfr);
     const icingSev = c.s.data.icingSeverity;
     const fault = (id: string): boolean => Boolean(c.systems?.faults.has(id));
     const test = c.now < this.lampTestUntil;
@@ -524,7 +524,7 @@ export class InstrumentAtlas {
     const tiles: Array<{ label: string; on: boolean; tone: 'red' | 'amber' | 'green'; blink?: boolean }> = [
       { label: 'FIRE', on: Boolean(b?.anyFire), tone: 'red', blink: true },
       { label: rwrLaunch ? 'MISSILE' : 'RWR LOCK', on: rwrLock, tone: 'red', blink: rwrLaunch },
-      isTsr2
+      hasTfr
         ? { label: tfrFlyUp ? 'FLY UP' : 'TFR OFF', on: tfrFlyUp || tfrOffLow, tone: tfrFlyUp ? 'red' : 'amber', blink: tfrFlyUp }
         : { label: 'ECM JAM', on: Boolean(c.avionicsData?.rwr.ecmOn), tone: 'amber' },
       { label: 'L ENGINE', on: fault('eng_l'), tone: 'red' },
@@ -538,7 +538,7 @@ export class InstrumentAtlas {
       icingSev > 0.08
         ? { label: 'ICE', on: true, tone: icingSev > 0.45 ? 'red' : 'amber', blink: icingSev > 0.45 }
         : { label: 'ICE PROT', on: Boolean(c.systems?.iceProtection), tone: 'green' },
-      isTsr2
+      (c.spec.avionics?.backseat?.hasBombBay ?? Boolean(c.spec.stations?.some((s) => s.kind === 'bay')))
         ? { label: c.weaponDamage?.bayJammed ? 'BAY JAM' : 'BAY OPEN', on: bayOpen || Boolean(c.weaponDamage?.bayJammed), tone: c.weaponDamage?.bayJammed ? 'red' : 'amber' }
         : { label: 'RADAR STT', on: c.avionicsData?.radar.mode === 'STT', tone: 'green' },
       c.weaponDamage?.fireControlInop

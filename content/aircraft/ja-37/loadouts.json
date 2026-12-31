@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -1,
+        -2.1,
+        0.45
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 35,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -1,
+        2.1,
+        0.45
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 35,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "rail-l",
+      "name": "Left outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        -3.2,
+        0.45
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rail-r",
+      "name": "Right outer rail",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        3.2,
+        0.45
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 15,
+      "pylonDragAreaM2": 0.01
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Nordic Air Defense CAP",
+      "blurb": "RB 71 (Skyflash) + RB 74 (AIM-9L) for Baltic/North Atlantic air policing.",
+      "stores": [
+        {
+          "station": "pylon-l",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "pylon-r",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "rail-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Expansion fighter flight model scaled from published JA 37 Viggen dimensions, RM8B propulsion curves, and Viggen comparative STR benchmarks."
+    }
+  ]
+}

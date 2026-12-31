@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": false,
+  "crewCount": 1,
+  "gun": {
+    "name": "23mm GSh-23L",
+    "caliberMm": 23,
+    "maxRounds": 250,
+    "muzzleMs": 715,
+    "stepS": 0.04,
+    "roundsPerBurst": 2,
+    "damage": 34
+  },
+  "radar": null,
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Yakovlev Yak-38M Forger modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

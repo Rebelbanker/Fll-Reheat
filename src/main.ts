@@ -377,12 +377,12 @@ async function boot(): Promise<void> {
   // Where the flight starts: on the runway, over a free-flight start place (`at=<place>`), or in-flight short of the campaign objective, out of missile range (`at=ip`).
   const roughGroundAt = (x: number, y: number): number => loadedWorld?.heights.heightAt(x, y) ?? 0;
   const airPlace = resolveAirStartPlace(mission, activeMission, homeAirfield, Boolean(loadedWorld), {
-    low: spec.id === 'tsr2',
+    low: Boolean(spec.role?.lowLevelStrike),
     missiles: mission.start === 'ip' && activeCampaign?.hostilitiesOpen ? missileReach(spawnCampaignWorldTargets(activeCampaign, roughGroundAt, groundContent().types)) : [],
     groundAt: roughGroundAt,
   });
-  /** The TSR-2's start near the objective: at 200 ft, with terrain following flying it when the flight assist is there to let it. */
-  const lowStart = Boolean(activeMission && mission.start === 'ip' && spec.id === 'tsr2');
+  /** Low-level strike start near the objective: at 200 ft, with terrain following flying it when flight assist is on. */
+  const lowStart = Boolean(activeMission && mission.start === 'ip' && spec.role?.lowLevelStrike);
   const startX = airPlace ? airPlace.x : homeAirfield.x;
   const startY = airPlace ? airPlace.y : homeAirfield.y;
   let world: World;
@@ -779,9 +779,9 @@ async function boot(): Promise<void> {
   const eyeM = spec.visual?.cockpitEyeM;
   // The TSR-2 GR.4's cockpit is a Blender model that has to be loaded first; the others are built in code.
   const layout = cockpitLayoutFor(spec);
-  if (eyeM && layout === 'gr4') await preloadGr4Cockpit(renderer.getMaxAnisotropy());
-  const cockpit = eyeM && (layout !== 'gr4' || gr4CockpitReady())
-    ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap: envRt.texture, maxAnisotropy: renderer.getMaxAnisotropy(), layout })
+  if (eyeM) await preloadGr4Cockpit(renderer.getMaxAnisotropy());
+  const cockpit = eyeM && gr4CockpitReady()
+    ? new CockpitView({ fwd: eyeM[0], right: eyeM[1], down: eyeM[2] }, { envMap: envRt.texture, maxAnisotropy: renderer.getMaxAnisotropy(), layout, spec })
     : null;
   cockpit?.setAspect(window.innerWidth / window.innerHeight);
   const requested = params.get('cam') as CameraMode | null;
@@ -1070,7 +1070,7 @@ async function boot(): Promise<void> {
     const groundAt = (x: number, y: number): number => world.groundHeight(x, y);
     const altitudeMslM = lowStart ? lowArrivalAltitudeM(groundAt, p, (p.headingDeg * Math.PI) / 180, allowAssist) : startAltitudeMslM(groundAt, p, aglFt);
     const rawKt = lowStart ? LOW_ARRIVAL_MS / KT_MS : isCampaignIp ? 435 : startSpeedKt(aglFt);
-    const speedKt = spec.id === 'tsr2' ? rawKt : Math.min(rawKt, Math.max(85, spec.limits.vmoKias * 0.72));
+    const speedKt = spec.role?.lowLevelStrike ? rawKt : Math.min(rawKt, Math.max(85, spec.limits.vmoKias * 0.72));
     // Honest unrefueled IP fuel (NO tankers!): deduct real cruise burn from Keflavík to the IP!
     const startFuelKg = isCampaignIp
       ? Math.max(
@@ -2109,12 +2109,12 @@ async function boot(): Promise<void> {
     const rwyFrame = runwayFrame(mainRunway);
     const activeGciSites = computeActiveNatoGci();
     const jammers = eng.targets
-      .filter((t) => t.team === 'red' && t.data.id === 'tu-16k' && !t.down && !t.fall && !(t.damage?.destroyed ?? false))
-      .map((t) => ({ id: t.id, pos: t.entity.pos, powerDb: 7 }));
+      .filter((t) => t.team === 'red' && !t.down && !t.fall && !(t.damage?.destroyed ?? false) && ((t.data.airframe ?? aircraftLibrary().get(t.data.id))?.avionics?.standoffJammerDb ?? 0) > 0)
+      .map((t) => ({ id: t.id, pos: t.entity.pos, powerDb: (t.data.airframe ?? aircraftLibrary().get(t.data.id))?.avionics?.standoffJammerDb ?? 7 }));
     return {
       timeS: sim.state.time,
       dt: dtS,
-      playerCallsign: spec.id === 'f-4j' ? 'Devil 1' : spec.id === 'lightning-f6' ? 'Lightning 1' : 'Vulcan 1',
+      playerCallsign: spec.role?.defaultCallsign ?? 'Vulcan 1',
       playerPos: sim.state.pos,
       playerVel: sim.state.vel,
       playerWeightOnWheels: sim.state.data.weightOnWheels,
@@ -2944,7 +2944,7 @@ async function boot(): Promise<void> {
         || eng.targets.some((t) => t.team === 'red' && !t.down && !t.fall && Math.hypot(t.entity.pos.x - sim.state.pos.x, t.entity.pos.y - sim.state.pos.y) < 18_000);
       const homeOcc = eng.atc.occupantOf(homeAirfield.id, sim.state.time);
       const occTarget = homeOcc ? eng.targets.find((t) => t.id === homeOcc.actorId) : undefined;
-      const awacsAlive = eng.targets.some((t) => t.team === 'blue' && t.data.id === 'e-3a' && !t.down && !t.fall && !t.landed);
+      const awacsAlive = eng.targets.some((t) => t.team === 'blue' && !t.down && !t.fall && !t.landed && (t.data.airframe ?? aircraftLibrary().get(t.data.id))?.role?.category === 'awacs');
       const liveFlights = eng.targets
         .filter((t) => !t.down && !t.fall && !t.landed && t.id !== WINGMAN)
         .map((t) => ({
@@ -2965,7 +2965,7 @@ async function boot(): Promise<void> {
       watchSky();
       radioChatter.step({
         timeS: sim.state.time,
-        playerCallsign: spec.id === 'f-4j' ? 'Devil 1' : spec.id === 'lightning-f6' ? 'Lightning 1' : 'Vulcan 1',
+        playerCallsign: spec.role?.defaultCallsign ?? 'Vulcan 1',
         playerPos: sim.state.pos,
         playerVel: sim.state.vel,
         playerSpeedMs: sim.state.data.groundSpeed,
@@ -3627,7 +3627,7 @@ async function boot(): Promise<void> {
       post.setHaze(hazeList, hazeClock);
     }
     // Hide exterior airframe hull while in F1 cockpit view on ported SF2 aircraft so the exterior canopy/dash never ghosts through the windscreen.
-    const hideExteriorInPit = inCockpit() && !weaponCam && spec.id !== 'tsr2';
+    const hideExteriorInPit = inCockpit() && !weaponCam && (spec.cockpit?.hideExteriorInCockpit ?? true);
     const prevModelVis = model.root.visible;
     if (hideExteriorInPit) model.root.visible = false;
     if (post) {
@@ -3811,7 +3811,7 @@ async function boot(): Promise<void> {
       storesDragM2: storesEffect(eng.stores).dragAreaM2,
       spec,
       missionTitle: activeMission ? `${activeMission.kind}: ${activeMission.title}` : 'Iceland 1986 Sortie',
-      callsign: activePackagePlan?.flights.find((f) => f.isPlayer)?.callsign ?? (spec.id === 'tsr2' ? 'VULCAN 1' : 'DEVIL 1'),
+      callsign: activePackagePlan?.flights.find((f) => f.isPlayer)?.callsign ?? (spec.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase(),
       bullseye: ICELAND_BULLSEYE,
       waypoints: wingmanBriefRoute,
       activeWaypointIdx: lastActiveWaypointIdx,

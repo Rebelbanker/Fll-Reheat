@@ -6,7 +6,6 @@ import {
 import { NodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import { Fn, modelViewProjection, uniform, vec4 } from 'three/tsl';
 import { bodyToModel } from '../frames';
-import { buildF4jCockpit } from './f4jCockpit';
 import type { CockpitBuild, CockpitEye } from './cockpitBuild';
 import { buildTsr2Gr4Cockpit } from './tsr2Gr4Cockpit';
 import { ControlMarker } from './controlMarker';
@@ -52,11 +51,11 @@ export interface HeadInputs {
   held: (action: string) => boolean;
 }
 
-/** Which of the cockpits an aircraft has. 'standard' is the F-4J's dials without its name on them, for aircraft that bring no cockpit. */
-export type CockpitLayout = 'gr4' | 'f-4j' | 'standard';
+/** Which of the cockpits an aircraft has. Mods temporarily use the TSR-2 cockpit until a dedicated generic cockpit is built. */
+export type CockpitLayout = 'gr4' | 'standard';
 
 export const cockpitLayoutFor = (spec: AircraftSpec): CockpitLayout =>
-  spec.id === 'f-4j' || spec.avionics?.cockpitId === 'f-4j' ? 'f-4j' : spec.avionics?.cockpitId === 'standard' ? 'standard' : 'gr4';
+  spec.cockpit?.layoutId ?? (spec.avionics?.cockpitId === 'standard' ? 'standard' : 'gr4');
 
 export class CockpitView {
   readonly scene = new Scene();
@@ -109,15 +108,13 @@ export class CockpitView {
   private tmpPad = new Vector3();
   private tmpQ = new Quaternion();
 
-  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; layout?: CockpitLayout }) {
-    const f4j = opts.layout === 'f-4j' || opts.layout === 'standard';
-    this.presets = f4j ? F4J_PRESETS : PRESETS;
-    this.seatRises = !f4j;
+  constructor(eye: CockpitEye, opts: { envMap?: Texture; maxAnisotropy?: number; layout?: CockpitLayout; spec?: AircraftSpec }) {
+    const customPresets = opts.spec?.cockpit?.presets;
+    this.presets = customPresets ? { ...PRESETS, ...customPresets } : PRESETS;
+    this.seatRises = (opts.spec?.cockpit?.seatRisesWithGearM ?? (opts.layout === 'standard' ? 0 : SEAT_UP_M)) > 0;
     this.basePitch = this.pitch = this.presets.front.pitch;
     this.fov = this.presets.front.fov;
-    this.build = f4j
-      ? buildF4jCockpit(eye, { ...opts, plain: opts.layout === 'standard' })
-      : buildTsr2Gr4Cockpit(eye, opts);
+    this.build = buildTsr2Gr4Cockpit(eye, opts);
     this.scene.environment = opts.envMap ?? null;
     // The picture of the sky lights every side alike, also what faces the floor: with baked shade it only gives the sheen.
     if (this.build.bakedLight) this.scene.environmentIntensity = 0.4;

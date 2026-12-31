@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "rec-fl",
+      "name": "Forward-left belly recess (AKU-33)",
+      "kind": "pylon",
+      "posM": [
+        1.4,
+        -0.58,
+        0.65
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 24,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rec-fr",
+      "name": "Forward-right belly recess (AKU-33)",
+      "kind": "pylon",
+      "posM": [
+        1.4,
+        0.58,
+        0.65
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 24,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rec-al",
+      "name": "Aft-left belly recess (AKU-33)",
+      "kind": "pylon",
+      "posM": [
+        -2.4,
+        -0.58,
+        0.65
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 24,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "rec-ar",
+      "name": "Aft-right belly recess (AKU-33)",
+      "kind": "pylon",
+      "posM": [
+        -2.4,
+        0.58,
+        0.65
+      ],
+      "maxKg": 550,
+      "pylonMassKg": 24,
+      "pylonDragAreaM2": 0.01
+    },
+    {
+      "id": "wing-li",
+      "name": "Left inner wing rail (APU-60-2M)",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        -3.6,
+        0.45
+      ],
+      "maxKg": 220,
+      "pylonMassKg": 22,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "wing-lo",
+      "name": "Left outer wing rail (APU-60-2M)",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        -4.1,
+        0.45
+      ],
+      "maxKg": 220,
+      "pylonMassKg": 22,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "wing-ri",
+      "name": "Right inner wing rail (APU-60-2M)",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        3.6,
+        0.45
+      ],
+      "maxKg": 220,
+      "pylonMassKg": 22,
+      "pylonDragAreaM2": 0.015
+    },
+    {
+      "id": "wing-ro",
+      "name": "Right outer wing rail (APU-60-2M)",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        4.1,
+        0.45
+      ],
+      "maxKg": 220,
+      "pylonMassKg": 22,
+      "pylonDragAreaM2": 0.015
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "barrier-cap",
+      "name": "PVO Barrier CAP (4x R-33 + 4x R-60M)",
+      "blurb": "Standard 1986 MiG-31 barrier load: four semi-recessed R-33 long-range SARH missiles and four R-60M self-defense IR missiles.",
+      "stores": [
+        {
+          "station": "rec-fl",
+          "weapon": "r-33"
+        },
+        {
+          "station": "rec-fr",
+          "weapon": "r-33"
+        },
+        {
+          "station": "rec-al",
+          "weapon": "r-33"
+        },
+        {
+          "station": "rec-ar",
+          "weapon": "r-33"
+        },
+        {
+          "station": "wing-li",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "wing-lo",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "wing-ri",
+          "weapon": "r-60m"
+        },
+        {
+          "station": "wing-ro",
+          "weapon": "r-60m"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-31 Foxhound authentic pylon stations and standard theater combat loadouts."
+    }
+  ]
+}

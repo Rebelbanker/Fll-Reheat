@@ -1,6 +1,6 @@
 # Aircraft Model & Flight Physics Reference (`Aircraftmodel.md`)
 
-This guide documents **exactly how aircraft are defined, validated, simulated, loaded with weapons, and rendered** in **Full Reheat**, so developers and expansion-pack authors can add new flyable or AI aircraft cleanly with zero guesswork.
+This guide documents **exactly how aircraft are defined, validated, simulated, loaded with weapons, and rendered** in **Full Reheat**, so developers and expansion-pack authors can add new flyable or AI aircraft cleanly with zero guesswork. For quick usage examples and AI skill prompts, see [`FAQ.md`](FAQ.md) and [`.agents/skills/add-aircraft/SKILL.md`](.agents/skills/add-aircraft/SKILL.md).
 
 ---
 
@@ -21,19 +21,25 @@ All fields in `content/aircraft/<id>/aircraft.json` use **SI units** (`m`, `kg`,
 
 ---
 
-## 2. File Layout & Automatic Validation
+## 2. Modular File Layout & Automatic Validation
 
-Every aircraft lives in its own folder under `content/aircraft/<id>/`:
+Every aircraft lives in its own modular folder under `content/aircraft/<id>/` (mirrored by `mods/<mod>/aircraft/<id>/`), inspired by *Strike Fighters 2*:
 
 ```
 content/aircraft/<id>/
-├── aircraft.json          # Required — validated against content/schemas/aircraft.schema.json
-├── <id>.glb               # Optional — licensed 3D hull (falls back to procedural PBR mesh)
+├── aircraft.json          # Required — role, modules, mass, aero, propulsion, gear, assist, limits, visual, provenance
+├── avionics.json          # Required — hasRwr, hasTfr, EW/relay, crew, gun, unified radar (+ player block), irst, backseat
+├── loadouts.json          # Optional — hardpoint stations[] and loadouts[] (required for fighters/strikers)
+├── ai.json                # Optional — AI fighter envelope, blind-zone sight geometry, tactical style, QRA unit link
+├── cockpit.json           # Optional (Stage-2 flyable only) — layoutId, cockpitEyeM, seat travel, HUD/lamp config
+├── <id>.glb               # Optional — licensed 3D hull (falls back to visual.procedural PBR mesh)
 └── skins/                 # Optional — alternate squadron diffuse textures
 ```
 
-When loaded by `parseAircraft()` in `src/data/aircraftLoader.ts`, every file passes:
-1. **AJV JSON Schema validation** (`aircraft.schema.json`, `signatures.schema.json`, `countermeasures.schema.json`, `damage.schema.json`).
+Variants can share unchanged sibling files cleanly using `modules` relative file paths in `aircraft.json` (e.g. `"modules": { "loadouts": "../f-14a/loadouts.json" }`) or `"basedOn"` in drop-in mods.
+
+When composed and loaded by `composeAircraftFolder()` + `parseAircraft()` (`src/data/aircraftLoader.ts`), and synchronized into `src/sim/aircraftRegistry.ts` (`syncAircraftRuntime()`), every folder passes:
+1. **AJV JSON Schema validation** (`aircraft.schema.json`, `aircraft-avionics.schema.json`, `aircraft-loadouts.schema.json`, `aircraft-ai.schema.json`, `aircraft-cockpit.schema.json`, `signatures.schema.json`, `countermeasures.schema.json`, `damage.schema.json`).
 2. **Physical cross-checks**:
    - `defaultFuelKg <= fuelCapacityKg`, `reheatThrustSeaLevelN >= dryThrustSeaLevelN`, `militaryDetent < reheatDetent`.
    - `inletTempFadeEndK > inletTempFadeStartK`, `heatSoak.refTempK > heatSoak.soakStartK`.
@@ -128,7 +134,7 @@ Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0,
 }
 ```
 - **Automatic GLB Fitting (`fitHull`)**: Rotates the `.glb` by `yawDeg`, scales uniformly so its Z-span equals `geometry.lengthM`, centers X symmetrically, places the nose at `z = -noseToCgM`, and places the fin tip at `y = +topAboveCgM`. Auto-enhances PBR materials with riveted skin micro-bump maps (`aircraftSkinMaps()`) and glass reflections.
-- **Procedural PBR Fallback**: If no `.glb` is present (or `?hull=0`), `buildSimpleAircraftMesh(id, spec)` in `src/render/models/aircraftMeshes.ts` draws a calibrated PBR procedural airframe.
+- **Procedural PBR Fallback**: If no `.glb` is present (or `?hull=0`), `buildSimpleAircraftMesh(id, spec)` in `src/render/models/aircraftMeshes.ts` reads `spec.visual.procedural` (`archetype`, paint `scheme`, `badge`, intake/canard/wing/rotor shape flags) and `spec.geometry` dimensions (via `registeredAircraftSpec()` when `spec` is omitted) to draw a calibrated PBR procedural airframe with zero hardcoded per-aircraft tables.
 - **Squadron Skins**: `applyHullSkin(hull, skinTextures)` swaps diffuse `.jpg`/`.png` textures onto matching GLB material names (`flipY = false`, `SRGBColorSpace`).
 
 ---
@@ -177,24 +183,27 @@ AI interceptors and escorts do **not** share generic range sliders; every airfra
 3. **Cockpit Mark-1 Eyeball (`FighterCockpitViewSpec`, `evaluateFighterVisual`)**:
    - Models rear headrest/canopy dead-six cone (`rearBlindHalfAngleDeg`), side-sill look factor (`sideLookFactor`), **cockpit floor / wing belly blind zone (`bellyBlindDeg`, blocking targets below `-16°..-24°` unless the fighter rolls/banks)**, **look-down ground/sea camouflage scaling (`lookDownCamoFactor`, default `0.26` against `< 600 m AGL` dry jets)**, crew-count visual acquisition dwell (`crewVisualDwellScale`: `1.0` single-seat vs. `0.70–0.72` two-crew Pilot+RIO/Nav), **daylight/twilight illumination scaling (`daylightVisualFactor`: `1.0` daylight → `0.18` night dry / `0.58` night reheat)**, **presented visual area scaling (`visualSizeFactor` from `signatures.visual.presentedAreaM2.side`, normalized to a `45 m²` fighter)**, **sunlit high-altitude contrails (`≥ 7,800 m`, `1.28×` bonus)**, and **sun-glare blind cone (`0.45×` within `dot > 0.97`)**.
 4. **Wingman, WSO, RWR, Mountain LOS & Optical SAM Constraints**:
-   - `WingmanDirector` (`src/sim/combat/wingman.ts`) and `WsoDirector` (`src/sim/avionics/wso.ts`) enforce pyramid-accelerated 32 m optical/radar `lineOfSight()`, terrain/hilltop target elevation offsets, weather transmission, daylight/size/rear-window arcs (`TSR-2` `4,500 m` rear vs. `F-4J` `7,500 m`), and sensor-gated ground designation without omniscient 32 km ESP or false RWR spikes on Lazur-EMCON fighters.
-   - `aircraftHasRwr()` (`src/sim/combat/aiCrewCm.ts`) excludes historical RWR-less airframes (`yak-38`, `lightning-f6`, `an-12`, `an-22`, `mi-8`, `ka-27`, `hh-3e`), enforced identically for both AI and player-flown `Lightning F.6`. Passive-IR `SA-13 Gopher` (`sa-13-telar`) produces zero RWR emission, is rejected by both player and AI `BAe ALARM` ARM locks, and homes via `observeHeat` + daylight photocontrast and throttle-aware flare seduction. Both in-flight SARH/TVM SAM seekers and TVM/command uplinks enforce full terrain LOS and midpoint ridge collision checks, while `FighterAi` and non-fighter AI flights scan terrain envelopes `1.5–9 s` ahead so healthy aircraft climb cleanly over mountains.
+   - `WingmanDirector` (`src/sim/combat/wingman.ts`) and `WsoDirector` (`src/sim/avionics/wso.ts`) enforce pyramid-accelerated 32 m optical/radar `lineOfSight()`, terrain/hilltop target elevation offsets, weather transmission, daylight/size/rear-window arcs (`TSR-2` `4,500 m` rear vs. `F-14A` `12,500 m`), and sensor-gated ground designation without omniscient 32 km ESP or false RWR spikes on Lazur-EMCON fighters.
+   - `aircraftHasRwr()` (`src/sim/combat/aiCrewCm.ts`) reads `avionics.json`'s `hasRwr`, excluding historical RWR-less airframes (`yak-38`, `an-12`, `an-22`, `mi-8`, `ka-27`, `hh-3e`), while the Lightning F.6 carries its war-fit RWR (ADR-079). Passive-IR `SA-13 Gopher` (`sa-13-telar`) produces zero RWR emission, is rejected by both player and AI `BAe ALARM` ARM locks, and homes via `observeHeat` + daylight photocontrast and throttle-aware flare seduction. Both in-flight SARH/TVM SAM seekers and TVM/command uplinks enforce full terrain LOS and midpoint ridge collision checks, while `FighterAi` and non-fighter AI flights scan terrain envelopes `1.5–9 s` ahead so healthy aircraft climb cleanly over mountains.
 5. **Per-Aircraft Player Radar, Standoff EW, Cockpit MFD & SPO-15 Berioza EMCON Reward**:
-   - `AirborneRadar(aircraftId)` (`src/sim/avionics/radar.ts`) binds each player jet to its authentic 1986 radar profile with clamped `rangeIndex` (`tsr2` **Blue Vixen** `52/185 km`, `5.5 dB` clutter; `f-4j` **AN/AWG-10** `38/92.6 km`, `7.5 dB` clutter; `lightning-f6` **AI.23B Airpass** `18/46.3 km`, `15.0 dB` clutter, RWS/STT-only, `<= 40 NM`) and 4/3-Earth SEA/GMTI horizon limits. `Tu-16K` barrage EW attenuates `AirborneRadar`, `AwacsController`, `NatoIads`, and Blue AI fighters along `±18°` jamming strobes within `160 km` and paints live `JAM` strobe bands onto the MFD B-scope.
+   - `AirborneRadar(aircraftId)` (`src/sim/avionics/radar.ts`) binds each player/mod jet to the unified `radar` (+ optional `player`) section in `avionics.json` with clamped `rangeIndex` (`tsr2` **Blue Vixen** `52/185 km`, `5.5 dB` clutter; `f-15c` **AN/APG-63** `64/160 km`; `mig-29` **N019 Rubin** `42/110 km` AA-only; `lightning-f6` **AI.23B Airpass** `18/46.3 km`, `15.0 dB` clutter, RWS/STT-only, `<= 40 NM`) and 4/3-Earth SEA/GMTI horizon limits. `Tu-16K` barrage EW (`standoffJammerDb`) attenuates `AirborneRadar`, `AwacsController`, `NatoIads`, and Blue AI fighters along `±18°` jamming strobes within `160 km` and paints live `JAM` strobe bands onto the MFD B-scope.
    - `evaluateFighterRwrWarning()` (`src/sim/combat/fighterAi.ts`) uses each fighter's true `aircraftId` and models **SPO-15 Berioza** counter-detection: active STT radar locks anywhere in cone (`±62°`, out to `135 km`) trigger a `10 s` `rwrAlertS` (breaking Lazur EMCON to snap their own radar ON and investigate), and un-vectored fighters without GCI also react to search sweeps within `68 km`, whereas flying in EMCON (`radar OFF`) or sub-search stealth preserves surprise.
 
 ### 5.2 Per-Aircraft 1986 Fighter Detection Reference
 
 | Aircraft (`id`) | Onboard Radar (Ref / Max) | Look-Down Clutter / Multipath | Notch / ECCM | IRST (`minElDeg`) | Cockpit Belly / Blind-Six / Crew Dwell |
 | --- | --- | --- | --- | --- | --- |
+| `f-14a` | **AN/AWG-9** (`145 / 215 km`) | `9.5 dB` / `+4.0 dB` | `22 m/s` · `0.72×` | None | `-24°` / `±24°` / `0.70×` |
 | `f-15c` | **AN/APG-63** (`100 / 160 km`) | `6.3 dB` / `+2.5 dB` | `18 m/s` · `0.65×` | None | `-24°` / `±22°` / `1.0×` |
-| `f-4j` | **AN/AWG-10** (`70 / 110 km`) | `16.0 dB` / `+6.0 dB` | `26 m/s` · `0.88×` | None | `-18°` / `±38°` / `0.72×` |
-| `sea-harrier` | **Ferranti Blue Fox** (`35 / 55 km`) | `19.0 dB` / `+8.5 dB` | `32 m/s` · `0.95×` | None | `-23°` / `±28°` / `1.0×` |
+| `f-16a` | **AN/APG-66** (`53.5 / 92 km`) | `6.8 dB` / `+3.5 dB` | `21 m/s` · `0.75×` | None | `-28°` / `±18°` / `1.0×` |
+| `ja-37` | **Ericsson PS-46/A** (`60 / 110 km`) | `21.0 dB` / `+7.5 dB` | `28 m/s` · `0.72×` | None | `-21°` / `±28°` / `1.0×` |
 | `lightning-f6` | **AI.23B Airpass** (`28 / 45 km`) | `21.1 dB` / `+11.0 dB` | `35 m/s` · `1.00×` | None | `-17°` / `±32°` / `1.0×` |
 | `mig-31` | **RP-31 Zaslon PESA** (`140 / 200 km`) | `15.5 dB` / `+4.5 dB` | `22 m/s` · `0.70×` | **8TP** (`-15°`) | `-16°` / `±45°` / `1.0×` |
+| `mig-25pd` | **Sapfir-25 (N005)** (`85 / 115 km`) | `18.0 dB` / `+6.5 dB` | `28 m/s` · `0.90×` | **TP-23M** (`-14°`) | `-16°` / `±44°` / `1.0×` |
 | `su-27s` | **N001 Mech** (`72 / 150 km`) | `14.3 dB` / `+5.5 dB` | `25 m/s` · `0.85×` | **OEPS-27** (`-15°`) | `-22°` / `±24°` / `1.0×` |
 | `mig-29` | **N019 Rubin** (`66 / 110 km`) | `17.7 dB` / `+6.5 dB` | `26 m/s` · `0.90×` | **OLS-29** (`-15°`) | `-22°` / `±28°` / `1.0×` |
 | `mig-23mld` | **Sapfir-23MLA-2 (N008)** (`62 / 80 km`) | `16.5 dB` / `+5.5 dB` | `30 m/s` · `1.00×` | **TP-23M** (`-14°`) | `-16°` / `±52°` / `1.0×` |
+| `mig-21bis` | **RP-22SM Sapfir-21M** (`25 / 35 km`) | `22.0 dB` / `+10.0 dB` | `36 m/s` · `1.05×` | None | `-18°` / `±42°` / `1.0×` |
 | `yak-38` | None (ship GCI + eyeball) | — | — | None | `-17°` / `±55°` / `1.0×` |
 
 ### 5.3 Coarse AAA Spot Vectors vs. Precision GCI / AWACS
@@ -205,18 +214,13 @@ AI interceptors and escorts do **not** share generic range sliders; every airfra
 
 ## 6. Step-by-Step Checklist to Add a New Aircraft
 
-See also the auto-discovered workspace skill `.agents/skills/add-aircraft/SKILL.md`.
+See also the auto-discovered workspace skill [.agents/skills/add-aircraft/SKILL.md](file:///Users/ajomb/Library/CloudStorage/OneDrive-Personal/Programming/Flight%20Sim%20Cold%20War/.agents/skills/add-aircraft/SKILL.md).
 
-1. **Create `content/aircraft/<id>/aircraft.json`** following Section 3 above (verify authentic historical specs and countermeasures; label every field in `provenance[]`).
-2. **Register in `src/data/aircraft.ts`** (add the JSON import and optional `.glb` URL). If also used as a standalone target, add `content/targets/<id>/target.json` and register in `src/data/targets.ts`.
-3. **3D Mesh (`src/render/`)**:
-   - Either bundle a licensed `.glb` alongside `aircraft.json` + set `visual` fitting offsets (`yawDeg`, `noseToCgM`, `topAboveCgM`, `exhaustM`),
-   - And/or add a procedural PBR mesh & `FALLBACK_DIMS` entry in `src/render/models/aircraftMeshes.ts`.
-4. **If Player-Flyable** (only a complete, polished aircraft, and only once Alex has said yes: ADR-107):
-   - Set `"flyable": true` in `aircraft.json`, and add its start-screen text to `CARDS` (plus skins/loadout descriptions) in `src/mission/mission.ts`.
-   - Set `visual.cockpitEyeM` and wire cockpit geometry in `src/render/cockpit/` + WSO/RIO profile in `src/sim/avionics/wso.ts`.
-   - Optionally register the aircraft in a `ScenarioPackageDoctrine` (`src/campaign/packages.ts`) for coordinated campaign packages.
-5. **Verify & Document**:
-   - Update `ARCHITECTURE.md` (and `DECISIONS.md` for notable historical constraints).
-   - Run `npm run ship` (validates JSON schemas, cross-`content/` referential integrity, pure-sim rules, flight tests, build, and `Play-Full-Reheat.html` packing).
-   - Run `npm run visual-qa` and inspect the screenshots via `read_file`.
+1. **Create `content/aircraft/<id>/`** modular files (`aircraft.json` + `avionics.json`, plus `loadouts.json` and `ai.json` for fighters/strike aircraft) following Section 2 & 3 above and verify with `npx vite-node tools/lab/aircraft-audit.ts <id>` (zero `.ts` engine edits needed).
+2. **Optional 3D Hull / Procedural Config**: Either bundle a licensed `<id>.glb` + set `visual` fitting offsets (`yawDeg`, `noseToCgM`, `topAboveCgM`, `exhaustM`), or configure `visual.procedural` directly in `aircraft.json`.
+3. **If Player-Flyable** (only a complete, polished aircraft, and only once Alex has said yes: **ADR-107**):
+   - Add `cockpit.json`, `radar.player`, `avionics.backseat`, and `role.blurb` (and wire dedicated 3D cockpit geometry in `src/render/cockpit/` if needed).
+   - Run `npx vite-node tools/lab/aircraft-audit.ts <id>` and `npm run visual-qa`.
+   - Set `"flyable": true` in `aircraft.json` only after explicit sign-off from Alex.
+4. **Verify & Document**:
+   - Add `<id>` to `ALL_AIRCRAFT_IDS` in `tests/fleet.test.ts`, update `ARCHITECTURE.md` / `DECISIONS.md` as needed, and run `npm run ship`.

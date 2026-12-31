@@ -36,37 +36,11 @@ export interface AircraftSkinChoice {
 
 export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {};
 
-/** What the start screen says about our own aircraft, in the order shown. Which of them are on offer is up to `flyable` in each aircraft.json. */
-const CARDS: AircraftChoice[] = [
-  {
-    id: 'tsr2',
-    name: 'BAC TSR-2 GR.4',
-    blurb: 'Upgraded 1986 British supersonic strike-fighter: twin Olympus reheat engines, TFR, Blue Vixen radar, AI WSO backseat, 4 wing pylons, 2 cheek pod stations (TIALD & Sky Shadow), 6 internal bay stations, 2 wingtip AIM-9 rails, no gun.',
-  },
-  {
-    id: 'f-4j',
-    name: 'McDonnell Douglas F-4J Phantom II',
-    blurb: 'USMC VMFA-232 Red Devils Phantom II: twin J79-GE-10B afterburning engines, Mach 2.23, AN/AWG-10 radar with AI RIO, 20mm Vulcan gunpod, 4 recessed Sparrow/Sky Flash wells, 4 AIM-9L rails and 5 strike pylons.',
-  },
-  {
-    id: 'mig-29',
-    name: 'Mikoyan MiG-29 "Fulcrum"',
-    blurb: 'Fly the other side\'s fighter in free flight or a combat quick start: two RD-33 engines, 30 mm gun, heat-seeking and radar-guided missiles. Its cockpit is a plain stand-in.',
-    notInCampaign: true,
-  },
-];
-
 /**
- * The aircraft on offer: ours first, then the player's mods. Ours are those whose aircraft.json says `"flyable": true`, which is set only when
- * an aircraft is complete and polished and Alex has said yes (ADR-107).
+ * The aircraft on offer: ours first, then the player's mods. Ours are those whose aircraft.json says `"flyable": true`,
+ * with their start-screen blurb and `notInCampaign` flag read directly from `role` (ADR-107).
  */
-export const AIRCRAFT_CHOICES: AircraftChoice[] = (() => {
-  const ours = flyableAircraft();
-  return [
-    ...CARDS.filter((c) => ours.some((a) => a.id === c.id)),
-    ...ours.filter((a) => !CARDS.some((c) => c.id === a.id)).map((a) => ({ ...a, blurb: '' })),
-  ];
-})();
+export const AIRCRAFT_CHOICES: AircraftChoice[] = flyableAircraft();
 
 const OUR_CHOICES = AIRCRAFT_CHOICES.length;
 

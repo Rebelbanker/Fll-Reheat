@@ -1,6 +1,6 @@
 import { sovietFightersUp, sovietAirLiveCounts, natoAirLiveCounts, liveCount, frontPosition, type CampaignState, type WarNews } from '../campaign/engine';
 import {
-  Rng, createAiBaseTrafficState, targetDataFromAircraft,
+  Rng, createAiBaseTrafficState, registeredAircraftSpec, targetDataFromAircraft,
   type AiFlightSpawn, type AircraftSpec, type CombatTarget, type Engagement,
 } from '../sim';
 import type { SovietRamp } from './sovietRamp';
@@ -139,8 +139,9 @@ export class SkyTimetable {
     };
     const ref = this.eng.runwayOf(f.rtbAirfieldId, f.team);
     const second = / 2$|Wing/.test(`${f.data.name.split(' (')[0]}`) || f.role.includes('Wing');
-    const fighter = f.data.id === 'lightning-f6' || /CAP|Interceptor/.test(f.role);
-    if (f.data.id === 'yak-38' || f.data.id === 'ka-27') return far({ x: f.track.px, y: f.track.py }, 60_000) ? this.eng.addTarget(f.data, f.track, f.s0, f.team, opts) : null;
+    const fSpec = f.data.airframe ?? registeredAircraftSpec(f.data.id);
+    const fighter = fSpec?.role?.category === 'fighter' || /CAP|Interceptor/.test(f.role);
+    if (fSpec?.role?.carrierBased) return far({ x: f.track.px, y: f.track.py }, 60_000) ? this.eng.addTarget(f.data, f.track, f.s0, f.team, opts) : null;
     // From far outside: the Soviets from the east, NATO from the west. The Eagles come over the ocean, or take off where that would be seen.
     const from = { x: f.track.px + (f.team === 'red' ? COME_FROM_M : -COME_FROM_M), y: f.track.py };
     if (fighter && ref && !(f.role.startsWith('57th') && far(from, OUT_OF_SIGHT_M))) {

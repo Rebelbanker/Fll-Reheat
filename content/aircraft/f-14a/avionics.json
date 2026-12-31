@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 2,
+  "gun": {
+    "name": "20mm M61A1 Vulcan",
+    "caliberMm": 20,
+    "maxRounds": 675,
+    "muzzleMs": 1030,
+    "stepS": 0.04,
+    "roundsPerBurst": 4,
+    "damage": 42
+  },
+  "radar": {
+    "name": "AN/AWG-9",
+    "rwrSymbol": "14",
+    "refRangeM": 145000,
+    "maxRangeM": 215000,
+    "fovDeg": 65,
+    "elFovDeg": 50,
+    "lookDownClutterDb": 9.5,
+    "trackSnrDb": 4.8,
+    "tailAspectLossDb": 5,
+    "lowAltMultipathDb": 4,
+    "notchMs": 22,
+    "ecmVulnScale": 0.72,
+    "minAltM": 18
+  },
+  "irst": null,
+  "backseat": {
+    "callsign": "RIO",
+    "accent": "en-US",
+    "menuTitle": "RIO · F-14A TOMCAT (AN/AWG-9)",
+    "radarName": "AN/AWG-9",
+    "ecmName": "ALQ-126",
+    "tialdLabel": "TCS",
+    "hasBombBay": false,
+    "primaryRole": "intercept",
+    "rearVisualCapM": 12500
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Grumman F-14A Tomcat modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

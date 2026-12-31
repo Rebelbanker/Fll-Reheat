@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "23mm GSh-23L",
+    "caliberMm": 23,
+    "maxRounds": 200,
+    "muzzleMs": 715,
+    "stepS": 0.04,
+    "roundsPerBurst": 2,
+    "damage": 34
+  },
+  "radar": {
+    "name": "Sapfir-23MLA-2 (N008)",
+    "rwrSymbol": "23",
+    "refRangeM": 62000,
+    "maxRangeM": 80000,
+    "fovDeg": 52,
+    "elFovDeg": 22,
+    "lookDownClutterDb": 16.5,
+    "trackSnrDb": 5.5,
+    "tailAspectLossDb": 7.5,
+    "tailTrackSnrDb": 6.5,
+    "tailLossLookDownOnly": true,
+    "lowAltMultipathDb": 5.5,
+    "notchMs": 30,
+    "ecmVulnScale": 1,
+    "emconSnapRangeM": 22000,
+    "minAltM": 35
+  },
+  "irst": {
+    "name": "TP-23M IRST",
+    "rearRangeM": 20000,
+    "frontRangeM": 6500,
+    "reheatMult": 1.65,
+    "fovDeg": 30,
+    "minElDeg": -14,
+    "lookDownClutterScale": 0.4
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 Mikoyan MiG-23MLD Flogger-K modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

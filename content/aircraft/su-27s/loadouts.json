@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "tun-f",
+      "name": "Forward tunnel station (AKU-470)",
+      "kind": "pylon",
+      "posM": [
+        1.1,
+        0,
+        0.52
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 28,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "tun-a",
+      "name": "Aft tunnel station (AKU-470)",
+      "kind": "pylon",
+      "posM": [
+        -2.8,
+        0,
+        0.52
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 28,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "nac-l",
+      "name": "Left nacelle pylon (AKU-470)",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        -1.15,
+        0.62
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 28,
+      "pylonDragAreaM2": 0.016
+    },
+    {
+      "id": "nac-r",
+      "name": "Right nacelle pylon (AKU-470)",
+      "kind": "pylon",
+      "posM": [
+        -1.4,
+        1.15,
+        0.62
+      ],
+      "maxKg": 400,
+      "pylonMassKg": 28,
+      "pylonDragAreaM2": 0.016
+    },
+    {
+      "id": "out-l",
+      "name": "Left outer wing pylon (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -2.1,
+        -5.4,
+        0.25
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "out-r",
+      "name": "Right outer wing pylon (P-72)",
+      "kind": "pylon",
+      "posM": [
+        -2.1,
+        5.4,
+        0.25
+      ],
+      "maxKg": 180,
+      "pylonMassKg": 16,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "tip-l",
+      "name": "Left wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -2.6,
+        -7.25,
+        0.12
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "tip-r",
+      "name": "Right wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -2.6,
+        7.25,
+        0.12
+      ],
+      "maxKg": 150,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Long-Range Sweep (4x R-27R + 4x R-73)",
+      "blurb": "Standard 1986 Su-27S Flanker-B sweep intercept load: four R-27R SARH and four R-73 IR missiles.",
+      "stores": [
+        {
+          "station": "tun-f",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "tun-a",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "nac-l",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "nac-r",
+          "weapon": "r-27r"
+        },
+        {
+          "station": "out-l",
+          "weapon": "r-73"
+        },
+        {
+          "station": "out-r",
+          "weapon": "r-73"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "r-73"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "r-73"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "1986 Sukhoi Su-27S Flanker-B authentic pylon stations and standard theater combat loadouts."
+    }
+  ]
+}

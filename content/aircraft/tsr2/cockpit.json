@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "layoutId": "gr4",
+  "cockpitEyeM": [
+    6.15,
+    0,
+    0.55
+  ],
+  "seatRisesWithGearM": 0.035,
+  "hideExteriorInCockpit": false,
+  "fireLampLabel": "ENG FIRE",
+  "showPackageTotOnHud": true,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "BAC TSR-2 GR.4 front-cockpit eye point, Martin-Baker seat height travel, and HUD/caution panel configuration."
+    }
+  ]
+}

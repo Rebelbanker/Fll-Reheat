@@ -7,7 +7,10 @@ import {
   type FighterTargetCandidate,
 } from '../src/sim';
 
-const TYPES = ['yak-38', 'mig-23mld', 'mig-29', 'su-27s', 'mig-31', 'lightning-f6', 'f-15c', 'f-4j', 'sea-harrier'];
+const TYPES = [
+  'yak-38', 'mig-23mld', 'mig-29', 'su-27s', 'mig-31', 'lightning-f6',
+  'f-15c', 'mig-25pd', 'mig-21bis', 'f-16a', 'ja-37', 'f-14a',
+];
 
 /** 40 km directly behind a fighter heading north, 60 m up, radar silent. */
 const behind: FighterTargetCandidate = {

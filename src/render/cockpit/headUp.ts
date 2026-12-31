@@ -291,7 +291,7 @@ export class HeadUpDisplay {
     font(ctx, 25, 'bold');
     text(ctx, 'CAS', lx, yRow - 44);
     // TSR-2 TOT speed-to-fly caret beside CAS box (1986 Tornado GR.1 / TSR-2 style)
-    if (c.spec.id === 'tsr2' && c.packageTot && !d.weightOnWheels && clutter < 2) {
+    if ((c.spec.cockpit?.showPackageTotOnHud ?? Boolean(c.spec.role?.lowLevelStrike)) && c.packageTot && !d.weightOnWheels && clutter < 2) {
       const diffKt = c.packageTot.requiredSpeedKt - d.cas / KT;
       const cxCaret = lx - 72;
       if (diffKt > 12) {

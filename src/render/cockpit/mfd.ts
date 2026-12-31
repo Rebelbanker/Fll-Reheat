@@ -1424,7 +1424,7 @@ export class Mfd {
       text(ctx, 'RADAR STBY / OFF', x0 + w / 2, y0 + h / 2);
     } else {
       const halfScope = radar.profile.spec.gimbalDeg || 60;
-      const isModernPd = radar.profile.aircraftId !== 'lightning-f6' && radar.profile.supportedModes.includes('TWS');
+      const isModernPd = radar.profile.supportedModes.includes('TWS');
       const dlzW = isModernPd && c.dlz ? 16 : 0;
       const scopeW = w - dlzW;
       // Standoff barrage EW jamming strobes (e.g. Tu-16K Badger-H)

@@ -2,7 +2,15 @@
   "schemaVersion": 1,
   "id": "p-3c",
   "name": "Lockheed P-3C Orion",
-  "flyable": false,
+  "role": {
+    "category": "patrol",
+    "commandBranch": "usn",
+    "defaultCallsign": "Orion 1",
+    "highValue": true,
+    "hvaRetrogradeM": 45000,
+    "gearLiftM": 2.5,
+    "parkedGearHeightM": 2.6
+  },
   "mass": {
     "emptyKg": 27892,
     "crewKg": 900,
@@ -1013,7 +1021,16 @@
         15.19,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "usaf-grey",
+      "badge": "blue",
+      "turboprop": true,
+      "sweptWing": false,
+      "madBoom": true,
+      "fuselageRadiusM": 2.05
+    }
   },
   "provenance": [
     {
@@ -1049,6 +1066,13 @@
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

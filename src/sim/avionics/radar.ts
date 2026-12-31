@@ -1,5 +1,6 @@
 import { DEG, dot, length, normalize, qRotate, qRotateInv, scale, sub, type Quat, type Vec3 } from '../vec';
-import type { AircraftSpec } from '../aircraft';
+import type { AircraftSpec, UnifiedRadarSpec } from '../aircraft';
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { K_RADAR, horizonDistanceM, lineOfSight } from '../sensors/lineOfSight';
 import { observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import { transmission } from '../sensors/transmission';
@@ -52,125 +53,69 @@ export interface PlayerRadarProfile {
   elGimbalDeg?: number;
 }
 
-const AN_AWG_10_SPEC: SeekerSpec = {
-  kind: 'radar',
-  band: 'radar-x',
-  fovDeg: 110,
-  beamDeg: 3.8,
-  gimbalDeg: 55,
-  trackRateDegS: 48,
-  memoryS: 2.5,
-  settleS: 0.35,
-  acquireSnr: 0.75,
-  loseSnr: 0.35,
-  noiseDeg: 0.35,
-  refRangeM: 44_000,
-  radar: {
-    notchMs: 26,
-    clutterElevDeg: 2.5,
-    maxRangeM: 110_000,
-    dopplerGateMs: 22,
-    clutterLossDb: 7.5,
-    multipathAltM: 220,
-    multipathNoiseDeg: 2.0,
-  },
+const DEFAULT_RADAR_PROFILE: PlayerRadarProfile = {
+  aircraftId: 'tsr2',
+  name: 'Blue Vixen',
+  spec: BLUE_VIXEN_SPEC,
+  supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
+  maxRangeIndex: 4,
+  elGimbalDeg: 35,
 };
 
-const AI_23B_SPEC: SeekerSpec = {
-  kind: 'radar',
-  band: 'radar-x',
-  fovDeg: 76,
-  beamDeg: 4.5,
-  gimbalDeg: 38,
-  trackRateDegS: 36,
-  memoryS: 1.5,
-  settleS: 0.45,
-  acquireSnr: 0.9,
-  loseSnr: 0.45,
-  noiseDeg: 0.55,
-  refRangeM: 18_000,
-  radar: {
-    notchMs: 35,
-    clutterElevDeg: 3.5,
-    maxRangeM: 46_300,
-    dopplerGateMs: 30,
-    clutterLossDb: 15.0,
-    multipathAltM: 320,
-    multipathNoiseDeg: 3.5,
-  },
-};
+/** Synthesize a full player airborne radar profile directly from an aircraft's modular `avionics.json` `radar` specification. */
+export function playerRadarProfileFromSpec(aircraftId: string, radar: UnifiedRadarSpec): PlayerRadarProfile {
+  const p = radar.player;
+  const maxRangeNm = radar.maxRangeM / NM_M;
+  const autoMaxIdx = maxRangeNm >= 135 ? 4 : maxRangeNm >= 65 ? 3 : maxRangeNm >= 32 ? 2 : 1;
+  const isPulseDoppler = radar.lookDownClutterDb <= 20;
+  const supportedModes: readonly RadarMode[] = p?.supportedModes ?? (isPulseDoppler ? ['RWS', 'TWS', 'STT', 'OFF'] : ['RWS', 'STT', 'OFF']);
+  const seekerRefRangeM = p?.seekerRefRangeM ?? Math.round(radar.refRangeM / 1.531);
+  return {
+    aircraftId,
+    name: radar.name,
+    supportedModes,
+    maxRangeIndex: p?.maxRangeIndex ?? autoMaxIdx,
+    elGimbalDeg: p?.elGimbalDeg ?? radar.elFovDeg ?? 30,
+    spec: {
+      kind: 'radar',
+      band: 'radar-x',
+      fovDeg: radar.fovDeg * 2,
+      beamDeg: p?.beamDeg ?? (isPulseDoppler ? 3.5 : 4.4),
+      gimbalDeg: radar.fovDeg,
+      trackRateDegS: p?.trackRateDegS ?? (isPulseDoppler ? 52 : 38),
+      memoryS: isPulseDoppler ? 2.6 : 1.6,
+      settleS: isPulseDoppler ? 0.3 : 0.42,
+      acquireSnr: p?.acquireSnr ?? (isPulseDoppler ? 0.7 : 0.88),
+      loseSnr: p?.loseSnr ?? (isPulseDoppler ? 0.35 : 0.44),
+      noiseDeg: isPulseDoppler ? 0.3 : 0.5,
+      refRangeM: seekerRefRangeM,
+      radar: {
+        notchMs: radar.notchMs,
+        clutterElevDeg: isPulseDoppler ? 2.3 : 3.2,
+        maxRangeM: radar.maxRangeM,
+        dopplerGateMs: p?.dopplerGateMs ?? Math.max(16, Math.round(radar.notchMs * 0.78)),
+        clutterLossDb: p?.clutterLossDb ?? Math.max(4.5, Math.round(radar.lookDownClutterDb * 0.52 * 10) / 10),
+        ...(p?.multipathAltM !== undefined ? { multipathAltM: p.multipathAltM, multipathNoiseDeg: 2.2 } : {}),
+      },
+    },
+  };
+}
 
-// Uses observeRadar()'s 1 m² reference with acquireSnr: 0.7 (~60 km vs 3 m² / ~70 km vs 5.5 m²),
-// matching AI MIG29_FIGHTER_SPEC (refRangeM: 66_000 against a ~5.5 m² baseline).
-const N019_RUBIN_SPEC: SeekerSpec = {
-  kind: 'radar',
-  band: 'radar-x',
-  fovDeg: 120,
-  beamDeg: 3.6,
-  gimbalDeg: 60,
-  trackRateDegS: 50,
-  memoryS: 2.5,
-  settleS: 0.3,
-  acquireSnr: 0.7,
-  loseSnr: 0.35,
-  noiseDeg: 0.32,
-  refRangeM: 42_000,
-  radar: {
-    notchMs: 26,
-    clutterElevDeg: 2.5,
-    maxRangeM: 110_000,
-    dopplerGateMs: 20,
-    clutterLossDb: 8.5,
-    multipathAltM: 250,
-    multipathNoiseDeg: 2.2,
-  },
-};
-
-export const PLAYER_RADAR_PROFILES: Readonly<Record<string, PlayerRadarProfile>> = {
-  tsr2: {
-    aircraftId: 'tsr2',
-    name: 'Blue Vixen',
-    spec: BLUE_VIXEN_SPEC,
-    supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
-    maxRangeIndex: 4,
-    elGimbalDeg: 35,
-  },
-  'f-4j': {
-    aircraftId: 'f-4j',
-    name: 'AN/AWG-10',
-    spec: AN_AWG_10_SPEC,
-    supportedModes: ['RWS', 'TWS', 'STT', 'SEA', 'GMTI', 'OFF'],
-    maxRangeIndex: 3,
-    elGimbalDeg: 30,
-  },
-  'lightning-f6': {
-    aircraftId: 'lightning-f6',
-    name: 'AI.23B Airpass',
-    spec: AI_23B_SPEC,
-    supportedModes: ['RWS', 'STT', 'OFF'],
-    maxRangeIndex: 2,
-    elGimbalDeg: 25,
-  },
-  'mig-29': {
-    aircraftId: 'mig-29',
-    name: 'N019 Rubin',
-    spec: N019_RUBIN_SPEC,
-    supportedModes: ['RWS', 'TWS', 'STT', 'OFF'],
-    maxRangeIndex: 3,
-    elGimbalDeg: 28,
-  },
-};
-
-const radarProfileRegistry = new Map<string, PlayerRadarProfile>(Object.entries(PLAYER_RADAR_PROFILES));
+const radarProfileRegistry = new Map<string, PlayerRadarProfile>([['tsr2', DEFAULT_RADAR_PROFILE]]);
 
 /** Register a custom airborne radar profile for new aircraft or expansion packs. */
 export function registerPlayerRadarProfile(profile: PlayerRadarProfile): void {
   radarProfileRegistry.set(profile.aircraftId, profile);
 }
 
-/** Return authentic 1986 player airborne radar profile (checks `spec.avionics.radarProfileId` first, defaults to TSR-2 Blue Vixen). */
+export function unregisterPlayerRadarProfile(aircraftId: string): void {
+  radarProfileRegistry.delete(aircraftId);
+}
+
+/** Return authentic player airborne radar profile (checks `spec.avionics.radarProfileId` / `spec.avionics.radar` first, defaults to Blue Vixen). */
 export function playerRadarProfileFor(aircraftId?: string | null, spec?: AircraftSpec): PlayerRadarProfile {
-  const overrideId = spec?.avionics?.radarProfileId;
+  const resolvedSpec = spec ?? registeredAircraftSpec(aircraftId);
+  const overrideId = resolvedSpec?.avionics?.radarProfileId;
   if (overrideId) {
     const byOverride = radarProfileRegistry.get(overrideId);
     if (byOverride) return byOverride;
@@ -179,7 +124,10 @@ export function playerRadarProfileFor(aircraftId?: string | null, spec?: Aircraf
     const byId = radarProfileRegistry.get(aircraftId);
     if (byId) return byId;
   }
-  return radarProfileRegistry.get('tsr2') ?? PLAYER_RADAR_PROFILES.tsr2!;
+  if (resolvedSpec?.avionics?.radar) {
+    return playerRadarProfileFromSpec(resolvedSpec.id, resolvedSpec.avionics.radar);
+  }
+  return radarProfileRegistry.get('tsr2') ?? DEFAULT_RADAR_PROFILE;
 }
 
 export interface RadarContact {

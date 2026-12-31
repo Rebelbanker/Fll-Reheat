@@ -257,7 +257,7 @@ export interface CombatSetup {
   /** Where the player's jet can be hurt (build D1). None: it cannot be hit. */
   playerDamage?: DamageSpec;
   playerEngineCount?: number;
-  /** Aircraft spec id (e.g. 'tsr2', 'f-4j') to configure authentic WSO / RIO backseat profile. */
+  /** Aircraft spec id (e.g. 'tsr2', 'f-14a') to configure authentic WSO / RIO backseat profile. */
   playerAircraftId?: string;
   /** Optional full AircraftSpec for data-driven gun/radar/avionics overrides. */
   playerAircraftSpec?: AircraftSpec;

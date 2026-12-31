@@ -477,7 +477,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
       type: 'button',
       class: `lm-wpn-btn${curWid === null ? ' active' : ''}`,
     },
-      el('span', { class: 'lm-wpn-name' }, st.kind === 'bay' && spec.id === 'tsr2' ? 'Empty (Frees Bay Aux Fuel Tank)' : 'Empty Station'),
+      el('span', { class: 'lm-wpn-name' }, st.kind === 'bay' && (spec.role?.bayAuxFuelKg ?? 0) > 0 ? 'Empty (Frees Bay Aux Fuel Tank)' : 'Empty Station'),
       el('span', { class: 'lm-wpn-meta' }, '0 kg'));
     emptyBtn.addEventListener('click', () => setStationWeapon(st.id, null));
 

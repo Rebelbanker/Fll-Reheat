@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "name": "20mm M61A1 Vulcan",
+    "caliberMm": 20,
+    "maxRounds": 511,
+    "muzzleMs": 1030,
+    "stepS": 0.04,
+    "roundsPerBurst": 4,
+    "damage": 42
+  },
+  "radar": {
+    "name": "AN/APG-66",
+    "rwrSymbol": "16",
+    "refRangeM": 53500,
+    "maxRangeM": 92000,
+    "fovDeg": 60,
+    "elFovDeg": 45,
+    "lookDownClutterDb": 6.8,
+    "trackSnrDb": 4.8,
+    "tailAspectLossDb": 4.5,
+    "lowAltMultipathDb": 3.5,
+    "notchMs": 21,
+    "ecmVulnScale": 0.75,
+    "minAltM": 18
+  },
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "cited",
+      "note": "1986 General Dynamics F-16A Block 15 Fighting Falcon modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

@@ -247,7 +247,8 @@ export function evaluateLoadoutPerformance(
 
   const baseFuelKg = spec.mass.fuelCapacityKg;
   const hasBay = stations.some((s) => s.kind === 'bay');
-  const bayAuxFuelKg = spec.id === 'tsr2' && hasBay && internalCount === 0 ? TSR2_BAY_AUX_FUEL_KG : 0;
+  const auxCap = spec.role?.bayAuxFuelKg ?? 0;
+  const bayAuxFuelKg = auxCap > 0 && hasBay && internalCount === 0 ? auxCap : 0;
   const totalFuelKg = baseFuelKg + bayAuxFuelKg;
   const grossWeightKg = Math.round(spec.mass.emptyKg + spec.mass.crewKg + totalFuelKg + effect.massKg);
   const cg = cgOffset(effect, grossWeightKg);

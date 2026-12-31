@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 9,
+    "maxMach": 2,
+    "startFuelKg": 3160,
+    "bingoFuelKg": 680,
+    "gciAlertRadiusM": 185000,
+    "maxLeashM": 140000,
+    "visualRangeM": 20000,
+    "doctrine": "sweep-intercept",
+    "patrolAltM": 7000,
+    "patrolMach": 0.78,
+    "interceptMach": [
+      0.95,
+      1.45
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 18,
+      "sideLookFactor": 1,
+      "visualReactionDelayS": 0.9,
+      "bellyBlindDeg": -28
+    },
+    "missiles": 4,
+    "missileWeaponId": "aim-9l",
+    "bvrMissiles": 0,
+    "gunRounds": 511,
+    "gunMuzzleMs": 1030,
+    "gunDamagePoints": 42
+  },
+  "style": {
+    "closeFight": "turn",
+    "prefers": {
+      "fighter": 0.7,
+      "highValue": 0.9,
+      "other": 1
+    },
+    "oddsLimit": 2.5,
+    "dashBurnKgS": 5
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 General Dynamics F-16A Block 15 Fighting Falcon AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

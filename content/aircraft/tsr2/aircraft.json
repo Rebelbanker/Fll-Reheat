@@ -3,50 +3,300 @@
   "id": "tsr2",
   "name": "BAC TSR-2",
   "flyable": true,
+  "role": {
+    "category": "strike",
+    "commandBranch": "raf",
+    "defaultCallsign": "Vulcan 1",
+    "blurb": "Upgraded 1986 British supersonic strike-fighter: twin Olympus reheat engines, TFR, Blue Vixen radar, AI WSO backseat, 4 wing pylons, 2 cheek pod stations (TIALD & Sky Shadow), 6 internal bay stations, 2 wingtip AIM-9 rails, no gun.",
+    "lowLevelStrike": true,
+    "bayAuxFuelKg": 2200,
+    "jettisonOnBounce": true,
+    "gearLiftM": 2.2,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 24834,
     "crewKg": 200,
     "fuelCapacityKg": 11500,
     "defaultFuelKg": 10150,
     "referenceMassKg": 35184,
-    "inertiaKgM2": { "ixx": 75000, "iyy": 750000, "izz": 800000, "ixz": 0 }
+    "inertiaKgM2": {
+      "ixx": 75000,
+      "iyy": 750000,
+      "izz": 800000,
+      "ixz": 0
+    }
   },
   "geometry": {
     "wingAreaM2": 65.3,
     "spanM": 11.33,
-    "meanChordM": 6.0,
+    "meanChordM": 6,
     "lengthM": 27.13,
     "heightM": 7.24
   },
   "aero": {
     "alphaZeroDeg": -1.2,
-    "clAlphaPerRad": [[0, 2.45], [0.6, 2.55], [0.9, 2.8], [1.05, 2.75], [1.3, 2.5], [1.6, 2.25], [2.0, 2.0], [2.4, 1.85]],
-    "vortexLift": [[0, 2.0], [0.9, 2.0], [1.4, 0]],
+    "clAlphaPerRad": [
+      [
+        0,
+        2.45
+      ],
+      [
+        0.6,
+        2.55
+      ],
+      [
+        0.9,
+        2.8
+      ],
+      [
+        1.05,
+        2.75
+      ],
+      [
+        1.3,
+        2.5
+      ],
+      [
+        1.6,
+        2.25
+      ],
+      [
+        2,
+        2
+      ],
+      [
+        2.4,
+        1.85
+      ]
+    ],
+    "vortexLift": [
+      [
+        0,
+        2
+      ],
+      [
+        0.9,
+        2
+      ],
+      [
+        1.4,
+        0
+      ]
+    ],
     "alphaStallDeg": 27,
     "stallBlendDeg": 2.5,
-    "cd0": [[0, 0.0142], [0.6, 0.0146], [0.85, 0.0156], [0.95, 0.0182], [1.05, 0.026], [1.2, 0.029], [1.35, 0.034], [1.5, 0.036], [1.7, 0.035], [2.0, 0.031], [2.4, 0.027], [3.0, 0.026]],
-    "inducedK": [[0, 0.185], [0.8, 0.195], [0.9, 0.2], [1.05, 0.24], [1.3, 0.26], [1.8, 0.285], [2.4, 0.3]],
-    "highAlpha": { "buffetDeg": [12, 18], "departDeg": [18, 25], "spinRateDegPerS": 55, "spinPitchUp": 0.12, "fullEnvelopeExtraDeg": 5 },
-    "flapBlow": { "idle": 0.8, "full": 1.2 },
-    "inducedHard": { "fromCl": 0.42, "k": 0.5 },
+    "cd0": [
+      [
+        0,
+        0.0142
+      ],
+      [
+        0.6,
+        0.0146
+      ],
+      [
+        0.85,
+        0.0156
+      ],
+      [
+        0.95,
+        0.0182
+      ],
+      [
+        1.05,
+        0.026
+      ],
+      [
+        1.2,
+        0.029
+      ],
+      [
+        1.35,
+        0.034
+      ],
+      [
+        1.5,
+        0.036
+      ],
+      [
+        1.7,
+        0.035
+      ],
+      [
+        2,
+        0.031
+      ],
+      [
+        2.4,
+        0.027
+      ],
+      [
+        3,
+        0.026
+      ]
+    ],
+    "inducedK": [
+      [
+        0,
+        0.185
+      ],
+      [
+        0.8,
+        0.195
+      ],
+      [
+        0.9,
+        0.2
+      ],
+      [
+        1.05,
+        0.24
+      ],
+      [
+        1.3,
+        0.26
+      ],
+      [
+        1.8,
+        0.285
+      ],
+      [
+        2.4,
+        0.3
+      ]
+    ],
+    "highAlpha": {
+      "buffetDeg": [
+        12,
+        18
+      ],
+      "departDeg": [
+        18,
+        25
+      ],
+      "spinRateDegPerS": 55,
+      "spinPitchUp": 0.12,
+      "fullEnvelopeExtraDeg": 5
+    },
+    "flapBlow": {
+      "idle": 0.8,
+      "full": 1.2
+    },
+    "inducedHard": {
+      "fromCl": 0.42,
+      "k": 0.5
+    },
     "cdGear": 0.02,
     "flaps": [
-      { "name": "UP", "dCl": 0, "dCd": 0, "kInduced": 0.08, "dCm": 0, "thrustLoss": 0 },
-      { "name": "TAKEOFF", "dCl": 0.8, "dCd": 0.022, "kInduced": 0.08, "dCm": -0.055, "thrustLoss": 0.03 },
-      { "name": "LAND", "dCl": 0.95, "dCd": 0.072, "kInduced": 0.08, "dCm": -0.065, "thrustLoss": 0.06 }
+      {
+        "name": "UP",
+        "dCl": 0,
+        "dCd": 0,
+        "kInduced": 0.08,
+        "dCm": 0,
+        "thrustLoss": 0
+      },
+      {
+        "name": "TAKEOFF",
+        "dCl": 0.8,
+        "dCd": 0.022,
+        "kInduced": 0.08,
+        "dCm": -0.055,
+        "thrustLoss": 0.03
+      },
+      {
+        "name": "LAND",
+        "dCl": 0.95,
+        "dCd": 0.072,
+        "kInduced": 0.08,
+        "dCm": -0.065,
+        "thrustLoss": 0.06
+      }
     ],
     "cyBetaPerRad": -0.8,
     "cyDeltaRPerRad": 0.12,
     "cm0": 0.02,
-    "cmAlphaPerRad": [[0, -0.45], [0.6, -0.5], [0.9, -0.6], [1.05, -0.85], [1.3, -1.0], [2.0, -1.2], [2.4, -1.3]],
+    "cmAlphaPerRad": [
+      [
+        0,
+        -0.45
+      ],
+      [
+        0.6,
+        -0.5
+      ],
+      [
+        0.9,
+        -0.6
+      ],
+      [
+        1.05,
+        -0.85
+      ],
+      [
+        1.3,
+        -1
+      ],
+      [
+        2,
+        -1.2
+      ],
+      [
+        2.4,
+        -1.3
+      ]
+    ],
     "cmQ": -4.5,
-    "cmDeltaEPerRad": [[0, -1.25], [0.9, -1.15], [1.2, -0.85], [2.0, -0.65], [2.4, -0.6]],
+    "cmDeltaEPerRad": [
+      [
+        0,
+        -1.25
+      ],
+      [
+        0.9,
+        -1.15
+      ],
+      [
+        1.2,
+        -0.85
+      ],
+      [
+        2,
+        -0.65
+      ],
+      [
+        2.4,
+        -0.6
+      ]
+    ],
     "clBetaPerRad": -0.05,
     "clP": -0.28,
     "clR": 0.06,
     "clDeltaAPerRad": 0.15,
     "clDeltaRPerRad": 0.008,
-    "cnBetaPerRad": [[0, 0.1], [0.9, 0.12], [1.3, 0.14], [2.0, 0.12], [2.4, 0.1]],
+    "cnBetaPerRad": [
+      [
+        0,
+        0.1
+      ],
+      [
+        0.9,
+        0.12
+      ],
+      [
+        1.3,
+        0.14
+      ],
+      [
+        2,
+        0.12
+      ],
+      [
+        2.4,
+        0.1
+      ]
+    ],
     "cnR": -0.4,
     "cnP": -0.03,
     "cnDeltaRPerRad": -0.095
@@ -57,18 +307,167 @@
     "dryThrustSeaLevelN": 87230,
     "reheatThrustSeaLevelN": 136160,
     "idleThrustFraction": 0.04,
-    "intakeRecovery": [[0, 1.0], [1.0, 1.0], [1.2, 0.99], [1.5, 0.975], [1.8, 0.95], [2.0, 0.933], [2.2, 0.91], [2.35, 0.89], [2.6, 0.84], [3.0, 0.7]],
-    "thrustPerPtDry": [[0, 1.0], [0.4, 0.93], [0.8, 0.784], [1.0, 0.725], [1.2, 0.676], [1.5, 0.641], [2.0, 0.637], [2.4, 0.639], [3.0, 0.638]],
-    "thrustPerPtReheat": [[0, 1.0], [0.4, 0.953], [0.8, 0.844], [1.0, 0.813], [1.2, 0.788], [1.5, 0.789], [2.0, 0.837], [2.4, 0.859], [3.0, 0.858]],
+    "intakeRecovery": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        1.2,
+        0.99
+      ],
+      [
+        1.5,
+        0.975
+      ],
+      [
+        1.8,
+        0.95
+      ],
+      [
+        2,
+        0.933
+      ],
+      [
+        2.2,
+        0.91
+      ],
+      [
+        2.35,
+        0.89
+      ],
+      [
+        2.6,
+        0.84
+      ],
+      [
+        3,
+        0.7
+      ]
+    ],
+    "thrustPerPtDry": [
+      [
+        0,
+        1
+      ],
+      [
+        0.4,
+        0.93
+      ],
+      [
+        0.8,
+        0.784
+      ],
+      [
+        1,
+        0.725
+      ],
+      [
+        1.2,
+        0.676
+      ],
+      [
+        1.5,
+        0.641
+      ],
+      [
+        2,
+        0.637
+      ],
+      [
+        2.4,
+        0.639
+      ],
+      [
+        3,
+        0.638
+      ]
+    ],
+    "thrustPerPtReheat": [
+      [
+        0,
+        1
+      ],
+      [
+        0.4,
+        0.953
+      ],
+      [
+        0.8,
+        0.844
+      ],
+      [
+        1,
+        0.813
+      ],
+      [
+        1.2,
+        0.788
+      ],
+      [
+        1.5,
+        0.789
+      ],
+      [
+        2,
+        0.837
+      ],
+      [
+        2.4,
+        0.859
+      ],
+      [
+        3,
+        0.858
+      ]
+    ],
     "inletTempExponent": 1.5,
     "inletTempLapseMax": 1.3,
     "inletTempFadeStartK": 446,
     "inletTempFadeEndK": 466,
     "inletTempFadeFloor": 0.2,
     "maxDeltaT2": 2.8,
-    "sfcMachFactor": [[0, 1.0], [0.5, 1.13], [0.9, 1.26], [1.2, 1.37], [2.0, 1.63], [3.0, 1.85]],
-    "heatSoak": { "soakStartK": 427, "refTempK": 456, "budgetMinutes": 5, "heatExponent": 1, "coolTimeConstantS": 300, "limiterDropK": 37, "warnFromHeat": 0, "releaseHeat": 0.5 },
-    "spoolUpS": 3.0,
+    "sfcMachFactor": [
+      [
+        0,
+        1
+      ],
+      [
+        0.5,
+        1.13
+      ],
+      [
+        0.9,
+        1.26
+      ],
+      [
+        1.2,
+        1.37
+      ],
+      [
+        2,
+        1.63
+      ],
+      [
+        3,
+        1.85
+      ]
+    ],
+    "heatSoak": {
+      "soakStartK": 427,
+      "refTempK": 456,
+      "budgetMinutes": 5,
+      "heatExponent": 1,
+      "coolTimeConstantS": 300,
+      "limiterDropK": 37,
+      "warnFromHeat": 0,
+      "releaseHeat": 0.5
+    },
+    "spoolUpS": 3,
     "spoolDownS": 1.5,
     "reheatLightS": 1.2,
     "sfcDry": 0.0000238,
@@ -84,40 +483,205 @@
     "steerFadeSpeedMs": 45,
     "units": [
       {
-        "name": "nose", "kind": "wheel", "attachM": [6.7, 0, 1.2], "freeLengthM": 2.8, "strokeM": 0.55,
-        "springNPerM": 190000, "dampCompressNsPerM": 23000, "dampReboundNsPerM": 35000,
-        "retractable": true, "steer": true, "brake": "none", "rollingResistance": 0.025, "lateralFriction": 0.8,
-        "drawing": { "rootM": [6.7, 0, 1.2], "wheelRadiusM": 0.36, "wheelWidthM": 0.24, "axles": 1, "axleSpacingM": 1.0, "wheelsPerAxle": 2, "legRadiusM": 0.11, "retract": "aft" }
+        "name": "nose",
+        "kind": "wheel",
+        "attachM": [
+          6.7,
+          0,
+          1.2
+        ],
+        "freeLengthM": 2.8,
+        "strokeM": 0.55,
+        "springNPerM": 190000,
+        "dampCompressNsPerM": 23000,
+        "dampReboundNsPerM": 35000,
+        "retractable": true,
+        "steer": true,
+        "brake": "none",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            6.7,
+            0,
+            1.2
+          ],
+          "wheelRadiusM": 0.36,
+          "wheelWidthM": 0.24,
+          "axles": 1,
+          "axleSpacingM": 1,
+          "wheelsPerAxle": 2,
+          "legRadiusM": 0.11,
+          "retract": "aft"
+        }
       },
       {
-        "name": "main-left", "kind": "wheel", "attachM": [-1.95, -2.055, 1.0], "freeLengthM": 2.56, "strokeM": 0.6,
-        "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
-        "retractable": true, "steer": false, "brake": "left", "rollingResistance": 0.025, "lateralFriction": 0.8,
-        "drawing": { "rootM": [-1.95, -1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+        "name": "main-left",
+        "kind": "wheel",
+        "attachM": [
+          -1.95,
+          -2.055,
+          1
+        ],
+        "freeLengthM": 2.56,
+        "strokeM": 0.6,
+        "springNPerM": 700000,
+        "dampCompressNsPerM": 74000,
+        "dampReboundNsPerM": 120000,
+        "retractable": true,
+        "steer": false,
+        "brake": "left",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            -1.95,
+            -1.2,
+            0.4
+          ],
+          "wheelRadiusM": 0.46,
+          "wheelWidthM": 0.3,
+          "axles": 2,
+          "axleSpacingM": 1.25,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.17,
+          "retract": "forward-inboard"
+        }
       },
       {
-        "name": "main-right", "kind": "wheel", "attachM": [-1.95, 2.055, 1.0], "freeLengthM": 2.56, "strokeM": 0.6,
-        "springNPerM": 700000, "dampCompressNsPerM": 74000, "dampReboundNsPerM": 120000,
-        "retractable": true, "steer": false, "brake": "right", "rollingResistance": 0.025, "lateralFriction": 0.8,
-        "drawing": { "rootM": [-1.95, 1.2, 0.4], "wheelRadiusM": 0.46, "wheelWidthM": 0.30, "axles": 2, "axleSpacingM": 1.25, "wheelsPerAxle": 1, "legRadiusM": 0.17, "retract": "forward-inboard" }
+        "name": "main-right",
+        "kind": "wheel",
+        "attachM": [
+          -1.95,
+          2.055,
+          1
+        ],
+        "freeLengthM": 2.56,
+        "strokeM": 0.6,
+        "springNPerM": 700000,
+        "dampCompressNsPerM": 74000,
+        "dampReboundNsPerM": 120000,
+        "retractable": true,
+        "steer": false,
+        "brake": "right",
+        "rollingResistance": 0.025,
+        "lateralFriction": 0.8,
+        "drawing": {
+          "rootM": [
+            -1.95,
+            1.2,
+            0.4
+          ],
+          "wheelRadiusM": 0.46,
+          "wheelWidthM": 0.3,
+          "axles": 2,
+          "axleSpacingM": 1.25,
+          "wheelsPerAxle": 1,
+          "legRadiusM": 0.17,
+          "retract": "forward-inboard"
+        }
       },
       {
-        "name": "tail-bumper", "kind": "skid", "attachM": [-14.0, 0, 0.9], "freeLengthM": 0.45, "strokeM": 0.2,
-        "springNPerM": 1200000, "dampCompressNsPerM": 100000, "dampReboundNsPerM": 100000,
-        "retractable": false, "steer": false, "brake": "none", "rollingResistance": 0.35, "lateralFriction": 0.35
+        "name": "tail-bumper",
+        "kind": "skid",
+        "attachM": [
+          -14,
+          0,
+          0.9
+        ],
+        "freeLengthM": 0.45,
+        "strokeM": 0.2,
+        "springNPerM": 1200000,
+        "dampCompressNsPerM": 100000,
+        "dampReboundNsPerM": 100000,
+        "retractable": false,
+        "steer": false,
+        "brake": "none",
+        "rollingResistance": 0.35,
+        "lateralFriction": 0.35
       }
     ],
     "crashPoints": [
-      { "name": "nose", "posM": [10.5, 0, 1.9] },
-      { "name": "left wingtip", "posM": [-9.5, -6.0, 0.4] },
-      { "name": "right wingtip", "posM": [-9.5, 6.0, 0.4] },
-      { "name": "left tailplane tip", "posM": [-13.0, -4.2, 1.15] },
-      { "name": "right tailplane tip", "posM": [-13.0, 4.2, 1.15] },
-      { "name": "fin", "posM": [-14.3, 0, -3.6] },
-      { "name": "belly forward", "posM": [4.0, 0, 2.4] },
-      { "name": "belly aft", "posM": [-4.0, 0, 2.45] },
-      { "name": "left nozzle", "posM": [-13.9, -1.0, 1.3] },
-      { "name": "right nozzle", "posM": [-13.9, 1.0, 1.3] }
+      {
+        "name": "nose",
+        "posM": [
+          10.5,
+          0,
+          1.9
+        ]
+      },
+      {
+        "name": "left wingtip",
+        "posM": [
+          -9.5,
+          -6,
+          0.4
+        ]
+      },
+      {
+        "name": "right wingtip",
+        "posM": [
+          -9.5,
+          6,
+          0.4
+        ]
+      },
+      {
+        "name": "left tailplane tip",
+        "posM": [
+          -13,
+          -4.2,
+          1.15
+        ]
+      },
+      {
+        "name": "right tailplane tip",
+        "posM": [
+          -13,
+          4.2,
+          1.15
+        ]
+      },
+      {
+        "name": "fin",
+        "posM": [
+          -14.3,
+          0,
+          -3.6
+        ]
+      },
+      {
+        "name": "belly forward",
+        "posM": [
+          4,
+          0,
+          2.4
+        ]
+      },
+      {
+        "name": "belly aft",
+        "posM": [
+          -4,
+          0,
+          2.45
+        ]
+      },
+      {
+        "name": "left nozzle",
+        "posM": [
+          -13.9,
+          -1,
+          1.3
+        ]
+      },
+      {
+        "name": "right nozzle",
+        "posM": [
+          -13.9,
+          1,
+          1.3
+        ]
+      }
     ]
   },
   "controls": {
@@ -160,271 +724,726 @@
     "maxTouchdownSinkMs": 5.5,
     "maxGearSpeedMs": 140
   },
-  "stations": [
-    { "id": "bay-1", "name": "Bomb bay 1", "kind": "bay", "posM": [0.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-2", "name": "Bomb bay 2", "kind": "bay", "posM": [0.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-3", "name": "Bomb bay 3", "kind": "bay", "posM": [-1.5, -0.36, 2.0], "maxKg": 650, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-4", "name": "Bomb bay 4", "kind": "bay", "posM": [-1.5, 0.36, 2.0], "maxKg": 650, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-5", "name": "Bomb bay 5", "kind": "bay", "posM": [-3.5, -0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "bay-6", "name": "Bomb bay 6", "kind": "bay", "posM": [-3.5, 0.3, 2.0], "maxKg": 500, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "pylon-lo", "name": "Left outer pylon", "kind": "pylon", "posM": [-6.6, -4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025, "merMaxCount": 6, "merMaxKg": 1800 },
-    { "id": "pylon-li", "name": "Left inner pylon", "kind": "pylon", "posM": [-5.4, -2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03, "merMaxCount": 6, "merMaxKg": 2100 },
-    { "id": "pylon-ri", "name": "Right inner pylon", "kind": "pylon", "posM": [-5.4, 2.6, 0.55], "maxKg": 1000, "pylonMassKg": 60, "pylonDragAreaM2": 0.03, "merMaxCount": 6, "merMaxKg": 2100 },
-    { "id": "pylon-ro", "name": "Right outer pylon", "kind": "pylon", "posM": [-6.6, 4.1, 0.5], "maxKg": 600, "pylonMassKg": 50, "pylonDragAreaM2": 0.025, "merMaxCount": 6, "merMaxKg": 1800 },
-    { "id": "tip-l", "name": "Left wingtip rail", "kind": "wingtip", "posM": [-9.22, -6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "tip-r", "name": "Right wingtip rail", "kind": "wingtip", "posM": [-9.22, 6.14, 0.47], "maxKg": 120, "pylonMassKg": 0, "pylonDragAreaM2": 0 },
-    { "id": "cheek-l", "name": "Left cheek pod station", "kind": "cheek", "posM": [1.8, -1.05, 1.45], "maxKg": 350, "pylonMassKg": 20, "pylonDragAreaM2": 0.012 },
-    { "id": "cheek-r", "name": "Right cheek pod station", "kind": "cheek", "posM": [1.8, 1.05, 1.45], "maxKg": 350, "pylonMassKg": 20, "pylonDragAreaM2": 0.012 }
-  ],
-  "loadouts": [
-    {
-      "id": "sidewinders",
-      "name": "Wingtip Sidewinders",
-      "blurb": "Two AIM-9L on the wingtip rails, for self-defence. Light and clean.",
-      "stores": [
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    { "id": "clean", "name": "Clean", "blurb": "Nothing carried at all: the lightest and fastest the TSR-2 gets.", "stores": [] },
-    {
-      "id": "strike-bay",
-      "name": "Bay strike",
-      "blurb": "Six 1000 lb bombs in the bomb bay and two AIM-9L. About 2.7 tonnes heavier: a longer take-off. The bay doors open for the drop (D).",
-      "stores": [
-        { "station": "bay-1", "weapon": "mc-1000" },
-        { "station": "bay-2", "weapon": "mc-1000" },
-        { "station": "bay-3", "weapon": "mc-1000" },
-        { "station": "bay-4", "weapon": "mc-1000" },
-        { "station": "bay-5", "weapon": "mc-1000" },
-        { "station": "bay-6", "weapon": "mc-1000" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "strike-full",
-      "name": "Heavy strike",
-      "blurb": "Ten 1000 lb bombs: six in the bay, four on the wing pylons, and two AIM-9L. About 4.8 tonnes heavier: a long take-off run.",
-      "stores": [
-        { "station": "bay-1", "weapon": "mc-1000" },
-        { "station": "bay-2", "weapon": "mc-1000" },
-        { "station": "bay-3", "weapon": "mc-1000" },
-        { "station": "bay-4", "weapon": "mc-1000" },
-        { "station": "bay-5", "weapon": "mc-1000" },
-        { "station": "bay-6", "weapon": "mc-1000" },
-        { "station": "pylon-lo", "weapon": "mc-1000" },
-        { "station": "pylon-li", "weapon": "mc-1000" },
-        { "station": "pylon-ri", "weapon": "mc-1000" },
-        { "station": "pylon-ro", "weapon": "mc-1000" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "low-level",
-      "name": "Low-level retarded",
-      "blurb": "Six retarded 1000 lb bombs in the bay for very low drops, and two AIM-9L. The tails open after release so the bombs fall behind you.",
-      "stores": [
-        { "station": "bay-1", "weapon": "mc-1000-ret" },
-        { "station": "bay-2", "weapon": "mc-1000-ret" },
-        { "station": "bay-3", "weapon": "mc-1000-ret" },
-        { "station": "bay-4", "weapon": "mc-1000-ret" },
-        { "station": "bay-5", "weapon": "mc-1000-ret" },
-        { "station": "bay-6", "weapon": "mc-1000-ret" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "strike-lgb",
-      "name": "Precision Laser (TIALD + Paveway II)",
-      "blurb": "Four Paveway II laser-guided bombs on the wing pylons, TIALD day/night targeting pod and Sky Shadow ECM on the cheek stations, plus two AIM-9L. Your AI WSO slews the pod and lases automatically.",
-      "stores": [
-        { "station": "pylon-lo", "weapon": "paveway-ii-1000" },
-        { "station": "pylon-li", "weapon": "paveway-ii-1000" },
-        { "station": "pylon-ri", "weapon": "paveway-ii-1000" },
-        { "station": "pylon-ro", "weapon": "paveway-ii-1000" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "runway-jp233",
-      "name": "Runway Attack (JP233)",
-      "blurb": "Six JP233 modules in the bomb bay: 30 small cratering bombs and 216 mines. They only work from below 300 feet, flown straight along the runway. Two ALARM for the radars around it, TIALD, Sky Shadow and two AIM-9L. Stocks are short.",
-      "stores": [
-        { "station": "bay-1", "weapon": "jp233" },
-        { "station": "bay-2", "weapon": "jp233" },
-        { "station": "bay-3", "weapon": "jp233" },
-        { "station": "bay-4", "weapon": "jp233" },
-        { "station": "bay-5", "weapon": "jp233" },
-        { "station": "bay-6", "weapon": "jp233" },
-        { "station": "pylon-lo", "weapon": "alarm" },
-        { "station": "pylon-ro", "weapon": "alarm" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "sead-alarm",
-      "name": "SEAD Iron Hand (ALARM)",
-      "blurb": "Four BAe ALARM anti-radiation missiles to hunt Soviet SAM radars, TIALD and Sky Shadow ECM pods on the cheek stations, plus two AIM-9L.",
-      "stores": [
-        { "station": "pylon-lo", "weapon": "alarm" },
-        { "station": "pylon-li", "weapon": "alarm" },
-        { "station": "pylon-ri", "weapon": "alarm" },
-        { "station": "pylon-ro", "weapon": "alarm" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "maritime-strike",
-      "name": "Anti-Ship Strike (6× Sea Eagle)",
-      "blurb": "Six BAe Sea Eagle sea-skimming anti-ship missiles (110 km range): four on the wing pylons plus two carried internally in the bomb bay, with TIALD, Sky Shadow ECM, and two AIM-9L.",
-      "stores": [
-        { "station": "bay-3", "weapon": "sea-eagle" },
-        { "station": "bay-4", "weapon": "sea-eagle" },
-        { "station": "pylon-lo", "weapon": "sea-eagle" },
-        { "station": "pylon-li", "weapon": "sea-eagle" },
-        { "station": "pylon-ri", "weapon": "sea-eagle" },
-        { "station": "pylon-ro", "weapon": "sea-eagle" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "maritime-bay",
-      "name": "Clean Anti-Ship (2× Internal Sea Eagle)",
-      "blurb": "Two BAe Sea Eagle anti-ship missiles carried internally inside the bomb bay for low-drag supersonic maritime dash, plus TIALD, Sky Shadow ECM, and two AIM-9L.",
-      "stores": [
-        { "station": "bay-3", "weapon": "sea-eagle" },
-        { "station": "bay-4", "weapon": "sea-eagle" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "cas-maverick",
-      "name": "Armour Interdiction (Maverick + BL755)",
-      "blurb": "Four AGM-65D imaging-IR Mavericks on the wing pylons, six BL755 cluster bombs in the bay, TIALD and Sky Shadow cheek pods, and two AIM-9L.",
-      "stores": [
-        { "station": "bay-1", "weapon": "bl755" },
-        { "station": "bay-2", "weapon": "bl755" },
-        { "station": "bay-3", "weapon": "bl755" },
-        { "station": "bay-4", "weapon": "bl755" },
-        { "station": "bay-5", "weapon": "bl755" },
-        { "station": "bay-6", "weapon": "bl755" },
-        { "station": "pylon-lo", "weapon": "agm-65d" },
-        { "station": "pylon-li", "weapon": "agm-65d" },
-        { "station": "pylon-ri", "weapon": "agm-65d" },
-        { "station": "pylon-ro", "weapon": "agm-65d" },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "mer-tankbuster",
-      "name": "F-111 MER Tank-Buster (24× Maverick)",
-      "blurb": "What-if F-111 style BRU-3/A Multiple Ejection Racks on all four wing pylons: 6× AGM-65D Mavericks per pylon (24 total!), TIALD & Sky Shadow cheek pods, two AIM-9L, and empty-bay aux fuel tank. Heavy external drag kills dry supercruise.",
-      "stores": [
-        { "station": "pylon-lo", "weapon": "agm-65d", "count": 6 },
-        { "station": "pylon-li", "weapon": "agm-65d", "count": 6 },
-        { "station": "pylon-ri", "weapon": "agm-65d", "count": 6 },
-        { "station": "pylon-ro", "weapon": "agm-65d", "count": 6 },
-        { "station": "cheek-l", "weapon": "tiald" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "bvr-skyflash",
-      "name": "BVR Intercept (Sky Flash)",
-      "blurb": "Four Sky Flash semi-active radar missiles guided by Blue Vixen STT lock, Sky Shadow ECM on cheek-r, and two AIM-9L.",
-      "stores": [
-        { "station": "pylon-lo", "weapon": "skyflash" },
-        { "station": "pylon-li", "weapon": "skyflash" },
-        { "station": "pylon-ri", "weapon": "skyflash" },
-        { "station": "pylon-ro", "weapon": "skyflash" },
-        { "station": "cheek-r", "weapon": "sky-shadow" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ]
-    },
-    {
-      "id": "air-defence",
-      "name": "Air defence",
-      "blurb": "Two Sky Flash radar missiles on the inner pylons and two AIM-9L.",
-      "stores": [
-        { "station": "pylon-li", "weapon": "skyflash" },
-        { "station": "pylon-ri", "weapon": "skyflash" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ],
-      "comingIn": "W4"
-    },
-    {
-      "id": "laser",
-      "name": "Laser strike",
-      "blurb": "Two Paveway II on the inner pylons, a Pave Spike pod on the left outer pylon, two AIM-9L.",
-      "stores": [
-        { "station": "pylon-li", "weapon": "paveway-ii-1000" },
-        { "station": "pylon-ri", "weapon": "paveway-ii-1000" },
-        { "station": "pylon-lo", "weapon": "pave-spike" },
-        { "station": "tip-l", "weapon": "aim-9l" },
-        { "station": "tip-r", "weapon": "aim-9l" }
-      ],
-      "comingIn": "W5"
-    }
-  ],
   "signatures": {
     "radar": {
       "tables": [
         {
           "band": "x",
-          "azDeg": [0, 30, 60, 90, 120, 150, 180],
-          "elDeg": [-55, 0, 55],
-          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              4.3,
+              3.1,
+              6.5,
+              80,
+              1.2,
+              3.8,
+              8.8
+            ],
+            [
+              12,
+              6.8,
+              2.9,
+              63,
+              2,
+              7.8,
+              13
+            ],
+            [
+              6.3,
+              4,
+              31,
+              70,
+              2.8,
+              3.4,
+              7.5
+            ]
+          ]
         },
         {
           "band": "s",
-          "azDeg": [0, 30, 60, 90, 120, 150, 180],
-          "elDeg": [-55, 0, 55],
-          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              4.3,
+              3.1,
+              6.5,
+              80,
+              1.2,
+              3.8,
+              8.8
+            ],
+            [
+              12,
+              6.8,
+              2.9,
+              63,
+              2,
+              7.8,
+              13
+            ],
+            [
+              6.3,
+              4,
+              31,
+              70,
+              2.8,
+              3.4,
+              7.5
+            ]
+          ]
         },
         {
           "band": "vhf",
-          "azDeg": [0, 30, 60, 90, 120, 150, 180],
-          "elDeg": [-55, 0, 55],
-          "m2": [[4.3, 3.1, 6.5, 80.0, 1.2, 3.8, 8.8], [12.0, 6.8, 2.9, 63.0, 2.0, 7.8, 13.0], [6.3, 4.0, 31.0, 70.0, 2.8, 3.4, 7.5]]
+          "azDeg": [
+            0,
+            30,
+            60,
+            90,
+            120,
+            150,
+            180
+          ],
+          "elDeg": [
+            -55,
+            0,
+            55
+          ],
+          "m2": [
+            [
+              4.3,
+              3.1,
+              6.5,
+              80,
+              1.2,
+              3.8,
+              8.8
+            ],
+            [
+              12,
+              6.8,
+              2.9,
+              63,
+              2,
+              7.8,
+              13
+            ],
+            [
+              6.3,
+              4,
+              31,
+              70,
+              2.8,
+              3.4,
+              7.5
+            ]
+          ]
         }
       ],
-      "gearDownM2": 3.0,
-      "bayOpenM2": 15.0,
-      "flickerCorrelationDeg": 3.0
+      "gearDownM2": 3,
+      "bayOpenM2": 15,
+      "flickerCorrelationDeg": 3
     },
     "infrared": {
-      "tailpipe": { "idle": 0.5, "military": 2.4, "reheat": 6.0 },
-      "plume": { "idle": 0.1, "military": 1.0, "reheat": 10.0 },
+      "tailpipe": {
+        "idle": 0.5,
+        "military": 2.4,
+        "reheat": 6
+      },
+      "plume": {
+        "idle": 0.1,
+        "military": 1,
+        "reheat": 10
+      },
       "skinPerMach2": 0.25
     },
     "visual": {
-      "presentedAreaM2": { "front": 14.4, "side": 66.0, "top": 105.0 }
+      "presentedAreaM2": {
+        "front": 14.4,
+        "side": 66,
+        "top": 105
+      }
     }
+  },
+  "damage": {
+    "pointsPerM3": 4,
+    "minEnginesRunning": 0,
+    "fireExplodeChancePerS": 0.02,
+    "burnPointsPerS": 6,
+    "parts": [
+      {
+        "id": "radome",
+        "name": "nose radar and radome",
+        "kind": "sensor",
+        "box": [
+          [
+            8,
+            -0.7,
+            -0.7
+          ],
+          [
+            12.1,
+            0.7,
+            0.8
+          ]
+        ],
+        "hp": 30,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "avionics",
+            "share": 0.4
+          }
+        ]
+      },
+      {
+        "id": "cockpit",
+        "name": "cockpit and crew",
+        "kind": "crew",
+        "box": [
+          [
+            3,
+            -0.8,
+            -1.3
+          ],
+          [
+            8,
+            0.8,
+            0.9
+          ]
+        ],
+        "hp": 110,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "avionics-bay",
+        "name": "avionics bay",
+        "kind": "avionics",
+        "box": [
+          [
+            0.5,
+            -0.8,
+            0.3
+          ],
+          [
+            3,
+            0.8,
+            1.7
+          ]
+        ],
+        "hp": 60,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "avionics",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "fuselage-fwd",
+        "name": "forward fuselage",
+        "kind": "structure",
+        "box": [
+          [
+            0.5,
+            -0.9,
+            -1.3
+          ],
+          [
+            8.5,
+            0.9,
+            1.5
+          ]
+        ],
+        "structuralFactor": 3,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "fuselage-mid",
+        "name": "centre fuselage and bomb bay",
+        "kind": "structure",
+        "box": [
+          [
+            -5,
+            -0.9,
+            -1.3
+          ],
+          [
+            0.5,
+            0.9,
+            2.3
+          ]
+        ],
+        "structuralFactor": 3,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "fuselage-rear",
+        "name": "rear fuselage",
+        "kind": "structure",
+        "box": [
+          [
+            -15,
+            -1.6,
+            -1.3
+          ],
+          [
+            -5,
+            1.6,
+            1.7
+          ]
+        ],
+        "structuralFactor": 3,
+        "onDestroyed": "kill"
+      },
+      {
+        "id": "tank-fwd",
+        "name": "forward fuel tank",
+        "kind": "fuel",
+        "box": [
+          [
+            1.5,
+            -0.7,
+            -0.3
+          ],
+          [
+            4,
+            0.7,
+            1
+          ]
+        ],
+        "hp": 220,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 8
+          }
+        ]
+      },
+      {
+        "id": "tank-centre",
+        "name": "centre fuel tank",
+        "kind": "fuel",
+        "box": [
+          [
+            -4,
+            -0.7,
+            -1.1
+          ],
+          [
+            1.5,
+            0.7,
+            0.9
+          ]
+        ],
+        "hp": 380,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 12
+          }
+        ]
+      },
+      {
+        "id": "tank-aft",
+        "name": "rear fuel tank",
+        "kind": "fuel",
+        "box": [
+          [
+            -9,
+            -0.6,
+            -1.2
+          ],
+          [
+            -4,
+            0.6,
+            -0.1
+          ]
+        ],
+        "hp": 260,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 9
+          }
+        ]
+      },
+      {
+        "id": "tank-wing-l",
+        "name": "left wing tank",
+        "kind": "fuel",
+        "box": [
+          [
+            -9,
+            -4.5,
+            -0.3
+          ],
+          [
+            -4,
+            -1.5,
+            0.3
+          ]
+        ],
+        "hp": 160,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 6
+          }
+        ]
+      },
+      {
+        "id": "tank-wing-r",
+        "name": "right wing tank",
+        "kind": "fuel",
+        "box": [
+          [
+            -9,
+            1.5,
+            -0.3
+          ],
+          [
+            -4,
+            4.5,
+            0.3
+          ]
+        ],
+        "hp": 160,
+        "onDestroyed": "fire",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.15,
+        "effects": [
+          {
+            "kind": "leak",
+            "leakKgS": 6
+          }
+        ]
+      },
+      {
+        "id": "engine-l",
+        "name": "left Olympus engine",
+        "kind": "engine",
+        "box": [
+          [
+            -13.2,
+            -1.35,
+            0.1
+          ],
+          [
+            -4.2,
+            -0.05,
+            1.4
+          ]
+        ],
+        "hp": 220,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 0
+      },
+      {
+        "id": "engine-r",
+        "name": "right Olympus engine",
+        "kind": "engine",
+        "box": [
+          [
+            -13.2,
+            0.05,
+            0.1
+          ],
+          [
+            -4.2,
+            1.35,
+            1.4
+          ]
+        ],
+        "hp": 220,
+        "onDestroyed": "engine-out",
+        "fireChance": 0.3,
+        "burnChanceOnHit": 0.25,
+        "engine": 1
+      },
+      {
+        "id": "hyd-1",
+        "name": "hydraulic system 1 (left)",
+        "kind": "hydraulic",
+        "box": [
+          [
+            -9,
+            -1,
+            -0.9
+          ],
+          [
+            -5,
+            -0.3,
+            0
+          ]
+        ],
+        "hp": 60,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "hydraulics",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "hyd-2",
+        "name": "hydraulic system 2 (right)",
+        "kind": "hydraulic",
+        "box": [
+          [
+            -9,
+            0.3,
+            -0.9
+          ],
+          [
+            -5,
+            1,
+            0
+          ]
+        ],
+        "hp": 60,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "hydraulics",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "wing-l-inner",
+        "name": "left inner wing",
+        "kind": "structure",
+        "box": [
+          [
+            -9.8,
+            -3.3,
+            -0.35
+          ],
+          [
+            -1.5,
+            -1,
+            0.35
+          ]
+        ],
+        "structuralFactor": 6,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": -1,
+            "share": 2,
+            "dragM2": 0.6
+          }
+        ]
+      },
+      {
+        "id": "wing-l-outer",
+        "name": "left outer wing",
+        "kind": "structure",
+        "box": [
+          [
+            -10.5,
+            -5.7,
+            -0.3
+          ],
+          [
+            -5,
+            -3.3,
+            0.3
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": -1,
+            "share": 1,
+            "dragM2": 0.3
+          }
+        ]
+      },
+      {
+        "id": "wing-r-inner",
+        "name": "right inner wing",
+        "kind": "structure",
+        "box": [
+          [
+            -9.8,
+            1,
+            -0.35
+          ],
+          [
+            -1.5,
+            3.3,
+            0.35
+          ]
+        ],
+        "structuralFactor": 6,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": 1,
+            "share": 2,
+            "dragM2": 0.6
+          }
+        ]
+      },
+      {
+        "id": "wing-r-outer",
+        "name": "right outer wing",
+        "kind": "structure",
+        "box": [
+          [
+            -10.5,
+            3.3,
+            -0.3
+          ],
+          [
+            -5,
+            5.7,
+            0.3
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "lift",
+            "side": 1,
+            "share": 1,
+            "dragM2": 0.3
+          }
+        ]
+      },
+      {
+        "id": "tailplane-l",
+        "name": "left tailplane",
+        "kind": "control",
+        "box": [
+          [
+            -15,
+            -3.2,
+            -0.4
+          ],
+          [
+            -11,
+            -1.2,
+            0.5
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "pitch",
+            "share": 1
+          },
+          {
+            "kind": "roll",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "tailplane-r",
+        "name": "right tailplane",
+        "kind": "control",
+        "box": [
+          [
+            -15,
+            1.2,
+            -0.4
+          ],
+          [
+            -11,
+            3.2,
+            0.5
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "pitch",
+            "share": 1
+          },
+          {
+            "kind": "roll",
+            "share": 1
+          }
+        ]
+      },
+      {
+        "id": "fin",
+        "name": "fin and rudder",
+        "kind": "control",
+        "box": [
+          [
+            -15,
+            -0.25,
+            -3.6
+          ],
+          [
+            -9,
+            0.25,
+            -1.2
+          ]
+        ],
+        "structuralFactor": 4,
+        "onDestroyed": "none",
+        "effects": [
+          {
+            "kind": "yaw",
+            "share": 1
+          }
+        ]
+      }
+    ]
   },
   "countermeasures": {
     "dispensers": [
@@ -434,8 +1453,16 @@
         "kind": "flare",
         "cartridge": "mju-7",
         "count": 15,
-        "posM": [-11.0, -1.0, 1.7],
-        "ejectDir": [-0.5, -0.35, 0.8],
+        "posM": [
+          -11,
+          -1,
+          1.7
+        ],
+        "ejectDir": [
+          -0.5,
+          -0.35,
+          0.8
+        ],
         "ejectMs": 30
       },
       {
@@ -444,8 +1471,16 @@
         "kind": "flare",
         "cartridge": "mju-7",
         "count": 15,
-        "posM": [-11.0, 1.0, 1.7],
-        "ejectDir": [-0.5, 0.35, 0.8],
+        "posM": [
+          -11,
+          1,
+          1.7
+        ],
+        "ejectDir": [
+          -0.5,
+          0.35,
+          0.8
+        ],
         "ejectMs": 30
       },
       {
@@ -454,8 +1489,16 @@
         "kind": "chaff",
         "cartridge": "rr-170",
         "count": 30,
-        "posM": [-11.4, -0.8, 1.7],
-        "ejectDir": [-1.0, -0.15, 0.25],
+        "posM": [
+          -11.4,
+          -0.8,
+          1.7
+        ],
+        "ejectDir": [
+          -1,
+          -0.15,
+          0.25
+        ],
         "ejectMs": 30
       },
       {
@@ -464,40 +1507,18 @@
         "kind": "chaff",
         "cartridge": "rr-170",
         "count": 30,
-        "posM": [-11.4, 0.8, 1.7],
-        "ejectDir": [-1.0, 0.15, 0.25],
+        "posM": [
+          -11.4,
+          0.8,
+          1.7
+        ],
+        "ejectDir": [
+          -1,
+          0.15,
+          0.25
+        ],
         "ejectMs": 30
       }
-    ]
-  },
-  "damage": {
-    "pointsPerM3": 4,
-    "minEnginesRunning": 0,
-    "fireExplodeChancePerS": 0.02,
-    "burnPointsPerS": 6,
-    "parts": [
-      {"id": "radome", "name": "nose radar and radome", "kind": "sensor", "box": [[8.0, -0.7, -0.7], [12.1, 0.7, 0.8]], "hp": 30, "onDestroyed": "none", "effects": [{"kind": "avionics", "share": 0.4}]},
-      {"id": "cockpit", "name": "cockpit and crew", "kind": "crew", "box": [[3.0, -0.8, -1.3], [8.0, 0.8, 0.9]], "hp": 110, "onDestroyed": "kill"},
-      {"id": "avionics-bay", "name": "avionics bay", "kind": "avionics", "box": [[0.5, -0.8, 0.3], [3.0, 0.8, 1.7]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "avionics", "share": 1}]},
-      {"id": "fuselage-fwd", "name": "forward fuselage", "kind": "structure", "box": [[0.5, -0.9, -1.3], [8.5, 0.9, 1.5]], "structuralFactor": 3, "onDestroyed": "kill"},
-      {"id": "fuselage-mid", "name": "centre fuselage and bomb bay", "kind": "structure", "box": [[-5.0, -0.9, -1.3], [0.5, 0.9, 2.3]], "structuralFactor": 3, "onDestroyed": "kill"},
-      {"id": "fuselage-rear", "name": "rear fuselage", "kind": "structure", "box": [[-15.0, -1.6, -1.3], [-5.0, 1.6, 1.7]], "structuralFactor": 3, "onDestroyed": "kill"},
-      {"id": "tank-fwd", "name": "forward fuel tank", "kind": "fuel", "box": [[1.5, -0.7, -0.3], [4.0, 0.7, 1.0]], "hp": 220, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 8}]},
-      {"id": "tank-centre", "name": "centre fuel tank", "kind": "fuel", "box": [[-4.0, -0.7, -1.1], [1.5, 0.7, 0.9]], "hp": 380, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 12}]},
-      {"id": "tank-aft", "name": "rear fuel tank", "kind": "fuel", "box": [[-9.0, -0.6, -1.2], [-4.0, 0.6, -0.1]], "hp": 260, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 9}]},
-      {"id": "tank-wing-l", "name": "left wing tank", "kind": "fuel", "box": [[-9.0, -4.5, -0.3], [-4.0, -1.5, 0.3]], "hp": 160, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 6}]},
-      {"id": "tank-wing-r", "name": "right wing tank", "kind": "fuel", "box": [[-9.0, 1.5, -0.3], [-4.0, 4.5, 0.3]], "hp": 160, "onDestroyed": "fire", "fireChance": 0.3, "burnChanceOnHit": 0.15, "effects": [{"kind": "leak", "leakKgS": 6}]},
-      {"id": "engine-l", "name": "left Olympus engine", "kind": "engine", "box": [[-13.2, -1.35, 0.1], [-4.2, -0.05, 1.4]], "hp": 220, "onDestroyed": "engine-out", "fireChance": 0.3, "burnChanceOnHit": 0.25, "engine": 0},
-      {"id": "engine-r", "name": "right Olympus engine", "kind": "engine", "box": [[-13.2, 0.05, 0.1], [-4.2, 1.35, 1.4]], "hp": 220, "onDestroyed": "engine-out", "fireChance": 0.3, "burnChanceOnHit": 0.25, "engine": 1},
-      {"id": "hyd-1", "name": "hydraulic system 1 (left)", "kind": "hydraulic", "box": [[-9.0, -1.0, -0.9], [-5.0, -0.3, 0.0]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "hydraulics", "share": 1}]},
-      {"id": "hyd-2", "name": "hydraulic system 2 (right)", "kind": "hydraulic", "box": [[-9.0, 0.3, -0.9], [-5.0, 1.0, 0.0]], "hp": 60, "onDestroyed": "none", "effects": [{"kind": "hydraulics", "share": 1}]},
-      {"id": "wing-l-inner", "name": "left inner wing", "kind": "structure", "box": [[-9.8, -3.3, -0.35], [-1.5, -1.0, 0.35]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 2, "dragM2": 0.6}]},
-      {"id": "wing-l-outer", "name": "left outer wing", "kind": "structure", "box": [[-10.5, -5.7, -0.3], [-5.0, -3.3, 0.3]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "lift", "side": -1, "share": 1, "dragM2": 0.3}]},
-      {"id": "wing-r-inner", "name": "right inner wing", "kind": "structure", "box": [[-9.8, 1.0, -0.35], [-1.5, 3.3, 0.35]], "structuralFactor": 6, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 2, "dragM2": 0.6}]},
-      {"id": "wing-r-outer", "name": "right outer wing", "kind": "structure", "box": [[-10.5, 3.3, -0.3], [-5.0, 5.7, 0.3]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "lift", "side": 1, "share": 1, "dragM2": 0.3}]},
-      {"id": "tailplane-l", "name": "left tailplane", "kind": "control", "box": [[-15.0, -3.2, -0.4], [-11.0, -1.2, 0.5]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}, {"kind": "roll", "share": 1}]},
-      {"id": "tailplane-r", "name": "right tailplane", "kind": "control", "box": [[-15.0, 1.2, -0.4], [-11.0, 3.2, 0.5]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "pitch", "share": 1}, {"kind": "roll", "share": 1}]},
-      {"id": "fin", "name": "fin and rudder", "kind": "control", "box": [[-15.0, -0.25, -3.6], [-9.0, 0.25, -1.2]], "structuralFactor": 4, "onDestroyed": "none", "effects": [{"kind": "yaw", "share": 1}]}
     ]
   },
   "visual": {
@@ -505,173 +1526,295 @@
     "yawDeg": 180,
     "noseToCgM": 12.1,
     "topAboveCgM": 3.6,
-    "exhaustM": [[-13.18, -0.6, 0.745], [-13.18, 0.6, 0.745]],
+    "exhaustM": [
+      [
+        -13.18,
+        -0.6,
+        0.745
+      ],
+      [
+        -13.18,
+        0.6,
+        0.745
+      ]
+    ],
     "exhaustRadiusM": 0.68,
-    "cockpitEyeM": [6.15, 0, 0.55],
-    "wingtipM": [[-9.5, -5.9, 0.4], [-9.5, 5.9, 0.4]],
-    "vaporConeM": { "fromM": [-5.5, 0, 0.5], "toM": [-11.8, 0, 0.5], "radiusFromM": 1.2, "radiusToM": 2.3 }
+    "cockpitEyeM": [
+      6.15,
+      0,
+      0.55
+    ],
+    "wingtipM": [
+      [
+        -9.5,
+        -5.9,
+        0.4
+      ],
+      [
+        -9.5,
+        5.9,
+        0.4
+      ]
+    ],
+    "vaporConeM": {
+      "fromM": [
+        -5.5,
+        0,
+        0.5
+      ],
+      "toM": [
+        -11.8,
+        0,
+        0.5
+      ],
+      "radiusFromM": 1.2,
+      "radiusToM": 2.3
+    },
+    "beaconDorsalM": 0.25,
+    "beaconVentralM": -2.43,
+    "procedural": {
+      "archetype": "stacked-delta",
+      "scheme": "raf-camo",
+      "badge": "red"
+    }
   },
-  "avionics": { "jammerDb": 9 },
   "provenance": [
     {
-      "fields": ["avionics.jammerDb"],
-      "status": "estimated",
-      "note": "Built-in radar jammer of this what-if 1986 TSR-2 (Alex, 25 Dec 2026), after the F-111's internal set (ausairpower.net/TE-RWR-ECM.html): missile, gun and fighter radars, strongest ahead and behind. Strength estimated, the same as a Sky Shadow pod: no real figures are public."
-    },
-    {
-      "fields": ["damage.*"],
+      "fields": [
+        "damage.*"
+      ],
       "status": "estimated",
       "note": "Build D1. The part boxes follow the model's size and layout (length 27.13 m, fin top 3.6 m above the centre of gravity, engines side by side in the rear fuselage with exhausts 0.6 m either side, bomb bay on the belly, wing 11.33 m across swept about 60 degrees); the TSR-2 had two Olympus engines and fuel in the fuselage and wings. The hit points (4 per cubic metre of box, times a factor for structure; fixed values for systems), the fuel leak rates, the fire chances and the 0.02 per second chance a fuel fire reaches a tank are all estimates, tuned by tests so that a burst of cannon fire cripples but does not at once destroy the aircraft."
     },
     {
-      "fields": ["geometry.wingAreaM2", "geometry.spanM", "geometry.lengthM", "geometry.heightM", "mass.emptyKg"],
+      "fields": [
+        "geometry.wingAreaM2",
+        "geometry.spanM",
+        "geometry.lengthM",
+        "geometry.heightM",
+        "mass.emptyKg"
+      ],
       "status": "cited",
       "note": "Wing area 65.3 m2, span 11.33 m (some sources 11.28 m), length 27.13 m, height 7.24 m, empty weight 24,834 kg (54,750 lb). An older table gives 20,345 kg empty; the larger figure is used because it matches the 0.77 thrust-to-weight quoted at gross weight.",
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
-      "fields": ["propulsion.dryThrustSeaLevelN", "propulsion.reheatThrustSeaLevelN"],
+      "fields": [
+        "propulsion.dryThrustSeaLevelN",
+        "propulsion.reheatThrustSeaLevelN"
+      ],
       "status": "cited",
       "note": "Bristol Siddeley Olympus 22R Mk 320 rating: 19,610 lbf dry and 30,610 lbf with reheat, per engine, static sea level. Some sources print 22,000 lbf dry (a later projected rating) and 33,000 lbf reheat. The flown engines were de-rated below all of these.",
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
-      "fields": ["propulsion.machLimiter"],
+      "fields": [
+        "propulsion.machLimiter"
+      ],
       "status": "cited",
       "note": "Design dash limit Mach 2.35 set by a 140 C leading-edge skin temperature limit. Used for the OVERSPEED warning; the engine limiter itself works on compressor-inlet temperature (propulsion.inletTempFade*).",
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
-      "fields": ["limits.vmoKias"],
+      "fields": [
+        "limits.vmoKias"
+      ],
       "status": "estimated",
       "note": "900 knots indicated airspeed at every height (Mach 1.36 at sea level): relaxed from the peacetime 800 KIAS brochure placard to match what comparable supersonic low-level penetrators actually achieved on the deck in combat and trials — Republic F-105D pilots routinely pushed 850-870 KIAS (Mach 1.29-1.32, structural design ~950 KIAS) over Vietnam to outrun MiGs,. For comparison, the General Dynamics F-111's published sea-level figure is Mach 1.2 (about 800 knots); higher figures quoted for the F-111F are not verified. The 1980s TSR-2's high-tensile steel/Concorde-alloy airframe is rated to 900 KIAS structural placard (Mach 1.36 at sea level, ~Mach 1.89 at 6,000 m, well past Mach 2.35 at 11,000 m where skin heating/machLimiter governs instead).",
       "url": "https://migflug.com/aircraft/bac-tsr-2/"
     },
     {
-      "fields": ["assist.overspeedBandKt", "assist.overspeedLeadS"],
+      "fields": [
+        "assist.overspeedBandKt",
+        "assist.overspeedLeadS"
+      ],
       "status": "estimated",
       "note": "With stability assist on, the throttle limiter closes from full to idle over the last 12 knots below 900 KIAS, judged 2.5 seconds ahead along current acceleration, settling smoothly around 888-892 KIAS (~Mach 1.34-1.35 on the deck) with zero overshoot or airframe damage. With assist off, nothing holds the throttle back."
     },
     {
-      "fields": ["assist.nzMax", "assist.nzMin"],
+      "fields": [
+        "assist.nzMax",
+        "assist.nzMin"
+      ],
       "status": "cited",
       "note": "+6.6 g and -3.3 g, quoted from the BAC TSR.2 Weapons System brochure in a public forum thread (secondary source).",
       "url": "https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611"
     },
     {
-      "fields": ["assist.nzMaxHeavy", "assist.heavyStoresKg"],
+      "fields": [
+        "assist.nzMaxHeavy",
+        "assist.heavyStoresKg"
+      ],
       "status": "estimated",
       "note": "No published figure for a loaded aircraft. The limit eases from 6.6 g clean to 5 g with five tonnes of stores (agreed with Alex, 2026-12-22)."
     },
     {
-      "fields": ["mass.referenceMassKg", "mass.defaultFuelKg"],
+      "fields": [
+        "mass.referenceMassKg",
+        "mass.defaultFuelKg"
+      ],
       "status": "estimated",
       "note": "Derived: gross weight 36,094 kg minus empty 24,834 kg, a 907 kg internal store and about 200 kg of crew leaves about 10,150 kg of fuel for the standard mission weight. Internal fuel capacity is not reliably published."
     },
     {
-      "fields": ["mass.crewKg", "mass.fuelCapacityKg", "mass.inertiaKgM2.*", "geometry.meanChordM"],
+      "fields": [
+        "mass.crewKg",
+        "mass.fuelCapacityKg",
+        "mass.inertiaKgM2.*",
+        "geometry.meanChordM"
+      ],
       "status": "estimated",
       "note": "Not published. Inertias scaled from similar-size strike aircraft (radius of gyration about 0.17 of length in pitch). Mean chord from wing area over span, adjusted for the near-delta planform. Tune against handling tests."
     },
     {
-      "fields": ["aero.cd0", "aero.inducedK"],
+      "fields": [
+        "aero.cd0",
+        "aero.inducedK"
+      ],
       "status": "estimated",
       "note": "What-if 1980s drag. Alex's direction (2026-11-19): the TSR-2 can hold level flight on dry power at about Mach 1.2 to 1.3 (supercruise) but not at Mach 2 or 2.2. A commit of 2026-11-27 cut supersonic zero-lift drag by up to 45 percent, which allowed dry flight at about Mach 2.3; Alex chose to restore the supercruise limit (2026-12-04, option A: realistic drag). Above Mach 1.05 supersonic cd0 rises to 0.026-0.036 at Mach 1.5 and settles at 0.031 at Mach 2 and 0.027 at Mach 2.4; subsonic cd0 (0.0142-0.0156 up to Mach 0.85) reflects a real thin-delta strike airframe (~8.4-9.0 clean L/D). Checked in the sim on a standard day: dry level top speed Mach 1.19 on the deck, 1.23 at 3,000 m, 1.27 at 6,000 m and 1.29 at 9,000-11,000 m (32 t). Full reheat still reaches Mach 2.35 at height and 900 KIAS on the deck. No published TSR-2 drag data exists."
     },
     {
-      "fields": ["aero.clAlphaPerRad", "aero.vortexLift", "aero.inducedHard", "aero.flapBlow", "aero.highAlpha", "aero.flaps"],
+      "fields": [
+        "aero.clAlphaPerRad",
+        "aero.vortexLift",
+        "aero.inducedHard",
+        "aero.flapBlow",
+        "aero.highAlpha",
+        "aero.flaps"
+      ],
       "status": "estimated",
       "note": "Build fh3 (2026-12-23), ADR-050. Lift slope of a 60 degree delta of aspect ratio 2 plus vortex lift that grows with the square of the angle of attack; extra drag above a wing lift coefficient of 0.42 (keeping high-altitude subsonic cruise up to 42,600 ft clean while preserving combat-turn energy bleed); blown flap lift 0.80 for take-off and 0.95 for landing at medium power, times flapBlow (0.8 at idle to 1.2 at full dry power, ADR-067), because the flaps are fed with compressor air. Chosen so the final approach at 140 to 150 kt is about 9 degrees angle of attack, take-off is near 160 kt, and hard turns cost speed. highAlpha (ADR-051): no TSR-2 figures were found; the angles are chosen after how the F-111 and Tornado are described, milder because of the delta wing and large all-moving tail."
     },
     {
-      "fields": ["aero.*"],
+      "fields": [
+        "aero.*"
+      ],
       "status": "estimated",
       "note": "No aerodynamic data was ever published for the TSR-2 and only 24 test flights exist. Lift slope, drag polar, moment and damping coefficients are typical values for a thin, highly swept, low aspect ratio wing (aspect ratio about 2), tuned so that, at altitude, the jet is held by the Mach limiter and the inlet temperature (not by drag) and so that take-off ground roll falls between the 550 m original requirement and the 900 m revised requirement. Blown-flap lift increments are chosen to fit that take-off requirement."
     },
     {
-      "fields": ["propulsion.*"],
+      "fields": [
+        "propulsion.*"
+      ],
       "status": "estimated",
       "note": "Idle fraction, spool times and fuel flow are calibrated to straight afterburning turbojet Olympus 22R / Mk 320 figures: sea-level static specific fuel consumption 0.840 lb/lbf/h dry (0.0000238 kg/N/s) and 2.136 lb/lbf/h full reheat (0.0000605 kg/N/s). Detents are a sim convention; maxDeltaT2 (2.80) models the compressor-case structural pressure cap at extreme sea-level overspeed without affecting high-altitude flight."
     },
     {
-      "fields": ["propulsion.intakeRecovery"],
+      "fields": [
+        "propulsion.intakeRecovery"
+      ],
       "status": "estimated",
       "note": "What-if 1980s: the TSR-2's semicircular side intakes with a movable half-cone shock diffuser (airvectors.net) work like Concorde's digitally controlled variable intake. Anchor, cited: Concorde's intake reached a total pressure ratio of 7.3 to 1 at Mach 2 cruise (Cumpsty, Jet Propulsion, via Wikipedia, Olympus 593) against an ideal 7.82, a recovery of 0.933. The other points follow the US MIL-E-5008B curve (0.925 at Mach 2, 0.888 at Mach 2.35) with the what-if improvement. The 1964 hardware would have been somewhat worse; this is Alex's what-if improvement.",
       "url": "https://en.wikipedia.org/wiki/Rolls-Royce/Snecma_Olympus_593"
     },
     {
-      "fields": ["propulsion.thrustPerPtDry", "propulsion.thrustPerPtReheat", "propulsion.inletTempExponent", "propulsion.inletTempLapseMax"],
+      "fields": [
+        "propulsion.thrustPerPtDry",
+        "propulsion.thrustPerPtReheat",
+        "propulsion.inletTempExponent",
+        "propulsion.inletTempLapseMax"
+      ],
       "status": "estimated",
       "note": "Net thrust per unit of total pressure at the engine face, and its fall with compressor-inlet temperature. High-Mach anchor, cited: Concorde's Olympus 593 made about 10,000 lbf per engine at Mach 2.02 and 51,000 ft (Hooker and Gunston, via Wikipedia) from a static dry rating of 31,350 lbf, which is about 0.40 of (static thrust x total pressure ratio at the engine face). The temperature exponent 1.5 and the table values are fitted so that thrust up to 11 km stays close to the earlier flight model (which used static pressure ratio to the power 0.78) and sea-level top speed stays where the aerodynamic tuning put it (flight.test.ts), while the stratosphere carries the Concorde anchor. The reheat table assumes reheat adds 56 percent at static (the rated 19,610 to 30,610 lbf) rising to 105 percent at Mach 2. No published Mk 320 thrust against Mach and height table was found."
     },
     {
-      "fields": ["propulsion.inletTempFadeStartK", "propulsion.inletTempFadeEndK", "propulsion.inletTempFadeFloor"],
+      "fields": [
+        "propulsion.inletTempFadeStartK",
+        "propulsion.inletTempFadeEndK",
+        "propulsion.inletTempFadeFloor"
+      ],
       "status": "estimated",
       "note": "Compressor-inlet total temperature limiter. 446 to 466 K is Mach 2.30 to 2.40 in the standard stratosphere (216.65 K), which reproduces the earlier Mach limiter on a standard day and moves with the air temperature on a hot or cold day. (A commit of 2026-11-27 moved it to 441 to 463 K; restored on 2026-12-04, because with the restored drag the lower window cut the full-reheat top speed to about Mach 2.32.) For comparison, the Olympus 22R was designed for 45 minutes at Mach 2.2 (426 K, 153 C; Hooker via Wikipedia, Olympus 593). The floor is a guess."
     },
     {
-      "fields": ["propulsion.sfcMachFactor"],
+      "fields": [
+        "propulsion.sfcMachFactor"
+      ],
       "status": "estimated",
       "note": "Isothermal ram-drag SFC rise with Mach (1.00 static -> 1.13 at M0.5 -> 1.26 at M0.9 -> 1.63 at M2.0). Combined with the Brayton sqrt(theta) ambient temperature term (0.867 in the stratosphere) in engine.ts, 0.840 lb/lbf/h SLS dry becomes 1.191 lb/lbf/h dry at 51,000 ft Mach 2.02, matching Concorde's Olympus 593 anchor (1.195 lb/lbf/h)."
     },
     {
-      "fields": ["propulsion.heatSoak.budgetMinutes"],
+      "fields": [
+        "propulsion.heatSoak.budgetMinutes"
+      ],
       "status": "estimated",
       "note": "Gameplay figure set by Alex (2026-12-04): temperature warning and time limit, about 5 minutes at Mach 2.35. It is deliberately much shorter than the historical design figure of 45 minutes of sustained flight at Mach 2.2 for the Olympus 22R (Hooker, via Wikipedia, Olympus 593), which the sim used before and which can be restored by changing this block.",
       "url": "https://en.wikipedia.org/wiki/Rolls-Royce/Snecma_Olympus_593"
     },
     {
-      "fields": ["propulsion.heatSoak.*"],
+      "fields": [
+        "propulsion.heatSoak.*"
+      ],
       "status": "estimated",
       "note": "Sim-lite heat model (thermal.ts), numbers chosen to meet Alex's decision of 2026-12-04. Heat counts only above 427 K total temperature, just over Mach 2.2 in the standard stratosphere (lower down the air is warmer, so it starts at a lower Mach, about 2.07 at 9,000 m). The rate grows in a straight line with the excess: about 16 minutes at Mach 2.25, 8 at Mach 2.3, 5 at Mach 2.35 (456 K). The countdown shows as soon as heat starts (warnFromHeat 0). At the limit the engine inlet-temperature window drops 37 K, so the jet settles at about Mach 2.15 on reheat, and the limit holds until half the heat has gone (releaseHeat 0.5, about 4 minutes in all with the 5 minute cooling time constant). The cooling time and release level are Claude's choices, not published figures. For scale: leading-edge temperature limit 140 C at the Mach 2.35 dash (McLelland, via Wikipedia)."
     },
     {
-      "fields": ["gear.*"],
+      "fields": [
+        "gear.*"
+      ],
       "status": "estimated",
       "note": "Mostly estimated; a few figures come from secondary sources. Sourced: the main-wheel track of 13 ft 6 in (4.11 m), which a modeller quotes from F. Barnett-Jones's book on the TSR-2 as the maximum track (probably with the legs fully extended in the air, so parked it should be a little less, by about 0.1 m on my arithmetic); the outward leg splay of 18 degrees from vertical, measured by the same modeller by eye on the starboard leg of XR220 at RAF Cosford (plus or minus 0.5 degree, port leg not measured; the BAC drawings suggest 15 to 17 and one kit maker used 21). The main roots are placed high inside the fuselage on that same line so the parked angle comes out at 18. Tandem main wheels (Barnett-Jones, BAE Systems Heritage and Migflug all say tandem): drawn as one tyre on each of the two axles of a bogie. None of them gives a tyre count and Migflug's wording (tandem twin-wheel) could also mean four, so wheelsPerAxle in each main drawing block is the switch (1 or 2). The main legs retract forward into the fuselage sides (Migflug; a forum post quoting an engineer says the same and that the bogie turns about its ankle on the way up), drawn as a fold forward and inboard with the beam turned and tipped along the leg; the one word retract in each drawing block changes the direction. Estimated, not published: root positions, tyre sizes, the nose gear position (about 5.4 m behind the nose tip, under the front of the cockpit), its twin wheels and its fold direction, leg widths and bogie beam length, strut stroke, springs and dampers. Stroke, springs and dampers are chosen for a stance of about +2 degrees pitch and a tail-bumper contact at about 10 degrees nose-up on the ground. The crash points are measured off the supplied 3D model (nose cone, wing and tailplane tips, belly, nozzle rings, fin tip); the nozzle points are set just above the tail bumper's contact height so take-off rotation is unchanged.",
       "url": "https://mail.hyperscale.com/2009/features/tsr2splaysn_2.htm"
     },
     {
-      "fields": ["controls.*", "assist.*", "limits.*"],
+      "fields": [
+        "controls.*",
+        "assist.*",
+        "limits.*"
+      ],
       "status": "estimated",
       "note": "Control surface limits and rates, stability-assist gains and structural and gear limits are sim-lite design choices, not published TSR-2 data."
     },
     {
-      "fields": ["visual.*"],
+      "fields": [
+        "visual.*"
+      ],
       "status": "estimated",
       "note": "Alex supplied the 3D model (Aircraft/TSR2). It is scaled to the cited 27.13 m length; its position is fitted by eye: the nose (including the pitot probe) 12.1 m ahead of the centre of gravity, the fin tip 3.6 m above it, which gives about 0.8 m of belly clearance on the wheels. Flame positions are fitted to the model's two exhaust rings (reheat plume build): both rings are circles about 0.76 m outside radius centred 0.60 m either side of the centreline and 0.745 m below the centre of gravity, their exit plane 13.18 m behind it (measured on the model's vertices after the same scaling and placing the game applies); the flame is drawn from a 0.68 m radius, a little inside the rim. The earlier values (1.0 m out, 0.8 m down, 13.9 m aft) started the flame 0.7 m behind the pipes and 0.4 m too far out. The cockpit eye point (cockpitEyeM, Build 10) is placed under the model's canopy glazing (which runs from about 6.0 to 7.0 m ahead of the centre of gravity) about 0.3 m under the inside of the canopy, which gives a view over the nose of about 14 degrees; it is an estimate, not a figure from a drawing."
     },
     {
-      "fields": ["stations.*"],
-      "status": "estimated",
-      "note": "W0 + F-111 MER balance pass. Six bomb-bay stations, four wing pylons and two wingtip rails. Cited: six 1000 lb bombs in the bay plus one on each of four wing pylons (forum thread quoting the book 'TSR2: Britain's Lost Bomber'; https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611). Estimated: the bay positions (three pairs in tandem in the lower fuselage), the pylon positions on the forward main wing torsion box (inner pylons at -5.4 m, outer at -6.6 m — keeping heavy F-111 BRU-3/A MER racks cantilevered under the wing leading edge clear of the blown flaps and well balanced ahead of the main gear at -1.95 m), weight limits, pylon weights and drag. Wingtip rail positions are Build 12's."
-    },
-    {
-      "fields": ["loadouts.*"],
-      "status": "estimated",
-      "note": "W0. The loadouts offered on the quick-start screen are Claude's choices for the what-if 1980s TSR-2 (claude/WEAPONS-PLAN.md section 7). Ones marked comingIn are greyed until that build flies their weapons."
-    },
-    {
-      "fields": ["signatures.radar.*"],
+      "fields": [
+        "signatures.radar.*"
+      ],
       "status": "estimated",
       "note": "Computed by tools/rcs/rcs_po.py: physical optics (the method of the Naval Postgraduate School's POFACETS program) at 10 GHz on the supplied 3D model (119,998 triangles, 4,320 directions every 1.5 degrees round and 5 degrees up and down, each moved at random within its cell), summarised per table sector as 1.44 times the median (the average of a flickering echo, not ruled by rare mirror-like flashes), plus hand-set extras for what single-bounce physical optics misses: intakes 8 m2, exhausts 4 m2, cockpit 1 m2, corners 5 m2. Known limits: no multiple reflections, shadowing or edge diffraction, and a model made for looks. The S and VHF tables are copies (ordinary 1980s aircraft look about the same in every band). Gear-down and open-bay additions and the flicker angle are estimated. No published TSR-2 radar cross section exists to calibrate against, so this is an estimate (two significant figures at best)."
     },
     {
-      "fields": ["signatures.infrared.*"],
+      "fields": [
+        "signatures.infrared.*"
+      ],
       "status": "estimated",
       "note": "W0. Two big afterburning Olympus engines: in reference units (1 = one fighter engine at military power seen from dead astern) about 2.4 at military power and 6 with reheat from the tail pipes, 1 to 10 from the plume; skin heating about 0.25 per Mach squared for a large airframe. Estimates."
     },
-    { "fields": ["signatures.visual.*"], "status": "estimated", "note": "Computed by tools/rcs/rcs_po.py from the supplied 3D model: half the sum of |n.d| times area over its skin, seen from the front, the side and above." },
     {
-      "fields": ["countermeasures.dispensers.count"],
+      "fields": [
+        "signatures.visual.*"
+      ],
+      "status": "estimated",
+      "note": "Computed by tools/rcs/rcs_po.py from the supplied 3D model: half the sum of |n.d| times area over its skin, seen from the front, the side and above."
+    },
+    {
+      "fields": [
+        "countermeasures.dispensers.count"
+      ],
       "status": "cited",
       "note": "AN/ALE-40 dispensers hold 15 MJU-7 flares or 30 RR-170 chaff cartridges each (Military Periscope, AN/ALE-40). The RAF fitted ALE-40 to its Phantoms around 1982 (David Gledhill). Two of each on this what-if 1980s TSR-2: 30 flares and 60 chaff.",
       "url": "https://www.militaryperiscope.com/weapons/sensorselectronics/electronic-support-measureselectronic-warfare/anale-40/"
     },
     {
-      "fields": ["countermeasures.*"],
+      "fields": [
+        "countermeasures.*"
+      ],
       "status": "estimated",
       "note": "What-if fit, Alex's choice (19 Nov 2026): four ALE-40 dispensers flush in the lower rear fuselage (an ALE-40 can be mounted flush or internally, Military Periscope), so every pylon stays free and they add no drag. Place measured off the 3D model (underside at 11 m behind the reference point). Flares go out down, back and outwards at 30 m/s, as through the Phantom's 45-degree adapter; chaff goes out straight back (David Gledhill). Ejection speed estimated."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

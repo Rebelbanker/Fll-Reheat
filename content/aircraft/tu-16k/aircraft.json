@@ -2,7 +2,15 @@
   "schemaVersion": 1,
   "id": "tu-16k",
   "name": "Tupolev Tu-16K Badger",
-  "flyable": false,
+  "role": {
+    "category": "ew",
+    "commandBranch": "vmf",
+    "natoReportingName": "Badger-H",
+    "defaultCallsign": "Badger 1",
+    "highValue": true,
+    "gearLiftM": 2.5,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 37200,
     "crewKg": 600,
@@ -926,7 +934,14 @@
         16.5,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "subsonic-jet",
+      "scheme": "soviet-light-grey",
+      "badge": "red",
+      "wingRootPods": true,
+      "fuselageRadiusM": 1.55
+    }
   },
   "provenance": [
     {
@@ -968,6 +983,13 @@
       ],
       "status": "estimated",
       "note": "Tu-16K Badger carried APP-22 / ASO-16 radar chaff dispensers (chaff-only; no dedicated IR flare dispensers on baseline missile-carrier airframes)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

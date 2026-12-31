@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "f-15c",
   "name": "McDonnell Douglas F-15C Eagle",
-  "flyable": false,
+  "role": {
+    "category": "fighter",
+    "commandBranch": "usaf",
+    "defaultCallsign": "Eagle 1",
+    "blurb": "USAF 57th FIS F-15C Eagle: twin F100-PW-220 turbofans, AN/APG-63 digital look-down pulse-Doppler radar, 20mm M61A1 Vulcan, 4 AIM-7M and 4 AIM-9L.",
+    "gearLiftM": 2.2,
+    "parkedGearHeightM": 2
+  },
   "mass": {
     "emptyKg": 12700,
     "crewKg": 100,
@@ -58,22 +65,61 @@
     "alphaStallDeg": 28,
     "stallBlendDeg": 3.5,
     "cd0": [
-      [0, 0.0152],
-      [0.7, 0.016],
-      [0.9, 0.021],
-      [1.05, 0.032],
-      [1.3, 0.035],
-      [1.8, 0.033],
-      [2.5, 0.032]
+      [
+        0,
+        0.0152
+      ],
+      [
+        0.7,
+        0.016
+      ],
+      [
+        0.9,
+        0.021
+      ],
+      [
+        1.05,
+        0.032
+      ],
+      [
+        1.3,
+        0.035
+      ],
+      [
+        1.8,
+        0.033
+      ],
+      [
+        2.5,
+        0.032
+      ]
     ],
     "inducedK": [
-      [0, 0.165],
-      [0.8, 0.185],
-      [1.1, 0.22],
-      [1.6, 0.27],
-      [2.5, 0.31]
+      [
+        0,
+        0.165
+      ],
+      [
+        0.8,
+        0.185
+      ],
+      [
+        1.1,
+        0.22
+      ],
+      [
+        1.6,
+        0.27
+      ],
+      [
+        2.5,
+        0.31
+      ]
     ],
-    "inducedHard": { "fromCl": 0.52, "k": 0.14 },
+    "inducedHard": {
+      "fromCl": 0.52,
+      "k": 0.14
+    },
     "cdGear": 0.022,
     "flaps": [
       {
@@ -239,13 +285,34 @@
       ]
     ],
     "thrustPerPtReheat": [
-      [0, 1],
-      [0.4, 0.95],
-      [0.8, 0.85],
-      [1, 0.82],
-      [1.5, 0.77],
-      [2.2, 0.71],
-      [3, 0.68]
+      [
+        0,
+        1
+      ],
+      [
+        0.4,
+        0.95
+      ],
+      [
+        0.8,
+        0.85
+      ],
+      [
+        1,
+        0.82
+      ],
+      [
+        1.5,
+        0.77
+      ],
+      [
+        2.2,
+        0.71
+      ],
+      [
+        3,
+        0.68
+      ]
     ],
     "inletTempExponent": 1.4,
     "inletTempLapseMax": 1.25,
@@ -288,7 +355,10 @@
     "sfcDry": 0.0000204,
     "sfcMinDry": 0.000019,
     "sfcReheat": 0.0000615,
-    "highMachIdle": { "mach": 1.1, "minN": 0.62 },
+    "highMachIdle": {
+      "mach": 1.1,
+      "minN": 0.62
+    },
     "militaryDetent": 0.8,
     "reheatDetent": 0.85,
     "machLimiter": 2.5
@@ -488,83 +558,6 @@
     "maxTouchdownSinkMs": 5.5,
     "maxGearSpeedMs": 135
   },
-  "stations": [
-    {
-      "id": "pylon-l",
-      "name": "Left wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -1.2,
-        -3.1,
-        0.5
-      ],
-      "maxKg": 1000,
-      "pylonMassKg": 45,
-      "pylonDragAreaM2": 0.02
-    },
-    {
-      "id": "pylon-r",
-      "name": "Right wing pylon",
-      "kind": "pylon",
-      "posM": [
-        -1.2,
-        3.1,
-        0.5
-      ],
-      "maxKg": 1000,
-      "pylonMassKg": 45,
-      "pylonDragAreaM2": 0.02
-    },
-    {
-      "id": "rail-l",
-      "name": "Left Sidewinder rail",
-      "kind": "wingtip",
-      "posM": [
-        -1,
-        -3.5,
-        0.45
-      ],
-      "maxKg": 120,
-      "pylonMassKg": 0,
-      "pylonDragAreaM2": 0
-    },
-    {
-      "id": "rail-r",
-      "name": "Right Sidewinder rail",
-      "kind": "wingtip",
-      "posM": [
-        -1,
-        3.5,
-        0.45
-      ],
-      "maxKg": 120,
-      "pylonMassKg": 0,
-      "pylonDragAreaM2": 0
-    }
-  ],
-  "loadouts": [
-    {
-      "id": "cap",
-      "name": "57th FIS Keflavik CAP",
-      "blurb": "AIM-9L wing-pylon rails for air superiority over Iceland.",
-      "stores": [
-        {
-          "station": "rail-l",
-          "weapon": "aim-9l"
-        },
-        {
-          "station": "rail-r",
-          "weapon": "aim-9l"
-        }
-      ]
-    },
-    {
-      "id": "clean",
-      "name": "Clean",
-      "blurb": "Clean airframe.",
-      "stores": []
-    }
-  ],
   "signatures": {
     "radar": {
       "tables": [
@@ -1058,7 +1051,15 @@
         6.53,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "twin-fin-fighter",
+      "scheme": "usaf-grey",
+      "badge": "blue",
+      "wideFuselage": true,
+      "nacelleOffsetM": 1.05,
+      "cantedFins": false
+    }
   },
   "provenance": [
     {
@@ -1090,12 +1091,17 @@
         "signatures.*",
         "damage.*",
         "visual.*",
-        "stations.*",
-        "loadouts.*",
         "countermeasures.*"
       ],
       "status": "estimated",
       "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

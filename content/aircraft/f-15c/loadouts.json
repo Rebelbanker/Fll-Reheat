@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "pylon-l",
+      "name": "Left wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        -3.1,
+        0.5
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 45,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "pylon-r",
+      "name": "Right wing pylon",
+      "kind": "pylon",
+      "posM": [
+        -1.2,
+        3.1,
+        0.5
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 45,
+      "pylonDragAreaM2": 0.02
+    },
+    {
+      "id": "rail-l",
+      "name": "Left Sidewinder rail",
+      "kind": "wingtip",
+      "posM": [
+        -1,
+        -3.5,
+        0.45
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "rail-r",
+      "name": "Right Sidewinder rail",
+      "kind": "wingtip",
+      "posM": [
+        -1,
+        3.5,
+        0.45
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "57th FIS Keflavik CAP",
+      "blurb": "AIM-9L wing-pylon rails for air superiority over Iceland.",
+      "stores": [
+        {
+          "station": "rail-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Clean airframe.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Phase A fleet flight model parameters scaled from published aircraft dimensions, weights, propulsion ratings and aircraft class polars for 1986 Cold War North Atlantic campaign simulation."
+    }
+  ]
+}

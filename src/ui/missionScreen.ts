@@ -1,6 +1,7 @@
 // The home screen: choose Campaign (Operation Northern Watch 1986 — dynamic Cold War Iceland campaign),
 // Quick Start (free flight over Iceland) or Quick Start with Combat (one unsaved wartime sortie), pick your aircraft, and press Fly.
 import { refreshMods, type ModListing } from '../app/mods';
+import { playerRadarProfileFor, registeredAircraftSpec, wsoProfileFor } from '../sim';
 import { buildModsPanel } from './modsPanel';
 import {
   AIRCRAFT_CHOICES, inCampaign, AIRCRAFT_SKINS, DEFAULT_PACK_ID, FUEL_HINTS, MISSION_STORAGE_KEY, START_ALTITUDES_FT, START_PLACES,
@@ -1224,7 +1225,8 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   const fuelLines = [...fuel.querySelectorAll('.cline')];
   refreshers.push(() => {
-    const mass = choice.aircraft === 'tsr2' ? undefined : opts.fuelFor?.(choice.aircraft);
+    const hasBayAux = (registeredAircraftSpec(choice.aircraft)?.role?.bayAuxFuelKg ?? 0) > 0;
+    const mass = hasBayAux ? undefined : opts.fuelFor?.(choice.aircraft);
     (['light', 'standard', 'full'] as const).forEach((f, i) => {
       fuelLines[i]!.textContent = mass ? `${fuelKgFor(f, mass).toLocaleString('en-US')} kg.` : FUEL_HINTS[f];
     });
@@ -1819,11 +1821,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       }
 
       if (activeM) {
-        const isF4 = choice.aircraft === 'f-4j';
-        const isLightning = choice.aircraft === 'lightning-f6';
-        const crewLabel = isF4 ? 'RIO' : 'WSO';
-        const radarLabel = isF4 ? 'AWG-10' : isLightning ? 'AI.23B Airpass' : 'Blue Vixen';
-        const ecmLabel = isF4 ? 'ALQ-101 ECM' : 'Jammer';
+        const wso = wsoProfileFor(choice.aircraft);
+        const rdr = playerRadarProfileFor(choice.aircraft);
+        const crewLabel = wso.callsign;
+        const radarLabel = rdr.name;
+        const ecmLabel = wso.ecmName;
         const homeName = pack.isIceland ? 'Keflavik' : 'Gardermoen';
         (cmpLaunchRunwayBtn.querySelector('.ctitle') as HTMLElement).textContent = `${homeName} Runway Take-off`;
         (cmpLaunchRunwayBtn.querySelector('.cline') as HTMLElement).textContent = `Launch from ${pack.homeBase} runway into the wind. Press Shift+N in flight to skip ahead to a point out of missile range, with real fuel burn.`;

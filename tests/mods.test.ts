@@ -59,4 +59,55 @@ describe('drop-in mods', () => {
     expect(mod.aircraft.map((a) => a.spec.id)).toEqual(['good']);
     for (const name of ['typo', 'unknown', 'no-mass', 'tsr2', 'Hollow']) expect(mod.problems.some((p) => p.startsWith(`Aircraft ${name}:`)), name).toBe(true);
   });
+
+  it('composes modular sibling files and cross-variant modules pointers with basedOn', async () => {
+    const mod = await loadMod({ name: 'tomcats', files: [
+      file('aircraft/f-14b/aircraft.json', JSON.stringify({
+        basedOn: 'f-14a',
+        name: 'F-14B Super Tomcat',
+        propulsion: { dryThrustSeaLevelN: 72000, reheatThrustSeaLevelN: 120000 },
+        provenance: [{ fields: ['propulsion.*'], status: 'estimated', note: 'F110-GE-400 upgrade.' }],
+      })),
+      file('aircraft/f-14b/loadouts.json', JSON.stringify({
+        schemaVersion: 1,
+        stations: [
+          { id: 'tun-l', name: 'Left tunnel rail', kind: 'pylon', posM: [0, -0.6, 0.5], maxKg: 400, pylonMassKg: 25, pylonDragAreaM2: 0.012 },
+          { id: 'tun-r', name: 'Right tunnel rail', kind: 'pylon', posM: [0, 0.6, 0.5], maxKg: 400, pylonMassKg: 25, pylonDragAreaM2: 0.012 },
+        ],
+        loadouts: [{ id: 'custom-cap', name: '2x AIM-7M', blurb: 'Test B load', stores: [{ station: 'tun-l', weapon: 'aim-7m' }, { station: 'tun-r', weapon: 'aim-7m' }] }],
+        provenance: [{ fields: ['stations.*', 'loadouts.*'], status: 'estimated', note: 'F-14B rails.' }],
+      })),
+      file('aircraft/f-14d/aircraft.json', JSON.stringify({
+        basedOn: 'f-14a',
+        name: 'F-14D Super Tomcat',
+        modules: { loadouts: '../f-14b/loadouts.json' },
+        propulsion: { dryThrustSeaLevelN: 72000, reheatThrustSeaLevelN: 120000 },
+        provenance: [{ fields: ['propulsion.*', 'modules.*'], status: 'estimated', note: 'F-14D with F110 and shared loadouts.' }],
+      })),
+      file('aircraft/f-14d/avionics.json', JSON.stringify({
+        hasRwr: true,
+        crewCount: 2,
+        radar: {
+          name: 'AN/APG-71',
+          rwrSymbol: '14',
+          refRangeM: 165000,
+          maxRangeM: 240000,
+          fovDeg: 65,
+          elFovDeg: 50,
+          lookDownClutterDb: 7.0,
+          trackSnrDb: 4.5,
+          notchMs: 20,
+          ecmVulnScale: 0.65,
+        },
+        provenance: [{ fields: ['*'], status: 'estimated', note: 'APG-71 digital upgrade.' }],
+      })),
+    ] }, game);
+    expect(mod.problems).toEqual([]);
+    const b = mod.aircraft.find((a) => a.spec.id === 'f-14b')?.spec;
+    const d = mod.aircraft.find((a) => a.spec.id === 'f-14d')?.spec;
+    expect(b?.loadouts?.[0]?.id).toBe('custom-cap');
+    expect(b?.avionics?.radar?.name).toBe('AN/AWG-9');
+    expect(d?.loadouts?.[0]?.id).toBe('custom-cap');
+    expect(d?.avionics?.radar?.name).toBe('AN/APG-71');
+  });
 });

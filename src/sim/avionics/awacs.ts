@@ -1,3 +1,4 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import type { Vec3 } from '../vec';
 import type { WsoCallout } from './wso';
@@ -99,31 +100,8 @@ export function radarHorizonM(h1M: number, h2M: number): number {
 
 /** NATO reporting name / concise 1986 voice label for an aircraft type ID. */
 export function natoReportingName(aircraftId: string, fallback: string): string {
-  const id = aircraftId.toLowerCase();
-  if (id.includes('mig-23')) return 'Flogger';
-  if (id.includes('mig-29')) return 'Fulcrum';
-  if (id.includes('su-27')) return 'Flanker';
-  if (id.includes('mig-31')) return 'Foxhound';
-  if (id.includes('tu-95')) return 'Bear';
-  if (id.includes('tu-22')) return 'Backfire';
-  if (id.includes('tu-16')) return 'Badger';
-  if (id.includes('yak-38')) return 'Forger';
-  if (id.includes('su-24')) return 'Fencer';
-  if (id.includes('su-25')) return 'Frogfoot';
-  if (id.includes('a-50')) return 'Mainstay';
-  if (id.includes('il-76')) return 'Candid';
-  if (id.includes('an-12')) return 'Cub';
-  if (id.includes('an-22')) return 'Cock';
-  if (id.includes('mi-24')) return 'Hind';
-  if (id.includes('mi-8')) return 'Hip';
-  if (id.includes('ka-27')) return 'Helix';
-  if (id.includes('f-15')) return 'Eagle';
-  if (id.includes('f-4')) return 'Phantom';
-  if (id.includes('harrier')) return 'Harrier';
-  if (id.includes('lightning')) return 'Lightning';
-  if (id.includes('e-3')) return 'Sentry';
-  if (id.includes('p-3')) return 'Orion';
-  if (id.includes('vc10')) return 'Tanker';
+  const fromSpec = registeredAircraftSpec(aircraftId)?.role?.natoReportingName;
+  if (fromSpec) return fromSpec;
   return fallback;
 }
 
@@ -297,7 +275,7 @@ export class AwacsController {
   /** Step the 6 RPM (10-second) surveillance sweep and proactive threat/fade/handover calls. */
   step(inp: AwacsStepInput): void {
     // Check live MAGIC 01 E-3A status every tick so loss/handover is immediate
-    const awacsUnit = inp.contacts.find((c) => c.alive && c.team === 'blue' && c.aircraftId === 'e-3a') ?? null;
+    const awacsUnit = inp.contacts.find((c) => c.alive && c.team === 'blue' && (registeredAircraftSpec(c.aircraftId)?.role?.category === 'awacs' || c.aircraftId === 'e-3a')) ?? null;
     this.awacsOnline = awacsUnit !== null;
     this.activeController = this.awacsOnline ? 'MAGIC 01' : 'LOKI';
 
@@ -348,7 +326,7 @@ export class AwacsController {
   handleRequest(req: AwacsRequest, inp: AwacsStepInput): void {
     // Refresh sweep immediately if uninitialized
     if (!this.initialized) {
-      const awacsUnit = inp.contacts.find((c) => c.alive && c.team === 'blue' && c.aircraftId === 'e-3a') ?? null;
+      const awacsUnit = inp.contacts.find((c) => c.alive && c.team === 'blue' && (registeredAircraftSpec(c.aircraftId)?.role?.category === 'awacs' || c.aircraftId === 'e-3a')) ?? null;
       this.awacsOnline = awacsUnit !== null;
       this.activeController = this.awacsOnline ? 'MAGIC 01' : 'LOKI';
       this.initialized = true;

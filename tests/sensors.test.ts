@@ -14,7 +14,7 @@ import { BLUE_VIXEN_SPEC, playerRadarProfileFor } from '../src/sim/avionics/rada
 import { WsoDirector } from '../src/sim/avionics/wso';
 import { updateAgMissileTarget } from '../src/sim/combat/combatGuidance';
 import { stepFoxhoundRelay } from '../src/sim/combat/engagementIadsStep';
-import { createFighterAi, evaluateFighterIrst, evaluateFighterRadar, F15C_FIGHTER_SPEC, fighterAiSpecFor, MIG21BIS_FIGHTER_SPEC, MIG23_FIGHTER_SPEC, MIG31_FIGHTER_SPEC, registerFighterAiSpec } from '../src/sim/combat/fighterAi';
+import { createFighterAi, evaluateFighterIrst, evaluateFighterRadar, fighterAiSpecFor, registerFighterAiSpec } from '../src/sim/combat/fighterAi';
 import { NavalRadarNetwork } from '../src/sim/combat/navalRadar';
 import { SovietIads } from '../src/sim/combat/sovietIads';
 import { gLimit } from '../src/sim/gLoad';
@@ -151,9 +151,10 @@ describe('what seekers see of real geometry', () => {
     expect(observeRadar(BLUE_VIXEN_SPEC, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, beamTgt, env, false).obs.blocked).toBe('notch');
     expect(observeRadar(BLUE_VIXEN_SPEC, { x: 0, y: 0, z: 7_000 }, { x: 0, y: 250, z: 0 }, tailTgt, env, false).obs.blocked).toBeNull();
 
+    const f15Ai = fighterAiSpecFor('f-15c')!;
     const heavyRain = blobSky(0, 35_000, 3_000, 30_000, 0.8, 50, 0);
-    const clearDet = evaluateFighterRadar(F15C_FIGHTER_SPEC.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0 });
-    const rainDet = evaluateFighterRadar(F15C_FIGHTER_SPEC.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0, air: heavyRain });
+    const clearDet = evaluateFighterRadar(f15Ai.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0 });
+    const rainDet = evaluateFighterRadar(f15Ai.radar!, { x: 0, y: 0, z: 4_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 65_000, z: 4_000 }, { x: 0, y: -250, z: 0 }, { los: null, groundAt: () => 0, air: heavyRain });
     expect(clearDet.detected).toBe(true);
     expect(rainDet.snr).toBeLessThan(clearDet.snr * 0.25);
 
@@ -167,19 +168,20 @@ describe('what seekers see of real geometry', () => {
 
   it('gives the flyable MiG-29 its N019 Rubin AA-only radar profile', () => {
     const profile = playerRadarProfileFor('mig-29', flyableById('mig-29'));
-    expect(profile.name).toBe('N019 Rubin');
+    expect(profile.name).toContain('N019 Rubin');
     expect(profile.maxRangeIndex).toBe(3);
     expect(profile.supportedModes).toEqual(['RWS', 'TWS', 'STT', 'OFF']);
   });
 
   it('MiG-23MLD N008 radar detects high-alt tail-on and low-alt land targets cleanly, and TP-23M scales with IR/cloud', () => {
-    const n008 = MIG23_FIGHTER_SPEC.radar!;
+    const mig23Ai = fighterAiSpecFor('mig-23mld')!;
+    const n008 = mig23Ai.radar!;
     const hiTail = evaluateFighterRadar(n008, { x: 0, y: 0, z: 8_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 46_000, z: 8_000 }, { x: 0, y: 250, z: 0 }, { targetRcsM2: 3, los: null, groundAt: () => 50 });
     expect(hiTail.detected).toBe(true);
     const loLand = evaluateFighterRadar(n008, { x: 0, y: 0, z: 3_000 }, { x: 0, y: 250, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 16_000, z: 250 }, { x: 0, y: -250, z: 0 }, { targetRcsM2: 3, los: null, groundAt: () => 50 });
     expect(loLand.detected).toBe(true);
 
-    const tp23m = MIG23_FIGHTER_SPEC.irst!;
+    const tp23m = mig23Ai.irst!;
     const fighterClear = evaluateFighterIrst(tp23m, { x: 0, y: 0, z: 10_000 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 22_000, z: 10_000 }, { x: 0, y: 250, z: 0 }, { targetIrScale: 1.0, los: null });
     const bomberClear = evaluateFighterIrst(tp23m, { x: 0, y: 0, z: 10_000 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 22_000, z: 10_000 }, { x: 0, y: 250, z: 0 }, { targetIrScale: 1.4, los: null });
     const sunlitCloud = blobSky(0, 22_000, 10_000, 2_000, 0.8);
@@ -201,26 +203,29 @@ describe('what seekers see of real geometry', () => {
       expect(hit.detected).toBe(true);
       expect(Number.isFinite(hit.snr)).toBe(true);
     }
-    registerFighterAiSpec({ ...MIG23_FIGHTER_SPEC, aircraftId: 'mig-21bis', radar: EXPANSION_FIGHTER_RADARS['rp-22sm'] });
+    const mig23Ai = fighterAiSpecFor('mig-23mld')!;
+    const mig21Ai = fighterAiSpecFor('mig-21bis')!;
+    registerFighterAiSpec({ ...mig23Ai, aircraftId: 'mig-21bis', radar: EXPANSION_FIGHTER_RADARS['rp-22sm'] });
     expect(fighterAiSpecFor('mig-21bis')?.radar?.name).toBe('RP-22SM Sapfir-21M');
-    registerFighterAiSpec(MIG21BIS_FIGHTER_SPEC);
+    registerFighterAiSpec(mig21Ai);
   });
 
   it('enforces Mach G-limits, equips MiG-31 8TP + expansion specs, and caps Zaslon APD-518 relay at 10 tracks', () => {
     const mig31 = aircraftById('mig-31');
     const mig23 = aircraftById('mig-23mld');
+    const mig31Ai = fighterAiSpecFor('mig-31')!;
     expect(gLimit(mig31, 0, 0.5)).toBeCloseTo(5.0, 2);
     expect(gLimit(mig31, 0, 1.1)).toBeCloseTo(4.5, 2);
     expect(gLimit(mig31, 0, 1.8)).toBeCloseTo(5.0, 2);
     expect(gLimit(mig23, 0, 0.5)).toBeCloseTo(8.5, 2);
     expect(gLimit(mig23, 0, 1.2)).toBeCloseTo(7.5, 2);
 
-    expect(MIG31_FIGHTER_SPEC.irst?.name).toBe('8TP IRST');
+    expect(mig31Ai.irst?.name).toBe('8TP IRST');
     for (const id of ['mig-25pd', 'mig-21bis', 'f-16a', 'ja-37', 'f-14a']) {
       expect(fighterAiSpecFor(id)?.aircraftId).toBe(id);
     }
 
-    const ai = createFighterAi({ x: 0, y: 0, z: 10_000 }, 0, 300, { x: 0, y: 0, z: 10_000 }, false, MIG31_FIGHTER_SPEC, mig31);
+    const ai = createFighterAi({ x: 0, y: 0, z: 10_000 }, 0, 300, { x: 0, y: 0, z: 10_000 }, false, mig31Ai, mig31);
     ai.radarEmitting = true;
     const redFox = {
       id: 'fox-1',

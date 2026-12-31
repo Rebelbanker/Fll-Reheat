@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 5,
+    "maxMach": 0.9,
+    "startFuelKg": 1950,
+    "bingoFuelKg": 550,
+    "gciAlertRadiusM": 140000,
+    "maxLeashM": 68500,
+    "visualRangeM": 14800,
+    "doctrine": "carrier-cap",
+    "patrolAltM": 3500,
+    "patrolMach": 0.65,
+    "interceptMach": [
+      0.8,
+      0.85
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 55,
+      "sideLookFactor": 0.7,
+      "visualReactionDelayS": 2.4,
+      "bellyBlindDeg": -17
+    },
+    "preferSternConversion": true,
+    "missiles": 2,
+    "missileWeaponId": "r-60m",
+    "bvrMissiles": 0,
+    "gunRounds": 250,
+    "gunMuzzleMs": 715,
+    "gunDamagePoints": 34
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 1200,
+    "passes": 2,
+    "fuelMargin": 1.15,
+    "oddsLimit": 1,
+    "controlled": true,
+    "shelters": true,
+    "dashBurnKgS": 2.5
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Yakovlev Yak-38M Forger AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

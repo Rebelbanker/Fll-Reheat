@@ -95,6 +95,10 @@ export interface AircraftSpec {
   name: string;
   /** On the start screen for the player to fly. False or left out: only the computer flies it (a mod's aircraft are always on offer). */
   flyable?: boolean;
+  /** Operational mission role, command branch, callsign, and airframe mission traits (SF2 [MissionData] equivalent). */
+  role?: AircraftRoleSpec;
+  /** Optional relative paths to modular sibling/shared files (avionics.json, loadouts.json, ai.json, cockpit.json), like SF2 <Name>.INI. */
+  modules?: AircraftModulesSpec;
   mass: {
     emptyKg: number;
     crewKg: number;
@@ -277,11 +281,53 @@ export interface AircraftSpec {
   damage?: DamageSpec;
   /** Flare and chaff dispensers (build CM1). */
   countermeasures?: CountermeasureFitSpec;
-  /** Optional data-driven avionics, crew, RWR, radar, cockpit, and integral gun metadata. */
+  /** Unified data-driven sensors, EW, RWR, radar, IRST, crew/backseat, and integral gun metadata (avionics.json). */
   avionics?: AircraftAvionicsSpec;
+  /** Modular AI fighter envelope, cockpit sight geometry, tactical doctrine style, and QRA mapping (ai.json). */
+  ai?: AircraftAiModuleSpec;
+  /** Modular cockpit layout, eye point, seat travel, and lamp overrides (cockpit.json). */
+  cockpit?: AircraftCockpitSpec;
   /** How to draw it. Only the renderer reads this; the flight model ignores it. */
   visual?: VisualSpec;
   provenance: ProvenanceEntry[];
+}
+
+export type AircraftCategory =
+  | 'fighter'
+  | 'strike'
+  | 'bomber'
+  | 'supersonic-bomber'
+  | 'transport'
+  | 'turboprop-transport'
+  | 'awacs'
+  | 'patrol'
+  | 'ew'
+  | 'attack-helo'
+  | 'utility-helo';
+
+export interface AircraftRoleSpec {
+  category: AircraftCategory;
+  commandBranch?: 'pvo' | 'vvs' | 'vmf' | 'army' | 'raf' | 'usaf' | 'usn' | 'usmc' | 'nato';
+  natoReportingName?: string;
+  defaultCallsign?: string;
+  blurb?: string;
+  notInCampaign?: boolean;
+  carrierBased?: boolean;
+  lowLevelStrike?: boolean;
+  bayAuxFuelKg?: number;
+  jettisonOnBounce?: boolean;
+  highValue?: boolean;
+  heavyNoJink?: boolean;
+  hvaRetrogradeM?: number;
+  gearLiftM?: number;
+  parkedGearHeightM?: number;
+}
+
+export interface AircraftModulesSpec {
+  avionics?: string;
+  loadouts?: string;
+  ai?: string;
+  cockpit?: string;
 }
 
 export interface AircraftGunSpec {
@@ -294,18 +340,202 @@ export interface AircraftGunSpec {
   damage: number;
 }
 
+export interface UnifiedRadarSpec {
+  name: string;
+  rwrSymbol: string;
+  refRangeM: number;
+  maxRangeM: number;
+  fovDeg: number;
+  elFovDeg?: number;
+  lookDownClutterDb: number;
+  lookDownLossDb?: number;
+  trackSnrDb: number;
+  tailAspectLossDb?: number;
+  tailTrackSnrDb?: number;
+  tailLossLookDownOnly?: boolean;
+  lowAltMultipathDb?: number;
+  notchMs: number;
+  ecmVulnScale: number;
+  emconSnapRangeM?: number;
+  minAltM?: number;
+  player?: {
+    supportedModes?: Array<'RWS' | 'TWS' | 'STT' | 'SEA' | 'GMTI' | 'OFF'>;
+    maxRangeIndex?: number;
+    elGimbalDeg?: number;
+    beamDeg?: number;
+    trackRateDegS?: number;
+    acquireSnr?: number;
+    loseSnr?: number;
+    clutterLossDb?: number;
+    dopplerGateMs?: number;
+    multipathAltM?: number;
+    seekerRefRangeM?: number;
+  };
+}
+
+export interface UnifiedIrstSpec {
+  name: string;
+  rearRangeM: number;
+  frontRangeM: number;
+  reheatMult: number;
+  fovDeg: number;
+  minElDeg?: number;
+  lookDownClutterScale?: number;
+}
+
+export interface AircraftBackseatSpec {
+  callsign: 'WSO' | 'RIO' | 'GCI';
+  accent: 'en-GB' | 'en-US';
+  menuTitle: string;
+  radarName: string;
+  ecmName: string;
+  tialdLabel: string;
+  hasBombBay: boolean;
+  primaryRole: 'strike' | 'intercept';
+  rearVisualCapM?: number;
+}
+
 export interface AircraftAvionicsSpec {
   hasRwr?: boolean;
-  /** Strength of the radar jammer it always has aboard, dB (see sim/sensors/jamming.ts). None given: only a pod can jam. */
+  hasTfr?: boolean;
+  /** Strength of the self-protection radar jammer it always has aboard, dB (see sim/sensors/jamming.ts). */
   jammerDb?: number;
+  /** Standoff barrage EW jammer power (dB) radiated onto opposing radars/AWACS (e.g. Tu-16K Badger-H: 7 dB). */
+  standoffJammerDb?: number;
+  /** Maximum simultaneous airborne radar contacts relayed into friendly IADS/GCI channels (e.g. MiG-31 APD-518: 10). */
+  gciRelayTracks?: number;
   crewCount?: 1 | 2;
   radarProfileId?: string;
   cockpitId?: string;
   gun?: AircraftGunSpec | null;
+  radar?: UnifiedRadarSpec | null;
+  irst?: UnifiedIrstSpec | null;
+  /** Non-fighter airborne search/navigation radar RWR emitter signature (e.g. A-50, Tu-95, Tu-22M3, Ka-27). */
+  searchEmitter?: { symbol: string; maxRangeM: number; fovDeg?: number } | null;
+  backseat?: AircraftBackseatSpec;
+}
+
+export interface AircraftAiFighterConfig {
+  maxG: number;
+  maxMach: number;
+  startFuelKg: number;
+  bingoFuelKg: number;
+  gciAlertRadiusM?: number;
+  maxLeashM: number;
+  visualRangeM: number;
+  doctrine?: 'carrier-cap' | 'slash-intercept' | 'point-defense' | 'sweep-intercept' | 'bvr-barrier' | 'escort-bnz';
+  patrolAltM?: number;
+  patrolMach?: number;
+  interceptMach?: [number, number];
+  cockpit?: {
+    rearBlindHalfAngleDeg: number;
+    sideLookFactor: number;
+    visualReactionDelayS: number;
+    bellyBlindDeg?: number;
+    lookDownCamoFactor?: number;
+    crewVisualDwellScale?: number;
+  };
+  mixedSalvoDoctrine?: boolean;
+  preferSternConversion?: boolean;
+  missiles: number;
+  missileWeaponId?: string;
+  bvrMissiles: number;
+  bvrWeaponId?: string;
+  bvrMinRangeM?: number;
+  bvrMaxRangeM?: number;
+  gunRounds: number;
+  gunMuzzleMs: number;
+  gunDamagePoints: number;
+}
+
+export interface AircraftAiStyleConfig {
+  closeFight?: 'turn' | 'slash' | 'standoff';
+  breakAwayM?: number;
+  breakAwayS?: number;
+  passes?: number;
+  fuelMargin?: number;
+  prefers?: { fighter: number; highValue: number; other: number };
+  oddsLimit?: number;
+  bvrRangeFrac?: number;
+  controlled?: boolean;
+  shelters?: boolean;
+  dashBurnKgS?: number;
+  sweeps?: boolean;
+  snapUp?: boolean;
+}
+
+export interface AircraftAiModuleSpec {
+  fighter?: AircraftAiFighterConfig;
+  style?: AircraftAiStyleConfig;
+  qraGroundTypeId?: string;
+  alternatingPairBreak?: boolean;
+  friendlyInterceptWarning?: boolean;
+}
+
+export interface AircraftCockpitSpec {
+  layoutId?: 'gr4' | 'standard';
+  cockpitEyeM?: Vec3Tuple;
+  seatRisesWithGearM?: number;
+  hideExteriorInCockpit?: boolean;
+  fireLampLabel?: string;
+  showPackageTotOnHud?: boolean;
+  presets?: Partial<Record<'front' | 'wide' | 'narrow' | 'tilted', { pitch: number; fov: number }>>;
+}
+
+export type ProceduralMeshArchetype =
+  | 'stacked-delta'
+  | 'twin-fin-fighter'
+  | 'single-fin-fighter'
+  | 'swing-wing'
+  | 'subsonic-jet'
+  | 'transport-awacs'
+  | 'helicopter';
+
+export interface ProceduralMeshConfig {
+  archetype: ProceduralMeshArchetype;
+  scheme?:
+    | 'raf-grey'
+    | 'raf-camo'
+    | 'raf-silver'
+    | 'usaf-grey'
+    | 'usaf-white'
+    | 'navy-grey'
+    | 'soviet-blue-grey'
+    | 'soviet-light-grey'
+    | 'soviet-white'
+    | 'soviet-camo'
+    | 'soviet-navy-blue';
+  badge?: 'red' | 'blue' | 'yellow';
+  wideFuselage?: boolean;
+  longCanopy?: boolean;
+  nacelleOffsetM?: number;
+  largeNozzle?: boolean;
+  sweptWing?: boolean;
+  cantedFins?: boolean;
+  canards?: boolean;
+  chinIntake?: boolean;
+  noseShockCone?: boolean;
+  ventralFin?: boolean;
+  heavyBomber?: boolean;
+  sideEnginePods?: boolean;
+  wingRootPods?: boolean;
+  vtolHarrier?: boolean;
+  vtolForger?: boolean;
+  fuselageRadiusM?: number;
+  turboprop?: boolean;
+  contraProp?: boolean;
+  highWing?: boolean;
+  tTail?: boolean;
+  rearEngines?: boolean;
+  twinTailFins?: boolean;
+  madBoom?: boolean;
+  awacsDome?: boolean;
+  gunship?: boolean;
+  coaxialRotor?: boolean;
 }
 
 export interface VisualSpec {
-  /** 3D model file (.glb) next to aircraft.json. */
+  /** 3D model file (.glb) next to aircraft.json, or "<id>.procedural". */
   model: string;
   /** Turn about the vertical axis so the nose points forward. */
   yawDeg: number;
@@ -321,8 +551,16 @@ export interface VisualSpec {
   cockpitEyeM?: Vec3Tuple;
   /** Where the wing tips are, for the vapour that streams from them in a hard turn: [forward, right, down] metres from the centre of gravity. Optional. */
   wingtipM?: Vec3Tuple[];
-  /** The cone of cloud that forms round the rear of the aircraft near Mach 1: the two ends of its axis ([forward, right, down] from the centre of gravity) and its radius at each. Optional. */
+  /** The cone of cloud that forms round the rear of the aircraft near Mach 1. Optional. */
   vaporConeM?: { fromM: Vec3Tuple; toM: Vec3Tuple; radiusFromM: number; radiusToM: number };
+  /** True if engines leave a visible dark turbojet/turbofan soot trail at military power (e.g. RD-33, R-35, J79). */
+  smokyExhaust?: boolean;
+  /** Optional dorsal anti-collision beacon height above CG (m, model +Y). */
+  beaconDorsalM?: number;
+  /** Optional ventral anti-collision beacon height relative to CG (m, model Y, negative below CG). */
+  beaconVentralM?: number;
+  /** Data-driven procedural PBR mesh parameters when no .glb hull is bundled. */
+  procedural?: ProceduralMeshConfig;
 }
 
 /** One store to draw on the airframe (from the loadout's stations). Only the renderer reads this. */

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "fighter": {
+    "maxG": 5,
+    "maxMach": 2.65,
+    "startFuelKg": 12500,
+    "bingoFuelKg": 2600,
+    "gciAlertRadiusM": 240000,
+    "maxLeashM": 220000,
+    "visualRangeM": 16000,
+    "doctrine": "bvr-barrier",
+    "patrolAltM": 12000,
+    "patrolMach": 0.85,
+    "interceptMach": [
+      1.2,
+      2.35
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 45,
+      "sideLookFactor": 0.75,
+      "visualReactionDelayS": 1.8,
+      "bellyBlindDeg": -16
+    },
+    "missiles": 4,
+    "missileWeaponId": "r-60m",
+    "bvrMissiles": 4,
+    "bvrWeaponId": "r-33",
+    "bvrMinRangeM": 11000,
+    "bvrMaxRangeM": 58000,
+    "gunRounds": 260,
+    "gunMuzzleMs": 860,
+    "gunDamagePoints": 34
+  },
+  "style": {
+    "closeFight": "standoff",
+    "breakAwayM": 9500,
+    "breakAwayS": 18,
+    "prefers": {
+      "fighter": 1.25,
+      "highValue": 0.55,
+      "other": 1
+    },
+    "oddsLimit": 1,
+    "controlled": true,
+    "dashBurnKgS": 9
+  },
+  "qraGroundTypeId": "qra-mig31",
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Mikoyan MiG-31 Foxhound AI intercept envelope, cockpit blind-zone sight geometry, and tactical engagement doctrine."
+    }
+  ]
+}

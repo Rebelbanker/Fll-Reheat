@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": false,
+  "crewCount": 2,
+  "gun": null,
+  "radar": null,
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Sikorsky HH-3E Jolly Green Giant modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}

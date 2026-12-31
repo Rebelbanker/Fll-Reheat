@@ -2,7 +2,14 @@
   "schemaVersion": 1,
   "id": "an-12",
   "name": "Antonov An-12 Cub",
-  "flyable": false,
+  "role": {
+    "category": "turboprop-transport",
+    "commandBranch": "vvs",
+    "natoReportingName": "Cub",
+    "defaultCallsign": "Cub 1",
+    "gearLiftM": 2.5,
+    "parkedGearHeightM": 2.6
+  },
   "mass": {
     "emptyKg": 28000,
     "crewKg": 500,
@@ -1013,7 +1020,16 @@
         19,
         0.1
       ]
-    ]
+    ],
+    "procedural": {
+      "archetype": "transport-awacs",
+      "scheme": "soviet-light-grey",
+      "badge": "red",
+      "turboprop": true,
+      "highWing": true,
+      "sweptWing": false,
+      "fuselageRadiusM": 2.05
+    }
   },
   "provenance": [
     {
@@ -1055,6 +1071,13 @@
       ],
       "status": "estimated",
       "note": "An-12BP Cub (1986 VTA Afghanistan-retrofitted standard) carried ASO-2I / APP-50 countermeasure blocks along the rear fuselage (48 flares, 48 chaff)."
+    },
+    {
+      "fields": [
+        "role.*"
+      ],
+      "status": "estimated",
+      "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
     }
   ]
 }

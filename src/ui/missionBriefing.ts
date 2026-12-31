@@ -22,7 +22,7 @@ import {
   analyzeRouteLegThreats, autoFlankRouteAroundThreats, extractCampaignThreatRings, sampleRouteElevationProfile,
   type RouteThreatReport,
 } from '../mission/routeThreat';
-import type { AircraftSpec, LoadoutSpec, WeaponSpec } from '../sim';
+import { registeredAircraftSpec, type AircraftSpec, type LoadoutSpec, type WeaponSpec } from '../sim';
 import { loadVoiceTrafficMode, saveVoiceTrafficMode, voiceTrafficLabel, type VoiceTrafficMode } from './crewComms';
 import { createLoadoutMakerWidget } from './loadoutMaker';
 import { drawRouteProfileCanvas } from './routeProfileCanvas';
@@ -138,7 +138,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const { campaign: c, mission: m, choice, loadout, weaponsList } = opts;
   const acName = opts.aircraftName ?? AIRCRAFT_CHOICES.find((a) => a.id === choice.aircraft)?.name ?? choice.aircraft;
   const skinName = choice.skin ? AIRCRAFT_SKINS[choice.aircraft]?.find((s) => s.id === choice.skin)?.name : undefined;
-  const callsign = choice.aircraft === 'f-4j' ? 'DEVIL 1' : 'VULCAN 1';
+  const callsign = (registeredAircraftSpec(choice.aircraft)?.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase();
   const acLabel = skinName ? `${acName} · ${skinName}` : acName;
   const d = buildBriefingDossier(c, m, acName);
   // The combat quick start borrows this room but has no campaign behind it: no turns, no forecast, no depot.

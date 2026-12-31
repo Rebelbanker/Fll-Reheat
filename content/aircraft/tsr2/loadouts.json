@@ -1,0 +1,771 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "bay-1",
+      "name": "Bomb bay 1",
+      "kind": "bay",
+      "posM": [
+        0.5,
+        -0.3,
+        2
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "bay-2",
+      "name": "Bomb bay 2",
+      "kind": "bay",
+      "posM": [
+        0.5,
+        0.3,
+        2
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "bay-3",
+      "name": "Bomb bay 3",
+      "kind": "bay",
+      "posM": [
+        -1.5,
+        -0.36,
+        2
+      ],
+      "maxKg": 650,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "bay-4",
+      "name": "Bomb bay 4",
+      "kind": "bay",
+      "posM": [
+        -1.5,
+        0.36,
+        2
+      ],
+      "maxKg": 650,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "bay-5",
+      "name": "Bomb bay 5",
+      "kind": "bay",
+      "posM": [
+        -3.5,
+        -0.3,
+        2
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "bay-6",
+      "name": "Bomb bay 6",
+      "kind": "bay",
+      "posM": [
+        -3.5,
+        0.3,
+        2
+      ],
+      "maxKg": 500,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "pylon-lo",
+      "name": "Left outer pylon",
+      "kind": "pylon",
+      "posM": [
+        -6.6,
+        -4.1,
+        0.5
+      ],
+      "maxKg": 600,
+      "pylonMassKg": 50,
+      "pylonDragAreaM2": 0.025,
+      "merMaxCount": 6,
+      "merMaxKg": 1800
+    },
+    {
+      "id": "pylon-li",
+      "name": "Left inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -5.4,
+        -2.6,
+        0.55
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 60,
+      "pylonDragAreaM2": 0.03,
+      "merMaxCount": 6,
+      "merMaxKg": 2100
+    },
+    {
+      "id": "pylon-ri",
+      "name": "Right inner pylon",
+      "kind": "pylon",
+      "posM": [
+        -5.4,
+        2.6,
+        0.55
+      ],
+      "maxKg": 1000,
+      "pylonMassKg": 60,
+      "pylonDragAreaM2": 0.03,
+      "merMaxCount": 6,
+      "merMaxKg": 2100
+    },
+    {
+      "id": "pylon-ro",
+      "name": "Right outer pylon",
+      "kind": "pylon",
+      "posM": [
+        -6.6,
+        4.1,
+        0.5
+      ],
+      "maxKg": 600,
+      "pylonMassKg": 50,
+      "pylonDragAreaM2": 0.025,
+      "merMaxCount": 6,
+      "merMaxKg": 1800
+    },
+    {
+      "id": "tip-l",
+      "name": "Left wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -9.22,
+        -6.14,
+        0.47
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "tip-r",
+      "name": "Right wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -9.22,
+        6.14,
+        0.47
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "cheek-l",
+      "name": "Left cheek pod station",
+      "kind": "cheek",
+      "posM": [
+        1.8,
+        -1.05,
+        1.45
+      ],
+      "maxKg": 350,
+      "pylonMassKg": 20,
+      "pylonDragAreaM2": 0.012
+    },
+    {
+      "id": "cheek-r",
+      "name": "Right cheek pod station",
+      "kind": "cheek",
+      "posM": [
+        1.8,
+        1.05,
+        1.45
+      ],
+      "maxKg": 350,
+      "pylonMassKg": 20,
+      "pylonDragAreaM2": 0.012
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "sidewinders",
+      "name": "Wingtip Sidewinders",
+      "blurb": "Two AIM-9L on the wingtip rails, for self-defence. Light and clean.",
+      "stores": [
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Nothing carried at all: the lightest and fastest the TSR-2 gets.",
+      "stores": []
+    },
+    {
+      "id": "strike-bay",
+      "name": "Bay strike",
+      "blurb": "Six 1000 lb bombs in the bomb bay and two AIM-9L. About 2.7 tonnes heavier: a longer take-off. The bay doors open for the drop (D).",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "strike-full",
+      "name": "Heavy strike",
+      "blurb": "Ten 1000 lb bombs: six in the bay, four on the wing pylons, and two AIM-9L. About 4.8 tonnes heavier: a long take-off run.",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "pylon-lo",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "mc-1000"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "low-level",
+      "name": "Low-level retarded",
+      "blurb": "Six retarded 1000 lb bombs in the bay for very low drops, and two AIM-9L. The tails open after release so the bombs fall behind you.",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "mc-1000-ret"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "strike-lgb",
+      "name": "Precision Laser (TIALD + Paveway II)",
+      "blurb": "Four Paveway II laser-guided bombs on the wing pylons, TIALD day/night targeting pod and Sky Shadow ECM on the cheek stations, plus two AIM-9L. Your AI WSO slews the pod and lases automatically.",
+      "stores": [
+        {
+          "station": "pylon-lo",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "runway-jp233",
+      "name": "Runway Attack (JP233)",
+      "blurb": "Six JP233 modules in the bomb bay: 30 small cratering bombs and 216 mines. They only work from below 300 feet, flown straight along the runway. Two ALARM for the radars around it, TIALD, Sky Shadow and two AIM-9L. Stocks are short.",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "jp233"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "jp233"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "jp233"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "jp233"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "jp233"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "jp233"
+        },
+        {
+          "station": "pylon-lo",
+          "weapon": "alarm"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "alarm"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "sead-alarm",
+      "name": "SEAD Iron Hand (ALARM)",
+      "blurb": "Four BAe ALARM anti-radiation missiles to hunt Soviet SAM radars, TIALD and Sky Shadow ECM pods on the cheek stations, plus two AIM-9L.",
+      "stores": [
+        {
+          "station": "pylon-lo",
+          "weapon": "alarm"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "alarm"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "alarm"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "alarm"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "maritime-strike",
+      "name": "Anti-Ship Strike (6× Sea Eagle)",
+      "blurb": "Six BAe Sea Eagle sea-skimming anti-ship missiles (110 km range): four on the wing pylons plus two carried internally in the bomb bay, with TIALD, Sky Shadow ECM, and two AIM-9L.",
+      "stores": [
+        {
+          "station": "bay-3",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "pylon-lo",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "maritime-bay",
+      "name": "Clean Anti-Ship (2× Internal Sea Eagle)",
+      "blurb": "Two BAe Sea Eagle anti-ship missiles carried internally inside the bomb bay for low-drag supersonic maritime dash, plus TIALD, Sky Shadow ECM, and two AIM-9L.",
+      "stores": [
+        {
+          "station": "bay-3",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "sea-eagle"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "cas-maverick",
+      "name": "Armour Interdiction (Maverick + BL755)",
+      "blurb": "Four AGM-65D imaging-IR Mavericks on the wing pylons, six BL755 cluster bombs in the bay, TIALD and Sky Shadow cheek pods, and two AIM-9L.",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "bl755"
+        },
+        {
+          "station": "pylon-lo",
+          "weapon": "agm-65d"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "agm-65d"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "agm-65d"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "agm-65d"
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "mer-tankbuster",
+      "name": "F-111 MER Tank-Buster (24× Maverick)",
+      "blurb": "What-if F-111 style BRU-3/A Multiple Ejection Racks on all four wing pylons: 6× AGM-65D Mavericks per pylon (24 total!), TIALD & Sky Shadow cheek pods, two AIM-9L, and empty-bay aux fuel tank. Heavy external drag kills dry supercruise.",
+      "stores": [
+        {
+          "station": "pylon-lo",
+          "weapon": "agm-65d",
+          "count": 6
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "agm-65d",
+          "count": 6
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "agm-65d",
+          "count": 6
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "agm-65d",
+          "count": 6
+        },
+        {
+          "station": "cheek-l",
+          "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "bvr-skyflash",
+      "name": "BVR Intercept (Sky Flash)",
+      "blurb": "Four Sky Flash semi-active radar missiles guided by Blue Vixen STT lock, Sky Shadow ECM on cheek-r, and two AIM-9L.",
+      "stores": [
+        {
+          "station": "pylon-lo",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "pylon-li",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "pylon-ro",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "air-defence",
+      "name": "Air defence",
+      "blurb": "Two Sky Flash radar missiles on the inner pylons and two AIM-9L.",
+      "stores": [
+        {
+          "station": "pylon-li",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "skyflash"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ],
+      "comingIn": "W4"
+    },
+    {
+      "id": "laser",
+      "name": "Laser strike",
+      "blurb": "Two Paveway II on the inner pylons, a Pave Spike pod on the left outer pylon, two AIM-9L.",
+      "stores": [
+        {
+          "station": "pylon-li",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "pylon-ri",
+          "weapon": "paveway-ii-1000"
+        },
+        {
+          "station": "pylon-lo",
+          "weapon": "pave-spike"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ],
+      "comingIn": "W5"
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*"
+      ],
+      "status": "estimated",
+      "note": "W0 + F-111 MER balance pass. Six bomb-bay stations, four wing pylons and two wingtip rails. Cited: six 1000 lb bombs in the bay plus one on each of four wing pylons (forum thread quoting the book 'TSR2: Britain's Lost Bomber'; https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611). Estimated: the bay positions (three pairs in tandem in the lower fuselage), the pylon positions on the forward main wing torsion box (inner pylons at -5.4 m, outer at -6.6 m — keeping heavy F-111 BRU-3/A MER racks cantilevered under the wing leading edge clear of the blown flaps and well balanced ahead of the main gear at -1.95 m), weight limits, pylon weights and drag. Wingtip rail positions are Build 12's."
+    },
+    {
+      "fields": [
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "W0. The loadouts offered on the quick-start screen are Claude's choices for the what-if 1980s TSR-2 (claude/WEAPONS-PLAN.md section 7). Ones marked comingIn are greyed until that build flies their weapons."
+    }
+  ]
+}

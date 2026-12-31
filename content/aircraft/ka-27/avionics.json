@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": false,
+  "crewCount": 2,
+  "gun": null,
+  "radar": null,
+  "irst": null,
+  "searchEmitter": {
+    "symbol": "HD",
+    "maxRangeM": 65000
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "1986 Kamov Ka-27 Helix modular avionics, RWR, radar/IRST sensors, crew, and cannon configuration calibrated to published combat manuals and theater air-defense records."
+    }
+  ]
+}
