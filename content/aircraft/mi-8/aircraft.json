@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mi-8",
   "name": "Mil Mi-8MTV Hip",
+  "flyable": false,
   "mass": {
     "emptyKg": 7260,
     "crewKg": 300,

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "hh-3e",
   "name": "Sikorsky HH-3E Jolly Green Giant",
+  "flyable": false,
   "mass": {
     "emptyKg": 6051,
     "crewKg": 300,

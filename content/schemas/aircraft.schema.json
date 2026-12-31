@@ -61,6 +61,10 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
     },
+    "flyable": {
+      "type": "boolean",
+      "description": "True: the player can pick it on the start screen. False or left out: only the computer flies it. Aircraft in a mod are always on offer."
+    },
     "name": {
       "type": "string",
       "minLength": 1

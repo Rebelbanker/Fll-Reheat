@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mig-31",
   "name": "Mikoyan MiG-31 Foxhound",
+  "flyable": false,
   "mass": {
     "emptyKg": 23280,
     "crewKg": 200,

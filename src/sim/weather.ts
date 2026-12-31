@@ -1,5 +1,6 @@
 import {
-  CLOUD_LAYERS, cloudDensity, cloudThickness, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, type CloudLayer,
+  CLOUD_LAYERS, cloudDensity, cloudThickness, cloudTop, columnSunTransmission, emptyLayer, layerColumn, layerNoise, makeCloudNoise, shadowLooks, shadowReachM,
+  type CloudLayer,
 } from './clouds';
 import { MARCH_1986_SEASON, airTemperatureC } from './season';
 import { StormField } from './storms';
@@ -728,13 +729,21 @@ export class WeatherSystem {
       if (z > topAll) continue;
       const mid = baseL.baseM + baseL.thicknessM * 0.5;
       const k = (mid - z) / up;
-      const sx = x + sun.x * k;
-      const sy = y + sun.y * k;
-      const l = this.effectiveLayerAt(i, sx, sy);
-      if (l.cover <= 0.001) continue;
       const d = this.drift[i]!;
-      const th = cloudThickness(l, layerNoise(l, this.noise, sx - d[0], sy - d[1]));
-      if (th > 0.001) t *= columnSunTransmission(l, th, up);
+      // The same looks along a low sunray as wxLayerSunNode (weatherNodes.ts), so the jet dims where the ground's shadows are.
+      const reach = shadowReachM(baseL.thicknessM, sun.z);
+      const looks = shadowLooks(reach);
+      const flat = Math.max(Math.hypot(sun.x, sun.y), 1e-6);
+      let lit = 0;
+      for (let j = 0; j < looks; j++) {
+        const along = k + (((j + 0.5) / looks - 0.5) * reach) / flat;
+        const sx = x + sun.x * along;
+        const sy = y + sun.y * along;
+        const l = this.effectiveLayerAt(i, sx, sy);
+        const th = l.cover <= 0.001 ? 0 : cloudThickness(l, layerNoise(l, this.noise, sx - d[0], sy - d[1]));
+        lit += th > 0.001 ? columnSunTransmission(l, th, up) : 1;
+      }
+      t *= lit / looks;
     }
     return t;
   }

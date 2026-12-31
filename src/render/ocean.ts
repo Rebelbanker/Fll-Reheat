@@ -21,7 +21,7 @@ import { equalisedFoam } from './foamPicture';
 import { PLANET_RADIUS_M, atmoUniforms, evalSkyRadianceNode } from './tsl/atmosphereNodes';
 import { gnoise2Node, hash22Node, texBilinearLod0, texSampleGrad, type TslVal } from './tsl/noiseNodes';
 import { seaReflectionNode } from './seaReflection';
-import { wxTslUniforms, wxSunVisNode } from './tsl/weatherNodes';
+import { wxTslUniforms, wxSurfaceSunVisNode } from './tsl/weatherNodes';
 
 export type OceanQuality = 'low' | 'medium' | 'high';
 const WAVES_BY_QUALITY: Record<OceanQuality, number> = { low: 24, medium: 40, high: 56 };
@@ -598,7 +598,7 @@ export class Ocean {
         shallowW.assign(float(1.0).sub(smoothstep(10.0, 62.0, sd)).mul(0.55));
       });
 
-      const sunVis = wxSunVisNode(vec2(rel.x, rel.y.negate()), float(0.0));
+      const sunVis = wxSurfaceSunVisNode(vec2(rel.x, rel.y.negate()), float(0.0));
 
       const N = held3(normalize(vec3(slope.x.negate(), 1.0, slope.y.negate())));
       // Screen-space normal variance specular AA (Kaplanyan-style) in uniform control flow

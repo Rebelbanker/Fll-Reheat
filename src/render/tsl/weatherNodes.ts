@@ -1,8 +1,9 @@
 import { Color, Data3DTexture, DataTexture, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import {
-  abs, cameraPosition, clamp, dot, exp, float, Fn, If, int, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
+  abs, Break, cameraPosition, clamp, dot, exp, float, Fn, If, int, length, Loop, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { CLOUD_LAYERS, CLOUD_SIGMA, ORG_SCALE, ORG_SHARE } from '../../sim';
+import { SHADOW_MAX_LOOKS } from '../../sim/clouds';
 import type { WeatherUniforms } from '../weatherUniforms';
 import { horizonVisNode } from '../horizonShadow';
 import { texSampleLod, type TslVal } from './noiseNodes';
@@ -206,6 +207,8 @@ export const SHADOW_ATLAS_H = NEAR_SHADOW.size;
 /** A pixel of the cloud noise on the ground, about (14 km cells, 256 pixels). */
 export const SHADOW_LEVEL_M = 55;
 
+const shadowReachArray = mkVec4Arr();
+
 export const cloudShadowUniforms = {
   tex: texture(dummyTex2D),
   /** 0: no clouds, so the sun is out everywhere. */
@@ -213,6 +216,12 @@ export const cloudShadowUniforms = {
   /** Where the near (far) part was drawn: the camera's east and north then, and how far east and north the sun's ray runs per metre up. */
   nearAt: uniform(new Vector4()),
   farAt: uniform(new Vector4()),
+  /** Share of the picture's near part that is in use across: half with a low sun, when every pixel takes many looks and shadows are soft anyway. */
+  nearScale: uniform(1),
+  /** Per layer: how far over the ground the sunray runs inside it (m), and how many looks to take along that (see shadowReachM in sim/clouds.ts). */
+  reach: uniformArray(shadowReachArray, 'vec4'),
+  /** x: how much direct sun there is to cast cloud shadows on the ground (0 with the sun down), y: the average light under these clouds. */
+  cast: uniform(new Vector2(1, 1)),
 };
 
 /** Share of the sun that gets through cloud layer `idx` on its way to the camera-relative point `relEn` at sea level. */
@@ -224,12 +233,25 @@ export const wxLayerSunNode = (layer: number, relEn: TslVal, lod: number): TslVa
     const l = wxTslUniforms.L.element(idx);
     const skipStatic = wxTslUniforms.mapOn.lessThan(0.5).and(l.z.lessThan(0.001));
     If(skipStatic.not().and(l.x.lessThan(HIGH_LAYER_NO_SHADOW_M)), () => {
-      const sp = relEn.add(wxTslUniforms.sun.xy.mul(l.x.add(l.y.mul(0.5)).div(up)));
-      const lp = wxLocalLayerNode(idx, sp);
-      If(lp.x.greaterThanEqual(0.002), () => {
-        const th = wxThickCovNode(lp.x, wxNoisePuffNode(idx, sp, float(lod), lp.y, lp.w), lp.y);
-        t.assign(exp(wxOpticalLocalNode(idx, th, lp.y, lp.z).negate().div(clamp(up, 0.15, 1.0))));
+      const mid = relEn.add(wxTslUniforms.sun.xy.mul(l.x.add(l.y.mul(0.5)).div(up))).toVar();
+      const reach = cloudShadowUniforms.reach.element(idx);
+      const looks = reach.y;
+      const alongSun = wxTslUniforms.sun.xy.div(max(length(wxTslUniforms.sun.xy), 1e-4)).mul(reach.x).toVar();
+      const lit = float(0.0).toVar();
+      Loop(SHADOW_MAX_LOOKS, ({ i }) => {
+        If(float(i).greaterThanEqual(looks), () => {
+          Break();
+        });
+        const sp = mid.add(alongSun.mul(float(i).add(0.5).div(looks).sub(0.5))).toVar();
+        const lp = wxLocalLayerNode(idx, sp).toVar();
+        const one = float(1.0).toVar();
+        If(lp.x.greaterThanEqual(0.002), () => {
+          const th = wxThickCovNode(lp.x, wxNoisePuffNode(idx, sp, float(lod), lp.y, lp.w), lp.y);
+          one.assign(exp(wxOpticalLocalNode(idx, th, lp.y, lp.z).negate().div(clamp(up, 0.15, 1.0))));
+        });
+        lit.addAssign(one);
       });
+      t.assign(lit.div(looks));
     });
     return t;
   })();
@@ -244,8 +266,9 @@ export const wxSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) => {
       return vec2(en.x.add(0.5), float(0.5).sub(en.y));
     };
     const toAtlas = (p: TslVal, level: typeof NEAR_SHADOW): TslVal => {
-      const half = 0.5 / level.size;
-      return clamp(p, half, 1 - half).mul(level.size).add(vec2(level.x, 0)).div(vec2(SHADOW_ATLAS_W, SHADOW_ATLAS_H));
+      const scale = (level === NEAR_SHADOW ? cloudShadowUniforms.nearScale : float(1.0)) as TslVal;
+      const half = float(0.5 / level.size).div(scale);
+      return clamp(p, half, float(1.0).sub(half)).mul(scale).mul(level.size).add(vec2(level.x, 0)).div(vec2(SHADOW_ATLAS_W, SHADOW_ATLAS_H));
     };
     const pn = uvIn(cloudShadowUniforms.nearAt as unknown as TslVal, NEAR_SHADOW).toVar();
     const isNear = max(abs(pn.x.sub(0.5)), abs(pn.y.sub(0.5))).lessThan(0.495);
@@ -266,10 +289,18 @@ export const wxSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) => {
 });
 
 /**
- * Direct sunlight reaching a point on the GROUND: cloud shadows (wxSunVisNode) times the shadows of hills (horizonVisNode, Build G1).
+ * wxSunVisNode for the land and the sea. With the sun on the horizon most light comes from the whole sky, which casts no shadows, so the pattern
+ * fades into the average light under these clouds. Light in the air (shafts) keeps the full pattern.
+ */
+export const wxSurfaceSunVisNode = Fn(([relEn, worldZ]: [TslVal, TslVal]) =>
+  mix(cloudShadowUniforms.cast.y, wxSunVisNode(relEn, worldZ), cloudShadowUniforms.cast.x),
+);
+
+/**
+ * Direct sunlight reaching a point on the GROUND: cloud shadows (wxSurfaceSunVisNode) times the shadows of hills (horizonVisNode, Build G1).
  * Use this for anything that sits on the land; the sky and the clouds themselves use wxSunVisNode.
  */
-export const wxGroundSunVisNode = Fn(([relEn, worldY]: [TslVal, TslVal]) => wxSunVisNode(relEn, worldY).mul(horizonVisNode(relEn, worldY)));
+export const wxGroundSunVisNode = Fn(([relEn, worldY]: [TslVal, TslVal]) => wxSurfaceSunVisNode(relEn, worldY).mul(horizonVisNode(relEn, worldY)));
 
 /** Direct sunlight visibility (0..1) reaching a Three.js world-space point `worldPos` on the ground (clouds and hills). */
 export const wxCloudShadowVisNode = Fn(([worldPos]: [TslVal]) =>

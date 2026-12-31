@@ -6,6 +6,9 @@ import type { GraphicsTier } from '../mission/graphics';
 import type { MissionChoice } from '../mission/mission';
 import type { SortieLog } from '../mission/debrief';
 import type { AirEffects, AirEffectsLevel } from '../render/airEffects';
+import type { ReheatFlames } from '../render/reheatFlames';
+import type { WingVapour } from '../render/wingVapour';
+import type { WheelEffects } from '../render/wheelEffects';
 import type { CameraRig } from '../render/cameras';
 import type { CockpitView } from '../render/cockpit/cockpitView';
 import type { HorizonShadow } from '../render/horizonShadow';
@@ -45,6 +48,10 @@ export interface DebugBridgeContext {
   vista: number[] | null;
   airfx: AirEffects;
   airfxLevel: AirEffectsLevel;
+  wingVapour: WingVapour | null;
+  flames: ReheatFlames | null;
+  enginesHeard: () => { decibels: number; delaySeconds: number } | null;
+  wheelFx: WheelEffects | null;
   trails: ContrailField;
   weather: WeatherRig;
   steamPlumes: SteamPlumes | null;
@@ -111,7 +118,11 @@ export function installDebugBridge(ctx: DebugBridgeContext) {
     /** Moves the `?vista=` camera (same five numbers), so that one loaded page can take many pictures. */
     setVista: (v: number[]): void => void vista?.splice(0, vista.length, ...v),
     /** How much of each air effect is showing (0..1), for tools. */
-    airfx: Object.assign(() => ({ ...airfx.shown, level: airfxLevel }), { setDebug: (d: typeof airfx.debug) => { airfx.debug = d; } }),
+    airfx: Object.assign(() => ({ ...airfx.shown, level: airfxLevel, vapour: ctx.wingVapour?.shown ?? null, flames: ctx.flames?.shown ?? null }), { setDebug: (d: typeof airfx.debug) => { airfx.debug = d; } }),
+    /** How loud the player's engines are at the camera, and how old that sound is (for tools). */
+    enginesHeard: ctx.enginesHeard,
+    /** What the wheels throw up (null when switched off), for tools. */
+    wheelFx: ctx.wheelFx,
     /** The condensation trails, and what the air at a place does to one (for tools). */
     contrails: {
       field: trails,

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "sea-harrier",
   "name": "BAe Sea Harrier FRS.1",
+  "flyable": false,
   "mass": {
     "emptyKg": 6374,
     "crewKg": 100,

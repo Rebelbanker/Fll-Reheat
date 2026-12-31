@@ -25,6 +25,11 @@ export function aircraftLibrary(): Map<string, AircraftSpec> {
   return out;
 }
 
+/** Our own aircraft whose file says `"flyable": true`. Read without checking the files, so a broken one is still reported by the game's start and not here. */
+export function flyableAircraft(): Array<{ id: string; name: string }> {
+  return (Object.values(files) as Array<Partial<AircraftSpec>>).filter((a) => a?.flyable === true).map((a) => ({ id: String(a.id), name: String(a.name) }));
+}
+
 /** Look up an aircraft flight model by id, or throw a plain-English error if missing. */
 export function aircraftById(id: string): AircraftSpec {
   const spec = aircraftLibrary().get(id);

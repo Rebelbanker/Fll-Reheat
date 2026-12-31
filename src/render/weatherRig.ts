@@ -17,10 +17,10 @@ import { getCloudVolumeTextures, sampleShapeVolume3D, upgradeCloudVolumesWebGPU,
 import type { Ocean } from './ocean';
 import type { SeaState } from './oceanSpectrum';
 import { Rain } from './rain';
-import { HORIZON, NIGHT_LIGHT, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
+import { HORIZON, MOON_BEAM, NIGHT_LIGHT, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { setStormCells } from './tsl/stormNodes';
-import { syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
+import { cloudShadowUniforms, syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
 import { makeWeatherUniforms, setCloudLayers, weatherMapTexture, type WeatherUniforms } from './weatherUniforms';
 
 const SUN_LIGHT_DAY = new Color('#fff0d8');
@@ -667,6 +667,9 @@ export class WeatherRig {
     const u = this.uniforms;
     setCloudLayers(u, sys, this.sunEnu, camE, camN);
     setStormCells(this.clouds.visible ? sys : null, camE, camN, this.sunEnu);
+    // How much of the light on the ground comes straight from the sun (or the moon) and can cast cloud shadows.
+    const cast = NIGHT_LIGHT.beam > 0 ? NIGHT_LIGHT.beam / MOON_BEAM : Math.sqrt(light.beam);
+    cloudShadowUniforms.cast.value.set(Math.min(1, cast), 1 - this.overcast);
     u.uWxLight.value.set(0.36, (1 - 0.14 * this.overcast - 0.1 * this.wet) * lerp(0.13, 1, light.day), 0.4, this.wet);
     // The ground and sea go orange as the sun gets low, and blue-grey at night (the photo of the ground is a sunlit picture, so it is only tinted).
     u.uWxGrade.value.setRGB(1, 1, 1).lerp(GRADE_LOW_SUN, light.warmth * 0.75).lerp(GRADE_NIGHT, light.night * 0.9);

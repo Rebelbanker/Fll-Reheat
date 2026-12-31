@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "p-3c",
   "name": "Lockheed P-3C Orion",
+  "flyable": false,
   "mass": {
     "emptyKg": 27892,
     "crewKg": 900,

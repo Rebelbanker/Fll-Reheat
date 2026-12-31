@@ -10,6 +10,9 @@ import { evaluateMissionFuel, estimateFuelBurnRates } from '../src/campaign/fuel
 import { atmosphere, computeEngineOutput, dryCruiseKgPerM, estimateOptimalCruiseBurn, idleSpoolFloor, intakeState, N_IDLE, newEngine, stepEngine, type EngineState } from '../src/sim';
 import { lookup } from '../src/sim/tables';
 import { loadSpec } from './helpers';
+import { engineFor, throttleFor } from '../src/ui/engineAudio';
+import { createEngineRun, runEngine } from '../src/vendor/aeronautic/engine-sound/exhaust';
+import { Flight } from '../src/vendor/aeronautic/core/index';
 
 const spec = loadSpec();
 
@@ -130,4 +133,11 @@ describe('Brayton-cycle TSFC and fuel-planner consistency', () => {
     for (let i = 0; i < 200; i++) stepEngine(mig23, eIdle, 0, true, 0.1, 10_000, 1.7);
     expect(eIdle.n).toBeCloseTo(idleSpoolFloor(mig23, 10_000, 1.7), 2);
   });
+});
+
+it('the engine that is heard gives the thrust that is flown', () => {
+  const run = runEngine(engineFor(spec), throttleFor(1, 1), new Flight().values, createEngineRun());
+  const thrust = run.massFlowKilogramsPerSecond * run.jetMetersPerSecond;
+  expect(thrust / spec.propulsion.reheatThrustSeaLevelN).toBeCloseTo(1, 1);
+  expect([throttleFor(0, 0) < 0, throttleFor(1, 0), Math.round(throttleFor(0.3, 0) * 100)]).toEqual([true, 1, 1]);
 });

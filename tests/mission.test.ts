@@ -12,6 +12,12 @@ describe('defaults and clean-up', () => {
   it('survives junk that is not even an object', () => {
     for (const junk of [null, undefined, 5, 'x', [], true]) expect(sanitizeChoice(junk)).toEqual(defaultChoice());
   });
+  it('puts a saved choice or link for a jet that is no longer flyable into the TSR-2', () => {
+    for (const id of ['f-4j', 'mig-29']) {
+      expect(sanitizeChoice({ aircraft: id, loadout: 'usmc-cas' }).aircraft).toBe('tsr2');
+      expect(choiceFromParams(q(`ac=${id}`)).aircraft).toBe('tsr2');
+    }
+  });
 });
 
 describe('turning choices into game options', () => {
@@ -47,12 +53,6 @@ describe('turning choices into game options', () => {
       for (const [kind, preferred] of missionRoles) {
         const resolved = recommendedLoadoutForAircraft(kind, preferred, cards);
         expect(flyableIds.has(resolved), `${ac.id} on ${kind} -> ${resolved}`).toBe(true);
-      }
-      // Verify role-appropriate picks on F-4J Phantom II
-      if (ac.id === 'f-4j') {
-        expect(recommendedLoadoutForAircraft('RECON', 'bvr-skyflash', cards)).toBe('fleet-cap');
-        expect(recommendedLoadoutForAircraft('SEAD', 'sead-alarm', cards)).toBe('sead-wild-weasel');
-        expect(recommendedLoadoutForAircraft('CAS', 'cas-maverick', cards)).toBe('cluster-strike');
       }
     }
   });

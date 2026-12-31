@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mig-21bis",
   "name": "Mikoyan MiG-21bis Fishbed-L/N",
+  "flyable": false,
   "mass": {
     "emptyKg": 5843,
     "crewKg": 100,

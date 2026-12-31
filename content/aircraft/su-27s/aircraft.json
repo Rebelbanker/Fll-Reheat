@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "su-27s",
   "name": "Sukhoi Su-27S Flanker-B",
+  "flyable": false,
   "mass": {
     "emptyKg": 16380,
     "crewKg": 100,

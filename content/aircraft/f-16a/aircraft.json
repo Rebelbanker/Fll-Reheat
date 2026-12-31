@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "f-16a",
   "name": "General Dynamics F-16A Block 15 Fighting Falcon",
+  "flyable": false,
   "mass": {
     "emptyKg": 7360,
     "crewKg": 100,

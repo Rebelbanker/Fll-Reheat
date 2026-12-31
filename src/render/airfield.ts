@@ -182,8 +182,47 @@ function looseTexture(spec: RunwaySpec, lengthM: number, maxAniso: number, kind:
 const SURFACE_LIFT_M = 0.24;
 const SURFACE_OVER_M = 60;
 const RUNWAY_STEP_M = 16;
-const RUNWAY_SKIRT_W_M = 2.4;
-const RUNWAY_SKIRT_DROP_M = 0.75;
+/** Beyond its edge paving goes on for this far, level, and fades out over the grass, earth or snow: see pavingCover. It must not sink: from low down its slope hides behind a hard edge. */
+export const PAVING_FRINGE_M = 2.2;
+/** The rim of paving is drawn before every other see-through thing (shade, lamp light, holes, paint). */
+export const PAVING_ORDER = -3;
+
+/** How much paving still shows (1 to 0) at a point `out` metres beyond its edge: an uneven, soft rim, softer where snow has drifted against it. */
+export function pavingCover(out: TslVal): TslVal {
+  const p = positionWorld.xz as unknown as TslVal;
+  const uneven = gnoise2Node(p.div(6.5)).mul(0.45).add(gnoise2Node(p.div(1.4)).mul(0.35)).add(gnoise2Node(p.div(0.3)).mul(0.2));
+  const rim = mix(0.2, 1.55, smoothstep(0.2, 0.8, uneven));
+  const soft = mix(0.2, 0.7, clamp(climateTslUniforms.roadSnow, 0.0, 1.0));
+  const shows = float(1.0).sub(smoothstep(rim.sub(soft), rim.add(soft), out));
+  return out.lessThanEqual(0.0).select(float(1.0), shows.mul(float(1.0).sub(smoothstep(PAVING_FRINGE_M - 0.4, PAVING_FRINGE_M - 0.05, out))));
+}
+
+/**
+ * The soft rim of a piece of paving: a second mesh on the same corners, looking exactly like it but fading out. Only this narrow band is see-through.
+ * The paving itself stays solid, so the ground under it is never shaded, and the rim writes no depth, so it can't cut the glow of lamps behind it.
+ */
+export function pavingRim(paving: Mesh, index: number[], mat: MeshPhysicalNodeMaterial): Mesh {
+  const geom = new BufferGeometry();
+  for (const [name, attr] of Object.entries(paving.geometry.attributes)) geom.setAttribute(name, attr);
+  geom.setIndex(index);
+  geom.boundingSphere = paving.geometry.boundingSphere;
+  const rim = new Mesh(geom, mat);
+  rim.name = 'paving-rim';
+  rim.receiveShadow = true;
+  rim.frustumCulled = paving.frustumCulled;
+  rim.renderOrder = PAVING_ORDER;
+  return rim;
+}
+
+/** The look of `paving` for its rim; `out` = metres beyond the edge. */
+export function pavingRimMaterial(paving: MeshPhysicalNodeMaterial, out: TslVal): MeshPhysicalNodeMaterial {
+  const mat = paving.clone();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.forceSinglePass = true;
+  mat.opacityNode = pavingCover(out);
+  return mat;
+}
 
 /**
  * Exact terrain-conforming runway height at world point `(x, y)` (metres east, north):
@@ -321,7 +360,7 @@ export function buildAirfield(
   const strobePts: number[] = [];
   const strobePhases: number[] = [];
   list.forEach((spec, k) => {
-    group.add(runwaySurface(spec, k, world, renderer, weatherUniforms, grid));
+    group.add(...runwaySurface(spec, k, world, renderer, weatherUniforms, grid));
     if (runwayIsLit(spec)) {
       addRunwayLights(spec, world, grid, k, pts, cols, strobePts, strobePhases);
       addRunwayStructures(spec, world, grid, k, group);
@@ -339,7 +378,7 @@ export function buildAirfield(
 
 /**
  * The surface of one runway from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as paved).
- * Subdivided every 16 m along and 3 points across + sloped embankment skirts so it conforms tightly to the triangulated
+ * Subdivided every 16 m along and 3 points across, with a fringe that fades out all round, so it conforms tightly to the triangulated
  * terrain mesh and crossing-runway blends with zero burial, zero Z-fighting, and zero floating edge gaps.
  */
 function runwaySurface(
@@ -349,7 +388,7 @@ function runwaySurface(
   renderer: WebGPURenderer,
   _weatherUniforms?: WeatherUniforms,
   grid?: WorldGrid | null,
-): Mesh {
+): Mesh[] {
   const rw = runwayFrame(spec);
   const lift = SURFACE_LIFT_M + order * 0.04;
   const over = SURFACE_OVER_M;
@@ -357,35 +396,31 @@ function runwaySurface(
   const lx = -rw.uy;
   const ly = rw.ux;
   const hw = spec.widthM / 2;
-  const stations = buildRunwayStations(rw.length, over);
-  // 5 columns per station: left skirt, left edge, centerline, right edge, right skirt
+  const paved = buildRunwayStations(rw.length, over);
+  const stations = [paved[0]! - PAVING_FRINGE_M, ...paved, paved[paved.length - 1]! + PAVING_FRINGE_M];
+  // 5 columns per station: left fringe, left edge, centerline, right edge, right fringe
   const colsAcross = [
-    { across: hw + RUNWAY_SKIRT_W_M, v: 1, drop: RUNWAY_SKIRT_DROP_M },
-    { across: hw, v: 1, drop: 0 },
-    { across: 0, v: 0.5, drop: 0 },
-    { across: -hw, v: 0, drop: 0 },
-    { across: -(hw + RUNWAY_SKIRT_W_M), v: 0, drop: RUNWAY_SKIRT_DROP_M },
+    { across: hw + PAVING_FRINGE_M, v: 1 },
+    { across: hw, v: 1 },
+    { across: 0, v: 0.5 },
+    { across: -hw, v: 0 },
+    { across: -(hw + PAVING_FRINGE_M), v: 0 },
   ] as const;
   const stride = colsAcross.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const coords: number[] = [];
-  const shoulders: number[] = [];
   const index: number[] = [];
+  const rimIndex: number[] = [];
   stations.forEach((along, i) => {
     const u = (along + over) / total;
     for (const c of colsAcross) {
       const x = rw.x0 + rw.ux * along + lx * c.across;
       const y = rw.y0 + rw.uy * along + ly * c.across;
-      // Anchor the outer skirt edge to the inner shoulder height minus skirt drop so it embeds smoothly into the ground.
-      const sampleAcross = c.drop > 0 ? Math.sign(c.across) * hw : c.across;
-      const sx = rw.x0 + rw.ux * along + lx * sampleAcross;
-      const sy = rw.y0 + rw.uy * along + ly * sampleAcross;
-      const z = runwaySurfaceHeight(rw, along, sx, sy, world, grid, lift) - c.drop;
+      const z = runwaySurfaceHeight(rw, along, x, y, world, grid, lift);
       positions.push(x, z, -y);
       uvs.push(u, c.v);
       coords.push(along, c.across);
-      shoulders.push(c.drop > 0 ? 1 : 0);
     }
     if (i > 0) {
       const r0 = (i - 1) * stride;
@@ -395,7 +430,8 @@ function runwaySurface(
         const b = r0 + j + 1;
         const c = r1 + j;
         const d = r1 + j + 1;
-        index.push(a, b, c, c, b, d);
+        const onRim = j === 0 || j === stride - 2 || i === 1 || i === stations.length - 1;
+        (onRim ? rimIndex : index).push(a, b, c, c, b, d);
       }
     }
   });
@@ -403,9 +439,9 @@ function runwaySurface(
   geom.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
   geom.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
   geom.setAttribute('aRunwayCoord', new BufferAttribute(new Float32Array(coords), 2));
-  geom.setAttribute('aShoulder', new BufferAttribute(new Float32Array(shoulders), 1));
+  geom.setIndex([...index, ...rimIndex]);
+  geom.computeVertexNormals(); // with the rim, so the light doesn't change where the two meet
   geom.setIndex(index);
-  geom.computeVertexNormals();
   const isPaved = (spec.surface ?? 'asphalt') === 'asphalt';
   const maxAniso = renderer.getMaxAnisotropy();
   const looseTex = !isPaved ? looseTexture(spec, total, maxAniso, spec.surface === 'grass' ? 'grass' : 'gravel') : null;
@@ -430,14 +466,9 @@ function runwaySurface(
   const along = rc.x;
   const across = rc.y;
   const absAcross = abs(across);
-  const rwShoulder = varying(attribute('aShoulder', 'float')) as unknown as TslVal;
-  const onDeck = float(1.0).sub(smoothstep(0.0, 0.04, rwShoulder));
   const vOcRel = positionWorld.sub(cameraPosition);
   const distXZ = length(vOcRel.xz);
   const rwWet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
-  const rwShoulderSnow = smoothstep(0.28, 0.82, rwShoulder.add(detailTexNode.sample(positionWorld.xz.div(71.0)).b.sub(0.5).mul(0.35)))
-    .mul(clamp(climateTslUniforms.roadSnow, 0.0, 1.0));
-  const rwSnowCol = mix(vec3(0.74, 0.81, 0.90), vec3(0.91, 0.94, 0.97), detailTexNode.sample(positionWorld.xz.div(24.0)).b);
 
   if (isPaved && looseTex === null) {
     // Full-resolution multi-scale Nano Banana 3 asphalt + analytical construction joints, tar snakes, rubber & ICAO markings.
@@ -458,7 +489,7 @@ function runwaySurface(
     const rwLen = float(rw.length);
     const usableHalfM = spec.widthM >= 52 ? hw - 3.5 : hw - 1.2;
     const usableHw = float(usableHalfM);
-    const outerShoulder = smoothstep(usableHalfM - 0.1, usableHalfM + 0.3, absAcross).mul(onDeck);
+    const outerShoulder = smoothstep(usableHalfM - 0.1, usableHalfM + 0.3, absAcross);
 
     // Paver lanes (4.5 m longitudinal strips), cold seams, 24 m transverse joints & resurfaced patches
     const laneCoord = across.div(4.5).add(0.5);
@@ -467,14 +498,14 @@ function runwaySurface(
     const fAcross = fwidth(across);
     const fAlong = fwidth(along);
     const laneDist = abs(fract(laneCoord).sub(0.5)).mul(4.5);
-    const coldJoint = float(1.0).sub(smoothstep(0.025, float(0.065).add(fAcross), laneDist)).mul(onDeck);
+    const coldJoint = float(1.0).sub(smoothstep(0.025, float(0.065).add(fAcross), laneDist));
     const transDist = abs(fract(along.div(24.0).add(0.5)).sub(0.5)).mul(24.0);
-    const transJoint = float(1.0).sub(smoothstep(0.02, float(0.055).add(fAlong), transDist)).mul(onDeck);
+    const transJoint = float(1.0).sub(smoothstep(0.02, float(0.055).add(fAlong), transDist));
     const patchCell = vec2(floor(along.div(28.0)), laneIdx);
-    const isPatch = step(0.86, hash21Node(patchCell)).mul(onDeck);
+    const isPatch = step(0.86, hash21Node(patchCell));
 
     // Bitumen tar-sealant cracks ("tar snakes") in localized aging clusters: warped hairline ribbons
-    const crackZone = smoothstep(0.46, 0.72, gnoise2Node(vec2(along, across).div(22.0))).mul(onDeck);
+    const crackZone = smoothstep(0.46, 0.72, gnoise2Node(vec2(along, across).div(22.0)));
     const cWarp = gnoise2Node(vec2(along, across).mul(0.95)).sub(0.5).mul(0.22);
     const cRidge1 = abs(gnoise2Node(vec2(along.mul(0.14), across.mul(0.22)).add(vec2(3.1, 7.4)).add(cWarp)).sub(0.5));
     const cRidge2 = abs(gnoise2Node(vec2(along.mul(0.26), across.mul(0.11)).add(vec2(17.3, 4.9)).sub(cWarp)).sub(0.5));
@@ -490,10 +521,8 @@ function runwaySurface(
     asphCol = asphCol.mul(mix(1.0, 0.84, clamp(coldJoint.add(transJoint.mul(0.65)), 0.0, 1.0)));
     asphCol = mix(asphCol, asphCol.mul(vec3(0.90, 0.86, 0.80)), outerShoulder.mul(0.65));
     asphCol = mix(asphCol, vec3(0.015, 0.016, 0.018), tarSnake.mul(0.58));
-    const vergeCol = vec3(0.048, 0.045, 0.040).mul(mix(0.75, 1.25, detBlend.b));
-    asphCol = mix(asphCol, vergeCol, smoothstep(0.02, 0.45, rwShoulder));
 
-    // Analytical fwidth-antialiased ICAO markings (strictly zero alpha on embankment skirt)
+    // Analytical fwidth-antialiased ICAO markings (all inside the edge lines, so none on the fringe)
     const aaBand = (dist: TslVal, halfW: TslVal | number, fw: TslVal): TslVal => {
       const hVal = typeof halfW === 'number' ? float(halfW) : halfW;
       const f = max(fw, 0.002);
@@ -511,7 +540,7 @@ function runwaySurface(
         .mul(aaBand(c.sub(nc0.add(nc1).mul(0.5)), nc1.sub(nc0).mul(0.5), fAcross));
     };
 
-    const inRunway = step(0.0, along).mul(step(along, rwLen)).mul(onDeck);
+    const inRunway = step(0.0, along).mul(step(along, rwLen));
     const fromEnd = min(along, rwLen.sub(along));
     const insideUsable = step(absAcross, usableHw);
 
@@ -564,7 +593,7 @@ function runwaySurface(
     let yellowMask: TslVal = float(0.0);
     if (rw.length >= 1600) {
       const fromOver = max(along.negate(), along.sub(rwLen));
-      const inOverrun = step(0.8, fromOver).mul(step(fromOver, 58.0)).mul(step(absAcross, usableHalfM - 1.2)).mul(onDeck);
+      const inOverrun = step(0.8, fromOver).mul(step(fromOver, 58.0)).mul(step(absAcross, usableHalfM - 1.2));
       const chevCoord = fromOver.sub(absAcross);
       const chevPhase = fract(chevCoord.div(16.0)).sub(0.5).mul(16.0);
       const chevBars = aaBand(chevPhase, 0.65, max(fAlong, fAcross))
@@ -611,7 +640,7 @@ function runwaySurface(
       // Subtle full-length centerline gear track & takeoff lineup exhaust soot at both thresholds
       const centerTrack = exp(across.div(2.6).pow(2).negate()).mul(0.22).mul(smoothstep(0.30, 0.80, sk1)).mul(inRunway);
       const endBand = smoothstep(-28.0, 18.0, fromEnd).mul(float(1.0).sub(smoothstep(45.0, 110.0, fromEnd)));
-      const lineupSoot = exp(across.div(5.5).pow(2).negate()).mul(endBand).mul(0.36).mul(onDeck);
+      const lineupSoot = exp(across.div(5.5).pow(2).negate()).mul(endBand).mul(0.36);
       rubberAmt = clamp(max(rubberAmt, max(centerTrack, lineupSoot)), 0.0, 0.92);
     }
 
@@ -628,33 +657,31 @@ function runwaySurface(
       .add(gnoise2Node(vec2(along.mul(0.032), across.mul(0.065))).mul(0.22))
       .add(crownBias).add(rutBias).add(coldJoint.mul(0.16));
     const rwPuddle = smoothstep(mix(float(0.92), float(0.42), rwWet), mix(float(1.02), float(0.64), rwWet), basin)
-      .mul(smoothstep(0.08, 0.35, rwWet))
-      .mul(onDeck);
+      .mul(smoothstep(0.08, 0.35, rwWet));
 
     // Porosity wetness darkening (porous bitumen darkens dramatically; acrylic paint less so)
     const porousDark = pow(dryCol.max(vec3(0.002)), vec3(float(1.0).add(rwWet.mul(0.48))))
       .mul(mix(1.0, 0.48, rwWet.mul(0.76).add(rwPuddle.mul(0.24))));
     const paintDark = dryCol.mul(mix(1.0, 0.80, rwWet));
     const rwBaseCol = mix(mix(dryCol, porousDark, rwWet.mul(0.90)), paintDark, paintCover.mul(float(1.0).sub(rubberAmt.mul(0.5))));
-    mat.colorNode = mix(rwBaseCol, rwSnowCol, rwShoulderSnow.mul(0.88));
+    mat.colorNode = rwBaseCol;
 
     // Dual-lobe dry/wet roughness (Toksvig-calibrated aggregate + smoother rubber & tar + mirror puddles)
     let dryRough: TslVal = mix(float(0.86).mul(mix(0.88, 1.08, detBlend.b)), float(0.60), rubberAmt);
     dryRough = mix(dryRough, float(0.68), paintCover);
     dryRough = mix(dryRough, float(0.32), tarSnake.mul(0.85));
-    dryRough = mix(dryRough, float(0.94), rwShoulder);
     const wetRoughTarget = mix(float(0.28), float(0.11), max(rubberAmt, tarSnake));
-    const rMid = mix(dryRough, wetRoughTarget, rwWet.mul(0.86).mul(onDeck));
+    const rMid = mix(dryRough, wetRoughTarget, rwWet.mul(0.86));
     const rwSlope = detBlend.rg
       .mul(2.0)
       .sub(1.0)
-      .mul(mix(0.048, 0.09, rwShoulder))
+      .mul(0.048)
       .add(detMacro.rg.mul(2.0).sub(1.0).mul(0.018))
       .mul(float(1.0).sub(rwPuddle.mul(0.94)));
     const rwToksvig = clamp(dot(rwSlope, rwSlope).mul(0.85), 0.0, 0.12).mul(float(1.0).sub(rwPuddle));
     const rwRoughClean = clamp(sqrt(rMid.mul(rMid).add(rwToksvig)), 0.04, 0.96);
-    mat.roughnessNode = mix(mix(rwRoughClean, float(0.035), rwPuddle), float(0.50), rwShoulderSnow.mul(0.80));
-    const clearcoatVal = clamp(rwPuddle.mul(0.92).add(rwWet.mul(0.14).mul(onDeck)), 0.0, 1.0).mul(float(1.0).sub(rwShoulderSnow));
+    mat.roughnessNode = mix(rwRoughClean, float(0.035), rwPuddle);
+    const clearcoatVal = clamp(rwPuddle.mul(0.92).add(rwWet.mul(0.14)), 0.0, 1.0);
     mat.clearcoatNode = clearcoatVal;
     mat.clearcoatRoughnessNode = mix(float(0.40), float(0.03), rwPuddle);
     mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(rwSlope.x, 0.0, rwSlope.y))));
@@ -669,10 +696,10 @@ function runwaySurface(
 
     // Screen-space wet reflections + analytical shimmering runway edge/centerline/threshold light streaks
     const rwMirror = clamp(
-      rwPuddle.mul(0.78).add(rwWet.mul(0.11).mul(onDeck)).add(rwWet.mul(rubberAmt).mul(0.10)),
+      rwPuddle.mul(0.78).add(rwWet.mul(0.11)).add(rwWet.mul(rubberAmt).mul(0.10)),
       0.0,
       1.0,
-    ).mul(float(1.0).sub(rwShoulderSnow));
+    );
     const rwMirrorN = normalize(normalWorldGeometry.add(vec3(rwSlope.x.mul(0.35), 0.0, rwSlope.y.mul(0.35))));
     const rwRefl = wetGroundReflection(vOcRel, rwMirrorN, rwMirror).toVar();
 
@@ -689,7 +716,7 @@ function runwaySurface(
       const fres = float(0.05).add(float(0.95).mul(pow(float(1.0).sub(nv), 5.0)));
       const specExp = mix(float(38.0), float(210.0), rwPuddle);
       const lowVisBoost = clamp(float(1.0).sub(atmoUniforms.skyLight.x).add(atmoUniforms.overcast.mul(0.65)).add(rwWet.mul(0.55)), 0.25, 1.0);
-      const streakMask = rwWet.mul(onDeck).mul(float(1.0).sub(rwShoulderSnow)).mul(fres).mul(lowVisBoost).mul(mix(0.32, 1.0, rwPuddle));
+      const streakMask = rwWet.mul(fres).mul(lowVisBoost).mul(mix(0.32, 1.0, rwPuddle));
       const sBase = floor(along.div(60.0).add(0.5)).mul(60.0);
 
       const evalLightLobe = (dAlong: TslVal, dAcross: TslVal, hLight: number): TslVal => {
@@ -741,19 +768,17 @@ function runwaySurface(
     mat.emissiveNode = rwRefl.xyz.mul(skyReflTint).add(lightStreaks);
     mat.specularIntensityNode = float(1.0).sub(rwRefl.w.mul(0.6));
   } else {
-    // Gravel / grass loose strip: canvas texture on deck faded smoothly into basalt gravel/earth on embankment skirt
+    // Gravel / grass loose strip: canvas texture out to the edge
     const texNode = texture(looseTex!);
     const detA = stochasticTileNode(detailTexNode, positionWorld.xz, 18.0, 53.0, vec4(0.5, 0.5, 0.80, 0.5));
     const looseCol = texNode.sample(uv()).rgb.mul(mix(0.90, 1.10, detA.b));
-    const vergeCol = vec3(0.052, 0.048, 0.042).mul(mix(0.8, 1.2, detA.b));
-    const dryCol = mix(looseCol, vergeCol, smoothstep(0.02, 0.45, rwShoulder));
-    const porousWet = pow(dryCol.max(vec3(0.002)), vec3(float(1.0).add(rwWet.mul(0.25))))
+    const porousWet = pow(looseCol.max(vec3(0.002)), vec3(float(1.0).add(rwWet.mul(0.25))))
       .mul(mix(1.0, 0.62, rwWet.mul(0.42)));
-    const baseCol = mix(dryCol, porousWet, rwWet.mul(0.85));
-    mat.colorNode = mix(baseCol, rwSnowCol, rwShoulderSnow.mul(0.88));
+    const baseCol = mix(looseCol, porousWet, rwWet.mul(0.85));
+    mat.colorNode = baseCol;
     const rMid = mix(float(0.92).mul(mix(0.86, 1.06, detA.b)), float(0.44), rwWet.mul(0.75));
     const slope = detA.rg.mul(2.0).sub(1.0).mul(0.10);
-    mat.roughnessNode = mix(clamp(rMid, 0.15, 0.96), float(0.50), rwShoulderSnow.mul(0.80));
+    mat.roughnessNode = clamp(rMid, 0.15, 0.96);
     mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(slope.x, 0.0, slope.y))));
     const trueY = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz));
     const groundSun = wxGroundSunVisNode(vec2(vOcRel.x, vOcRel.z.negate()), trueY);
@@ -765,7 +790,9 @@ function runwaySurface(
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.renderOrder = 2 + order;
-  return mesh;
+  const rim = pavingRim(mesh, rimIndex, pavingRimMaterial(mat, max(absAcross.sub(hw), max(along.negate(), along.sub(rw.length)).sub(over))));
+  rim.renderOrder += 0.5 + order * 0.1;
+  return [mesh, rim];
 }
 
 /** Edge lights every 60 m, green/red threshold bars, 4-light PAPI glideslope bars, and ALSF-2 sequenced approach lights on major paved runways. */

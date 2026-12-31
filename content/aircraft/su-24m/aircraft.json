@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "su-24m",
   "name": "Sukhoi Su-24M Fencer-D",
+  "flyable": false,
   "mass": {
     "emptyKg": 22300,
     "crewKg": 200,

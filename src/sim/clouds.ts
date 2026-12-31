@@ -252,3 +252,20 @@ export function columnSpan(layer: CloudLayer, th: number): { baseM: number; topM
 export function columnSunTransmission(layer: CloudLayer, th: number, sunUp: number): number {
   return Math.exp(-cloudOpticalDepth(layer, th) / clamp(sunUp, 0.15, 1));
 }
+
+/** Metres over the ground between two looks along a low sunray inside a layer, and the most looks a layer gets. */
+const SHADOW_STEP_M = 700;
+export const SHADOW_MAX_LOOKS = 16;
+const SHADOW_MAX_REACH_M = SHADOW_STEP_M * SHADOW_MAX_LOOKS;
+
+/**
+ * How far over the ground a sunray travels inside a layer, metres. It is what makes a cloud's shadow long at dawn and dusk: without it the shadow is
+ * the cloud seen from above, whatever the hour. Held to 0 with the sun above 17 degrees, where the stretch is no more than a cloud's own width.
+ */
+export function shadowReachM(thicknessM: number, sunUp: number): number {
+  const up = clamp(sunUp, 0.05, 1);
+  return Math.min((thicknessM * Math.sqrt(1 - up * up)) / up, SHADOW_MAX_REACH_M) * (1 - smoothstep(0.12, 0.3, up));
+}
+
+/** Number of places, evenly along that reach, whose shade is averaged. */
+export const shadowLooks = (reachM: number): number => clamp(Math.ceil(reachM / SHADOW_STEP_M), 1, SHADOW_MAX_LOOKS);

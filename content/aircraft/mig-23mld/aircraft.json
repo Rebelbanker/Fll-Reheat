@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mig-23mld",
   "name": "Mikoyan MiG-23MLD Flogger-K",
+  "flyable": false,
   "mass": {
     "emptyKg": 10150,
     "crewKg": 100,

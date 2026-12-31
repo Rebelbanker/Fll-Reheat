@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "a-50",
   "name": "Beriev A-50 Mainstay",
+  "flyable": false,
   "mass": {
     "emptyKg": 92000,
     "crewKg": 1200,

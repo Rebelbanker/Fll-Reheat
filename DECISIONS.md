@@ -813,6 +813,15 @@ This log documents *why* key architectural, historical, and gameplay decisions e
 - **Also**: snow now lasts longer in hollows (the old rule, never active because of the bug, had the sign the wrong way round), and rock beds blend between the two map axes instead of switching, which had left straight cuts.
 - **Consequences**: A TSL variable that a shader function assigns must be made inside that function. The filter's file keeps its MPL header, and changes to that file must stay public under the MPL.
 
+## ADR-102: Engine Sound and Wing Vapour from the Aeronautic Library
+- **Date**: 2026-12-29
+- **Context**: Alex: "Okay, update the sounds and vapor from https://github.com/Romainlg29/aeronautic". The engines were two steady tones and filtered noise, with a mild pitch bend in the fly-by view; the vapour was two ribbons and a cone that came on by rule of thumb.
+- **Decision**: Copy the needed parts of the library (MIT, commit 1ab4698) into `src/vendor/aeronautic/` with `tools/vendor/aeronautic.py`, which also makes our two changes (shock noise that grows from nothing at the speed of sound; a walk pattern the overlay can average away). It runs on our three.js 0.180. `src/ui/engineAudio.ts` and `src/render/wingVapour.ts` are the only files that call it.
+- **Ours, not the library's**: the cockpit voice; some of it stays in outside views that fly with the jet above Mach 1, where the true answer is silence; full reheat plays 40% louder, because the library's loudness stops near what an ear can take; the bang of a passing sonic boom is thickened for small speakers.
+- **Measuring the wing**: the library measures the wing from the 3D model. On the TSR-2 it took the body side near the intakes for wing, which stood white columns along the body; `straightenRoot()` in `wingVapour.ts` puts that right. Look at a new aircraft from close behind in a hard turn.
+- **Look**: droplets of 4 micrometres instead of the library's 1, or a hard pull hides the wing and its roundels. The vapour is drawn in a smaller picture and smoothed over a sliding square of four by four pixels (`overlay` in `wingVapour.ts`); rounding that square to whole pixels gives stepped edges.
+- **Consequences**: Vapour now follows the weather: cloud base, cloud, rain and dry air above the tops, so a hard turn on a dry day may show none. Only the player's aircraft has the new sound and vapour. The copied files are not type-checked (`@ts-nocheck`); to update them, run the script on a newer clone.
+
 ## ADR-103: Columns React to Jets, Not Only to Explosions
 - **Date**: 2026-12-29
 - **Context**: Vehicles on the road only reacted once a bomb or missile had gone off near them; rockets and cannon left them driving on. An SA-8 that moved off after firing jumped back to the road, and columns without fuel still drove off it. Alex chose "Reactions to air attack" from the review of the ground units.
@@ -830,3 +839,35 @@ This log documents *why* key architectural, historical, and gameplay decisions e
 - **Decision**: EZ-Tree grows the skeletons once, offline (`tools/flora/bake_trees.mjs`); our own mesher turns them into `content/flora/trees.bin` with three levels that share a skeleton: every spray of leaves to 70 m (35 m on Medium), a lighter model to 240 m (130 m), a plain one to the end of the near level. `tools/flora/make_atlas.py` makes their one picture, `content/textures/tree-atlas.webp`. `src/render/closeTrees.ts` hands over only the trees in reach and in view. Far trees, the Low level and the arid theme keep the older models, and `?grown=0` shows them everywhere.
 - **Speed**: every tree is drawn into the depth buffer first, so only its front spray is lit. That is 20% of the frame over dense spruce. On the M2 Max, High: spruce at 22 m 51 to 46 fps, hovering at 5 m 59 to 55, fast at 60 m unchanged; Medium and Low unchanged.
 - **Consequences**: three.js r180 writes a new shader for every InstancedMesh, which stutters in flight. Things that are made or resized in flight should be plain meshes with an InstancedBufferGeometry that read their matrix from attributes, as here. A new kind of tree is an entry in `KINDS` in the bake script and a name in a theme's `baked`. EZ-Tree is not part of the game or of its dependencies.
+
+## ADR-106: Cloud Shadows Stretch with a Low Sun
+- **Date**: 2026-12-30
+- **Context**: Alex: "At dawn I still see cloud shadows as if the sun is overhead." Each layer's shade was read at one point of the sunray, half way up the layer. That puts a shadow in the right place but gives it the outline of the cloud seen from above at every hour, and it was as dark at sunrise as at noon.
+- **Decision**: Below 17 degrees of sun the shade is averaged along the stretch the sunray spends inside the layer (`shadowReachM`, up to 11 km), in the shadow picture and in `WeatherSystem.sunTransmission` alike. On land and sea the pattern fades into the average light as the direct sun fades (`wxSurfaceSunVisNode`); light shafts keep it in full.
+- **Consequences**: Averaging, not multiplying, keeps the brightness of dawn and dusk as it was. Multiplying is closer to nature but leaves almost no sun under broken cloud. Above 17 degrees nothing changes. Anything on the ground that needs cloud shade must use `wxGroundSunVisNode` or `wxSurfaceSunVisNode`, not `wxSunVisNode`.
+
+## ADR-107: The TSR-2 Is the Only Flyable Aircraft for Now
+- **Date**: 2026-12-30
+- **Context**: Alex: "Remove the flyable Mig-29 and F-4. We are not going to add any more flyable aircraft until they are complete and polished, and there will be an entire process for that."
+- **Decision**: The F-4J and MiG-29 are no longer flyable. Each `aircraft.json` now says `"flyable": true` or `false` (Alex's idea), true for the TSR-2 alone, and `AIRCRAFT_CHOICES` (`src/mission/mission.ts`), which the start screen, saved choices and `?ac=` links go by, is made from it. An old save or link that names them starts in the TSR-2 and keeps its campaign. Both types stay in the world, flown by the computer, and their data, models, radar and the F-4J cockpit stay in the source. The player's own mods can still be flown, and can still be based on either type.
+- **Also**: aircraft that cannot fly the campaign (mods) were meant to be hidden there but still showed; the style rule in `index.html` is fixed.
+- **Consequences**: No other file is set to `true` until the aircraft is complete and polished and Alex has said yes. That process is still to be written.
+
+## ADR-108: What Wheels Throw Up Is One Pool of Puffs the Graphics Chip Moves
+- **Date**: 2026-12-30
+- **Context**: Alex asked for wheel effects on the runway. The game had a short trail of soft dots at touchdown that hung still in the wind, and nothing on a wet or snowy runway.
+- **Decision**: `src/render/wheelEffects.ts` draws tyre smoke, spray, slush, blown snow, dust and mud for the player and every other aircraft on a runway. A puff is written once, when it leaves the wheel; the shader works out where it is (thrown, slowed by the air, falling, carried by the wind of ADR-082). `src/sim/airEffects.ts` decides how much of what: smoke comes from the difference between the speed of the tyre and of the runway (`spinUp`), or from being dragged sideways; the rest from the runway condition that also sets the braking, so a runway that throws slush is slippery.
+- **Consequences**: One draw call, and no work while nothing rolls fast. Low draws fewer, larger puffs. Water goes by how wet the runway looks, snow and slush by the simulation's surface. Puffs start from the height the runway is drawn at (`runwayTop`), which is 24 to 40 cm above the simulation's ground, or they are cut off flat. A new thing to throw up is an entry in `LOOKS`, `COLOURS` and `wheelThrow`. `?wheelfx=0` turns it off; `__sf2.wheelFx.debug` forces a surface, for tools. Looks and rates are judgements, not measured figures.
+
+## ADR-109: The Player's Reheat Flames Come From the Aeronautic Library
+- **Date**: 2026-12-31
+- **Context**: Our reheat flame was a short orange cone. Alex agreed to a trial of the aeronautic library's afterburner, saw both on the Mac, and chose "Fix the day flames, then install".
+- **Decision**: `src/render/reheatFlames.ts` draws the player's flames with the library's `AfterburnerBatch` (gas heat and speed set length, colour and shock diamonds), in a picture of their own after temporal anti-aliasing. Its lights and heat haze stay off: ours are kept. `?flames=0` gives the older flames.
+- **Consequences**: Light alone cannot show against snow or white cloud, so by day the flame also hides what is behind it (`FLAME_COVER`), and part reheat is lifted and tinted orange. Height and airspeed are capped for the flame (`NOZZLE_KEEPS_UP`), or the diamonds drift apart. Other aircraft keep `reheatPlume.ts`. The library files are copied by `tools/vendor/aeronautic.py`; do not edit them by hand.
+
+
+## ADR-110: Paving Has a Soft Rim and No Border
+- **Date**: 2026-12-31
+- **Context**: Runways, taxiways and ramps had a dark strip of over 2 m along every edge that never got wet or mirrored anything. Alex: "remove that border entirely as runways generally just end where the grass starts", and "runways have soft edges where the snow or grass meets the runway surface".
+- **Decision**: Paving goes on 2.2 m past its edge, level and with exactly its own look, and `pavingCover` (`src/render/airfield.ts`) makes it see-through along an uneven line, softer where snow lies.
+- **Consequences**: The paving itself stays solid; only the 2.2 m rim is a second, see-through mesh on the same corners (`pavingRim`), which writes no depth. Drawing all the paving see-through looked the same but cost 6 to 7 ms on High, because the ground under it was shaded too, and its invisible outer part cut the glow of the edge lights. The rim must not slope down: from low down it would hide behind a hard edge. The height a runway is drawn at (`drawnRunwayHeight`) has not changed.

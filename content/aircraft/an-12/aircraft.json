@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "an-12",
   "name": "Antonov An-12 Cub",
+  "flyable": false,
   "mass": {
     "emptyKg": 28000,
     "crewKg": 500,

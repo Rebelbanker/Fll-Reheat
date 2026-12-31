@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "vc10-c1",
   "name": "Vickers VC10 C.1",
+  "flyable": false,
   "mass": {
     "emptyKg": 66200,
     "crewKg": 500,

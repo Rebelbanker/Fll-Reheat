@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "e-3a",
   "name": "Boeing E-3A Sentry",
+  "flyable": false,
   "mass": {
     "emptyKg": 73480,
     "crewKg": 1400,

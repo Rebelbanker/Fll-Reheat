@@ -329,6 +329,8 @@ export interface AircraftModel {
   syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined): void;
   /** Remove all exterior damage decals (e.g., on sortie restart). */
   clearDamageMarks(): void;
+  /** Leave the reheat flames to reheatFlames.ts; the light they throw on the airframe stays. */
+  hideFlames(): void;
 }
 
 /** The bomb bay doors' footprint in the model (m): two flaps along the underside, hinged at the outer edges, swinging down to hang beside the bombs.
@@ -408,6 +410,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   // Engine nozzles and afterburner plumes.
   // exhaustM is [forward, right, down] from the centre of gravity (the middle of each nozzle exit); model axes are x right, y up, -z forward.
   const plumes: ReheatPlume[] = [];
+  let flamesHidden = false;
   const exhausts = spec.visual?.exhaustM ?? [[-15.0, -0.85, 0.1], [-15.0, 0.85, 0.1]];
   const exitRadius = spec.visual?.exhaustRadiusM ?? DEFAULT_EXHAUST_RADIUS_M;
   exhausts.forEach(([fx, ry, down]: [number, number, number], i: number) => {
@@ -611,6 +614,9 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
     syncDamageMarks(marks: readonly SurfaceDamageMark[] | null | undefined) {
       decals.syncMarks(marks);
     },
+    hideFlames() {
+      flamesHidden = true;
+    },
     clearDamageMarks() {
       decals.clear();
     },
@@ -693,6 +699,7 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
         const eng = s.engines[i];
         plumes[i]!.update(eng ? eng.reheat : 0, delta, now);
         glow += plumes[i]!.glow;
+        if (flamesHidden) plumes[i]!.group.visible = false;
       }
       plumeLight.intensity = PLUME_LIGHT_CD * glow;
 

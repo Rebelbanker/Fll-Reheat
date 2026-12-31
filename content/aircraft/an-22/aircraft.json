@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "an-22",
   "name": "Antonov An-22 Antei (Cock)",
+  "flyable": false,
   "mass": {
     "emptyKg": 114000,
     "crewKg": 600,

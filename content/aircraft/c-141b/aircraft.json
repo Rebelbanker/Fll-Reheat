@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "c-141b",
   "name": "Lockheed C-141B Starlifter",
+  "flyable": false,
   "mass": {
     "emptyKg": 67186,
     "crewKg": 600,

@@ -30,9 +30,8 @@ Double-click **`Play-Full-Reheat.html`** (about 80 MB) or launch **`Play-Full-Re
 
 ### Flyable aircraft, fleet & mods
 - **BAC TSR-2 GR.4**: Photoreal baked 3D cockpit with British dials, animated pilot legs and arms, wide-angle HUD, 3 MFDs (`ADI`, `TFR`, `HSI`, `ENG`, `MAP`, `RDR`, `HSD`), built-in ECM jammer, and AI WSO backseater.
-- **McDonnell Douglas F-4J Phantom II**: USMC VMFA-232 Phantom II with `AN/AWG-10` radar, AI RIO, 20 mm Vulcan gunpod, and Sparrow/Sky Flash + Sidewinder + strike pylons.
-- **Mikoyan MiG-29 "Fulcrum"**: Flyable in Free Flight and Quick Start · Combat (`30 mm` cannon, `R-73`/`R-60M`/`R-27R`).
-- **28 theater aircraft** across NATO and Soviet OOBs (`tsr2`, `f-4j`, `f-15c`, `lightning-f6`, `sea-harrier`, `e-3a`, `p-3c`, `vc10-c1`, `c-130h`, `c-141b`, `hh-3e`, `mig-23mld`, `mig-29`, `mig-31`, `su-24m`, `su-25`, `su-27s`, `tu-16k`, `tu-22m3`, `tu-95`, `a-50`, `yak-38`, `an-12`, `an-22`, `il-76md`, `ka-27`, `mi-8`, `mi-24v`) plus drop-in mods ([`mods/README.md`](mods/README.md)).
+- The TSR-2 is the only flyable aircraft for now; others join when they are complete and polished.
+- **28 theater aircraft**, the rest flown by the computer, across NATO and Soviet OOBs (`tsr2`, `f-4j`, `f-15c`, `lightning-f6`, `sea-harrier`, `e-3a`, `p-3c`, `vc10-c1`, `c-130h`, `c-141b`, `hh-3e`, `mig-23mld`, `mig-29`, `mig-31`, `su-24m`, `su-25`, `su-27s`, `tu-16k`, `tu-22m3`, `tu-95`, `a-50`, `yak-38`, `an-12`, `an-22`, `il-76md`, `ka-27`, `mi-8`, `mi-24v`) plus drop-in mods ([`mods/README.md`](mods/README.md)).
 
 ### Flight physics, sensors & weapons
 - **100 Hz deterministic 6-DOF flight model**: Olympus 22R Brayton-cycle propulsion & SFC curves, blown flaps, slim-delta vortex lift, ground effect, transonic shock buffet, high-alpha departure/spin (guarded computer for keyboard, full-envelope for joystick), negative-G / push-pull pilot physiology, and terrain-following radar (`TFR`) with grazing-ray radar shadow and Ku-band rain attenuation.
@@ -59,7 +58,7 @@ Full 153-command layout: [`CONTROLS.md`](CONTROLS.md). Clickable cockpit control
 | `B`, `P`, `Shift+Space`, `U` | Wheel brakes, parking brake, brake chute, stability assist |
 | `K` / `Shift+K` / `Shift+L` | Terrain-following radar on/off, clearance (`100–1000 ft`), ride (`soft/medium/hard`) |
 | `A`, `Shift+U`, `/`, `J` | Autopilot hold, speed hold, steer home / ILS, HUD approach tunnel |
-| `M`, `Backspace`, `\`, `Enter`, `Space` | Master arm, select A-A / A-G weapon, launch/release, fire gun (`F-4J` / `MiG-29`) |
+| `M`, `Backspace`, `\`, `Enter`, `Space` | Master arm, select A-A / A-G weapon, launch/release, fire gun (aircraft that have one; the TSR-2 has none) |
 | `D`, `Shift+D`, `]` / `[` | Bomb bay doors, fuze (instant/delay), ripple count & interval |
 | `T` / `Q`, `E` / `Shift+Q` | Next / closest air target; next / closest ground target |
 | `PgUp` / `PgDn` / `Home` / `End` | Radar mode, range, target cycle, STT lock (`Del` unlocks, `Shift+End` off) |

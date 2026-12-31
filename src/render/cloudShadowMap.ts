@@ -1,7 +1,8 @@
-import { LinearFilter, RGBAFormat, UnsignedByteType } from 'three';
+import { LinearFilter, RGBAFormat, UnsignedByteType, type Vector4 } from 'three';
 import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import { float, Fn, uv, vec2, vec4 } from 'three/tsl';
-import { cloudShadowUniforms, FAR_SHADOW, NEAR_SHADOW, SHADOW_ATLAS_H, SHADOW_ATLAS_W, SHADOW_LEVEL_M, wxLayerSunNode, wxTslUniforms } from './tsl/weatherNodes';
+import { CLOUD_LAYERS, shadowLooks, shadowReachM } from '../sim/clouds';
+import { cloudShadowUniforms, FAR_SHADOW, NEAR_SHADOW, SHADOW_ATLAS_H, SHADOW_ATLAS_W, SHADOW_LEVEL_M, wxLArray, wxLayerSunNode, wxTslUniforms } from './tsl/weatherNodes';
 
 // Cloud shadows drawn once and read by everything.
 //
@@ -11,12 +12,15 @@ import { cloudShadowUniforms, FAR_SHADOW, NEAR_SHADOW, SHADOW_ATLAS_H, SHADOW_AT
 //
 // The picture has two parts side by side: a NEAR one and a coarser FAR one, both around the aircraft. Red, green and blue are the share of
 // the sun that gets through cloud layers 0, 1 and 2, kept apart because a point above a layer is not shaded by it. wxSunVisNode reads it.
+// With a low sun each layer is looked at in several places along the sunray, so that shadows are long at dawn and dusk (shadowReachM).
 // Clouds drift by less than a pixel between two drawings, and the read is corrected for the aircraft's own movement every frame.
 // u grows to the east, v to the south, as in horizonShadow.ts.
 
 /** Frames between two drawings of each part. */
 const NEAR_EVERY = 10;
 const FAR_EVERY = 45;
+/** Below this sine of the sun's height the near part is drawn at half size. */
+const LOW_SUN_UP = 0.3;
 
 export class CloudShadowMap {
   private target: RenderTarget;
@@ -42,7 +46,13 @@ export class CloudShadowMap {
     }
     const sun = wxTslUniforms.sun.value;
     // Another kind of weather, or a jump in time: draw both parts at once.
-    const stamp = [wxTslUniforms.mapOn.value, wxTslUniforms.mapTex.value.uuid, Math.round(sun.x * 200), Math.round(sun.y * 200)].join();
+    const nearScale = sun.z < LOW_SUN_UP ? 0.5 : 1;
+    cloudShadowUniforms.nearScale.value = nearScale;
+    for (let i = 0; i < CLOUD_LAYERS; i++) {
+      const reach = shadowReachM(wxLArray[i]!.y, sun.z);
+      (cloudShadowUniforms.reach.array[i] as Vector4).set(reach, shadowLooks(reach), 0, 0);
+    }
+    const stamp = [nearScale, wxTslUniforms.mapOn.value, wxTslUniforms.mapTex.value.uuid, Math.round(sun.x * 200), Math.round(sun.y * 200)].join();
     const fresh = stamp !== this.stamp;
     this.stamp = stamp;
     const doNear = fresh || this.frame % NEAR_EVERY === 0 || this.strayed(cloudShadowUniforms.nearAt.value, NEAR_SHADOW.texelM * NEAR_SHADOW.size);
@@ -54,7 +64,7 @@ export class CloudShadowMap {
     const prevAutoClear = r.autoClear;
     r.autoClear = false;
     r.setRenderTarget(this.target);
-    if (doNear) this.draw(r, this.near, cloudShadowUniforms.nearAt.value, NEAR_SHADOW.x, NEAR_SHADOW.size);
+    if (doNear) this.draw(r, this.near, cloudShadowUniforms.nearAt.value, NEAR_SHADOW.x, NEAR_SHADOW.size * nearScale);
     if (doFar) this.draw(r, this.far, cloudShadowUniforms.farAt.value, FAR_SHADOW.x, FAR_SHADOW.size);
     this.target.viewport.set(0, 0, SHADOW_ATLAS_W, SHADOW_ATLAS_H);
     r.setRenderTarget(prevTarget);

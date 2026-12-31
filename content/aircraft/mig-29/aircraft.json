@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mig-29",
   "name": "Mikoyan MiG-29 (9.12) Fulcrum-A",
+  "flyable": false,
   "mass": {
     "emptyKg": 10900,
     "crewKg": 100,

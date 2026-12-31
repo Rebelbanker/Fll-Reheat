@@ -2,7 +2,7 @@ import type { AircraftAvionicsSpec, AircraftSpec, VisualSpec } from '../sim/airc
 import type { LoadoutSpec, StationSpec } from '../sim/weapons';
 import { aircraftById, aircraftLibrary } from './aircraft';
 
-// Makes any aircraft flyable. Our own two jets say everything about themselves (pylons, weapon loads, eye point, cockpit). A mod, or an
+// Makes any aircraft flyable. Our own TSR-2 says everything about itself (pylons, weapon loads, eye point, cockpit). A mod, or an
 // aircraft that so far only the computer flew, often does not, so whatever is missing is filled in here from its size. What the file does
 // say is never changed.
 

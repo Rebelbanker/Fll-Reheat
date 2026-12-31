@@ -15,7 +15,7 @@ import { packStorageKey } from './theaterPacks';
 // Developer campaign stage presets and localStorage save/load persistence.
 
 export const DEV_CAMPAIGN_STAGES: readonly DevCampaignStagePreset[] = [
-  { id: 'stage-1-200nm', label: 'Stage 1 · 200 NM Shadowing', blurb: 'Peacetime Weapons Hold fleet 200 NM east — test F-4J fuel warning & TSR-2 recon.' },
+  { id: 'stage-1-200nm', label: 'Stage 1 · 200 NM Shadowing', blurb: 'Peacetime Weapons Hold fleet 200 NM east — TSR-2 recon.' },
   { id: 'stage-2-hot-bieg', label: 'Stage 2 · 12 NM Breach & BIEG Taken (HOT!)', blurb: 'Anchored SAM ships + Kiev carrier air support, BIEG seized (VTA airlift), Anti-Ship unlocked.' },
   { id: 'stage-3-beachhead', label: 'Stage 3 · Höfn Landing & Fighter Airhead', blurb: 'Landing craft offloading troops/armour at Hornafjörður, BIEG at fighter-ops (MiG-31/Su-27), 0 NATO ground forces.' },
   { id: 'stage-4-akureyri', label: 'Stage 4 · Akureyri Fallen & Ring Road Crisis', blurb: 'BIEG/BIHN/BIAR Soviet-held (divert limited to BIKF/BIRK/BIIS), columns closing on Selfoss & Borgarnes.' },

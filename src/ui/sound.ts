@@ -1,5 +1,5 @@
 // Procedural Web Audio soundscape (zero external audio files, 100% self-contained in Play-Full-Reheat.html):
-//  - Continuous twin-jet turbine whine + exhaust roar + afterburner light-off thump & crackling reheat
+//  - The player's engines: engineAudio.ts (roar, crackle, fan, sound delay, pitch bend, sonic boom); here only the light-off thump
 //  - Dynamic pressure (q) cockpit wind rush, high-AoA/low-level buffet rumble, runway rolling rumble, G-suit strain
 //  - Sidewinder IR seeker growl & lock tone, M61A1 Vulcan cannon brrrt, missile launch, bomb clunk, chaff/flare pops,
 //    distant flak/explosions with speed-of-sound delay, sonic boom, gear hydraulic clunk, tyre touchdown chirp
@@ -7,9 +7,11 @@
 //  - Distinct ICS intercom click & UHF AWACS/GCI/ATC radio squelch.
 // Browsers only allow audio after a user gesture, so unlock happens on first key/click. `?sound=0` turns it off.
 
+import type { Object3D, PerspectiveCamera } from 'three';
+import type { AircraftSpec } from '../sim';
+import { EngineAudio, type EngineAudioFrame } from './engineAudio';
+
 export interface EngineAudioInput {
-  /** Normalized engine spool RPM (0 idle .. 1 full military/reheat). */
-  rpm: number;
   /** Reheat / afterburner fraction (0..1). */
   reheat: number;
   /** Calibrated airspeed (m/s) for dynamic-pressure wind rush. */
@@ -29,8 +31,6 @@ export interface EngineAudioInput {
   inCockpit: boolean;
   /** Distance from camera to aircraft (m), 0 in cockpit, > 0 in external/fly-by cameras. */
   cameraDistM: number;
-  /** Optional Doppler pitch multiplier (1.0 in cockpit/chase, ~0.75..1.35 in fly-by/tower). */
-  doppler?: number;
   /** Mach number for transonic shock buffet rumble. */
   mach?: number;
   /** Blown-flap bleed air intensity (0..1) when flaps are extended on blown-flap aircraft. */
@@ -47,14 +47,11 @@ export class Sound {
   private airbrakeGain: GainNode | null = null;
   private vulcanGain: GainNode | null = null;
 
-  // Continuous engine, reheat, wind, buffet & G-suit nodes
-  private turbineOsc: OscillatorNode | null = null;
-  private turbineOsc2: OscillatorNode | null = null;
-  private turbineGain: GainNode | null = null;
-  private jetFilter: BiquadFilterNode | null = null;
-  private jetGain: GainNode | null = null;
-  private reheatFilter: BiquadFilterNode | null = null;
-  private reheatGain: GainNode | null = null;
+  private jets: EngineAudio | null = null;
+  /** The audio context before the first key or click: the engines' sounds are made in it while the game loads. */
+  private early: { ctx: AudioContext; master: GainNode } | null = null;
+
+  // Continuous wind, buffet & G-suit nodes
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private buffetGain: GainNode | null = null;
@@ -78,18 +75,54 @@ export class Sound {
     window.addEventListener('pointerdown', start);
   }
 
+  private open(): { ctx: AudioContext; master: GainNode } {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    const master = ctx.createGain();
+    master.gain.value = 0.52;
+    master.connect(ctx.destination);
+    return { ctx, master };
+  }
+
+  /** Give the player's aircraft its engines. Await it while the game loads: it makes the noise they are mixed from, a few milliseconds at a time. */
+  async attachEngines(spec: AircraftSpec, jet: Object3D, camera: PerspectiveCamera, nextFrame: () => Promise<unknown>): Promise<void> {
+    if (!this.enabled || this.jets) return;
+    try {
+      if (!this.ctx) this.early ??= this.open();
+      const jets = new EngineAudio(this.ctx ?? this.early!.ctx, this.master ?? this.early!.master, spec, jet, camera, () => this.boomGoingBy());
+      while (jets.prepare()) await nextFrame();
+      this.jets = jets;
+    } catch (err) {
+      console.warn('No engine sound.', err);
+    }
+  }
+
+  /** The engines, every frame, once the camera and the jet are where they will be drawn. */
+  engines(f: EngineAudioFrame): void {
+    if (this.ctx) this.jets?.update(f);
+  }
+
+  /** The jet was put somewhere else. */
+  resetEngines(): void {
+    this.jets?.reset();
+  }
+
+  /** For the check tools. */
+  get enginesHeard(): EngineAudio['state'] | null {
+    return this.jets?.state ?? null;
+  }
+
   private unlock(): void {
     if (this.ctx || !this.enabled) {
       if (this.ctx?.state === 'suspended') void this.ctx.resume();
       return;
     }
     try {
-      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new Ctx();
+      const { ctx, master } = this.early ?? this.open();
+      this.early = null;
       this.ctx = ctx;
-      this.master = ctx.createGain();
-      this.master.gain.value = 0.52;
-      this.master.connect(ctx.destination);
+      this.master = master;
+      if (ctx.state === 'suspended') void ctx.resume();
 
       // 2 seconds of white noise for continuous loops & percussive effects (reduces audible loop seam)
       const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -123,54 +156,6 @@ export class Sound {
       this.lockGain.gain.value = 0;
       tone.connect(this.lockGain).connect(this.master);
       tone.start();
-
-      // ---- Continuous twin-jet compressor turbine whine (slightly detuned twin Olympus 320 / J79 harmonic pair) ----
-      const tOsc1 = ctx.createOscillator();
-      tOsc1.type = 'triangle';
-      tOsc1.frequency.value = 340;
-      const tOsc2 = ctx.createOscillator();
-      tOsc2.type = 'sine';
-      tOsc2.frequency.value = 684;
-      const tFilt = ctx.createBiquadFilter();
-      tFilt.type = 'bandpass';
-      tFilt.frequency.value = 900;
-      tFilt.Q.value = 1.4;
-      this.turbineGain = ctx.createGain();
-      this.turbineGain.gain.value = 0;
-      tOsc1.connect(tFilt);
-      tOsc2.connect(tFilt);
-      tFilt.connect(this.turbineGain).connect(this.master);
-      tOsc1.start();
-      tOsc2.start();
-      this.turbineOsc = tOsc1;
-      this.turbineOsc2 = tOsc2;
-
-      // ---- Continuous dry jet exhaust rumble ----
-      const jSrc = ctx.createBufferSource();
-      jSrc.buffer = buf;
-      jSrc.loop = true;
-      const jFilt = ctx.createBiquadFilter();
-      jFilt.type = 'lowpass';
-      jFilt.frequency.value = 260;
-      this.jetGain = ctx.createGain();
-      this.jetGain.gain.value = 0;
-      jSrc.connect(jFilt).connect(this.jetGain).connect(this.master);
-      jSrc.start();
-      this.jetFilter = jFilt;
-
-      // ---- Continuous afterburner / reheat roar & crackle ----
-      const rSrc = ctx.createBufferSource();
-      rSrc.buffer = buf;
-      rSrc.loop = true;
-      const rFilt = ctx.createBiquadFilter();
-      rFilt.type = 'bandpass';
-      rFilt.frequency.value = 165;
-      rFilt.Q.value = 0.65;
-      this.reheatGain = ctx.createGain();
-      this.reheatGain.gain.value = 0;
-      rSrc.connect(rFilt).connect(this.reheatGain).connect(this.master);
-      rSrc.start();
-      this.reheatFilter = rFilt;
 
       // ---- Dynamic pressure (q) cockpit wind rush ----
       const wSrc = ctx.createBufferSource();
@@ -256,16 +241,12 @@ export class Sound {
   }
 
   /**
-   * Update continuous twin-jet engine whine, exhaust roar, afterburner crackle, high-speed wind rush,
-   * AoA/runway buffet, and anti-G suit strain every animation frame.
+   * Update the reheat light-off thump, high-speed wind rush, AoA/runway buffet, and anti-G suit strain every animation frame.
    */
   engine(inp: EngineAudioInput): void {
-    if (!this.ctx || !this.turbineGain || !this.jetGain || !this.reheatGain || !this.windGain || !this.buffetGain || !this.gSuitGain) return;
+    if (!this.ctx || !this.windGain || !this.buffetGain || !this.gSuitGain) return;
     const t = this.ctx.currentTime;
     if (!inp.alive) {
-      this.turbineGain.gain.setTargetAtTime(0, t, 0.15);
-      this.jetGain.gain.setTargetAtTime(0, t, 0.15);
-      this.reheatGain.gain.setTargetAtTime(0, t, 0.12);
       this.windGain.gain.setTargetAtTime(0, t, 0.15);
       this.buffetGain.gain.setTargetAtTime(0, t, 0.12);
       this.gSuitGain.gain.setTargetAtTime(0, t, 0.12);
@@ -274,12 +255,9 @@ export class Sound {
       return;
     }
 
-    const rpm = Math.max(0, Math.min(1, inp.rpm));
     const reheat = Math.max(0, Math.min(1, inp.reheat));
-    const doppler = Math.max(0.65, Math.min(1.45, inp.doppler ?? 1.0));
     // Distance attenuation in external/fly-by/tower cameras (full in cockpit & close chase)
     const distAtten = inp.inCockpit ? 1.0 : Math.min(1.0, 58 / Math.max(36, inp.cameraDistM));
-    const extBoost = inp.inCockpit ? 0.42 : 1.0;
 
     // Trigger visceral afterburner ignition thump + 2-stage Olympus 22R throttle detent click!
     const reheatOn = reheat > 0.12;
@@ -293,24 +271,7 @@ export class Sound {
       this.prevReheatStage = rhStage;
     }
 
-    // 1. Twin turbine compressor whine
-    const baseHz = (255 + rpm * 540 + reheat * 95) * doppler;
-    this.turbineOsc?.frequency.setTargetAtTime(baseHz, t, 0.08);
-    this.turbineOsc2?.frequency.setTargetAtTime(baseHz * 2.015, t, 0.08);
-    const turbVol = (0.014 + rpm * 0.036) * (inp.inCockpit ? 0.72 : 1.15) * distAtten;
-    this.turbineGain.gain.setTargetAtTime(turbVol, t, 0.08);
-
-    // 2. Dry jet exhaust rumble (deeper inside insulated cockpit, roaring externally)
-    this.jetFilter?.frequency.setTargetAtTime((inp.inCockpit ? 210 : 480) + rpm * 340, t, 0.08);
-    const jetVol = (0.03 + rpm * rpm * 0.18) * extBoost * distAtten;
-    this.jetGain.gain.setTargetAtTime(jetVol, t, 0.08);
-
-    // 3. Afterburner / reheat roar & crackle
-    this.reheatFilter?.frequency.setTargetAtTime((inp.inCockpit ? 135 : 280) + reheat * 260, t, 0.07);
-    const rhVol = reheat * (inp.inCockpit ? 0.15 : 0.34) * distAtten;
-    this.reheatGain.gain.setTargetAtTime(rhVol, t, 0.07);
-
-    // 4. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed) + blown-flap bleed hiss
+    // 1. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed) + blown-flap bleed hiss
     const kias = inp.casMs / 0.514444;
     const windFrac = Math.max(0, Math.min(1, (kias - 160) / 720));
     const blowFrac = Math.max(0, Math.min(1, inp.flapBlowActive ?? 0));
@@ -318,7 +279,7 @@ export class Sound {
     const windVol = (inp.inCockpit ? windFrac * windFrac * 0.16 : windFrac * 0.04 * distAtten) + (inp.inCockpit ? blowFrac * 0.032 : 0);
     this.windGain.gain.setTargetAtTime(windVol, t, 0.08);
 
-    // 5. Aerodynamic buffet (high AoA > 13°, transonic 0.95–1.06 Mach shock, or runway roll rumble)
+    // 2. Aerodynamic buffet (high AoA > 13°, transonic 0.95–1.06 Mach shock, or runway roll rumble)
     const aoaBuf = inp.weightOnWheels ? 0 : inp.buffet ?? Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
     const rwyBuf = inp.weightOnWheels ? Math.max(0, Math.min(1, (inp.groundSpeedMs - 10) / 80)) * 0.65 : 0;
     const speedBuf = !inp.weightOnWheels && kias > 740 ? Math.min(0.45, (kias - 740) / 360) : 0;
@@ -327,7 +288,7 @@ export class Sound {
     const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16 + transonicBuf * 0.22) * (inp.inCockpit ? 1.0 : 0.35));
     this.buffetGain.gain.setTargetAtTime(bufVol, t, 0.06);
 
-    // 6. Anti-G suit inflation hiss above +4.2 G in cockpit view
+    // 3. Anti-G suit inflation hiss above +4.2 G in cockpit view
     const gFrac = inp.inCockpit ? Math.max(0, Math.min(1, (inp.nz - 4.0) / 3.0)) : 0;
     this.gSuitGain.gain.setTargetAtTime(gFrac * 0.075, t, 0.09);
   }
@@ -653,6 +614,12 @@ export class Sound {
   /** Transonic pressure thump when crossing Mach 1.0. */
   sonicBoom(): void {
     this.burstOfNoise(0, 0.45, 190, 0.42);
+  }
+
+  /** The two bangs of a sonic boom going by, under the library's own pressure wave, which small speakers can't play. */
+  private boomGoingBy(): void {
+    this.burstOfNoise(0, 0.35, 700, 0.8);
+    this.burstOfNoise(0.09, 0.6, 420, 0.7);
   }
 
   /** Distinct Sky Guardian / APR-36 RWR audio alerts (search chirp, lock pulse, urgent missile-launch warble). */

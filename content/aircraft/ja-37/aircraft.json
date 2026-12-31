@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "ja-37",
   "name": "Saab JA 37 Viggen",
+  "flyable": false,
   "mass": {
     "emptyKg": 9500,
     "crewKg": 100,

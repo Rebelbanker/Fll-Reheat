@@ -212,8 +212,8 @@ See also the auto-discovered workspace skill `.agents/skills/add-aircraft/SKILL.
 3. **3D Mesh (`src/render/`)**:
    - Either bundle a licensed `.glb` alongside `aircraft.json` + set `visual` fitting offsets (`yawDeg`, `noseToCgM`, `topAboveCgM`, `exhaustM`),
    - And/or add a procedural PBR mesh & `FALLBACK_DIMS` entry in `src/render/models/aircraftMeshes.ts`.
-4. **If Player-Flyable**:
-   - Add an entry to `AIRCRAFT_CHOICES` (plus skins/loadout descriptions) in `src/mission/mission.ts`.
+4. **If Player-Flyable** (only a complete, polished aircraft, and only once Alex has said yes: ADR-107):
+   - Set `"flyable": true` in `aircraft.json`, and add its start-screen text to `CARDS` (plus skins/loadout descriptions) in `src/mission/mission.ts`.
    - Set `visual.cockpitEyeM` and wire cockpit geometry in `src/render/cockpit/` + WSO/RIO profile in `src/sim/avionics/wso.ts`.
    - Optionally register the aircraft in a `ScenarioPackageDoctrine` (`src/campaign/packages.ts`) for coordinated campaign packages.
 5. **Verify & Document**:

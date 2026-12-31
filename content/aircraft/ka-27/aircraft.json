@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "ka-27",
   "name": "Kamov Ka-27 Helix",
+  "flyable": false,
   "mass": {
     "emptyKg": 6500,
     "crewKg": 300,

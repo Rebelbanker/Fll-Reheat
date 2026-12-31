@@ -2,6 +2,7 @@
 import { plumePath } from '../src/render/smokeWind';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { relativeHumidityAt } from '../src/sim/airEffects';
 import { ContrailField, MountainWind, WeatherSystem, trailOutlook, weatherPreset, type TrailAir } from '../src/sim';
 
 describe('the cloud formulas agree with the shader copy', () => {
@@ -17,6 +18,28 @@ describe('the cloud formulas agree with the shader copy', () => {
     expect(wxNodes).toContain('ORG_SHARE');
     expect(wxNodes).toContain('smoothstep(0.45, 0.7, puff)');
     expect(wxNodes).toContain('smoothstep(0.1, 0.4, precip)');
+  });
+});
+
+describe('cloud shadows', () => {
+  it('stretch along the sunray with a low sun and stay as they are with a high one', () => {
+    const w = new WeatherSystem(weatherPreset('fair')!);
+    // How much the light changes over 500 m along the sunray (east) and across it.
+    const change = (up: number): { along: number; across: number } => {
+      const sun = { x: Math.sqrt(1 - up * up), y: 0, z: up };
+      const out = { along: 0, across: 0 };
+      for (let i = 0; i < 1500; i++) {
+        const [x, y] = [(i % 50) * 800, Math.floor(i / 50) * 800];
+        const here = w.sunTransmission(x, y, 0, sun);
+        out.along += Math.abs(w.sunTransmission(x + 500, y, 0, sun) - here);
+        out.across += Math.abs(w.sunTransmission(x, y + 500, 0, sun) - here);
+      }
+      return out;
+    };
+    const dawn = change(0.04);
+    const noon = change(0.4);
+    expect(dawn.across / dawn.along).toBeGreaterThan(1.3); // 0.95 when a shadow is the cloud seen from above
+    expect(noon.across / noon.along).toBeLessThan(1.2);
   });
 });
 
@@ -64,5 +87,19 @@ describe('wind', () => {
     expect(Math.max(clear.off, storm.off)).toBeLessThan(0.35);
     expect(storm.slope).toBeLessThan(clear.slope * 0.4);
     expect(plumePath(25, 900, 75, 24, () => ({ x: 0, y: 0 })).at(-1)!.up).toBeGreaterThan(150);
+  });
+});
+
+describe('the damp of the air', () => {
+  it('rises to the cloud base, soaks in cloud, and is gone above the tops', () => {
+    for (const id of ['clear', 'fair', 'showers', 'storm']) {
+      const { layers } = weatherPreset(id)!;
+      const at = (z: number, cloud = 0) => relativeHumidityAt(z, layers, cloud, 0);
+      const base = layers[0]!.baseM;
+      expect(at(base)).toBeGreaterThan(at(0));
+      expect(at(0)).toBeGreaterThan(0.55);
+      expect(at(base + 200, 0.5)).toBeGreaterThan(0.95);
+      expect(at(6500)).toBeLessThan(0.5);
+    }
   });
 });

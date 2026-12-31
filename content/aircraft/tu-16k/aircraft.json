@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "tu-16k",
   "name": "Tupolev Tu-16K Badger",
+  "flyable": false,
   "mass": {
     "emptyKg": 37200,
     "crewKg": 600,

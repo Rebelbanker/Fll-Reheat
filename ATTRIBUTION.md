@@ -159,6 +159,7 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 | three.js | MIT, Copyright (c) 2010-2025 three.js authors. https://threejs.org |
 | Ajv | MIT. https://ajv.js.org |
 | Advanced Terrain Erosion Filter and Phacelle Noise | Code: `src/render/tsl/erosionFilter.ts` (rewritten for three.js TSL, slopes only) | Rune Skovbo Johansen, 2025, https://www.shadertoy.com/view/wXcfWn ; after Luke Mitchell's C# version, https://github.com/lpmitchell/AdvancedTerrainErosion . Mozilla Public License 2.0, which covers that file only. |
+| aeronautic (engine sound, wing vapour and reheat flames) | Code: `src/vendor/aeronautic/` | Romain Le Gall, 2026, https://github.com/Romainlg29/aeronautic , commit 1ab4698. MIT licence, in full in `src/vendor/aeronautic/LICENSE`. |
 | Vite, Vitest | MIT |
 | EZ-Tree 1.1.0 (tree models in `content/flora/`, leaves in `content/textures/tree-atlas.webp`; used ahead of time only) | MIT, Copyright (c) Daniel Greenheck. https://github.com/dgreenheck/ez-tree |
 | Bark in `content/textures/tree-atlas.webp` | Poly Haven, CC0 (oak `bark_brown_02` and a second bark), https://polyhaven.com ; TextureCan, CC0 (birch and pine), https://www.texturecan.com |

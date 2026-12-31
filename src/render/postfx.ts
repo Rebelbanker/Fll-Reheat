@@ -10,6 +10,8 @@ import {
 import { HAZE_MAX, type HazeSource } from './heatHaze';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { AutoExposure } from './autoExposure';
+import type { ReheatFlames } from './reheatFlames';
+import type { WingVapour } from './wingVapour';
 import { renderScaleUniforms } from './tsl/renderScale';
 import { AirLight, type AirLightFrame } from './airLight';
 import { TemporalAA } from './taa';
@@ -489,6 +491,8 @@ export class PostFx {
   private readonly taa: TemporalAA;
   private readonly air: AirLight;
   private airFrame: Omit<AirLightFrame, 'camera'> | null = null;
+  private wingVapour: WingVapour | null = null;
+  private flames: ReheatFlames | null = null;
   private readonly seaRefl: SeaReflection;
   private readonly autoExp: AutoExposure;
   private readonly tGain = texture(DUMMY_WHITE);
@@ -991,6 +995,21 @@ export class PostFx {
     this.airFrame = f;
   }
 
+  /** The world's depth picture (always the same one). */
+  get worldDepth(): DepthTexture {
+    return this.sceneTarget.depthTexture!;
+  }
+
+  /** The vapour round the player's aircraft, laid over the finished world. */
+  setWingVapour(v: WingVapour | null): void {
+    this.wingVapour = v;
+  }
+
+  /** The player's reheat flames, laid over the finished world. */
+  setFlames(f: ReheatFlames | null): void {
+    this.flames = f;
+  }
+
   /** Turn temporal anti-aliasing on or off while running. */
   setTaa(on: boolean): void {
     if (this.options.taa === on) return;
@@ -1019,6 +1038,14 @@ export class PostFx {
     }
     if (this.options.taa) this.taa.resolve(camera, this.sceneTarget, this.picture);
     this.worldDone = true;
+    if (this.flames) {
+      gpuSection('flames');
+      this.flames.render(this.renderer, camera, this.worldDepth, this.sceneTarget.width, this.sceneTarget.height, (m) => this.draw(m, this.picture));
+    }
+    if (this.wingVapour) {
+      gpuSection('vapour');
+      this.wingVapour.render(this.renderer, camera, this.worldDepth, this.sceneTarget.width, this.sceneTarget.height, (m) => this.draw(m, this.picture));
+    }
     gpuSection('sea-refl');
     this.seaRefl.capture(camera, this.picture.texture, this.sceneTarget.depthTexture);
     gpuSection('exposure');

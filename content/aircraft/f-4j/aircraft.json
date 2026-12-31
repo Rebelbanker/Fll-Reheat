@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "f-4j",
   "name": "McDonnell Douglas F-4J Phantom II",
+  "flyable": false,
   "mass": {
     "emptyKg": 13757,
     "crewKg": 200,

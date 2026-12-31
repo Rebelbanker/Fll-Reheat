@@ -95,7 +95,7 @@ export const NIGHT_LIGHT = { moonDir: new Vector3(0, -1, 0), sunDir: new Vector3
  * A full moon's light as a share of the sun's. The real figure is 1 to 400,000; the picture's exposure and the night's own sky light are lifted as
  * the eye and a long exposure would, and this keeps moonlit snow about three times as bright as snow in the moon's shadow.
  */
-const MOON_BEAM = 0.05;
+export const MOON_BEAM = 0.05;
 const MOON_COLOUR = new Color(0.80, 0.90, 1.0);
 
 /**

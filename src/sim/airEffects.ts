@@ -2,6 +2,8 @@
 // smoke of the tyres (trails high up: contrails.ts). These are rules of thumb that give the right picture in the right conditions, not a physical model of condensation:
 // each answers "how much, 0 to 1" from the flight conditions, so the renderer only has to draw what it is told. Pure maths, tested on its own.
 
+import type { SurfaceKind } from './world';
+
 const clamp = (x: number, lo: number, hi: number): number => Math.min(Math.max(x, lo), hi);
 const smoothstep = (a: number, b: number, x: number): number => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -40,8 +42,41 @@ export function tyreSmokeAmount(groundSpeedMs: number, sinkMs: number, wet = 0):
   return clamp(speed * hard * (1 - 0.7 * clamp(wet, 0, 1)), 0, 1);
 }
 
-/** How long the spin-up smoke goes on, seconds (more speed, longer). */
-export const tyreSmokeSeconds = (groundSpeedMs: number): number => 0.6 + 1.4 * smoothstep(30, 90, groundSpeedMs);
+/** How fast a tyre turns (as the speed of its tread, m/s): the runway brings a stopped one up to speed in about half a second, and in the air it runs down slowly. */
+export const spinUp = (spinMs: number, groundSpeedMs: number, contact: boolean, dt: number): number =>
+  contact ? groundSpeedMs + (spinMs - groundSpeedMs) * Math.exp(-dt / 0.28) : spinMs * Math.exp(-dt / 25);
+
+/** What a wheel throws into the air. Smoke comes from the tyre itself, the rest from what lies on the ground. */
+export type ThrownUp = 'smoke' | 'spray' | 'slush' | 'snow' | 'dust' | 'mud';
+
+export interface RollingSurface {
+  kind: SurfaceKind;
+  /** Water, slush or snow lying on it (0..1). */
+  wet: number;
+  frozen: boolean;
+  slushy: boolean;
+  heightM: number;
+  /** Open ground above this height is under snow. */
+  snowlineM: number;
+}
+
+/** What a rolling wheel throws up besides smoke, and how much (0..1). Next to nothing at taxi speed; a clean dry runway gives none at any speed. */
+export function wheelThrow(speedMs: number, on: RollingSurface): { kind: ThrownUp; amount: number } | null {
+  const fast = smoothstep(9, 60, speedMs);
+  const lying = smoothstep(0.1, 0.8, on.wet);
+  let kind: ThrownUp;
+  let amount = fast;
+  if (on.kind === 'water') kind = 'spray';
+  else if (on.kind === 'asphalt') {
+    kind = on.frozen ? 'snow' : on.slushy ? 'slush' : 'spray';
+    amount *= lying;
+  } else if (on.heightM > on.snowlineM) kind = 'snow';
+  else {
+    kind = lying > 0.35 ? 'mud' : 'dust';
+    amount *= 0.8;
+  }
+  return amount > 0.03 ? { kind, amount } : null;
+}
 
 /**
  * The shimmer of hot air behind an engine: how strong (0..1) from how hard it is working. Reheat roughly doubles the heat, and the shimmer
@@ -54,6 +89,28 @@ export function heatShimmerStrength(thrustFraction: number, reheat: number, mach
 
 /** The dampness of the air for these effects (0..1) from the weather: overcast and rain mean damp air. */
 export const humidityFromWeather = (overcast: number, rain: number): number => clamp(0.3 + 0.5 * clamp(overcast, 0, 1) + 0.3 * clamp(rain, 0, 1), 0, 1);
+
+/**
+ * Relative humidity (0..1, over water) at a height, for vapour worked out from the real pressure round the wing. Moist sea air comes nearer to
+ * soaked with height until the cloud base, where it is; between scattered clouds it is a little drier than in them, and above their tops it is dry
+ * except near the next layer. `cloud` and `rain` (0..1) are what the aircraft itself is flying through.
+ */
+export function relativeHumidityAt(z: number, layers: readonly { baseM: number; thicknessM: number; cover: number }[], cloud: number, rain: number): number {
+  const low = layers[0];
+  const base = clamp(low?.baseM ?? 900, 200, 2000);
+  const top = base + Math.max(low?.thicknessM ?? 500, 300);
+  const cover = clamp(low?.cover ?? 0, 0, 1);
+  const below = 0.96 * Math.exp((-0.05 * Math.max(base - z, 0)) / 125);
+  const among = 0.72 + 0.22 * cover;
+  let rh = below + (Math.min(among, 0.96) - below) * smoothstep(base, base + 250, z);
+  rh += (0.32 - rh) * smoothstep(top - 150, top + 350, z);
+  for (const l of layers.slice(1)) {
+    const near = smoothstep(l.baseM - 500, l.baseM, z) * (1 - smoothstep(l.baseM + l.thicknessM, l.baseM + l.thicknessM + 300, z));
+    rh = Math.max(rh, near * clamp(l.cover, 0, 1) * 0.85);
+  }
+  rh = Math.max(rh, 0.94 * smoothstep(0.02, 0.4, rain));
+  return clamp(rh + (0.99 - rh) * smoothstep(0.02, 0.25, cloud), 0, 1);
+}
 
 /** Ground at or below this height (metres) counts as open water for the spray: the sea is at 0, and the simulation treats anything above half a metre as land. */
 export const SEA_LEVEL_LIMIT_M = 0.5;

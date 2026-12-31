@@ -4,7 +4,7 @@ import type { ProvenanceEntry } from '../sim/aircraft';
 // in a data file says whether it is cited or estimated.
 
 /** Top-level fields that are names, not numbers, and so need no provenance label. */
-export const TOP_SKIP = ['provenance', 'schemaVersion', 'id', 'name'] as const;
+export const TOP_SKIP = ['provenance', 'schemaVersion', 'id', 'name', 'flyable'] as const;
 
 export class DataFileError extends Error {
   readonly problems: string[];

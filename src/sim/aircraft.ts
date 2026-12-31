@@ -93,6 +93,8 @@ export interface AircraftSpec {
   schemaVersion: 1;
   id: string;
   name: string;
+  /** On the start screen for the player to fly. False or left out: only the computer flies it (a mod's aircraft are always on offer). */
+  flyable?: boolean;
   mass: {
     emptyKg: number;
     crewKg: number;

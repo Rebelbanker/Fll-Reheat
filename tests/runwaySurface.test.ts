@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { airfields, allRunways } from '../src/data/airfields';
 import { buildRunwayStations, runwaySurfaceHeight } from '../src/render/airfield';
 import { makeTerrainWorld, runwayFrame } from '../src/sim';
+import { spinUp, tyreSmokeAmount, wheelThrow, type RollingSurface } from '../src/sim/airEffects';
 import { FileBlobSource } from '../src/world/blobs';
 import { loadWorld } from '../src/world/loadWorld';
 import { meshHeightAt } from '../src/world/tileMesh';
@@ -45,5 +46,22 @@ describe('terrain-conforming runway surface', () => {
       }
     }
     expect(worstPoke).toBeLessThan(0);
+  });
+});
+
+describe('what wheels throw up', () => {
+  it('is smoke at touchdown only, and spray, slush or snow by the weather while rolling fast', () => {
+    const smoke = (spin: number) => tyreSmokeAmount(75 - spin, 1.5);
+    let spin = 0;
+    expect(smoke(spin)).toBeGreaterThan(0.5);
+    for (let i = 0; i < 100; i++) spin = spinUp(spin, 75, true, 0.01);
+    expect(smoke(spin)).toBe(0);
+    const dry: RollingSurface = { kind: 'asphalt', wet: 0, frozen: false, slushy: false, heightM: 40, snowlineM: 68 };
+    expect(wheelThrow(75, dry)).toBeNull();
+    expect(wheelThrow(75, { ...dry, wet: 0.8 })?.kind).toBe('spray');
+    expect(wheelThrow(75, { ...dry, wet: 0.8, slushy: true })?.kind).toBe('slush');
+    expect(wheelThrow(75, { ...dry, wet: 0.8, frozen: true })?.kind).toBe('snow');
+    expect(wheelThrow(75, { ...dry, kind: 'grass' })?.kind).toBe('dust');
+    expect(wheelThrow(6, { ...dry, wet: 0.8 })).toBeNull();
   });
 });

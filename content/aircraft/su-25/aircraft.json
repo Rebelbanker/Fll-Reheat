@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "su-25",
   "name": "Sukhoi Su-25 Frogfoot",
+  "flyable": false,
   "mass": {
     "emptyKg": 9800,
     "crewKg": 100,

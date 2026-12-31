@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "f-14a",
   "name": "Grumman F-14A Tomcat",
+  "flyable": false,
   "mass": {
     "emptyKg": 18190,
     "crewKg": 200,

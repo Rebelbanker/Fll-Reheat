@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "tu-95",
   "name": "Tupolev Tu-95MS Bear-H",
+  "flyable": false,
   "mass": {
     "emptyKg": 90000,
     "crewKg": 700,

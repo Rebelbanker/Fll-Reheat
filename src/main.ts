@@ -140,8 +140,14 @@ import { wetReflUniforms } from './render/wetReflection';
 import { HAZE_MAX, hazeSource, type HazeSource } from './render/heatHaze';
 import { AirEffects, type AirEffectsLevel } from './render/airEffects';
 import { ContrailView } from './render/contrailView';
+import { WheelEffects } from './render/wheelEffects';
+import { wxTslUniforms } from './render/tsl/weatherNodes';
+import { makeRollingGuests } from './app/rollingGuests';
 import { makeTrailMakers } from './app/trailMakers';
-import { humidityFromWeather } from './sim/airEffects';
+import { humidityFromWeather, relativeHumidityAt } from './sim/airEffects';
+import { ReheatFlames } from './render/reheatFlames';
+import { WingVapour } from './render/wingVapour';
+import { atmosphere } from './sim/atmosphere';
 import { WeaponHud, type WaypointMarker } from './ui/weaponHud';
 import { TutorialStrip, createTutorialSwitch, setTutorialWanted, tutorialWanted } from './ui/tutorialStrip';
 import { TheaterMap } from './ui/theaterMap';
@@ -722,7 +728,7 @@ async function boot(): Promise<void> {
     }
   }
   const model = buildAircraftModel(spec, hull, storesToDraw(storesFx.stores));
-  // The air made visible (wingtip vapour, the cone at Mach 1, tyre smoke). `?airfx=0` turns it off, `?airfx=low` leaves out the cone.
+  // The air made visible (wingtip vapour, the cone at Mach 1; what the wheels throw up: wheelEffects.ts). `?airfx=0` turns it off, `?airfx=low` leaves out the cone.
   const airfxParam = params.get('airfx');
   const airfxLevel: AirEffectsLevel = airfxParam === '0' ? 'off' : airfxParam === 'low' ? 'low' : 'full';
   const airfx = new AirEffects(spec, airfxLevel);
@@ -733,6 +739,23 @@ async function boot(): Promise<void> {
   sunShadow.castAndReceive(model.root);
   scene.add(model.root);
   airfx.attach(model.root, scene);
+  // Vapour worked out from the pressure round the wing (wingVapour.ts) takes the place of the simple wingtip ribbons and cone, except without
+  // post-processing or with `?vapour=0`.
+  const wingVapour = post && airfxLevel !== 'off' && params.get('vapour') !== '0' ? new WingVapour(spec, model.root, post.worldDepth, gfxInitialProfile.tier) : null;
+  if (wingVapour) {
+    airfx.wingVapour = true;
+    post!.setWingVapour(wingVapour);
+    if (hull) void wingVapour.measure(hull);
+  }
+  // The player's reheat flames worked out from the exhaust gas (reheatFlames.ts) take the place of the model's own, except without
+  // post-processing or with `?flames=0`.
+  const flames = post && params.get('flames') !== '0' ? new ReheatFlames(spec, model.root, post.worldDepth, gfxInitialProfile.tier) : null;
+  if (flames) {
+    model.hideFlames();
+    post!.setFlames(flames);
+  }
+  const vapourSun = new Color();
+  const vapourSky = new Color();
   // Every aircraft's condensation trail (sim/contrails.ts), kept for as long as the air lets it last.
   const trails = new ContrailField({
     airAt: (x, y, z) => trailAirAt(weather.system, x, y, z),
@@ -1309,6 +1332,8 @@ async function boot(): Promise<void> {
     return weather.system.smokeWindAt(x, y, z, z - Math.max(0, g), g > 0);
   });
   combatView.setSmokeWind(smokeWind, groundAtFn);
+  const wheelFx = airfxLevel === 'off' || params.get('wheelfx') === '0' ? null : new WheelEffects(scene, gfxInitialProfile.tier === 'low');
+  if (wheelFx) wheelFx.wind = smokeWind;
   // Baked explosions where the graphics chip reads BC7 pictures (?blast=0 keeps the older puffs, to compare).
   const readsBc7 = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend === true
     ? (renderer as unknown as { hasFeature(name: string): boolean }).hasFeature('texture-compression-bc')
@@ -1328,6 +1353,7 @@ async function boot(): Promise<void> {
   const steamLevel = airfxLevel === 'off' ? 0 : airfxLevel === 'low' ? 0.6 : 1;
   const weaponHud = new WeaponHud(document.body);
   const sound = new Sound(params.get('sound') !== '0');
+  await sound.attachEngines(spec, model.root, camera, () => new Promise((done) => setTimeout(done)));
   if (targetSpec) {
     const url = targetModelUrl(targetSpec);
     if (url) {
@@ -2278,6 +2304,8 @@ async function boot(): Promise<void> {
     airOff,
     canUpscale,
     motionBlurForTier: (t) => motionBlurForTier(t),
+    setVapourTier: (t) => wingVapour?.setTier(t),
+    setFlamesTier: (t) => flames?.setTier(t),
     setAirOn: (on) => { airOn = on; },
     setActiveMotionBlur: (blur) => { activeMotionBlur = blur; },
     getPerfOverlay: () => perfOverlay !== null,
@@ -2496,11 +2524,15 @@ async function boot(): Promise<void> {
     tier: gfxInitialProfile.tier,
   });
   const api = installDebugBridge({
+    wingVapour,
+    flames,
+    enginesHeard: () => sound.enginesHeard,
     blast: (x, y, z, radiusM, water, onGround) => combatView.triggerCrashBlast({ x, y, z }, performance.now() / 1000, radiusM, water, onGround),
     buildId: __BUILD_ID__,
     vista,
     airfx,
     airfxLevel,
+    wheelFx,
     trails,
     weather,
     steamPlumes,
@@ -3096,7 +3128,6 @@ async function boot(): Promise<void> {
       hud.flash(`${t.data.name} at ${Math.round(t.track.z / 0.3048).toLocaleString('en-US')} ft, crossing about 40 km ahead. T picks it, Backspace picks a Sidewinder, Enter fires.`, now, 7000);
     }
     // Update seeker growl, engine/reheat/wind/buffet/G-suit audio, RWR/cockpit tones, and G/rain overlays
-    toThree(sim.state.vel, velVec);
     const localPrecip = sim.state.pos.z < 3200
       ? (weather.system.sampleMapAt(sim.state.pos.x, sim.state.pos.y)?.precip ?? weather.system.target.rain)
       : 0;
@@ -3112,10 +3143,8 @@ async function boot(): Promise<void> {
       hasBeenAirborne: landingTracker.hasBeenAirborne,
       inCockpit: inCockpit(),
       weaponCamActive: weaponCam !== null,
-      cameraMode: rig.mode,
       cameraPosThree: camera.position,
       aircraftPosThree: curPos,
-      aircraftVelThree: velVec,
       localPrecip,
       gPhys,
       addCockpitImpulse: (str) => cockpit?.addImpulse(str),
@@ -3163,8 +3192,39 @@ async function boot(): Promise<void> {
       const wx = weather.info();
       airfx.update({
         dt, warp, paused: paused || sim.state.crashed !== null, root: model.root, state: sim.state,
-        humidity: humidityFromWeather(wx.overcast, wx.rain), wet: wx.rain, pxScale: renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360)), groundAt: groundHeight,
+        humidity: humidityFromWeather(wx.overcast, wx.rain), pxScale: renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360)), groundAt: groundHeight,
       });
+    }
+    if (wheelFx) {
+      const wx = weather.info();
+      const lying = sim.state.runwaySurface?.condition;
+      const cold = lying === 'icy' || lying === 'slush';
+      wheelFx.update(spec, {
+        dt: paused || sim.state.crashed ? 0 : dt * warp, camera, body: model.root.matrixWorld, runwayTop, state: sim.state,
+        pxScale: renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360)), guests: makeRollingGuests(eng, groundAtFn),
+        surfaceAt: (x, y) => world.surfaceAt(x, y).kind,
+        // Snow and slush lie under grey skies too; water goes by how wet the runway looks.
+        runway: { wet: cold ? Math.max(wx.rain, wx.overcast * 0.35) : wxTslUniforms.light.value.w, frozen: lying === 'icy', slushy: lying === 'slush', snowlineM: activeClimate.snowlineM },
+      });
+      flames?.update({ engines: sim.state.engines, altitudeM: sim.state.pos.z, tasMs: sim.state.data.tas, day: SKY_LIGHT.day, paused });
+      if (wingVapour) {
+        const p = sim.state.pos;
+        const d = sim.state.data;
+        const air = weather.system.sampleAt(p.x, p.y, p.z, sim.state.time);
+        const dbg = airfx.debug;
+        const tasMs = dbg?.mach !== undefined ? dbg.mach * atmosphere(p.z).soundSpeed : d.tas;
+        const light = wxTslUniforms.light.value.y;
+        // Light like the clouds': a sunlit side near white, a shaded one the colour of the sky.
+        vapourSun.copy(SUN_TINT).multiplyScalar(3.2 * light * wx.sunVisible * SKY_LIGHT.day);
+        vapourSky.copy(wxTslUniforms.amb.value).multiplyScalar(0.42 * light);
+        wingVapour.update({
+          paused, warp, tasMs,
+          alphaRad: dbg?.nz !== undefined ? wingVapour.alphaForLoad(dbg.nz, tasMs) : sim.state.crashed ? 0 : d.alpha - (sim.spec.aero.alphaZeroDeg * Math.PI) / 180,
+          betaRad: d.beta, altitudeM: p.z,
+          humidity: sim.state.crashed ? 0 : dbg?.humidity ?? relativeHumidityAt(p.z, weather.system.state.layers, air.cloudDensity, air.rainRate),
+          sunDir: SUN_DIRECTION, sun: vapourSun, sky: vapourSky,
+        });
+      }
     }
     if (trailView && !paused && !vista) trails.step(makeTrailMakers(eng, sim.state), sim.state.time);
     forward.set(0, 0, -1).applyQuaternion(drawQ);
@@ -3683,6 +3743,12 @@ async function boot(): Promise<void> {
       renderer.render(scene, camera);
     }
     post?.endWorld(camera);
+    camera.updateMatrixWorld();
+    sound.engines({
+      dt: paused ? 0 : dt * warp, engines: sim.state.engines, tasMs: sim.state.data.tas, alphaRad: sim.state.data.alpha, betaRad: sim.state.data.beta,
+      altitudeM: sim.state.pos.z, nz: sim.state.data.nz, humidity: 0.7, inCockpit: inCockpit() && !weaponCam,
+      cameraAlong: rig.mode !== 'flyby' && rig.mode !== 'tower', alive: !sim.state.crashed && !ejection.active,
+    });
     model.root.visible = prevModelVis;
     if (inCockpit() && !weaponCam) {
       post?.captureGlow();

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "lightning-f6",
   "name": "BAC Lightning F.6",
+  "flyable": false,
   "mass": {
     "emptyKg": 12591,
     "crewKg": 100,

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "il-76md",
   "name": "Ilyushin Il-76MD Candid",
+  "flyable": false,
   "mass": {
     "emptyKg": 89000,
     "crewKg": 600,

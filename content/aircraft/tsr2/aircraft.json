@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "tsr2",
   "name": "BAC TSR-2",
+  "flyable": true,
   "mass": {
     "emptyKg": 24834,
     "crewKg": 200,

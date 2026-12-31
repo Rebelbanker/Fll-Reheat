@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mig-25pd",
   "name": "Mikoyan MiG-25PD Foxbat-E",
+  "flyable": false,
   "mass": {
     "emptyKg": 18800,
     "crewKg": 100,

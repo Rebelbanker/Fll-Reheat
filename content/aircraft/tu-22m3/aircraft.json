@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "tu-22m3",
   "name": "Tupolev Tu-22M3 Backfire-C",
+  "flyable": false,
   "mass": {
     "emptyKg": 58000,
     "crewKg": 400,

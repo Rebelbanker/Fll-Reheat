@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "yak-38",
   "name": "Yakovlev Yak-38M Forger",
+  "flyable": false,
   "mass": {
     "emptyKg": 7385,
     "crewKg": 100,

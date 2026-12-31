@@ -36,6 +36,8 @@ export interface LiveGraphicsContext {
   airOff: boolean;
   canUpscale: (taa: boolean) => boolean;
   motionBlurForTier: (tier: GraphicsTier) => number;
+  setVapourTier: (tier: GraphicsTier) => void;
+  setFlamesTier: (tier: GraphicsTier) => void;
   setAirOn: (on: boolean) => void;
   setActiveMotionBlur: (blur: number) => void;
   getPerfOverlay: () => boolean;
@@ -86,6 +88,8 @@ export function createLiveGraphicsController(ctx: LiveGraphicsContext): LiveGrap
     post?.setAirLight(ctx.airOff ? 0 : AIR_LIGHT_DIVISOR[prof.tier]);
     ctx.setAirOn(!ctx.airOff && AIR_LIGHT_DIVISOR[prof.tier] > 0);
     post?.setAoQuality(prof.ao);
+    ctx.setVapourTier(prof.tier);
+    ctx.setFlamesTier(prof.tier);
     const mb = ctx.motionBlurForTier(prof.tier);
     ctx.setActiveMotionBlur(mb);
     post?.setMotionBlur(mb);

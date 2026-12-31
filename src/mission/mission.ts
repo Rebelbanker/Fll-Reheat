@@ -4,6 +4,7 @@
 // module produces, which are the same URL options the game has always had (`weather=`, `clouds=`, `end=` and so on), so a link with
 // options in it and a click on the screen do exactly the same thing.
 import { airfieldById } from '../data/airfields';
+import { flyableAircraft } from '../data/aircraft';
 import { CAMPAIGN_TEMPO_PRESETS, DIFFICULTY_PRESETS, type CampaignTempoId, type DifficultyId } from '../campaign/theater';
 import type { TheaterPackId } from '../campaign/types';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
@@ -35,8 +36,8 @@ export interface AircraftSkinChoice {
 
 export const AIRCRAFT_SKINS: Record<string, AircraftSkinChoice[]> = {};
 
-/** The aircraft on offer: ours first, then the player's mods. */
-export const AIRCRAFT_CHOICES: AircraftChoice[] = [
+/** What the start screen says about our own aircraft, in the order shown. Which of them are on offer is up to `flyable` in each aircraft.json. */
+const CARDS: AircraftChoice[] = [
   {
     id: 'tsr2',
     name: 'BAC TSR-2 GR.4',
@@ -54,6 +55,18 @@ export const AIRCRAFT_CHOICES: AircraftChoice[] = [
     notInCampaign: true,
   },
 ];
+
+/**
+ * The aircraft on offer: ours first, then the player's mods. Ours are those whose aircraft.json says `"flyable": true`, which is set only when
+ * an aircraft is complete and polished and Alex has said yes (ADR-107).
+ */
+export const AIRCRAFT_CHOICES: AircraftChoice[] = (() => {
+  const ours = flyableAircraft();
+  return [
+    ...CARDS.filter((c) => ours.some((a) => a.id === c.id)),
+    ...ours.filter((a) => !CARDS.some((c) => c.id === a.id)).map((a) => ({ ...a, blurb: '' })),
+  ];
+})();
 
 const OUR_CHOICES = AIRCRAFT_CHOICES.length;
 

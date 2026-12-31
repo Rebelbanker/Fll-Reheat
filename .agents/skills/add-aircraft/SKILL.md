@@ -19,8 +19,8 @@ Follow this checklist whenever adding a new flyable or AI aircraft to the projec
 
 ## 3. Rendering (`src/render/`)
 - Add or verify a calibrated PBR procedural mesh in `src/render/models/aircraftMeshes.ts` (using `aircraftSkinMaps()` from `src/render/pbrTextures.ts` and `MeshStandardMaterial`) and add its `[lengthM, spanM, heightM]` to `FALLBACK_DIMS`.
-- If **player-flyable**:
-  - Add to `AIRCRAFT_CHOICES` (and skins/loadouts) in `src/mission/mission.ts`.
+- If **player-flyable** (only when Alex has said the aircraft is complete and polished, ADR-107):
+  - Set `"flyable": true` in `aircraft.json` and add its start-screen text to `CARDS` (and skins/loadouts) in `src/mission/mission.ts`.
   - Add cockpit eye offsets (`visual.cockpitEyeM`) and cockpit model/profile wiring in `src/render/cockpit/` and `src/sim/avionics/wso.ts`.
 
 ## 4. Verification & Documentation

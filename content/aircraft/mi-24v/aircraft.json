@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "mi-24v",
   "name": "Mil Mi-24V Hind-E",
+  "flyable": false,
   "mass": {
     "emptyKg": 8500,
     "crewKg": 200,

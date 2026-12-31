@@ -1,6 +1,5 @@
 import { angleBetween, overspeedWarning, type AircraftSpec, type Engagement, type SimState, type Vec3 } from '../sim';
 import type { GPhysiologyState } from '../sim/gLoad';
-import type { CameraMode } from '../render/cameras';
 import type { EngineAudioInput } from '../ui/sound';
 
 // Extracted from src/main.ts: stereo 3D pan helpers and per-frame flight audio / cockpit FX coordinator.
@@ -39,6 +38,7 @@ export interface FlightAudioDeps {
     airbrake(pos: number, tasMs: number, on: boolean): void;
     vulcan(firing: boolean): void;
     engine(inp: EngineAudioInput): void;
+    resetEngines(): void;
     rwrTone(level: 'none' | 'search' | 'lock' | 'launch', nowS: number): void;
     sonicBoom(): void;
     touchdownChirp(sinkMs: number): void;
@@ -76,10 +76,8 @@ export interface FlightAudioFrameInput {
   hasBeenAirborne: boolean;
   inCockpit: boolean;
   weaponCamActive: boolean;
-  cameraMode: CameraMode;
   cameraPosThree: ThreeVecLike;
   aircraftPosThree: ThreeVecLike;
-  aircraftVelThree: ThreeVecLike;
   localPrecip: number;
   gPhys: GPhysiologyState;
   addCockpitImpulse?: (strength: number) => void;
@@ -99,6 +97,7 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
 
   return {
     reset(weightOnWheels: boolean): void {
+      deps.sound.resetEngines();
       prevWeightOnWheels = weightOnWheels;
       prevMachAbove1 = false;
       prevHeatLevel = 0;
@@ -136,22 +135,11 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
             inp.cameraPosThree.z - inp.aircraftPosThree.z,
           );
 
-        // Subtle fly-by / tower Doppler pitch shift based on radial closing velocity toward camera
-        let doppler = 1.0;
-        if (!inp.inCockpit && (inp.cameraMode === 'flyby' || inp.cameraMode === 'tower') && camDist > 8) {
-          const toCamX = (inp.cameraPosThree.x - inp.aircraftPosThree.x) / camDist;
-          const toCamY = (inp.cameraPosThree.y - inp.aircraftPosThree.y) / camDist;
-          const toCamZ = (inp.cameraPosThree.z - inp.aircraftPosThree.z) / camDist;
-          const closing = inp.aircraftVelThree.x * toCamX + inp.aircraftVelThree.y * toCamY + inp.aircraftVelThree.z * toCamZ;
-          doppler = 340 / Math.max(200, Math.min(540, 340 - closing * 0.45));
-        }
-
         const flapBlowActive = spec.aero.flapBlow && simState.flapPos > 0.1
           ? Math.min(1, simState.flapPos * Math.max(0.25, rpmAvg))
           : 0;
 
         sound.engine({
-          rpm: rpmAvg,
           reheat: rhAvg,
           casMs: simState.data.cas,
           tasMs: simState.data.tas,
@@ -162,7 +150,6 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
           weightOnWheels: simState.data.weightOnWheels,
           inCockpit: inp.inCockpit,
           cameraDistM: camDist,
-          doppler,
           mach: simState.data.mach,
           flapBlowActive,
           alive: !simState.crashed && !ejectionActive,
@@ -199,7 +186,7 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
         }
       } else {
         sound.engine({
-          rpm: 0, reheat: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
+          reheat: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
           groundSpeedMs: 0, weightOnWheels: true, inCockpit: true, cameraDistM: 0, alive: false,
         });
       }

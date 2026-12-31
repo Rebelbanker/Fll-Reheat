@@ -139,7 +139,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+Backspace` | Previous air-to-air weapon | press | Sim has it | Added with build W3. |
 | `\` | Next air-to-ground weapon | press | Sim has it | Added with build W1. Picks the next bomb type on board (and the ground bombing mode); the last press picks none. The HUD shows the bomb and how many are left. |
 | `Shift+\` | Previous air-to-ground weapon | press | Sim has it | Added with build W1. |
-| `Space` | Fire 20mm cannon / gunpod (hold, F-4J) | hold | Sim has it |  |
+| `Space` | Fire gun (hold; the TSR-2 has none) | hold | Sim has it |  |
 | `Enter` | Fire or release selected missile, bomb or rocket | press | Sim has it | Added with build W3 and W1: fires the selected missile, or releases the selected bomb (several, if ripple is set). Bombs need MASTER ARM on (M) and, for the bay, the doors open themselves for the drop. |
 | `Shift+B` | Jettison external fuel tanks | press | Sim has it | Remapped from SF2 Ctrl+D so browsers never open the Bookmark dialog. |
 | `Shift+J` | Jettison all external stores except air-to-air missiles | press | Sim has it | Remapped from SF2 Ctrl+J so browsers never open Downloads. Drops every bomb safe; missiles stay. |

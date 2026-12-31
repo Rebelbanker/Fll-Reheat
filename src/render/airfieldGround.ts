@@ -8,7 +8,7 @@ import { runwayCoords, runwayFrame, type RunwaySpec, type World } from '../sim';
 import { LayoutIndex, bearingVector, segmentDistance, type AirfieldLayout, type PavementKind } from '../world/airfieldLayout';
 import type { WorldGrid } from '../world/grid';
 import { meshHeightAt } from '../world/tileMesh';
-import { runwayDetailTexture } from './airfield';
+import { PAVING_FRINGE_M, pavingRim, pavingRimMaterial, runwayDetailTexture } from './airfield';
 import { LIGHT_COLOURS, buildRunwayLightSprites } from './runwayLights';
 import { getEnvTexture } from './textureLoader';
 import { applyPlanetCurvatureLocalNode, atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
@@ -25,8 +25,6 @@ const LIFT_M = 0.2;
 const PAINT_LIFT_M = 0.035;
 /** The 64 m ground triangles cut in four each way: the levelled ground round a runway bends within one. */
 const CUT_M = 16;
-const SKIRT_W_M = 2.2;
-const SKIRT_DROP_M = 0.7;
 const EDGE_LINE_IN_M = 1.1;
 const TAXI_LIGHT_M = 45;
 
@@ -127,7 +125,7 @@ class Draper {
   }
 }
 
-/** Weights the ground shader mixes by: concrete, closed strip, gravel, shoulder. */
+/** Weights the ground shader mixes by: concrete, closed strip, gravel. */
 const KIND: Record<PavementKind, [number, number, number]> = { asphalt: [0, 0, 0], concrete: [1, 0, 0], old: [0, 1, 0], gravel: [0, 0, 1] };
 
 interface EdgePiece {
@@ -180,16 +178,16 @@ function openEdges(layout: AirfieldLayout, runways: readonly RunwaySpec[]): Edge
   return out;
 }
 
-/** Snow lying on paving: ploughed taxiways keep a few drifts, closed strips are left as they are. `w` = (concrete, closed, gravel, shoulder). */
+/** Snow lying on paving: ploughed taxiways keep a few drifts, closed strips are left as they are. `w` = (concrete, closed, gravel). */
 function snowOn(p: TslVal, w: TslVal): TslVal {
   const drift = gnoise2Node(p.div(vec2(47.0, 21.0) as unknown as TslVal)).mul(0.72).add(gnoise2Node(p.div(5.3)).mul(0.28));
   const roadSnow = clamp(climateTslUniforms.roadSnow, 0.0, 1.0);
-  const amount = roadSnow.mul(max(float(0.20), max(w.y.mul(0.72), max(w.z.mul(0.55), w.w))));
-  const edgeDrift = w.w.mul(0.35).mul(smoothstep(0.04, 0.25, roadSnow));
-  return smoothstep(float(1.0).sub(amount), float(1.12).sub(amount.mul(0.9)), drift.add(edgeDrift));
+  const amount = roadSnow.mul(max(float(0.20), max(w.y.mul(0.72), w.z.mul(0.55))));
+  return smoothstep(float(1.0).sub(amount), float(1.12).sub(amount.mul(0.9)), drift);
 }
 
 let pavingMaterial: MeshPhysicalNodeMaterial | null = null;
+let rimMaterial: MeshPhysicalNodeMaterial | null = null;
 
 function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const mat = new MeshPhysicalNodeMaterial({ roughness: 0.85, metalness: 0.03, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 });
@@ -212,7 +210,7 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const concreteNode = texture(concreteTex ?? fallbackConcrete);
   const hasAsphalt = asphaltTex ? 1.0 : 0.0;
   const hasConcrete = concreteTex ? 1.0 : 0.0;
-  const kind = varying(attribute('aKind', 'vec4')) as unknown as TslVal;
+  const kind = varying(attribute('aKind', 'vec3')) as unknown as TslVal;
   const axis = varying(attribute('aAxis', 'vec2')) as unknown as TslVal;
   const p = positionWorld.xz as unknown as TslVal;
   const distXZ = length(positionWorld.sub(cameraPosition).xz);
@@ -253,8 +251,7 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const tuft = smoothstep(0.60, 0.72, gnoise2Node(p.div(4.3)).mul(0.6).add(detA.b.mul(0.45)));
   const oldCol = mix(vec3(0.125, 0.122, 0.116).mul(mix(0.78, 1.15, blotch)), vec3(0.095, 0.088, 0.062), tuft.mul(0.6));
   const gravelCol = mix(vec3(0.072, 0.066, 0.058), vec3(0.128, 0.118, 0.104), blotch.mul(0.6).add(detA.b.mul(0.4)));
-  const shoulderCol = mix(vec3(0.046, 0.044, 0.040), vec3(0.072, 0.068, 0.056), blotch);
-  const dry = mix(mix(mix(mix(asphaltCol, concreteCol, concrete), oldCol, closed), gravelCol, gravel), shoulderCol, kind.w);
+  const dry = mix(mix(mix(asphaltCol, concreteCol, concrete), oldCol, closed), gravelCol, gravel);
   const dryDet = dry.mul(mix(0.90, 1.10, detA.b));
   const porousWet = pow(dryDet.max(vec3(0.002)), vec3(float(1.0).add(wet.mul(mix(0.44, 0.25, gravel)))));
   const base = mix(dryDet, porousWet, wet.mul(0.88)).mul(mix(1.0, 0.54, wet.mul(0.76).add(puddle.mul(0.24))));
@@ -269,7 +266,7 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   mat.clearcoatRoughnessNode = mix(float(0.40), float(0.03), puddle);
   mat.normalNode = transformNormalToView(normalize(normalWorldGeometry.add(vec3(slope.x, 0.0, slope.y))));
   shareGroundLight(mat);
-  const mirror = clamp(puddle.mul(0.78).add(wet.mul(0.12).mul(hard)), 0.0, 1.0).mul(float(1.0).sub(kind.w));
+  const mirror = clamp(puddle.mul(0.78).add(wet.mul(0.12).mul(hard)), 0.0, 1.0);
   const refl = wetGroundReflection(positionWorld.sub(cameraPosition), normalize(normalWorldGeometry.add(vec3(slope.x.mul(0.35), 0.0, slope.y.mul(0.35)))), mirror).toVar();
   mat.emissiveNode = refl.xyz.mul(mix(float(0.60), float(1.0), atmoUniforms.skyLight.x));
   mat.specularIntensityNode = float(1.0).sub(refl.w.mul(0.6));
@@ -320,7 +317,7 @@ function makePaintMaterial(): MeshStandardNodeMaterial {
   const painted = lineA.mul(is(INK.line)).add(holdA.mul(is(INK.hold))).mul(worn);
   const wet = clamp(wxTslUniforms.light.w, 0.0, 1.0);
   mat.colorNode = ink.mul(mix(1.0, 0.75, wet));
-  mat.opacityNode = clamp(painted.add(stainA.mul(is(INK.stain))).add(laneA.mul(is(INK.lane))), 0.0, 1.0).mul(float(1.0).sub(snowOn(p, vec4(0.0) as unknown as TslVal).mul(0.9)));
+  mat.opacityNode = clamp(painted.add(stainA.mul(is(INK.stain))).add(laneA.mul(is(INK.lane))), 0.0, 1.0).mul(float(1.0).sub(snowOn(p, vec3(0.0) as unknown as TslVal).mul(0.9)));
   mat.roughnessNode = mix(float(0.75), float(0.3), wet);
   shareGroundLight(mat);
   return mat;
@@ -374,10 +371,10 @@ export function buildAirfieldGround(layout: AirfieldLayout, opts: AirfieldGround
   };
   const group = new Group();
 
-  const paving = new Draper((x, y) => ground(x, y) + LIFT_M, grid, [4, 2]);
+  const paving = new Draper((x, y) => ground(x, y) + LIFT_M, grid, [3, 2, 1]);
   layout.pavements.forEach((p, id) => {
     const [ax, ay] = p.axisDeg === undefined ? [1, 0] : bearingVector(p.axisDeg);
-    const rest = [...KIND[p.kind], 0, ax, -ay]; // the shader works in three's x and z, and z points south
+    const rest = [...KIND[p.kind], ax, -ay]; // the shader works in three's x and z, and z points south
     const points = (r: readonly number[]): Vector2[] => Array.from({ length: r.length / 2 }, (_, i) => new Vector2(r[i * 2]!, r[i * 2 + 1]!));
     const outer = points(p.ring);
     const holes = (p.holes ?? []).map(points);
@@ -385,17 +382,17 @@ export function buildAirfieldGround(layout: AirfieldLayout, opts: AirfieldGround
     for (const tri of ShapeUtils.triangulateShape(outer, holes)) paving.polygon(tri.map((i) => [all[i]!.x, all[i]!.y, ...rest]), String(id));
   });
   const edges = openEdges(layout, runways);
+  const rimIndex: number[] = [];
   for (const e of edges) {
-    const near = [...KIND[e.kind], 0, 1, 0];
-    const far = [...KIND[e.kind], 1, 1, 0];
-    const a = paving.vertex([e.ax, e.ay, ...near]);
-    const b = paving.vertex([e.bx, e.by, ...near]);
-    const c = paving.vertex([e.bx + e.nx * SKIRT_W_M, e.by + e.ny * SKIRT_W_M, ...far], SKIRT_DROP_M);
-    const d = paving.vertex([e.ax + e.nx * SKIRT_W_M, e.ay + e.ny * SKIRT_W_M, ...far], SKIRT_DROP_M);
+    const rest = [...KIND[e.kind], 1, 0];
+    const a = paving.vertex([e.ax, e.ay, ...rest]);
+    const b = paving.vertex([e.bx, e.by, ...rest]);
+    const c = paving.vertex([e.bx + e.nx * PAVING_FRINGE_M, e.by + e.ny * PAVING_FRINGE_M, ...rest, PAVING_FRINGE_M]);
+    const d = paving.vertex([e.ax + e.nx * PAVING_FRINGE_M, e.ay + e.ny * PAVING_FRINGE_M, ...rest, PAVING_FRINGE_M]);
     const left = (e.bx - e.ax) * e.ny - (e.by - e.ay) * e.nx > 0;
-    paving.index.push(...(left ? [a, b, c, a, c, d] : [a, c, b, a, d, c]));
+    rimIndex.push(...(left ? [a, b, c, a, c, d] : [a, c, b, a, d, c]));
   }
-  // Between two pieces of edge that meet at a corner the slopes leave a wedge open, and the snow would show in it.
+  // Between two pieces of edge that meet at a corner the fringes leave a wedge open.
   const ending = new Map<string, EdgePiece>();
   for (const e of edges) for (const [x, y] of [[e.ax, e.ay], [e.bx, e.by]] as const) {
     const key = `${x.toFixed(2)},${y.toFixed(2)}`;
@@ -407,19 +404,20 @@ export function buildAirfieldGround(layout: AirfieldLayout, opts: AirfieldGround
     const turn = o.nx * e.ny - o.ny * e.nx;
     if (Math.abs(turn) < 0.01) continue;
     const [p, q] = turn > 0 ? [o, e] : [e, o];
-    const far = [...KIND[e.kind], 1, 1, 0];
-    paving.index.push(
-      paving.vertex([x, y, ...KIND[e.kind], 0, 1, 0]),
-      paving.vertex([x + p.nx * SKIRT_W_M, y + p.ny * SKIRT_W_M, ...far], SKIRT_DROP_M),
-      paving.vertex([x + q.nx * SKIRT_W_M, y + q.ny * SKIRT_W_M, ...far], SKIRT_DROP_M),
+    const rest = [...KIND[e.kind], 1, 0];
+    rimIndex.push(
+      paving.vertex([x, y, ...rest]),
+      paving.vertex([x + p.nx * PAVING_FRINGE_M, y + p.ny * PAVING_FRINGE_M, ...rest, PAVING_FRINGE_M]),
+      paving.vertex([x + q.nx * PAVING_FRINGE_M, y + q.ny * PAVING_FRINGE_M, ...rest, PAVING_FRINGE_M]),
     );
   }
   if (paving.index.length > 0) {
-    const mesh = new Mesh(paving.geometry(['aKind', 'aAxis']), (pavingMaterial ??= makePavingMaterial()));
+    const mesh = new Mesh(paving.geometry(['aKind', 'aAxis', 'aOut']), (pavingMaterial ??= makePavingMaterial()));
     mesh.receiveShadow = true;
     mesh.renderOrder = 1;
     mesh.name = 'airfield-paving';
-    group.add(mesh);
+    rimMaterial ??= pavingRimMaterial(pavingMaterial, varying(attribute('aOut', 'float')) as unknown as TslVal);
+    group.add(mesh, pavingRim(mesh, rimIndex, rimMaterial));
   }
 
   const paint = new Draper((x, y) => ground(x, y) + LIFT_M + PAINT_LIFT_M, grid, [4, 3]);

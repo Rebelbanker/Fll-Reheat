@@ -163,7 +163,7 @@ export async function loadMod(folder: ModFolder, game: GameLibrary): Promise<Loa
       const given = await readJson(f);
       const raw = { schemaVersion: 1, ...based(given, game.aircraft, 'aircraft'), id: slug(name) } as Json;
       if (taken.has(raw.id as string)) throw new Error(`There is already an aircraft called "${String(raw.id)}". Give the folder another name.`);
-      labelRest(raw, ['provenance', 'schemaVersion', 'id', 'name']);
+      labelRest(raw, ['provenance', 'schemaVersion', 'id', 'name', 'flyable']);
       const spec = parseAircraft(raw);
       checkCarries(spec, weapons);
       const own = spec.visual && /\.glb$/i.test(spec.visual.model) ? findFile(files, `${dir}/${spec.visual.model}`) ?? null : null;

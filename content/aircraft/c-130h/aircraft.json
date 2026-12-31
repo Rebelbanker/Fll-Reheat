@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "c-130h",
   "name": "Lockheed C-130H Hercules",
+  "flyable": false,
   "mass": {
     "emptyKg": 34400,
     "crewKg": 500,

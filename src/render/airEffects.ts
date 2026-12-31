@@ -8,9 +8,9 @@ import {
   instancedBufferAttribute, length, max, mix, modelWorldMatrix, normalView, normalize, positionLocal, positionView, pow, select, smoothstep,
   sqrt, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { type AircraftSpec, type GearSpec, type SimState } from '../sim';
+import { type AircraftSpec, type SimState } from '../sim';
 import { N_IDLE } from '../sim/engine';
-import { SEA_LEVEL_LIMIT_M, condensationCone, heatShimmerStrength, seaSpray, tyreSmokeAmount, tyreSmokeSeconds, vortexStrength } from '../sim/airEffects';
+import { SEA_LEVEL_LIMIT_M, condensationCone, heatShimmerStrength, seaSpray, vortexStrength } from '../sim/airEffects';
 import { SKY_LIGHT } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { vnoise2Node } from './tsl/noiseNodes';
@@ -129,7 +129,6 @@ export interface AirFrame {
   root: Group;
   state: SimState;
   humidity: number;
-  wet: number;
   pxScale: number;
   groundAt?: (x: number, north: number) => number;
 }
@@ -174,7 +173,6 @@ export class AirEffects {
   private readonly blasts: Emitter[];
   private readonly ribbons: Ribbon[] = [];
   private readonly ribbonMaterial: NodeMaterial;
-  private readonly wheels: Array<{ unit: string; spec: GearSpec; emitter: Emitter; wasContact: boolean; until: number; amount: number; total: number }>;
   private readonly cone: Mesh | null;
   private readonly coneMaterial: NodeMaterial | null;
   private coneAmount = 0;
@@ -192,8 +190,10 @@ export class AirEffects {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
   }
-  readonly shown = { vortex: 0, cone: 0, tyre: 0, spray: 0 };
-  debug: Partial<{ nz: number; mach: number; humidity: number; contact: boolean; groundSpeed: number; seaHeightM: number }> | null = null;
+  /** Set when wingVapour.ts draws the wingtip trails and the cone at Mach 1; the simple ones here are then left out. */
+  wingVapour = false;
+  readonly shown = { vortex: 0, cone: 0, spray: 0 };
+  debug: Partial<{ nz: number; mach: number; humidity: number; groundSpeed: number; seaHeightM: number }> | null = null;
 
   constructor(spec: AircraftSpec, readonly level: AirEffectsLevel) {
     this.birth.fill(-1e9);
@@ -322,10 +322,6 @@ export class AirEffects {
       this.ribbons.push(r);
       this.group.add(r.mesh);
     }
-    this.wheels = spec.gear.units
-      .filter((u) => u.kind === 'wheel')
-      .map((u) => ({ unit: u.name, spec: u, emitter: newEmitter(new Vector3()), wasContact: false, until: -1, amount: 0, total: 1 }));
-
     this.cone = null;
     this.coneMaterial = null;
     if (level === 'full' && v?.vaporConeM) {
@@ -431,7 +427,7 @@ export class AirEffects {
 
     if (this.level !== 'off') {
       const humid = dbg.humidity ?? f.humidity;
-      const vs = vortexStrength(nz, alt, humid);
+      const vs = this.wingVapour ? 0 : vortexStrength(nz, alt, humid);
       this.shown.vortex = vs;
       this.tips.forEach((em, i) => {
         const rib = this.ribbons[i]!;
@@ -440,30 +436,6 @@ export class AirEffects {
         this.trail(em, this.tmpA, 1.2, step, step > 0 && vs > 0.03, (p, at) => rib.add(p, at, 0.6 * vs));
         rib.build(this.clock);
       });
-
-      let tyre = 0;
-      for (const w of this.wheels) {
-        const gu = s.gear.find((x) => x.name === w.unit);
-        const contact = dbg.contact ?? !!gu?.contact;
-        if (contact && !w.wasContact) {
-          const amount = tyreSmokeAmount(groundSpeed, gu?.touchdownSink ?? 1, f.wet);
-          if (amount > 0.05) {
-            w.amount = amount;
-            w.total = tyreSmokeSeconds(groundSpeed);
-            w.until = this.clock + w.total;
-          }
-        }
-        w.wasContact = contact;
-        const active = contact && this.clock < w.until;
-        const left = active ? (w.until - this.clock) / w.total : 0;
-        tyre = Math.max(tyre, active ? w.amount * left : 0);
-        const comp = gu?.compression ?? 0;
-        const a = w.spec.attachM;
-        w.emitter.model.set(a[1], -(a[2] + w.spec.freeLengthM - comp), -a[0]);
-        this.tmpA.copy(w.emitter.model).applyMatrix4(f.root.matrixWorld);
-        this.trail(w.emitter, this.tmpA, 1.3, step, step > 0 && active, (p, at) => this.spawn(p, at, 3.4, 0.6, 5.5, 0.85 * w.amount * Math.max(left, 0.25), 1));
-      }
-      this.shown.tyre = tyre;
 
       let spray = 0;
       const over = dbg.seaHeightM;
@@ -503,7 +475,7 @@ export class AirEffects {
     }
 
     if (this.cone && this.coneMaterial) {
-      const target = condensationCone(mach, alt, dbg.humidity ?? f.humidity);
+      const target = this.wingVapour ? 0 : condensationCone(mach, alt, dbg.humidity ?? f.humidity);
       this.coneAmount += (target - this.coneAmount) * Math.min(1, Math.max(f.dt, 0) * 4);
       this.shown.cone = this.coneAmount;
       this.cone.visible = this.coneAmount > 0.01;

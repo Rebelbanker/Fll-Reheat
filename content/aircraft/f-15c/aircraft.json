@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "f-15c",
   "name": "McDonnell Douglas F-15C Eagle",
+  "flyable": false,
   "mass": {
     "emptyKg": 12700,
     "crewKg": 100,

@@ -216,7 +216,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   // ---- Top Mode Switcher ----
   const modeCmpTitle = el('span', { class: 'ctitle' }, 'Campaign · Operation Northern Watch (1986)');
-  const modeCmpDesc = el('span', { class: 'cline' }, 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, amphibious landings, SEAD & ground war in your chosen aircraft.');
+  const modeCmpDesc = el('span', { class: 'cline' }, 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, amphibious landings, SEAD & ground war in the TSR-2.');
   const modeCmpBtn = el('button', { type: 'button', class: 'card', role: 'radio' }, modeCmpTitle, modeCmpDesc);
   const modeQuickDesc = el('span', { class: 'cline' }, 'Free flight and weapons range practice anywhere in Iceland.');
   const modeQuickBtn = el('button', { type: 'button', class: 'card', role: 'radio' },
@@ -424,7 +424,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
   const saveNameInput = el('input', {
     type: 'text',
     class: 'save-input',
-    placeholder: 'Snapshot name (optional, e.g. Before BIEG Strike · Try F-4J)',
+    placeholder: 'Snapshot name (optional, e.g. Before BIEG Strike · Try low level)',
     'aria-label': 'Campaign snapshot name',
   }) as HTMLInputElement;
   const saveSnapBtn = el('button', { type: 'button', class: 'save-btn primary' }, 'Save Snapshot');
@@ -477,7 +477,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       ? save.missionId
       : (cmpMissions[0]?.id ?? '');
     rebuildCampaignLoadouts(true);
-    setSaveStatus(`Loaded "${save.name}" (${sourceLabel}) — choose any aircraft & mission above and press Mission Briefing.`);
+    setSaveStatus(`Loaded "${save.name}" (${sourceLabel}) — choose a mission above and press Mission Briefing.`);
     refresh();
   };
 
@@ -509,7 +509,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     if (entries.length === 0) {
       saveListEl.append(
         el('div', { class: 'cline dim' },
-          'No saved campaign versions yet. Click Save Snapshot to store a checkpoint in this browser (or Export .json File into your savedmissions/ folder) so you can go back and fly it again in a different aircraft.'),
+          'No saved campaign versions yet. Click Save Snapshot to store a checkpoint in this browser (or Export .json File into your savedmissions/ folder) so you can go back and fly it again.'),
       );
       return;
     }
@@ -1014,7 +1014,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     return m;
   };
 
-  // ---- Quick Start Panel (Free Flight: TSR-2 GR.4 or F-4J Phantom II) ----
+  // ---- Quick Start Panel (Free Flight) ----
   const loadGroup = el('div', { class: 'group loadouts', role: 'radiogroup', 'aria-label': 'Loadout' });
   const loadButtons = new Map<string, HTMLButtonElement>();
   const loadHint = el('p', { class: 'shint' }, 'What the aircraft carries. Stores count in weight, drag and balance.');
@@ -1125,7 +1125,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
       b.setAttribute('aria-checked', String(on));
     }
   });
-  const aircraft = section('Aircraft', 'Choose your aircraft for Campaign sorties, free flight or a combat quick start.', acWrap);
+  const aircraft = section('Aircraft', 'What you fly in the campaign, in free flight and in a combat quick start.', acWrap);
   rebuildSkins();
 
   const weather = section('Weather', 'The wind, the sea and the sky all follow the weather you pick for this flight.',
@@ -1460,7 +1460,7 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
 
   const headBrand = el('div', { class: 'brand' }, 'FULL REHEAT · ICELAND 1986');
   const headTitle = el('h1', {}, 'Operation Northern Watch');
-  const headLead = el('p', {}, 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.');
+  const headLead = el('p', {}, 'Fly the BAC TSR-2 GR.4 in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.');
   const head = el('header', {}, headBrand, headTitle, headLead);
 
   const mods = opts.mods
@@ -1504,11 +1504,11 @@ export function showMissionScreen(opts: MissionScreenOptions): Promise<MissionSc
     headBrand.textContent = `FULL REHEAT · ${activePack.isIceland ? 'ICELAND 1986' : 'NORWAY 1986'}`;
     headTitle.textContent = activeOpTitle;
     headLead.textContent = activePack.isIceland
-      ? 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'
-      : 'Fly the BAC TSR-2 GR.4, BAC TSR-2 GR.3A, or McDonnell Douglas F-4J Phantom II out of Gardermoen (ENGM) in the Battle of Oslo sequel — stopping Baltic Fleet amphibious landings across Oslofjord, or pick Quick Start for free flight over Norway.';
+      ? 'Fly the BAC TSR-2 GR.4 in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.'
+      : 'Fly the BAC TSR-2 GR.4 out of Gardermoen (ENGM) in the Battle of Oslo sequel — stopping Baltic Fleet amphibious landings across Oslofjord, or pick Quick Start for free flight over Norway.';
     modeCmpTitle.textContent = `Campaign · ${activeOpTitle} (1986)`;
     modeCmpDesc.textContent = activePack.isIceland
-      ? 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in your chosen aircraft.'
+      ? 'Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in the TSR-2.'
       : 'Dynamic Cold War campaign sequel: Skagerrak maritime strikes, Oslofjord air-assault & amphibious defense along E6/E18 corridors.';
     modeQuickDesc.textContent = `Free flight and weapons range practice across ${activePack.isIceland ? 'Iceland' : 'Oslo & Eastern Norway'}.`;
     startHintEl.textContent = activePack.isIceland
