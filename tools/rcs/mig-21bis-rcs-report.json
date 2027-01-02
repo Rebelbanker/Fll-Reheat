@@ -1,0 +1,163 @@
+{
+  "aircraft": "mig-21bis",
+  "frequencyGHz": 10.0,
+  "triangles": 8398,
+  "directions": 2700,
+  "stepDeg": 2.0,
+  "tableAzDeg": [
+    0,
+    30,
+    60,
+    90,
+    120,
+    150,
+    180
+  ],
+  "tableElDeg": [
+    -55,
+    0,
+    55
+  ],
+  "m2": [
+    [
+      1.1,
+      0.55,
+      1.8,
+      18.0,
+      0.7,
+      0.57,
+      0.69
+    ],
+    [
+      2.9,
+      1.2,
+      0.63,
+      16.0,
+      0.66,
+      0.95,
+      2.6
+    ],
+    [
+      3.2,
+      1.3,
+      3.7,
+      44.0,
+      0.78,
+      0.44,
+      0.88
+    ]
+  ],
+  "physicalOpticsOnlyM2": [
+    [
+      0.48,
+      0.31,
+      1.8,
+      18.0,
+      0.7,
+      0.45,
+      0.32
+    ],
+    [
+      0.64,
+      0.17,
+      0.57,
+      16.0,
+      0.66,
+      0.17,
+      0.75
+    ],
+    [
+      1.9,
+      0.88,
+      3.7,
+      44.0,
+      0.78,
+      0.29,
+      0.57
+    ]
+  ],
+  "plainMeanM2": [
+    [
+      2.6,
+      16.0,
+      22.0,
+      96.0,
+      41.0,
+      9.5,
+      13.0
+    ],
+    [
+      3.5,
+      0.94,
+      1.6,
+      150.0,
+      2.2,
+      0.72,
+      6.3
+    ],
+    [
+      5.6,
+      2.8,
+      14.0,
+      150.0,
+      11.0,
+      8.7,
+      1.7
+    ]
+  ],
+  "statistic": "1.44 x solid-angle-weighted median per sector (Swerling 1 mean)",
+  "frontAverageM2": 2.9,
+  "sideAverageM2": 16.0,
+  "tailAverageM2": 2.6,
+  "medianLevelM2": 1.0928581527966301,
+  "presentedAreaM2": {
+    "front": 5.6,
+    "side": 33.7,
+    "top": 43.1
+  },
+  "extras": {
+    "note": "Derived from signatures.radar.shaping (intake=shock-cone, sweep=57deg, canopy=standard, skin=metal).",
+    "terms": [
+      {
+        "name": "intakes",
+        "m2": 1.4,
+        "axis": [
+          1,
+          0,
+          0
+        ],
+        "coneDeg": 60
+      },
+      {
+        "name": "exhausts",
+        "m2": 1.8,
+        "axis": [
+          -1,
+          0,
+          0
+        ],
+        "coneDeg": 50
+      },
+      {
+        "name": "cockpit",
+        "m2": 0.95,
+        "axis": [
+          0.94,
+          0,
+          -0.34
+        ],
+        "coneDeg": 40
+      },
+      {
+        "name": "corners",
+        "m2": 1.1,
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "coneDeg": 25
+      }
+    ]
+  }
+}

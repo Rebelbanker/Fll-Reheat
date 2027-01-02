@@ -138,6 +138,16 @@ export class FlightSystems {
         s.data.altitudeAgl,
         this.d.hidden,
         { ecmDb: eng.rwr.activeEcmDb(eng.stores), vel: s.vel },
+        {
+          pos: s.pos,
+          q: s.q,
+          signatures: this.d.spec.signatures ?? null,
+          gearDown: s.gearPos,
+          bayOpen: eng.strike.bayDoor,
+          storesRcsM2: sim.stores.rcsM2,
+          storesRcs: sim.stores.rcsProfile,
+          mach: s.data.mach,
+        },
       );
       this.voice.step(s.time, {
         s, spec: this.d.spec, damage: eng.playerDamage,

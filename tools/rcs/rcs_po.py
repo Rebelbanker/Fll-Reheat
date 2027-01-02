@@ -188,6 +188,8 @@ def round2(v):
 def main():
     path = sys.argv[1]
     step = float(sys.argv[sys.argv.index("--step") + 1]) if "--step" in sys.argv else 1.5
+    no_plot = "--no-plot" in sys.argv
+    report_only = "--report-only" in sys.argv
     folder = os.path.dirname(path)
     spec = json.load(open(path))
     if "--extras" in sys.argv:
@@ -195,6 +197,10 @@ def main():
     else:
         extras = extras_from_shaping(spec, DEFAULT_EXTRAS)
     glb = os.path.join(folder, spec["visual"]["model"])
+    if not os.path.exists(glb):
+        fallback_glb = os.path.join(folder, f"{spec['id']}.glb")
+        if os.path.exists(fallback_glb):
+            glb = fallback_glb
     t0 = time.time()
     tri, normal, area, _ = body_triangles(glb, path)
     wavelength = C / FREQ_HZ
@@ -218,13 +224,6 @@ def main():
     for name, row in zip(("below", "level", "above"), m2):
         print(f"  {name:6s}", "  ".join(f"{a:>3d}:{v:>7.1f}" for a, v in zip(TABLE_AZ, row)))
 
-    # A fine level cut and a cut from below for the plot.
-    fine_az = np.arange(0, 180 + 1e-9, 0.25)
-    cuts = {}
-    for name, e in (("level", 0.0), ("below 30", -30.0)):
-        d = direction(fine_az, np.full_like(fine_az, e))
-        cuts[name] = po_rcs(tri, normal, area, d, wavelength) + extras_rcs(d, extras)
-
     areas = presented_areas(tri, normal, area)
     report = {
         "aircraft": spec["id"], "frequencyGHz": FREQ_HZ / 1e9, "triangles": int(len(tri)), "directions": int(len(dirs)), "stepDeg": step,
@@ -235,7 +234,20 @@ def main():
     }
     stem = os.path.join(HERE, f"{spec['id']}-rcs")
     json.dump(report, open(stem + "-report.json", "w"), indent=2)
-    plot(stem + "-x-band.png", spec["name"], fine_az, cuts, m2)
+    if not no_plot:
+        try:
+            fine_az = np.arange(0, 180 + 1e-9, 0.25)
+            cuts = {}
+            for name, e in (("level", 0.0), ("below 30", -30.0)):
+                d = direction(fine_az, np.full_like(fine_az, e))
+                cuts[name] = po_rcs(tri, normal, area, d, wavelength) + extras_rcs(d, extras)
+            plot(stem + "-x-band.png", spec["name"], fine_az, cuts, m2)
+        except ImportError:
+            print("matplotlib not installed; skipped polar plot.")
+
+    if report_only:
+        print("presented areas", areas, "->", stem + "-report.json")
+        return
 
     # Write into the aircraft file, editing only the signatures block (the rest of the hand-laid-out file stays as it is).
     text = open(path).read()

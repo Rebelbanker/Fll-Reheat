@@ -3,10 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   AirborneRadar, CLOUD_SIGMA, attitudeFromEuler, MaxPyramid, blankObject, entityRcsAt, lineOfSight,
-  observeHeat, resolveLoadout, storesEffect, storesRcsAt, transmission,
+  observeHeat, rcsAt, resolveLoadout, storesEffect, storesRcsAt, transmission,
   type AtmosphereField, type LosTerrain,
 } from '../src/sim';
 import { evaluateLoadoutPerformance } from '../src/mission/loadoutBuilder';
+import { canRadarDetectAir } from '../src/sim/avionics/awacs';
+import { ThreatMap } from '../src/cockpit/threatRings';
 import { aircraftById } from '../src/data/aircraft';
 import { flyableById } from '../src/data/flyable';
 import { groundContent } from '../src/data/ground';
@@ -309,6 +311,39 @@ describe('what seekers see of real geometry', () => {
     const hitNose = evaluateFighterRadar(radar, { x: 0, y: 50_000, z: 8_000 }, { x: 0, y: -250, z: 0 }, { x: 0, y: -1, z: 0 }, ent.pos, { x: 0, y: 250, z: 0 }, { targetRcsM2: rcsNose, los: null, groundAt: () => 0 });
     const hitBeam = evaluateFighterRadar(radar, { x: 50_000, y: 0, z: 8_000 }, { x: -250, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, ent.pos, { x: 0, y: 250, z: 0 }, { targetRcsM2: rcsBeam, los: null, groundAt: () => 0 });
     expect(hitBeam.snr).toBeGreaterThan(hitNose.snr);
+
+    // 5. Variable-sweep F-14A Mach shifts leading-edge specular flash angle
+    const f14 = aircraftById('f-14a');
+    expect(f14.signatures!.radar.shaping?.variableSweepDeg).toEqual([20, 68]);
+    const dir70 = { x: Math.cos((70 * Math.PI) / 180), y: Math.sin((70 * Math.PI) / 180), z: 0 };
+    const rcsSlow70 = rcsAt(f14.signatures!.radar, 'x', dir70, { mach: 0.45 });
+    const rcsFast70 = rcsAt(f14.signatures!.radar, 'x', dir70, { mach: 1.30 });
+    expect(rcsSlow70).toBeGreaterThan(rcsFast70);
+
+    // 6. Live HSD ThreatMap SAM burn-through expands steeply with 24× AGM-65D MER vs clean TSR-2
+    const sa10Type = groundContent().types.find((t) => t.id === 'sa-10-tel')!;
+    const sa10: GroundTarget = { uid: 'sa10-1', type: sa10Type, pos: { x: 0, y: 0, z: 0 }, headingRad: 0, damage: 0, destroyed: false };
+    const tm = new ThreatMap();
+    const posJet = { x: 0, y: -35_000, z: 8_000 };
+    const qJet = qFlying({ x: 0, y: 1, z: 0 });
+    const cleanRing = tm.update([sa10], [], posJet, 8_000, undefined, { ecmDb: 15, vel: { x: 0, y: 260, z: 0 } }, {
+      pos: posJet, q: qJet, signatures: tsr2.signatures!, gearDown: 0, bayOpen: 0, storesRcsM2: 0,
+    })[0]!;
+    const merRing = tm.update([sa10], [], posJet, 8_000, undefined, { ecmDb: 15, vel: { x: 0, y: 260, z: 0 } }, {
+      pos: posJet, q: qJet, signatures: tsr2.signatures!, gearDown: 0, bayOpen: 0, storesRcsM2: merPerf.effect.rcsM2, storesRcs: merPerf.effect.rcsProfile,
+    })[0]!;
+    expect(merRing.burnThroughM!).toBeGreaterThan(cleanRing.burnThroughM! + 10_000);
+
+    // 7. S-band AWACS sees beaming TSR-2 beyond nose-on range & >40 m² Tu-95 without clamping at 40
+    const tu95 = aircraftById('tu-95');
+    const awacsPos = { x: 0, y: -420_000, z: 15_000 };
+    const noseTarget = { id: 't1', name: 'T', aircraftId: 'tsr2', team: 'red' as const, pos: { x: 0, y: 180_000, z: 15_000 }, vel: { x: 0, y: -250, z: 0 }, alive: true, q: qFlying({ x: 0, y: -1, z: 0 }), signatures: tsr2.signatures! };
+    const beamTarget = { ...noseTarget, vel: { x: 250, y: 0, z: 0 }, q: qFlying({ x: 1, y: 0, z: 0 }) };
+    const awacsOpts = { isAwacs: true, maxRangeM: 550_000, los: null };
+    expect(canRadarDetectAir(awacsPos, noseTarget, awacsOpts)).toBe(false);
+    expect(canRadarDetectAir(awacsPos, beamTarget, awacsOpts)).toBe(true);
+    const bearTarget = { id: 'b1', name: 'Bear', aircraftId: 'tu-95', team: 'red' as const, pos: { x: 0, y: 500_000, z: 15_000 }, vel: { x: 0, y: -200, z: 0 }, alive: true, q: qFlying({ x: 0, y: -1, z: 0 }), signatures: tu95.signatures! };
+    expect(canRadarDetectAir(awacsPos, bearTarget, { isAwacs: true, maxRangeM: 500_000, los: null })).toBe(true);
   });
 });
 

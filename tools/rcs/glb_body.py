@@ -2,9 +2,14 @@
 centre of gravity), placed exactly as src/render/hull.ts places the model (a target's model, content/targets, is already placed): turn by visual.yawDeg about the vertical, scale so
 its length matches geometry.lengthM, centre it sideways, put the fin tip visual.topAboveCgM above the CG and the nose
 visual.noseToCgM ahead of it. Used by the radar cross section tool (rcs_po.py) and by measuring scripts."""
+import gzip
 import json
+import os
 import struct
+import subprocess
 import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 COMPONENT = {5126: ('f', 4), 5125: ('I', 4), 5123: ('H', 2), 5121: ('B', 1)}
 NCOMP = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
@@ -28,10 +33,18 @@ def _accessor(j, binary, index):
 
 def read_glb(path):
     data = open(path, 'rb').read()
+    if data[:2] == b'\x1f\x8b':
+        data = gzip.decompress(data)
     magic, _version, _length = struct.unpack_from('<III', data, 0)
     assert magic == 0x46546C67, 'not a GLB file'
     jlen, _ = struct.unpack_from('<II', data, 12)
     j = json.loads(data[20:20 + jlen])
+    if 'EXT_meshopt_compression' in j.get('extensionsUsed', []):
+        data = subprocess.check_output(['node', os.path.join(HERE, 'unpack_meshopt.mjs'), path])
+        magic, _version, _length = struct.unpack_from('<III', data, 0)
+        assert magic == 0x46546C67, 'unpacked data is not a GLB file'
+        jlen, _ = struct.unpack_from('<II', data, 12)
+        j = json.loads(data[20:20 + jlen])
     blen, _ = struct.unpack_from('<II', data, 20 + jlen)
     binary = data[28 + jlen:28 + jlen + blen]
     return j, binary
@@ -62,10 +75,18 @@ def model_triangles(path):
             t = m @ t
         return t
 
-    def walk(ni, parent):
+    has_lod0 = any(n.get('name') == 'lod0' for n in j.get('nodes', []))
+
+    def walk(ni, parent, in_lod0):
         node = j['nodes'][ni]
+        name = node.get('name', '')
+        if has_lod0 and not in_lod0 and name.startswith('lod') and name != 'lod0':
+            return
+        if name == 'gear' or name.startswith('gear_') or name.startswith('at_'):
+            return
+        now_in = in_lod0 or (name == 'lod0')
         m = parent @ node_matrix(node)
-        if 'mesh' in node:
+        if 'mesh' in node and (not has_lod0 or now_in):
             for prim in j['meshes'][node['mesh']]['primitives']:
                 if prim.get('mode', 4) != 4:
                     continue
@@ -79,23 +100,23 @@ def model_triangles(path):
                 else:
                     normals.append(None)
         for c in node.get('children', []):
-            walk(c, m)
+            walk(c, m, now_in)
 
     scene = j['scenes'][j.get('scene', 0)]
     for ni in scene['nodes']:
-        walk(ni, np.eye(4))
-    return tris, normals
+        walk(ni, np.eye(4), False)
+    return tris, normals, has_lod0
 
 
 def body_triangles(glb_path, aircraft_json):
     """Triangles (N x 3 x 3) in body axes and an outward normal per triangle (N x 3)."""
     spec = json.load(open(aircraft_json))
     vis = spec['visual']
-    tris, normals = model_triangles(glb_path)
+    tris, normals, is_unit_lod = model_triangles(glb_path)
     t = np.concatenate(tris)
     vn = np.concatenate([n if n is not None else np.zeros((len(tt), 3)) for tt, n in zip(tris, normals)])
-    if 'geometry' not in spec:
-        # A target file (content/targets): its model was written already placed and at real size by tools/targets/usdz_to_glb.py.
+    if is_unit_lod or 'geometry' not in spec:
+        # unitModels multi-LOD GLBs and target models are already scaled and placed in metres (x right, y up, -z forward).
         return _finish(t, vn, spec)
     yaw = np.radians(vis['yawDeg'])
     c, s = np.cos(yaw), np.sin(yaw)

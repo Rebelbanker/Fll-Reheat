@@ -75,6 +75,12 @@
               "enum": ["s-duct-hidden", "shock-cone", "curved-duct", "straight-duct", "turboprop", "turboshaft"]
             },
             "leadingEdgeSweepDeg": { "type": "number", "minimum": 0, "maximum": 80 },
+            "variableSweepDeg": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "type": "number", "minimum": 0, "maximum": 80 }
+            },
             "canopy": { "enum": ["coated", "standard", "framed-bomber"] },
             "fins": { "enum": ["single", "twin-upright", "twin-canted"] },
             "skin": { "enum": ["metal", "composite-partial", "ram-edges"] },

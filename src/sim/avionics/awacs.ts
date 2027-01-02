@@ -1,6 +1,7 @@
 import { registeredAircraftSpec } from '../aircraftRegistry';
 import { K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
-import type { Vec3 } from '../vec';
+import { entityRcsAt, type RadarBand, type Signatures, type StoresRcsProfile } from '../signatures';
+import type { Quat, Vec3 } from '../vec';
 import type { WsoCallout } from './wso';
 
 // Authentic 1986 NATO Iceland AWACS & GCI Air-Picture Controller:
@@ -56,6 +57,13 @@ export interface AwacsAirContact {
   radarSilent?: boolean;
   /** Optional nominal X-band RCS (m²) for range scaling (relative to 5 m² fighter baseline). */
   rcsM2?: number;
+  q?: Quat;
+  signatures?: Signatures | null;
+  gearDown?: number;
+  bayOpen?: number;
+  storesRcsM2?: number;
+  storesRcs?: StoresRcsProfile;
+  mach?: number;
 }
 
 export interface AwacsTrackedContact {
@@ -179,12 +187,30 @@ export function canRadarDetectAir(
   const dist = Math.hypot(dx, dy, dz);
   if (dist < 500) return false;
 
-  // 1. Instrumented range limit scaled by target RCS and Tu-16K standoff barrage jamming along bearing
+  // 1. Instrumented range limit scaled by target aspect RCS (S-band for E-3A AWACS, X-band for ground GCI) and Tu-16K standoff barrage jamming along bearing
   let limit = opts.isAwacs && target.pos.z < 4000
     ? (opts.lookDownRangeM ?? AWACS_LOOKDOWN_RANGE_M)
     : opts.maxRangeM;
-  if (target.rcsM2 !== undefined) {
-    limit *= Math.pow(Math.max(0.5, Math.min(40, target.rcsM2)) / 5.0, 0.25);
+  const band: RadarBand = opts.isAwacs ? 's' : 'x';
+  const sigma = target.signatures
+    ? entityRcsAt(
+      {
+        pos: target.pos,
+        q: target.q ?? { w: 1, x: 0, y: 0, z: 0 },
+        signatures: target.signatures,
+        gearDown: target.gearDown ?? 0,
+        bayOpen: target.bayOpen ?? 0,
+        storesRcsM2: target.storesRcsM2 ?? 0,
+        storesRcs: target.storesRcs,
+        mach: target.mach,
+      },
+      sensorPos,
+      band,
+      target.rcsM2 ?? 5.5,
+    )
+    : target.rcsM2;
+  if (sigma !== undefined) {
+    limit *= Math.pow(Math.max(0.5, Math.min(250, sigma)) / 5.0, 0.25);
   }
   if (opts.jammers && opts.jammers.length > 0) {
     const ux = dx / dist;

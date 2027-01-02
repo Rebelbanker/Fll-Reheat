@@ -1,4 +1,4 @@
-import { SAM_CATALOG, clamp, jammingLossDb, type GroundTarget, type RwrThreat, type Vec3 } from '../sim';
+import { SAM_CATALOG, clamp, entityRcsAt, jammingLossDb, radarRangeForRcs, type GroundTarget, type Quat, type RadarBand, type RwrThreat, type Signatures, type StoresRcsProfile, type Vec3 } from '../sim';
 
 // Circles on the moving map: how far each known missile site can reach the aircraft at the height it flies now. A radar cannot see below its horizon,
 // so the lower the aircraft, the smaller the circle. Known sites are the ones NATO had found when the flight was planned, or finds during it (they do not move);
@@ -38,6 +38,7 @@ export class ThreatMap {
     aglM: number,
     hidden?: (uid: string) => boolean,
     ecm?: { ecmDb: number; vel: Vec3 },
+    rcs?: { pos: Vec3; q: Quat; signatures: Signatures | null; gearDown: number; bayOpen: number; storesRcsM2: number; storesRcs?: StoresRcsProfile; mach?: number },
   ): ThreatRing[] {
     for (const t of heard) if (t.isEmitter) this.heard.set(t.id, { x: t.pos.x, y: t.pos.y });
     const out: ThreatRing[] = [];
@@ -53,16 +54,19 @@ export class ThreatMap {
       const range = Math.hypot(at.x - pos.x, at.y - pos.y);
       let burnThroughM: number | undefined;
       let insideBurnThrough: boolean | undefined;
-      if (ecm && ecm.ecmDb > 0 && sam.guidanceMode !== 'ir') {
-        const lossDb = jammingLossDb(
-          ecm.ecmDb,
-          { x: pos.x, y: pos.y, z: aglM },
-          ecm.vel,
-          { x: at.x, y: at.y, z: 0 },
-          sam.radar.radar?.jamFactor,
-        );
+      if (sam.guidanceMode !== 'ir') {
+        const samBand: RadarBand = sam.radar.band === 'radar-s' ? 's' : sam.radar.band === 'radar-vhf' ? 'vhf' : 'x';
+        const sigma = rcs ? entityRcsAt(rcs, { x: at.x, y: at.y, z: 0 }, samBand, 5.0) : 5.0;
+        const radarDetM = rcs ? radarRangeForRcs(sam.radar.refRangeM, sigma) : reachM;
+        const lossDb = ecm && ecm.ecmDb > 0
+          ? jammingLossDb(ecm.ecmDb, { x: pos.x, y: pos.y, z: aglM }, ecm.vel, { x: at.x, y: at.y, z: 0 }, sam.radar.radar?.jamFactor)
+          : 0;
         if (lossDb > 0.5) {
-          burnThroughM = Math.round(clamp(reachM * 10 ** (-lossDb / 40), Math.min(sam.minRangeM, reachM), reachM));
+          const baseM = rcs ? radarDetM : reachM;
+          burnThroughM = Math.round(clamp(baseM * 10 ** (-lossDb / 40), Math.min(sam.minRangeM, reachM), reachM));
+          insideBurnThrough = range < burnThroughM;
+        } else if (rcs && radarDetM < reachM - 250) {
+          burnThroughM = Math.round(clamp(radarDetM, Math.min(sam.minRangeM, reachM), reachM));
           insideBurnThrough = range < burnThroughM;
         }
       }

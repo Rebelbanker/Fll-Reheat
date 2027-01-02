@@ -14,7 +14,7 @@ const SHAPING_PROFILES: Record<string, RadarShapingSpec> = {
   'c-130h': { intake: 'turboprop', leadingEdgeSweepDeg: 2, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'prop' },
   'c-141b': { intake: 'straight-duct', leadingEdgeSweepDeg: 25, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
   'e-3a': { intake: 'straight-duct', leadingEdgeSweepDeg: 35, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
-  'f-14a': { intake: 'shock-cone', leadingEdgeSweepDeg: 42, canopy: 'standard', fins: 'twin-upright', skin: 'metal', rotors: 'none' },
+  'f-14a': { intake: 'shock-cone', leadingEdgeSweepDeg: 42, variableSweepDeg: [20, 68], canopy: 'standard', fins: 'twin-upright', skin: 'metal', rotors: 'none' },
   'f-15c': { intake: 'straight-duct', leadingEdgeSweepDeg: 45, canopy: 'standard', fins: 'twin-upright', skin: 'metal', rotors: 'none' },
   'f-16a': { intake: 'curved-duct', leadingEdgeSweepDeg: 40, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
   'f-5e': { intake: 'curved-duct', leadingEdgeSweepDeg: 32, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
@@ -26,7 +26,7 @@ const SHAPING_PROFILES: Record<string, RadarShapingSpec> = {
   'mi-24v': { intake: 'turboshaft', leadingEdgeSweepDeg: 12, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'helo-rotor' },
   'mi-8': { intake: 'turboshaft', leadingEdgeSweepDeg: 0, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'helo-rotor' },
   'mig-21bis': { intake: 'shock-cone', leadingEdgeSweepDeg: 57, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
-  'mig-23mld': { intake: 'curved-duct', leadingEdgeSweepDeg: 45, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
+  'mig-23mld': { intake: 'curved-duct', leadingEdgeSweepDeg: 45, variableSweepDeg: [16, 72], canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
   'mig-25pd': { intake: 'straight-duct', leadingEdgeSweepDeg: 42, canopy: 'standard', fins: 'twin-upright', skin: 'metal', rotors: 'none' },
   'mig-29': { intake: 'curved-duct', leadingEdgeSweepDeg: 42, canopy: 'standard', fins: 'twin-upright', skin: 'composite-partial', rotors: 'none' },
   'mig-31': { intake: 'straight-duct', leadingEdgeSweepDeg: 41, canopy: 'standard', fins: 'twin-upright', skin: 'metal', rotors: 'none' },
@@ -35,17 +35,21 @@ const SHAPING_PROFILES: Record<string, RadarShapingSpec> = {
   'su-27s': { intake: 'curved-duct', leadingEdgeSweepDeg: 42, canopy: 'standard', fins: 'twin-upright', skin: 'composite-partial', rotors: 'none' },
   'tsr2': { intake: 's-duct-hidden', leadingEdgeSweepDeg: 60, canopy: 'coated', fins: 'single', skin: 'metal', rotors: 'none' },
   'tu-16k': { intake: 'curved-duct', leadingEdgeSweepDeg: 35, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
-  'tu-22m3': { intake: 'straight-duct', leadingEdgeSweepDeg: 40, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
+  'tu-22m3': { intake: 'straight-duct', leadingEdgeSweepDeg: 40, variableSweepDeg: [20, 65], canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
   'tu-95': { intake: 'turboprop', leadingEdgeSweepDeg: 35, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'contra-prop' },
   'vc10-c1': { intake: 'curved-duct', leadingEdgeSweepDeg: 32, canopy: 'framed-bomber', fins: 'single', skin: 'metal', rotors: 'none' },
   'yak-38': { intake: 'curved-duct', leadingEdgeSweepDeg: 45, canopy: 'standard', fins: 'single', skin: 'metal', rotors: 'none' },
 };
 
-function readPoHull(id: string): number[][] | undefined {
+interface PoReport {
+  physicalOpticsOnlyM2?: number[][];
+  presentedAreaM2?: { front: number; side: number; top: number };
+}
+
+function readPoReport(id: string): PoReport | undefined {
   const reportPath = join(ROOT, 'tools/rcs', `${id}-rcs-report.json`);
   if (!existsSync(reportPath)) return undefined;
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as { physicalOpticsOnlyM2?: number[][] };
-  return report.physicalOpticsOnlyM2;
+  return JSON.parse(readFileSync(reportPath, 'utf8')) as PoReport;
 }
 
 function main(): void {
@@ -60,12 +64,15 @@ function main(): void {
     if (!spec) throw new Error(`Missing aircraft spec for ${id}`);
     const shaping = SHAPING_PROFILES[id];
     if (!shaping) throw new Error(`Missing SHAPING_PROFILES entry for ${id}`);
-    const poHull = readPoHull(id);
+    const poReport = readPoReport(id);
+    const poHull = poReport?.physicalOpticsOnlyM2;
     const radar = synthesizeRadarSignature(spec, shaping, poHull);
 
     const acPath = join(AC_ROOT, id, 'aircraft.json');
     const raw = JSON.parse(readFileSync(acPath, 'utf8')) as {
-      signatures: { radar: unknown };
+      signatures: {
+        radar: unknown;
+      };
       provenance?: Array<{ fields: string[]; status: string; note: string; url?: string }>;
     };
     raw.signatures.radar = radar;

@@ -175,6 +175,7 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
       bayOpen: target.bayOpen,
       storesM2: target.storesRcsM2,
       storesProfile: target.storesRcs,
+      mach: target.mach,
     });
     sigma *= rcsFlicker(toRadarBody, sig.flickerCorrelationDeg, target.seed);
   }

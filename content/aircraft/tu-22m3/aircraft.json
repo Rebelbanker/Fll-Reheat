@@ -691,6 +691,10 @@
       "shaping": {
         "intake": "straight-duct",
         "leadingEdgeSweepDeg": 40,
+        "variableSweepDeg": [
+          20,
+          65
+        ],
         "canopy": "framed-bomber",
         "fins": "single",
         "skin": "metal",

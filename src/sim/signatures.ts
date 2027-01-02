@@ -22,6 +22,8 @@ export interface RcsTable {
 export interface RadarShapingSpec {
   intake: 's-duct-hidden' | 'shock-cone' | 'curved-duct' | 'straight-duct' | 'turboprop' | 'turboshaft';
   leadingEdgeSweepDeg: number;
+  /** Optional [minSweepDeg, maxSweepDeg] for swing-wing aircraft (F-14A, MiG-23MLD, Tu-22M3) whose leading-edge flash shifts with Mach. */
+  variableSweepDeg?: [number, number];
   canopy: 'coated' | 'standard' | 'framed-bomber';
   fins: 'single' | 'twin-upright' | 'twin-canted';
   skin?: 'metal' | 'composite-partial' | 'ram-edges';
@@ -141,7 +143,7 @@ export function rcsAt(
   sig: RadarSignature,
   band: RadarBand,
   dirBody: Vec3,
-  extras: { gearDown?: number; bayOpen?: number; storesM2?: number; storesProfile?: StoresRcsProfile } = {},
+  extras: { gearDown?: number; bayOpen?: number; storesM2?: number; storesProfile?: StoresRcsProfile; mach?: number } = {},
 ): number {
   const t = tableFor(sig, band);
   const { azDeg, elDeg } = aspectAngles(dirBody);
@@ -151,6 +153,21 @@ export function rcsAt(
   const v0 = db(e0, a0) + (db(e0, a1) - db(e0, a0)) * fa;
   const v1 = db(e1, a0) + (db(e1, a1) - db(e1, a0)) * fa;
   let m2 = 10 ** ((v0 + (v1 - v0) * fe) / 10);
+  // Variable-sweep wings shift their leading-edge specular flash angle as Mach sweeps the wing from forward to aft.
+  if (sig.shaping?.variableSweepDeg && extras.mach !== undefined && band !== 'vhf') {
+    const [minSw, maxSw] = sig.shaping.variableSweepDeg;
+    const frac = clamp((extras.mach - 0.55) / 0.60, 0, 1);
+    const liveSweep = minSw + (maxSw - minSw) * frac;
+    const basePeakAz = clamp(90 - sig.shaping.leadingEdgeSweepDeg, 12, 85);
+    const livePeakAz = clamp(90 - liveSweep, 12, 85);
+    if (Math.abs(livePeakAz - basePeakAz) > 2) {
+      const elWeight = Math.max(0.25, Math.cos(elDeg * DEG));
+      const baseGauss = Math.exp(-0.5 * ((azDeg - basePeakAz) / 14) ** 2);
+      const liveGauss = Math.exp(-0.5 * ((azDeg - livePeakAz) / 14) ** 2);
+      const edgeAmp = (band === 'x' ? 1.8 : 1.1) * elWeight;
+      m2 = Math.max(0.25, m2 + edgeAmp * (liveGauss - baseGauss));
+    }
+  }
   m2 += (extras.gearDown ?? 0) * sig.gearDownM2;
   // Open bay doors show from below only.
   if (elDeg < 0) m2 += (extras.bayOpen ?? 0) * sig.bayOpenM2 * Math.sin(-elDeg * DEG);
@@ -158,7 +175,7 @@ export function rcsAt(
   return m2;
 }
 
-/** Aspect-aware target RCS (m2) seen from an arbitrary world `observerPos` (accounts for gear, open bay, and directional stores). */
+/** Aspect-aware target RCS (m2) seen from an arbitrary world `observerPos` (accounts for gear, open bay, variable sweep, and directional stores). */
 export function entityRcsAt(
   ent: {
     pos: Vec3;
@@ -168,6 +185,7 @@ export function entityRcsAt(
     bayOpen: number;
     storesRcsM2: number;
     storesRcs?: StoresRcsProfile;
+    mach?: number;
   },
   observerPos: Vec3,
   band: RadarBand = 'x',
@@ -185,6 +203,7 @@ export function entityRcsAt(
     bayOpen: ent.bayOpen,
     storesM2: ent.storesRcsM2,
     storesProfile: ent.storesRcs,
+    mach: ent.mach,
   });
 }
 
