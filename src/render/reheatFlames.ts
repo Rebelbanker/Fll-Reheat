@@ -1,3 +1,4 @@
+import type { TslVal } from './tsl/noiseNodes';
 import {
   Color, CustomBlending, HalfFloatType, LinearFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, Scene, Vector2, ZeroFactor, type DepthTexture, type Object3D,
   type PerspectiveCamera,
@@ -92,7 +93,7 @@ export class ReheatFlames {
       preset: 'afterburner-turbulent', flight: this.flight, capacity: 4, haze: false, responseSeconds: 0,
       backdrop: { color: this.depth, depth: this.depth } as never, ...SHAPE,
       // Each colour is held back by itself, so the hottest gas turns yellow-white as on film.
-      hooks: { radiance: (rgb) => rgb.div(rgb.div(this.uPeak).add(1.0)) as never },
+      hooks: { radiance: (rgb: TslVal) => rgb.div(rgb.div(this.uPeak).add(1.0)) as never },
     });
     const radius = (spec.visual?.exhaustRadiusM ?? DEFAULT_EXHAUST_RADIUS_M) * FLAME_FILL;
     const exits = spec.visual?.exhaustM ?? [[-15.0, -0.85, 0.1], [-15.0, 0.85, 0.1]];

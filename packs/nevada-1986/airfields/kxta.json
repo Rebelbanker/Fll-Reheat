@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "KXTA",
+  "name": "Groom Lake (keep out)",
+  "referencePoint": {
+    "lat": 37.249147,
+    "lon": -115.804482,
+    "elevationM": 1350.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 60,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 4023,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 37.250939,
+          "lon": -115.809563,
+          "xM": -68782.8,
+          "yM": 112896.9,
+          "elevationM": 1353.6
+        },
+        {
+          "id": "32",
+          "lat": 37.217693,
+          "lon": -115.791488,
+          "xM": -67208.5,
+          "yM": 109194.5,
+          "elevationM": 1367.1
+        }
+      ]
+    },
+    {
+      "id": "03L/21R",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 640,
+      "ends": [
+        {
+          "id": "03L",
+          "lat": 37.254463,
+          "lon": -115.808938,
+          "xM": -68724.2,
+          "yM": 113287.5,
+          "elevationM": 1344.3
+        },
+        {
+          "id": "21R",
+          "lat": 37.258845,
+          "lon": -115.804251,
+          "xM": -68304.5,
+          "yM": 113770.6,
+          "elevationM": 1346.1
+        }
+      ]
+    },
+    {
+      "id": "03R/21L",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 639,
+      "ends": [
+        {
+          "id": "03R",
+          "lat": 37.254282,
+          "lon": -115.80867,
+          "xM": -68700.6,
+          "yM": 113267.2,
+          "elevationM": 1344.4
+        },
+        {
+          "id": "21L",
+          "lat": 37.258656,
+          "lon": -115.803991,
+          "xM": -68281.6,
+          "yM": 113749.4,
+          "elevationM": 1345.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

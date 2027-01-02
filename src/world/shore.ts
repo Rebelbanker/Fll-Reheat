@@ -12,8 +12,6 @@ export const SHORE_POST_M = 16;
 export const SHORE_OFFSET = 60;
 /** Farthest offshore distance the map can hold (a byte, less the land offset): deeper water all reads this. */
 export const SHORE_MAX_SEA_M = 255 - SHORE_OFFSET;
-/** Shore effects (foam, shallow-water tint) fade out by this distance offshore. */
-export const SHORE_EFFECT_M = 110;
 /** Open-water triangles closer to land than this (plus a cell) are kept, so the effects have a mesh to be drawn on. */
 export const SHORE_KEEP_M = 150;
 

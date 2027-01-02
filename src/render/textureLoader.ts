@@ -67,11 +67,13 @@ const BUNDLED_WEBP_URLS: Record<string, string> = (() => {
 })();
 
 const urlById = new Map<EnvTextureId, string>();
+/** Half-size copies of the four 4096 px atlases, for Low: 64 MB on the graphics chip instead of 256 (tools/assets/make_half_atlases.py). */
+const halfUrlById = new Map<EnvTextureId, string>();
 for (const [path, url] of Object.entries(BUNDLED_WEBP_URLS)) {
   const m = /([^/]+)\.webp$/i.exec(path);
-  if (m && m[1]! in TEX_META) {
-    urlById.set(m[1] as EnvTextureId, url);
-  }
+  const half = m?.[1]!.endsWith('-half') ? m[1]!.slice(0, -5) : null;
+  if (half && half in TEX_META) halfUrlById.set(half as EnvTextureId, url);
+  else if (m && m[1]! in TEX_META) urlById.set(m[1] as EnvTextureId, url);
 }
 
 const loadedTextures = new Map<EnvTextureId, Texture>();
@@ -79,6 +81,8 @@ const loadedImages = new Map<EnvTextureId, HTMLImageElement>();
 const loadedRedBytes = new Map<EnvTextureId, { data: Uint8Array; width: number; height: number }>();
 let preloadPromise: Promise<void> | null = null;
 let readyFlag = false;
+/** The pictures loaded at half size, until `loadFullTextures` swaps them. */
+const halved = new Set<EnvTextureId>();
 
 function loadHtmlImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -106,9 +110,9 @@ function extractRedChannel(img: HTMLImageElement): { data: Uint8Array; width: nu
 
 /**
  * Preload all bundled environment WebP textures once at startup (no-op in headless Node/Vitest).
- * Safe to call repeatedly; resolves immediately once complete.
+ * Safe to call repeatedly; resolves immediately once complete. `small` (Low) takes the half-size copies where there are any.
  */
-export function preloadEnvironmentTextures(maxAnisotropy = 8): Promise<void> {
+export function preloadEnvironmentTextures(maxAnisotropy = 8, small = false): Promise<void> {
   if (readyFlag) return Promise.resolve();
   if (preloadPromise) return preloadPromise;
   if (typeof document === 'undefined' || typeof Image === 'undefined' || urlById.size === 0) {
@@ -122,7 +126,9 @@ export function preloadEnvironmentTextures(maxAnisotropy = 8): Promise<void> {
       [...urlById.entries()].map(async ([id, url]) => {
         const meta = TEX_META[id];
         try {
-          const img = await loadHtmlImage(url);
+          const half = small ? halfUrlById.get(id) : undefined;
+          const img = await loadHtmlImage(half ?? url);
+          if (half) halved.add(id);
           if (meta.keepCanvasImage) loadedImages.set(id, img);
           if (meta.redBytes) {
             loadedRedBytes.set(id, extractRedChannel(img));
@@ -150,8 +156,22 @@ export function preloadEnvironmentTextures(maxAnisotropy = 8): Promise<void> {
   return preloadPromise;
 }
 
-export function envTexturesReady(): boolean {
-  return readyFlag;
+/** Put the full-size pictures in place of Low's half-size ones, when a higher graphics level is chosen in flight. */
+export async function loadFullTextures(): Promise<void> {
+  const ids = [...halved];
+  halved.clear();
+  await Promise.all(ids.map(async (id) => {
+    const tex = loadedTextures.get(id);
+    try {
+      const img = await loadHtmlImage(urlById.get(id)!);
+      if (!tex) return;
+      tex.dispose(); // the chip's copy has the old size
+      tex.image = img;
+      tex.needsUpdate = true;
+    } catch (err) {
+      console.warn(`Could not load the full-size texture "${id}":`, err);
+    }
+  }));
 }
 
 export function getEnvTexture(id: EnvTextureId): Texture | null {

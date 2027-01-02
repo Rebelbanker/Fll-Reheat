@@ -117,6 +117,8 @@ export interface DamageState {
   extinguisherCharges?: number;
   /** Mortally damaged but still in one piece: seconds left before it is lost, and why. Time to eject. */
   crippled?: { leftS: number; cause: string } | null;
+  /** The hardest pressure wave that reached the cockpit, kPa: it can kill a crew the fragments missed. */
+  crewShockKpa?: number;
   /** How long a fire has burnt with no one fighting it (AI crews fire their bottles after a few seconds). */
   fireUnfoughtS?: number;
 }
@@ -505,6 +507,7 @@ export function applyBurst(
     // Blast.
     const sf = p.hp !== undefined ? 1 : p.structuralFactor ?? 1;
     const kpa = blastKpa(r, w.explosiveKgTnt);
+    if (p.kind === 'crew') st.crewShockKpa = Math.max(st.crewShockKpa ?? 0, kpa);
     const severity = clamp((kpa - BLAST_START_KPA * sf) / ((BLAST_DESTROY_KPA - BLAST_START_KPA) * sf), 0, 1);
     const c = boxCentre(p.box);
     const toPart = { x: c.x - at.x, y: c.y - at.y, z: c.z - at.z };

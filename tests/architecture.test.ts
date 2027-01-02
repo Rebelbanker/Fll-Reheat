@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { OPERATION_NORTHERN_WATCH_DOCTRINE } from '../src/campaign/packages';
+import { theaterPacks } from '../src/campaign/theaterPacks';
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
 const simDir = fileURLToPath(new URL('../src/sim/', import.meta.url));
@@ -50,8 +50,15 @@ describe('content/ referential integrity & preserved invariants', () => {
   const weaponIds = new Set(readdirSync(rootDir + 'content/weapons').filter((d) => existsSync(`${rootDir}content/weapons/${d}/weapon.json`)));
   const cmIds = new Set(readdirSync(rootDir + 'content/countermeasures').filter((d) => !d.startsWith('.')));
 
-  it('every aircraft referenced by Operation Northern Watch package doctrine exists in content/aircraft/', () => {
-    for (const slot of Object.values(OPERATION_NORTHERN_WATCH_DOCTRINE.roles)) {
+  it('no weapon, gun or rack is named in the program: only its files know it', () => {
+    const ids = ['weapons', 'guns', 'launchers'].flatMap((d) => readdirSync(`${rootDir}content/${d}`).filter((f) => !f.includes('.')));
+    // The drawings have names of their own; the last two wait for Alex's radar signature work (ADR-138).
+    const allowed = /^(render\/weaponModels|mission\/loadoutBuilder|mods\/sf2\/aircraft)\.ts:/;
+    expect(offenders(`${rootDir}src/`, ids.map((id) => new RegExp(`['"\`]${id}['"\`]`))).filter((m) => !allowed.test(m))).toEqual([]);
+  });
+
+  it('every aircraft in the strike package exists in content/aircraft/', () => {
+    for (const slot of theaterPacks().flatMap((p) => Object.values(p.forces.strikePackage.roles))) {
       if (!slot) continue;
       expect(aircraftIds.has(slot.aircraftId), `Missing aircraft "${slot.aircraftId}"`).toBe(true);
     }

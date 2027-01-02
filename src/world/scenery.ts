@@ -9,8 +9,6 @@
 // This file is only numbers and the rules for choosing them, so it can be tested without any graphics code.
 
 export type SceneryLevel = 'low' | 'medium' | 'high';
-export const SCENERY_LEVELS: readonly SceneryLevel[] = ['low', 'medium', 'high'];
-
 export interface SceneryProfile {
   level: SceneryLevel;
   /** Multiplier on how many trees stand in each patch of forest (1 = the standard planting). */

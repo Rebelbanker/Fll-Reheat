@@ -5,6 +5,7 @@ import type { AtmosphereField } from '../sensors/transmission';
 import type { Vec3 } from '../vec';
 import { bridgeDeck, bridgeLengthM, bridgeRoadHeight, bridgeUid, canSwim, settleBridge, type BridgeDeck, type BridgeSite } from './bridges';
 import { canDeployTuchaSmoke, isTargetObscuredBySmoke, type GroundTarget, type GroundTargetType } from './groundTargets';
+import { moveShip } from './shipMotion';
 import { AirWatch, isAirDefence, type WatchedJet } from './takeCover';
 
 // Pure-TypeScript Living Ground War & Battlefield Atmosphere Simulation (zero DOM / three.js).
@@ -102,23 +103,24 @@ export interface AmbientBurst {
 export interface DisembarkQueueItem {
   uid: string;
   type: GroundTargetType;
-  frontId: 'north' | 'south';
+  frontId: string;
   formationId: string;
   hullName?: string;
 }
 
+/** The roads that are fought over, by front. */
+export type RouteSet = Readonly<Record<string, ReadonlyArray<RouteWaypoint>>>;
+
 export interface GroundWarConfig {
   zones: BattleZone[];
-  routes: {
-    north: ReadonlyArray<RouteWaypoint>;
-    south: ReadonlyArray<RouteWaypoint>;
-  };
+  /** The road of every front. */
+  routes: RouteSet;
   /** True once hostilities are open; when false, battlefield tracers/artillery/ground combat stay silent. */
   hostilitiesOpen: boolean;
   /** Too dark for Soviet vehicles to drive at their daytime pace. */
   dark?: boolean;
   /** How fast the road drives at this part of the way (0..1), against an ordinary gravel road. */
-  roadPace?: (routeId: 'north' | 'south', frac: number) => number;
+  roadPace?: (routeId: string, frac: number) => number;
   /** Seed for deterministic ambient activity & combat rolls. */
   seed?: number;
   /** Max distance from observerPos at which physical unit-vs-unit ground combat resolves (default 55 km). */
@@ -139,7 +141,7 @@ export interface GroundWarConfig {
   };
 }
 
-interface GroundCombatProfile {
+export interface GroundCombatProfile {
   rangeM: number;
   minRangeM?: number;
   cooldownS: number;
@@ -149,27 +151,8 @@ interface GroundCombatProfile {
   indirect?: boolean;
 }
 
-const GROUND_COMBAT_PROFILES: Readonly<Record<string, GroundCombatProfile>> = {
-  't-80bv': { rangeM: 3_600, cooldownS: 6.5, dmgVsArmour: 0.30, dmgVsSoft: 0.55, burstRounds: 1 },
-  't-72b': { rangeM: 3_600, cooldownS: 6.8, dmgVsArmour: 0.28, dmgVsSoft: 0.52, burstRounds: 1 },
-  'bmd-2': { rangeM: 2_800, cooldownS: 4.8, dmgVsArmour: 0.16, dmgVsSoft: 0.38, burstRounds: 3 },
-  'bmp-2': { rangeM: 2_800, cooldownS: 4.8, dmgVsArmour: 0.16, dmgVsSoft: 0.38, burstRounds: 3 },
-  't-55a': { rangeM: 3_000, cooldownS: 7.5, dmgVsArmour: 0.24, dmgVsSoft: 0.48, burstRounds: 1 },
-  'bmd-1': { rangeM: 2_400, cooldownS: 6.0, dmgVsArmour: 0.18, dmgVsSoft: 0.32, burstRounds: 1 },
-  'btr-60pb': { rangeM: 2_400, cooldownS: 4.6, dmgVsArmour: 0.10, dmgVsSoft: 0.34, burstRounds: 3 },
-  'btr-zd': { rangeM: 2_200, cooldownS: 4.2, dmgVsArmour: 0.07, dmgVsSoft: 0.32, burstRounds: 4 },
-  'pt-76': { rangeM: 2_600, cooldownS: 5.5, dmgVsArmour: 0.16, dmgVsSoft: 0.36, burstRounds: 2 },
-  'btr-80': { rangeM: 2_500, cooldownS: 4.6, dmgVsArmour: 0.10, dmgVsSoft: 0.34, burstRounds: 3 },
-  scorpion: { rangeM: 3_200, cooldownS: 5.8, dmgVsArmour: 0.28, dmgVsSoft: 0.48, burstRounds: 1 },
-  'lav-25': { rangeM: 2_900, cooldownS: 4.5, dmgVsArmour: 0.20, dmgVsSoft: 0.42, burstRounds: 3 },
-  m113: { rangeM: 3_500, cooldownS: 7.5, dmgVsArmour: 0.36, dmgVsSoft: 0.45, burstRounds: 1 },
-  'm163-vads': { rangeM: 2_400, cooldownS: 3.8, dmgVsArmour: 0.08, dmgVsSoft: 0.34, burstRounds: 4 },
-  'zsu-23-4': { rangeM: 2_400, cooldownS: 3.8, dmgVsArmour: 0.08, dmgVsSoft: 0.34, burstRounds: 4 },
-  'spg-2s3': { rangeM: 12_000, minRangeM: 1_200, cooldownS: 10.5, dmgVsArmour: 0.16, dmgVsSoft: 0.32, burstRounds: 1, indirect: true },
-  'spg-2s1': { rangeM: 12_000, minRangeM: 1_200, cooldownS: 9.0, dmgVsArmour: 0.13, dmgVsSoft: 0.28, burstRounds: 1, indirect: true },
-  m109: { rangeM: 12_000, minRangeM: 1_200, cooldownS: 10.5, dmgVsArmour: 0.16, dmgVsSoft: 0.32, burstRounds: 1, indirect: true },
-  'bm-21': { rangeM: 12_000, minRangeM: 1_400, cooldownS: 13.0, dmgVsArmour: 0.14, dmgVsSoft: 0.36, burstRounds: 2, indirect: true },
-};
+/** What each ground unit shoots at other ground units with. Empty until the data layer has read content/ground/armament.json. */
+export const GROUND_COMBAT_PROFILES: Record<string, GroundCombatProfile> = {};
 
 const CONVOY_SPEED_MS = 9.5; // ~34 km/h realistic Cold War tracked/wheeled column road march along Route 1
 const NATO_CONVOY_SPEED_MS = 10.5; // ~38 km/h wheeled/tracked LAV-25 / Scorpion / M113 road march
@@ -191,7 +174,6 @@ const ownPace = (uid: string): number => {
 /** A wreck stops everything behind it until it has been pushed off the embankment. */
 const WRECK_STOP_M = 24;
 const WRECK_CLEAR_S = [80, 170] as const;
-const UNDERWAY_SHIP_SPEED_MS = 7.2; // ~14 kt cruising speed for non-anchored warships & Kiev carrier
 const ACTIVE_TRACER_RANGE_M = 34_000;
 const COMBAT_HALT_RADIUS_M = 3_400;
 const BATTLE_REJOIN_RADIUS_M = 4_200;
@@ -520,6 +502,8 @@ export function routeAdvanceBearing(
   return { ux, uy, headingRad: Math.atan2(ux, uy), remainingM: dist };
 }
 
+const NO_ROAD = compileRoute([]);
+
 export class GroundWarSystem {
   readonly zones: BattleZone[];
   readonly tracers: AmbientTracer[] = [];
@@ -528,10 +512,10 @@ export class GroundWarSystem {
   private readonly combatEvents: GroundCombatEvent[] = [];
   private readonly unitCooldowns = new Map<string, number>();
   private readonly routes: GroundWarConfig['routes'];
-  private readonly compiledRoutes: Record<'north' | 'south', CompiledRoute>;
-  private readonly crossings: Record<'north' | 'south', RouteCrossing[]>;
+  private readonly compiledRoutes: Record<string, CompiledRoute>;
+  private readonly crossings: Record<string, RouteCrossing[]>;
   /** The crossings whose bridge is down now. */
-  private down: Record<'north' | 'south', RouteCrossing[]> = { north: [], south: [] };
+  private down: Record<string, RouteCrossing[]> = {};
   private readonly gapAt = new Map<string, number>();
   /** Deck heights, worked out when a vehicle first needs them; the ground can get finer as map tiles load, so only for a few seconds. */
   private readonly decks = new Map<string, { deck: BridgeDeck; atS: number }>();
@@ -543,9 +527,9 @@ export class GroundWarSystem {
   private sovietPace: number;
   private dark: boolean;
   private readonly airWatch: AirWatch;
-  private readonly roadPace: (routeId: 'north' | 'south', frac: number) => number;
+  private readonly roadPace: (routeId: string, frac: number) => number;
   /** Wrecks on the road that nobody has pushed off it yet. */
-  private readonly roadblocks: Array<{ routeId: 'north' | 'south'; distM: number; clearAtS: number }> = [];
+  private readonly roadblocks: Array<{ routeId: string; distM: number; clearAtS: number }> = [];
   private readonly wrecksSeen = new Set<string>();
   private readonly sovietBeachQueue: DisembarkQueueItem[];
   private readonly natoPortQueue: DisembarkQueueItem[];
@@ -561,14 +545,8 @@ export class GroundWarSystem {
   constructor(cfg: GroundWarConfig) {
     this.zones = cfg.zones.map((z) => ({ ...z }));
     this.routes = cfg.routes;
-    this.compiledRoutes = {
-      north: compileRoute(cfg.routes.north),
-      south: compileRoute(cfg.routes.south),
-    };
-    this.crossings = {
-      north: findCrossings(this.compiledRoutes.north, cfg.bridges ?? []),
-      south: findCrossings(this.compiledRoutes.south, cfg.bridges ?? []),
-    };
+    this.compiledRoutes = Object.fromEntries(Object.entries(cfg.routes).map(([id, route]) => [id, compileRoute(route)]));
+    this.crossings = Object.fromEntries(Object.entries(this.compiledRoutes).map(([id, route]) => [id, findCrossings(route, cfg.bridges ?? [])]));
     this.los = cfg.los ?? null;
     this.roadPace = cfg.roadPace ?? (() => 1);
     this.dark = cfg.dark ?? false;
@@ -585,12 +563,17 @@ export class GroundWarSystem {
     this.rng = new Rng(((cfg.seed ?? 1986) ^ 0x47574152) >>> 0 || 1);
   }
 
+  /** A road of no length for a unit of no front. */
+  private roadOf(id: string): CompiledRoute {
+    return this.compiledRoutes[id] ?? NO_ROAD;
+  }
+
   private noteDownBridges(ground: ReadonlyArray<GroundTarget>): void {
-    if (this.crossings.north.length + this.crossings.south.length === 0) return;
+    if (Object.values(this.crossings).every((list) => list.length === 0)) return;
     this.gapAt.clear();
     for (const g of ground) if (g.bridge && g.destroyed) this.gapAt.set(g.uid, g.bridge.gapAtM);
-    for (const id of ['north', 'south'] as const) {
-      this.down[id] = this.gapAt.size > 0 ? this.crossings[id].filter((c) => this.gapAt.has(c.uid)) : [];
+    for (const [id, list] of Object.entries(this.crossings)) {
+      this.down[id] = this.gapAt.size > 0 ? list.filter((c) => this.gapAt.has(c.uid)) : [];
     }
   }
 
@@ -598,9 +581,9 @@ export class GroundWarSystem {
    * How far a vehicle that cannot swim gets when it wants to go from its place on the road to `toM`: up to the bank of the first dropped bridge
    * in between. One already on the deck when the bridge fell stays there if the hole is in front of it.
    */
-  private bankLimit(tr: { routeId: 'north' | 'south'; direction: 1 | -1; distM: number }, toM: number): { distM: number; uid: string } | null {
+  private bankLimit(tr: { routeId: string; direction: 1 | -1; distM: number }, toM: number): { distM: number; uid: string } | null {
     let best: { distM: number; uid: string } | null = null;
-    for (const c of this.down[tr.routeId]) {
+    for (const c of (this.down[tr.routeId] ?? [])) {
       const along = this.gapAt.get(c.uid)!;
       const gapM = c.forward ? c.startM + along : c.endM - along;
       const stopM = tr.direction === 1 ? c.startM - BRIDGE_BANK_STOP_M : c.endM + BRIDGE_BANK_STOP_M;
@@ -611,12 +594,12 @@ export class GroundWarSystem {
     return best;
   }
 
-  private onCrossing(routeId: 'north' | 'south', distM: number, marginM: number): RouteCrossing | null {
-    return this.crossings[routeId].find((c) => distM > c.startM - marginM && distM < c.endM + marginM) ?? null;
+  private onCrossing(routeId: string, distM: number, marginM: number): RouteCrossing | null {
+    return (this.crossings[routeId] ?? []).find((c) => distM > c.startM - marginM && distM < c.endM + marginM) ?? null;
   }
 
   /** Height of the road over a bridge and its approaches, or null where the road lies on the ground. */
-  private bridgeHeight(routeId: 'north' | 'south', distM: number, groundM: number, groundAt: (x: number, y: number) => number): number | null {
+  private bridgeHeight(routeId: string, distM: number, groundM: number, groundAt: (x: number, y: number) => number): number | null {
     const c = this.onCrossing(routeId, distM, 120);
     if (!c) return null;
     let known = this.decks.get(c.uid);
@@ -720,7 +703,7 @@ export class GroundWarSystem {
     groundAt: (x: number, y: number) => number,
   ): void {
     if (ground.some((g) => g.uid === item.uid)) return;
-    const cr = this.compiledRoutes[item.frontId];
+    const cr = this.roadOf(item.frontId);
     const startPt = feeder[0] ?? (cr.pts[direction === 1 ? 0 : Math.max(0, cr.pts.length - 1)] ?? { x: 0, y: 0 });
     const nextPt = feeder[1] ?? startPt;
     const dx = nextPt.x - startPt.x;
@@ -769,6 +752,24 @@ export class GroundWarSystem {
     if (this.clockS >= this.settleBridgesAtS) {
       this.settleBridgesAtS = this.clockS + 3;
       for (const g of ground) if (g.bridge && Math.hypot(g.pos.x - observerPos.x, g.pos.y - observerPos.y) < 45_000) settleBridge(g, groundAt);
+      // An islet that the far map does not show: an anchored ship on it lies beside it instead, unless the player is close enough to see it move.
+      for (const g of ground) {
+        if (g.type.kind !== 'ship' || !g.anchored || g.destroyed || g.amphibShuttle || groundAt(g.pos.x, g.pos.y) <= 0.3) continue;
+        if (Math.hypot(g.pos.x - observerPos.x, g.pos.y - observerPos.y) < 6_000) continue;
+        for (let i = 0; i < 64; i++) {
+          const r = 200 + 200 * Math.floor(i / 8);
+          const x = g.pos.x + Math.cos((i * Math.PI) / 4) * r;
+          const y = g.pos.y + Math.sin((i * Math.PI) / 4) * r;
+          if (groundAt(x, y) <= 0.1) { g.pos.x = x; g.pos.y = y; break; }
+        }
+      }
+      // The ground is known better close to the player than far away, so what stands still is set on it again now and then.
+      for (const g of ground) {
+        if (g.destroyed || g.moving || g.swimming || g.type.kind === 'ship' || g.scoot?.active || !(g.mobile || g.roadTrack || g.type.id === 'nato-radome')) continue;
+        const h = groundAt(g.pos.x, g.pos.y);
+        if (g.roadTrack && this.bridgeHeight(g.roadTrack.routeId, g.roadTrack.distM, h, groundAt) !== null) continue;
+        g.pos.z = Math.max(0, h);
+      }
     }
 
     // 1. Live Ground Forces, Amphibious Landing Craft Shuttles & Underway Ships
@@ -811,7 +812,7 @@ export class GroundWarSystem {
     }
 
     // Identify any frontline Soviet armour column actively engaged within 3.4 km of live NATO ground defenders (legacy fallback + arty cue)
-    const engagedFronts = new Set<'north' | 'south'>();
+    const engagedFronts = new Set<string>();
     if (this.hostilitiesOpen && natoGround.length > 0) {
       for (const s of sovietCombatGround) {
         if (!s.mobile || !s.frontId || s.supplyShuttle) continue;
@@ -851,9 +852,9 @@ export class GroundWarSystem {
         const engageLimit = isArty && engagedFronts.has(tr.routeId) ? ARTY_ENGAGE_RADIUS_M : COMBAT_HALT_RADIUS_M;
         const rejoinLimit = isArty && engagedFronts.has(tr.routeId) ? ARTY_REJOIN_RADIUS_M : BATTLE_REJOIN_RADIUS_M;
 
-        if ((tr.mode === 'road-march' || tr.mode === 'rejoin-road' || tr.mode === 'evade-air') && nearestOpp && nearestD <= engageLimit) {
+        if (!gt.breakingAway && (tr.mode === 'road-march' || tr.mode === 'rejoin-road' || tr.mode === 'evade-air') && nearestOpp && nearestD <= engageLimit) {
           if ((tr.mode !== 'evade-air' || (tr.evadeTimerS ?? 0) <= 0) && !gt.swimming && !this.onCrossing(tr.routeId, tr.distM, 8)) {
-            const cr = this.compiledRoutes[tr.routeId];
+            const cr = this.roadOf(tr.routeId);
             const roadPt = projectOntoRoute(cr, gt.pos.x, gt.pos.y, tr.direction);
             const rightX = roadPt.uy;
             const rightY = -roadPt.ux;
@@ -869,7 +870,7 @@ export class GroundWarSystem {
             tr.offroadY = slot.y;
             gt.offroad = true;
           }
-        } else if ((tr.mode === 'deploy-battle' || tr.mode === 'in-battle') && (!nearestOpp || nearestD > rejoinLimit)) {
+        } else if ((tr.mode === 'deploy-battle' || tr.mode === 'in-battle') && (gt.breakingAway || !nearestOpp || nearestD > rejoinLimit)) {
           tr.mode = 'rejoin-road';
           tr.offroadX = undefined;
           tr.offroadY = undefined;
@@ -889,7 +890,7 @@ export class GroundWarSystem {
     for (const [convoyId, convoy] of supplyConvoys.entries()) {
       const lead = convoy[0]!;
       const sh = lead.supplyShuttle!;
-      const route = lead.frontId === 'north' ? this.routes.north : this.routes.south;
+      const route = this.routes[lead.frontId ?? ''] ?? [];
       if (route.length < 2) {
         haltedSupplyIds.add(convoyId);
         continue;
@@ -908,7 +909,7 @@ export class GroundWarSystem {
       }
       // Judge the turnaround by distance driven: the lane offset makes a re-projected position fall
       // just short on bends. Whichever truck is in front reaches the end first.
-      const totalM = this.compiledRoutes[lead.frontId === 'north' ? 'north' : 'south'].totalM;
+      const totalM = this.roadOf(lead.frontId ?? '').totalM;
       let pct = sh.direction === 1 ? -Infinity : Infinity;
       for (const u of convoy) {
         const uPct = u.roadTrack && totalM > 1e-3
@@ -951,7 +952,7 @@ export class GroundWarSystem {
       const sample = group[0]!;
       if (sample.supplyShuttle && haltedSupplyIds.has(sample.supplyShuttle.convoyId)) continue;
       const tr0 = sample.roadTrack!;
-      const cr = this.compiledRoutes[tr0.routeId];
+      const cr = this.roadOf(tr0.routeId);
       if (cr.totalM <= 1e-3) continue;
 
       // Sort front-most vehicle first along direction of travel
@@ -980,7 +981,7 @@ export class GroundWarSystem {
         }
         const tr = gt.roadTrack!;
         const water = swimmer
-          ? this.down[tr.routeId].find((c) => tr.distM > c.startM - BYPASS_LEAD_M && tr.distM < c.endM + BYPASS_LEAD_M)
+          ? (this.down[tr.routeId] ?? []).find((c) => tr.distM > c.startM - BYPASS_LEAD_M && tr.distM < c.endM + BYPASS_LEAD_M)
           : undefined;
         const afloat = Boolean(water && tr.distM > water.startM && tr.distM < water.endM && (tr.bypassM ?? 0) > BYPASS_M * 0.5);
         const roadMs = gt.type.faction === 'nato' ? speedMs : speedMs * ownPace(gt.uid) * this.roadPace(tr.routeId, tr.distM / cr.totalM);
@@ -1081,7 +1082,7 @@ export class GroundWarSystem {
           gt.anchored = true;
           sh.waitRemainingS = Math.max(0, sh.waitRemainingS - dt);
           if (sh.waitRemainingS <= 0) {
-            if (sh.leg === 'unloading' && this.sovietBeachQueue.length > 0 && this.feeders.southBeach.length >= 2) {
+            if (sh.leg === 'unloading' && this.sovietBeachQueue.length > 0) { // without a track from the beach they start where the road does
               const item = this.sovietBeachQueue.shift()!;
               this.spawnDisembarkedUnit(item, this.feeders.southBeach, 1, ground, groundAt);
               sovietCombatGround.push(ground[ground.length - 1]!);
@@ -1099,8 +1100,16 @@ export class GroundWarSystem {
           const dist = Math.hypot(dx, dy);
           if (dist > 1) gt.headingRad = Math.atan2(dx, dy);
           const stepD = Math.min(dist, sh.speedMs * dt);
-          const nx = dist > 1 ? gt.pos.x + (dx / dist) * stepD : gt.pos.x;
-          const ny = dist > 1 ? gt.pos.y + (dy / dist) * stepD : gt.pos.y;
+          // Round an islet, not over it.
+          if (dist > 800) {
+            const clear = [0, 30, -30, 60, -60, 90, -90].find((deg) => {
+              const a = gt.headingRad + (deg * Math.PI) / 180;
+              return groundAt(gt.pos.x + Math.sin(a) * 150, gt.pos.y + Math.cos(a) * 150) <= 0.12;
+            });
+            gt.headingRad += ((clear ?? 0) * Math.PI) / 180;
+          }
+          const nx = dist > 1 ? gt.pos.x + Math.sin(gt.headingRad) * stepD : gt.pos.x;
+          const ny = dist > 1 ? gt.pos.y + Math.cos(gt.headingRad) * stepD : gt.pos.y;
           const hitLand = sh.leg === 'to-beach' && groundAt(nx, ny) > 0.12;
           if (dist <= 180 || hitLand) {
             sh.leg = sh.leg === 'to-beach' ? 'unloading' : 'loading';
@@ -1116,21 +1125,13 @@ export class GroundWarSystem {
       }
 
       if (gt.type.kind === 'ship' && !gt.anchored) {
-        // Underway warship / Kiev carrier steams steadily along its heading (only over open water)
-        const speedMs = gt.speedMs ?? UNDERWAY_SHIP_SPEED_MS;
-        const nx = gt.pos.x + Math.sin(gt.headingRad) * speedMs * dt;
-        const ny = gt.pos.y + Math.cos(gt.headingRad) * speedMs * dt;
-        if (groundAt(nx, ny) <= 0.1) {
-          gt.pos.x = nx;
-          gt.pos.y = ny;
-          gt.pos.z = 0;
-        }
+        moveShip(gt, dt, groundAt);
         continue;
       }
 
       if (gt.roadTrack && !gt.scoot?.active && !gt.brokenDown) {
         const tr = gt.roadTrack;
-        const cr = this.compiledRoutes[tr.routeId];
+        const cr = this.roadOf(tr.routeId);
         if (tr.mode === 'disembarking') {
           const pts = tr.feederPts ?? [];
           let idx = tr.feederIdx ?? 0;
@@ -1304,7 +1305,7 @@ export class GroundWarSystem {
       if (gt.mobile && gt.frontId && !gt.supplyShuttle && (gt.haltedRemainingS ?? 0) <= 0 && !gt.scoot?.active && !engagedFronts.has(gt.frontId)) {
         let dir = formationBearings.get(gt.frontId);
         if (!dir) {
-          const route = gt.frontId === 'north' ? this.routes.north : this.routes.south;
+          const route = this.routes[gt.frontId ?? ''] ?? [];
           dir = routeAdvanceBearing(gt.pos.x, gt.pos.y, route);
           formationBearings.set(gt.frontId, dir);
         }
@@ -1328,7 +1329,7 @@ export class GroundWarSystem {
       if (convoy[0]!.roadTrack) continue;
       const lead = convoy[0]!;
       const sh = lead.supplyShuttle!;
-      const route = lead.frontId === 'north' ? this.routes.north : this.routes.south;
+      const route = this.routes[lead.frontId ?? ''] ?? [];
       if (route.length < 2) continue;
 
       if (sh.waitRemainingS > 0) {
@@ -1436,8 +1437,8 @@ export class GroundWarSystem {
               const shiftY = (dy / len) * 24 + (dx / len) * 42 * side;
               const cx = s.pos.x + shiftX;
               const cy = s.pos.y + shiftY;
-              const acrossRiver = !canSwim(s.type.id) && this.down[s.roadTrack.routeId].length > 0
-                && this.bankLimit(s.roadTrack, projectOntoRoute(this.compiledRoutes[s.roadTrack.routeId], cx, cy).distM) !== null;
+              const acrossRiver = !canSwim(s.type.id) && (this.down[s.roadTrack.routeId] ?? []).length > 0
+                && this.bankLimit(s.roadTrack, projectOntoRoute(this.roadOf(s.roadTrack.routeId), cx, cy).distM) !== null;
               if (!acrossRiver && isDryFlatSpot(cx, cy, groundAt, groundAt(s.pos.x, s.pos.y) > 0.25)) {
                 s.roadTrack.offroadX = cx;
                 s.roadTrack.offroadY = cy;

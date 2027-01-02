@@ -627,8 +627,7 @@ export class HeadUpDisplay {
       text(ctx, flash ? 'LASER 1688' : 'LSR ON', 70, H - 186, 'left');
     }
     if (b.masterMode === 'ag' && b.agMissile) {
-      const shortAgm = b.agMissile.id === 'sea-eagle' ? 'SEA EAGLE' : b.agMissile.id === 'alarm' ? 'ALARM' : b.agMissile.id === 'agm-65d' ? 'MAVERICK' : b.agMissile.name.toUpperCase();
-      text(ctx, `${shortAgm} ${b.agMissile.count}`, W - 70, H - 122, 'right');
+      text(ctx, `${b.agMissile.hud} ${b.agMissile.count}`, W - 70, H - 122, 'right');
       const agZone = c.dlz?.zone;
       const agStatus = b.agMissile.locked
         ? (agZone === 'ne' ? 'LOCK · IN NEZ' : c.dlz?.inRange ? 'LOCK · IN RNG' : 'LOCK · SHOOT')

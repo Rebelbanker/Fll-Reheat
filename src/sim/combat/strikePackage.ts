@@ -1,5 +1,7 @@
 import type { Rng } from '../battle/rng';
 import type { Vec3 } from '../vec';
+import { registeredWeapon, standardLoads } from '../weaponRegistry';
+import { weaponCall } from '../weapons';
 import type { Engagement } from './engagement';
 
 // Pure, deterministic Falcon 4.0–style Coordinated Multi-Flight Strike Package & Time-On-Target (TOT) Director.
@@ -191,6 +193,7 @@ export class StrikePackageDirector {
           t.team === 'blue'
           && !t.down
           && !t.fall
+          && !t.calledDead
           && !(t.damage?.destroyed ?? false)
           && Boolean(t.sead)
           && (!seadPrefix || t.data.name.toUpperCase().startsWith(seadPrefix)),
@@ -220,14 +223,16 @@ export class StrikePackageDirector {
         });
       }
 
+      const radarHunter = registeredWeapon(standardLoads().antiRadiation);
+      const missile = radarHunter ? weaponCall(radarHunter) : 'missile';
       if (!this.seadMagnumFired && totalLaunched > 0) {
         this.seadMagnumFired = true;
         this.seadPhase = 'MAGNUM';
         const tgtPhrase = lastTargetName ?? 'hostile SAM emitters';
         callouts.push({
           callsign: seadLead,
-          text: `${seadLead}, MAGNUM! BAe ALARM away on ${tgtPhrase}!`,
-          spoken: `${seadLead}, Magnum! Alarm away on ${tgtPhrase}!`,
+          text: `${seadLead}, MAGNUM! ${missile} away on ${tgtPhrase}!`,
+          spoken: `${seadLead}, Magnum! ${missile} away on ${tgtPhrase}!`,
           priority: 'urgent',
         });
       }
@@ -238,8 +243,8 @@ export class StrikePackageDirector {
         if (totalLaunched > 0) {
           callouts.push({
             callsign: seadLead,
-            text: `${seadLead} Winchester ALARM, egressing west!`,
-            spoken: `${seadLead}, Winchester Alarm, egressing west!`,
+            text: `${seadLead} Winchester ${missile}, egressing west!`,
+            spoken: `${seadLead}, Winchester ${missile}, egressing west!`,
             priority: 'normal',
           });
         } else {

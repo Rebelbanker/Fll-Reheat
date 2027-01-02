@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "KL06",
+  "name": "Furnace Creek Airport",
+  "iata": "DTH",
+  "referencePoint": {
+    "lat": 36.46053,
+    "lon": -116.879841,
+    "elevationM": 9.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 23,
+      "surface": "gravel",
+      "lit": true,
+      "lengthM": 936,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 36.464548,
+          "lon": -116.881419,
+          "xM": -165551.2,
+          "yM": 26930.2,
+          "elevationM": 8.2
+        },
+        {
+          "id": "33",
+          "lat": 36.456513,
+          "lon": -116.878262,
+          "xM": -165285.3,
+          "yM": 26033.3,
+          "elevationM": 10.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

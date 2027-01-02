@@ -585,9 +585,9 @@
         "name": "tail-bumper",
         "kind": "skid",
         "attachM": [
-          -14,
+          -8.4,
           0,
-          0.9
+          1.4
         ],
         "freeLengthM": 0.45,
         "strokeM": 0.2,
@@ -605,47 +605,47 @@
       {
         "name": "nose",
         "posM": [
-          10.5,
+          14.5,
           0,
-          1.9
+          1.35
         ]
       },
       {
         "name": "left wingtip",
         "posM": [
-          -9.5,
-          -6,
-          0.4
+          -4.9,
+          -5.67,
+          0.47
         ]
       },
       {
         "name": "right wingtip",
         "posM": [
-          -9.5,
-          6,
-          0.4
+          -4.9,
+          5.67,
+          0.47
         ]
       },
       {
         "name": "left tailplane tip",
         "posM": [
-          -13,
-          -4.2,
-          1.15
+          -9.8,
+          -3.75,
+          1.12
         ]
       },
       {
         "name": "right tailplane tip",
         "posM": [
-          -13,
-          4.2,
-          1.15
+          -9.8,
+          3.75,
+          1.12
         ]
       },
       {
         "name": "fin",
         "posM": [
-          -14.3,
+          -10.9,
           0,
           -3.6
         ]
@@ -653,33 +653,33 @@
       {
         "name": "belly forward",
         "posM": [
-          4,
+          7,
           0,
-          2.4
+          2
         ]
       },
       {
         "name": "belly aft",
         "posM": [
-          -4,
+          -1,
           0,
-          2.45
+          2.07
         ]
       },
       {
         "name": "left nozzle",
         "posM": [
-          -13.9,
-          -1,
-          1.3
+          -9.1,
+          -0.6,
+          1.4
         ]
       },
       {
         "name": "right nozzle",
         "posM": [
-          -13.9,
-          1,
-          1.3
+          -9.1,
+          0.6,
+          1.4
         ]
       }
     ]
@@ -745,31 +745,31 @@
           ],
           "m2": [
             [
-              4.3,
-              3.1,
-              6.5,
-              80,
-              1.2,
-              3.8,
-              8.8
+              1.67,
+              2.38,
+              9.01,
+              84.1,
+              4.43,
+              6.53,
+              12.1
             ],
             [
-              12,
-              6.8,
-              2.9,
-              63,
-              2,
-              7.8,
-              13
+              2.78,
+              4.13,
+              12.2,
+              78.4,
+              12.3,
+              10.3,
+              13.2
             ],
             [
-              6.3,
-              4,
-              31,
-              70,
-              2.8,
-              3.4,
-              7.5
+              2.19,
+              3.2,
+              33.6,
+              74.1,
+              6.03,
+              6.33,
+              10
             ]
           ]
         },
@@ -791,31 +791,31 @@
           ],
           "m2": [
             [
-              4.3,
-              3.1,
-              6.5,
-              80,
-              1.2,
-              3.8,
-              8.8
+              1.64,
+              2.36,
+              9.23,
+              85.9,
+              4.52,
+              6.48,
+              12.1
             ],
             [
-              12,
-              6.8,
-              2.9,
-              63,
-              2,
-              7.8,
-              13
+              2.72,
+              4.09,
+              12.7,
+              80.4,
+              12.8,
+              10.3,
+              13.2
             ],
             [
-              6.3,
-              4,
-              31,
-              70,
-              2.8,
-              3.4,
-              7.5
+              2.15,
+              3.18,
+              34.3,
+              75.7,
+              6.15,
+              6.27,
+              9.95
             ]
           ]
         },
@@ -837,38 +837,46 @@
           ],
           "m2": [
             [
-              4.3,
-              3.1,
-              6.5,
-              80,
-              1.2,
-              3.8,
-              8.8
+              1.85,
+              2.92,
+              12.3,
+              113.9,
+              5.6,
+              7.04,
+              13.9
             ],
             [
-              12,
-              6.8,
-              2.9,
-              63,
-              2,
-              7.8,
-              13
+              3.03,
+              5.08,
+              17.2,
+              107.4,
+              16.8,
+              11.6,
+              14.7
             ],
             [
-              6.3,
-              4,
-              31,
-              70,
-              2.8,
-              3.4,
-              7.5
+              2.42,
+              3.92,
+              45.4,
+              100.4,
+              7.76,
+              6.77,
+              11.1
             ]
           ]
         }
       ],
       "gearDownM2": 3,
       "bayOpenM2": 15,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "s-duct-hidden",
+        "leadingEdgeSweepDeg": 60,
+        "canopy": "coated",
+        "fins": "single",
+        "skin": "metal",
+        "rotors": "none"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -903,12 +911,12 @@
         "kind": "sensor",
         "box": [
           [
-            8,
+            12.1,
             -0.7,
             -0.7
           ],
           [
-            12.1,
+            16.2,
             0.7,
             0.8
           ]
@@ -928,12 +936,12 @@
         "kind": "crew",
         "box": [
           [
-            3,
+            7.1,
             -0.8,
             -1.3
           ],
           [
-            8,
+            12.1,
             0.8,
             0.9
           ]
@@ -947,12 +955,12 @@
         "kind": "avionics",
         "box": [
           [
-            0.5,
+            4.6,
             -0.8,
             0.3
           ],
           [
-            3,
+            7.1,
             0.8,
             1.7
           ]
@@ -972,12 +980,12 @@
         "kind": "structure",
         "box": [
           [
-            0.5,
+            4.6,
             -0.9,
             -1.3
           ],
           [
-            8.5,
+            12.6,
             0.9,
             1.5
           ]
@@ -991,12 +999,12 @@
         "kind": "structure",
         "box": [
           [
-            -5,
+            -0.9,
             -0.9,
             -1.3
           ],
           [
-            0.5,
+            4.6,
             0.9,
             2.3
           ]
@@ -1010,12 +1018,12 @@
         "kind": "structure",
         "box": [
           [
-            -15,
+            -10.9,
             -1.6,
             -1.3
           ],
           [
-            -5,
+            -0.9,
             1.6,
             1.7
           ]
@@ -1029,12 +1037,12 @@
         "kind": "fuel",
         "box": [
           [
-            1.5,
+            5.6,
             -0.7,
             -0.3
           ],
           [
-            4,
+            8.1,
             0.7,
             1
           ]
@@ -1056,12 +1064,12 @@
         "kind": "fuel",
         "box": [
           [
-            -4,
+            0.1,
             -0.7,
             -1.1
           ],
           [
-            1.5,
+            5.6,
             0.7,
             0.9
           ]
@@ -1083,12 +1091,12 @@
         "kind": "fuel",
         "box": [
           [
-            -9,
+            -4.9,
             -0.6,
             -1.2
           ],
           [
-            -4,
+            0.1,
             0.6,
             -0.1
           ]
@@ -1110,12 +1118,12 @@
         "kind": "fuel",
         "box": [
           [
-            -9,
+            -4.9,
             -4.5,
             -0.3
           ],
           [
-            -4,
+            0.1,
             -1.5,
             0.3
           ]
@@ -1137,12 +1145,12 @@
         "kind": "fuel",
         "box": [
           [
-            -9,
+            -4.9,
             1.5,
             -0.3
           ],
           [
-            -4,
+            0.1,
             4.5,
             0.3
           ]
@@ -1164,12 +1172,12 @@
         "kind": "engine",
         "box": [
           [
-            -13.2,
+            -9.1,
             -1.35,
             0.1
           ],
           [
-            -4.2,
+            -0.1,
             -0.05,
             1.4
           ]
@@ -1186,12 +1194,12 @@
         "kind": "engine",
         "box": [
           [
-            -13.2,
+            -9.1,
             0.05,
             0.1
           ],
           [
-            -4.2,
+            -0.1,
             1.35,
             1.4
           ]
@@ -1208,12 +1216,12 @@
         "kind": "hydraulic",
         "box": [
           [
-            -9,
+            -4.9,
             -1,
             -0.9
           ],
           [
-            -5,
+            -0.9,
             -0.3,
             0
           ]
@@ -1233,12 +1241,12 @@
         "kind": "hydraulic",
         "box": [
           [
-            -9,
+            -4.9,
             0.3,
             -0.9
           ],
           [
-            -5,
+            -0.9,
             1,
             0
           ]
@@ -1258,12 +1266,12 @@
         "kind": "structure",
         "box": [
           [
-            -9.8,
+            -5.7,
             -3.3,
             -0.35
           ],
           [
-            -1.5,
+            2.6,
             -1,
             0.35
           ]
@@ -1285,12 +1293,12 @@
         "kind": "structure",
         "box": [
           [
-            -10.5,
+            -6.4,
             -5.7,
             -0.3
           ],
           [
-            -5,
+            -0.9,
             -3.3,
             0.3
           ]
@@ -1312,12 +1320,12 @@
         "kind": "structure",
         "box": [
           [
-            -9.8,
+            -5.7,
             1,
             -0.35
           ],
           [
-            -1.5,
+            2.6,
             3.3,
             0.35
           ]
@@ -1339,12 +1347,12 @@
         "kind": "structure",
         "box": [
           [
-            -10.5,
+            -6.4,
             3.3,
             -0.3
           ],
           [
-            -5,
+            -0.9,
             5.7,
             0.3
           ]
@@ -1366,12 +1374,12 @@
         "kind": "control",
         "box": [
           [
-            -15,
+            -10.9,
             -3.2,
             -0.4
           ],
           [
-            -11,
+            -6.9,
             -1.2,
             0.5
           ]
@@ -1395,12 +1403,12 @@
         "kind": "control",
         "box": [
           [
-            -15,
+            -10.9,
             1.2,
             -0.4
           ],
           [
-            -11,
+            -6.9,
             3.2,
             0.5
           ]
@@ -1424,12 +1432,12 @@
         "kind": "control",
         "box": [
           [
-            -15,
+            -10.9,
             -0.25,
             -3.6
           ],
           [
-            -9,
+            -4.9,
             0.25,
             -1.2
           ]
@@ -1454,9 +1462,9 @@
         "cartridge": "mju-7",
         "count": 15,
         "posM": [
-          -11,
+          -6.9,
           -1,
-          1.7
+          1.75
         ],
         "ejectDir": [
           -0.5,
@@ -1472,9 +1480,9 @@
         "cartridge": "mju-7",
         "count": 15,
         "posM": [
-          -11,
+          -6.9,
           1,
-          1.7
+          1.75
         ],
         "ejectDir": [
           -0.5,
@@ -1490,9 +1498,9 @@
         "cartridge": "rr-170",
         "count": 30,
         "posM": [
-          -11.4,
+          -7.3,
           -0.8,
-          1.7
+          1.75
         ],
         "ejectDir": [
           -1,
@@ -1508,9 +1516,9 @@
         "cartridge": "rr-170",
         "count": 30,
         "posM": [
-          -11.4,
+          -7.3,
           0.8,
-          1.7
+          1.75
         ],
         "ejectDir": [
           -1,
@@ -1524,46 +1532,46 @@
   "visual": {
     "model": "tsr2.glb",
     "yawDeg": 180,
-    "noseToCgM": 12.1,
+    "noseToCgM": 16.2,
     "topAboveCgM": 3.6,
     "exhaustM": [
       [
-        -13.18,
+        -9.08,
         -0.6,
         0.745
       ],
       [
-        -13.18,
+        -9.08,
         0.6,
         0.745
       ]
     ],
-    "exhaustRadiusM": 0.68,
+    "exhaustRadiusM": 0.66,
     "cockpitEyeM": [
-      6.15,
+      10.82,
       0,
-      0.55
+      0.36
     ],
     "wingtipM": [
       [
-        -9.5,
-        -5.9,
-        0.4
+        -4.7,
+        -5.67,
+        0.47
       ],
       [
-        -9.5,
-        5.9,
-        0.4
+        -4.7,
+        5.67,
+        0.47
       ]
     ],
     "vaporConeM": {
       "fromM": [
-        -5.5,
+        -1.4,
         0,
         0.5
       ],
       "toM": [
-        -11.8,
+        -7.7,
         0,
         0.5
       ],
@@ -1571,7 +1579,7 @@
       "radiusToM": 2.3
     },
     "beaconDorsalM": 0.25,
-    "beaconVentralM": -2.43,
+    "beaconVentralM": -2.1,
     "procedural": {
       "archetype": "stacked-delta",
       "scheme": "raf-camo",
@@ -1778,7 +1786,7 @@
         "signatures.radar.*"
       ],
       "status": "estimated",
-      "note": "Computed by tools/rcs/rcs_po.py: physical optics (the method of the Naval Postgraduate School's POFACETS program) at 10 GHz on the supplied 3D model (119,998 triangles, 4,320 directions every 1.5 degrees round and 5 degrees up and down, each moved at random within its cell), summarised per table sector as 1.44 times the median (the average of a flickering echo, not ruled by rare mirror-like flashes), plus hand-set extras for what single-bounce physical optics misses: intakes 8 m2, exhausts 4 m2, cockpit 1 m2, corners 5 m2. Known limits: no multiple reflections, shadowing or edge diffraction, and a model made for looks. The S and VHF tables are copies (ordinary 1980s aircraft look about the same in every band). Gear-down and open-bay additions and the flicker angle are estimated. No published TSR-2 radar cross section exists to calibrate against, so this is an estimate (two significant figures at best)."
+      "note": "Fused PO hull + 6-scatterer synthesizer (tools/lab/rcs-bake.ts + tsr2-rcs-report.json): s-duct-hidden, 60 deg LE sweep, coated canopy, single tail."
     },
     {
       "fields": [

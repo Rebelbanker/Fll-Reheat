@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "cas": {
+    "passes": 2,
+    "attackSpeedMs": 230,
+    "ingressAltM": 300,
+    "runInDistM": 6000,
+    "releaseMinM": 1200,
+    "releaseMaxM": 2700,
+    "maxTurnDegS": 14,
+    "bombs": { "weapon": "bl755", "count": 4, "stick": 2, "gapS": 0.08, "runAglM": 240 }
+  },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "How a friendly TSR-2 bombs troops and vehicles: level, in sticks." }
+  ]
+}

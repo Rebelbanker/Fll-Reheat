@@ -29,48 +29,6 @@ export function decodeDetailHeights(bytes: Uint8Array, index: WorldIndex): Promi
   return decodeHeights(bytes, DETAIL_POSTS, DETAIL_POSTS, index);
 }
 
-/**
- * The texture the terrain shader reads, RGBA bytes, one texel per post, rows north first:
- *   R, G: the surface normal's east (x) and south (z) parts, mapped -1..1 -> 0..255 (the up part is rebuilt in the shader)
- *   B:    hollowness, 128 = flat or an even slope, above = a hollow or gully (water and shade collect), below = a ridge or knoll
- *   A:    255
- * Game axes: x east, y up, z south.
- */
-export function detailNormalMap(h: Float32Array, posts = DETAIL_POSTS, stepM = DETAIL_STEP_M): Uint8Array {
-  if (h.length !== posts * posts) throw new Error(`A detail height tile is the wrong size: expected ${posts * posts} posts, got ${h.length}.`);
-  const out = new Uint8Array(posts * posts * 4);
-  const invS2 = 1 / (stepM * stepM);
-  const last = posts - 1;
-  for (let j = 0; j < posts; j++) {
-    const jn = j > 0 ? j - 1 : j;
-    const js = j < last ? j + 1 : j;
-    const dzScale = 1 / ((js - jn) * stepM);
-    for (let i = 0; i < posts; i++) {
-      const iw = i > 0 ? i - 1 : i;
-      const ie = i < last ? i + 1 : i;
-      const c = h[j * posts + i]!;
-      const e = h[j * posts + ie]!;
-      const w = h[j * posts + iw]!;
-      const n = h[jn * posts + i]!;
-      const s = h[js * posts + i]!;
-      // Height rises to the east by dhdx and to the south by dhdz; the normal leans the other way.
-      const dhdx = (e - w) / ((ie - iw) * stepM);
-      const dhdz = (s - n) * dzScale;
-      const len = Math.hypot(dhdx, 1, dhdz);
-      const nx = -dhdx / len;
-      const nz = -dhdz / len;
-      // Laplacian of the height (at the rim the missing neighbour is the post itself, which is close enough for shading).
-      const lap = (e + w + n + s - 4 * c) * invS2;
-      const o = (j * posts + i) * 4;
-      out[o] = Math.round(Math.min(Math.max(nx * 0.5 + 0.5, 0), 1) * 255);
-      out[o + 1] = Math.round(Math.min(Math.max(nz * 0.5 + 0.5, 0), 1) * 255);
-      out[o + 2] = Math.round(Math.min(Math.max(128 + (lap / DETAIL_CURV_RANGE) * 127, 0), 255));
-      out[o + 3] = 255;
-    }
-  }
-  return out;
-}
-
 const _f32View = new Float32Array(1);
 const _u32View = new Uint32Array(_f32View.buffer);
 

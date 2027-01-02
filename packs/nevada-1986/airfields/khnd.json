@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "KHND",
+  "name": "Sky Harbor Airport, Henderson",
+  "iata": "HSH",
+  "referencePoint": {
+    "lat": 35.972988,
+    "lon": -115.13424,
+    "elevationM": 743.5
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17R/35L",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1979,
+      "ends": [
+        {
+          "id": "17R",
+          "lat": 35.980881,
+          "lon": -115.135324,
+          "xM": -9110.9,
+          "yM": -28314.6,
+          "elevationM": 730.1
+        },
+        {
+          "id": "35L",
+          "lat": 35.963045,
+          "lon": -115.135545,
+          "xM": -9132.9,
+          "yM": -30293.7,
+          "elevationM": 758.3
+        }
+      ]
+    },
+    {
+      "id": "17L/35R",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1523,
+      "ends": [
+        {
+          "id": "17L",
+          "lat": 35.980877,
+          "lon": -115.132962,
+          "xM": -8897.9,
+          "yM": -28315.3,
+          "elevationM": 732.1
+        },
+        {
+          "id": "35R",
+          "lat": 35.96715,
+          "lon": -115.13313,
+          "xM": -8914.6,
+          "yM": -29838.4,
+          "elevationM": 753.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

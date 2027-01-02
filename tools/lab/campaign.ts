@@ -1,5 +1,6 @@
 // Whole campaigns played by script, for balance: `npm run campaign-lab`.
 // Each pilot policy picks missions off the real tasking board and brings home a set number of kills.
+import '../../src/data/aircraft'; // the weapons, guns and missiles too
 import { advanceCampaignRest, generateMissions, liveCount, newCampaign, resolveCampaignTurn, bridgeAhead, type CampaignState, type GeneratedMission, type SortieReport } from '../../src/campaign/engine';
 import type { CampaignTempoId } from '../../src/campaign/theater';
 import { Rng } from '../../src/sim';

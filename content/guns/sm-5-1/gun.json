@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "sm-5-1",
+  "name": "SM-5-1",
+  "caliberMm": 100,
+  "antiAir": {
+    "kind": "dp-flak",
+    "muzzleVelMs": 900,
+    "maxRangeM": 10000,
+    "minRangeM": 800,
+    "maxAltM": 8500,
+    "radarGuided": true,
+    "salvoIntervalS": 1.8,
+    "burstDurationS": 6,
+    "cooldownS": 4,
+    "spreadRad": 0.028,
+    "flakRadiusM": 15,
+    "antiOrdnance": false,
+    "damagePoints": 25,
+    "maxSlewDegS": 18,
+    "trackRateDegS": 14,
+    "reactionTimeS": 14,
+    "acquireTimeS": 3,
+    "surpriseDelayS": 4.5
+  },
+  "shell": {
+    "totalMassKg": 15.6,
+    "explosiveKgTnt": 1.7,
+    "fragments": { "count": 550, "massG": 11, "speedMs": 1350 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: SPN-500 / Yakor-M2 Egg Cup, a 1950s electromechanical director."
+    }
+  ]
+}

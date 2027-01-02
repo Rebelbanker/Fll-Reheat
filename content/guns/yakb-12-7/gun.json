@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "yakb-12-7",
+  "name": "12.7mm YakB",
+  "caliberMm": 12.7,
+  "ground": { "armour": 0.03, "soft": 0.14 },
+  "provenance": [{ "fields": ["*"], "status": "estimated", "note": "The Mi-24V's four-barrel nose gun. Damage is an estimate." }]
+}

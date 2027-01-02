@@ -1,16 +1,87 @@
 import type { AircraftSpec, ProvenanceEntry, StoreSpec, Vec3Tuple } from './aircraft';
+import { addEmptyPylonRcs, addStoreRcs, createStoresRcsAccumulator, finalizeStoresRcsProfile } from './rcsModel';
 import type { SeekerSpec } from './sensors/seeker';
+import { ZERO_STORES_RCS, type StoresRcsProfile } from './signatures';
 import type { Table } from './tables';
 import { lookup } from './tables';
+import { allRegisteredLaunchers } from './weaponRegistry';
 
 // Weapons and the stores an aircraft carries: what each weapon is (content/weapons/<id>/weapon.json, checked by
 // content/schemas/weapon.schema.json) and what a loadout does to the aircraft that carries it: weight, drag, centre of gravity, inertia and
-// radar cross section. Plan: claude/WEAPONS-PLAN.md sections 5 and 7. Flying weapons (motors, guidance, fuzes, warheads) come in later builds;
-// their numbers are already in the files so the data has one home.
+// radar cross section. The code knows weapon classes, never a weapon by name: what one weapon does differently is in its file (ADR-138).
 
-export type WeaponClass = 'aam-ir' | 'aam-sarh' | 'bomb' | 'bomb-retarded' | 'lgb' | 'cluster' | 'agm-tv' | 'agm-arm' | 'ashm' | 'pod';
-export type StationKind = 'bay' | 'pylon' | 'wingtip' | 'cheek';
+export type WeaponClass = 'aam-ir' | 'aam-sarh' | 'bomb' | 'bomb-retarded' | 'lgb' | 'cluster' | 'agm-tv' | 'agm-arm' | 'ashm' | 'rocket' | 'pod';
+export type StationKind = 'bay' | 'pylon' | 'wingtip' | 'cheek' | 'rocket-pod';
+export type WeaponSide = 'nato' | 'soviet';
 
+/** Range (m) and angle within which a fighter pilot fires. Heat-seekers give the three quarters, radar missiles the base range. */
+export interface AiShotSpec {
+  rearRangeM?: number;
+  frontReheatRangeM?: number;
+  frontDryRangeM?: number;
+  maxOffNoseDeg?: number;
+  baseMaxRangeM?: number;
+  minRangeM?: number;
+  /** Closest shot when the reach cannot be worked out from the motor. */
+  blindMinRangeM?: number;
+}
+
+/** How the computer's pilots fly an attack with it. */
+export interface AiRunSpec {
+  minRangeM: number;
+  maxRangeM: number;
+  releaseRangeM: number;
+  approachAglM: number;
+  approachSpeedMs: number;
+  tfrApproach: boolean;
+  maxOffNoseDeg: number;
+  /** He stays low until this close (m). */
+  popUpRangeM?: number;
+  /** Bombs in one stick, and how far off to the side the sight may be (m). */
+  stick?: number;
+  sightCrossM?: number;
+}
+
+/** How a sea-skimming missile flies. Heights above the sea or ground, in metres. */
+export interface SeaSkimSpec {
+  cruiseM: number;
+  floorM: number;
+  terminalFloorM: number;
+  terminalRangeM: number;
+  /** It looks for another ship this far ahead when its own is gone. */
+  reacquireM: number;
+  /** A ship's close-in guns start on it here. */
+  gunDefenceRangeM: number;
+}
+
+/** How a missile that homes on radars flies. */
+export interface AntiRadiationSpec {
+  /** When its radar goes quiet it takes another this near to it. */
+  reacquireM: number;
+  loftBeyondM: number;
+  loftSlope: number;
+  loftMaxAltM: number;
+  /** Under its parachute it waits this long for the radar to come back. */
+  loiterS: number;
+  loiterSpeedMs: number;
+  loiterSinkMs: number;
+}
+
+/** The campaign's stock of it. Weapons with the same pool share one stock; exactly one of them gives the figures. */
+export interface WeaponSupplySpec {
+  pool: string;
+  label?: string;
+  /** Place in lists. */
+  order?: number;
+  start?: number;
+  /** For a squadron that gets no deliveries. */
+  warStock?: number;
+  airlift?: { cap: number; add: number };
+  /** So few left counts as running short. */
+  lowAt?: number;
+}
+
+/** One weapon. From `labels` on, a file may leave things out: content/weapons/class-defaults.json has the usual values for each class. */
 export interface WeaponSpec {
   schemaVersion: 1;
   id: string;
@@ -28,7 +99,7 @@ export interface WeaponSpec {
     /** Average radar cross section of the store on the aircraft, X band, square metres. */
     rcsM2: number;
     /** Which 3D model draws it ('none' until a model exists). */
-    drawing: 'aim-9l' | 'bomb' | 'none';
+    drawing: 'sidewinder' | 'bomb' | 'none';
   };
   carriage: {
     stations: StationKind[];
@@ -53,8 +124,63 @@ export interface WeaponSpec {
   warhead?: { type: 'blast-frag' | 'continuous-rod' | 'expanding-rod' | 'blast'; totalMassKg: number; explosiveKgTnt: number; fragments: { count: number; massG: number; speedMs: number }; sprayHalfAngleDeg?: number; submunitions?: number };
   fuze?: { type: 'proximity-ir' | 'proximity-rf' | 'impact' | 'impact-delay'; armingS: number; proximityM?: number; delayS?: number };
   /** A dispenser for runways, let go module by module in one low pass: what one module holds. */
-  runwayDispenser?: { bomblets: number; bombletKg: number; mines: number };
+  runwayDispenser?: {
+    bomblets: number;
+    bombletKg: number;
+    mines: number;
+    /** Six modules empty themselves in this time, whatever the ripple is set to. */
+    sixEmptyInS: number;
+    /** Bomblets are thrown out to both sides, up to this fast (m/s). */
+    sideMs: number;
+    /** Their parachutes want a low drop: above the first height some fail, above the second nearly all do. */
+    surestBelowM: number;
+    failsAboveM: number;
+    /** Share that fail even from low down. */
+    duds: number;
+    /** How the computer's pilots fly the run: from how far out, and how low (m). */
+    runFromM: number;
+    runAglM: number;
+  };
   pod?: { gimbal: { azDeg: number; elMinDeg: number; elMaxDeg: number }; fovDeg: { wide: number; narrow: number }; laserRangeM: number; daylightOnly: boolean; ecmDb?: number };
+  labels?: {
+    /** At most seven letters, for the cockpit screens. */
+    tag?: string;
+    /** What a crew calls it. */
+    call?: string;
+    /** On the head-up display, when that differs. */
+    hud?: string;
+    /** In lists, when the full name is too long. */
+    short?: string;
+    /** The code word as it leaves. */
+    brevity?: string;
+  };
+  /** Whose aircraft can carry it. */
+  side?: WeaponSide;
+  /** Only for the test range. */
+  testOnly?: boolean;
+  supply?: WeaponSupplySpec;
+  /** When the player's crew may fire or designate for it. */
+  employment?: {
+    minRangeM?: number;
+    maxRangeM?: number;
+    designateRangeM?: number;
+    maxOffNoseDeg?: number;
+    /** Least share of infrared light that must get through the air. */
+    minIrClearness?: number;
+    /** Smoke hides the target beyond this before launch, and beyond the second in flight (m). */
+    smokeRangeM?: number;
+    smokeHoldRangeM?: number;
+  };
+  profile?: { seaSkim?: SeaSkimSpec; antiRadiation?: AntiRadiationSpec };
+  ai?: {
+    shot?: AiShotSpec;
+    run?: AiRunSpec;
+    /** How well it suits each kind of target (0: never); 'other' for the rest. */
+    targets?: Record<string, number>;
+    minShipLengthM?: number;
+  };
+  /** `model`: a .glb beside the weapon file. `shape`: one of the game's own drawings (src/render/weaponModels.ts), used until there is a model file. `motor`: content/fx/missile-motors.json. */
+  looks?: { model?: string; shape?: string; motor?: string; rail?: string };
   /** The original numbers when a weapon was converted from a Strike Fighters 2 mod (kept so the conversion can be redone). */
   sf2?: Record<string, number | string>;
   provenance: ProvenanceEntry[];
@@ -72,7 +198,15 @@ export interface StationSpec {
   /** A pylon that is fitted only when something hangs on it: its own weight and drag. 0 for bays and built-in rails. */
   pylonMassKg: number;
   pylonDragAreaM2: number;
-  /** Optional F-111-style BRU-3/A Multiple Ejection Rack (MER) max store count on this pylon (up to 6). */
+  /** Limits beyond weight, as in Strike Fighters 2's station entries. Left out: no limit. */
+  lengthLimitM?: number;
+  diameterLimitM?: number;
+  allowedClasses?: WeaponClass[];
+  /** Whose weapons fit. */
+  attachment?: WeaponSide[];
+  /** Racks (content/launchers/) that fit here. Left out: any. */
+  racks?: string[];
+  /** Most stores on a rack on this pylon (up to 6). */
   merMaxCount?: number;
   /** Optional total structural weight rating (kg) when carrying a multi-store MER/TER rack. */
   merMaxKg?: number;
@@ -106,6 +240,7 @@ export interface CarriedStore {
   rackIndex?: number;
   /** Total initial slots on this MER/TER rack (2, 3, 4, or 6). */
   rackSize?: number;
+  rack?: LauncherSpec;
 }
 
 /** What the stores do to the aircraft, in the flight model's terms. */
@@ -120,8 +255,10 @@ export interface StoresEffect {
   dragAreaM2: number;
   /** Drag-area-weighted position sum [0, sum(dA * y), sum(dA * z)] (m3) for asymmetric drag yaw & belly pitch moments. */
   dragMomentM3?: { x: number; y: number; z: number };
-  /** Extra X-band radar cross section from external stores and pylons, square metres. */
+  /** Extra X-band frontal radar cross section from external stores and pylons, square metres. */
   rcsM2: number;
+  /** Aspect- and band-dependent directional RCS profile for external stores, racks, and wing shadowing. */
+  rcsProfile?: StoresRcsProfile;
   /** The stores, for drawing and for the HUD. */
   stores: CarriedStore[];
 }
@@ -133,6 +270,7 @@ export const NO_STORES: StoresEffect = {
   dragAreaM2: 0,
   dragMomentM3: { x: 0, y: 0, z: 0 },
   rcsM2: 0,
+  rcsProfile: ZERO_STORES_RCS,
   stores: [],
 };
 
@@ -162,6 +300,7 @@ export const storeDragFactor = (mach: number): number => lookup(STORE_DRAG_MACH,
  */
 export const STATION_DRAG_INTERFERENCE: Record<StationKind, number> = {
   bay: 0,
+  'rocket-pod': 0,
   wingtip: 1.0,
   cheek: 1.15,
   pylon: 1.35,
@@ -169,32 +308,59 @@ export const STATION_DRAG_INTERFERENCE: Record<StationKind, number> = {
 
 /** Rough radar cross section of a fitted pylon, X band, square metres (estimated). */
 const PYLON_RCS_M2 = 0.3;
-/** F-111 BRU-3/A Multiple Ejection Rack (MER) beam mass (kg) and low-Mach parasitic drag area (m2). */
-export const MER_BEAM_MASS_KG = 100;
-export const MER_BEAM_DRAG_M2 = 0.055;
 /** Tandem/clustered wake shielding multiplier for additional stores (slots 1..5) on a MER/TER rack. */
 const MER_EXTRA_STORE_DRAG_SCALE = 0.78;
 
 export class LoadoutError extends Error {}
 
-/**
- * Maximum physically legal store count on `station` for `weapon` using an F-111-style BRU-3/A MER / TER.
- * Returns 1 for non-MER stations, pods, wingtips, bays, and oversized 4 m anti-ship missiles (Sea Eagle).
- */
+/** A rack that holds several stores on one pylon (content/launchers/<id>/launcher.json). */
+export interface LauncherSpec {
+  schemaVersion: 1;
+  id: string;
+  name: string;
+  /** In station names: "TER". */
+  label: string;
+  kind: 'rack';
+  massKg: number;
+  dragAreaM2: number;
+  /** For each number of stores, where each hangs: [forward, right, down] metres from the pylon's own place. */
+  slotsM: Record<string, Vec3Tuple[]>;
+  /** Length of the drawn beam for each number of stores. */
+  beamLengthM?: Record<string, number>;
+  maxStoreKg?: number;
+  maxStoreLengthM?: number;
+  allowedClasses: WeaponClass[];
+  /** A mod's rack: it hangs only on stations whose "racks" name it, so that a mod never changes the loads of other aircraft. */
+  onlyWhereNamed?: boolean;
+  looks?: { model?: string };
+  provenance: ProvenanceEntry[];
+}
+
+/** Can this weapon hang on this station at all? */
+export function stationAccepts(st: StationSpec, w: WeaponSpec): boolean {
+  return w.carriage.stations.includes(st.kind)
+    && w.physical.massKg <= st.maxKg
+    && w.physical.lengthM <= (st.lengthLimitM ?? Infinity)
+    && w.physical.diameterM <= (st.diameterLimitM ?? Infinity)
+    && (!st.allowedClasses || st.allowedClasses.includes(w.class))
+    && (!st.attachment || !w.side || st.attachment.includes(w.side));
+}
+
+/** The rack for `count` of this weapon on this station, or null. */
+export function rackFor(station: StationSpec, weapon: WeaponSpec, count: number): LauncherSpec | null {
+  if (station.kind !== 'pylon' || count > (station.merMaxCount ?? 1) || !weapon.carriage.stations.includes('pylon')) return null;
+  const unitKg = weapon.physical.massKg + Math.round(weapon.carriage.launcherMassKg * 0.5);
+  for (const r of allRegisteredLaunchers()) {
+    if (!r.slotsM[count] || (station.racks ? !station.racks.includes(r.id) : r.onlyWhereNamed) || !r.allowedClasses.includes(weapon.class)) continue;
+    if (weapon.physical.massKg > (r.maxStoreKg ?? Infinity) || weapon.physical.lengthM > (r.maxStoreLengthM ?? Infinity)) continue;
+    if (r.massKg + count * unitKg <= (station.merMaxKg ?? station.maxKg)) return r;
+  }
+  return null;
+}
+
+/** Most of this weapon that one station can hold, on the racks there are. */
 export function maxRackCountFor(station: StationSpec, weapon: WeaponSpec): number {
-  if (station.kind !== 'pylon') return 1;
-  const cap = station.merMaxCount ?? 1;
-  if (cap <= 1) return 1;
-  if (!weapon.carriage.stations.includes('pylon')) return 1;
-  // Never multi-rack targeting/ECM pods, wingtip/AAM rails, or giant 4+ metre Sea Eagle anti-ship missiles
-  if (weapon.class === 'pod' || weapon.class === 'ashm' || weapon.class === 'aam-ir' || weapon.class === 'aam-sarh') return 1;
-  const maxTotalKg = station.merMaxKg ?? station.maxKg;
-  const unitKg = weapon.physical.massKg + (weapon.carriage.launcherMassKg > 0 ? Math.round(weapon.carriage.launcherMassKg * 0.5) : 0);
-  const byMass = Math.floor(Math.max(0, maxTotalKg - MER_BEAM_MASS_KG) / Math.max(1, unitKg));
-  // Compact stores (<= 300 kg, e.g. AGM-65D Maverick, BL755, ALARM) fit up to 6 on a BRU-3/A MER;
-  // heavy 1000 lb bombs / LGBs fit up to 3 on a TER (or 4 on heavy inner pylons)
-  const bySize = weapon.physical.massKg <= 300 && weapon.physical.lengthM <= 3.1 ? 6 : 3;
-  return Math.max(1, Math.min(cap, bySize, byMass));
+  return rackCountUpTo(station, weapon, Infinity);
 }
 
 /** Valid MER/TER rack count choices for UI selectors (e.g. [1, 2, 3, 6] for 6-slot Mavericks, [1, 2, 3] for 1000 lb bombs). */
@@ -203,45 +369,13 @@ export function allowedRackCountsFor(station: StationSpec, weapon: WeaponSpec): 
   if (maxN <= 1) return [1];
   const presets = [1, 2, 3, 4, 6].filter((n) => n <= maxN);
   if (!presets.includes(maxN)) presets.push(maxN);
-  return presets;
+  return presets.filter((n) => n === 1 || rackFor(station, weapon, n));
 }
 
-/** Physical [forward, right, down] local metre offsets around a pylon center for an F-111 BRU-3/A MER / TER.
- *  Cantilevered forward beneath the wing leading edge so heavy 4×/6× racks keep ground CG well ahead of the main gear
- *  and leave the trailing-edge blown flaps unobstructed (just like an F-111 BRU-3/A installation). */
-function merSlotOffsets(count: number): Vec3Tuple[] {
-  if (count === 2) {
-    return [
-      [0.35, -0.34, 0.12],
-      [0.35, 0.34, 0.12],
-    ];
-  }
-  if (count === 3) {
-    // Classic TER inverted-Y cluster (left shoulder, bottom center, right shoulder), shifted forward onto the main spar
-    return [
-      [0.35, -0.38, 0.10],
-      [0.35, 0, 0.46],
-      [0.35, 0.38, 0.10],
-    ];
-  }
-  if (count === 4) {
-    return [
-      [1.97, -0.36, 0.12],
-      [1.97, 0.36, 0.12],
-      [-0.47, -0.36, 0.12],
-      [-0.47, 0.36, 0.12],
-    ];
-  }
-  // 5 or 6: forward-cantilevered F-111 BRU-3/A tandem 2×3 Multiple Ejection Rack (+0.85 m forward bias, 2.60 m row spacing)
-  const six: Vec3Tuple[] = [
-    [2.15, -0.38, 0.10],
-    [2.15, 0, 0.46],
-    [2.15, 0.38, 0.10],
-    [-0.45, -0.38, 0.10],
-    [-0.45, 0, 0.46],
-    [-0.45, 0.38, 0.10],
-  ];
-  return six.slice(0, count);
+/** The most of this weapon, up to `wanted`, that some rack holds here: a rack for four may have no places for three. */
+export function rackCountUpTo(station: StationSpec, weapon: WeaponSpec, wanted: number): number {
+  for (let n = Math.min(wanted, station.merMaxCount ?? 1); n > 1; n--) if (rackFor(station, weapon, n)) return n;
+  return 1;
 }
 
 /** Turn a loadout into the stores it puts on which stations, expanding F-111 MER/TER multi-rack entries cleanly. */
@@ -259,26 +393,24 @@ export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], we
     const count = rawCount ?? 1;
     if (count <= 1) {
       if (w.physical.massKg > st.maxKg) throw new LoadoutError(`Loadout "${loadout.id}": a ${w.name} (${w.physical.massKg} kg) is too heavy for station "${station}" (${st.maxKg} kg).`);
+      if (!stationAccepts(st, w)) throw new LoadoutError(`Loadout "${loadout.id}": a ${w.name} does not fit station "${station}" (its length, diameter, class or attachment).`);
       out.push({ station: st, weapon: w });
     } else {
-      const maxN = maxRackCountFor(st, w);
-      if (count > maxN) {
-        throw new LoadoutError(`Loadout "${loadout.id}": ${count}× ${w.name} exceeds MER/TER capacity (${maxN}×) on station "${station}".`);
+      const rack = rackFor(st, w, count);
+      if (!rack) {
+        throw new LoadoutError(`Loadout "${loadout.id}": ${count}× ${w.name} exceeds the rack's capacity (${maxRackCountFor(st, w)}×) on station "${station}".`);
       }
-      const offsets = merSlotOffsets(count);
-      const isMer = count >= 4;
-      const beamMass = isMer ? MER_BEAM_MASS_KG : Math.round(MER_BEAM_MASS_KG * 0.65);
-      const beamDrag = isMer ? MER_BEAM_DRAG_M2 : MER_BEAM_DRAG_M2 * 0.68;
+      const offsets = rack.slotsM[count]!;
       for (let i = 0; i < count; i++) {
         const off = offsets[i]!;
         const slotStation: StationSpec = {
           ...st,
           id: `${st.id}#${i + 1}`,
-          name: `${st.name} (${isMer ? 'MER' : 'TER'} #${i + 1})`,
+          name: `${st.name} (${rack.label} #${i + 1})`,
           posM: [st.posM[0] + off[0], st.posM[1] + off[1], st.posM[2] + off[2]],
           // Only slot 0 owns the wing pylon + MER/TER rack beam mass/drag so they are counted once and retained when empty
-          pylonMassKg: i === 0 ? st.pylonMassKg + beamMass : 0,
-          pylonDragAreaM2: i === 0 ? st.pylonDragAreaM2 + beamDrag : 0,
+          pylonMassKg: i === 0 ? st.pylonMassKg + rack.massKg : 0,
+          pylonDragAreaM2: i === 0 ? st.pylonDragAreaM2 + rack.dragAreaM2 : 0,
         };
         out.push({
           station: slotStation,
@@ -286,6 +418,7 @@ export function resolveLoadout(loadout: LoadoutSpec, stations: StationSpec[], we
           rackGroupId: st.id,
           rackIndex: i,
           rackSize: count,
+          rack,
         });
       }
     }
@@ -317,8 +450,10 @@ export function storesEffect(
     dragAreaM2: 0,
     dragMomentM3: { x: 0, y: 0, z: 0 },
     rcsM2: 0,
+    rcsProfile: ZERO_STORES_RCS,
     stores,
   };
+  const rcsAcc = createStoresRcsAccumulator();
   const occupiedIds = new Set<string>();
   const addMassAt = (m: number, posM: Vec3Tuple): void => {
     if (m <= 0) return;
@@ -352,7 +487,7 @@ export function storesEffect(
       const storeDrag = (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2 * 0.5) * clusterScale;
       const rawSingleDrag = (c.rackSize && c.rackSize > 1) ? storeDrag : (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2);
       addDragAt((rawSingleDrag + station.pylonDragAreaM2) * kInt, station.posM);
-      e.rcsM2 += weapon.physical.rcsM2 * clusterScale + (station.pylonMassKg > 0 ? PYLON_RCS_M2 : 0);
+      addStoreRcs(rcsAcc, weapon, station, c.rackSize ?? 1, c.rackIndex ?? 0);
     } else if (bayDoors > 0) {
       e.dragAreaM2 += (weapon.physical.carriageDragAreaM2 + weapon.carriage.launcherDragAreaM2) * bayDoors;
     }
@@ -366,10 +501,12 @@ export function storesEffect(
       if (st.pylonDragAreaM2 > 0) {
         addDragAt(st.pylonDragAreaM2 * STATION_DRAG_INTERFERENCE[st.kind], st.posM);
       }
-      if (st.pylonMassKg > 0) e.rcsM2 += PYLON_RCS_M2;
+      addEmptyPylonRcs(rcsAcc, st);
     }
   }
 
+  e.rcsProfile = finalizeStoresRcsProfile(rcsAcc);
+  e.rcsM2 = e.rcsProfile.frontalM2;
   if (bayDoors > 0) e.dragAreaM2 += BAY_DOOR_DRAG_M2 * bayDoors;
   return e;
 }
@@ -380,26 +517,51 @@ export function cgOffset(e: StoresEffect, totalMassKg: number): { x: number; y: 
   return { x: e.momentKgM.x / m, y: e.momentKgM.y / m, z: e.momentKgM.z / m };
 }
 
-const GLB_WEAPON_IDS = new Set(['mc-1000', 'agm-65d', 'sea-eagle', 'sky-shadow', 'tiald']);
+/** The rack's beam and pylon as drawn with its first store. */
+function rackShape(c: CarriedStore): StoreSpec['rack'] {
+  const slots = c.rackIndex === 0 ? c.rack?.slotsM[c.rackSize ?? 0] : undefined;
+  if (!slots) return undefined;
+  const length = Math.abs(slots[0]![0] - slots[slots.length - 1]![0]);
+  return { sideM: -slots[0]![1], forwardM: slots[0]![0], rowGapM: length, beamLengthM: c.rack!.beamLengthM?.[slots.length] ?? length + 1.25 };
+}
 
-/** The stores that have a 3D model (procedural Sidewinder/bomb or ported SF2 .glb weapon/pod), as the renderer wants them. */
+/** Which rack a store hangs on and where: [forward, right, down] from the station, and the middle of the rack's rows. */
+function rackSlot(c: CarriedStore): StoreSpec['slot'] {
+  const slots = c.rack?.slotsM[c.rackSize ?? 0];
+  const at = slots?.[c.rackIndex ?? 0];
+  if (!slots || !at) return undefined;
+  return { rackId: c.rack!.id, atM: at, midM: (Math.min(...slots.map((s) => s[0])) + Math.max(...slots.map((s) => s[0]))) / 2 };
+}
+
+/** The stores that can be drawn, as the renderer wants them. */
 export function storesToDraw(stores: CarriedStore[]): StoreSpec[] {
   return stores
-    .filter((c) => c.weapon.physical.drawing === 'aim-9l' || c.weapon.physical.drawing === 'bomb' || GLB_WEAPON_IDS.has(c.weapon.id))
+    .filter((c) => c.weapon.physical.drawing !== 'none' || c.weapon.looks?.shape || c.weapon.looks?.model)
     .map((c) => ({
       name: `${c.station.name} ${c.weapon.name}`,
       weaponId: c.weapon.id,
-      type: c.weapon.physical.drawing === 'aim-9l' ? 'aim-9l' : 'bomb',
+      shape: c.weapon.looks?.shape,
+      type: c.weapon.physical.drawing === 'bomb' || c.weapon.physical.drawing === 'none' ? 'bomb' : 'sidewinder',
       mountM: c.station.posM,
+      station: c.station.id,
       inBay: c.station.kind === 'bay',
       lengthM: c.weapon.physical.lengthM,
       diameterM: c.weapon.physical.diameterM,
       retarded: c.weapon.class === 'bomb-retarded',
-      merBeam: Boolean(c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) === 0),
-      merRackSize: c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) === 0 ? c.rackSize : undefined,
+      rack: rackShape(c),
+      slot: rackSlot(c),
+      rail: c.weapon.looks?.rail,
       suppressPylon: Boolean(c.rackSize && c.rackSize > 1 && (c.rackIndex ?? 0) > 0),
     }));
 }
+
+/** At most seven letters for the cockpit screens. */
+export const weaponTag = (w: WeaponSpec): string => w.labels?.tag ?? w.name.slice(0, 7).toUpperCase();
+/** What a crew calls it. */
+export const weaponCall = (w: WeaponSpec): string => w.labels?.call ?? w.name;
+/** On the head-up display. */
+export const hudName = (w: WeaponSpec): string => w.labels?.hud ?? weaponTag(w).toUpperCase();
+export const weaponShortName = (w: WeaponSpec): string => w.labels?.short ?? weaponCall(w);
 
 /** The loadout with this id, or the aircraft's first (default) one when the id is unknown or the loadout is not flyable yet. */
 export function pickLoadout(spec: AircraftSpec, id: string | null | undefined): LoadoutSpec | null {

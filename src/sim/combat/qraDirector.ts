@@ -3,7 +3,7 @@ import type { AircraftSpec } from '../aircraft';
 import { registeredAircraftSpec } from '../aircraftRegistry';
 import type { CountermeasureFit } from '../countermeasures';
 import { QRA_VISUAL_SCRAMBLE_RANGE_M } from '../ai/runwayOps';
-import { DEG, type Vec3 } from '../vec';
+import { type Vec3 } from '../vec';
 import { runwayFrame, type RunwaySpec } from '../world';
 import { targetDataFromAircraft } from './aiTraffic';
 import type { Racetrack } from './targetFlight';
@@ -43,6 +43,8 @@ export interface QraBaseConfig {
   operational: boolean;
   weaponIdOverride?: string;
   reverse?: boolean;
+  /** Seconds this pair needs more than one whose crews sit ready in their jets. */
+  laterS?: number;
 }
 
 export interface QraAlertSnapshot {
@@ -70,7 +72,8 @@ export interface QraScrambleSpawn {
   runwayLaunch?: {
     runway: RunwaySpec;
     airfieldId: string;
-    reverse: boolean;
+    /** Left out: into the wind. */
+    reverse?: boolean;
     releaseDelayS: number;
     alongM: number;
     offsetM: number;
@@ -135,7 +138,7 @@ export class QraDirector {
 
       const rw = runwayFrame(cfg.runway);
       const dirSign = cfg.reverse ? -1 : 1;
-      const baseAlong = cfg.apronOffsetM?.along ?? rw.length * (cfg.reverse ? 0.72 : 0.28);
+      const baseAlong = cfg.apronOffsetM?.along ?? rw.length * (cfg.reverse ? 0.72 : 0.28) + (cfg.laterS ? 100 * dirSign : 0);
       const baseAcross = cfg.apronOffsetM?.across ?? 115;
       const lx = -rw.uy * dirSign;
       const ly = rw.ux * dirSign;
@@ -156,7 +159,8 @@ export class QraDirector {
         parkedUids.push(uid);
         spawned.push({
           uid,
-          type: gt,
+          // Red may fly Western jets (campaigns with guests).
+          type: cfg.team === 'red' && gt.faction !== 'soviet' ? { ...gt, faction: 'soviet' } : gt,
           pos: { x, y, z },
           headingRad: stand ? (stand.hdg * Math.PI) / 180 : headingRad,
           damage: 0,
@@ -205,7 +209,7 @@ export class QraDirector {
         const raidNear = tracks.some((p) => Math.hypot(p.x - pair.centre.x, p.y - pair.centre.y) <= ALERT_RADIUS_M);
         if (raidNear) {
           pair.state = 'scrambling';
-          pair.remainingS = 45 + ctx.rng.next() * 45;
+          pair.remainingS = 45 + ctx.rng.next() * 45 + (pair.cfg.laterS ?? 0);
         }
         continue;
       }
@@ -265,7 +269,7 @@ export class QraDirector {
                 runwayLaunch: {
                   runway: pair.cfg.runway,
                   airfieldId: pair.cfg.airfieldId,
-                  reverse: Boolean(pair.cfg.reverse),
+                  reverse: pair.cfg.reverse,
                   releaseDelayS: k * 6,
                   alongM: k === 0 ? 90 : 45,
                   offsetM: k === 0 ? -9 : 9,

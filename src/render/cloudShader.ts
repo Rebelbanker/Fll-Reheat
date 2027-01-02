@@ -4,16 +4,19 @@ import {
 import { NodeMaterial } from 'three/webgpu';
 import {
   Break, Discard, Fn, If, Loop, abs, acos, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, clamp, dot, exp, float, floor,
-  fract, int, length, log2, max, min, mix, mod, normalize, outputStruct, positionLocal, pow, sin, smoothstep, sqrt, step, struct, texture,
-  uniform, vec2, vec3, vec4, viewZToPerspectiveDepth, viewportCoordinate, viewportUV,
+  fract, int, length, log2, max, min, mix, mod, normalize, outputStruct, positionLocal, pow, sin, smoothstep, sqrt, step, struct, texture, uniformTexture,
+  uniform, vec2, vec3, vec4, viewportCoordinate, viewportUV,
 } from 'three/tsl';
 import { CLOUD_LAYERS, CLOUD_SIGMA } from '../sim';
 import { atmoUniforms, evalAerialPerspectiveNode, evalSkyRadianceNode } from './tsl/atmosphereNodes';
+import { SKY_MIRROR_PARTS, SKY_MIRROR_W, skyMirrorDir, type SkyMirrorMaterial } from './skyMirror';
 import { cloudUnderlight } from './snowGlow';
 import { CIRRUS_STRETCH } from './weatherUniforms';
+import { renderScaleUniforms } from './tsl/renderScale';
 import { ignNode, tex3DSampleLod, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { marchStorms, stormTsl } from './tsl/stormNodes';
 import { wxLocalLayerNode, wxNoiseOrgNode, wxNoisePuffNode, wxOrganisationNode, wxSunVisNode, wxThickCovNode, wxTopPuffNode, wxTslUniforms } from './tsl/weatherNodes';
+import { depthOfViewZ } from './depthDir';
 
 export const CLOUD_DEPTH_SCALE = 150000;
 export const CLOUD_MAX_STEPS = 92;
@@ -172,6 +175,19 @@ export interface CloudMarchNodes {
  * and `dist` (transmittance-weighted distance normalised by CLOUD_DEPTH_SCALE).
  */
 export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Vector4>>): CloudMarchNodes {
+  return cloudMarch(uCloudCfg, false);
+}
+
+/** The same march for the picture of the sky that water mirrors (skyMirror.ts): the whole sky, seen from as far below the sea as the camera is above it. */
+export function createSkyMirrorMaterial(uCloudCfg: ReturnType<typeof uniform<Vector4>>): SkyMirrorMaterial {
+  const m = cloudMarch(uCloudCfg, true);
+  return { material: m.material, uCamAlt: m.uCamAlt, uBlend: m.uBlend };
+}
+
+function cloudMarch(uCloudCfg: ReturnType<typeof uniform<Vector4>>, mirror: boolean): CloudMarchNodes & { uBlend: ReturnType<typeof uniform<number>> } {
+  const uBlend = uniform(1);
+  // Size of one pixel at 1 m.
+  const pixelM: TslVal = mirror ? float((Math.PI * 2) / SKY_MIRROR_W) : wxTslUniforms.view.y;
   const uInvCurrVP = uniform(new Matrix4());
   const uFullSize = uniform(new Vector2(1280, 720));
   const uCloudParity = uniform(0);
@@ -180,20 +196,22 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
   const marchFn = Fn(() => {
     const rawPx = floor(viewportCoordinate.xy).toVar();
     const rowParity = mod(rawPx.y.add(uCloudParity), 2.0).toVar();
-    const fullX = rawPx.x.mul(2.0).add(rowParity).toVar();
+    const fullX = (mirror ? rawPx.x : rawPx.x.mul(2.0).add(rowParity)).toVar();
     const fullPx = vec2(fullX, rawPx.y).toVar();
     const fullUv = fullPx.add(0.5).div(max(uFullSize, vec2(2.0))).toVar();
     // viewportUV.y is 0 at top -> NDC y is +1 at top, -1 at bottom
     const ndc = vec2(fullUv.x.mul(2.0).sub(1.0), float(1.0).sub(fullUv.y.mul(2.0)));
     const relFar = uInvCurrVP.mul(vec4(ndc, 1.0, 1.0));
     const signW = relFar.w.greaterThanEqual(0.0).select(float(1.0), float(-1.0));
-    const dir = normalize(relFar.xyz.div(max(abs(relFar.w), 1e-5)).mul(signW)).toVar();
+    const dir = (mirror ? skyMirrorDir(fullPx.add(0.5)) : normalize(relFar.xyz.div(max(abs(relFar.w), 1e-5)).mul(signW))).toVar();
     const d = vec3(dir.x, dir.z.negate(), dir.y).toVar();
-    const camAlt = max(uCamAlt, 1.0);
+    const camAlt = mirror ? uCamAlt.negate() : max(uCamAlt, 1.0);
     const cosS = dot(d, wxTslUniforms.sun).toVar();
 
     const bnRaw = texSampleLod(wxTslUniforms.blueNoiseTex, fullPx.div(64.0), 0.0).r;
-    const bn = fract(bnRaw.add(wxTslUniforms.frame.mul(0.61803398875)));
+    // A part of the mirrored sky is drawn once in so many frames: its grain goes by its own turns, or it would hardly change from one to the next.
+    const turn = mirror ? floor(wxTslUniforms.frame.div(SKY_MIRROR_PARTS)) : wxTslUniforms.frame;
+    const bn = fract(bnRaw.add(turn.mul(0.61803398875)));
 
     // Ray-invariant scattering terms hoisted once per pixel out of the 68-step march loop.
     const sunUp = max(wxTslUniforms.sun.z, 0.03);
@@ -293,7 +311,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
           // numbers, so the picture does not jump when the wrapped origin passes from 1 back to 0.
           const drawn = vec2(cs.mul(relEn.x).add(sn.mul(relEn.y)).mul(CIRRUS_STRETCH), sn.negate().mul(relEn.x).add(cs.mul(relEn.y)));
           const baseUv = wxTslUniforms.detail0.element(i).add(drawn.div(13500.0));
-          const cFoot = max(t.mul(wxTslUniforms.view.y).mul(1.8), 120.0);
+          const cFoot = max(t.mul(pixelM).mul(1.8), 120.0);
           const cLod = clamp(log2(max(cFoot.div(13500.0 / 64.0), 1.0)), 0.0, 2.8);
           const warpSample = tex3DSampleLod(wxTslUniforms.shape3D, vec3(baseUv, float(0.18).add(wxTslUniforms.time.mul(0.0003))), cLod);
           const bend = warpSample.gb.sub(0.4).mul(vec2(0.10, 0.16));
@@ -339,7 +357,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
         steps: clamp(uCloudCfg.x.mul(1.05), 22.0, 64.0),
         shape3D: wxTslUniforms.shape3D,
         detail3D: wxTslUniforms.detail3D,
-        pixel: wxTslUniforms.view.y,
+        pixel: pixelM,
         time: wxTslUniforms.time as unknown as TslVal,
         sunDir: sunDir3,
         light: (relEn, alt, dist, tau, _dens, h, crease, rain, tall) => {
@@ -423,7 +441,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
             const cover = lp.x;
             const puff = lp.y;
             const rainShare = clamp(lp.w, 0.0, 1.0);
-            const foot = max(tm.mul(wxTslUniforms.view.y).mul(1.85), dt.mul(0.42));
+            const foot = max(tm.mul(pixelM).mul(1.85), dt.mul(0.42));
             const macroLod = clamp(log2(max(foot.div(cell.div(256.0)), 1.0)), 0.0, 4.5);
             const detailFade = float(1.0).sub(smoothstep(16000.0, 44000.0, tm)).mul(uCloudCfg.w);
 
@@ -637,7 +655,7 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
               const rp = relEn.add(windDir.mul(base.sub(alt).mul(0.28)));
               const lp = wxLocalLayerNode(i, rp);
               If(lp.w.greaterThan(0.02).and(lp.x.greaterThan(0.08)), () => {
-                const foot = max(tm.mul(wxTslUniforms.view.y).mul(1.85), dt.mul(0.42));
+                const foot = max(tm.mul(pixelM).mul(1.85), dt.mul(0.42));
                 const macroLod = clamp(log2(max(foot.div(m.x.div(256.0)), 1.0)), 0.0, 4.5);
                 const nMacro = wxNoisePuffNode(i, rp, macroLod, lp.y, lp.w);
                 const thr = float(0.78).sub(smoothstep(0.85, 1.0, lp.x));
@@ -826,6 +844,11 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
     // Spread of the distances over their mean: near 0 for a cloud seen from afar, 0.5 and more in rain or fog that starts at the camera.
     const tKm = tDepth.mul(1e-3);
     const spread = wSum.greaterThan(5e-5).select(sqrt(max(tSquares.div(max(wSum, 1e-5)).sub(tKm.mul(tKm)), 0.0)).div(max(tKm, 0.01)), float(0.0));
+    if (mirror) {
+      const sky = evalSkyRadianceNode(dir, uCamAlt, float(0.0));
+      // The sun itself is left to the water's own glitter.
+      return vec4(min(max(col, vec3(0.0)).add(sky.mul(float(1.0).sub(alpha))), vec3(3.0)), uBlend) as unknown as ReturnType<typeof CloudMrt>;
+    }
     return CloudMrt(
       vec4(max(col, vec3(0.0)), alpha),
       vec4(clamp(tDepth.div(CLOUD_DEPTH_SCALE), 0.0, 1.0), alpha, clamp(spread, 0.0, 1.0), 1.0),
@@ -838,10 +861,14 @@ export function createCloudMarchMaterial(uCloudCfg: ReturnType<typeof uniform<Ve
   mat.depthWrite = false;
   mat.depthTest = false;
   mat.fog = false;
+  if (mirror) {
+    mat.fragmentNode = marchFn() as unknown as ReturnType<typeof vec4>;
+    return { material: mat, uInvCurrVP, uFullSize, uCloudParity, uCamAlt, uBlend };
+  }
   const marchRes = (marchFn() as unknown as ReturnType<typeof vec4>).toVar();
   const marchFields = marchRes as unknown as { get(k: string): TslVal };
   mat.fragmentNode = outputStruct(marchFields.get('col'), marchFields.get('dist'));
-  return { material: mat, uInvCurrVP, uFullSize, uCloudParity, uCamAlt };
+  return { material: mat, uInvCurrVP, uFullSize, uCloudParity, uCamAlt, uBlend };
 }
 
 export interface CloudDenoiseNodes {
@@ -862,10 +889,10 @@ export interface CloudDenoiseNodes {
  * Pass 2 Material: full-res checkerboard reconstruction + bilateral denoise + variance-bounded camera-reprojected TAA.
  */
 export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenoiseNodes {
-  const uCloudRaw = texture(placeholderTex);
-  const uCloudDepth = texture(placeholderTex);
-  const uCloudHist = texture(placeholderTex);
-  const uCloudHistDepth = texture(placeholderTex);
+  const uCloudRaw = uniformTexture(placeholderTex);
+  const uCloudDepth = uniformTexture(placeholderTex);
+  const uCloudHist = uniformTexture(placeholderTex);
+  const uCloudHistDepth = uniformTexture(placeholderTex);
   const uCloudTexel = uniform(new Vector2(1 / 1280, 1 / 720));
   const uFullSize = uniform(new Vector2(1280, 720));
   const uCloudParity = uniform(0);
@@ -893,8 +920,6 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
     const dWSum = float(0.0).toVar();
     const m1 = vec4(0.0).toVar();
     const m2 = vec4(0.0).toVar();
-    const bMin = vec4(1e6).toVar();
-    const bMax = vec4(-1e6).toVar();
     const sampleCount = float(4.0).toVar();
 
     const addTap = (fx: TslVal, fy: TslVal, kW: number, refCol: TslVal, refDepth: TslVal) => {
@@ -910,8 +935,6 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
       dWSum.addAssign(dw);
       m1.addAssign(cs);
       m2.addAssign(cs.mul(cs));
-      bMin.assign(min(bMin, cs));
-      bMax.assign(max(bMax, cs));
     };
 
     const spread = float(0.0).toVar();
@@ -929,8 +952,6 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
       dWSum.assign(dw0);
       m1.assign(c0);
       m2.assign(c0.mul(c0));
-      bMin.assign(c0);
-      bMax.assign(c0);
       addTap(fullPx.x.sub(1.0), fullPx.y.sub(1.0), 1.5, c0, d0);
       addTap(fullPx.x.add(1.0), fullPx.y.sub(1.0), 1.5, c0, d0);
       addTap(fullPx.x.sub(1.0), fullPx.y.add(1.0), 1.5, c0, d0);
@@ -975,10 +996,10 @@ export function createCloudDenoiseMaterial(placeholderTex: Texture): CloudDenois
 
             const mean = m1.div(sampleCount);
             const sigma = sqrt(max(m2.div(sampleCount).sub(mean.mul(mean)), vec4(0.0)));
-            const clipSigma = isFresh.select(float(1.45), float(1.55));
-            const clipMin = max(bMin, mean.sub(sigma.mul(clipSigma)));
-            const clipMax = min(bMax, mean.add(sigma.mul(clipSigma)));
-            const histCol = clamp(histCol0, clipMin, clipMax);
+            // Only what is clearly out of range is pulled back. The handful of points round a pixel are themselves grainy, and holding the past
+            // tightly to them brings their grain back into the picture every frame: clouds shimmer.
+            const slack = sigma.mul(2.5).add(0.02).toVar();
+            const histCol = clamp(histCol0, mean.sub(slack), mean.add(slack));
 
             const pixVel = length(prevUv.sub(vUv).div(max(uCloudTexel, vec2(1e-5))));
             const baseBlend = isFresh.select(
@@ -1039,8 +1060,8 @@ export interface CloudCompositeNodes {
  * Pass 3 Material: main-scene full-resolution premultiplied composite with hardware depth occlusion against peaks & jets.
  */
 export function createCloudCompositeMaterial(placeholderTex: Texture): CloudCompositeNodes {
-  const uCloudSmooth = texture(placeholderTex);
-  const uCloudDepth = texture(placeholderTex);
+  const uCloudSmooth = uniformTexture(placeholderTex);
+  const uCloudDepth = uniformTexture(placeholderTex);
   const uCloudSize = uniform(new Vector2(1280, 720));
   /** Frame number, 0 to 63. */
   const uFrame = uniform(0);
@@ -1057,11 +1078,14 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
   material.blendSrcAlpha = ZeroFactor;
   material.blendDstAlpha = OneFactor;
 
+  // The world is drawn nudged by a part of a pixel, another one every frame, and the blending of the frames undoes that. The cloud picture is not
+  // nudged, so it must be read where this pixel's line of sight really goes, or every cloud edge trembles.
+  const at0 = viewportUV.sub(renderScaleUniforms.nudge);
   const compFn = Fn(() => {
     // The cloud picture is drawn smaller than the screen: a smooth (cubic B-spline) enlargement in four reads, or its pixels show as squares on edges.
     // Clear sky ends here, after one read.
-    Discard(texSampleLod(uCloudSmooth, viewportUV, 0.0).a.lessThan(0.0005));
-    const px = viewportUV.mul(uCloudSize).sub(0.5);
+    Discard(texSampleLod(uCloudSmooth, at0, 0.0).a.lessThan(0.0005));
+    const px = at0.mul(uCloudSize).sub(0.5);
     const f = fract(px);
     const at = floor(px).add(0.5);
     const g = float(1.0).sub(f);
@@ -1087,13 +1111,13 @@ export function createCloudCompositeMaterial(placeholderTex: Texture): CloudComp
 
   // The depth test shows all of the cloud or none of it, so one mean distance tears the picture where land runs into fog. Each pixel therefore
   // takes its own distance from the stretch the cloud fills, a new one every frame, and temporal anti-aliasing turns the mix into a fade.
-  const dist = texSampleLod(uCloudDepth, viewportUV, 0.0);
+  const dist = texSampleLod(uCloudDepth, at0, 0.0);
   const pick = ignNode(viewportCoordinate.xy.add(uFrame.mul(5.588238))).sub(0.5).mul(1.45);
   const tDepth = max(dist.r.mul(CLOUD_DEPTH_SCALE).mul(exp(pick.mul(smoothstep(0.16, 0.44, dist.b)).mul(dist.b))), float(10.0));
   const worldPos = cameraPosition.add(normalize(positionLocal).mul(tDepth));
   const viewPos = cameraViewMatrix.mul(vec4(worldPos, 1.0));
   material.fragmentNode = compFn();
-  material.depthNode = clamp(viewZToPerspectiveDepth(min(viewPos.z, float(-1.0)), cameraNear, cameraFar), 0.0, 0.99999);
+  material.depthNode = depthOfViewZ(min(viewPos.z, float(-1.0)), cameraNear, cameraFar);
 
   return {
     material,

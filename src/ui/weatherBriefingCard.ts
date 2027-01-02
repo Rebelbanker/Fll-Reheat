@@ -60,7 +60,7 @@ export function createWeatherBriefingCard(opts: {
   const exactForecast = EXACT_FORECAST || new URLSearchParams(window.location.search).get('wxforecast') === 'exact';
   const pack = theaterPackById(c.packId);
   const { state, map } = campaignWeatherSetup(c);
-  const clock = (h: number) => formatCampaignClock(c.elapsedHours + h, 0, { startDayOfMonth: pack.startDayOfMonth });
+  const clock = (h: number) => formatCampaignClock(c.elapsedHours + h, 0, pack.start);
   const zulu = (h: number) => clock(h).zuluTime.replace(':', '');
   const office = `WEATHER OFFICE ${home.name.toUpperCase()}`;
 

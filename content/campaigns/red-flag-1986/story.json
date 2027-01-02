@@ -1,0 +1,94 @@
+{
+  "$schema": "../../schemas/campaign-story.schema.json",
+  "events": [
+    {
+      "id": "the-film",
+      "title": "The film",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 30, "maxTurn": 78, "chance": 0.45, "outcomes": ["SUCCESS"]},
+      "effect": {
+        "category": "morale",
+        "theaterEvent": "EVENING DEBRIEF: the missile crews brought a film. It shows one of your jets going over their van so low that the camera tips over. They want to know who it was, and to buy that crew a beer."
+      }
+    },
+    {
+      "id": "too-early",
+      "title": "Too early up",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 30, "maxTurn": 78, "chance": 0.4},
+      "effect": {
+        "category": "morale",
+        "theaterEvent": "EVENING DEBRIEF: a visiting crew hit everything, came off the target clean, climbed to save fuel and were shot down from behind two minutes later. The staff show the tape twice."
+      }
+    },
+    {
+      "id": "knickers",
+      "title": "Bombs away behind",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 38, "maxTurn": 86, "chance": 0.35},
+      "effect": {
+        "category": "morale",
+        "theaterEvent": "EVENING DEBRIEF: an aggressor followed a British jet down a valley, close in, until a retarded bomb opened in front of him. He stood up himself and said that it was a fair kill."
+      }
+    },
+    {
+      "id": "sandstorm",
+      "title": "Wind over the dry lakes",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 22, "maxTurn": 70, "chance": 0.3},
+      "effect": {
+        "category": "weather",
+        "theaterEvent": "WEATHER: a front comes over the Sierra tonight. Expect low cloud on the ridges, snow showers on the high ground and a lot of wind.",
+        "weatherOverride": "storm"
+      }
+    },
+    {
+      "id": "letter-home",
+      "title": "A letter from the range office",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 14, "maxTurn": 54, "chance": 0.25},
+      "effect": {
+        "category": "morale",
+        "theaterEvent": "NOTICE TO ALL CREWS: somebody cut a corner near Dreamland again. The range office reminds everybody that it has no sense of humour."
+      }
+    },
+    {
+      "id": "wrong-airfield",
+      "title": "The wrong airfield",
+      "once": true,
+      "priority": 50,
+      "condition": {"minTurn": 46, "maxTurn": 83, "chance": 0.35},
+      "effect": {
+        "category": "morale",
+        "theaterEvent": "EVENING DEBRIEF: a crew short of fuel landed at an airfield on the range that is on nobody's chart. Men with guns took their film and drove them to the gate blindfolded. They got the jet back in the morning, with a parking ticket under the windscreen. Nobody will say what is there."
+      }
+    },
+    {
+      "id": "ships-1",
+      "title": "Ships in the north",
+      "once": true,
+      "priority": 90,
+      "condition": {"minTurn": 66, "maxTurn": 86, "chance": 1},
+      "effect": {
+        "category": "intel",
+        "theaterEvent": "MORNING BRIEFING: a short item at the end. The Soviet Northern Fleet is loading ships at Murmansk. It may be an exercise, like this one."
+      }
+    },
+    {
+      "id": "ships-2",
+      "title": "Still loading",
+      "once": true,
+      "priority": 95,
+      "condition": {"minTurn": 82, "maxTurn": 94, "chance": 1},
+      "effect": {
+        "category": "intel",
+        "theaterEvent": "MORNING BRIEFING: the ships at Murmansk have taken on tanks and landing troops. The staff at home ask how soon the detachment can leave. The Lightnings will go with it, and the way home leads over Iceland."
+      }
+    }
+  ]
+}

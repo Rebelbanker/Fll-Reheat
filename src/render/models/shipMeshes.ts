@@ -1,9 +1,14 @@
 import {
   BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, SphereGeometry, type Material,
 } from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { attribute, cameraPosition, cameraProjectionMatrix, float, length, modelWorldMatrix, normalLocal, positionLocal, positionWorld, screenSize, vec4 } from 'three/tsl';
 import type { GroundTargetType } from '../../sim';
 import { navalHullMaps } from '../pbrTextures';
 import { buildShipWaterInteraction } from '../shipWake';
+import { planetCurvatureDropNode } from '../tsl/atmosphereNodes';
+import { msaaUniforms } from '../tsl/noiseNodes';
+import { makeUnitModel, type UnitModel } from '../unitModels';
 
 // Distinct PBR procedural 3D models for all 16 strictly authentic 1986 Soviet Northern Fleet ship classes,
 // enhanced with welded steel hull-plate & salt-spray weathering micro-detail maps.
@@ -68,6 +73,84 @@ function addShipNightLights(g: Group, L: number, W: number, H: number, fb: numbe
   g.add(nl);
 }
 
+/** The night lights of a Blender model, at the places its file gives. */
+function modelNightLights(m: UnitModel): Group {
+  const nl = new Group();
+  nl.name = 'ship-night-lights';
+  nl.visible = false;
+  const put = (kind: string, r: number, mat: Material): void => {
+    for (const k of m.at(`at_${kind}_`)) {
+      const lamp = sphere(r, mat, k.at.x, k.at.y, k.at.z);
+      lamp.userData.isNightLight = true;
+      nl.add(lamp);
+    }
+  };
+  put('port', 0.5, SN.portRed);
+  put('starboard', 0.5, SN.stbdGreen);
+  put('mast', 0.6, SN.mastWhite);
+  put('stern', 0.5, SN.mastWhite);
+  put('deck', 0.4, SN.deckAmber);
+  for (const k of m.at('at_bridge_')) {
+    const glow = box(Math.abs((m.at('at_starboard_')[0]?.at.x ?? k.at.x + 4) - k.at.x) * 1.2, 0.35, 0.2, SN.bridgeGlow, k.at.x, k.at.y, k.at.z);
+    glow.userData.isNightLight = true;
+    nl.add(glow);
+  }
+  return nl;
+}
+
+const m0 = (m: UnitModel, marker: string, otherwise: number): number => m.at(marker)[0]?.at.z ?? otherwise;
+
+/** True above the surface. The sea is drawn only where nothing else is, so it hides nothing: what is under water must leave itself out, afloat, listing or going down. */
+export const aboveSea = positionWorld.y.add(planetCurvatureDropNode(positionWorld.xz)).greaterThan(0.02);
+
+/**
+ * Railings, aerials and mast rods are a few centimetres thick. Without 4x edge smoothing (High and up rely on the temporal kind) a rod thinner than
+ * a pixel breaks up into dashes, so it is drawn just over a pixel wide, and left out once that is ten times its size. The file's fourth colour number
+ * is a rod's radius times 4 (1 = not a rod), and its normals point straight out from the rod.
+ */
+const rodsKeptWhole = (() => {
+  const code = attribute('color', 'vec4').a, r = code.mul(0.25);
+  const pixelM = length(modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.sub(cameraPosition)).mul(2).div(cameraProjectionMatrix.element(1).element(1).mul(screenSize.y)).abs();
+  const wide = pixelM.greaterThan(r.mul(10)).select(float(0), pixelM.mul(0.65).max(r));
+  return positionLocal.add(normalLocal.mul(code.lessThan(0.99).and(msaaUniforms.samples.lessThan(1.5)).select(wide.sub(r), float(0))));
+})();
+
+const atSea = new Map<Material, MeshStandardNodeMaterial>();
+/** A ship's paint that stops at the water. */
+function aboveWater(paint: Material): Material {
+  let m = atSea.get(paint);
+  if (!m) {
+    m = new MeshStandardNodeMaterial();
+    for (const k of ['name', 'map', 'normalMap', 'aoMap', 'roughnessMap', 'metalnessMap', 'roughness', 'metalness', 'vertexColors'] as const) (m as unknown as Record<string, unknown>)[k] = (paint as unknown as Record<string, unknown>)[k];
+    m.maskNode = aboveSea;
+    m.positionNode = rodsKeptWhole;
+    (m as unknown as { castShadowPositionNode: unknown }).castShadowPositionNode = positionLocal;
+    atSea.set(paint, m);
+  }
+  return m;
+}
+
+/** The ship's Blender model with its lights and wake, if its file has been read. `ship-hull` carries the model in `userData.unitModel`. */
+function modelledShip(type: GroundTargetType): Group | null {
+  const model = makeUnitModel('targets', type.id);
+  if (!model) return null;
+  const root = new Group();
+  const hull = new Group();
+  hull.name = 'ship-hull';
+  hull.userData.unitModel = model;
+  for (const v of model.versions) v.traverse((o) => { const mesh = o as Mesh; if (mesh.isMesh) mesh.material = aboveWater(mesh.material as Material); });
+  model.show(2); // what a wreck is made from; in flight StrikeView picks by size
+  hull.add(model.group, modelNightLights(model));
+  // The water sees the hull at the waterline, not the Kiev's flight deck.
+  const beam = type.id === 'ship-kiev' ? 34 : type.sizeM[1];
+  // The bow wave starts where the stem meets the water, well behind the overhanging bow.
+  const stem = m0(model, 'at_stem', -type.sizeM[0] / 2), heel = m0(model, 'at_heel', type.sizeM[0] / 2);
+  const water = buildShipWaterInteraction(type.id, heel - stem, beam, 7);
+  water.position.z = (stem + heel) / 2;
+  root.add(hull, water);
+  return root;
+}
+
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
   const m = new Mesh(new BoxGeometry(w, h, l), material);
   m.position.set(x, y, z);
@@ -125,6 +208,8 @@ function addTurret(g: Group, x: number, yBase: number, z: number, barrels: numbe
 /** Build a recognizable 1986 Soviet Northern Fleet procedural 3D ship mesh for any ship target id, or null for non-ships. */
 export function makeDetailedShipMesh(type: GroundTargetType): Group | null {
   if (type.kind !== 'ship') return null;
+  const modelled = modelledShip(type);
+  if (modelled) return modelled;
   // The NATO convoy sails in borrowed hulls until it has models of its own.
   const hullId = type.id === 'ship-nato-transport' ? 'ship-roro' : type.id === 'ship-nato-frigate' ? 'ship-krivak' : type.id;
   const t = hullId === type.id ? type : { ...type, id: hullId };

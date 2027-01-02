@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "30mm ADEN",
-    "caliberMm": 30,
-    "maxRounds": 240,
-    "muzzleMs": 790,
-    "stepS": 0.05,
-    "roundsPerBurst": 2,
-    "damage": 68
-  },
+  "gun": { "type": "aden", "maxRounds": 240 },
   "radar": {
     "name": "AI.23B Airpass",
     "rwrSymbol": "AI",
@@ -49,7 +41,6 @@
     "menuTitle": "RAF GCI · LIGHTNING F.6 (AI.23B AIRPASS)",
     "radarName": "AI.23B Airpass",
     "ecmName": "ECM",
-    "tialdLabel": "NONE",
     "hasBombBay": false,
     "primaryRole": "intercept"
   },

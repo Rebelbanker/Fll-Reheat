@@ -198,7 +198,7 @@ export function computeAaDlz(inp: AaDlzInput): DlzSnapshot {
   const aspectCos = targetSpeedMs > 1 ? dot(inp.targetVel, toHat) / targetSpeedMs : 0;
 
   if (!weapon.motor || !weapon.aero || !weapon.guidance) {
-    const rMaxM = weapon.class === 'aam-sarh' ? 38_000 : 12_000;
+    const rMaxM = weapon.employment?.maxRangeM ?? 12_000;
     const rNeM = rMaxM * 0.45;
     const rMinM = 600;
     const zone = classifyZone(rangeM, rMinM, rNeM, rMaxM);
@@ -341,7 +341,7 @@ export function computeAgDlz(inp: AgDlzInput): DlzSnapshot {
     queryRangeM: rangeM,
   });
 
-  const rMinM = weapon.class === 'agm-tv' ? 1_200 : 2_000;
+  const rMinM = weapon.employment?.minRangeM ?? 2_000;
   const rMaxM = Math.max(rMinM + 2_000, Math.round(Math.min(rMaxFly.maxRangeM, capM)));
   const rNeM = Math.max(rMinM + 500, Math.min(Math.round(rMaxM * 0.80), Math.round(rNeFly.maxRangeM * 0.82)));
   const zone = classifyZone(rangeM, rMinM, rNeM, rMaxM);

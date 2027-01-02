@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  NORTHERN_WATCH_STORY_EVENTS,
-  OSLO_STORY_EVENTS,
   buildStrategicForecast,
   buildTheaterAto,
   computeAwacsOrbits,
@@ -74,10 +72,9 @@ describe('Battle of Oslo (Operation Skagerrak Shield, 1986) Expansion Pack', () 
     const caps = computeSovietCapZones(oslo);
     expect(caps.length).toBeGreaterThan(0);
 
-    const allEvents = [...NORTHERN_WATCH_STORY_EVENTS, ...OSLO_STORY_EVENTS];
     const alwaysHit = { next: () => 0.01, chance: () => true } as unknown as Rng;
     const osloEvalState = { ...oslo, turn: 3, triggeredEventIds: [], storyFlags: {} };
-    const osloTriggered = evaluateStoryEvents(osloEvalState, osloReport(), 'SUCCESS', alwaysHit, allEvents);
+    const osloTriggered = evaluateStoryEvents(osloEvalState, osloReport(), 'SUCCESS', alwaysHit);
     expect(osloTriggered.triggered.length).toBeGreaterThan(0);
     expect(osloTriggered.triggered.every((e) => e.id.startsWith('oslo-'))).toBe(true);
 
@@ -91,7 +88,7 @@ describe('Battle of Oslo (Operation Skagerrak Shield, 1986) Expansion Pack', () 
       airKills: 0,
     });
     icelandHot.turn = 3;
-    const icelandTriggered = evaluateStoryEvents(icelandHot, osloReport({ landedAtAirfield: 'BIKF' }), 'SUCCESS', alwaysHit, allEvents);
+    const icelandTriggered = evaluateStoryEvents(icelandHot, osloReport({ landedAtAirfield: 'BIKF' }), 'SUCCESS', alwaysHit);
     expect(icelandTriggered.triggered.length).toBeGreaterThan(0);
     expect(icelandTriggered.triggered.every((e) => !e.id.startsWith('oslo-'))).toBe(true);
   });

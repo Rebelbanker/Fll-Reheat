@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "mer",
+  "name": "BRU-3/A Multiple Ejection Rack",
+  "label": "MER",
+  "kind": "rack",
+  "massKg": 100,
+  "dragAreaM2": 0.055,
+  "slotsM": {
+    "4": [[1.97, -0.36, 0.12], [1.97, 0.36, 0.12], [-0.47, -0.36, 0.12], [-0.47, 0.36, 0.12]],
+    "5": [[2.15, -0.38, 0.10], [2.15, 0, 0.46], [2.15, 0.38, 0.10], [-0.45, -0.38, 0.10], [-0.45, 0, 0.46]],
+    "6": [[2.15, -0.38, 0.10], [2.15, 0, 0.46], [2.15, 0.38, 0.10], [-0.45, -0.38, 0.10], [-0.45, 0, 0.46], [-0.45, 0.38, 0.10]]
+  },
+  "beamLengthM": { "4": 3.35, "5": 3.85, "6": 3.85 },
+  "maxStoreKg": 300,
+  "maxStoreLengthM": 3.1,
+  "allowedClasses": ["bomb", "bomb-retarded", "lgb", "cluster", "agm-tv", "agm-arm"],
+  "looks": { "model": "mer.glb" },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "As on the F-111: two rows of up to three, hung forward of the wing. Weight, drag, places and the limit to light, short stores moved here unchanged from the program code (2027-01)." }
+  ]
+}

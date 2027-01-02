@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "v-11",
+  "name": "V-11",
+  "caliberMm": 37,
+  "antiAir": {
+    "kind": "autocannon",
+    "muzzleVelMs": 880,
+    "maxRangeM": 4000,
+    "minRangeM": 200,
+    "maxAltM": 3500,
+    "radarGuided": false,
+    "salvoIntervalS": 0.22,
+    "burstDurationS": 3.2,
+    "cooldownS": 2.8,
+    "spreadRad": 0.034,
+    "flakRadiusM": 0,
+    "antiOrdnance": false,
+    "damagePoints": 9,
+    "maxSlewDegS": 32,
+    "trackRateDegS": 18,
+    "reactionTimeS": 8,
+    "acquireTimeS": 3,
+    "surpriseDelayS": 4.5
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Optical twin mounts of the Sverdlov-class Murmansk."
+    }
+  ]
+}

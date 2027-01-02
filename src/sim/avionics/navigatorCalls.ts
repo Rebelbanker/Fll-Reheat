@@ -1,3 +1,4 @@
+import { atmosphere, calibratedAirspeed } from '../atmosphere';
 import { DEG } from '../vec';
 import { speakHeading } from './awacs';
 import { clockFromDeg, milesText, plainName, toSpoken, type WsoCallout } from './wso';
@@ -14,11 +15,15 @@ export interface NavigatorView {
   onGround: boolean;
   casMs: number;
   aglM: number;
+  /** Above the sea. */
+  altM: number;
   pos: { x: number; y: number };
   vel: { x: number; y: number };
   gearDown: boolean;
   /** The waypoint being flown to. `turn`: a corner of the route, with the next point behind it. */
-  steer: { kind: 'target' | 'home' | 'turn' | 'other'; name: string; x: number; y: number; next?: { x: number; y: number }; done?: boolean } | null;
+  steer: { kind: 'target' | 'home' | 'turn' | 'other'; name: string; x: number; y: number; next?: { x: number; y: number }; done?: boolean;
+    /** Planned height; the speed over the ground to fly, m/s; and how late the target will be reached at the present speed (null: no time to keep). */
+    altFt?: number; speedMs?: number; lateS?: number | null } | null;
   home: { x: number; y: number; name: string };
   /** The nearest friendly airfield. */
   nearest: { x: number; y: number; name: string };
@@ -103,6 +108,13 @@ export class NavigatorCalls {
   private gearWasUp = false;
   private advance = false;
   private trailSinceS = 0;
+  private climbedAway = false;
+  private turnedAt = { key: '', atS: -Infinity };
+  private legSinceS = 0;
+  private legAltFt: number | undefined;
+  private lateSaid = false;
+  private doneSaid = false;
+  private legAsked = false;
 
   constructor(private readonly callsign: WsoCallout['callsign']) {}
 
@@ -115,19 +127,32 @@ export class NavigatorCalls {
     return a;
   }
 
-  private say(v: NavigatorView, key: string, text: string, priority: WsoCallout['priority'] = 'normal'): boolean {
+  private say(v: NavigatorView, key: string, text: string, priority: WsoCallout['priority'] = 'normal', leg = false): boolean {
     if (this.said.has(key)) return false;
     if (priority === 'normal' && (v.busy || v.timeS < this.readyAtS)) return false;
     this.said.add(key);
     if (v.quiet && priority === 'normal') return false;
     this.readyAtS = v.timeS + PAUSE_S;
     const spoken = toSpoken(text.replace(/heading (\d{3})/g, (_, d: string) => `heading ${speakHeading(Number(d))}`));
-    this.callouts.push({ callsign: this.callsign, text, spoken, priority });
+    // The way to fly is said aloud in "Essential" as well, and a turn does not wait for the news to end.
+    this.callouts.push({ callsign: this.callsign, text, spoken, priority, ...(leg ? { category: 'critical' as const, prompt: true } : {}) });
     return true;
+  }
+
+  /** The pilot asks for the way to fly. Answered at the next step. */
+  askLeg(): void { this.legAsked = true; }
+
+  private answerLeg(v: NavigatorView): void {
+    this.legAsked = false;
+    const s = v.steer;
+    const text = v.onGround ? 'Not airborne yet.' : s ? this.leg(v, s, Math.atan2(v.vel.x, v.vel.y)) : 'No point to steer for.';
+    const spoken = toSpoken(text.replace(/heading (\d{3})/g, (_, d: string) => `heading ${speakHeading(Number(d))}`));
+    this.callouts.push({ callsign: this.callsign, text, spoken, priority: 'normal', category: 'critical', asked: true });
   }
 
   /** A few times a second. */
   step(v: NavigatorView): void {
+    if (this.legAsked) this.answerLeg(v);
     this.full = { chaff: Math.max(this.full.chaff, v.decoys.chaff), flare: Math.max(this.full.flare, v.decoys.flare) };
     if (v.weaponsLeft > 0) this.hadWeapons = true;
     if (v.onGround) {
@@ -155,45 +180,86 @@ export class NavigatorCalls {
     return Math.abs(off) < 8 ? `Steady, ${heading}` : `Come ${off > 0 ? 'right' : 'left'}, ${heading}`;
   }
 
+  /** "480 knots": what the speed tape has to read for this speed over the ground, at the present height or at `altFt`. */
+  private speedText(v: NavigatorView, groundMs: number, altFt?: number): string {
+    const now = Math.hypot(v.vel.x, v.vel.y);
+    let cas = groundMs * (v.casMs / Math.max(now, 1));
+    if (altFt !== undefined) {
+      const air = atmosphere(altFt * 0.3048);
+      cas = calibratedAirspeed(groundMs / air.soundSpeed, air.pressure);
+    }
+    return `${Math.round(cas / KT_MS / 10) * 10} knots`;
+  }
+
+  /** The leg as a navigator gives it: which way, how fast, how high if that changes, then how far and how long. */
+  private leg(v: NavigatorView, s: NonNullable<NavigatorView['steer']>, track: number): string {
+    const range = distance(v.pos, s);
+    const newHeight = s.altFt !== undefined && s.altFt !== this.legAltFt && Math.abs(s.altFt * 0.3048 - (s.altFt > 2500 ? v.altM : v.aglM)) > 250;
+    const height = newHeight ? `, ${s.altFt! * 0.3048 > v.altM ? 'up' : 'down'} to ${s.altFt!.toLocaleString('en-US')} feet` : '';
+    if (s.altFt !== undefined) this.legAltFt = s.altFt;
+    const speed = s.speedMs ? `, ${this.speedText(v, s.speedMs, newHeight ? s.altFt : undefined)}` : '';
+    const goal = s.kind === 'home' ? 'Home is ' : s.kind === 'target' ? 'Target is ' : '';
+    const timeS = range / Math.max(s.speedMs ?? Math.hypot(v.vel.x, v.vel.y), 100);
+    return `${this.turnText(track, bearing(v.pos, s))}${speed}${height}. ${goal}${milesText(range)}, ${minutesText(timeS)}.`;
+  }
+
   private route(v: NavigatorView, track: number, speed: number): void {
     const s = v.steer;
-    if (!s || v.timeS - this.airborneSinceS! < 5 || v.aglM < 120) return;
+    if (v.aglM > 120 || v.timeS - this.airborneSinceS! > 25) this.climbedAway = true;
+    if (!s || v.timeS - this.airborneSinceS! < 5 || !this.climbedAway) return;
     const range = distance(v.pos, s);
     const to = bearing(v.pos, s);
     const timeS = range / Math.max(speed, PLANNING_SPEED_MS);
+    // Moving targets do not count as new.
+    const key = s.kind === 'turn' ? `${Math.round(s.x)},${Math.round(s.y)}` : s.kind;
 
     if (s.kind === 'turn') {
-      const key = `${Math.round(s.x)},${Math.round(s.y)}`;
       const ahead = Math.cos(wrap(to - track)) > 0;
       // Turn a little early, so that the corner is cut and not overshot; a corner passed wide counts too.
       if (range < Math.max(1_500, speed * 7) || (!ahead && range < 8_000)) {
-        this.advance = true;
-        if (s.next) this.say(v, `turn:${key}`, `Turn now. ${this.turnText(track, bearing(v.pos, s.next))}, ${milesText(distance(v.pos, s.next))}.`);
-        this.steerKey = 'on the route';
+        // The next point comes with the next picture on the screen: ask once.
+        if (key !== this.turnedAt.key || v.timeS - this.turnedAt.atS > 5) {
+          this.advance = true;
+          this.turnedAt = { key, atS: v.timeS };
+        }
         return;
       }
-      if (s.next && ahead && timeS < 60 && timeS > 20) {
+      if (s.next && ahead && timeS < 60 && timeS > 20 && this.steerKey === key) {
         const turn = Math.round(wrap(bearing(s, s.next) - to) / DEG / 5) * 5;
         this.say(v, `corner:${key}`, turn === 0 ? 'One minute to the next point, then straight on.' : `One minute, next turn ${turn > 0 ? 'right' : 'left'} ${Math.abs(turn)} degrees.`);
       }
     }
 
-    // A new place to go: which way, how far, how long. Moving targets do not count as new.
-    const where = s.kind === 'turn' ? 'on the route' : s.kind;
-    if (where !== this.steerKey && !v.busy && v.timeS >= this.readyAtS) {
+    // A new leg. At a corner he does not wait: the turn is now.
+    const turning = v.timeS - this.turnedAt.atS < 4;
+    if (key !== this.steerKey && !v.busy && (turning || v.timeS >= this.readyAtS)) {
       const first = this.steerKey === '';
-      this.steerKey = where;
-      const way = `${this.turnText(track, to)}.`;
-      if (s.kind === 'home') {
-        if (range > 15_000) this.say(v, `home:${Math.round(v.timeS)}`, `${s.done && !first ? "That's us done. " : ''}${way} Home is ${milesText(range)}, ${minutesText(timeS)}.`);
-      } else if (s.kind === 'target' && range > 12_000) {
-        this.say(v, `leg:${Math.round(v.timeS)}`, `${way} Target is ${milesText(range)}, ${minutesText(timeS)}.`);
-      } else if (s.kind === 'turn') {
-        this.say(v, `leg:${Math.round(v.timeS)}`, `${way} ${milesText(range)} to the first turn.`);
+      this.steerKey = key;
+      if (range > (s.kind === 'target' ? 12_000 : 15_000) && s.kind !== 'other') {
+        if (turning) this.readyAtS = v.timeS;
+        const done = s.done && !first && !this.doneSaid && s.kind !== 'target' ? "That's us done. " : '';
+        if (done) this.doneSaid = true;
+        this.say(v, `leg:${Math.round(v.timeS)}`, `${done}${!turning ? '' : Math.abs(wrap(to - track)) < 8 * DEG ? 'Next leg. ' : 'Turn now. '}${this.leg(v, s, track)}`, 'normal', true);
       }
+      this.legSinceS = v.timeS;
+      this.lateSaid = false;
       if (timeS < 420) this.said.add('5min');
     }
+    this.onTime(v, s);
     if (s.kind === 'target' && timeS < 300 && timeS > 200) this.say(v, '5min', '5 minutes to the target.');
+  }
+
+  /** Early or late over the target: once a leg, when a change of speed still helps. */
+  private onTime(v: NavigatorView, s: NonNullable<NavigatorView['steer']>): void {
+    if (this.lateSaid || !s.speedMs || s.lateS === undefined || s.lateS === null || Math.abs(s.lateS) < 20) return;
+    if (v.timeS - this.legSinceS < 45 || v.timeS - this.airborneSinceS! < 150) return;
+    const now = Math.hypot(v.vel.x, v.vel.y);
+    if (Math.abs(s.speedMs - now) < 12 * KT_MS || (s.kind === 'target' && distance(v.pos, s) < 25_000)) return;
+    // Late at full speed, or early at the slowest: nothing to be done about it.
+    if (s.lateS > 0 !== s.speedMs > now) return;
+    const off = Math.abs(s.lateS);
+    const how = off < 75 ? `${Math.round(off / 10) * 10} seconds` : minutesText(off);
+    this.lateSaid = this.say(v, `time:${Math.round(v.timeS)}`, `We're ${how} ${s.lateS > 0 ? 'late' : 'early'}. ${s.speedMs > now ? 'Push it up' : 'Bring it back'} to ${this.speedText(v, s.speedMs)}.`);
   }
 
   private sites(v: NavigatorView, track: number, speed: number): void {
@@ -246,7 +312,7 @@ export class NavigatorCalls {
         this.say(v, `out:${kind}`, kind === 'chaff' ? "That's all the chaff gone." : "That's all the flares gone.");
       } else if (v.decoys[kind] <= this.full[kind] * 0.25) this.say(v, `low:${kind}`, `Only ${v.decoys[kind]} ${name} left.`);
     }
-    if (this.hadWeapons && v.weaponsLeft === 0) this.say(v, 'weapons', "That's everything dropped. Guns only.");
+    if (this.hadWeapons && v.weaponsLeft === 0) this.say(v, 'weapons', "That's everything gone. We've nothing left to fire.");
   }
 
   private landing(v: NavigatorView, track: number): void {

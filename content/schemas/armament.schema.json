@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/armament.schema.json",
+  "title": "Guns of ground units and ships (content/ground/armament.json)",
+  "description": "By ground-unit id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "note", "units"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "note": {"type": "string", "minLength": 1},
+    "units": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "directFire": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rangeM", "cooldownS", "dmgVsArmour", "dmgVsSoft", "burstRounds"],
+            "properties": {
+              "rangeM": {"type": "number", "exclusiveMinimum": 0},
+              "minRangeM": {"type": "number", "minimum": 0},
+              "cooldownS": {"type": "number", "exclusiveMinimum": 0},
+              "dmgVsArmour": {"type": "number", "minimum": 0},
+              "dmgVsSoft": {"type": "number", "minimum": 0},
+              "burstRounds": {"type": "integer", "minimum": 1},
+              "indirect": {"type": "boolean"}
+            }
+          },
+          "antiAir": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["shipClass", "summary", "batteries"],
+            "properties": {
+              "shipClass": {"type": "string", "minLength": 1},
+              "summary": {"type": "string", "minLength": 1},
+              "batteries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["gun", "mounts"],
+                  "properties": {"gun": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"}, "mounts": {"type": "integer", "minimum": 1}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

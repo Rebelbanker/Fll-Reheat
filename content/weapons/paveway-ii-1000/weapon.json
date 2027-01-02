@@ -32,6 +32,10 @@
     "fragments": { "count": 6000, "massG": 15, "speedMs": 2000 }
   },
   "fuze": { "type": "impact-delay", "armingS": 4.0, "delayS": 0.025 },
+  "labels": {"tag": "GBU-16", "call": "Paveway"},
+  "side": "nato",
+  "supply": {"pool": "paveway", "label": "Paveway II", "order": 3, "start": 24, "warStock": 96, "airlift": {"cap": 32, "add": 8}, "lowAt": 6},
+  "looks": {"model": "paveway-ii-1000.glb", "shape": "paveway"},
   "provenance": [
     {
       "fields": ["class", "guidance.law"],
@@ -43,6 +47,7 @@
       "fields": ["physical.*", "carriage.*", "seeker.*", "aero.*", "guidance.navGain", "guidance.maxFlightS", "warhead.*", "fuze.*", "inServiceYear"],
       "status": "estimated",
       "note": "Size, mass with the kit, the seeker's view cone (it looks along the flight path), drag, steering limit and fuzing estimated. Flown in W5."
-    }
+    },
+    { "fields": ["supply.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

@@ -1,12 +1,12 @@
 import {
   BoxGeometry, type BufferGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial,
-  type Object3D, Shape, Vector2,
+  type Object3D, Shape, Vector2, Vector3,
 } from 'three';
 import type { StoreSpec } from '../sim';
 import { joinParts } from './joinParts';
 import { makeBomb } from './bombModel';
 import { aircraftSkinMaps } from './pbrTextures';
-import { cloneWeaponModel } from './weaponModels';
+import { cloneWeaponModel, weaponFileModel, weaponMarkers } from './weaponModels';
 
 // An AIM-9L Sidewinder and the wingtip rail it hangs on, drawn from simple shapes. The model is original (nothing traced or
 // copied); the dimensions are the published ones, and the paint and small details are artistic.
@@ -226,61 +226,99 @@ export function makeWingtipRail(inboard: 1 | -1): Group {
   return g;
 }
 
+/** What the aircraft's own model says about a station: where its pylon ends, from the store's own place (model axes), and that it draws the pylon. */
+export interface StationMount {
+  end: Vector3 | null;
+  ownPylon: boolean;
+}
+
 /**
  * One store as drawn on the airframe, in the aircraft model's axes (x right, y up, nose along -z) with its origin at the middle
  * of the missile's length. `inboard` is which way the wing is: +1 if the wing is to the right of the missile.
  */
-export function makeStore(spec: StoreSpec): Group {
-  if (spec.type === 'bomb') return makeBombStore(spec);
+export function makeStore(spec: StoreSpec, mount: StationMount = { end: null, ownPylon: false }): Group {
+  if (spec.type === 'bomb') return makeBombStore(spec, mount);
   const outer = new Group();
-  const inner = new Group();
-  const missile = makeAim9L();
-  missile.name = 'missile'; // hidden when it is fired; the rail stays
-  inner.add(missile);
   // The wing is inboard: for a missile on the right wing that is towards the centreline, which is -x in model axes (-z local).
-  const onRight = spec.mountM[1] > 0;
-  inner.add(makeWingtipRail(onRight ? -1 : 1));
+  const side = spec.mountM[1] > 0 ? 1 : -1;
+  const modelled = spec.weaponId ? cloneWeaponModel(spec.weaponId, spec.shape, spec.lengthM) : null;
+  const hang = spec.weaponId ? weaponMarkers('weapons', spec.weaponId, 'at_hang')[0]?.at : undefined;
+  const rail = hang && spec.rail ? weaponFileModel('launchers', spec.rail) : null;
+  const inner = new Group();
+  if (!modelled) {
+    const missile = makeAim9L();
+    missile.name = 'missile'; // hidden when it is fired; the rail stays
+    inner.add(missile);
+  }
+  if (!rail) inner.add(makeWingtipRail(side > 0 ? -1 : 1));
   joinParts(inner);
   inner.rotation.y = Math.PI / 2; // local +x (nose) -> model -z (forward), local +z -> model +x (right)
   outer.add(inner);
+  if (modelled) {
+    modelled.name = 'missile';
+    outer.add(modelled);
+  }
+  if (rail) {
+    // The missile's hanging point, turned towards the wing, sits on the rail's slot; the left rail is the right one upside down.
+    const slot = weaponMarkers('launchers', spec.rail!, 'at_slot')[0]?.at;
+    rail.position.set(-side * ((slot?.x ?? 0) + hang!.y), 0, hang!.z - (slot?.z ?? 0));
+    if (side < 0) rail.rotation.z = Math.PI;
+    outer.add(rail);
+  }
   outer.name = spec.name;
   return outer;
 }
 
-/** A bomb, missile or pod on the airframe: prefers a real ported 3D .glb weapon model when available, falling back to procedural geometry. */
-function makeBombStore(spec: StoreSpec): Group {
+/** The rack's own model with this store at its slot; null if the rack has none. Places are from the store's own place, in model axes. */
+function rackPlaces(spec: StoreSpec, end: Vector3 | null, hangM: number): { at: Vector3; store: Vector3 } | null {
+  const slot = spec.slot;
+  if (!slot) return null;
+  const marks = weaponMarkers('launchers', slot.rackId, 'at_slot');
+  if (marks.length === 0) return null;
+  const [fwd, right, down] = slot.atM;
+  const at = end ? end.clone() : new Vector3(-right, down + 0.2, fwd);
+  at.z -= slot.midM;
+  // The slot of the model nearest to where the rack's file puts the store.
+  const want = { x: right, z: slot.midM - fwd };
+  const near = marks.reduce((a, b) => (Math.hypot(b.at.x - want.x, b.at.z - want.z) < Math.hypot(a.at.x - want.x, a.at.z - want.z) ? b : a)).at;
+  const out = Math.abs(near.x) < 0.05 ? new Vector3(0, -1, 0) : new Vector3(Math.sign(near.x), -1, 0).normalize(); // shoulder stores hang outward
+  return { at, store: at.clone().add(near).addScaledVector(out, hangM) };
+}
+
+/** A bomb, missile or pod on the airframe: its own model if it has one, else a drawing. */
+function makeBombStore(spec: StoreSpec, mount: StationMount): Group {
   const outer = new Group();
   const L = spec.lengthM ?? 2.2;
   const D = spec.diameterM ?? 0.43;
-  const glb = spec.weaponId ? cloneWeaponModel(spec.weaponId, L) : null;
-  const storeObj = glb ?? makeBomb(L, D, !!spec.retarded).group;
+  const model = spec.weaponId ? cloneWeaponModel(spec.weaponId, spec.shape, L) : null;
+  const storeObj = model ?? makeBomb(L, D, !!spec.retarded).group;
   storeObj.name = 'missile'; // hidden when it is dropped, like a missile (the pylon stays)
   outer.add(storeObj);
-  if (!spec.inBay && !spec.suppressPylon) {
-    if (spec.merBeam) {
-      // Align wing pylon to parent station center and forward-cantilevered F-111 MER/TER spine beam relative to slot 0
-      const n = spec.merRackSize ?? 6;
-      const isTandemMer = n >= 4;
-      const cx = n === 2 ? 0.34 : n === 4 ? 0.36 : 0.38;
-      const czPylon = n >= 5 ? 2.15 : n === 4 ? 1.97 : 0.35;
-      const czBeam = n >= 5 ? 1.30 : n === 4 ? 1.22 : 0.0;
-      const beamLen = n >= 5 ? 3.85 : n === 4 ? 3.35 : 1.75;
-      const pylon = new Mesh(new BoxGeometry(0.11, D * 1.15, L * 0.72), dark);
-      pylon.position.set(cx, D * 1.05, czPylon);
-      outer.add(pylon);
-      const merSpine = new Mesh(new BoxGeometry(0.24, 0.22, beamLen), dark);
-      merSpine.position.set(cx, 0.16, czBeam);
-      outer.add(merSpine);
-      const yokeZs = isTandemMer ? [0.0, czBeam * 2] : [0.0];
-      for (const zOff of yokeZs) {
-        const yoke = new Mesh(new BoxGeometry(0.78, 0.08, 0.24), dark);
-        yoke.position.set(cx, 0.08, zOff);
-        outer.add(yoke);
+  if (!spec.inBay) {
+    const hangM = (spec.weaponId ? weaponMarkers('weapons', spec.weaponId, 'at_hang')[0]?.at.y : undefined) ?? D / 2;
+    const onRack = rackPlaces(spec, mount.end, hangM);
+    const box = (w: number, h: number, l: number, x: number, y: number, z: number): void => {
+      const m = new Mesh(new BoxGeometry(w, h, l), dark);
+      m.position.set(x, y, z);
+      outer.add(m);
+    };
+    if (onRack) {
+      storeObj.position.copy(onRack.store);
+      if (spec.rack) {
+        const rack = weaponFileModel('launchers', spec.slot!.rackId)!;
+        rack.position.copy(onRack.at);
+        outer.add(rack);
+        if (!mount.ownPylon) box(0.11, 0.4, L * 0.72, onRack.at.x, onRack.at.y + 0.18, onRack.at.z + spec.slot!.midM);
       }
-    } else {
-      const pylon = new Mesh(new BoxGeometry(0.1, D * 0.9, L * 0.55), dark);
-      pylon.position.set(0, D * 0.95, 0);
-      outer.add(pylon);
+    } else if (spec.rack) {
+      // The pylon is over the middle of the station and the beam runs along the rows, both measured from the first store.
+      const { sideM: cx, forwardM: czPylon, rowGapM, beamLengthM: beamLen } = spec.rack;
+      if (!mount.ownPylon) box(0.11, D * 1.15, L * 0.72, cx, D * 1.05, czPylon);
+      box(0.24, 0.22, beamLen, cx, 0.16, rowGapM / 2);
+      for (const z of rowGapM > 0 ? [0, rowGapM] : [0]) box(0.78, 0.08, 0.24, cx, 0.08, z);
+    } else if (!spec.suppressPylon) {
+      if (mount.end) storeObj.position.y = mount.end.y - hangM;
+      if (!mount.ownPylon) box(0.1, D * 0.9, L * 0.55, 0, D * 0.95, 0);
     }
   }
   joinParts(outer);

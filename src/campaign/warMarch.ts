@@ -1,12 +1,13 @@
+import { fallBack, fallingBack, holdRiver, nextRiverBehind, shielded, waitAtBank } from './columnOrders';
 import { holdSpearheadAtBridges, natoStopPct } from './bridges';
 import { sovietPace } from './daylight';
 import { garrisonsAirfield } from './endings';
 import {
-  computeFrontAdvanceRate, isNatoInContactWithFront, liberateSovietAirfield, liveCount, routeProgressPctNear, spawnCapturedAirfieldFacilities,
+  computeFrontAdvanceRate, type FrontAdvanceRate, isNatoInContactWithFront, liberateSovietAirfield, liveCount, routeProgressPctNear, spawnCapturedAirfieldFacilities,
 } from './state';
 import type { StoryEvaluationResult } from './storyEvents';
 import { campaignTempoById } from './theater';
-import { theaterPackById } from './theaterPacks';
+import { frontDef, theaterPackById } from './theaterPacks';
 import { routeLengthKm, type CampaignState, type GroundFormation, type GroundFront, type PersistentUnit } from './types';
 
 // The war on the ground, one short step of the war clock at a time (ADR-066): sieges, the march of both sides, and the fighting where they meet.
@@ -47,7 +48,7 @@ function checkNatoAirfieldLiberation(
   strategicImpacts: string[],
 ): boolean {
   const pack = theaterPackById(c.packId);
-  const targetIds: ReadonlyArray<string> = front.id === 'north' ? [pack.siegeBase, pack.airheadBase] : [pack.beachheadBase];
+  const targetIds: ReadonlyArray<string> = frontDef(c, front.id).frees;
   const candidates = c.airfields
     .filter((a) => a.owner === 'soviet' && targetIds.includes(a.id))
     .map((a) => ({ af: a, afPct: routeProgressPctNear(front.route, a.x, a.y) }))
@@ -89,7 +90,7 @@ export function holdAtBridges(c: CampaignState, front: GroundFront, prevPct: num
     const units = c.formations.filter((f) => f.frontId === front.id).flatMap((f) => f.units).filter((u) => !u.destroyed && u.heldAtBridge === x.site.id);
     const newly = units.filter((u) => !before.has(u.uid)).length;
     if (newly > 0) {
-      out.events.push(`${front.id === 'north' ? 'Northern' : 'Southern'} Front: ${newly} vehicle${newly === 1 ? '' : 's'} stopped at the dropped ${x.site.river} bridge (about ${Math.ceil(c.bridges![x.site.id]!.workLeftH)}h until engineers open it).`);
+      out.events.push(`${frontDef(c, front.id).long} Front: ${newly} vehicle${newly === 1 ? '' : 's'} stopped at the dropped ${x.site.river} bridge (about ${Math.ceil(c.bridges![x.site.id]!.workLeftH)}h until engineers open it).`);
     }
   }
 }
@@ -100,7 +101,7 @@ export function stepSieges(c: CampaignState, hours: number, out: WarNotes): void
   const tp = campaignTempoById(c.campaignTempo);
   for (const af of c.airfields) {
     if (af.owner !== 'contested') continue;
-    const frontId = af.siegeAttackerFront ?? (af.id === pack.beachheadBase ? 'south' : 'north');
+    const frontId = af.siegeAttackerFront ?? (pack.fronts.find((f) => f.base === af.id) ?? pack.fronts[0])?.id ?? '';
     const attFaction = af.siegeAttackerFaction ?? 'soviet';
 
     if (attFaction === 'nato') {
@@ -173,6 +174,18 @@ export function marchFronts(c: CampaignState, hours: number, share: number, out:
     const natoMarchKm = NATO_MARCH_KM * share;
     const natoStepPct = (natoMarchKm / totalKm) * 100;
     const contactGapPct = (2.4 / totalKm) * 100;
+    const def = frontDef(c, front.id);
+    const side = def.long;
+    if (leadNato && fallingBack(leadNato)) {
+      leadNato.routeProgressPct = fine(Math.min(leadNato.riverLine!.pct, (leadNato.routeProgressPct ?? 98.5) + natoStepPct));
+      // Close to the bank will do: in a flight the vehicles stop where they have room.
+      if (leadNato.routeProgressPct >= leadNato.riverLine!.pct - 0.05) {
+        const blown = holdRiver(c, leadNato);
+        if (blown) out.events.push(`${side} Front: the NATO column is over the ${blown.site.river} and has blown the bridge behind it. It holds the west bank.`);
+      }
+    }
+    // Nobody in front of it: on with the advance.
+    if (leadNato?.riverLine?.reached && spearheadUnits === 0) leadNato.riverLine = undefined;
     const natoBesieged = c.airfields.some(
       (a) => a.owner === 'contested' && a.siegeAttackerFront === front.id && (a.siegeAttackerFaction ?? 'soviet') === 'nato',
     );
@@ -184,24 +197,34 @@ export function marchFronts(c: CampaignState, hours: number, share: number, out:
         if (leadNato) leadNato.routeProgressPct = Math.min(99.5, front.progressPct + contactGapPct);
         checkNatoAirfieldLiberation(c, front, leadNato, contactGapPct, out.events, out.impacts);
       } else if (!natoBesieged) {
-        const sovPushPct = rate.pushExactPct * share;
-        const sTarget = fine(Math.min(100, front.progressPct + sovPushPct));
+        // Road lost to a blown stretch or a storm (storyEvents.ts) is made good first.
+        const heldUp = Math.min(front.delayPct ?? 0, rate.pushExactPct * share);
+        if (heldUp > 0) front.delayPct = fine(front.delayPct! - heldUp) || undefined;
+        const sovPushPct = rate.pushExactPct * share - heldUp;
+        const bank = leadNato ? waitAtBank(c, front, leadNato, front.progressPct + sovPushPct) : null;
+        const sTarget = fine(Math.min(100, bank ?? front.progressPct + sovPushPct));
         // The city holds only while there is someone left to hold it.
         const cap = front.natoStrength > 0 ? 99 : 100;
 
         if (leadNato) {
           const curNatoPct = leadNato.routeProgressPct ?? Math.min(99.5, Math.max(98.5, front.progressPct + 0.6));
-          const nTarget = Math.max(front.progressPct, curNatoPct - natoStepPct);
-          if (nTarget <= sTarget + contactGapPct) {
+          // Met by more than it can stop, it fights once and breaks away to the next river before it is pinned down.
+          const met = curNatoPct - (leadNato.riverLine ? 0 : natoStepPct) <= sTarget + contactGapPct;
+          if (met && !shielded(c, front, leadNato) && !fallingBack(leadNato) && rate.pushExactPct > 0) breakAway(c, front, leadNato, clashLoss(rate, rate.spearheadUnits, false), out);
+          // On its way back, or dug in behind a river, it does not come to meet them.
+          const nTarget = leadNato.riverLine ? curNatoPct : Math.max(front.progressPct, curNatoPct - natoStepPct);
+          if (fallingBack(leadNato)) {
+            front.progressPct = Math.max(front.progressPct, Math.min(cap, sTarget, fine(curNatoPct - contactGapPct)));
+          } else if (nTarget <= sTarget + contactGapPct) {
             if (curNatoPct <= front.progressPct + contactGapPct + 1.5) {
               // Already locked in battle on Route 1
               front.progressPct = Math.min(cap, sTarget);
-              leadNato.routeProgressPct = Math.min(99.5, front.progressPct + contactGapPct);
+              leadNato.routeProgressPct = Math.min(99.5, Math.max(leadNato.riverLine ? curNatoPct : 0, front.progressPct + contactGapPct));
             } else {
               // Eastbound NATO & westbound Soviet columns collide along Route 1!
               const gap = Math.max(0, curNatoPct - front.progressPct - contactGapPct);
               const sovietPart = gap * (sovPushPct / Math.max(0.01, sovPushPct + natoStepPct));
-              const meetPct = fine(front.progressPct + sovietPart);
+              const meetPct = fine(front.progressPct + (leadNato.riverLine ? gap : sovietPart));
               front.progressPct = Math.max(front.progressPct, Math.min(cap, meetPct));
               leadNato.routeProgressPct = Math.min(99.5, front.progressPct + contactGapPct);
             }
@@ -231,28 +254,28 @@ export function marchFronts(c: CampaignState, hours: number, share: number, out:
           }
           const idx = c.formations.indexOf(w2Nato);
           if (idx >= 0) c.formations.splice(idx, 1);
-          out.events.push(`REINFORCEMENTS LINKED UP (${front.id === 'north' ? 'North' : 'South'}): NATO 2nd Brigade echelon joined the main relief column along Route 1!`);
+          out.events.push(`REINFORCEMENTS LINKED UP (${def.short}): NATO 2nd Brigade echelon joined the main relief column along Route 1!`);
         }
       }
 
       const postContact = isNatoInContactWithFront(c, front);
       // Dynamic Airfield Siege & Capture along Northern Route: Akureyri (BIAR) or Kjeller (ENKJ)
-      if (front.id === 'north' && !counterPushing && !natoBesieged) {
-        const biar = c.airfields.find((a) => a.id === pack.siegeBase);
+      if (def.besieges.length > 0 && !counterPushing && !natoBesieged) {
+        const biar = c.airfields.find((a) => a.owner === 'nato' && def.besieges.includes(a.id));
         if (biar && biar.owner === 'nato') {
           const biarPct = routeProgressPctNear(front.route, biar.x, biar.y);
           if (front.progressPct >= biarPct) {
             front.progressPct = biarPct;
-            const biarDef = c.formations.find((f) => f.id === `nato-sam-${pack.siegeBase.toLowerCase()}`);
+            const biarDef = c.formations.find((f) => f.id === `nato-sam-${biar.id.toLowerCase()}`);
             const defLive = biarDef ? liveCount(biarDef.units) : 0;
             if (defLive > 0 || (postContact.inContact && front.natoStrength > 0)) {
               biar.owner = 'contested';
               biar.siegeHoursLeft = 3;
-              biar.siegeAttackerFront = 'north';
+              biar.siegeAttackerFront = front.id;
               biar.siegeAttackerFaction = 'soviet';
               out.events.push(`${biar.name.toUpperCase()} (${biar.id}) UNDER SIEGE! NATO Rapier/VADS garrison is delaying the Soviet spearhead at the perimeter (~3h siege)!`);
             } else {
-              spawnCapturedAirfieldFacilities(c, biar, 'north', 'seized');
+              spawnCapturedAirfieldFacilities(c, biar, front.id, 'seized');
               biar.stageNextHour = c.elapsedHours + Math.max(3, Math.round(6 * tp.sovietClockScale));
               out.events.push(`${biar.name.toUpperCase()} (${biar.id}) CAPTURED! Unopposed Soviet column overran ${biar.id} — no longer a friendly diversion airfield!`);
             }
@@ -273,6 +296,30 @@ export function marchFronts(c: CampaignState, hours: number, share: number, out:
   }
 }
 
+const GUNS = new Set(['bm-21', 'spg-2s1', 'spg-2s3']);
+
+/** What one fight costs NATO. */
+const clashLoss = (rate: FrontAdvanceRate, firing: number, countering: boolean): number =>
+  Math.round(firing * (rate.artilleryCount > 0 ? 0.28 : 0.14) * (countering ? 0.6 : 1));
+
+/** NATO leaves a fight, which costs it `loss`, for the next river. False if there is none left to go to. */
+function breakAway(c: CampaignState, front: GroundFront, fm: GroundFormation, loss: number, out: WarNotes): boolean {
+  const river = nextRiverBehind(c, fm);
+  if (!river) return false;
+  front.natoStrength = Math.max(1, front.natoStrength - loss);
+  fallBack(fm, river);
+  out.events.push(`${frontDef(c, front.id).long} Front: the NATO relief column has broken away and is falling back to the ${river.site.river}.`);
+  for (const a of c.airfields) {
+    if (a.owner !== 'contested' || a.siegeAttackerFront !== front.id || a.siegeAttackerFaction !== 'nato') continue;
+    a.owner = 'soviet';
+    a.siegeHoursLeft = null;
+    a.siegeAttackerFront = null;
+    a.siegeAttackerFaction = null;
+    out.events.push(`LIBERATION ASSAULT CALLED OFF AT ${a.id}: the Soviet garrison holds ${a.name}.`);
+  }
+  return true;
+}
+
 /** What three hours of fighting cost both sides wherever they are in contact. */
 export function fightFronts(c: CampaignState, rng: { chance(p: number): boolean }, out: WarNotes): void {
   const pack = theaterPackById(c.packId);
@@ -287,11 +334,16 @@ export function fightFronts(c: CampaignState, rng: { chance(p: number): boolean 
     if (countering) {
       for (const u of live('soviet').slice(0, front.natoStrength >= 50 && rng.chance(0.45) ? 2 : 1)) u.destroyed = true;
     }
-    const artyFactor = (rate.artilleryCount > 0 ? 0.28 : 0.14) * (countering ? 0.6 : 1);
-    front.natoStrength = Math.max(0, front.natoStrength - Math.round(rate.spearheadUnits * artyFactor));
+    const lead = c.formations.find((f) => f.id === `nato-relief-${front.id}` && liveCount(f.units) > 0);
+    // Across a river whose bridge NATO has blown only the guns can reach it.
+    const firing = lead && (shielded(c, front, lead) || (lead.riverLine && rate.factors.includes('bridge-down'))) ? live('soviet').filter((u) => GUNS.has(u.typeId)).length : rate.spearheadUnits;
+    const loss = clashLoss(rate, firing, countering);
+    front.natoStrength = Math.max(0, front.natoStrength - loss);
+    // Another such fight would be its last: it breaks away while it still can.
+    if (lead && !countering && loss > 0 && front.natoStrength <= loss && breakAway(c, front, lead, 0, out)) continue;
     if (front.natoStrength === 0) {
       for (const u of live('nato')) u.destroyed = true;
-      out.events.push(`${front.id === 'north' ? 'Northern' : 'Southern'} Front: the NATO relief column is broken. Only air power is left between the Soviet spearhead and ${pack.capitalName}.`);
+      out.events.push(`${frontDef(c, front.id).long} Front: the NATO relief column is broken. Only air power is left between the Soviet spearhead and ${pack.capitalName}.`);
     }
   }
 }

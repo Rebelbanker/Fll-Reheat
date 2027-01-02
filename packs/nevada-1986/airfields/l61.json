@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "L61",
+  "name": "Shoshone Airport",
+  "referencePoint": {
+    "lat": 35.968594,
+    "lon": -116.26929,
+    "elevationM": 473.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 15.0,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 721,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 35.971778,
+          "lon": -116.27008,
+          "xM": -111459.6,
+          "yM": -28620.3,
+          "elevationM": 477.5
+        },
+        {
+          "id": "33",
+          "lat": 35.965409,
+          "lon": -116.2685,
+          "xM": -111326.0,
+          "yM": -29328.8,
+          "elevationM": 469.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

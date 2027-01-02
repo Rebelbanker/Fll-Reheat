@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
 import type { Airfield } from '../data/airfieldLoader';
 import type { CameraSubject } from '../render/cameras';
-import { toThree } from '../render/frames';
-import { WINGMAN, isCivilShip, isIdleBridge, type Engagement, type Vec3, type WingmanDirector } from '../sim';
+import { toThree, toThreeAt } from '../render/frames';
+import { WINGMAN, isCivilShip, isIdleBridge, type Engagement, type Jumper, type Vec3, type WingmanDirector } from '../sim';
 
 // External camera subject discovery & airfield tower lookup extracted from src/main.ts.
 
@@ -10,19 +10,24 @@ export interface ExternalSubjectInfo {
   id: string;
   label: string;
   pos: Vec3;
+  /** Set for what is drawn moving between two simulation steps (`toThreeAt`); left out for what is drawn where it stands. */
+  vel?: Vec3;
   radiusM: number;
 }
 
 /** All live external aircraft subjects (wingman + enemy/friendly flights) for F6 / Shift+F6 cycling. */
-export function listExternalAircraft(eng: Engagement, wingman: WingmanDirector | null): ExternalSubjectInfo[] {
+export function listExternalAircraft(eng: Engagement, wingman: WingmanDirector | null, jumpers: ReadonlyArray<Jumper> = []): ExternalSubjectInfo[] {
   const out: ExternalSubjectInfo[] = [];
   const listed = Boolean(wingman && wingman.state.active && wingman.state.alive);
   if (wingman && listed) {
-    out.push({ id: 'wingman', label: `${wingman.state.callsign} (WINGMAN)`, pos: wingman.state.pos, radiusM: 14 });
+    out.push({ id: 'wingman', label: `${wingman.state.callsign} (WINGMAN)`, pos: wingman.state.pos, vel: wingman.state.vel, radiusM: 14 });
   }
   for (const t of eng.targets) {
     if (t.down || (listed && t.id === WINGMAN)) continue;
-    out.push({ id: t.id, label: `${t.data.name}${t.team === 'blue' ? ' (NATO)' : ' (HOSTILE)'}`, pos: t.entity.pos, radiusM: 16 });
+    out.push({ id: t.id, label: `${t.data.name}${t.team === 'blue' ? ' (NATO)' : ' (HOSTILE)'}`, pos: t.entity.pos, vel: t.entity.vel, radiusM: 16 });
+  }
+  for (const j of jumpers) {
+    if (j.phase !== 'down') out.push({ id: j.id, label: `EJECTED ${j.team === 'blue' ? 'NATO' : 'SOVIET'} FLYER`, pos: j.pos, radiusM: 4 });
   }
   return out;
 }
@@ -40,11 +45,11 @@ export function listExternalGround(eng: Engagement): ExternalSubjectInfo[] {
   }));
 }
 
-/** Resolve currently designated air or ground/ship target (with sensible warship/bandit fallback) for F8 action views. */
-export function resolveDesignatedSubject(eng: Engagement, outPos: Vector3): CameraSubject | null {
+/** Resolve currently designated air or ground/ship target (with sensible warship/bandit fallback) for F8 action views. `ahead`: the moment being drawn. */
+export function resolveDesignatedSubject(eng: Engagement, outPos: Vector3, ahead = 0): CameraSubject | null {
   const airTgt = eng.target(eng.designatedId);
   if (airTgt && !airTgt.down) {
-    toThree(airTgt.entity.pos, outPos);
+    toThreeAt(airTgt.entity.pos, airTgt.entity.vel, ahead, outPos);
     return { id: airTgt.id, label: airTgt.data.name, pos: outPos, radiusM: 16 };
   }
   if (eng.strike.designatedUid) {
@@ -61,7 +66,7 @@ export function resolveDesignatedSubject(eng: Engagement, outPos: Vector3): Came
   }
   const bandit = eng.targets.find((t) => !t.down);
   if (bandit) {
-    toThree(bandit.entity.pos, outPos);
+    toThreeAt(bandit.entity.pos, bandit.entity.vel, ahead, outPos);
     return { id: bandit.id, label: bandit.data.name, pos: outPos, radiusM: 16 };
   }
   return null;

@@ -1,6 +1,6 @@
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, Group, LinearFilter, Mesh,
-  RepeatWrapping, RGBAFormat, SRGBColorSpace, Texture, UnsignedByteType,
+  BufferAttribute, BufferGeometry, Color, DataTexture, Group, LinearFilter, Mesh,
+  RepeatWrapping, RGBAFormat, UnsignedByteType,
 } from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
@@ -65,57 +65,6 @@ function landColour(out: Color, h: number, slope: number, x: number, y: number, 
   const shade = 0.88 + 0.24 * fine;
   out.multiplyScalar(shade);
   return out;
-}
-
-export function detailTexture(): Texture {
-  const preloaded = getEnvTexture('standalone-terrain-detail');
-  if (preloaded) return preloaded;
-  // Truly periodic torus-mapped value fBM (zero bilinear corner variance drop or tile seam).
-  const n = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = n;
-  canvas.height = n;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(n, n);
-  const hash = (x: number, y: number, seed: number): number => {
-    let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 2147483647)) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const pNoise = (u: number, v: number, period: number, seed: number): number => {
-    const x = u * period;
-    const y = v * period;
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const fx = x - x0;
-    const fy = y - y0;
-    const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
-    const sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
-    const m = period - 1;
-    const a = hash(x0 & m, y0 & m, seed) * (1 - sx) + hash((x0 + 1) & m, y0 & m, seed) * sx;
-    const b = hash(x0 & m, (y0 + 1) & m, seed) * (1 - sx) + hash((x0 + 1) & m, (y0 + 1) & m, seed) * sx;
-    return a + (b - a) * sy;
-  };
-  for (let j = 0; j < n; j++) {
-    const v = j / n;
-    for (let i = 0; i < n; i++) {
-      const u = i / n;
-      const val = pNoise(u, v, 8, 21) * 0.50 + pNoise(u, v, 16, 43) * 0.28 + pNoise(u, v, 32, 67) * 0.14 + pNoise(u, v, 64, 91) * 0.08;
-      const g = Math.round(mathClamp(0.76 + (val - 0.5) * 0.42, 0, 1) * 255);
-      const k = (j * n + i) * 4;
-      img.data[k] = g;
-      img.data[k + 1] = g;
-      img.data[k + 2] = g;
-      img.data[k + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const t = new CanvasTexture(canvas);
-  t.wrapS = RepeatWrapping;
-  t.wrapT = RepeatWrapping;
-  t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
 }
 
 /** Terrain mesh built from the same height function the physics uses, so what you see is what you land on. */

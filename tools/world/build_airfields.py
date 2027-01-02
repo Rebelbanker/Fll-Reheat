@@ -295,7 +295,8 @@ def main():
         if icao:
             taken.add(icao)
         oa = oa_air.get(icao) if icao else None
-        name = (oa["name"] if oa else (hosts[0]["name"] if hosts and hosts[0]["name"] else None)) or "Airstrip"
+        fix = C.theater_config().get("airfieldNames", {}).get(icao or "")
+        name = fix or (oa["name"] if oa else (hosts[0]["name"] if hosts and hosts[0]["name"] else None)) or "Airstrip"
         if not icao and not (hosts and hosts[0]["name"]):  # nameless strip with no OurAirports match
             # Name an unnamed strip after the nearest named airport.
             lon_scale = max(0.2, math.cos(math.radians(lat)))
@@ -331,7 +332,7 @@ def main():
             oa_match = next((q for q in oa_run.get(icao, []) if {q["le_ident"], q["he_ident"]} == {e1, e2}), None) if icao else None
             width = r["width"] or (float(oa_match["width_ft"]) * 0.3048 if oa_match and oa_match["width_ft"] else DEFAULT_WIDTH[surface])
             width = max(15.0, round(width))
-            lit = (oa_match["lighted"] == "1") if oa_match else (surface == "asphalt" and r["len"] >= 1000)
+            lit = False if icao in C.theater_config().get("unlitAirfields", []) else (oa_match["lighted"] == "1") if oa_match else (surface == "asphalt" and r["len"] >= 1000)
             # Elevation: fit a straight line to the ground along the centreline (the sim levels the runway to a straight ramp).
             n = max(int(r["len"] // 20), 2)
             xs = [a[0] + (b[0] - a[0]) * k / n for k in range(n + 1)]

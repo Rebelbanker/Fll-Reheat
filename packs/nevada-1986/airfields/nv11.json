@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "NV11",
+  "name": "Yucca Airstrip",
+  "iata": "UCC",
+  "referencePoint": {
+    "lat": 36.934686,
+    "lon": -116.005946,
+    "elevationM": 1198.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 22,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1616,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 36.92786,
+          "lon": -116.009097,
+          "xM": -86850.8,
+          "yM": 77203.7,
+          "elevationM": 1196.5
+        },
+        {
+          "id": "19",
+          "lat": 36.941512,
+          "lon": -116.002795,
+          "xM": -86274.1,
+          "yM": 78713.0,
+          "elevationM": 1199.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

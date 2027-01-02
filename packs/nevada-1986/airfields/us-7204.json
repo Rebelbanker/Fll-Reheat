@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7204",
+  "name": "Kawich Valley mock airfield",
+  "referencePoint": {
+    "lat": 37.404648,
+    "lon": -116.240055,
+    "elevationM": 1651.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 2440,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 37.398789,
+          "lon": -116.251714,
+          "xM": -107799.9,
+          "yM": 129711.8,
+          "elevationM": 1655.5
+        },
+        {
+          "id": "23",
+          "lat": 37.410505,
+          "lon": -116.228394,
+          "xM": -105718.8,
+          "yM": 130986.1,
+          "elevationM": 1647.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

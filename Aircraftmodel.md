@@ -113,9 +113,9 @@ Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0,
 - **`limits`**: `machMax`, structural placard speed `vmoKias` (calibrated/indicated airspeed — e.g. `900` kt for TSR-2), quadratic `overstress` breakup (`excessFrac`, `failTimeS`), `maxTouchdownSinkMs`, `maxGearSpeedMs`.
 
 ### 3.6 `stations`, `loadouts`, `signatures`, `damage`, `countermeasures`
-- **`stations[]`**: Every weapon hardpoint (`kind`: `'bay' | 'pylon' | 'wingtip' | 'cheek'`, `posM: [fwd, right, down]`, `maxKg`, `pylonMassKg`, `pylonDragAreaM2`, plus optional F-111-style Multiple Ejection Rack caps `merMaxCount` (`1..6`) and `merMaxKg`).
+- **`stations[]`** (limits on length, diameter, class and racks: `content/weapons/README.md`): Every weapon hardpoint (`kind`: `'bay' | 'pylon' | 'wingtip' | 'cheek'`, `posM: [fwd, right, down]`, `maxKg`, `pylonMassKg`, `pylonDragAreaM2`, plus optional F-111-style Multiple Ejection Rack caps `merMaxCount` (`1..6`) and `merMaxKg`).
 - **`loadouts[]`**: Named store presets (`id`, `name`, `blurb`, `stores: [{ station, weapon, count? }]` where optional `count` (`1..6`) expands a wing pylon into a 3D TER or tandem 2×3 BRU-3/A MER cluster—e.g. TSR-2's `mer-tankbuster` preset carrying 24× AGM-65D Mavericks).
-- **`signatures`**: Multi-band (`x`, `s`, `vhf`) azimuth/elevation radar RCS tables, IR (`tailpipe`, `plume`, `skinPerMach2`), and visual presented area (`front`, `side`, `top`).
+- **`signatures`**: Multi-band (`x`, `s`, `vhf`) azimuth/elevation radar RCS tables synthesized from `signatures.radar.shaping` (`intake`, `leadingEdgeSweepDeg`, `canopy`, `fins`, `skin`, `rotors`) via the 6-scatterer synthesizer in `src/sim/rcsModel.ts` / `tools/lab/rcs-bake.ts` (optionally fused with `.glb` Physical Optics hull matrices from `tools/rcs/rcs_po.py`), IR (`tailpipe`, `plume`, `skinPerMach2`), and visual presented area (`front`, `side`, `top`).
 - **`damage`**: Hitbox zones (`parts[]`) mapping HP loss/fire/destruction to engine thrust loss, control authority loss, fuel leaks, wing lift asymmetry, ragged-panel drag, and avionics failure.
 - **`countermeasures`**: Optional authentic dispenser fit (`dispensers[]` referencing `content/countermeasures/<id>`). **Omit completely** if the historical aircraft carried no dispensers (see `DECISIONS.md` ADR-004).
 
@@ -124,7 +124,7 @@ Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0,
 "visual": {
   "model": "tsr2.glb",
   "yawDeg": 180,
-  "noseToCgM": 12.1,
+  "noseToCgM": 16.2,
   "topAboveCgM": 4.2,
   "exhaustM": [[-13.5, -0.78, 0.25], [-13.5, 0.78, 0.25]],
   "exhaustRadiusM": 0.68,
@@ -133,7 +133,8 @@ Each engine tracks spool speed $n \in [0.3, 1.0]$ and reheat fraction $r \in [0,
   "vaporConeM": { "fromM": [-4.5, 0, 0.1], "toM": [-11.5, 0, 0.1], "radiusFromM": 1.2, "radiusToM": 4.2 }
 }
 ```
-- **Automatic GLB Fitting (`fitHull`)**: Rotates the `.glb` by `yawDeg`, scales uniformly so its Z-span equals `geometry.lengthM`, centers X symmetrically, places the nose at `z = -noseToCgM`, and places the fin tip at `y = +topAboveCgM`. Auto-enhances PBR materials with riveted skin micro-bump maps (`aircraftSkinMaps()`) and glass reflections.
+- **Blender models with versions (ADR-139, `src/render/unitModels.ts`)**: a `.glb` whose top nodes are `lod0` to `lod3` is placed as it is, in metres, centre of gravity at 0, nose to -z. It is drawn by size on screen: lod0 from 220 px, lod1 from 60, lod2 from 15. Empty nodes mark places: `at_nozzle_1` (flame, scaled to the nozzle's radius), `at_seat_1`, `at_wingtip_1`, `at_station_<id>`. Nodes that move: `sf2_ctrl_<role>`, `gear` or `gear_<unit>_leg/_piston/_bogie`, `swing_l/r`, `prop_n`, `rotor_n`. `pylon_<station id>` shows only while that station carries something. An AI aircraft needs only the file `content/aircraft/<id>/<id>.glb`. Pack files with `node tools/pack-models.mjs <in> <out>`.
+- **Automatic Fitting of other GLB files (`fitHull`)**: Rotates the `.glb` by `yawDeg`, scales uniformly so its Z-span equals `geometry.lengthM`, centers X symmetrically, places the nose at `z = -noseToCgM`, and places the fin tip at `y = +topAboveCgM`. Auto-enhances PBR materials with riveted skin micro-bump maps (`aircraftSkinMaps()`) and glass reflections.
 - **Procedural PBR Fallback**: If no `.glb` is present (or `?hull=0`), `buildSimpleAircraftMesh(id, spec)` in `src/render/models/aircraftMeshes.ts` reads `spec.visual.procedural` (`archetype`, paint `scheme`, `badge`, intake/canard/wing/rotor shape flags) and `spec.geometry` dimensions (via `registeredAircraftSpec()` when `spec` is omitted) to draw a calibrated PBR procedural airframe with zero hardcoded per-aircraft tables.
 - **Squadron Skins**: `applyHullSkin(hull, skinTextures)` swaps diffuse `.jpg`/`.png` textures onto matching GLB material names (`flipY = false`, `SRGBColorSpace`).
 
@@ -146,6 +147,7 @@ Every weapon change—whether in a **Loadout Maker** UI before takeoff or mid-fl
 ### 4.1 Internal vs. External Aerodynamic Drag (`src/sim/weapons.ts`)
 1. **Internal Weapons (`station.kind === 'bay'`)**:
    - **Bay doors shut (`bayDoors = 0`)**: **0.000 m² drag** and **0.000 m² RCS**! Carrying 2.7 tonnes of bombs or 2× Sea Eagles inside the TSR-2 bay adds weight and inertia only—zero parasitic drag and zero supersonic wave drag.
+   - **External weapons (`StoresRcsProfile`, `src/sim/rcsModel.ts` & `src/sim/signatures.ts`)**: `storesEffect()` accumulates a 3D multi-aspect external signature differentiated by all 10 `WeaponClass` types (`aam-ir` < `aam-sarh` < `bomb` / `bomb-retarded` < `agm-tv` / `agm-arm` / `cluster` < `lgb` < `ashm` / heavy `jp233` dispensers), station mounting (`bay` = `0`, `wingtip` low corner scatter, `cheek` partially shaded, `pylon` full underwing exposure), and multi-store TER/BRU-3/A MER corner-reflector gain (plus residual empty-pylon scatter). `storesRcsAt()` boosts quartering/ventral SAM-aspect returns while applying partial underwing masking in steep look-down air-to-air geometries, and `entityRcsAt()` feeds aspect-aware RCS into AI fighters, IADS, naval radars, AWACS, and missile seekers (so a clean TSR-2 keeps `~2.8 m²` frontal X-band RCS while 24× AGM-65D Mavericks on BRU-3/A MERs drive frontal/ventral RCS well above `20 m²`).
    - **Bay doors open (`bayDoors > 0`)**: Temporarily adds `BAY_DOOR_DRAG_M2 (0.9 m²) * bayDoors` plus exposed bay-store drag during the release window; returns to `0.000 m²` once shut.
 2. **External Weapons (`pylon`, `cheek`, `wingtip`)**:
    - Low-Mach installed drag area per store:

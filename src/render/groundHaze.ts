@@ -3,33 +3,12 @@ import { applyPhysicalAerialNode, atmoUniforms, evalValleyMistNode, hazeSkyAtHor
 
 // Ground haze & physical aerial perspective.
 //
-// Preserves the exact mathematical contract (`hazeMean`, `hazeFactor`, `hazyFog`) tested by `tests/groundHaze.test.ts`
-// while replacing the legacy WebGL ShaderChunk monkey-patching with a native Three.js `Scene.fogNode` built in TSL.
+// A native Three.js `Scene.fogNode` built in TSL.
 
 /** Scale height of the layer, metres: the haze density falls to 1/e of its sea-level value at this height. */
 export const HAZE_SCALE_M = 320;
 /** How much the fog's density squared is multiplied by at sea level, over the fog's own (1 + A). */
 export const HAZE_STRENGTH = 2.2;
-
-/** The average of exp(-h / scale) for a straight ray from height `hc` to height `hp` (metres above sea level; below the sea counts as at it). */
-export function hazeMean(hc: number, hp: number, scaleM = HAZE_SCALE_M): number {
-  const k = 1 / scaleM;
-  const a = Math.max(hc, 0);
-  const b = Math.max(hp, 0);
-  const d = (b - a) * k;
-  if (Math.abs(d) < 0.01) return Math.exp(-0.5 * (a + b) * k);
-  return (Math.exp(-a * k) - Math.exp(-b * k)) / d;
-}
-
-/** How much the fog's density squared is multiplied by along that ray (1 = no extra haze). */
-export function hazeFactor(hc: number, hp: number, strength = HAZE_STRENGTH, scaleM = HAZE_SCALE_M): number {
-  return 1 + strength * hazeMean(hc, hp, scaleM);
-}
-
-/** Fog amount (0..1) of the scene fog with the layer: FogExp2's law with its density squared scaled by `hazeFactor`. */
-export function hazyFog(density: number, depthM: number, hc: number, hp: number, strength = HAZE_STRENGTH, scaleM = HAZE_SCALE_M): number {
-  return 1 - Math.exp(-density * density * depthM * depthM * hazeFactor(hc, hp, strength, scaleM));
-}
 
 /** Configure the shared ground-haze parameters used by the TSL `Scene.fogNode`. */
 export function installGroundHaze(strength = HAZE_STRENGTH, scaleM = HAZE_SCALE_M): boolean {

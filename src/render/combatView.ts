@@ -1,6 +1,6 @@
 import {
-  AdditiveBlending, ConeGeometry, Group, InstancedBufferAttribute, Mesh, MeshStandardMaterial, type Object3D,
-  type PerspectiveCamera, Sprite, type Texture, Vector3,
+  AdditiveBlending, ConeGeometry, type DirectionalLight, Group, InstancedBufferAttribute, Mesh, MeshStandardMaterial, type Object3D,
+  type PerspectiveCamera, Quaternion, Sprite, type Texture, Vector3,
 } from 'three';
 import { PointsNodeMaterial } from 'three/webgpu';
 import {
@@ -12,19 +12,23 @@ import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { srgbToLinearNode } from './tsl/noiseNodes';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
-import { PLAYER, flareHeat, qRotate, registeredAircraftSpec, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type EjectionState, type Engagement, type FlakBurstEvent, type NavalProjectile, type Strike, type Vec3 } from '../sim';
-import { EjectionView } from './ejectionView';
+import { PLAYER, SIM_DT, partLevel, type DamagePart, type DamageSpec, type DamageState, flareHeat, qRotate, registeredAircraftSpec, type CombatEvent, type CombatTarget, type CrashDebrisPiece, type Engagement, type FlakBurstEvent, type Jumper, type NavalProjectile, type Quat, type Strike, type Vec3, type WeaponSpec } from '../sim';
+import { CrewEscapeView } from './crewEscapeView';
 import { ExplosionManager, createRocketMotorPlume, type RocketMotorMesh } from './explosionFx';
 import { velocityAttitude } from '../sim/combat/engagement';
-import { modelOrientation, toThree } from './frames';
+import { modelOrientation, toThree, toThreeAt } from './frames';
 import { makeAim9L, makeHeavyMissileMesh } from './sidewinder';
-import { cloneWeaponModel } from './weaponModels';
+import { cloneWeaponModel, weaponFileModel } from './weaponModels';
+import { SAM_BODY, motorLook } from './missileMotors';
 import { StrikeView } from './strikeView';
 import { DamageView } from './damageView';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { MissileTrailSystem } from './missileTrail';
+import { loadUnitModel, makeUnitModel, type UnitModel, unitModelIds, unitModelSizeM } from './unitModels';
 import { AIRCRAFT_LOD, chooseUnitTier, dotRangeM, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
+import { AirFires, type AirFireKind } from './airFires';
 import type { SmokeWind } from './smokeWind';
+import type { WreckFire, WreckFires } from './wreckFires';
 import { BlastPictures } from './blastPictures';
 import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 
@@ -35,6 +39,17 @@ import { SparkStreakPool, VolumetricPuffPool } from './volumetricPuffs';
 //  - Volumetric Mach-diamond rocket motor & AI afterburner plumes (createRocketMotorPlume)
 
 const FLARE_MAX = 96;
+
+/** About how long an aircraft is, from the boxes of its parts. */
+const lengths = new WeakMap<DamageSpec, number>();
+function lengthOf(spec: DamageSpec): number {
+  let l = lengths.get(spec);
+  if (l === undefined) {
+    const x = spec.parts.flatMap((p) => [p.box[0][0], p.box[1][0]]);
+    lengths.set(spec, (l = Math.min(60, Math.max(8, Math.max(...x) - Math.min(...x)))));
+  }
+  return l;
+}
 
 /** Burning flares and tracers: instanced Sprites with PointsNodeMaterial (WebGPU & WebGL2). */
 class FlareCores {
@@ -157,14 +172,21 @@ interface TargetDraw {
   /** The aircraft's own model (drawn up close). */
   full: Object3D | null;
   /** All its parts merged into one mesh (drawn at middle distance); null if it has none. */
-  low: Mesh | null;
+  low: Object3D | null;
+  /** The Blender model behind `full`, which picks its own version by size. */
+  model: UnitModel | null;
+  /** Which aircraft it is. */
+  kind: string;
   /** Largest dimension (m), for the level choice. */
   sizeM: number;
   tier: UnitLodTier;
   crashedAt: number | null;
+  /** Its attitude one simulation step ago (body to world), and whether there is one yet. */
+  lastQ: Quat;
+  hasLastQ: boolean;
   /** Volumetric Mach-diamond afterburner plumes at each exhaust nozzle. */
   reheatPlumes: RocketMotorMesh[];
-  /** Exhaust nozzle positions in body axes [forward, right, down] for glow & smoky kerosene trails. */
+  /** Exhaust nozzle positions in body axes [forward, right, down] for the glow. */
   exhaustBody: Array<readonly [number, number, number]>;
 }
 
@@ -172,8 +194,11 @@ export class CombatView {
   readonly group = new Group();
   private readonly templates = new Map<string, Object3D>();
   private readonly drawn = new Map<string, TargetDraw>();
+  private readonly modelled = new Set(unitModelIds('aircraft'));
+  private readonly asked = new Set<string>();
   private readonly missiles = new Map<string, { root: Group; motor: RocketMotorMesh; nozzleZ: number }>();
   private readonly explosions = new ExplosionManager();
+  private airFires: AirFires | null = null;
   private readonly smoke = new VolumetricPuffPool(6500, false, 11);
   private readonly glow = new VolumetricPuffPool(1400, true, 12);
   /** Pale puffs (fuel vapour, thin grey smoke, sea spray), drawn under the dark soot layer. */
@@ -198,7 +223,9 @@ export class CombatView {
   private readonly tmp = new Vector3();
   private readonly tmp2 = new Vector3();
   private readonly tmpVel = new Vector3();
+  private readonly tmpQ = new Quaternion();
   private lastEmit = 0;
+  private lastTurn = 0;
   private lastCamX = 0;
   private lastCamZ = 0;
 
@@ -210,7 +237,7 @@ export class CombatView {
   }
   /** The weapons range, bombs in flight and craters (build W1). */
   private readonly strikeView: StrikeView;
-  private readonly ejectionView: EjectionView;
+  private readonly crewView: CrewEscapeView;
   /** Shared HDR smoke & glow particle sink for theater/battlefield atmosphere effects. */
   readonly effects: {
     glow: (p: Vector3, nowS: number, life: number, size: number, k: number) => void;
@@ -230,7 +257,7 @@ export class CombatView {
     };
     this.effects = fxSink;
     this.strikeView = new StrikeView(fxSink);
-    this.ejectionView = new EjectionView(fxSink);
+    this.crewView = new CrewEscapeView(fxSink);
     this.group.add(
       this.vapour.mesh,
       this.smoke.mesh,
@@ -242,7 +269,7 @@ export class CombatView {
       this.dots.points,
       this.explosions.group,
       this.strikeView.group,
-      this.ejectionView.group,
+      this.crewView.group,
     );
   }
 
@@ -275,7 +302,8 @@ export class CombatView {
 
   /** Synchronize physical 3D tumbling airframe crash debris pieces and emit smoke/fire trails. */
   syncCrashDebris(pieces: ReadonlyArray<CrashDebrisPiece>, nowS: number): void {
-    this.explosions.syncCrashDebris(pieces, nowS, this.smoke, this.glow);
+    const fires = this.airFires;
+    this.explosions.syncCrashDebris(pieces, nowS, this.smoke, this.glow, fires && ((id, p, at) => fires.burn(`debris${id}`, 'part', 4 + 2 * p.scale[0], at, Math.hypot(p.vel.x, p.vel.y, p.vel.z))));
   }
 
   /** Clear all rendered 3D crash debris (called on sortie restart). */
@@ -298,6 +326,7 @@ export class CombatView {
       this.disposeTargetDraw(d);
     }
     this.drawn.clear();
+    this.airFires?.clear();
   }
 
   /** Draw this strike system's range (called again whenever the flight restarts). */
@@ -306,10 +335,46 @@ export class CombatView {
     this.resetTargets();
   }
 
+  /** Loads the flames of burning aircraft (airFires.ts). Until they are there, or if they cannot be read, glowing puffs are drawn. */
+  async loadAirFires(wind: SmokeWind): Promise<void> {
+    const fires = await AirFires.load(wind);
+    if (!fires) return;
+    this.group.add(fires.group);
+    this.airFires = fires;
+    this.damageView.strips = true;
+  }
+
+  /** Every burning part of one aircraft: an engine fire is small, a fuel fire larger, and both grow with the aircraft. */
+  private burnParts(owner: string, spec: DamageSpec, st: DamageState, anchor: (p: DamagePart, out: Vector3) => Vector3, speed: number): void {
+    for (const part of spec.parts) {
+      if (partLevel(st, part.id) !== 'burning') continue;
+      const kind: AirFireKind = part.kind === 'engine' ? 'engine' : part.kind === 'fuel' ? 'fuel' : 'part';
+      this.airFires!.burn(`${owner}:${part.id}`, kind, lengthOf(spec), anchor(part, this.tmp), speed);
+    }
+  }
+
+  /** Draws the burning aircraft, after everything that burns has said so. */
+  updateAirFires(dt: number, camera: PerspectiveCamera, viewportPx: number): AirFires | null {
+    this.airFires?.update(dt, camera, viewportPx / (2 * Math.tan((camera.fov * Math.PI) / 360)));
+    return this.airFires;
+  }
+
+  /** Flames as pictures on what this flight sets alight (wreckFires.ts); null: glowing puffs. */
+  setFlames(flames: WreckFires | null): void {
+    this.strikeView.flames = flames;
+  }
+
+  lightFires(fires: readonly WreckFire[], nowS: number): void {
+    this.explosions.lightFires(fires, nowS);
+  }
+
+  private groundAt: ((x: number, y: number) => number) | null = null;
+
   /** The wind that carries all smoke and missile trails. */
   setSmokeWind(wind: SmokeWind, groundAt: (x: number, y: number) => number): void {
     this.smoke.wind = this.vapour.wind = this.missileTrails.wind = wind;
     if (this.explosions.pictures) this.explosions.pictures.wind = wind;
+    this.groundAt = groundAt;
     this.strikeView.setSmokeWind(wind, groundAt);
   }
 
@@ -336,9 +401,9 @@ export class CombatView {
     this.strikeView.updateNavalFire(projectiles, bursts, nowS);
   }
 
-  /** Update the 3D Martin-Baker ejection seat & parachute canopy. */
-  updateEjection(state: EjectionState, nowS: number): void {
-    this.ejectionView.update(state, nowS);
+  /** Draw everybody who has left an aircraft: the player's crew and the others. Call it after `update`. */
+  updateCrews(jumpers: ReadonlyArray<Jumper>, camera: PerspectiveCamera, sun: DirectionalLight | null, groundAt: (x: number, y: number) => number, nowS: number): void {
+    this.crewView.update(jumpers, camera, nowS, sun, groundAt, (p) => this.curvePos(p));
   }
 
   /** Load a target's 3D model (already at real size and in model axes) once; every target of that kind uses a copy. */
@@ -362,7 +427,19 @@ export class CombatView {
     const root = new Group();
     const tpl = this.templates.get(t.data.id);
     let full: Object3D | null = null;
-    if (tpl) {
+    const model = tpl ? null : makeUnitModel('aircraft', t.data.id);
+    if (!tpl && !model && !this.asked.has(t.data.id) && this.modelled.has(t.data.id)) {
+      // Its model has not been read yet: the plain shape is drawn until then.
+      this.asked.add(t.data.id);
+      void loadUnitModel('aircraft', t.data.id).then((f) => {
+        if (!f) return;
+        for (const [id, d0] of this.drawn) if (d0.kind === t.data.id) { this.disposeTargetDraw(d0); this.drawn.delete(id); }
+      });
+    }
+    if (model) {
+      full = model.group;
+      root.add(full);
+    } else if (tpl) {
       full = tpl.clone();
       root.add(full);
     } else {
@@ -380,13 +457,15 @@ export class CombatView {
     }
     this.group.add(root);
     // Distance levels (build U1): one merged mesh of the same model for middle distance, made once per aircraft kind.
-    const low = full ? makeLowMesh(`aircraft:${t.data.id}:${tpl ? 'model' : 'simple'}`, full) : null;
+    const low = full && !model ? makeLowMesh(`aircraft:${t.data.id}:${tpl ? 'model' : 'simple'}`, full) : null;
     if (low) root.add(low);
-    const sizeM = full ? objectSizeM(full) : 8;
+    const sizeM = model ? unitModelSizeM(model) : full ? objectSizeM(full) : 8;
     // Attach additive supersonic afterburner reheat cones at each engine exhaust nozzle (body [fwd, right, down] -> model [right, -down, -fwd])
     const tSpec = t.data.airframe ?? registeredAircraftSpec(t.data.id);
-    const exhaustBody: Array<readonly [number, number, number]> =
-      t.data.enginesM && t.data.enginesM.length > 0
+    const nozzles = model?.at('at_nozzle') ?? [];
+    const exhaustBody: Array<readonly [number, number, number]> = nozzles.length > 0
+      ? nozzles.map((n) => [-n.at.z, n.at.x, -n.at.y] as const)
+      : t.data.enginesM && t.data.enginesM.length > 0
         ? t.data.enginesM
         : tSpec?.visual?.exhaustM && tSpec.visual.exhaustM.length > 0
           ? tSpec.visual.exhaustM
@@ -395,20 +474,26 @@ export class CombatView {
             : [[-8.2, -0.75, 0.1], [-8.2, 0.75, 0.1]];
     const reheatPlumes: RocketMotorMesh[] = [];
     const isHostile = t.team === 'red';
-    for (const noz of exhaustBody) {
-      const plume = createRocketMotorPlume(0.44, 4.8, -noz[0], isHostile);
+    for (const [i, noz] of exhaustBody.entries()) {
+      // The flame fills the nozzle it comes from, and a wider one is longer.
+      const r = (nozzles[i]?.radius ?? 0.49) * 0.9;
+      const plume = createRocketMotorPlume(r, 4.8 * (r / 0.44), -noz[0], isHostile);
       plume.group.position.set(noz[1], -noz[2], -noz[0]);
       plume.group.visible = false;
       root.add(plume.group);
       reheatPlumes.push(plume);
     }
-    d = { root, full, low, sizeM, tier: 'full', crashedAt: null, reheatPlumes, exhaustBody };
+    d = { root, full, low, model, kind: t.data.id, sizeM, tier: 'full', crashedAt: null, lastQ: { ...t.entity.q }, hasLastQ: false, reheatPlumes, exhaustBody };
     this.drawn.set(t.id, d);
     return d;
   }
 
   /** The smoke and flames a falling wreck leaves (drawn at `p`, three.js axes); called every frame, it lays a puff about every 0.05 s. */
-  wreckTrail(p: Vector3, nowS: number): void {
+  wreckTrail(p: Vector3, nowS: number, speed: number, sizeM: number): void {
+    if (this.airFires) {
+      this.airFires.burn('crash', 'wreck', sizeM, p, speed);
+      return;
+    }
     if (nowS - this.lastWreck < 0.05) return;
     this.lastWreck = nowS;
     this.glow.add(p, nowS, 0.5, 11, Math.random());
@@ -431,6 +516,16 @@ export class CombatView {
     return this.curvePos(out);
   }
 
+  /** Call before every simulation step: keeps each aircraft's attitude, so that it can be drawn turning smoothly to the next one. */
+  rememberAttitudes(eng: Engagement): void {
+    for (const t of eng.targets) {
+      const d = this.drawn.get(t.id);
+      if (!d) continue;
+      Object.assign(d.lastQ, t.entity.q);
+      d.hasLastQ = true;
+    }
+  }
+
   /**
    * Draw the engagement as it stands. `ahead` (seconds, usually a little negative) moves things along their velocity to the moment being
    * drawn, the same way the player's jet is drawn between two simulation steps.
@@ -441,6 +536,8 @@ export class CombatView {
     const pxScale = viewportPx / (2 * Math.tan((camera.fov * Math.PI) / 360));
     const emit = nowS - this.lastEmit > 0.05;
     if (emit) this.lastEmit = nowS;
+    const turnS = Math.min(0.1, Math.max(0, nowS - this.lastTurn));
+    this.lastTurn = nowS;
     // Targets.
     const liveTargets = new Set<string>();
     this.dotItems.length = 0;
@@ -455,13 +552,21 @@ export class CombatView {
       d.crashedAt = null;
       d.root.visible = true;
       const e = t.entity;
-      toThree({ x: e.pos.x + e.vel.x * ahead, y: e.pos.y + e.vel.y * ahead, z: e.pos.z + e.vel.z * ahead }, d.root.position);
+      toThreeAt(e.pos, e.vel, ahead, d.root.position);
       this.curvePos(d.root.position);
       // Distance level: full model, merged low mesh, a dot, or nothing (it is still simulated and sensed either way).
       const distM = d.root.position.distanceTo(camera.position);
       d.tier = chooseUnitTier(d.tier, pixelsAcross(d.sizeM, distM, pxScale), distM, d.sizeM, AIRCRAFT_LOD);
-      if (d.tier === 'low' && !d.low) d.tier = 'full';
-      if (d.full) d.full.visible = d.tier === 'full';
+      if (d.tier === 'low' && !d.low && !d.model) d.tier = 'full';
+      if (d.model) {
+        d.model.showAt(pixelsAcross(d.sizeM, distM, pxScale));
+        d.model.turn(turnS);
+        // Wheels away in flight; down when slow and near the ground (on approach or just off the runway) and always on it. Helicopters cruise low and slow.
+        const agl = this.groundAt ? e.pos.z - Math.max(0, this.groundAt(e.pos.x, e.pos.y)) : 1e4, v = Math.hypot(e.vel.x, e.vel.y, e.vel.z);
+        d.model.setGear((agl < 8 && v < 130) || (d.model.rotary ? agl < 60 && v < 25 : agl < 300 && v < 95));
+        d.model.setSweep(Math.min(1, Math.max(0, (Math.hypot(e.vel.x, e.vel.y, e.vel.z) - 210) / 130)));
+      }
+      if (d.full) d.full.visible = d.tier === 'full' || (d.model !== null && d.tier === 'low');
       if (d.low) d.low.visible = d.tier === 'low';
       if (d.tier === 'dot' || d.tier === 'hidden') {
         d.root.visible = false;
@@ -472,8 +577,10 @@ export class CombatView {
         }
       }
       modelOrientation(e.q, d.root.quaternion);
+      // It turns between the steps too: a fast roll is 2 degrees or more a step.
+      if (d.hasLastQ && ahead < 0) d.root.quaternion.slerp(modelOrientation(d.lastQ, this.tmpQ), Math.min(1, -ahead / SIM_DT));
 
-      // Supersonic volumetric Mach-diamond afterburner reheat plumes & smoky 1980s Soviet turbofan exhaust!
+      // Supersonic volumetric Mach-diamond afterburner reheat plumes (engine smoke: app/trailMakers.ts).
       const reheat = !t.fall ? Math.max(0, Math.min(1, e.engine?.reheat ?? 0)) : 0;
       const reheatOn = reheat > 0.15;
       for (const plume of d.reheatPlumes) {
@@ -483,27 +590,24 @@ export class CombatView {
         }
       }
       if (emit && !t.fall) {
-        if (reheatOn) {
+        if (reheatOn && distM > 800) { // near by the flames themselves are seen; a puff would hang in the air behind the aircraft
           for (const noz of d.exhaustBody) {
             this.bodyPoint(t, [noz[0] - 1.4, noz[1], noz[2]], ahead, this.tmp);
             this.glow.add(this.tmp, nowS, 0.14, 4.4 + 2.6 * reheat, 0.75 + 0.25 * Math.random());
           }
         }
-        // Signature smoky RD-33 / R-35 / R-28 exhaust trail on 1980s Soviet jets at high military/combat power!
-        const smokyExhaust = (e.engine?.power ?? 0) > 0.72
-          && Boolean((t.data.airframe ?? registeredAircraftSpec(t.data.id))?.visual?.smokyExhaust);
-        if (smokyExhaust && d.exhaustBody.length > 0) {
-          const noz = d.exhaustBody[Math.floor(Math.random() * d.exhaustBody.length)]!;
-          this.bodyPoint(t, [noz[0] - 2.2, noz[1], noz[2]], ahead, this.tmp);
-          this.vapour.add(this.tmp, nowS, reheatOn ? 4.5 : 3.2, reheatOn ? 3.2 : 2.4, 0.28);
-        }
       }
 
+      if (this.airFires && t.data.damage) {
+        const v = Math.hypot(e.vel.x, e.vel.y, e.vel.z);
+        if (t.fall) this.airFires.burn(t.id, 'wreck', lengthOf(t.data.damage), this.bodyPoint(t, [0, 0, 0], ahead, this.tmp), v);
+        else if (t.damage) this.burnParts(t.id, t.data.damage, t.damage, (part, out) => this.bodyPoint(t, this.anchorOf(t.data.damage!.parts, part, t.data.enginesM), ahead, out), v);
+      }
       if (!emit || !t.damage || !t.data.damage) continue;
       // What its damage looks like (build D1): smoke by how hurt each part is, fire, fuel vapour; a falling wreck trails both.
       this.damageView.emitParts(t.id, t.data.damage, t.damage, (part, out) => this.bodyPoint(t, this.anchorOf(t.data.damage!.parts, part, t.data.enginesM), ahead, out), nowS);
       if (t.data.gun && t.gun?.firing) this.glow.add(this.bodyPoint(t, t.data.gun.muzzleM, ahead, this.tmp), nowS, 0.08, 3.5, 0.9);
-      if (t.fall) {
+      if (t.fall && !this.airFires) {
         this.bodyPoint(t, [0, 0, 0], ahead, this.tmp);
         this.smoke.add(this.tmp, nowS, 12, 14, 0.1);
         this.glow.add(this.tmp, nowS, 0.4, 9, Math.random());
@@ -512,14 +616,15 @@ export class CombatView {
     // The player's jet: the same smoke and fire from its own hurt parts, and cannon tracers in the air.
     const pose = eng.playerPose;
     this.playerAt.copy(toThree(pose.pos, this.tmp2));
-    if (emit && eng.playerSpec && eng.playerDamage && eng.playerWasHit && !eng.playerDamage.destroyed) {
+    if ((emit || this.airFires) && eng.playerSpec && eng.playerDamage && eng.playerWasHit && !eng.playerDamage.destroyed) {
       const spec = eng.playerSpec;
       const mine = (part: { box: [readonly [number, number, number], readonly [number, number, number]] }, out: Vector3): Vector3 => {
         const c = [(part.box[0][0] + part.box[1][0]) / 2, (part.box[0][1] + part.box[1][1]) / 2, (part.box[0][2] + part.box[1][2]) / 2] as const;
         const w = qRotate(pose.q, { x: c[0], y: c[1], z: c[2] });
         return toThree({ x: pose.pos.x + w.x + pose.vel.x * ahead, y: pose.pos.y + w.y + pose.vel.y * ahead, z: pose.pos.z + w.z + pose.vel.z * ahead }, out);
       };
-      this.damageView.emitParts(PLAYER, spec, eng.playerDamage, (part, out) => mine(part, out), nowS);
+      if (this.airFires) this.burnParts(PLAYER, spec, eng.playerDamage, mine, Math.hypot(pose.vel.x, pose.vel.y, pose.vel.z));
+      if (emit) this.damageView.emitParts(PLAYER, spec, eng.playerDamage, mine, nowS);
     }
     const tr: Array<{ p: Vector3; size: number }> = [];
     for (const sh of eng.shells) {
@@ -540,48 +645,38 @@ export class CombatView {
     const cores: Array<{ p: Vector3; size: number }> = [];
     const drawMissileList: Array<{
       id: string;
-      weaponId?: string;
+      weapon?: WeaponSpec;
+      model?: string;
       lengthM?: number;
       diameterM?: number;
       coldPopUp?: boolean;
       st: { pos: Vec3; vel: Vec3; motorOn: boolean; t: number; speedMs: number };
       hostile: boolean;
     }> = [
-      ...eng.missiles.map((m) => ({ id: m.id, weaponId: m.weapon.id, lengthM: m.weapon.physical.lengthM, st: m.st, hostile: m.team === 'red' })),
-      ...eng.samDefense.missiles.map((m) => ({
+      ...eng.missiles.map((m) => ({ id: m.id, weapon: m.weapon, lengthM: m.weapon.physical.lengthM, st: m.st, hostile: m.team === 'red' })),
+      ...[...eng.samDefense.missiles, ...eng.samDefense.friendlyMissiles].map((m, i) => ({
         id: m.id,
         lengthM: m.spec.lengthM,
+        model: m.spec.looks?.model,
         diameterM: m.spec.diameterM,
         coldPopUp: Boolean(m.coldLaunchS && m.coldLaunchS > 0),
         st: m.st,
-        hostile: true,
-      })),
-      ...eng.samDefense.friendlyMissiles.map((m) => ({
-        id: m.id,
-        lengthM: m.spec.lengthM,
-        diameterM: m.spec.diameterM,
-        coldPopUp: Boolean(m.coldLaunchS && m.coldLaunchS > 0),
-        st: m.st,
-        hostile: false,
+        hostile: i < eng.samDefense.missiles.length,
       })),
     ];
     for (const m of drawMissileList) {
       live.add(m.id);
-      const wid = m.weaponId ?? '';
-      const isSam = !wid;
-      const isHeavyBooster = isSam || wid === 'r-33' || wid === 'r-27r' || wid === 'r-24r';
-      const isMedBooster = wid === 'red-top' || wid === 'skyflash' || wid === 'aim-7m' || wid === 'sea-eagle' || wid === 'alarm' || wid === 'agm-65d';
-      const isSovietIr = wid === 'r-73' || wid === 'r-60m';
+      const look = motorLook(m.weapon);
       let d = this.missiles.get(m.id);
       if (!d) {
         const root = new Group();
-        const custom = m.weaponId ? cloneWeaponModel(m.weaponId, m.lengthM) : null;
-        let lenM = m.lengthM ?? (isSam ? 5.2 : isHeavyBooster ? 4.4 : isMedBooster ? 3.8 : 2.87);
+        const custom = m.weapon ? cloneWeaponModel(m.weapon.id, m.weapon.looks?.shape, m.lengthM, true) : m.model ? weaponFileModel('sams', m.model, true) : null;
+        const plain = m.weapon ? look.body : SAM_BODY;
+        let lenM = m.lengthM ?? plain?.lengthM ?? 2.87;
         if (custom) {
           root.add(custom);
-        } else if (isHeavyBooster || isMedBooster) {
-          const diam = m.diameterM ?? (isSam ? 0.38 : isHeavyBooster ? 0.32 : 0.24);
-          root.add(makeHeavyMissileMesh(lenM, diam, m.hostile));
+        } else if (plain) {
+          root.add(makeHeavyMissileMesh(lenM, m.diameterM ?? plain.diameterM, m.hostile));
         } else {
           const body = makeAim9L();
           body.rotation.y = Math.PI / 2; // its nose along local +x -> model -z (forward)
@@ -589,10 +684,8 @@ export class CombatView {
           lenM = 2.87;
         }
         joinParts(root);
-        const fRad = isHeavyBooster ? 0.34 : isMedBooster ? 0.22 : 0.14;
-        const fLen = isHeavyBooster ? 5.8 : isMedBooster ? 3.8 : 2.5;
         const nozzleZ = lenM * 0.5;
-        const motor = createRocketMotorPlume(fRad, fLen, nozzleZ, m.hostile);
+        const motor = createRocketMotorPlume(look.flame.radiusM, look.flame.lengthM, nozzleZ, m.hostile);
         root.add(motor.group);
         this.group.add(root);
         d = { root, motor, nozzleZ };
@@ -600,7 +693,7 @@ export class CombatView {
       }
       const p = m.st.pos;
       const v = m.st.vel;
-      toThree({ x: p.x + v.x * ahead, y: p.y + v.y * ahead, z: p.z + v.z * ahead }, d.root.position);
+      toThreeAt(p, v, ahead, d.root.position);
       this.curvePos(d.root.position);
       modelOrientation(velocityAttitude(v), d.root.quaternion);
       d.motor.update(nowS, m.st.motorOn);
@@ -618,13 +711,13 @@ export class CombatView {
 
       if (m.st.motorOn) {
         // Blinding HDR rocket-motor optical star glare right at the nozzle exit
-        cores.push({ p: nozzlePos.clone(), size: (isHeavyBooster ? 2.4 : isMedBooster ? 1.7 : 1.25) * (0.9 + 0.2 * Math.random()) });
+        cores.push({ p: nozzlePos.clone(), size: look.coreM * (0.9 + 0.2 * Math.random()) });
         if (emit) {
           this.glow.add(
             this.tmp2.set(nozzlePos.x + aftX * 1.3, nozzlePos.y + aftY * 1.3, nozzlePos.z + aftZ * 1.3),
             nowS,
-            isHeavyBooster ? 0.14 : 0.09,
-            isHeavyBooster ? 4.8 : isMedBooster ? 3.2 : 2.1,
+            look.glow.lifeS,
+            look.glow.sizeM,
             0.85,
             aftX * 10,
             aftY * 10,
@@ -645,11 +738,11 @@ export class CombatView {
         m.st.motorOn,
         m.st.t,
         {
-          lifeS: isHeavyBooster ? 20 : isMedBooster ? 14 : isSovietIr ? 11.5 : 9.0,
-          width0M: isHeavyBooster ? 3.2 : isMedBooster ? 2.2 : isSovietIr ? 1.75 : 1.4,
-          growRate: isHeavyBooster ? 3.4 : 2.8,
-          sampleStepM: m.st.motorOn ? (isHeavyBooster ? 5.5 : 4.5) : 9.0,
-          coastCutoffS: isHeavyBooster ? 16 : 11,
+          lifeS: look.trail.lifeS,
+          width0M: look.trail.widthM,
+          growRate: look.trail.growRate,
+          sampleStepM: m.st.motorOn ? look.trail.sampleStepM : 9.0,
+          coastCutoffS: look.trail.coastS,
         },
         nowS,
       );

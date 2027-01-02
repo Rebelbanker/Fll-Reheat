@@ -19,9 +19,11 @@ export const GROUND = {
   field: 8,
   built: 9,
   water: 10,
+  /** The flat clay floor of a dry lake (desert maps only). */
+  playa: 11,
 } as const;
 
-/** Ground class (0-10) of a ground-cover byte. */
+/** Ground class (0-11) of a ground-cover byte. */
 export function lcClass(b: number): number {
   return b & 15;
 }

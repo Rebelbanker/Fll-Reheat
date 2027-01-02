@@ -97,8 +97,8 @@ describe('Campaign World Placement, Manifests, Steaming, Sieges, 3h ATO & Fatigu
     }
     for (const [id, entry] of Object.entries(c.sovietAir)) {
       const totalAllocated = (ato.airborneSovietBudgets[id] ?? 0) + (qraCountByType.get(id) ?? 0) + (rampCountByType.get(id) ?? 0);
-      expect(totalAllocated, `Over-allocated ${id}`).toBeLessThanOrEqual(entry.available);
-      if (AIRHEAD_TYPES.some((t) => t === id)) expect(totalAllocated, `Missing ${id}`).toBe(entry.available);
+      expect(totalAllocated, `Over-allocated ${id}`).toBeLessThanOrEqual(entry!.available);
+      if (AIRHEAD_TYPES.some((t) => t === id)) expect(totalAllocated, `Missing ${id}`).toBe(entry!.available);
     }
 
     // Spawn ramp targets and destroy a parked MiG-31 + Il-76MD -> debrief & turnResolver permanently deduct them

@@ -1,10 +1,11 @@
 import { knownTotal, sovietColumns } from './intel';
-import type { TheaterPackDescriptor } from './theaterPacks';
+import { theaterPackById, type TheaterPackDescriptor } from './theaterPacks';
+import { decideByGoals, goalList } from './warPlan';
 import { LANDING_SHIP_IDS, type CampaignState, type GroundFormation } from './types';
 
-// How the war ends: Reykjavík falls, the invasion is beaten, or a ceasefire stops it where it stands.
+// How the war ends: the capital falls, the invasion is beaten, or a ceasefire stops it where it stands.
 
-/** Campaign hour of the ceasefire: six days after the first sortie. */
+/** Campaign hour of the ceasefire where the campaign does not say otherwise: six days after the first sortie. */
 export const CEASEFIRE_HOUR = 144;
 
 export interface InvasionStrength {
@@ -36,7 +37,9 @@ export function invasionStrength(c: CampaignState): InvasionStrength {
 
 /** The three jobs that win the war, for the campaign screen and the briefing. Empty before the shooting starts and after it ends. */
 export function victoryChecklist(c: CampaignState): Array<{ done: boolean; text: string }> {
-  if (c.status !== 'active' || !c.hostilitiesOpen) return [];
+  if (c.status !== 'active') return [];
+  if (theaterPackById(c.packId).war.goals) return goalList(c);
+  if (!c.hostilitiesOpen) return [];
   const s = invasionStrength(c);
   return [
     { done: s.cargoAfloat === 0, text: s.cargoAfloat === 0 ? 'No more troops can land' : `Sink the landing ships: ${s.landingCraft} afloat, with troops and vehicles still aboard` },
@@ -52,7 +55,9 @@ export const garrisonsAirfield = (f: GroundFormation, afId: string, airheadBase:
 
 /** Work out whether the war is over after this turn, set the status and reason if so, and return the status. */
 export function applyEnding(c: CampaignState, pack: TheaterPackDescriptor): CampaignState['status'] {
-  if (c.status === 'active' && c.hostilitiesOpen) decide(c, pack);
+  if (c.status !== 'active') return c.status;
+  if (pack.war.goals) decideByGoals(c, pack);
+  else if (c.hostilitiesOpen) decide(c, pack);
   return c.status;
 }
 
@@ -64,9 +69,7 @@ function decide(c: CampaignState, pack: TheaterPackDescriptor): void {
     c.status = 'defeat';
     const cap = c.airfields.find((a) => a.id === pack.capitalBase);
     if (cap) { cap.owner = 'soviet'; cap.operational = false; }
-    c.statusReason = pack.isIceland
-      ? 'Soviet troops and armour captured Reykjavík (BIRK). Operation Last Watch ordered — take off from Keflavík and head West to Greenland!'
-      : `Soviet troops and armour captured Oslo Fornebu (${pack.capitalBase}). Operation Westward Fold ordered — evacuate from Gardermoen (${pack.homeBase})!`;
+    c.statusReason = pack.words.capitalLost;
     return;
   }
   const s = invasionStrength(c);
@@ -78,18 +81,16 @@ function decide(c: CampaignState, pack: TheaterPackDescriptor): void {
   } else if (!c.war || c.elapsedHours - (c.war.brokenSince ??= c.elapsedHours) >= BROKEN_FOR_H) {
     if (retaken) {
       c.status = 'victory';
-      c.statusReason = pack.isIceland
-        ? 'NATO COUNTER-OFFENSIVE VICTORY! The Marines have retaken Egilsstaðir (BIEG) and Hornafjörður (BIHN), and no more Soviet troops can land.'
-        : `NATO COUNTER-OFFENSIVE VICTORY! Allied columns have retaken ${pack.airheadBase} and ${pack.beachheadBase}, and no more Soviet troops can land.`;
+      c.statusReason = pack.words.counterOffensiveWon;
       return;
     }
     if (broken) {
       c.status = 'victory';
-      c.statusReason = `NATO VICTORY! The columns are broken, the captured airfields are shut and no more troops can land. The invasion never reached ${pack.capitalName}.${pack.isIceland ? ' The Northern Fleet is withdrawing northeast.' : ''}`;
+      c.statusReason = `NATO VICTORY! The columns are broken, the captured airfields are shut and no more troops can land. The invasion never reached ${pack.capitalName}.${pack.words.fleetLeaves}`;
       return;
     }
   }
-  if (c.elapsedHours >= CEASEFIRE_HOUR) {
+  if (pack.war.endsAtHour !== null && c.elapsedHours >= pack.war.endsAtHour) {
     c.status = 'stalemate';
     c.statusReason = `CEASEFIRE. After six days both sides stop where they stand. ${pack.capitalName} is still free, but ${s.heldFields.length > 0 ? `the Soviets keep ${s.heldFields.join(' and ')}` : 'Soviet troops are still ashore'}.`;
   }

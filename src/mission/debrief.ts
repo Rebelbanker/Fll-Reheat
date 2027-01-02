@@ -1,6 +1,9 @@
 // Pure sortie telemetry recorder, landing grader, and chronological battle timeline generator.
 // Used for both Quick Start and Campaign debrief screens.
 
+/** The most lines the debrief timeline holds. */
+const MAX_ENTRIES = 160;
+
 export type TimelineTag =
   | 'LAUNCH'
   | 'NAV'
@@ -57,6 +60,8 @@ export interface SortieSummaryStats {
   /** What the player and the wingman destroyed, by name. */
   playerHits: ReadonlyArray<string>;
   wingmanHits: ReadonlyArray<string>;
+  /** The wingman's weapons did damage that destroyed nothing. */
+  wingmanDamaged: boolean;
 }
 
 /** Format mission elapsed seconds as `T+MM:SS`. */
@@ -85,6 +90,7 @@ export class SortieLog {
   private playerNavalKills = 0;
   private playerGroundKills = 0;
   private wingmanKills = 0;
+  private wingmanDamaged = false;
   private wingmanGroundKills = 0;
   private samThreats = 0;
   private navalHitsTaken = 0;
@@ -105,8 +111,12 @@ export class SortieLog {
   }
 
   add(timeS: number, tag: TimelineTag, text: string): void {
-    // Cap log length so long sorties stay crisp and fast to render
-    if (this.entries.length >= 160) return;
+    // A long flight keeps its last entries too: an old radio call or warning makes room, never a shot, a kill or the landing.
+    if (this.entries.length >= MAX_ENTRIES) {
+      const i = this.entries.findIndex((e) => e.tag === 'NAV' || e.tag === 'THREAT' || e.tag === 'WAR');
+      if (i < 0 && tag !== 'LANDING' && tag !== 'EJECT' && tag !== 'DMG') return;
+      this.entries.splice(i < 0 ? 1 : i, 1);
+    }
     this.entries.push({ timeS: Math.max(0, timeS), tag, text });
   }
 
@@ -150,6 +160,11 @@ export class SortieLog {
     this.add(timeS, 'KILL', `Destroyed ${targetName} (${cause})`);
   }
 
+  recordWingmanDamage(timeS: number, callsign: string, targetName: string): void {
+    this.wingmanDamaged = true;
+    this.add(timeS, 'WINGMAN', `${callsign} damaged ${targetName}`);
+  }
+
   recordWingmanKill(timeS: number, callsign: string, targetName: string, isAir = false): void {
     this.wingmanKills++;
     this.wingmanHits.push(targetName);
@@ -181,8 +196,8 @@ export class SortieLog {
     this.add(timeS, 'LANDING', `Recovered at ${airfieldName} — ${grade} (${this.touchdownFpm} fpm @ ${this.touchdownKt} kt)`);
   }
 
-  recordEjection(timeS: number, altAglFt: number): void {
-    this.add(timeS, 'EJECT', `Pilot ejected safely at ${Math.round(altAglFt)} ft AGL — canopy deployed`);
+  recordEjection(timeS: number, altAglFt: number, navigatorLost = false): void {
+    this.add(timeS, 'EJECT', `Pilot ejected safely at ${Math.round(altAglFt)} ft AGL — canopy deployed${navigatorLost ? '. The navigator was killed by the hit' : ''}`);
   }
 
   recordCrash(timeS: number, cause = 'Aircraft destroyed on impact'): void {
@@ -237,6 +252,7 @@ export class SortieLog {
       hitsTaken: [...this.hitsTaken],
       playerHits: [...this.playerHits],
       wingmanHits: [...this.wingmanHits],
+      wingmanDamaged: this.wingmanDamaged,
     };
   }
 }

@@ -1,9 +1,12 @@
+import { weaponLibrary, weaponModelUrls } from '../data/weapons';
 import {
   Box3, BoxGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, LatheGeometry, Mesh,
   MeshStandardMaterial, Shape, SphereGeometry, Vector2, Vector3, type Material, type Object3D,
 } from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
+import { NATO_SAM_CATALOG, SAM_CATALOG } from '../sim';
+import { allRegisteredLaunchers } from '../sim/weaponRegistry';
+import { loadUnitModel, loadUnitModels, makeStandingModel, makeUnitModel, parseModel, setUnitModelUrl, type UnitMarker } from './unitModels';
 
 // 100% Original Procedural PBR 3D Weapon & Pod Models (plus optional .glb loader if any original .glb exists).
 // Model axes: nose along -z, x right, y up, origin at the middle of the store's length (z ∈ [-L/2, +L/2]).
@@ -20,7 +23,6 @@ import { loadBinary } from '../data/binary';
 //   - skyflash:        BAe Sky Flash / AIM-7 BVR radar missile (white body, large mid-body cropped deltas)
 //   - alarm:           BAe ALARM anti-radiation missile (slender white ARM, pointed dark RF radome)
 
-const weaponModelUrls = import.meta.glob('../../content/weapons/*/model.glb', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 const templates = new Map<string, Object3D>();
 
@@ -320,54 +322,74 @@ function makeAlarmArm(L = 4.24): Group {
   return g;
 }
 
-/** Build a dedicated original procedural 3D weapon or pod mesh by weapon id, or null for generic fallback. */
-export function buildProceduralWeaponModel(weaponId: string, lengthM?: number): Group | null {
-  switch (weaponId) {
-    case 'sea-eagle': return makeSeaEagle(lengthM ?? 4.14);
-    case 'agm-65d': return makeAgm65Maverick(lengthM ?? 2.49);
-    case 'mc-1000': return makeUkMc1000(lengthM ?? 2.74);
-    case 'paveway-ii-1000': return makePavewayII(lengthM ?? 3.30);
-    case 'bl755': return makeBl755(lengthM ?? 2.45);
-    case 'tiald': return makeTialdPod(lengthM ?? 2.90);
-    case 'sky-shadow': return makeSkyShadowPod(lengthM ?? 3.35);
-    case 'pave-spike': return makePaveSpikePod(lengthM ?? 3.66);
-    case 'skyflash': return makeSkyflash(lengthM ?? 3.66);
-    case 'alarm': return makeAlarmArm(lengthM ?? 4.24);
-    default: return null;
-  }
-}
+/** The game's own weapon drawings. A weapon file names one under "looks.shape"; the length is the weapon's own. */
+const SHAPES: Record<string, (lengthM?: number) => Group> = {
+  'sea-eagle': makeSeaEagle,
+  maverick: makeAgm65Maverick,
+  'bomb-1000lb': makeUkMc1000,
+  paveway: makePavewayII,
+  bl755: makeBl755,
+  'targeting-pod': makeTialdPod,
+  'jammer-pod': makeSkyShadowPod,
+  'pave-spike': makePaveSpikePod,
+  sparrow: makeSkyflash,
+  alarm: makeAlarmArm,
+};
 
-/** Load any optional bundled 3D weapon .glb once at startup (safe no-op when using procedural models). */
+/** Reads the models that the weapon, rack and missile files name, once at the start. What has none keeps its drawing. */
 export async function preloadWeaponModels(maxAnisotropy = 4): Promise<void> {
-  const loader = new GLTFLoader();
-  await Promise.all(
-    Object.entries(weaponModelUrls).map(async ([path, url]) => {
-      const id = path.split('/').slice(-2, -1)[0];
-      if (!id || templates.has(id)) return;
-      try {
-        const buf = await loadBinary(url, `weapon 3D model (${id})`);
-        const gltf = await loader.parseAsync(buf, '');
-        gltf.scene.traverse((o) => {
-          const m = o as Mesh;
-          if (!m.isMesh) return;
-          const mat = m.material as MeshStandardMaterial;
-          if (mat.map) mat.map.anisotropy = maxAnisotropy;
-          mat.roughness = Math.max(mat.roughness ?? 0.55, 0.45);
-          mat.needsUpdate = true;
-        });
-        templates.set(id, gltf.scene);
-      } catch (err) {
-        console.warn(`Could not load 3D weapon model for "${id}":`, err);
-      }
-    }),
-  );
+  await Promise.all([...weaponModelUrls()].map(async ([id, url]) => {
+    setUnitModelUrl('weapons', id, url);
+    if (await loadUnitModel('weapons', id)) return;
+    // Not one of our own Blender files (a mod's): one plain model, drawn at the weapon's length.
+    try {
+      const gltf = await parseModel(await loadBinary(url, `weapon 3D model (${id})`));
+      gltf.scene.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        const mat = m.material as MeshStandardMaterial;
+        if (mat.map) mat.map.anisotropy = maxAnisotropy;
+        mat.roughness = Math.max(mat.roughness ?? 0.55, 0.45);
+        mat.needsUpdate = true;
+      });
+      templates.set(id, gltf.scene);
+    } catch (err) {
+      console.warn(`Could not load 3D weapon model for "${id}":`, err);
+    }
+  }));
+  const rails = new Set([...weaponLibrary().values()].flatMap((w) => w.looks?.rail ?? []));
+  const sams = new Set([...Object.values(SAM_CATALOG), ...Object.values(NATO_SAM_CATALOG)].flatMap((s) => s.looks?.model ?? []));
+  await loadUnitModels([
+    ...[...allRegisteredLaunchers()].filter((r) => r.looks?.model).map((r) => ['launchers', r.id] as const),
+    ...[...rails].map((id) => ['launchers', id] as const),
+    ...[...sams].map((id) => ['sams', id] as const),
+  ]);
 }
 
-/**
- * Return a 3D weapon or pod model (nose along -z, x right, y up):
- * prefers any optional loaded .glb template, otherwise builds our dedicated original procedural PBR model.
- */
-export function cloneWeaponModel(weaponId: string, lengthM?: number): Group | null {
+/** One of our Blender models, choosing its version by distance; null if there is none. `flying`: fins and tail brakes open. */
+export function weaponFileModel(kind: 'weapons' | 'launchers' | 'sams', id: string, flying = false): Object3D | null {
+  const m = makeStandingModel(kind, id, false);
+  if (!m) return null;
+  m.name = 'model'; // one object of its own: joinParts leaves it whole
+  openParts(m, flying);
+  return m;
+}
+
+/** Shows the folded or the open fins of a model that has both. */
+export function openParts(model: Object3D, open: boolean): void {
+  model.traverse((o) => {
+    if (o.name === 'deployed') o.visible = open;
+    else if (o.name === 'stowed') o.visible = !open;
+  });
+}
+
+/** The markers of a model whose name starts so (at_hang, at_slot). */
+export const weaponMarkers = (kind: 'weapons' | 'launchers', id: string, prefix: string): UnitMarker[] => makeUnitModel(kind, id)?.at(prefix) ?? [];
+
+/** A weapon or pod (nose along -z, x right, y up): its model, or else the drawing its file names, or null. */
+export function cloneWeaponModel(weaponId: string, shape: string | undefined, lengthM?: number, flying = false): Object3D | null {
+  const ours = weaponFileModel('weapons', weaponId, flying);
+  if (ours) return ours;
   const tpl = templates.get(weaponId);
   if (tpl) {
     const g = new Group();
@@ -380,5 +402,5 @@ export function cloneWeaponModel(weaponId: string, lengthM?: number): Group | nu
     g.add(clone);
     return g;
   }
-  return buildProceduralWeaponModel(weaponId, lengthM);
+  return (shape && SHAPES[shape]?.(lengthM)) || null;
 }

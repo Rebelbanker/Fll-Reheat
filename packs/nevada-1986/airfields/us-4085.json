@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "US-4085",
+  "name": "Seibeck Mine Airport",
+  "referencePoint": {
+    "lat": 37.361893,
+    "lon": -117.374633,
+    "elevationM": 1606.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1762,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 37.360959,
+          "lon": -117.392856,
+          "xM": -208934.6,
+          "yM": 127395.1,
+          "elevationM": 1605.2
+        },
+        {
+          "id": "26",
+          "lat": 37.359296,
+          "lon": -117.373074,
+          "xM": -207187.1,
+          "yM": 127167.7,
+          "elevationM": 1603.2
+        }
+      ]
+    },
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1295,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 37.369466,
+          "lon": -117.365639,
+          "xM": -206501.0,
+          "yM": 128280.2,
+          "elevationM": 1588.3
+        },
+        {
+          "id": "35",
+          "lat": 37.357849,
+          "lon": -117.366964,
+          "xM": -206649.9,
+          "yM": 126993.9,
+          "elevationM": 1627.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

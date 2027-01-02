@@ -1,4 +1,5 @@
 import type { AircraftSpec } from '../../sim/aircraft';
+import { prepareShaders } from '../prepareShaders';
 import {
   Color, DirectionalLight, DoubleSide, Euler, HemisphereLight, MathUtils, Mesh, Object3D, PerspectiveCamera, PointLight, Quaternion, Raycaster, Scene, Vector2, Vector3,
   type Texture,
@@ -11,6 +12,7 @@ import { buildTsr2Gr4Cockpit } from './tsr2Gr4Cockpit';
 import { ControlMarker } from './controlMarker';
 import { SUN_DIRECTION } from '../sky';
 import type { CockpitContext } from './mfd';
+import { depthDir, useDepthDir } from '../depthDir';
 
 // The cockpit view (SF2's F1, F2, F3 and Shift+F1). The cockpit lives in its own small scene in the aircraft's frame,
 // drawn after the world on top of it with a fresh depth buffer and its own camera. That gives three things:
@@ -123,6 +125,7 @@ export class CockpitView {
     this.hudHome = this.build.hud.mesh.position.clone();
     this.marker = new ControlMarker(this.build);
     this.camera = new PerspectiveCamera(this.fov, 16 / 9, 0.02, 30);
+    useDepthDir(this.camera);
     this.hemi = new HemisphereLight('#c3d6ee', '#5d594b', 1);
     this.scene.add(this.hemi);
     this.sun = new DirectionalLight('#fff0d8', 2);
@@ -245,7 +248,7 @@ export class CockpitView {
   renderOcclusionMask(renderer: WebGPURenderer): void {
     if (!this.hasOcclusionMask) return;
     const isWebGPU = (renderer.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
-    this.uMaskClipZ.value = isWebGPU ? 0.0001 : -0.9998;
+    this.uMaskClipZ.value = depthDir.reversed ? 0.9999 : isWebGPU ? 0.0001 : -0.9998;
     const auto = renderer.autoClear;
     renderer.autoClear = false;
     renderer.render(this.occlusionScene, this.camera);
@@ -407,6 +410,11 @@ export class CockpitView {
   }
 
   /** Draw the cockpit over whatever the renderer has just drawn. */
+  /** Build the cockpit's drawing programs ahead of time (prepareShaders.ts). */
+  prepare(renderer: WebGPURenderer): Promise<void> {
+    return prepareShaders(renderer, this.scene, this.camera);
+  }
+
   render(renderer: WebGPURenderer): void {
     const auto = renderer.autoClear;
     renderer.autoClear = false;

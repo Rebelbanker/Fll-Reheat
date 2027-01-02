@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "KTPH",
+  "name": "Tonopah Airport",
+  "iata": "TPH",
+  "referencePoint": {
+    "lat": 38.060163,
+    "lon": -117.086232,
+    "elevationM": 1650.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 24,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2177,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 38.067538,
+          "lon": -117.092745,
+          "xM": -180648.8,
+          "yM": 205200.2,
+          "elevationM": 1655.0
+        },
+        {
+          "id": "33",
+          "lat": 38.048595,
+          "lon": -117.086304,
+          "xM": -180129.5,
+          "yM": 203085.7,
+          "elevationM": 1644.6
+        }
+      ]
+    },
+    {
+      "id": "11/29",
+      "widthM": 15.0,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1721,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 38.066703,
+          "lon": -117.090974,
+          "xM": -180495.5,
+          "yM": 205104.2,
+          "elevationM": 1654.7
+        },
+        {
+          "id": "29",
+          "lat": 38.057817,
+          "lon": -117.074905,
+          "xM": -179106.8,
+          "yM": 204087.7,
+          "elevationM": 1649.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

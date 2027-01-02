@@ -1,11 +1,11 @@
 import {
-  AdditiveBlending, Color, CustomBlending, DataTexture, DepthFormat, DepthTexture, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoBlending, OneFactor, RGBAFormat, Texture,
+  AdditiveBlending, Color, CustomBlending, DataTexture, DepthFormat, DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoBlending, OneFactor, RGBAFormat, Texture,
   UnsignedByteType, UnsignedIntType, Vector2, Vector3, Vector4, ZeroFactor, type IUniform, type PerspectiveCamera,
 } from 'three';
 import { NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import {
   If, Loop, abs, agxToneMapping, clamp, cross, dot, exp, float, floor, Fn, fract, getScreenPosition, getViewPosition, int, length, max, min, mix, normalize, pow, smoothstep, sqrt,
-  texture, uniform, uniformArray, vec2, vec3, vec4, viewportCoordinate, viewportUV,
+  texture, uniformTexture, uniform, uniformArray, vec2, vec3, vec4, viewportCoordinate, viewportUV,
 } from 'three/tsl';
 import { HAZE_MAX, type HazeSource } from './heatHaze';
 import { atmoUniforms } from './tsl/atmosphereNodes';
@@ -19,6 +19,7 @@ import { SeaReflection } from './seaReflection';
 import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { gpuSection } from './gpuTimer';
 import { flushRetired, retireTarget } from './retireTargets';
+import { depthDir, isNearerThan, usualDepth } from './depthDir';
 
 /** Maximum number of dynamic deferred point lights (reheat ground pools, flares, explosions) evaluated in composite pass. */
 export const DYN_LIGHT_MAX = 6;
@@ -105,9 +106,14 @@ export function postSupported(): boolean {
 
 /** Brightness (linear, 1 = full white on screen) where highlights start to roll off. */
 export const SHOULDER_START = 0.82;
-/** Brightness above which things start to glow. */
-export const BLOOM_THRESHOLD = 0.9;
-export const BLOOM_KNEE = 0.35;
+/**
+ * Brightness on screen, after eye adaptation, above which things glow, and the soft step around it. The world's own numbers won't do: sunlit snow is 0.8 to
+ * 1.3 there and the evening sun hardly more, yet only the sun looks dazzling. So the cut-off is divided by the eye's gain (0.6 on bright snow, 1.8 at night).
+ */
+export const BLOOM_THRESHOLD = 0.81;
+export const BLOOM_KNEE = 0.15;
+/** The gain to assume when eye adaptation is off: that of a bright day. */
+const BLOOM_GAIN_FIXED = 0.6;
 
 // ---- Pure maths shared with the shader (and tested) ----
 
@@ -163,7 +169,7 @@ function makeAoContactMaterial(tDepth: ReturnType<typeof texture>): {
     const uv0 = pixelMid(viewportUV.add(vec2(0.25).div(uFullRes))).toVar();
     const d0 = tDepth.sample(uv0).r.toVar();
 
-    If(d0.lessThan(0.99998), () => {
+    If(isNearerThan(d0, 2e-5), () => {
       const pInv = uProjInv as unknown as TslVal;
       const proj = uProj as unknown as TslVal;
       const posV = getViewPosition(uv0, d0, pInv).toVar();
@@ -277,7 +283,7 @@ function makeAoBlurMaterial(): {
   tSrc: ReturnType<typeof texture>;
   uBlurDir: ReturnType<typeof uniform<Vector2>>;
 } {
-  const tSrc = texture(DUMMY_WHITE);
+  const tSrc = uniformTexture(DUMMY_WHITE);
   const uBlurDir = uniform(new Vector2(1 / 640, 0));
 
   const fragFn = Fn(() => {
@@ -313,28 +319,34 @@ function makeAoBlurMaterial(): {
   return { mat, tSrc, uBlurDir };
 }
 
-function makeDownMaterial(first: boolean): {
+function makeDownMaterial(eyeGain: TslVal | null): {
   mat: NodeMaterial;
   tSrc: ReturnType<typeof texture>;
   uTexel: ReturnType<typeof uniform<Vector2>>;
 } {
-  const tSrc = texture(DUMMY_BLACK);
+  const tSrc = uniformTexture(DUMMY_BLACK);
   const uTexel = uniform(new Vector2(1 / 640, 1 / 360));
-  const uThreshold = uniform(BLOOM_THRESHOLD);
-  const uKnee = uniform(BLOOM_KNEE);
+  const first = eyeGain !== null;
+  let cut: TslVal = float(BLOOM_THRESHOLD);
+  let knee: TslVal = float(BLOOM_KNEE);
 
   const tap = (ox: number, oy: number): TslVal => {
     const c = safeRgb(texSampleLod(tSrc, clamp(viewportUV.add(vec2(ox, oy).mul(uTexel)), 0.001, 0.999), 0.0).rgb, 64.0).toVar();
     if (first) {
       const b = max(c.r, max(c.g, c.b));
-      const soft = clamp(b.sub(uThreshold).add(uKnee), 0.0, uKnee.mul(2.0));
-      const softSq = soft.mul(soft).div(uKnee.mul(4.0).add(1e-4));
-      c.mulAssign(max(softSq, b.sub(uThreshold)).div(max(b, 1e-4)));
+      const soft = clamp(b.sub(cut).add(knee), 0.0, knee.mul(2.0));
+      const softSq = soft.mul(soft).div(knee.mul(4.0).add(1e-4));
+      c.mulAssign(max(softSq, b.sub(cut)).div(max(b, 1e-4)));
     }
     return safeRgb(c, first ? 12.0 : 64.0);
   };
 
   const fragFn = Fn(() => {
+    if (eyeGain) {
+      const gain = max(eyeGain, 0.05).toVar();
+      cut = float(BLOOM_THRESHOLD).div(gain).toVar();
+      knee = float(BLOOM_KNEE).div(gain).toVar();
+    }
     const a = tap(-2.0, 2.0);
     const b = tap(0.0, 2.0);
     const c = tap(2.0, 2.0);
@@ -390,7 +402,7 @@ function makeUpMaterial(): {
   tSrc: ReturnType<typeof texture>;
   uTexel: ReturnType<typeof uniform<Vector2>>;
 } {
-  const tSrc = texture(DUMMY_BLACK);
+  const tSrc = uniformTexture(DUMMY_BLACK);
   const uTexel = uniform(new Vector2(1 / 320, 1 / 180));
   const uWeight = uniform(1.0);
 
@@ -448,10 +460,10 @@ export class PostFx {
   private readonly clearCover: NodeMaterial;
   private readonly compositeMat: NodeMaterial;
 
-  private readonly tScene = texture(DUMMY_BLACK);
+  private readonly tScene = uniformTexture(DUMMY_BLACK);
   private readonly tDepth: ReturnType<typeof texture>;
-  private readonly tAo = texture(DUMMY_WHITE);
-  private readonly tBloom = texture(DUMMY_BLACK);
+  private readonly tAo = uniformTexture(DUMMY_WHITE);
+  private readonly tBloom = uniformTexture(DUMMY_BLACK);
   private readonly uAoOn = uniform(1);
   private readonly uBloomOn = uniform(1);
   private readonly uBloom = uniform(0.35);
@@ -495,7 +507,7 @@ export class PostFx {
   private flames: ReheatFlames | null = null;
   private readonly seaRefl: SeaReflection;
   private readonly autoExp: AutoExposure;
-  private readonly tGain = texture(DUMMY_WHITE);
+  private readonly tGain = uniformTexture(DUMMY_WHITE);
   private readonly uAutoOn = uniform(1);
   private frameDt = 0.016;
 
@@ -519,7 +531,7 @@ export class PostFx {
     });
     const depthTex = new DepthTexture(4, 4);
     depthTex.format = DepthFormat;
-    depthTex.type = UnsignedIntType;
+    depthTex.type = depthDir.reversed ? FloatType : UnsignedIntType; // counted backwards it only helps as a floating-point number
     depthTex.minFilter = NearestFilter;
     depthTex.magFilter = NearestFilter;
     depthTex.generateMipmaps = false;
@@ -530,8 +542,8 @@ export class PostFx {
     this.aoContact = makeAoContactMaterial(this.tDepth);
     this.aoContact.uAoParams.value.set(aoCfg.aoStrength, aoCfg.contactStrength, 1.0, 1.77);
     this.aoBlur = makeAoBlurMaterial();
-    this.downFirst = makeDownMaterial(true);
-    this.down = makeDownMaterial(false);
+    this.downFirst = makeDownMaterial(mix(float(BLOOM_GAIN_FIXED), texSampleLod(this.tGain, vec2(0.5, 0.5), 0.0).r, this.uAutoOn));
+    this.down = makeDownMaterial(null);
     this.up = makeUpMaterial();
 
     this.clearCover = new NodeMaterial();
@@ -593,7 +605,7 @@ export class PostFx {
           const nextUv = clamp(sampUv.add(vec2(shift.x.div(this.uRes.x), shift.y.negate().div(this.uRes.y))), 0.001, 0.999).toVar();
           const dShift = this.tDepth.sample(nextUv).r;
           // Depth-gate: block heat haze from pulling foreground wing/tail pixels across background sky or runway
-          const sameLayer = abs(dShift.sub(dCenter)).lessThan(0.008).or(min(dShift, dCenter).greaterThan(0.995));
+          const sameLayer = abs(dShift.sub(dCenter)).lessThan(0.008).or(min(usualDepth(dShift), usualDepth(dCenter)).greaterThan(0.995));
           If(sameLayer, () => {
             sampUv.assign(nextUv);
             hazed.assign(1.0);
@@ -608,7 +620,7 @@ export class PostFx {
       // Reconstruct view & world position once for velocity motion blur + deferred dynamic point lights
       const pInv = this.aoContact.uProjInv as unknown as TslVal;
       const posV = getViewPosition(viewportUV, dCenter, pInv).toVar();
-      const isGeom = dCenter.lessThan(0.99995).toVar();
+      const isGeom = isNearerThan(dCenter, 5e-5).toVar();
 
       // Screen-space directional velocity motion blur in HDR linear space (clamped 1.5..10 px, sky & cockpit excluded)
       If(this.uMotionBlur.greaterThan(0.01).and(isGeom).and(gate.greaterThan(0.5)), () => {
@@ -740,11 +752,13 @@ export class PostFx {
       // Shadow-weighted temporal film grain + soft optical vignette + 1/255 dithering
       const centered = viewportUV.mul(2.0).sub(1.0);
       c.mulAssign(float(1.0).sub(dot(centered, centered).mul(0.055)));
-      const grainT = fract(this.uTime.mul(23.97)).mul(17.3);
-      const grainN = ignNode(viewportCoordinate.xy.add(vec2(grainT, grainT.mul(1.37)))).sub(0.5);
-      const shadowGrain = float(0.35).add(float(1.0).sub(smoothstep(0.05, 0.62, luma)).mul(0.65));
-      c.addAssign(grainN.mul(0.013).mul(shadowGrain));
-      c.assign(clamp(c.add(ignNode(viewportCoordinate.xy).sub(0.5).div(255.0)), 0.0, 1.0));
+      // The picture is brightened in its dark parts after this, and the grain with it: added as is, it drew a weave of dots over dark water. So it shrinks
+      // with the light here, to be equally faint everywhere on the screen. And it is random, not a regular pattern.
+      const evenOut = pow(luma.max(0.0).add(0.0005), 0.58).mul(2.4);
+      const grainT = floor(fract(this.uTime.mul(0.37)).mul(97.0));
+      const grainN = compHash(fract(floor(viewportCoordinate.xy).div(1024.0)).mul(1024.0).add(vec2(grainT, grainT.mul(3.0)))).sub(0.5);
+      c.addAssign(grainN.mul(0.0075).mul(evenOut));
+      c.assign(clamp(c.add(ignNode(viewportCoordinate.xy).sub(0.5).div(255.0).mul(evenOut)), 0.0, 1.0));
       return vec4(c, 1.0);
     });
 
@@ -1000,6 +1014,11 @@ export class PostFx {
     return this.sceneTarget.depthTexture!;
   }
 
+  /** This frame's cloud distances, for the blending of frames (null without clouds). */
+  setClouds(distances: Texture | null): void {
+    this.taa.setClouds(distances);
+  }
+
   /** The vapour round the player's aircraft, laid over the finished world. */
   setWingVapour(v: WingVapour | null): void {
     this.wingVapour = v;
@@ -1067,6 +1086,11 @@ export class PostFx {
     this.seaRefl.setDebug(on);
   }
 
+  /** Water mirrors the clouds, so they must be drawn for it (skyMirror.ts). */
+  get wantsSkyMirror(): boolean {
+    return this.options.seaReflections;
+  }
+
   /** For the check tools: whether the sea is using last frame's picture right now. */
   get seaReflectionsOn(): boolean {
     return this.seaRefl.isOn;
@@ -1107,6 +1131,15 @@ export class PostFx {
 
   begin(): void {
     this.renderer.setRenderTarget(this.worldDone ? this.picture : this.sceneTarget);
+  }
+
+  /** The targets the world and the cockpit are drawn into, for preparing their shaders. */
+  beginScene(): void {
+    this.renderer.setRenderTarget(this.sceneTarget);
+  }
+
+  beginOverlay(): void {
+    this.renderer.setRenderTarget(this.picture);
   }
 
   captureGlow(): void {

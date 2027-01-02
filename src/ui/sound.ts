@@ -1,19 +1,25 @@
 // Procedural Web Audio soundscape (zero external audio files, 100% self-contained in Play-Full-Reheat.html):
-//  - The player's engines: engineAudio.ts (roar, crackle, fan, sound delay, pitch bend, sonic boom); here only the light-off thump
-//  - Dynamic pressure (q) cockpit wind rush, high-AoA/low-level buffet rumble, runway rolling rumble, G-suit strain
-//  - Sidewinder IR seeker growl & lock tone, M61A1 Vulcan cannon brrrt, missile launch, bomb clunk, chaff/flare pops,
-//    distant flak/explosions with speed-of-sound delay, sonic boom, gear hydraulic clunk, tyre touchdown chirp
-//  - Sky Guardian / APR-36 RWR search/lock/launch tones, RAF cockpit warnings (Master Caution, Pull-Up, Overspeed clacker)
-//  - Distinct ICS intercom click & UHF AWACS/GCI/ATC radio squelch.
+//  - soundMix.ts: who hears what. In the cockpit a helmet and earplugs cover the ears; outside everything is open. Every sound here goes to one of its ways.
+//  - cockpitSound.ts: airflow, cabin conditioning, buffet, runway, rain, breathing. worldSound.ts: bombs, guns, rockets, from afar and late.
+//  - engineAudio.ts: the player's engines and, outside, the jets nearby
+//  - Here: what the aircraft itself does (switches, gear, racks, hits), the warning tones and the radio's clicks
 // Browsers only allow audio after a user gesture, so unlock happens on first key/click. `?sound=0` turns it off.
 
 import type { Object3D, PerspectiveCamera } from 'three';
 import type { AircraftSpec } from '../sim';
-import { EngineAudio, type EngineAudioFrame } from './engineAudio';
+import type { Vec3 } from '../sim';
+import { CockpitSound } from './cockpitSound';
+import { EngineAudio, OtherJets, type EngineAudioFrame, type OtherJet } from './engineAudio';
+import { SoundMix } from './soundMix';
+import { WorldSound } from './worldSound';
 
 export interface EngineAudioInput {
   /** Reheat / afterburner fraction (0..1). */
   reheat: number;
+  /** Mean spool speed of the engines, 0..1. */
+  rpm: number;
+  /** Landing gear, 0 up to 1 down. */
+  gear: number;
   /** Calibrated airspeed (m/s) for dynamic-pressure wind rush. */
   casMs: number;
   /** True airspeed (m/s). */
@@ -44,22 +50,20 @@ export class Sound {
   private growlGain: GainNode | null = null;
   private growlOsc: OscillatorNode | null = null;
   private lockGain: GainNode | null = null;
-  private airbrakeGain: GainNode | null = null;
   private vulcanGain: GainNode | null = null;
 
   private jets: EngineAudio | null = null;
   /** The audio context before the first key or click: the engines' sounds are made in it while the game loads. */
-  private early: { ctx: AudioContext; master: GainNode } | null = null;
+  private early: SoundMix | null = null;
+  private others: OtherJets | null = null;
 
-  // Continuous wind, buffet & G-suit nodes
-  private windFilter: BiquadFilterNode | null = null;
-  private windGain: GainNode | null = null;
-  private buffetGain: GainNode | null = null;
-  private gSuitGain: GainNode | null = null;
-  private rainFilter: BiquadFilterNode | null = null;
-  private rainGain: GainNode | null = null;
-
+  private mix: SoundMix | null = null;
+  private cabin: CockpitSound | null = null;
+  private world: WorldSound | null = null;
+  /** What the pilot hears in the headset: tones and clicks. */
   private master: GainNode | null = null;
+  private airbrakePos = 0;
+  private rain = 0;
   private noise: AudioBuffer | null = null;
   private nextRwrToneAt = 0;
   private nextPullUpAt = 0;
@@ -75,36 +79,51 @@ export class Sound {
     window.addEventListener('pointerdown', start);
   }
 
-  private open(): { ctx: AudioContext; master: GainNode } {
+  /** The noises everything is mixed from take a moment to make: do it while the game loads, not on the first key. */
+  private makeNoises(mix: SoundMix): void {
+    this.cabin ??= new CockpitSound(mix.ctx, mix, !/[?&]breath=0/.test(window.location.search));
+    this.world ??= new WorldSound(mix.ctx, () => mix.world);
+  }
+
+  private open(): SoundMix {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    const master = ctx.createGain();
-    master.gain.value = 0.52;
-    master.connect(ctx.destination);
-    return { ctx, master };
+    return new SoundMix(new Ctx());
   }
 
   /** Give the player's aircraft its engines. Await it while the game loads: it makes the noise they are mixed from, a few milliseconds at a time. */
   async attachEngines(spec: AircraftSpec, jet: Object3D, camera: PerspectiveCamera, nextFrame: () => Promise<unknown>): Promise<void> {
     if (!this.enabled || this.jets) return;
     try {
-      if (!this.ctx) this.early ??= this.open();
-      const jets = new EngineAudio(this.ctx ?? this.early!.ctx, this.master ?? this.early!.master, spec, jet, camera, () => this.boomGoingBy());
+      if (!this.mix) this.early ??= this.open();
+      this.makeNoises((this.mix ?? this.early)!);
+      await nextFrame();
+      const jets = new EngineAudio((this.mix ?? this.early)!, spec, jet, camera, () => this.boomGoingBy());
       while (jets.prepare()) await nextFrame();
       this.jets = jets;
+      this.others = new OtherJets((this.mix ?? this.early)!, camera, () => this.boomGoingBy());
     } catch (err) {
       console.warn('No engine sound.', err);
     }
   }
 
   /** The engines, every frame, once the camera and the jet are where they will be drawn. */
-  engines(f: EngineAudioFrame): void {
-    if (this.ctx) this.jets?.update(f);
+  engines(f: EngineAudioFrame & { others?: Iterable<OtherJet>; ears: { pos: Vec3; vel: Vec3; right: Vec3 }; distanceM: number; warp: number }): void {
+    if (!this.mix) return;
+    this.mix.look({ inCockpit: f.inCockpit, distanceM: f.distanceM });
+    if (this.world) {
+      this.world.ears = f.ears;
+      this.world.warp = f.warp;
+      this.world.inCockpit = f.inCockpit;
+    }
+    this.jets?.update(f);
+    if (f.others) this.others?.update(f.others, f);
   }
 
   /** The jet was put somewhere else. */
   resetEngines(): void {
     this.jets?.reset();
+    this.others?.reset();
+    this.mix?.dropWorld();
   }
 
   /** For the check tools. */
@@ -118,10 +137,14 @@ export class Sound {
       return;
     }
     try {
-      const { ctx, master } = this.early ?? this.open();
+      const mix = this.early ?? this.open();
+      const ctx = mix.ctx as AudioContext;
       this.early = null;
       this.ctx = ctx;
-      this.master = master;
+      this.mix = mix;
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.5;
+      this.master.connect(mix.headset);
       if (ctx.state === 'suspended') void ctx.resume();
 
       // 2 seconds of white noise for continuous loops & percussive effects (reduces audible loop seam)
@@ -157,57 +180,7 @@ export class Sound {
       tone.connect(this.lockGain).connect(this.master);
       tone.start();
 
-      // ---- Dynamic pressure (q) cockpit wind rush ----
-      const wSrc = ctx.createBufferSource();
-      wSrc.buffer = buf;
-      wSrc.loop = true;
-      const wFilt = ctx.createBiquadFilter();
-      wFilt.type = 'bandpass';
-      wFilt.frequency.value = 920;
-      wFilt.Q.value = 0.85;
-      this.windGain = ctx.createGain();
-      this.windGain.gain.value = 0;
-      wSrc.connect(wFilt).connect(this.windGain).connect(this.master);
-      wSrc.start();
-      this.windFilter = wFilt;
-
-      // ---- Low-frequency AoA / low-level turbulence / runway roll buffet rumble ----
-      const bSrc = ctx.createBufferSource();
-      bSrc.buffer = buf;
-      bSrc.loop = true;
-      const bFilt = ctx.createBiquadFilter();
-      bFilt.type = 'lowpass';
-      bFilt.frequency.value = 95;
-      this.buffetGain = ctx.createGain();
-      this.buffetGain.gain.value = 0;
-      bSrc.connect(bFilt).connect(this.buffetGain).connect(this.master);
-      bSrc.start();
-
-      // ---- Anti-G suit inflation hiss & pilot strain under sustained high G ----
-      const gSrc = ctx.createBufferSource();
-      gSrc.buffer = buf;
-      gSrc.loop = true;
-      const gFilt = ctx.createBiquadFilter();
-      gFilt.type = 'bandpass';
-      gFilt.frequency.value = 2100;
-      gFilt.Q.value = 2.2;
-      this.gSuitGain = ctx.createGain();
-      this.gSuitGain.gain.value = 0;
-      gSrc.connect(gFilt).connect(this.gSuitGain).connect(this.master);
-      gSrc.start();
-
-      // ---- Continuous speedbrake wind-buffet loop ----
-      const abSrc = ctx.createBufferSource();
-      abSrc.buffer = buf;
-      abSrc.loop = true;
-      const abFilter = ctx.createBiquadFilter();
-      abFilter.type = 'bandpass';
-      abFilter.frequency.value = 310;
-      abFilter.Q.value = 0.9;
-      this.airbrakeGain = ctx.createGain();
-      this.airbrakeGain.gain.value = 0;
-      abSrc.connect(abFilter).connect(this.airbrakeGain).connect(this.master);
-      abSrc.start();
+      this.makeNoises(mix);
 
       // ---- Continuous M61A1 20mm Vulcan rotary cannon buzz ----
       const vOsc = ctx.createOscillator();
@@ -219,78 +192,39 @@ export class Sound {
       vFilt.Q.value = 1.4;
       this.vulcanGain = ctx.createGain();
       this.vulcanGain.gain.value = 0;
-      vOsc.connect(vFilt).connect(this.vulcanGain).connect(this.master);
+      vOsc.connect(vFilt).connect(this.vulcanGain).connect(mix.body);
       vOsc.start();
 
-      // ---- Continuous F1 cockpit canopy rain patter ----
-      const rnSrc = ctx.createBufferSource();
-      rnSrc.buffer = buf;
-      rnSrc.loop = true;
-      const rnFilt = ctx.createBiquadFilter();
-      rnFilt.type = 'bandpass';
-      rnFilt.frequency.value = 1850;
-      rnFilt.Q.value = 0.7;
-      this.rainGain = ctx.createGain();
-      this.rainGain.gain.value = 0;
-      rnSrc.connect(rnFilt).connect(this.rainGain).connect(this.master);
-      rnSrc.start();
-      this.rainFilter = rnFilt;
-    } catch {
+    } catch (err) {
+      console.warn('No sound.', err);
       this.ctx = null;
     }
   }
 
-  /**
-   * Update the reheat light-off thump, high-speed wind rush, AoA/runway buffet, and anti-G suit strain every animation frame.
-   */
+  /** What the cockpit hears of the flight, and the reheat lighting, every frame. */
   engine(inp: EngineAudioInput): void {
-    if (!this.ctx || !this.windGain || !this.buffetGain || !this.gSuitGain) return;
-    const t = this.ctx.currentTime;
-    if (!inp.alive) {
-      this.windGain.gain.setTargetAtTime(0, t, 0.15);
-      this.buffetGain.gain.setTargetAtTime(0, t, 0.12);
-      this.gSuitGain.gain.setTargetAtTime(0, t, 0.12);
-      this.prevReheatOn = false;
-      this.prevReheatStage = 0;
-      return;
-    }
-
-    const reheat = Math.max(0, Math.min(1, inp.reheat));
-    // Distance attenuation in external/fly-by/tower cameras (full in cockpit & close chase)
-    const distAtten = inp.inCockpit ? 1.0 : Math.min(1.0, 58 / Math.max(36, inp.cameraDistM));
-
-    // Trigger visceral afterburner ignition thump + 2-stage Olympus 22R throttle detent click!
-    const reheatOn = reheat > 0.12;
-    if (reheatOn && !this.prevReheatOn) {
-      this.reheatLightOff(distAtten);
-    }
-    this.prevReheatOn = reheatOn;
-    const rhStage: 0 | 1 | 2 = reheat > 0.60 ? 2 : reheat > 0.05 ? 1 : 0;
-    if (rhStage !== this.prevReheatStage) {
-      if (inp.inCockpit) this.switchClick(rhStage === 2);
-      this.prevReheatStage = rhStage;
-    }
-
-    // 1. Cockpit dynamic-pressure wind rush (dramatically conveys 600–900 KIAS low-level speed) + blown-flap bleed hiss
+    if (!this.ctx || !this.cabin) return;
     const kias = inp.casMs / 0.514444;
-    const windFrac = Math.max(0, Math.min(1, (kias - 160) / 720));
-    const blowFrac = Math.max(0, Math.min(1, inp.flapBlowActive ?? 0));
-    this.windFilter?.frequency.setTargetAtTime(520 + windFrac * 1400 + blowFrac * 650, t, 0.08);
-    const windVol = (inp.inCockpit ? windFrac * windFrac * 0.16 : windFrac * 0.04 * distAtten) + (inp.inCockpit ? blowFrac * 0.032 : 0);
-    this.windGain.gain.setTargetAtTime(windVol, t, 0.08);
-
-    // 2. Aerodynamic buffet (high AoA > 13°, transonic 0.95–1.06 Mach shock, or runway roll rumble)
-    const aoaBuf = inp.weightOnWheels ? 0 : inp.buffet ?? Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
-    const rwyBuf = inp.weightOnWheels ? Math.max(0, Math.min(1, (inp.groundSpeedMs - 10) / 80)) * 0.65 : 0;
-    const speedBuf = !inp.weightOnWheels && kias > 740 ? Math.min(0.45, (kias - 740) / 360) : 0;
     const mach = inp.mach ?? 0;
-    const transonicBuf = !inp.weightOnWheels && mach > 0.95 && mach < 1.06 ? Math.sin(((mach - 0.95) / 0.11) * Math.PI) * 0.42 : 0;
-    const bufVol = Math.min(0.28, (aoaBuf * 0.24 + rwyBuf * 0.18 + speedBuf * 0.16 + transonicBuf * 0.22) * (inp.inCockpit ? 1.0 : 0.35));
-    this.buffetGain.gain.setTargetAtTime(bufVol, t, 0.06);
+    const air = !inp.weightOnWheels;
+    const stall = inp.buffet ?? Math.max(0, Math.min(1, (Math.abs(inp.aoaDeg) - 12.5) / 10));
+    const fast = kias > 740 ? Math.min(0.45, (kias - 740) / 360) * 0.5 : 0;
+    const transonic = mach > 0.95 && mach < 1.06 ? Math.sin(((mach - 0.95) / 0.11) * Math.PI) * 0.35 : 0;
+    this.cabin.update({
+      casMs: inp.casMs, rpm: inp.rpm, buffet: air ? Math.min(1, stall + fast + transonic) : 0, rollMs: air ? 0 : Math.max(0, inp.groundSpeedMs - 2),
+      gear: inp.gear, airbrake: this.airbrakePos, flapBlow: inp.flapBlowActive ?? 0, rain: this.rain, nz: inp.nz, alive: inp.alive,
+    }, inp.inCockpit);
 
-    // 3. Anti-G suit inflation hiss above +4.2 G in cockpit view
-    const gFrac = inp.inCockpit ? Math.max(0, Math.min(1, (inp.nz - 4.0) / 3.0)) : 0;
-    this.gSuitGain.gain.setTargetAtTime(gFrac * 0.075, t, 0.09);
+    const reheat = inp.alive ? Math.max(0, Math.min(1, inp.reheat)) : 0;
+    const reheatOn = reheat > 0.12;
+    // In the seat it is a shove in the back and a soft thump; outside the light-off itself is heard.
+    if (reheatOn && !this.prevReheatOn) this.bodyNoise(0, 0.4, 130, 0.3);
+    this.prevReheatOn = reheatOn;
+    const stage: 0 | 1 | 2 = reheat > 0.60 ? 2 : reheat > 0.05 ? 1 : 0;
+    if (stage !== this.prevReheatStage) {
+      if (inp.inCockpit && inp.alive) this.switchClick(stage === 2);
+      this.prevReheatStage = stage;
+    }
   }
 
   /** Tactile 1986 mechanical cockpit switch audio (`toggle` | `heavy` | `rotary` | `osb`, or legacy boolean). */
@@ -308,7 +242,7 @@ export class Sound {
     const dur = mode === 'heavy' ? 0.036 : mode === 'osb' ? 0.015 : 0.022;
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.mix!.body);
     src.start(t);
     src.stop(t + dur + 0.008);
     if (mode === 'heavy') {
@@ -319,7 +253,7 @@ export class Sound {
       const og = this.ctx.createGain();
       og.gain.setValueAtTime(0.14, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.034);
-      osc.connect(og).connect(this.master);
+      osc.connect(og).connect(this.mix!.body);
       osc.start(t);
       osc.stop(t + 0.04);
     } else if (mode === 'rotary') {
@@ -330,7 +264,7 @@ export class Sound {
       const og = this.ctx.createGain();
       og.gain.setValueAtTime(0.08, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
-      osc.connect(og).connect(this.master);
+      osc.connect(og).connect(this.mix!.body);
       osc.start(t);
       osc.stop(t + 0.025);
     } else if (mode === 'osb') {
@@ -340,7 +274,7 @@ export class Sound {
       const og = this.ctx.createGain();
       og.gain.setValueAtTime(0.04, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
-      osc.connect(og).connect(this.master);
+      osc.connect(og).connect(this.mix!.body);
       osc.start(t);
       osc.stop(t + 0.022);
     }
@@ -364,24 +298,14 @@ export class Sound {
     g.gain.linearRampToValueAtTime(0.045, t + 0.05);
     g.gain.setValueAtTime(0.04, t + durS - 0.07);
     g.gain.exponentialRampToValueAtTime(0.0008, t + durS);
-    osc.connect(f).connect(g).connect(this.master);
+    osc.connect(f).connect(g).connect(this.mix!.body);
     osc.start(t);
     osc.stop(t + durS + 0.02);
   }
 
-  /** Subtle canopy rain patter inside F1 cockpit view, shifting higher with airspeed. */
-  rainPatter(precip: number, casMs: number, inCockpit: boolean, alive: boolean): void {
-    if (!this.ctx || !this.rainGain || !this.rainFilter) return;
-    const t = this.ctx.currentTime;
-    if (!alive || !inCockpit || precip <= 0.12) {
-      this.rainGain.gain.setTargetAtTime(0, t, 0.12);
-      return;
-    }
-    const p = Math.min(1, (precip - 0.12) / 0.75);
-    const kias = casMs / 0.514444;
-    const windBlend = Math.max(0.35, 1 - Math.max(0, kias - 220) / 520);
-    this.rainFilter.frequency.setTargetAtTime(1600 + Math.min(1, kias / 400) * 1400, t, 0.1);
-    this.rainGain.gain.setTargetAtTime(p * 0.055 * windBlend, t, 0.1);
+  /** Rain on the canopy. */
+  rainPatter(precip: number, _casMs: number, inCockpit: boolean, alive: boolean): void {
+    this.rain = alive && inCockpit ? Math.max(0, Math.min(1, (precip - 0.12) / 0.75)) : 0;
   }
 
   /** Pressurized Halon fire-extinguisher bottle discharge burst. */
@@ -399,21 +323,16 @@ export class Sound {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.28, t + 0.03);
     g.gain.exponentialRampToValueAtTime(0.0008, t + 0.68);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.mix!.body);
     src.start(t);
     src.stop(t + 0.7);
-  }
-
-  /** Deep muffled combustion thump when Olympus 320 / J79 afterburners light off. */
-  private reheatLightOff(atten = 1.0): void {
-    this.burstOfNoise(0, 0.34, 155, 0.36 * atten);
   }
 
   /** Touchdown main-wheel tyre chirp + oleo strut thump. */
   touchdownChirp(sinkMs = 2.0): void {
     if (!this.ctx || !this.master) return;
     const k = Math.max(0.4, Math.min(1.0, sinkMs / 4.5));
-    this.burstOfNoise(0, 0.24, 210, 0.42 * k);
+    this.bodyNoise(0, 0.28, 190, 0.75 * k);
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -423,7 +342,7 @@ export class Sound {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.09 * k, t + 0.015);
     g.gain.exponentialRampToValueAtTime(0.0005, t + 0.15);
-    osc.connect(g).connect(this.master);
+    osc.connect(g).connect(this.mix!.body);
     osc.start(t);
     osc.stop(t + 0.16);
   }
@@ -473,7 +392,23 @@ export class Sound {
   overspeedClacker(nowS: number): void {
     if (!this.ctx || !this.master || nowS < this.nextOverspeedAt) return;
     this.nextOverspeedAt = nowS + 0.22;
-    this.burstOfNoise(0, 0.045, 2400, 0.16);
+    this.click(0.045, 1900, 0.5);
+  }
+
+  private click(durS: number, hz: number, volume: number): void {
+    if (!this.ctx || !this.noise || !this.master) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = hz;
+    const g = this.ctx.createGain();
+    const t = this.ctx.currentTime;
+    g.gain.setValueAtTime(volume, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + durS);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t);
+    src.stop(t + durS + 0.01);
   }
 
   /** The seeker tone: `level` 0 (silent) to 1 (the seeker sees a strong target), `locked` gives the steady lock tone instead. */
@@ -486,17 +421,9 @@ export class Sound {
     this.lockGain.gain.setTargetAtTime(on && locked ? 0.12 : 0, t, 0.03);
   }
 
-  private outputFor(pan = 0): AudioNode {
-    const master = this.master!;
-    if (!this.ctx || Math.abs(pan) < 0.02 || typeof this.ctx.createStereoPanner !== 'function') return master;
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.value = Math.max(-0.92, Math.min(0.92, pan));
-    panner.connect(master);
-    return panner;
-  }
-
-  private burstOfNoise(delayS: number, durS: number, cutoffHz: number, volume: number, pan = 0): void {
-    if (!this.ctx || !this.noise || !this.master) return;
+  /** A thud or a crack in the airframe. */
+  private bodyNoise(delayS: number, durS: number, cutoffHz: number, volume: number): void {
+    if (!this.ctx || !this.noise || !this.mix) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noise;
     const f = this.ctx.createBiquadFilter();
@@ -505,48 +432,66 @@ export class Sound {
     const g = this.ctx.createGain();
     const t = this.ctx.currentTime + delayS;
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(volume, t + 0.02);
+    // The duller the thud, the less of the noise is left to hear: make up for it.
+    g.gain.linearRampToValueAtTime(volume * Math.min(3.2, Math.max(1, Math.sqrt(2400 / cutoffHz))), t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0005, t + durS);
-    src.connect(f).connect(g).connect(this.outputFor(pan));
-    src.start(t);
+    src.connect(f).connect(g).connect(this.mix.body);
+    src.start(t, Math.random());
     src.stop(t + durS + 0.05);
   }
 
   /** A dispenser firing a cartridge: a short, dull thump. */
   pop(): void {
-    this.burstOfNoise(0, 0.12, 900, 0.3);
+    this.bodyNoise(0, 0.12, 900, 0.3);
   }
 
   /** A bomb leaving the rack: a dull clunk. */
   clunk(): void {
-    this.burstOfNoise(0, 0.22, 500, 0.35);
+    this.bodyNoise(0, 0.22, 500, 0.35);
   }
 
   /** A round hits the jet: a sharp crack over a dull thud, louder for a harder hit (`strength` 0 to 1). */
   thump(strength: number): void {
     const k = Math.max(0.2, Math.min(1, strength));
-    this.burstOfNoise(0, 0.25, 220, 0.5 * k);
-    this.burstOfNoise(0, 0.07, 3500, 0.35 * k);
+    this.bodyNoise(0, 0.6, 220, 1.1 * k);
+    this.bodyNoise(0, 0.12, 3500, 0.8 * k);
   }
 
-  /** A cannon burst from `distanceM` away: a ripple of short cracks lasting `durS` (the sound arrives late from far off). */
-  cannon(distanceM: number, durS: number, pan = 0): void {
-    const vol = Math.min(0.5, 700 / Math.max(distanceM, 250));
-    if (vol < 0.03) return;
-    const lag = Math.min(distanceM / 340, 8);
-    const n = Math.min(14, Math.max(3, Math.round(durS * 8)));
-    for (let i = 0; i < n; i++) this.burstOfNoise(lag + (i * durS) / n, 0.06, 2500, vol * (0.7 + 0.3 * Math.random()), pan);
-  }
-
+  /** A missile leaving our own rail: the motor tears past the canopy. */
   launch(): void {
-    this.burstOfNoise(0, 1.1, 2500, 0.5);
+    if (!this.ctx || !this.mix || !this.world) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.world.rockets;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.85, this.ctx.currentTime);
+    g.gain.setTargetAtTime(0, this.ctx.currentTime + 0.35, 0.45);
+    src.connect(g).connect(this.mix.body);
+    src.start();
   }
 
-  /** A burst `distanceM` away: sound takes time to arrive and fades with distance. */
-  boom(distanceM: number, pan = 0): void {
-    const vol = Math.min(0.9, 1200 / Math.max(distanceM, 300));
-    if (vol < 0.02) return;
-    this.burstOfNoise(Math.min(distanceM / 340, 20), 1.6, 300, vol, pan);
+  /** Something blew up at `pos`, as strong as `kg` of TNT. It is heard when its sound gets here, if it ever does. */
+  explosion(pos: Vec3, kg: number): void {
+    this.world?.explosion(pos, kg);
+  }
+
+  /** Our own jet blew up or hit the ground. */
+  explosionHere(): void {
+    if (this.mix) this.world?.explosionHere(this.mix.own, 0.95);
+  }
+
+  /** Somebody else's missile left its rail. */
+  motor(pos: Vec3, big: boolean): void {
+    this.world?.motor(pos, big);
+  }
+
+  /** Somebody else's cannon. */
+  cannon(pos: Vec3, durS: number): void {
+    this.world?.burst(pos, durS, Math.min(14, Math.max(3, Math.round(durS * 18))));
+  }
+
+  /** One round from a ship's or a ground gun. */
+  gunRound(pos: Vec3, caliberMm: number): void {
+    this.world?.round(pos, caliberMm);
   }
 
   /** Cockpit ICS headset mic-click squelch before a WSO/RIO callout (plus brief double-chirp on urgent warnings). */
@@ -584,12 +529,14 @@ export class Sound {
     }
   }
 
-  /** Continuous aerodynamic rumble when airbrakes are extended at speed. */
-  airbrake(pos: number, tasMs: number, on: boolean): void {
-    if (!this.ctx || !this.airbrakeGain) return;
-    const spd = Math.max(0, Math.min(1, (tasMs - 55) / 220));
-    const g = on ? pos * spd * 0.28 : 0;
-    this.airbrakeGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.08);
+  /** Airbrakes: the air tearing at them shakes the jet (cockpitSound.ts). */
+  airbrake(pos: number, _tasMs: number, on: boolean): void {
+    this.airbrakePos = on ? pos : 0;
+  }
+
+  /** Somebody is talking on the intercom or the radio: the cabin steps back. */
+  talking(on: boolean): void {
+    (this.mix ?? this.early)?.talk(on);
   }
 
   /** Continuous 6,000 rpm M61A1 20mm Vulcan cannon brrrt while trigger is held. */
@@ -600,26 +547,22 @@ export class Sound {
 
   /** Hydraulic thump & whine when cycling landing gear or flaps. */
   gearClunk(): void {
-    this.burstOfNoise(0, 0.24, 340, 0.32);
-    this.burstOfNoise(0.16, 0.14, 720, 0.18);
+    this.bodyNoise(0, 0.24, 340, 0.32);
+    this.bodyNoise(0.16, 0.14, 720, 0.18);
   }
 
   /** Brake parachute mortar pop, fabric billow, and harness arrest tug. */
   brakeChute(): void {
-    this.burstOfNoise(0, 0.14, 780, 0.38);
-    this.burstOfNoise(0.06, 0.45, 420, 0.28);
-    this.burstOfNoise(0.14, 0.22, 160, 0.30);
-  }
-
-  /** Transonic pressure thump when crossing Mach 1.0. */
-  sonicBoom(): void {
-    this.burstOfNoise(0, 0.45, 190, 0.42);
+    this.bodyNoise(0, 0.14, 780, 0.38);
+    this.bodyNoise(0.06, 0.45, 420, 0.28);
+    this.bodyNoise(0.14, 0.22, 160, 0.30);
   }
 
   /** The two bangs of a sonic boom going by, under the library's own pressure wave, which small speakers can't play. */
   private boomGoingBy(): void {
-    this.burstOfNoise(0, 0.35, 700, 0.8);
-    this.burstOfNoise(0.09, 0.6, 420, 0.7);
+    if (!this.mix || !this.world) return;
+    this.world.explosionHere(this.mix.own, 0.5, 2.4);
+    window.setTimeout(() => this.mix && this.world?.explosionHere(this.mix.own, 0.45, 2.1), 110);
   }
 
   /** Distinct Sky Guardian / APR-36 RWR audio alerts (search chirp, lock pulse, urgent missile-launch warble). */
@@ -677,13 +620,13 @@ export class Sound {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(0.65, t + 0.025);
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.mix!.body);
     src.start(t);
     src.stop(t + 1.2);
   }
 
   /** Nearby proximity flak crack / naval shell impact thump. */
-  flakBurst(intensity = 0.5, pan = 0): void {
+  flakBurst(intensity = 0.5): void {
     if (!this.ctx || !this.master || !this.noise) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -697,7 +640,7 @@ export class Sound {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(amp, t + 0.015);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
-    src.connect(f).connect(g).connect(this.outputFor(pan));
+    src.connect(f).connect(g).connect(this.mix!.body);
     src.start(t);
     src.stop(t + 0.38);
   }
@@ -743,7 +686,9 @@ export class Sound {
     const t = this.ctx.currentTime + delay;
     const distAtt = Math.max(0.18, Math.min(1.0, 4200 / Math.max(distanceM, 1800)));
     const amp = Math.min(0.85, 0.55 * strength * distAtt);
-    const out = this.outputFor(pan);
+    const out = this.ctx.createStereoPanner();
+    out.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+    out.connect(distanceM < 200 ? this.mix!.body : this.mix!.world);
 
     // Sharp initial thunderclap crack (brighter when close)
     if (distanceM < 9000) {

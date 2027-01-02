@@ -49,13 +49,14 @@ Schemas live in `content/schemas/aircraft*.schema.json` and are enforced automat
 2. Populate `aircraft.json`:
    - Omit `"flyable"` (or leave `false`) until Stage-2 sign-off.
    - Set `role`: `category`, `commandBranch` (`pvo`/`vvs`/`vmf`/`army`/`raf`/`usaf`/`usn`/`usmc`/`nato`), `natoReportingName` (if WP), `defaultCallsign`, `blurb`, `notInCampaign`, `carrierBased`, `lowLevelStrike`, `highValue`, `heavyNoJink`, `hvaRetrogradeM`, `gearLiftM`, `parkedGearHeightM`.
-   - Set authentic `mass`, `geometry`, `aero` (including Mach `cd0`, `inducedK`, `inducedHard`), `propulsion` (`intakeRecovery`, `thrustPerPtDry/Reheat`, `inletTempFade*`, optional `maxDeltaT2`, `sfcMinDry`, `idleNByAltM`, `highMachIdle`), `gear`, `controls`, `assist` (use `nzMaxByMach` when structural G varies with Mach, e.g. MiG-31/MiG-23MLD), `limits`, `signatures`, `damage`, and `countermeasures`.
-   - Set `visual`: either a licensed `<id>.glb` (`yawDeg: 180` if +Z forward) or `"model": "<id>.procedural"` + `"procedural": { "archetype": ..., "scheme": ..., "badge": ..., ... }`, plus `smokyExhaust`, `exhaustM`, `wingtipM`, `vaporConeM`.
+   - Set authentic `mass`, `geometry`, `aero` (including Mach `cd0`, `inducedK`, `inducedHard`), `propulsion` (`intakeRecovery`, `thrustPerPtDry/Reheat`, `inletTempFade*`, optional `maxDeltaT2`, `sfcMinDry`, `idleNByAltM`, `highMachIdle`), `gear`, `controls`, `assist` (use `nzMaxByMach` when structural G varies with Mach, e.g. MiG-31/MiG-23MLD), `limits`, `signatures` (including `radar.shaping`: `intake`, `leadingEdgeSweepDeg`, `canopy`, `fins`, `skin`, `rotors`), `damage`, and `countermeasures`.
+   - Bake multi-band X/S/VHF radar RCS tables by adding the airframe to `SHAPING_PROFILES` in `tools/lab/rcs-bake.ts` and running `npx vite-node tools/lab/rcs-bake.ts` (or `python3 tools/rcs/rcs_po.py content/aircraft/<id>/aircraft.json` when a `.glb` is supplied; `rcs_po.py` derives extras directly from `signatures.radar.shaping`).
+   - Set `visual`: either a licensed `<id>.glb` (`yawDeg: 180` if +Z forward) or `"model": "<id>.procedural"` + `"procedural": { "archetype": ..., "scheme": ..., "badge": ..., ... }`, plus `engineSmoke` if its engines leave dark smoke (`gPerKg` 0.8 a faint haze, 2.5 plainly smoky, 6 notorious; `reheatShare`, the part left in full reheat; see `src/sim/engineSmoke.ts`), `exhaustM`, `wingtipM`, `vaporConeM`.
    - Cover every field in `provenance` (`"cited"` or `"estimated"`).
 3. Populate `avionics.json`: `hasRwr`, `crewCount`, `gun` (or `null`), `radar` (unified `FighterRadarSpec` / `UnifiedRadarSpec` fields, or `null`), `irst` (or `null`), optional `searchEmitter` (for AWACS/bomber/ASW helo search radars), `backseat`, `provenance`.
 4. Populate `loadouts.json` (combat/strike types): hardpoint `stations` in CG-relative `[forward, right, down]` metres and `loadouts` using IDs in `content/weapons/`.
 5. Populate `ai.json` (fighters): `fighter` (limits, AI patrol/intercept speeds, cockpit blind cones, close/BVR missiles, gun) and `style` (close-fight doctrine, break-away, preferences, odds limit, `controlled`, `dashBurnKgS`), plus `qraGroundTypeId` if the fighter scrambles from campaign airfields.
-6. If adding new campaign weapons or QRA/target overrides, register those in `content/weapons/<wid>/weapon.json` or `content/ground/targets.json` and theater squadrons (`src/campaign/` via `.agents/skills/add-expansion-pack/SKILL.md`).
+6. If adding new campaign weapons or QRA/target overrides, add those as `content/weapons/<wid>/weapon.json` (guide: `content/weapons/README.md`) or `content/ground/targets.json` and campaign squadrons (`content/campaigns/<id>/forces.json` via `.agents/skills/add-campaign/SKILL.md`).
 
 ### Option B: Variant Sharing (`basedOn` or `modules` Pointers)
 To build a related variant (e.g. `f-14b` or `f-14d` from `f-14a`, or `mig-23ml` from `mig-23mld`) without duplicating unchanged files:
@@ -85,7 +86,8 @@ Run the automated audit and compare telemetry against manual benchmarks:
 npx vite-node tools/lab/aircraft-audit.ts <id>
 ```
 Verify:
-1. **Zero schema, provenance, weapon-link, or ADR-004/ADR-107 errors**.
+1. **Zero schema, provenance, weapon-link, `signatures.radar.shaping`, or ADR-004/ADR-107 errors**.
+2. **RCS & Loadout Signature table** (`Clean Nose X`, `Beam X`, `VHF Nose`, heaviest preset `Loaded Nose / SAM`, and fourth-root `×det` range factor) looks physically sound for the airframe's shaping and external stores.
 2. **Flight test metrics** (`SL Max`, `SL Dry`, `High M`, `Climb SL`, `STR SL`, `STR 15k ft`, `Range Hi`) match historical manuals within tolerance:
    - High Mach short? Check supersonic `cd0`, `intakeRecovery`, `thrustPerPtReheat`, and `inletTempFadeStartK`/`EndK`.
    - SL dry > Vmo or too slow? Adjust `thrustPerPtDry` around `M0.8–1.05` and transonic wave-drag `cd0`.

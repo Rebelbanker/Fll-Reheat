@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "qraGroundTypeId": "parked-f5e",
+  "fighter": {
+    "maxG": 7.33,
+    "maxMach": 1.6,
+    "startFuelKg": 1981,
+    "bingoFuelKg": 450,
+    "gciAlertRadiusM": 110000,
+    "maxLeashM": 75000,
+    "visualRangeM": 14500,
+    "doctrine": "point-defense",
+    "patrolAltM": 5000,
+    "patrolMach": 0.74,
+    "interceptMach": [
+      0.9,
+      1.2
+    ],
+    "cockpit": {
+      "rearBlindHalfAngleDeg": 30,
+      "sideLookFactor": 0.95,
+      "visualReactionDelayS": 0.9,
+      "bellyBlindDeg": -18
+    },
+    "preferSternConversion": true,
+    "missiles": 2,
+    "missileWeaponId": "aim-9l",
+    "bvrMissiles": 0,
+    "gunRounds": 560,
+    "gunMuzzleMs": 1030,
+    "gunDamagePoints": 42
+  },
+  "style": {
+    "closeFight": "slash",
+    "breakAwayM": 1800,
+    "passes": 2,
+    "fuelMargin": 1.25,
+    "oddsLimit": 1.5,
+    "controlled": true,
+    "dashBurnKgS": 2.6,
+    "snapUp": true
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "Nellis Aggressor: flies Soviet ground-controlled intercepts and slashing passes like the game's MiG-21 (Air & Space Forces Magazine, USAF's Aggressors), with the better view and the eyes of an instructor pilot."
+    }
+  ]
+}

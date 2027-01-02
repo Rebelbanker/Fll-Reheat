@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "KTNX",
+  "name": "Tonopah Test Range",
+  "iata": "XSD",
+  "referencePoint": {
+    "lat": 37.798859,
+    "lon": -116.780724,
+    "elevationM": 1683.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 3660,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 37.814058,
+          "lon": -116.788779,
+          "xM": -154499.2,
+          "yM": 176534.7,
+          "elevationM": 1671.3
+        },
+        {
+          "id": "32",
+          "lat": 37.783661,
+          "lon": -116.772671,
+          "xM": -153142.9,
+          "yM": 173135.2,
+          "elevationM": 1695.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

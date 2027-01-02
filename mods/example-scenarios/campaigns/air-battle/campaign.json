@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../../content/schemas/campaign.schema.json",
+  "basedOn": "iceland-1986",
+  "words": null,
+  "story": null,
+  "name": "Operation Clear Sky",
+  "shortName": "Example: air war only",
+  "subtitle": "RAF No. 617 Sqn Detachment · NAS Keflavík (BIKF)",
+  "blurb": "No landing and no front. Close the enemy's airfield and his radars before they close yours.",
+  "date": "1986-05-02",
+  "evacuation": null
+}

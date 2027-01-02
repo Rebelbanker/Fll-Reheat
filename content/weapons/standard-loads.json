@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "about": "Which weapons the game reaches for when nobody says: a weapon id from content/weapons/ each time.",
+  "sides": {
+    "nato": { "heat": "aim-9l", "radar": "aim-7m", "bomb": "mc-1000" },
+    "soviet": { "heat": "r-60m", "radar": "r-27r", "bomb": "mc-1000" }
+  },
+  "wingman": {
+    "fighter": [{ "weapon": "aim-9l", "count": 2 }],
+    "attack": [{ "weapon": "agm-65d", "count": 4 }, { "weapon": "aim-9l", "count": 2 }]
+  },
+  "antiRadiation": "alarm",
+  "squadronOrders": {
+    "columns": { "weapon": "bl755", "count": 4 },
+    "supply": { "weapon": "bl755", "count": 4 },
+    "sams": { "weapon": "alarm", "count": 2 },
+    "parked": { "weapon": "bl755", "count": 4 },
+    "ships": { "weapon": "sea-eagle", "count": 2 },
+    "rest": { "weapon": "bl755", "count": 4 }
+  },
+  "sensorCheck": "aim-9l"
+}

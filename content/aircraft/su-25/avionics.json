@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "30mm GSh-30-2",
-    "caliberMm": 30,
-    "maxRounds": 250,
-    "muzzleMs": 870,
-    "stepS": 0.04,
-    "roundsPerBurst": 2,
-    "damage": 64
-  },
+  "gun": { "type": "gsh-30-2", "maxRounds": 250 },
   "radar": null,
   "irst": null,
   "provenance": [

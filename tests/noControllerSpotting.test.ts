@@ -30,3 +30,18 @@ describe('a fighter with no controller', () => {
     }
   });
 });
+
+describe('a Soviet pair', () => {
+  it('agrees whether to split its targets, so neither pilot chases the other from one target to the next', () => {
+    const home = { x: 0, y: 0, z: 5000 };
+    const pilot = createFighterAi(home, 0, 260, home, false, fighterAiSpecFor('mig-23mld')!, aircraftById('mig-23mld'));
+    const enemy = (id: string, x: number): FighterTargetCandidate => ({
+      ...behind, id, name: id, pos: { x, y: 21_000, z: 5000 }, isFighter: true, isPlayer: false, isHighValue: false, armed: true,
+    });
+    const pick = (mateSplit: boolean) => selectFighterTarget(pilot, [enemy('a', 0), enemy('b', 900)], {
+      ...look, mateTargetId: 'b', alliedTargetIds: new Set(['b']), pairAttacks: true, mateSplit,
+    })?.candidate.id;
+    expect(pick(false)).toBe('b');
+    expect(pick(true)).toBe('a');
+  });
+});

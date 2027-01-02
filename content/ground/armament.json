@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "note": "What each ground unit and ship shoots with. \"directFire\" is its fire at other ground units; \"antiAir\" lists its anti-aircraft guns from content/guns/. Anti-aircraft missiles are in content/sams/<unit>/. Ship fits are of 1986.",
+  "units": {
+    "ship-kirov": {
+      "antiAir": {
+        "shipClass": "Kirov-class (Proj. 1144)",
+        "summary": "2x1 100mm AK-100 + 8x6 30mm AK-630 CIWS (MR-145 / Bass Tilt)",
+        "batteries": [{ "gun": "ak-100", "mounts": 2 }, { "gun": "ak-630", "mounts": 8 }]
+      }
+    },
+    "ship-kiev": {
+      "antiAir": {
+        "shipClass": "Kiev-class (Proj. 1143)",
+        "summary": "2x2 76.2mm AK-726 + 8x6 30mm AK-630 CIWS (Owl Screech / Bass Tilt)",
+        "batteries": [{ "gun": "ak-726", "mounts": 2 }, { "gun": "ak-630", "mounts": 8 }]
+      }
+    },
+    "ship-slava": {
+      "antiAir": {
+        "shipClass": "Slava-class (Proj. 1164)",
+        "summary": "1x2 130mm AK-130 + 6x6 30mm AK-630 CIWS (Kite Screech / Bass Tilt)",
+        "batteries": [{ "gun": "ak-130", "mounts": 1 }, { "gun": "ak-630", "mounts": 6 }]
+      }
+    },
+    "ship-kresta2": {
+      "antiAir": {
+        "shipClass": "Kresta II-class (Proj. 1134A)",
+        "summary": "2x2 57mm AK-725 + 4x6 30mm AK-630 CIWS (Muff Cob / Bass Tilt)",
+        "batteries": [{ "gun": "ak-725", "mounts": 2 }, { "gun": "ak-630", "mounts": 4 }]
+      }
+    },
+    "ship-sverdlov": {
+      "antiAir": {
+        "shipClass": "Sverdlov-class (Proj. 68bis Murmansk)",
+        "summary": "6x2 100mm SM-5-1 DP + 16x2 37mm V-11 optical AA (no CIWS)",
+        "batteries": [{ "gun": "sm-5-1", "mounts": 6 }, { "gun": "v-11", "mounts": 16 }]
+      }
+    },
+    "ship-sovremenny": {
+      "antiAir": {
+        "shipClass": "Sovremenny-class (Proj. 956)",
+        "summary": "2x2 130mm AK-130 + 4x6 30mm AK-630 CIWS (MR-184 / Bass Tilt)",
+        "batteries": [{ "gun": "ak-130", "mounts": 2 }, { "gun": "ak-630", "mounts": 4 }]
+      }
+    },
+    "ship-udaloy": {
+      "antiAir": {
+        "shipClass": "Udaloy-class (Proj. 1155)",
+        "summary": "2x1 100mm AK-100 + 4x6 30mm AK-630 CIWS (Kite Screech / Bass Tilt)",
+        "batteries": [{ "gun": "ak-100", "mounts": 2 }, { "gun": "ak-630", "mounts": 4 }]
+      }
+    },
+    "ship-kashin": {
+      "antiAir": {
+        "shipClass": "Kashin-class (Proj. 61M)",
+        "summary": "2x2 76.2mm AK-726 + 4x6 30mm AK-630 CIWS (Owl Screech / Bass Tilt)",
+        "batteries": [{ "gun": "ak-726", "mounts": 2 }, { "gun": "ak-630", "mounts": 4 }]
+      }
+    },
+    "ship-krivak": {
+      "antiAir": {
+        "shipClass": "Krivak I/II-class (Proj. 1135)",
+        "summary": "2x2 76.2mm AK-726 aft superfiring DP (no AK-630 CIWS)",
+        "batteries": [{ "gun": "ak-726", "mounts": 2 }]
+      }
+    },
+    "ship-alligator": {
+      "antiAir": {
+        "shipClass": "Alligator-class LST (Proj. 1171)",
+        "summary": "1x2 57mm ZIF-31B + 2x2 25mm 2M-3M optical AA",
+        "batteries": [{ "gun": "zif-31b", "mounts": 1 }, { "gun": "2m-3m", "mounts": 2 }]
+      }
+    },
+    "ship-ropucha": {
+      "antiAir": {
+        "shipClass": "Ropucha-class LST (Proj. 775)",
+        "summary": "2x2 57mm AK-725 DP (MR-103 Bars Muff Cob radar)",
+        "batteries": [{ "gun": "ak-725", "mounts": 2 }]
+      }
+    },
+    "ship-aist": {
+      "antiAir": {
+        "shipClass": "Aist-class Assault Hovercraft (Proj. 1232.1)",
+        "summary": "2x2 30mm AK-230 radar/optical autocannons (MR-104 Drum Tilt)",
+        "batteries": [{ "gun": "ak-230", "mounts": 2 }]
+      }
+    },
+    "ship-ondatra": {
+      "antiAir": {
+        "shipClass": "Ondatra-class Beach Landing Craft (Proj. 1176)",
+        "summary": "Unarmed beaching LCM (small arms / MANPADS only)",
+        "batteries": []
+      }
+    },
+    "ship-balzam": {
+      "antiAir": {
+        "shipClass": "Balzam-class SIGINT AGI (Proj. 1826)",
+        "summary": "1x6 30mm AK-630 CIWS self-defense mount",
+        "batteries": [{ "gun": "ak-630", "mounts": 1 }]
+      }
+    },
+    "ship-chilikin": {
+      "antiAir": {
+        "shipClass": "Boris Chilikin-class Oiler (Proj. 1559V)",
+        "summary": "Unarmed fleet replenishment oiler (1986 configuration)",
+        "batteries": []
+      }
+    },
+    "ship-roro": {
+      "antiAir": {
+        "shipClass": "Mobilized MMP Arctic Ro-Ro Transport",
+        "summary": "Unarmed merchant transport vessel",
+        "batteries": []
+      }
+    },
+    "zsu-23-4": {
+      "directFire": { "rangeM": 2400, "cooldownS": 3.8, "dmgVsArmour": 0.08, "dmgVsSoft": 0.34, "burstRounds": 4 },
+      "antiAir": {
+        "shipClass": "ZSU-23-4 Shilka SPAAG",
+        "summary": "4x 23mm AZP-23 autocannon (1RL33 Gun Dish radar)",
+        "batteries": [{ "gun": "azp-23", "mounts": 1 }]
+      }
+    },
+    "btr-zd": {
+      "directFire": { "rangeM": 2200, "cooldownS": 4.2, "dmgVsArmour": 0.07, "dmgVsSoft": 0.32, "burstRounds": 4 },
+      "antiAir": {
+        "shipClass": "BTR-ZD with ZU-23",
+        "summary": "2x 23mm ZU-23 autocannon (optical sight)",
+        "batteries": [{ "gun": "zu-23", "mounts": 1 }]
+      }
+    },
+    "m163-vads": {
+      "directFire": { "rangeM": 2400, "cooldownS": 3.8, "dmgVsArmour": 0.08, "dmgVsSoft": 0.34, "burstRounds": 4 },
+      "antiAir": {
+        "shipClass": "M163 VADS 20mm SPAAG",
+        "summary": "1x6 20mm M61 Vulcan rotary cannon (optical / range-only AN/VPS-2)",
+        "batteries": [{ "gun": "m61-vads", "mounts": 1 }]
+      }
+    },
+    "t-80bv": { "directFire": { "rangeM": 3600, "cooldownS": 6.5, "dmgVsArmour": 0.3, "dmgVsSoft": 0.55, "burstRounds": 1 } },
+    "t-72b": { "directFire": { "rangeM": 3600, "cooldownS": 6.8, "dmgVsArmour": 0.28, "dmgVsSoft": 0.52, "burstRounds": 1 } },
+    "bmd-2": { "directFire": { "rangeM": 2800, "cooldownS": 4.8, "dmgVsArmour": 0.16, "dmgVsSoft": 0.38, "burstRounds": 3 } },
+    "bmp-2": { "directFire": { "rangeM": 2800, "cooldownS": 4.8, "dmgVsArmour": 0.16, "dmgVsSoft": 0.38, "burstRounds": 3 } },
+    "t-55a": { "directFire": { "rangeM": 3000, "cooldownS": 7.5, "dmgVsArmour": 0.24, "dmgVsSoft": 0.48, "burstRounds": 1 } },
+    "bmd-1": { "directFire": { "rangeM": 2400, "cooldownS": 6, "dmgVsArmour": 0.18, "dmgVsSoft": 0.32, "burstRounds": 1 } },
+    "btr-60pb": { "directFire": { "rangeM": 2400, "cooldownS": 4.6, "dmgVsArmour": 0.1, "dmgVsSoft": 0.34, "burstRounds": 3 } },
+    "pt-76": { "directFire": { "rangeM": 2600, "cooldownS": 5.5, "dmgVsArmour": 0.16, "dmgVsSoft": 0.36, "burstRounds": 2 } },
+    "btr-80": { "directFire": { "rangeM": 2500, "cooldownS": 4.6, "dmgVsArmour": 0.1, "dmgVsSoft": 0.34, "burstRounds": 3 } },
+    "scorpion": { "directFire": { "rangeM": 3200, "cooldownS": 5.8, "dmgVsArmour": 0.28, "dmgVsSoft": 0.48, "burstRounds": 1 } },
+    "lav-25": { "directFire": { "rangeM": 2900, "cooldownS": 4.5, "dmgVsArmour": 0.2, "dmgVsSoft": 0.42, "burstRounds": 3 } },
+    "m113": { "directFire": { "rangeM": 3500, "cooldownS": 7.5, "dmgVsArmour": 0.36, "dmgVsSoft": 0.45, "burstRounds": 1 } },
+    "spg-2s3": {
+      "directFire": {
+        "rangeM": 12000,
+        "minRangeM": 1200,
+        "cooldownS": 10.5,
+        "dmgVsArmour": 0.16,
+        "dmgVsSoft": 0.32,
+        "burstRounds": 1,
+        "indirect": true
+      }
+    },
+    "spg-2s1": {
+      "directFire": {
+        "rangeM": 12000,
+        "minRangeM": 1200,
+        "cooldownS": 9,
+        "dmgVsArmour": 0.13,
+        "dmgVsSoft": 0.28,
+        "burstRounds": 1,
+        "indirect": true
+      }
+    },
+    "m109": {
+      "directFire": {
+        "rangeM": 12000,
+        "minRangeM": 1200,
+        "cooldownS": 10.5,
+        "dmgVsArmour": 0.16,
+        "dmgVsSoft": 0.32,
+        "burstRounds": 1,
+        "indirect": true
+      }
+    },
+    "bm-21": {
+      "directFire": {
+        "rangeM": 12000,
+        "minRangeM": 1400,
+        "cooldownS": 13,
+        "dmgVsArmour": 0.14,
+        "dmgVsSoft": 0.36,
+        "burstRounds": 2,
+        "indirect": true
+      }
+    }
+  }
+}

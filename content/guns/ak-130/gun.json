@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-130",
+  "name": "AK-130",
+  "caliberMm": 130,
+  "antiAir": {
+    "kind": "dp-flak",
+    "muzzleVelMs": 850,
+    "maxRangeM": 12000,
+    "minRangeM": 700,
+    "maxAltM": 9000,
+    "radarGuided": true,
+    "salvoIntervalS": 1.05,
+    "burstDurationS": 5.5,
+    "cooldownS": 3.5,
+    "spreadRad": 0.016,
+    "flakRadiusM": 20,
+    "antiOrdnance": false,
+    "damagePoints": 34,
+    "maxSlewDegS": 25,
+    "trackRateDegS": 18,
+    "reactionTimeS": 12,
+    "acquireTimeS": 2.2,
+    "surpriseDelayS": 3
+  },
+  "shell": {
+    "totalMassKg": 33.4,
+    "explosiveKgTnt": 3.5,
+    "fragments": { "count": 900, "massG": 14, "speedMs": 1400 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-184 Lev-218 Kite Screech."
+    }
+  ]
+}

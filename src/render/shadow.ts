@@ -1,5 +1,6 @@
 import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, type Vector3 } from 'three';
 import { SUN_DIRECTION } from './sky';
+import { offsetUnits } from './depthDir';
 
 /** A soft dark patch on the ground under the aircraft, which is the best cue for height above the runway. */
 export class BlobShadow {
@@ -17,7 +18,7 @@ export class BlobShadow {
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
-    this.material = new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 });
+    this.material = new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: offsetUnits(-10) });
     this.mesh = new Mesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), this.material);
     this.mesh.renderOrder = 5;
   }

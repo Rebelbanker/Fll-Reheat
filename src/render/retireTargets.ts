@@ -27,8 +27,3 @@ export function flushRetired(): void {
     w.item.dispose();
   }
 }
-
-/** Targets still waiting to be destroyed (for the tests). */
-export function retiredCount(): number {
-  return waiting.length;
-}

@@ -67,7 +67,7 @@ function hash(a: number, b: number, c: number): number {
 
 /** Can trees stand on this ground class? */
 export function treeGround(cls: number): boolean {
-  return cls !== GROUND.none && cls !== GROUND.water && cls !== GROUND.snow;
+  return cls !== GROUND.none && cls !== GROUND.water && cls !== GROUND.snow && cls !== GROUND.playa;
 }
 
 /**
@@ -75,7 +75,7 @@ export function treeGround(cls: number): boolean {
  * `level` picks the density table (see TREES_PER_CELL) and `density` scales it (the scenery tier: 0.5 is half as many trees, 1.4 is 40 % more; the trees
  * a lower density plants are mostly the same ones, in the same places, as a higher density plants). `tx`, `ty` seed the hash so neighbouring tiles differ.
  */
-export function plantTrees(field: LandCoverField, tx: number, ty: number, c0: number, r0: number, n: number, level: 0 | 1, density = 1): TreePlan {
+export function plantTrees(field: LandCoverField, tx: number, ty: number, c0: number, r0: number, n: number, level: 0 | 1, density = 1, shape: readonly [number, number] = [1, 1]): TreePlan {
   const perCell = TREES_PER_CELL[level]! * density;
   const crown = CROWN_SCALE[level]!;
   // Upper bound: every cell at full cover in the thickest stand gets ceil(perCell * 1.7) trees, plus one for the random rounding.
@@ -113,10 +113,10 @@ export function plantTrees(field: LandCoverField, tx: number, ty: number, c0: nu
         const size = (0.55 + 0.45 * (cover / 7)) * (0.75 + 0.5 * s1) * (0.88 + 0.12 * Math.min(dens, 1.3));
         // Planted conifers reach 10-15 m in the older stands; Iceland's own birch is low and many-stemmed, scrub of 2-4 m, taller only in the sheltered woods.
         const baseHeight = isConifer ? 10.5 * hMul : 2.3 + 2.4 * (cover / 7);
-        const height = baseHeight * size * (level === 1 ? 1.1 : 1);
+        const height = baseHeight * size * (level === 1 ? 1.1 : 1) * shape[0];
         const baseWidth = isConifer ? 4.2 * wMul : 3.4 + 0.8 * (cover / 7);
         const girth = 0.9 + 0.2 * hash(c + 31 * k, r + 7, seed + 71);
-        const width = baseWidth * size * crown * girth;
+        const width = baseWidth * size * crown * girth * shape[1];
         const yaw = hash(c, r + k, seed + 67) * Math.PI * 2;
         const buf = isConifer ? conifer : broad;
         const o = (isConifer ? nc : nb) * TREE_STRIDE;

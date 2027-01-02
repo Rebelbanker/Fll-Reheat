@@ -1,5 +1,6 @@
 import type { AircraftAvionicsSpec, AircraftSpec, VisualSpec } from '../sim/aircraft';
 import type { LoadoutSpec, StationSpec } from '../sim/weapons';
+import { standardLoads } from '../sim/weaponRegistry';
 import { aircraftById, aircraftLibrary } from './aircraft';
 
 // Makes any aircraft flyable. Our own TSR-2 says everything about itself (pylons, weapon loads, eye point, cockpit). A mod, or an
@@ -45,9 +46,7 @@ const isSoviet = (spec: AircraftSpec): boolean => (spec.countermeasures?.dispens
 
 /** Weapon loads for the stations above. Soviet aircraft get Soviet missiles. */
 function defaultLoadouts(spec: AircraftSpec, stations: StationSpec[]): LoadoutSpec[] {
-  const soviet = isSoviet(spec);
-  const heat = soviet ? 'r-60m' : 'aim-9l';
-  const radar = soviet ? 'r-27r' : 'aim-7m';
+  const { heat, radar, bomb } = standardLoads().sides[isSoviet(spec) ? 'soviet' : 'nato'];
   const maxKg = (id: string): number => stations.find((s) => s.id === id)?.maxKg ?? 0;
   const both = (id: string, weapon: string): LoadoutSpec['stores'] => [`${id}-l`, `${id}-r`].map((station) => ({ station, weapon }));
   const out: LoadoutSpec[] = [];
@@ -56,7 +55,7 @@ function defaultLoadouts(spec: AircraftSpec, stations: StationSpec[]): LoadoutSp
   }
   out.push({ id: 'heat-seekers', name: 'Heat-seekers', blurb: 'Two heat-seeking missiles.', stores: both('rail', heat) });
   if (maxKg('inner-l') >= 470) {
-    out.push({ id: 'bombs', name: 'Bombs', blurb: 'Two 1,000 lb bombs and two heat-seeking missiles.', stores: [...both('inner', 'mc-1000'), ...both('rail', heat)] });
+    out.push({ id: 'bombs', name: 'Bombs', blurb: 'Two 1,000 lb bombs and two heat-seeking missiles.', stores: [...both('inner', bomb), ...both('rail', heat)] });
   }
   out.push({ id: 'clean', name: 'Clean', blurb: 'Nothing carried.', stores: [] });
   return out;

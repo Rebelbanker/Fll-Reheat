@@ -55,6 +55,10 @@
     "sprayHalfAngleDeg": 22
   },
   "fuze": { "type": "proximity-rf", "armingS": 1.5, "proximityM": 11 },
+  "labels": {"tag": "R-27R", "call": "R-27R"},
+  "side": "soviet",
+  "ai": {"shot": {"baseMaxRangeM": 21000}},
+  "looks": {"model": "r-27r.glb", "motor": "heavy"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
@@ -66,6 +70,7 @@
       "status": "estimated",
       "note": "Calibrated to real-world combat performance (Desert Storm / Eritrea-Ethiopia ~10-15% Pk vs brochure 70-80 km): 5.8 s boost then coast (~24 km SL / ~48 km high-alt cap), 9.5 dB look-down clutter loss, 34 m/s Doppler notch, and requires continuous shooter STT illumination."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

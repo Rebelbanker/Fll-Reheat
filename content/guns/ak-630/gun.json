@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-630",
+  "name": "AK-630",
+  "caliberMm": 30,
+  "antiAir": {
+    "kind": "ciws",
+    "muzzleVelMs": 890,
+    "maxRangeM": 4000,
+    "minRangeM": 180,
+    "maxAltM": 3500,
+    "radarGuided": true,
+    "salvoIntervalS": 0.09,
+    "burstDurationS": 2.2,
+    "cooldownS": 2.6,
+    "spreadRad": 0.015,
+    "flakRadiusM": 0,
+    "antiOrdnance": true,
+    "damagePoints": 8,
+    "maxSlewDegS": 70,
+    "trackRateDegS": 42,
+    "reactionTimeS": 8,
+    "acquireTimeS": 1.1,
+    "surpriseDelayS": 2.2
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-123 Vympel Bass Tilt."
+    }
+  ]
+}

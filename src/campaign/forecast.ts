@@ -1,3 +1,4 @@
+import { supplyPools } from '../sim/weaponRegistry';
 import { roadPace } from './roadMarch';
 import { sovietPace } from './daylight';
 import { knownTotal, sovietColumns } from './intel';
@@ -7,8 +8,8 @@ import {
   computeFrontAdvanceRate, ensureCampaignAccounting, fatigueLabel, frontDistanceToCapitalKm, frontPosition,
   isKievAlive, liveCount,
 } from './state';
-import { theaterPackById } from './theaterPacks';
-import { HOT_HOUR } from './warClock';
+import { frontDef, theaterPackById } from './theaterPacks';
+import { hotHour, plannedFlights, withoutRelief } from './warPlan';
 import { LANDING_SHIP_IDS, type CampaignState, type MissionKind, type OrdnanceDepot, type PilotRecord } from './types';
 
 // Pure TypeScript Strategic Situation Forecast & Squadron Readiness analyzer (zero DOM / Three.js).
@@ -16,7 +17,7 @@ import { LANDING_SHIP_IDS, type CampaignState, type MissionKind, type OrdnanceDe
 // tactical priorities, squadron maintenance readiness, and low-ordnance depot warnings.
 
 export interface FrontForecast {
-  id: 'north' | 'south';
+  id: string;
   name: string;
   active: boolean;
   progressPct: number;
@@ -38,7 +39,7 @@ export interface ReliefRaceForecast {
   reliefArrived: boolean;
   reliefEtaHour: number;
   hoursUntilRelief: number;
-  fastestFrontId: 'north' | 'south' | null;
+  fastestFrontId: string | null;
   fastestFrontHours: number | null;
   marginHours: number | null;
   verdict: 'peacetime' | 'arrived' | 'safe' | 'race' | 'losing';
@@ -90,19 +91,6 @@ export interface StrategicForecastSnapshot {
   squadron: SquadronReadinessForecast;
 }
 
-const LOW_ORDNANCE_LABELS: Array<{ key: keyof OrdnanceDepot; label: string }> = [
-  { key: 'seaEagle', label: 'Sea Eagle' },
-  { key: 'alarm', label: 'BAe ALARM' },
-  { key: 'paveway', label: 'Paveway II' },
-  { key: 'maverick', label: 'AGM-65D' },
-  { key: 'bl755', label: 'BL755' },
-  { key: 'jp233', label: 'JP233' },
-  { key: 'mc1000', label: 'MC 1000' },
-  { key: 'skyflash', label: 'Skyflash' },
-  { key: 'aim9l', label: 'AIM-9L' },
-  { key: 'redTop', label: 'Red Top' },
-];
-
 /** Build a pure strategic situation forecast and squadron readiness snapshot without mutating `raw`. */
 export function buildStrategicForecast(raw: CampaignState): StrategicForecastSnapshot {
   const c: CampaignState = ensureCampaignAccounting({
@@ -148,9 +136,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
 
     return {
       id: f.id,
-      name: pack.isIceland
-        ? (f.id === 'north' ? 'Northern Ring Road Axis' : 'Southern Coast Axis')
-        : (f.id === 'north' ? 'Eastern E6 Axis (Rygge → Kjeller → Oslo)' : 'Western E18 Axis (Torp → Drammen → Oslo)'),
+      name: frontDef(c, f.id).axis,
       active: f.active,
       progressPct: Math.round(f.progressPct),
       sectorName: pos.sectorName,
@@ -169,7 +155,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
 
   // 2. Frontline vs. NATO Marine Relief Race
   const relief = reliefHour(c);
-  const reliefAt = relief ?? CEASEFIRE_HOUR;
+  const reliefAt = relief ?? pack.war.endsAtHour ?? CEASEFIRE_HOUR;
   const hoursUntilRelief = c.natoReliefArrived ? 0 : Math.max(0, Math.round(reliefAt - c.elapsedHours));
   const advancingFronts = fronts
     .filter((f) => f.active && f.estimatedHoursToReykjavik !== null)
@@ -178,7 +164,14 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   const fastestFrontHours = fastest?.estimatedHoursToReykjavik ?? null;
 
   let reliefRace: ReliefRaceForecast;
-  if (!c.hostilitiesOpen) {
+  if (!pack.war.relief) {
+    const open = victoryChecklist(c).filter((g) => !g.done);
+    reliefRace = {
+      reliefArrived: c.natoReliefArrived, reliefEtaHour: reliefAt, hoursUntilRelief, fastestFrontId: fastest?.id ?? null, fastestFrontHours, marginHours: null,
+      verdict: c.hostilitiesOpen ? 'arrived' : 'peacetime',
+      summary: open.length > 0 ? `To do: ${open.map((g) => g.text).join('; ')}.` : pack.words.peacetimeForecast,
+    };
+  } else if (!c.hostilitiesOpen) {
     reliefRace = {
       reliefArrived: false,
       reliefEtaHour: reliefAt,
@@ -187,7 +180,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
       fastestFrontHours: null,
       marginHours: null,
       verdict: 'peacetime',
-      summary: 'Peacetime shadowing: Soviet fleet 200 NM offshore; NATO has zero standing ground forces on Iceland.',
+      summary: pack.words.peacetimeForecast,
     };
   } else if (c.natoReliefArrived) {
     const maxGround = Math.max(0, ...c.fronts.map((f) => f.natoStrength));
@@ -202,7 +195,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
       verdict: 'arrived',
       summary: pushingEast
         ? `NATO COUNTER-OFFENSIVE ACTIVE (${maxGround}% strength) — Marines pushing east toward occupied airfields; fly CAS/OCA to accelerate liberation.`
-        : `NATO Marines ON ISLAND (${maxGround}% blocking strength) — close air interdiction breaks remaining Soviet columns.`,
+        : `NATO Marines ${pack.words.reliefHere} (${maxGround}% blocking strength) — close air interdiction breaks remaining Soviet columns.`,
     };
   } else if (relief === null) {
     const marginHours = fastestFrontHours === null ? null : fastestFrontHours - hoursUntilRelief;
@@ -214,7 +207,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   } else if (fastest && fastestFrontHours !== null) {
     const marginHours = fastestFrontHours - hoursUntilRelief;
     const verdict: ReliefRaceForecast['verdict'] = marginHours < 0 ? 'losing' : marginHours <= 9 ? 'race' : 'safe';
-    const frontTag = fastest.id === 'north' ? 'North Axis' : 'South Axis';
+    const frontTag = `${frontDef(c, fastest.id).short} Axis`;
     const summary = verdict === 'losing'
       ? `LOSING RACE: ${frontTag} projected to reach ${pack.capitalName} in ~${fastestFrontHours}h (${Math.abs(marginHours)}h BEFORE NATO Marine Relief in ${hoursUntilRelief}h)!`
       : verdict === 'race'
@@ -248,16 +241,16 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   if (!c.hostilitiesOpen) {
     upcomingClocks.push({
       id: 'clock-12nm',
-      label: 'Northern Fleet reaches 12 NM territorial limit',
-      hoursRemaining: Math.max(1, Math.round(HOT_HOUR - c.elapsedHours)),
+      label: pack.war.landing ? `${pack.words.fleet} reaches 12 NM territorial limit` : 'Weapons free',
+      hoursRemaining: Math.max(1, Math.round(hotHour(c) - c.elapsedHours)),
       severity: 'warn',
     });
   } else {
-    const toCeasefire = CEASEFIRE_HOUR - c.elapsedHours;
+    const toCeasefire = (pack.war.endsAtHour ?? Infinity) - c.elapsedHours;
     if (c.status === 'active' && toCeasefire <= 48) {
       upcomingClocks.push({
         id: 'clock-ceasefire',
-        label: 'Ceasefire: the war ends as a draw',
+        label: !pack.war.goals ? 'Ceasefire: the war ends as a draw' : pack.war.kind === 'exercise' ? 'The exercise ends' : 'The fighting stops',
         hoursRemaining: Math.max(1, Math.round(toCeasefire)),
         severity: toCeasefire <= 12 ? 'critical' : 'warn',
       });
@@ -345,31 +338,32 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
 
   // 4. Ranked Strategic Priorities
   const recommendedPriorities: StrategicPriority[] = [];
-  if (c.status === 'defeat') {
+  if (c.status === 'defeat' && pack.evacId) {
     recommendedPriorities.push({
       rank: 1,
-      label: pack.isIceland ? 'Execute Operation Last Watch Evacuation' : 'Execute Operation Westward Fold Evacuation',
+      label: pack.words.evacPriority,
       rationale: `${pack.capitalName} has fallen. Launch from ${pack.homeBase} and evacuate westbound.`,
       missionKind: 'EVACUATION',
     });
-  } else if (c.status === 'stalemate') {
-    recommendedPriorities.push({ rank: 1, label: 'Ceasefire', rationale: c.statusReason ?? 'Both sides have stopped where they stand.', missionKind: 'RECON' });
+  } else if (c.status === 'stalemate' || (pack.war.goals && c.status !== 'active')) {
+    recommendedPriorities.push({ rank: 1, label: c.status === 'stalemate' ? 'Ceasefire' : 'It is over', rationale: c.statusReason ?? 'Both sides have stopped where they stand.', missionKind: 'RECON' });
   } else if (c.status === 'victory') {
     recommendedPriorities.push({
       rank: 1,
-      label: pack.isIceland ? 'Maintain GIUK Maritime Patrol' : 'Maintain Skagerrak Maritime Patrol',
+      label: pack.words.victoryPriority,
       rationale: `All landing craft and ground spearheads shattered; Soviet naval forces are withdrawing.`,
       missionKind: 'RECON',
     });
   } else if (!c.hostilitiesOpen) {
     recommendedPriorities.push({
       rank: 1,
-      label: pack.isIceland ? 'Confirm Northern Fleet Intentions (200 NM)' : 'Confirm Baltic Fleet Intentions (Skagerrak)',
+      label: pack.words.reconPriority,
       rationale: 'Overfly 37th/76th landing craft decks under Weapons Hold to confirm invasion armour and earn +3h scramble lead time.',
       missionKind: 'RECON',
     });
   } else {
-    const candidates: Array<{ score: number; label: string; rationale: string; missionKind: MissionKind }> = [];
+    const candidates: Array<{ score: number; label: string; rationale: string; missionKind: MissionKind }> = plannedFlights(c)
+      .map((f, i) => ({ score: 120 - i, label: f.title, rationale: f.summary, missionKind: f.kind }));
     for (const af of c.airfields) {
       if (af.owner === 'contested' && af.siegeAttackerFaction === 'nato') {
         const hrs = Math.max(1, Math.round(af.siegeHoursLeft ?? 3));
@@ -397,7 +391,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
         score: opAirhead.airheadStage === 'fighter-ops' ? 92 : opAirhead.airheadStage === 'supplying' ? 86 : 80,
         label: `Crater ${opAirhead.id} Airhead`,
         rationale: opAirhead.airheadStage === 'seized'
-          ? 'Stop VTA Il-76MD/An-22 staging before MiGs ferry into Iceland (-3h Relief ETA).'
+          ? `Stop VTA Il-76MD/An-22 staging before MiGs ferry into ${pack.words.country} (-3h Relief ETA).`
           : `Ground forward tactical fighters at ${opAirhead.id} for 9–15h (-3h Relief ETA).`,
         missionKind: 'AIRFIELD-STRIKE',
       });
@@ -460,7 +454,7 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
       recommendedPriorities.push({
         rank: i + 1,
         label: item.label,
-        rationale: item.rationale,
+        rationale: withoutRelief(c, item.rationale),
         missionKind: item.missionKind,
       });
     }
@@ -475,8 +469,8 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   }));
   const lowOrdnanceAlerts: string[] = [];
   if (c.ordnanceDepot) {
-    for (const { key, label } of LOW_ORDNANCE_LABELS) {
-      const qty = c.ordnanceDepot[key] ?? 0;
+    for (const { id, label } of supplyPools()) {
+      const qty = c.ordnanceDepot[id] ?? 0;
       if (qty <= 4) {
         lowOrdnanceAlerts.push(qty === 0 ? `${label}: DEPLETED (0 left)` : `${label}: LOW (${qty} left)`);
       }
@@ -489,20 +483,16 @@ export function buildStrategicForecast(raw: CampaignState): StrategicForecastSna
   let headline: string;
   if (c.status === 'victory') {
     theaterPosture = 'VICTORY';
-    headline = `NATO VICTORY — Soviet invasion defeated and ${pack.capitalName} saved.`;
+    headline = pack.war.goals ? c.statusReason ?? 'VICTORY' : `NATO VICTORY — Soviet invasion defeated and ${pack.capitalName} saved.`;
   } else if (c.status === 'stalemate') {
     theaterPosture = 'CEASEFIRE';
-    headline = `CEASEFIRE — ${pack.capitalName} is free, but Soviet troops are still ashore.`;
+    headline = pack.war.goals ? c.statusReason ?? 'CEASEFIRE' : `CEASEFIRE — ${pack.capitalName} is free, but Soviet troops are still ashore.`;
   } else if (c.status === 'defeat') {
     theaterPosture = 'DEFEAT';
-    headline = pack.isIceland
-      ? 'REYKJAVÍK CAPTURED — Execute Operation Last Watch west to Greenland.'
-      : 'OSLO CAPTURED — Execute Operation Westward Fold to Bergen / UK.';
+    headline = pack.war.goals ? c.statusReason ?? 'DEFEAT' : pack.words.evacHeadline;
   } else if (!c.hostilitiesOpen) {
     theaterPosture = 'PEACETIME';
-    headline = pack.isIceland
-      ? 'Peacetime 200 NM shadowing — Northern Fleet approaching Icelandic waters.'
-      : 'Peacetime Skagerrak shadowing — Baltic Fleet approaching Oslofjord narrows.';
+    headline = pack.words.peacetimeHeadline;
   } else if (maxFrontPct >= 70 || reliefRace.verdict === 'losing') {
     theaterPosture = 'CRITICAL';
     headline = reliefRace.verdict === 'losing'

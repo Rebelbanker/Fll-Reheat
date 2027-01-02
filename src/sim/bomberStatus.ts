@@ -4,6 +4,7 @@ import { computeAaDlz, computeAgDlz, missileTtgS, type DlzSnapshot } from './com
 import { computeLcosAimPoint } from './combat/gun';
 import { rippleWords, type TossCue } from './combat/strike';
 import type { TerrainFollower, TfrMode, TfrRide } from './tfr';
+import { hudName, weaponTag, type WeaponSpec } from './weapons';
 import { DEG, clamp, dot, length, qRotate, sub, type Vec3 } from './vec';
 
 // A plain snapshot of the bomber's switches and sights, built once a frame for everything that shows them (the head-up display, the
@@ -20,6 +21,7 @@ export interface StoreSummaryEntry {
 
 export interface MerPylonSummary {
   pylonId: string;
+  weaponId: string;
   label: string;
   weaponTag: string;
   count: number;
@@ -83,11 +85,13 @@ export interface BomberStatus {
   /** Most urgent in-flight player missile telemetry (TTI, phase, SARH illumination & crank margin). */
   activeMissile: ActiveMissileHud | null;
   /** The bomb type picked (null: none), how many of it are left, and how many of those are in the bay. */
-  bomb: { id: string; name: string; count: number; inBay: number } | null;
+  bomb: { id: string; name: string; hud: string; count: number; inBay: number } | null;
   /** The standoff A/G missile picked (Sea Eagle, ALARM, Maverick), if any, with live WSO lock state. */
   agMissile: {
     id: string;
     name: string;
+    /** Its name on the head-up display. */
+    hud: string;
     count: number;
     inBay: number;
     weaponClass: string;
@@ -123,23 +127,7 @@ export interface BomberStatus {
   inFlight: number;
 }
 
-function shortStoreTag(id: string, name: string): string {
-  if (id === 'agm-65d') return 'MAV-D';
-  if (id === 'sea-eagle') return 'SEA EAG';
-  if (id === 'alarm') return 'ALARM';
-  if (id === 'paveway-ii-1000') return 'GBU-16';
-  if (id === 'bl755') return 'BL755';
-  if (id === 'jp233') return 'JP233';
-  if (id === 'mc-1000') return '1000LB';
-  if (id === 'mc-1000-ret') return '1000R';
-  if (id === 'aim-9l') return 'AIM-9L';
-  if (id === 'skyflash') return 'SKYFL';
-  if (id === 'red-top') return 'REDTOP';
-  if (id === 'tiald') return 'TIALD';
-  if (id === 'sky-shadow') return 'ECM';
-  if (id === 'pave-spike') return 'SPIKE';
-  return name.slice(0, 7).toUpperCase();
-}
+const shortStoreTag = (w: WeaponSpec): string => weaponTag(w).toUpperCase();
 
 function pylonShortLabel(pylonId: string): string {
   if (pylonId === 'pylon-lo') return 'L-OUT';
@@ -172,7 +160,9 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
   }
   const st = eng.strike;
   const onBoard = st.bombsOnBoard();
-  const bomb = onBoard.find((b) => b.id === st.selectedId) ?? null;
+  const picked = onBoard.find((b) => b.id === st.selectedId);
+  const bombSpec = picked && eng.stores.find((c) => c.weapon.id === picked.id)?.weapon;
+  const bomb = picked ? { ...picked, hud: bombSpec ? hudName(bombSpec) : picked.name.toUpperCase() } : null;
   const agmEntry = eng.selectedAgMissile ? eng.agMissilesOnBoard().find((m) => m.id === eng.selectedAgMissile) ?? null : null;
   const lock = eng.wso.status.weaponLock;
   const p = eng.strikePlayer();
@@ -185,6 +175,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     ? {
         id: agmEntry.id,
         name: agmEntry.name,
+        hud: hudName(agmEntry.weapon),
         count: agmEntry.count,
         inBay: agmEntry.inBay,
         weaponClass: agmEntry.weapon.class,
@@ -213,12 +204,12 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     const closingMs = dot(relV, to) / rangeM;
     const irLocked = Boolean(eng.rail && eng.rail.state.mode === 'tracking');
     const sttLocked = Boolean(eng.radar.mode === 'STT' && eng.radar.lockedId === aaTgtObj.id);
-    const isSarh = selAa?.id === 'skyflash' || aaWeapon?.class === 'aam-sarh';
+    const isSarh = aaWeapon?.class === 'aam-sarh';
     const locked = isSarh ? sttLocked : (irLocked || sttLocked);
     if (aaWeapon) {
       aaDlz = computeAaDlz({
         weapon: aaWeapon,
-        weaponLabel: shortStoreTag(aaWeapon.id, aaWeapon.name),
+        weaponLabel: shortStoreTag(aaWeapon),
         shooterPos: me,
         shooterVel: p.vel,
         targetPos: aaTgtObj.entity.pos,
@@ -236,7 +227,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
       closingMs,
       locked,
       inRange: rangeM <= maxR && rangeM >= minR,
-      weaponName: selAa ? shortStoreTag(selAa.id, selAa.name) : null,
+      weaponName: aaWeapon ? shortStoreTag(aaWeapon) : null,
       weaponCount: selAa?.count ?? 0,
       lcosPos: locked && rangeM <= 2_000
         ? (computeLcosAimPoint(me, p.vel, aaTgtObj.entity.pos, aaTgtObj.entity.vel, 1000)?.pos ?? null)
@@ -247,7 +238,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
   const agDlz: DlzSnapshot | null = eng.masterMode === 'ag' && agmEntry && agmTgt
     ? computeAgDlz({
         weapon: agmEntry.weapon,
-        weaponLabel: shortStoreTag(agmEntry.id, agmEntry.name),
+        weaponLabel: shortStoreTag(agmEntry.weapon),
         shooterPos: me,
         shooterVel: p.vel,
         targetPos: agmTgt.pos,
@@ -302,7 +293,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     const gimbalWarn = needsIllum && offBoresightDeg >= radarGimbalDeg - 12;
     const cand: ActiveMissileHud = {
       id: m.id,
-      weaponLabel: shortStoreTag(m.weapon.id, m.weapon.name),
+      weaponLabel: shortStoreTag(m.weapon),
       kind: cls,
       ttiS,
       phase,
@@ -344,7 +335,7 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
     } else {
       summaryMap.set(wid, {
         id: wid,
-        shortTag: shortStoreTag(wid, c.weapon.name),
+        shortTag: shortStoreTag(c.weapon),
         count: 1,
         inBay: c.station.kind === 'bay' ? 1 : 0,
         selected,
@@ -358,8 +349,9 @@ export function bomberStatus(tfr: TerrainFollower, eng: Engagement | null): Bomb
       } else {
         merMap.set(c.rackGroupId, {
           pylonId: c.rackGroupId,
+          weaponId: wid,
           label: pylonShortLabel(c.rackGroupId),
-          weaponTag: shortStoreTag(wid, c.weapon.name),
+          weaponTag: shortStoreTag(c.weapon),
           count: 1,
           maxCount: c.rackSize,
         });

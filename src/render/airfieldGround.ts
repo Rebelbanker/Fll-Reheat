@@ -16,6 +16,7 @@ import { climateTslUniforms } from './tsl/climateNodes';
 import { gnoise2Node, hash21Node, stochasticTileNode, type TslVal } from './tsl/noiseNodes';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import { wetGroundReflection } from './wetReflection';
+import { offsetUnits } from './depthDir';
 
 // Taxiways, ramps, closed strips and the paint on them, from an airfield's layout. Everything is cut along the lines of the triangles the ground itself is
 // drawn with, so that it lies on the ground to the millimetre however uneven that is, and can be laid close to it without the ground showing through.
@@ -190,7 +191,7 @@ let pavingMaterial: MeshPhysicalNodeMaterial | null = null;
 let rimMaterial: MeshPhysicalNodeMaterial | null = null;
 
 function makePavingMaterial(): MeshPhysicalNodeMaterial {
-  const mat = new MeshPhysicalNodeMaterial({ roughness: 0.85, metalness: 0.03, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -7 });
+  const mat = new MeshPhysicalNodeMaterial({ roughness: 0.85, metalness: 0.03, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: offsetUnits(-7) });
   const detail = texture(runwayDetailTexture());
   const asphaltTex = getEnvTexture('runway-asphalt-color');
   const fallbackAsphalt = new DataTexture(new Uint8Array([140, 142, 146, 255]), 1, 1, RGBAFormat, UnsignedByteType);
@@ -250,7 +251,7 @@ function makePavingMaterial(): MeshPhysicalNodeMaterial {
   const concreteCol = vec3(0.115, 0.113, 0.108).mul(concreteDetail).mul(mix(0.92, 1.05, tone)).mul(mix(0.76, 1.08, blotch)).mul(float(1.0).sub(joint.mul(0.62)));
   const tuft = smoothstep(0.60, 0.72, gnoise2Node(p.div(4.3)).mul(0.6).add(detA.b.mul(0.45)));
   const oldCol = mix(vec3(0.125, 0.122, 0.116).mul(mix(0.78, 1.15, blotch)), vec3(0.095, 0.088, 0.062), tuft.mul(0.6));
-  const gravelCol = mix(vec3(0.072, 0.066, 0.058), vec3(0.128, 0.118, 0.104), blotch.mul(0.6).add(detA.b.mul(0.4)));
+  const gravelCol = mix(vec3(0.072, 0.066, 0.058), vec3(0.128, 0.118, 0.104), blotch.mul(0.6).add(detA.b.mul(0.4))).mul(climateTslUniforms.gravelTint);
   const dry = mix(mix(mix(asphaltCol, concreteCol, concrete), oldCol, closed), gravelCol, gravel);
   const dryDet = dry.mul(mix(0.90, 1.10, detA.b));
   const porousWet = pow(dryDet.max(vec3(0.002)), vec3(float(1.0).add(wet.mul(mix(0.44, 0.25, gravel)))));
@@ -291,7 +292,7 @@ const DARK = new Color('#0b0b0c');
 let paintMaterial: MeshStandardNodeMaterial | null = null;
 
 function makePaintMaterial(): MeshStandardNodeMaterial {
-  const mat = new MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3.5, polygonOffsetUnits: -12 });
+  const mat = new MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3.5, polygonOffsetUnits: offsetUnits(-12) });
   const line = varying(attribute('aLine', 'vec4')) as unknown as TslVal; // across, along, half width (metres), what it is
   const ink = varying(attribute('aInk', 'vec3')) as unknown as TslVal;
   const p = positionWorld.xz as unknown as TslVal;

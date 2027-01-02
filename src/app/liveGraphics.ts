@@ -1,3 +1,5 @@
+import { loadFullCockpitPictures } from '../render/cockpit/tsr2Gr4Cockpit';
+import { loadFullTextures } from '../render/textureLoader';
 import type { PerspectiveCamera, Scene } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { needsFullGround, resolveGraphicsProfile, type FoliageTier, type GraphicsOverrides, type GraphicsTier } from '../mission/graphics';
@@ -90,6 +92,11 @@ export function createLiveGraphicsController(ctx: LiveGraphicsContext): LiveGrap
     post?.setAoQuality(prof.ao);
     ctx.setVapourTier(prof.tier);
     ctx.setFlamesTier(prof.tier);
+    if (prof.tier !== 'low') {
+      // Low started with half-size pictures (no-ops when it did not).
+      void loadFullTextures();
+      void loadFullCockpitPictures();
+    }
     const mb = ctx.motionBlurForTier(prof.tier);
     ctx.setActiveMotionBlur(mb);
     post?.setMotionBlur(mb);

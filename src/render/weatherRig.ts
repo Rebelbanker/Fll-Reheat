@@ -10,7 +10,7 @@ import {
   nextWeatherId, precipSnowFraction, smoothstep, weatherPreset, type WeatherMap, type WeatherState,
 } from '../sim';
 import {
-  createCloudCompositeMaterial, createCloudDenoiseMaterial, createCloudMarchMaterial,
+  createCloudCompositeMaterial, createCloudDenoiseMaterial, createCloudMarchMaterial, createSkyMirrorMaterial,
   type CloudCompositeNodes, type CloudDenoiseNodes, type CloudMarchNodes,
 } from './cloudShader';
 import { getCloudVolumeTextures, sampleShapeVolume3D, upgradeCloudVolumesWebGPU, type CloudVolumeTextures } from './cloudVolumes';
@@ -20,6 +20,7 @@ import { Rain } from './rain';
 import { HORIZON, MOON_BEAM, NIGHT_LIGHT, SKY_LIGHT, SUN_DIRECTION, SUN_TINT, ZENITH, applySkyWeather, physicalSkyRatio, updateSkySunStrength, updateSkyViewLut } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { setStormCells } from './tsl/stormNodes';
+import { SkyMirror } from './skyMirror';
 import { cloudShadowUniforms, syncWeatherTslNodes, wxTslUniforms } from './tsl/weatherNodes';
 import { makeWeatherUniforms, setCloudLayers, weatherMapTexture, type WeatherUniforms } from './weatherUniforms';
 
@@ -152,6 +153,8 @@ export class WeatherRig {
   private sunLight: DirectionalLight | null = null;
   private hemi: HemisphereLight | null = null;
   private fog: FogExp2 | null = null;
+  /** Thickness of the clear air of this country against sea air (TheaterMap.airHaze). */
+  airClarity = 1;
   private groundGlow = 1;
   /** Light of the northern lights on the ground, 0 to 1 (nightSky.ts). */
   auroraLight = 0;
@@ -198,6 +201,8 @@ export class WeatherRig {
   private cloudHasHistory = false;
   private shadowMap: CloudShadowMap | null = null;
   private cloudFrame = 0;
+  /** The sky and clouds that water mirrors (made when first wanted). */
+  private skyMirror: SkyMirror | null = null;
   private readonly prevViewRot = new Matrix4();
   private readonly prevProj = new Matrix4();
   private readonly prevCamPos = new Vector3();
@@ -274,16 +279,20 @@ export class WeatherRig {
     this.steps = tier.steps;
     this.uCloudCfg.value.set(tier.steps, tier.sunTaps, tier.crepuscular, tier.detail);
     this.cloudHasHistory = false;
+    this.skyMirror?.reset();
   }
 
   /**
    * Renders the scaled volumetric cloud pass and 3x3 depth-aware denoiser into offscreen targets.
    * Call once per frame immediately before `renderer.render(scene, camera)`.
    */
-  renderClouds(renderer: WebGPURenderer, camera: PerspectiveCamera): void {
+  renderClouds(renderer: WebGPURenderer, camera: PerspectiveCamera, mirrored = false): void {
     this.shadowMap ??= new CloudShadowMap();
     this.shadowMap.update(renderer, this.clouds.visible && this.quality !== 'off');
-    if (!this.clouds.visible || this.quality === 'off') return;
+    if (!this.clouds.visible || this.quality === 'off') {
+      this.skyMirror?.reset();
+      return;
+    }
     if (upgradeCloudVolumesWebGPU(renderer, this.volumes)) {
       this.uniforms.uWxShape3D.value = this.volumes.shape;
       this.uniforms.uWxDetail3D.value = this.volumes.detail;
@@ -371,6 +380,13 @@ export class WeatherRig {
     this.cloudComposite.uCloudSmooth.value = writeRT.textures[0]!;
     this.cloudComposite.uCloudDepth.value = writeRT.textures[1]!;
 
+    if (mirrored) {
+      this.skyMirror ??= new SkyMirror(createSkyMirrorMaterial(this.uCloudCfg));
+      let baseM = 5000;
+      for (const l of this.system.state.layers) if (l.cover > 0.05) baseM = Math.min(baseM, l.baseM);
+      this.skyMirror.update(renderer, camera, baseM, this.ocean?.surface.windMs ?? 7);
+    } else this.skyMirror?.reset();
+
     const prevRT = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = true;
@@ -395,6 +411,7 @@ export class WeatherRig {
     this.system.weatherMap = nextMap;
     this.uniforms.uWxMap.value.dispose();
     this.uniforms.uWxMap.value = weatherMapTexture(nextMap);
+    this.skyMirror?.reset();
     this.uniforms.uWxMapOn.value = nextMap ? 1 : 0;
     syncWeatherTslNodes(this.uniforms);
   }
@@ -576,7 +593,6 @@ export class WeatherRig {
     const camN = -cam.z;
     const camUp = cam.y;
     const sys = this.system;
-    const s = sys.state;
 
     // How the camera is moving (for the rain's streaks): from where it was last frame, smoothed, and zero after a cut.
     if (this.havePrev && dt > 1e-4 && !f.paused) {
@@ -614,7 +630,7 @@ export class WeatherRig {
     updateSkyViewLut(camUp, Math.max(0.6, Math.min(2.2, this.localHaze)));
 
     // Fog: crisp outside clouds; thin wispy cloud edges stay transparent; only deep inside a dense cloud core does IMC mist build.
-    const base = BASE_FOG * this.localHaze * (1 + 3.2 * this.rainNow);
+    const base = BASE_FOG * this.airClarity * this.localHaze * (1 + 3.2 * this.rainNow);
     atmoUniforms.hazeDensity.value = base;
     if (this.fog) {
       const core = smoothstep(0.24, 0.90, this.inCloud);
@@ -680,7 +696,7 @@ export class WeatherRig {
     u.uWxTime.value = this.clock;
     atmoUniforms.time.value = this.clock;
     const fov = (f.camera.fov * Math.PI) / 180;
-    const hazeDensity = BASE_FOG * this.localHaze * (1 + 2.6 * this.wet) * 0.42;
+    const hazeDensity = BASE_FOG * this.airClarity * this.localHaze * (1 + 2.6 * this.wet) * 0.42;
     u.uWxView.value.set(hazeDensity, (2 * Math.tan(fov / 2)) / Math.max(f.viewportPx, 1), this.steps, 1 - 0.30 * this.wet);
     syncWeatherTslNodes(u);
     // Rain curtains in the distance follow the same rain amount as the simulation (sim/weather.ts rainAt).

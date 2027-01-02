@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three';
-import { SPECIES, type Species } from '../world/trees';
+import { type Species } from '../world/trees';
 import { ATLAS_UV } from './floraAtlas';
 import { bakedTree, type BakedKind } from './bakedTrees';
 
@@ -33,15 +33,8 @@ export interface TreeBiomeTheme {
   baked?: Record<Species, BakedKind>;
   /** The species that stand without leaves: their shadows are thinner. */
   bare?: readonly Species[];
-}
-
-/** Triangles of each model: [near, far] per species (exported so tests and the performance budget can see them). `rich` counts the richer near models. */
-export function treeModelBudget(rich = false, themeId = 'subarctic'): Record<Species, [number, number]> {
-  const out = {} as Record<Species, [number, number]>;
-  for (const sp of [SPECIES.spruce, SPECIES.pine, SPECIES.larch, SPECIES.birch] as const) {
-    out[sp] = [treeGeometry(sp, 0, rich, themeId).getAttribute('position').count / 3, treeGeometry(sp, 1, false, themeId).getAttribute('position').count / 3];
-  }
-  return out;
+  /** Height and crown of every tree against the usual size. Omitted: 1 and 1. */
+  shape?: readonly [number, number];
 }
 
 /** A small seeded generator so a model is the same every time. */
@@ -409,6 +402,17 @@ export const ARID_TREE_THEME: TreeBiomeTheme = {
   builders: { 0: aridCypress, 1: pine, 2: aridScrub, 3: aridPalm },
 };
 
+/** Pinyon pine and juniper on the hills of Nevada: low, round, dark olive; the few leaf trees (cottonwoods by water) are bare in winter. */
+export const GREAT_BASIN_TREE_THEME: TreeBiomeTheme = {
+  id: 'great-basin',
+  label: 'Pinyon and juniper',
+  tints: { 0: ['#2f3a20', '#4c5631'], 1: ['#2b3a24', '#45552f'], 2: ['#39401f', '#585c35'], 3: ['#6b5c42', '#8a7856'] },
+  bare: [3],
+  builders: { 0: pine, 1: pine, 2: pine, 3: bareBroadleaf },
+  baked: { 0: 'pine', 1: 'pine', 2: 'pine', 3: 'bare-broadleaf' },
+  shape: [0.52, 1.05],
+};
+
 /** The same woods in winter: spruce and pine stay green, birch, larch and other leaf trees are bare. */
 export const SUBARCTIC_WINTER_THEME: TreeBiomeTheme = { ...SUBARCTIC_TREE_THEME, id: 'subarctic-winter', label: 'Sub-Arctic, winter', bare: [2, 3], builders: { 0: spruce, 1: pine, 2: bareLarch, 3: bareBirch }, baked: { 0: 'spruce', 1: 'pine', 2: 'bare-larch', 3: 'bare-birch' } };
 export const TEMPERATE_WINTER_THEME: TreeBiomeTheme = { ...TEMPERATE_TREE_THEME, id: 'temperate-winter', label: 'Temperate forest, winter', bare: [2, 3], builders: { 0: spruce, 1: pine, 2: bareBroadleaf, 3: bareBirch }, baked: { 0: 'spruce', 1: 'pine', 2: 'bare-broadleaf', 3: 'bare-birch' } };
@@ -423,14 +427,10 @@ const TREE_THEMES = new Map<string, TreeBiomeTheme>([
   [SUBARCTIC_TREE_THEME.id, SUBARCTIC_TREE_THEME],
   [TEMPERATE_TREE_THEME.id, TEMPERATE_TREE_THEME],
   [ARID_TREE_THEME.id, ARID_TREE_THEME],
+  [GREAT_BASIN_TREE_THEME.id, GREAT_BASIN_TREE_THEME],
   [SUBARCTIC_WINTER_THEME.id, SUBARCTIC_WINTER_THEME],
   [TEMPERATE_WINTER_THEME.id, TEMPERATE_WINTER_THEME],
 ]);
-
-/** Register a custom theater tree theme (replaces models in-place across the 4 fixed species slots). */
-export function registerTreeTheme(theme: TreeBiomeTheme): void {
-  TREE_THEMES.set(theme.id, theme);
-}
 
 /** Look up a registered theater tree theme by id (falls back to sub-arctic Iceland). */
 export function treeThemeById(id?: string | null): TreeBiomeTheme {

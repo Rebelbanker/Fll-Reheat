@@ -1,5 +1,6 @@
-import { angleBetween, overspeedWarning, type AircraftSpec, type Engagement, type SimState, type Vec3 } from '../sim';
+import { angleBetween, overspeedWarning, qRotate, registeredAircraftSpec, type AircraftSpec, type Engagement, type SimState, type Vec3 } from '../sim';
 import type { GPhysiologyState } from '../sim/gLoad';
+import type { OtherJet } from '../ui/engineAudio';
 import type { EngineAudioInput } from '../ui/sound';
 
 // Extracted from src/main.ts: stereo 3D pan helpers and per-frame flight audio / cockpit FX coordinator.
@@ -12,24 +13,27 @@ export interface ThreeVecLike {
 
 const PAN_CLAMP = 0.92;
 
-/** Compute stereo pan (-0.92..+0.92) from a simulation-space ENU position relative to the Three.js camera. */
-export function stereoPanFromSimPos(targetPos: Vec3, cameraPosThree: ThreeVecLike, cameraRightThree: ThreeVecLike): number {
-  // Sim ENU (east, north, up) -> Three.js (east, up, -north)
-  const dx = targetPos.x - cameraPosThree.x;
-  const dy = targetPos.z - cameraPosThree.y;
-  const dz = -targetPos.y - cameraPosThree.z;
-  const dist = Math.hypot(dx, dy, dz);
-  if (dist < 1) return 0;
-  const dot = (dx * cameraRightThree.x + dy * cameraRightThree.y + dz * cameraRightThree.z) / dist;
-  return Math.max(-PAN_CLAMP, Math.min(PAN_CLAMP, dot));
-}
-
 /** Compute stereo pan (-0.92..+0.92) from a camera-relative horizontal (east, north) offset in metres. */
 export function stereoPanFromRelEn(relEast: number, relNorth: number, cameraRightThree: ThreeVecLike): number {
   const dist = Math.hypot(relEast, relNorth);
   if (dist < 1) return 0;
   const dot = (relEast * cameraRightThree.x + (-relNorth) * cameraRightThree.z) / dist;
   return Math.max(-PAN_CLAMP, Math.min(PAN_CLAMP, dot));
+}
+
+/** Everybody else with an engine running, where the picture has them. */
+export function* otherJets(eng: Engagement): Iterable<OtherJet> {
+  for (const t of eng.targets) {
+    if (t.down || t.landed || t.fall) continue;
+    const spec = t.data.airframe ?? registeredAircraftSpec(t.data.id);
+    if (!spec) continue;
+    const { pos, vel, q, engine } = t.entity;
+    const nose = qRotate(q, { x: 1, y: 0, z: 0 });
+    yield {
+      id: t.id, spec, pos: { x: pos.x, y: pos.z, z: -pos.y }, nose: { x: nose.x, y: nose.z, z: -nose.y },
+      speedMs: Math.hypot(vel.x, vel.y, vel.z), power: engine.power, reheat: engine.reheat,
+    };
+  }
 }
 
 export interface FlightAudioDeps {
@@ -40,7 +44,6 @@ export interface FlightAudioDeps {
     engine(inp: EngineAudioInput): void;
     resetEngines(): void;
     rwrTone(level: 'none' | 'search' | 'lock' | 'launch', nowS: number): void;
-    sonicBoom(): void;
     touchdownChirp(sinkMs: number): void;
     overspeedClacker(nowS: number): void;
     masterCaution(nowS: number): void;
@@ -141,6 +144,8 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
 
         sound.engine({
           reheat: rhAvg,
+          rpm: rpmAvg,
+          gear: simState.gearPos,
           casMs: simState.data.cas,
           tasMs: simState.data.tas,
           aoaDeg: (simState.data.alpha * 180) / Math.PI,
@@ -157,7 +162,7 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
         sound.rwrTone(rwrTop, nowS);
 
         if (!prevMachAbove1 && simState.data.mach >= 1.0) {
-          sound.sonicBoom();
+          // No bang in the cockpit: the crew flies ahead of its own boom. Outside it arrives with the shock wave (engineAudio.ts).
           inp.addCockpitImpulse?.(0.45);
         }
         prevMachAbove1 = simState.data.mach >= 0.98;
@@ -186,7 +191,7 @@ export function createFlightAudioController(deps: FlightAudioDeps, initialWeight
         }
       } else {
         sound.engine({
-          reheat: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
+          reheat: 0, rpm: 0, gear: 0, casMs: 0, tasMs: 0, aoaDeg: 0, nz: 1,
           groundSpeedMs: 0, weightOnWheels: true, inCockpit: true, cameraDistM: 0, alive: false,
         });
       }

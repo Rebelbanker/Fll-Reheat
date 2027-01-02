@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "KLAS",
+  "name": "McCarran International Airport",
+  "iata": "LAS",
+  "referencePoint": {
+    "lat": 36.082736,
+    "lon": -115.156934,
+    "elevationM": 646.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08L/26R",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 4422,
+      "ends": [
+        {
+          "id": "08L",
+          "lat": 36.076364,
+          "lon": -115.170212,
+          "xM": -12242.5,
+          "yM": -17716.1,
+          "elevationM": 663.2
+        },
+        {
+          "id": "26R",
+          "lat": 36.076418,
+          "lon": -115.121115,
+          "xM": -7820.0,
+          "yM": -17715.1,
+          "elevationM": 617.0
+        }
+      ]
+    },
+    {
+      "id": "01L/19R",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2740,
+      "ends": [
+        {
+          "id": "01L",
+          "lat": 36.075321,
+          "lon": -115.170383,
+          "xM": -12258.0,
+          "yM": -17831.8,
+          "elevationM": 664.2
+        },
+        {
+          "id": "19R",
+          "lat": 36.097713,
+          "lon": -115.15756,
+          "xM": -11099.8,
+          "yM": -15348.7,
+          "elevationM": 634.8
+        }
+      ]
+    },
+    {
+      "id": "01R/19L",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2707,
+      "ends": [
+        {
+          "id": "01R",
+          "lat": 36.074233,
+          "lon": -115.167502,
+          "xM": -11998.8,
+          "yM": -17952.8,
+          "elevationM": 662.3
+        },
+        {
+          "id": "19L",
+          "lat": 36.096361,
+          "lon": -115.154832,
+          "xM": -10854.4,
+          "yM": -15499.0,
+          "elevationM": 632.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

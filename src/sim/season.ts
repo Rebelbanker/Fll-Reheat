@@ -91,6 +91,30 @@ export const MARCH_1986_OSLO_CLIMATE: ClimatePreset = {
   groundBounceColor: [0.54, 0.62, 0.72],
 };
 
+/** The Nellis ranges in February: cold clear mornings, mild days, snow only on the high ridges. Nellis lies at 570 m, so "sea level" here is warmer than it ever is there. */
+export const WINTER_1986_NEVADA_CLIMATE: ClimatePreset = {
+  id: 'winter-nevada',
+  label: 'February 1986 (Nevada)',
+  blurb: 'High desert winter: dry air, long views, mild days on the valley floors and snow on the ridges above 2,200 m.',
+  snowlineM: 2300,
+  drab: 0.08,
+  steam: 0,
+  seaLevelTempC: 14,
+  freezingLevelM: 2300,
+  isaDeltaTK: -1,
+  declinationDeg: -11.5,
+  startDayOfMonth: 17,
+  monthLabel: 'FEB',
+  year: 1986,
+  grassCoverScale: 0,
+  lakeFreeze: 0,
+  roofSnow: 0,
+  roadSnowShoulder: 0,
+  glacierMeltwater: 0,
+  winterCrust: 0.3,
+  groundBounceColor: [0.52, 0.45, 0.36],
+};
+
 export const DEFAULT_SEASON_ID: SeasonId = 'march';
 
 export const SEASON_PRESETS: readonly SeasonPreset[] = [MARCH_1986_SEASON];
@@ -98,6 +122,7 @@ export const SEASON_PRESETS: readonly SeasonPreset[] = [MARCH_1986_SEASON];
 const CLIMATE_REGISTRY = new Map<string, ClimatePreset>([
   [MARCH_1986_SEASON.id, MARCH_1986_SEASON],
   [MARCH_1986_OSLO_CLIMATE.id, MARCH_1986_OSLO_CLIMATE],
+  [WINTER_1986_NEVADA_CLIMATE.id, WINTER_1986_NEVADA_CLIMATE],
 ]);
 
 /** Register or override a theater climate preset for a Strike Fighters 2 expansion pack. */
@@ -108,6 +133,42 @@ export function registerClimatePreset(preset: ClimatePreset): void {
 /** Look up a registered climate preset by id. */
 export function climatePreset(id: unknown): ClimatePreset | undefined {
   return typeof id === 'string' ? CLIMATE_REGISTRY.get(id) : undefined;
+}
+
+/** Roughly how each of the two countries looks at the height of summer: estimates, for dates far from the March that the scenery was tuned for. */
+const HIGH_SUMMER = {
+  march: { snowlineM: 1050, drab: 0.05, steam: 0.85, seaLevelTempC: 10.5, freezingLevelM: 1900, isaDeltaTK: -4.5, grassCoverScale: 1, lakeFreeze: 0, roofSnow: 0, roadSnowShoulder: 0, glacierMeltwater: 1, winterCrust: 0.1, groundBounceColor: [0.34, 0.40, 0.32] },
+  'march-oslo': { snowlineM: 2200, drab: 0, steam: 0, seaLevelTempC: 17, freezingLevelM: 2900, isaDeltaTK: 2, grassCoverScale: 1, lakeFreeze: 0, roofSnow: 0, roadSnowShoulder: 0, glacierMeltwater: 1, winterCrust: 0, groundBounceColor: [0.32, 0.40, 0.28] },
+  'winter-nevada': { snowlineM: 6000, drab: 0, steam: 0, seaLevelTempC: 37, freezingLevelM: 4900, isaDeltaTK: 22, grassCoverScale: 0, lakeFreeze: 0, roofSnow: 0, roadSnowShoulder: 0, glacierMeltwater: 0, winterCrust: 0, groundBounceColor: [0.56, 0.47, 0.36] },
+} as const;
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * The climate of a map on any date. It runs between the map's own March and high summer, and is coldest in the middle of February and warmest in the
+ * middle of August, as it is by the sea. Winter goes no deeper than March does, because that is the coldest the scenery has been tuned for.
+ */
+export function climateForDate(mapClimateId: string, date: { year: number; month: number; day: number }): ClimatePreset {
+  const march = CLIMATE_REGISTRY.get(mapClimateId) ?? MARCH_1986_SEASON;
+  const summer = HIGH_SUMMER[mapClimateId as keyof typeof HIGH_SUMMER] ?? HIGH_SUMMER.march;
+  const day = (date.month - 1) * 30.44 + date.day;
+  const warmth = (d: number) => 0.5 - 0.5 * Math.cos((2 * Math.PI * (d - 46)) / 365.25);
+  const inMarch = warmth(75);
+  const t = Math.max(0, Math.min(1, (warmth(day) - inMarch) / (1 - inMarch)));
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  const bounce = [0, 1, 2].map((i) => mix(march.groundBounceColor[i]!, summer.groundBounceColor[i]!)) as [number, number, number];
+  const at = (k: Exclude<keyof typeof HIGH_SUMMER.march, 'groundBounceColor'>) => mix(march[k], summer[k]);
+  return {
+    id: `${mapClimateId}@${date.year}-${date.month}-${date.day}`,
+    label: `${MONTH_NAMES[date.month - 1]} ${date.year}`,
+    blurb: march.blurb,
+    snowlineM: at('snowlineM'), drab: at('drab'), steam: at('steam'), seaLevelTempC: at('seaLevelTempC'), freezingLevelM: at('freezingLevelM'), isaDeltaTK: at('isaDeltaTK'),
+    grassCoverScale: at('grassCoverScale'), lakeFreeze: at('lakeFreeze'), roofSnow: at('roofSnow'), roadSnowShoulder: at('roadSnowShoulder'),
+    glacierMeltwater: at('glacierMeltwater'), winterCrust: at('winterCrust'), groundBounceColor: bounce,
+    declinationDeg: 23.44 * Math.sin((2 * Math.PI * (day - 81)) / 365.25),
+    startDayOfMonth: date.day,
+    monthLabel: MONTH_NAMES[date.month - 1]!.slice(0, 3).toUpperCase(),
+    year: date.year,
+  };
 }
 
 /** List every currently registered theater climate preset. */

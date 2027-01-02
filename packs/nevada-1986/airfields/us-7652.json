@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7652",
+  "name": "Cedar Gate target airstrip",
+  "referencePoint": {
+    "lat": 37.781232,
+    "lon": -116.254636,
+    "elevationM": 1910.3
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 2141,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 37.790319,
+          "lon": -116.258709,
+          "xM": -107858.5,
+          "yM": 173173.6,
+          "elevationM": 1916.5
+        },
+        {
+          "id": "34",
+          "lat": 37.772144,
+          "lon": -116.250564,
+          "xM": -107167.0,
+          "yM": 171147.3,
+          "elevationM": 1904.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

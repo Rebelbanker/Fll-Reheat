@@ -62,6 +62,12 @@
     "armingS": 4.0,
     "delayS": 0.04
   },
+  "labels": {"tag": "SEA EAG", "call": "Sea Eagle", "hud": "SEA EAGLE"},
+  "side": "nato",
+  "supply": {"pool": "seaEagle", "label": "Sea Eagle", "order": 1, "start": 24, "warStock": 72, "airlift": {"cap": 32, "add": 6}, "lowAt": 8},
+  "employment": {"minRangeM": 2000, "maxRangeM": 110000, "designateRangeM": 115000},
+  "profile": {"seaSkim": {"cruiseM": 22, "floorM": 18, "terminalFloorM": 6.5, "terminalRangeM": 2500, "reacquireM": 22000, "gunDefenceRangeM": 1850}},
+  "looks": {"model": "sea-eagle.glb", "shape": "sea-eagle", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "seeker.radar.maxRangeM", "inServiceYear"],
@@ -72,6 +78,7 @@
       "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.kind", "seeker.band", "seeker.fovDeg", "seeker.gimbalDeg", "seeker.trackRateDegS", "seeker.memoryS", "seeker.settleS", "seeker.acquireSnr", "seeker.loseSnr", "seeker.noiseDeg", "seeker.refRangeM", "seeker.radar.notchMs", "seeker.radar.clutterElevDeg", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.*"],
       "status": "estimated",
       "note": "Microturbo TRI 60 turbojet cruise profile (~M0.85 sea-skimmer), active X-band seeker and warhead fragmentation estimated."
-    }
+    },
+    { "fields": ["supply.*", "employment.*", "profile.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

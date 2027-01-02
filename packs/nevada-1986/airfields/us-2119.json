@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-2119",
+  "name": "Minnietta Mine Airport",
+  "referencePoint": {
+    "lat": 36.244856,
+    "lon": -117.414467,
+    "elevationM": 720.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 566,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 36.247142,
+          "lon": -117.415857,
+          "xM": -214036.4,
+          "yM": 3855.4,
+          "elevationM": 723.5
+        },
+        {
+          "id": "32",
+          "lat": 36.242569,
+          "lon": -117.413077,
+          "xM": -213799.1,
+          "yM": 3341.8,
+          "elevationM": 717.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

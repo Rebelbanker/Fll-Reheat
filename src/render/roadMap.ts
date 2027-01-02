@@ -6,7 +6,7 @@
 // has the ground's own shape, snow, wetness, shadows and haze, on every mesh detail level, and cannot float above it or sink into it.
 //
 // Ground vehicles do not use this map: they follow the road lines themselves (src/campaign/routes.ts, sim/combat/groundWar.ts).
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, FloatType, HalfFloatType, Mesh, NearestFilter, OrthographicCamera, RGBAFormat, Scene, Vector2 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DepthTexture, DoubleSide, HalfFloatType, Mesh, NearestFilter, OrthographicCamera, RGBAFormat, Scene, UnsignedShortType, Vector2 } from 'three';
 import { NodeMaterial, RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import {
   If, abs, attribute, clamp, cos, dot, float, floor, length, max, min, mix, mod, normalize, sin, smoothstep, step, texture, uniform, vec2, vec3, vec4,
@@ -18,20 +18,28 @@ import { gnoise2Node, texSampleGrad, texSampleLod, type TslVal } from './tsl/noi
 import { climateTslUniforms } from './tsl/climateNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
 
-/** Texels along each side of one level of the map. */
-const SIZE = 1536;
-/** Metres per texel of the three levels: 768 m, 2.3 km and 9.2 km around the aircraft. */
-export const ROAD_MAP_TEXEL_M = [1, 3, 12] as const;
-const LEVELS = ROAD_MAP_TEXEL_M.length;
+/** Texels along each side of one level of the map, and metres per texel of its three levels. Every set reaches 9.2 km around the aircraft. */
+const FULL_MAP = { size: 1536, texelM: [1, 3, 12], snapM: 24 } as const;
+/** Low's map: 30 MB on the graphics chip instead of 68. The shader works out the edges itself, so they stay as sharp. */
+const SMALL_MAP = { size: 1024, texelM: [1, 4, 18], snapM: 36 } as const;
+const LEVELS = 3;
+let map: { size: number; texelM: readonly number[]; snapM: number } = FULL_MAP;
+/** Choose the small map (Low). Call before the ground's materials and the RoadMap are made; afterwards the size stays. */
+export function useSmallRoadMap(small: boolean): void {
+  if (!target) map = small ? SMALL_MAP : FULL_MAP;
+}
 /** The map is drawn again once the aircraft is this far from its middle. */
 const RECENTRE_M = 120;
-const REACH_M = (SIZE / 2) * ROAD_MAP_TEXEL_M[LEVELS - 1]!;
+const REACH_M = 9216;
 
 const makeTarget = (): RenderTarget => {
+  const SIZE = map.size;
   const rt = new RenderTarget(SIZE * LEVELS, SIZE, { type: HalfFloatType, format: RGBAFormat, depthBuffer: true, generateMipmaps: false });
   // Nearest: read texel by texel, so it takes no sampler slot in the ground shader.
   rt.texture.minFilter = NearestFilter;
   rt.texture.magFilter = NearestFilter;
+  // 16 bits are plenty for the roads' ranks: the camera below looks at 40 m of height, so a step is under a millimetre.
+  rt.depthTexture = new DepthTexture(SIZE * LEVELS, SIZE, UnsignedShortType);
   return rt;
 };
 
@@ -58,7 +66,7 @@ export interface RoadMapStats {
 
 export class RoadMap {
   private scene = new Scene();
-  private cam = new OrthographicCamera(-1, 1, 1, -1, 1, 200);
+  private cam = new OrthographicCamera(-1, 1, 1, -1, 90, 130);
   private material = new NodeMaterial();
   private tiles = new Map<number, Tile>();
   private decoding = 0;
@@ -161,9 +169,10 @@ export class RoadMap {
 
   private redraw(east: number, north: number): void {
     const rt = target!;
-    // Snap to whole texels of the coarsest level (24 m is a multiple of all three), so nothing crawls as the aircraft moves.
-    this.e = Math.round(east / 24) * 24;
-    this.n = Math.round(north / 24) * 24;
+    // Snap to whole texels (snapM is a multiple of all three levels' texels), so nothing crawls as the aircraft moves.
+    const { size: SIZE, texelM, snapM } = map;
+    this.e = Math.round(east / snapM) * snapM;
+    this.n = Math.round(north / snapM) * snapM;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
     const prevAuto = r.autoClear;
@@ -173,9 +182,13 @@ export class RoadMap {
       r.setClearColor(0x000000, 0);
       this.cam.position.set(this.e, 100, -this.n);
       this.cam.lookAt(this.e, 0, -this.n);
+      // The whole picture is wiped at once: since three.js r188 a wipe keeps to the target's own rectangle (scissorTest) in the WebGL fallback.
+      rt.scissorTest = false;
       r.setRenderTarget(rt);
+      r.clear();
+      r.autoClear = false;
       for (let i = 0; i < LEVELS; i++) {
-        const half = (SIZE / 2) * ROAD_MAP_TEXEL_M[i]!;
+        const half = (SIZE / 2) * texelM[i]!;
         this.cam.left = -half;
         this.cam.right = half;
         this.cam.top = half;
@@ -185,7 +198,6 @@ export class RoadMap {
         rt.viewport.set(i * SIZE, 0, SIZE, SIZE);
         rt.scissor.set(i * SIZE, 0, SIZE, SIZE);
         rt.scissorTest = true;
-        r.autoClear = i === 0;
         r.render(this.scene, this.cam);
       }
     } finally {
@@ -251,6 +263,8 @@ export function applyRoads(s: GroundSurface, rel: TslVal, en: TslVal, dx: TslVal
   target ??= makeTarget();
   mapTexture ??= texture(target.texture);
   const tex = mapTexture;
+  const SIZE = map.size;
+  const [texel0, texel1, texel2] = map.texelM as [number, number, number];
   const albedo = s.albedo.toVar();
   const normalW = s.normalW.toVar();
   const roughness = s.roughness.toVar();
@@ -260,10 +274,10 @@ export function applyRoads(s: GroundSurface, rel: TslVal, en: TslVal, dx: TslVal
   const reliefSun = s.reliefSun.toVar();
   const at = rel.add(uOffset as unknown as TslVal).toVar();
   const far = max(abs(at.x), abs(at.y)).toVar();
-  If((uOn as unknown as TslVal).greaterThan(0.5).and(far.lessThan(REACH_M - 24)), () => {
+  If((uOn as unknown as TslVal).greaterThan(0.5).and(far.lessThan(REACH_M - 2 * texel2)), () => {
     const half = SIZE / 2;
-    const level = step(half * ROAD_MAP_TEXEL_M[0] - 6, far).add(step(half * ROAD_MAP_TEXEL_M[1] - 12, far)).toVar();
-    const texel = mix(mix(float(ROAD_MAP_TEXEL_M[0]), float(ROAD_MAP_TEXEL_M[1]), min(level, 1.0)), float(ROAD_MAP_TEXEL_M[2]), max(level.sub(1.0), 0.0)).toVar();
+    const level = step(half * texel0 - 6, far).add(step(half * texel1 - 12, far)).toVar();
+    const texel = mix(mix(float(texel0), float(texel1), min(level, 1.0)), float(texel2), max(level.sub(1.0), 0.0)).toVar();
     const pos = at.div(texel).add(half - 0.5).toVar();
     const base = floor(pos).toVar();
     // Each of the four texels around the point knows one road exactly. Take the road on top here, or else the one whose edge is nearest (as in buildRoadStrips).

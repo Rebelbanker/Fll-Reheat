@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "zu-23",
+  "name": "ZU-23",
+  "caliberMm": 23,
+  "antiAir": {
+    "kind": "autocannon",
+    "muzzleVelMs": 970,
+    "maxRangeM": 2500,
+    "minRangeM": 120,
+    "maxAltM": 1500,
+    "radarGuided": false,
+    "salvoIntervalS": 0.17,
+    "burstDurationS": 2,
+    "cooldownS": 3,
+    "spreadRad": 0.024,
+    "flakRadiusM": 0,
+    "antiOrdnance": false,
+    "damagePoints": 6,
+    "maxSlewDegS": 60,
+    "trackRateDegS": 34,
+    "reactionTimeS": 20,
+    "acquireTimeS": 1.5,
+    "surpriseDelayS": 3.5
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Twin gun on a paratroop BTR-ZD: the Shilka's gun with two barrels, aimed by eye."
+    }
+  ]
+}

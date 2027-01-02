@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-726",
+  "name": "AK-726",
+  "caliberMm": 76.2,
+  "antiAir": {
+    "kind": "dp-flak",
+    "muzzleVelMs": 980,
+    "maxRangeM": 10000,
+    "minRangeM": 500,
+    "maxAltM": 7500,
+    "radarGuided": true,
+    "salvoIntervalS": 0.72,
+    "burstDurationS": 4.5,
+    "cooldownS": 3.8,
+    "spreadRad": 0.019,
+    "flakRadiusM": 12,
+    "antiOrdnance": false,
+    "damagePoints": 18,
+    "maxSlewDegS": 35,
+    "trackRateDegS": 24,
+    "reactionTimeS": 12,
+    "acquireTimeS": 1.9,
+    "surpriseDelayS": 3
+  },
+  "shell": {
+    "totalMassKg": 5.9,
+    "explosiveKgTnt": 0.75,
+    "fragments": { "count": 320, "massG": 8, "speedMs": 1250 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-105 Turel Owl Screech."
+    }
+  ]
+}

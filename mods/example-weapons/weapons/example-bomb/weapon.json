@@ -1,0 +1,8 @@
+{
+  "basedOn": "mc-1000",
+  "name": "Example 500 lb Bomb",
+  "labels": { "tag": "EX-500", "call": "500 lb bomb" },
+  "physical": { "massKg": 230, "lengthM": 1.9, "diameterM": 0.33 },
+  "warhead": { "totalMassKg": 230, "explosiveKgTnt": 95 },
+  "supply": { "pool": "example500", "label": "500 lb", "order": 20, "start": 40, "warStock": 120, "airlift": { "cap": 60, "add": 12 } }
+}

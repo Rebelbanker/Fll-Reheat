@@ -1,8 +1,8 @@
 import { HalfFloatType, LinearFilter, NoBlending, RGBAFormat } from 'three';
 import { NodeMaterial, QuadMesh, RenderTarget, WebGPURenderer } from 'three/webgpu';
-import { agxToneMapping, clamp, dot, exp, float, Fn, Loop, max, mix, normalize, pow, vec2, vec3, vec4, viewportUV } from 'three/tsl';
+import { agxToneMapping, clamp, dot, exp, float, Fn, Loop, max, mix, normalize, pow, vec3, vec4, viewportUV } from 'three/tsl';
 import { fbm3Node } from './tsl/noiseNodes';
-import { selectTierFromBenchmark, type GraphicsTier } from '../mission/graphics';
+import { selectTierFromBenchmark } from '../mission/graphics';
 
 export const GPU_BENCH_STORAGE_KEY = 'sf2-gpu-bench-v1';
 
@@ -41,14 +41,6 @@ export function getCachedBenchmark(): GpuBenchmarkResult | null {
     };
   } catch {
     return null;
-  }
-}
-
-export function clearCachedBenchmark(): void {
-  try {
-    localStorage.removeItem(GPU_BENCH_STORAGE_KEY);
-  } catch {
-    // ignore storage restriction
   }
 }
 
@@ -176,9 +168,4 @@ export async function runHardwareBenchmark(existingRenderer?: WebGPURenderer): P
       renderer.dispose();
     }
   }
-}
-
-export function isHigherTierThan(a: GraphicsTier, b: GraphicsTier): boolean {
-  const rank: Record<GraphicsTier, number> = { low: 0, medium: 1, high: 2, ultra: 3 };
-  return rank[a] > rank[b];
 }

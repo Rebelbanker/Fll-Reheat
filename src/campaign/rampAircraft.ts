@@ -18,6 +18,8 @@ export const PARKED_AIRCRAFT_GROUND_TYPE: Record<string, string> = {
   'an-22': 'parked-an22',
   'an-12': 'parked-an12',
   'mi-8': 'parked-mi8',
+  'f-15c': 'qra-f15c',
+  'f-5e': 'parked-f5e',
 };
 
 export interface RampField { id: string; runways: readonly RunwaySpec[]; stands?: readonly AirfieldStand[] }
@@ -157,7 +159,7 @@ export function parkedTarget(e: Parked, at: { x: number; y: number; headingRad: 
   if (!type) return null;
   return {
     uid: e.uid,
-    type: { ...type, name: `${e.aircraftLabel} (${e.status ?? 'parked'})` },
+    type: { ...type, faction: 'soviet', name: `${e.aircraftLabel} (${e.status ?? 'parked'})` },
     pos: { x: at.x, y: at.y, z: Math.max(0, site.groundAt(at.x, at.y)) },
     headingRad: at.headingRad,
     damage: 0,

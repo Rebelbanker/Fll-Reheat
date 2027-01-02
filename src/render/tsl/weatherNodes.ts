@@ -1,6 +1,6 @@
 import { Color, Data3DTexture, DataTexture, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import {
-  abs, Break, cameraPosition, clamp, dot, exp, float, Fn, If, int, length, Loop, max, min, mix, smoothstep, texture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
+  abs, Break, cameraPosition, clamp, dot, exp, float, Fn, If, int, length, Loop, max, min, mix, smoothstep, uniformTexture, texture3D, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { CLOUD_LAYERS, CLOUD_SIGMA, ORG_SCALE, ORG_SHARE } from '../../sim';
 import { SHADOW_MAX_LOOKS } from '../../sim/clouds';
@@ -29,11 +29,11 @@ export const wxShape0Array = mkVec2Arr();
 export const wxDetail0Array = mkVec2Arr();
 
 export const wxTslUniforms = {
-  noiseTex: texture(dummyTex2D),
-  mapTex: texture(dummyTex2D),
+  noiseTex: uniformTexture(dummyTex2D),
+  mapTex: uniformTexture(dummyTex2D),
   shape3D: texture3D(dummyTex3D),
   detail3D: texture3D(dummyTex3D),
-  blueNoiseTex: texture(dummyTex2D),
+  blueNoiseTex: uniformTexture(dummyTex2D),
   mapBounds: uniform(new Vector4(0, 0, 1, 1)),
   mapDrift: uniform(new Vector2(0, 0)),
   mapOn: uniform(0),
@@ -210,7 +210,7 @@ export const SHADOW_LEVEL_M = 55;
 const shadowReachArray = mkVec4Arr();
 
 export const cloudShadowUniforms = {
-  tex: texture(dummyTex2D),
+  tex: uniformTexture(dummyTex2D),
   /** 0: no clouds, so the sun is out everywhere. */
   ready: uniform(0),
   /** Where the near (far) part was drawn: the camera's east and north then, and how far east and north the sun's ray runs per metre up. */

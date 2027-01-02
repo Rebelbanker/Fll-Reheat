@@ -1,0 +1,11 @@
+{
+  "$schema": "../../schemas/campaign.schema.json",
+  "basedOn": "iceland-1986",
+  "name": "Operation My Campaign",
+  "shortName": "My Campaign 1985",
+  "subtitle": "RAF No. 617 Sqn Detachment · NAS Keflavík (BIKF)",
+  "blurb": "One sentence for the card on the start screen.",
+  "date": "1985-10-04",
+  "words": null,
+  "story": null
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "../../schemas/campaign-forces.schema.json",
+  "airfields": {
+    "KLSV": {"name": "Nellis Air Force Base", "x": 0, "y": 0},
+    "KINS": {"name": "Indian Springs", "x": -56956, "y": 39000},
+    "KLAS": {"name": "McCarran International", "x": -11050, "y": -17000},
+    "KDRA": {"name": "Desert Rock", "x": -89200, "y": 43100},
+    "KBTY": {"name": "Beatty", "x": -156300, "y": 70600},
+    "KTPH": {"name": "Tonopah (Red fighters)", "x": -180000, "y": 204000}
+  },
+  "airSuperiorityPct": 50,
+  "natoAir": {"lightning-f6": {"name": "RAF Lightning F.6", "count": 6}},
+  "sovietAir": {
+    "f-5e": {"label": "F-5E Aggressor", "group": "airhead", "base": "64th and 65th Aggressor Squadrons", "count": 0},
+    "f-15c": {"label": "F-15C Eagle, flying for Red", "group": "airhead", "base": "57th Fighter Weapons Wing", "count": 0}
+  },
+  "airheadAir": {
+    "supplying": [],
+    "fighterOps": [["f-5e", 8], ["f-15c", 4]],
+    "siege": [],
+    "limits": {},
+    "fightersAfterH": 0,
+    "supplyingText": "transports",
+    "fighterText": "aggressors"
+  },
+  "strikePackage": {
+    "packName": "Red Flag 86, Blue force",
+    "factionName": "Blue force",
+    "description": "TSR-2s carry the bombs and the radar killers, and Lightnings keep the aggressors busy.",
+    "roles": {
+      "strike": {
+        "aircraftId": "tsr2",
+        "aircraftLabel": "BAC TSR-2",
+        "loadoutId": "strike-bay",
+        "loadoutLabel": "Assigned Strike Loadout",
+        "callsignPrefix": "LIMEY",
+        "cruiseKt": 480,
+        "cruiseAltFt": 500,
+        "totOffsetS": 0,
+        "aircraftCount": 2
+      },
+      "sead": {
+        "aircraftId": "tsr2",
+        "aircraftLabel": "BAC TSR-2 (SEAD)",
+        "loadoutId": "sead-alarm",
+        "loadoutLabel": "4× BAe ALARM + Sky Shadow ECM",
+        "callsignPrefix": "BANSHEE",
+        "cruiseKt": 500,
+        "cruiseAltFt": 500,
+        "totOffsetS": -75,
+        "aircraftCount": 2
+      },
+      "escort": {
+        "aircraftId": "lightning-f6",
+        "aircraftLabel": "BAC Lightning F.6",
+        "loadoutId": "aim-9l",
+        "loadoutLabel": "2× AIM-9L Sidewinder",
+        "callsignPrefix": "SABRE",
+        "cruiseKt": 520,
+        "cruiseAltFt": 22000,
+        "totOffsetS": -90,
+        "aircraftCount": 2
+      }
+    }
+  }
+}

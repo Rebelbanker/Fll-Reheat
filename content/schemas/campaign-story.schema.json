@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/campaign-story.schema.json",
+  "title": "Campaign story",
+  "description": "story.json of a campaign folder: news that may come in between flights, when it can, and what it changes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["events"],
+  "properties": {
+    "$schema": {"type": "string", "minLength": 1},
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "condition", "effect"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 1},
+          "once": {"type": "boolean"},
+          "priority": {"type": "number"},
+          "condition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "minTurn": {"type": "number"},
+              "maxTurn": {"type": "number"},
+              "outcomes": {"type": "array", "items": {"enum": ["SUCCESS", "PARTIAL", "FAILED"]}},
+              "hostilitiesOpen": {"type": "boolean"},
+              "minMaxFrontPct": {"type": "number"},
+              "maxMaxFrontPct": {"type": "number"},
+              "minAirSupPct": {"type": "number"},
+              "maxAirSupPct": {"type": "number"},
+              "natoReliefArrived": {"type": "boolean"},
+              "requireOperationalSovietAirhead": {"type": "boolean"},
+              "requireKievSunk": {"type": "boolean"},
+              "maxLandingCraft": {"type": "number"},
+              "maxSquadronAirframes": {"type": "number"},
+              "minLowDepotWeapon": {"type": "boolean"},
+              "tempos": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "requireLiberatedAirfield": {"type": "boolean"},
+              "requiredFlags": {"type": "object"},
+              "forbiddenFlags": {"type": "array", "items": {"type": "string", "minLength": 1}},
+              "chance": {"type": "number", "minimum": 0, "maximum": 1}
+            }
+          },
+          "effect": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "category": {"type": "string", "minLength": 1},
+              "setFlags": {"type": "object"},
+              "weatherOverride": {"type": "string", "minLength": 1},
+              "reliefEtaDeltaHours": {"type": "number"},
+              "reliefReason": {"type": "string", "minLength": 1},
+              "natoStrengthDelta": {"type": "number"},
+              "depotDelta": {
+                "type": "object",
+                "propertyNames": {"enum": ["seaEagle", "alarm", "paveway", "maverick", "bl755", "jp233", "mc1000", "skyflash", "aim9l", "redTop"]},
+                "additionalProperties": {"type": "number"}
+              },
+              "airframesDelta": {"type": "number"},
+              "natoAirDelta": {"type": "object", "propertyNames": {"enum": ["lightning-f6", "e-3a", "c-141b", "c-130h", "vc10-c1"]}, "additionalProperties": {"type": "number"}},
+              "sovietAirDelta": {
+                "type": "object",
+                "propertyNames": {
+                  "enum": ["yak-38", "ka-27", "tu-95", "tu-22m3", "tu-16k", "a-50", "il-76md", "an-22", "an-12", "su-25", "mi-24v", "mig-23mld", "mig-29", "su-27s", "mig-31"]
+                },
+                "additionalProperties": {"type": "number"}
+              },
+              "airheadRepairDeltaHours": {"type": "number"},
+              "frontPushDeltaPct": {"type": "number"},
+              "theaterEvent": {"type": "string", "minLength": 1},
+              "strategicImpact": {"type": "string", "minLength": 1},
+              "narrativeDispatch": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    }
+  }
+}

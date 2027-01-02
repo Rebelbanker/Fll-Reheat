@@ -1,15 +1,10 @@
 import { RELIEF_TSR2_ID, type GeneratedMission, type SortieReport } from '../campaign/engine';
 import type { SortieEndReason } from '../mission/debrief';
 import { findNearestFriendlyAirfield, type FriendlyAirfieldRef } from '../mission/landing';
-import { PLAYER, WINGMAN, isCivilShip, repairHours, routeProgressFraction, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type RouteWaypoint, type SimState } from '../sim';
+import { PLAYER, WINGMAN, isCivilShip, repairHours, routeProgressFraction, type CarriedStore, type CombatTarget, type DamageState, type GroundTarget, type RouteSet, type SimState } from '../sim';
 
 // Pure sortie BDA & campaign report collector extracted from src/main.ts.
 // Computes persistent ground/naval/air kills, exact Keflavik depot ordnance expended, and airframe recovery status.
-
-export interface RoutePair {
-  north: ReadonlyArray<RouteWaypoint>;
-  south: ReadonlyArray<RouteWaypoint>;
-}
 
 export interface CollectSortieReportInput {
   mission: Pick<GeneratedMission, 'id' | 'kind' | 'secondaryTarget'> & Partial<Pick<GeneratedMission, 'focusId' | 'dmpiUid'>>;
@@ -38,7 +33,10 @@ export interface CollectSortieReportInput {
   /** Freight/troop units physically disembarked onto shore mid-sortie from amphibious landing craft. */
   disembarkedCargoUids?: ReadonlyArray<string>;
   /** Route polylines used to convert live 3D coordinates into Route 1 progress percentages. */
-  routes?: RoutePair;
+  routes?: RouteSet;
+  /** An exercise: how often range control called the player dead. */
+  exercise?: SortieReport['exercise'];
+  firstBombLateS?: number;
   /** True when Unlimited Sandbox mode was enabled inside Campaign Briefing. */
   sandboxUnlimited?: boolean;
 }
@@ -59,16 +57,16 @@ export function computeAirframeDamagePct(dmg: DamageState | null | undefined): n
 }
 
 /** How far along the road the vehicles of the flight are, in percent. */
-export function liveRoadProgress(ground: ReadonlyArray<GroundTarget>, routes: RoutePair): Pick<SortieReport, 'liveFrontProgressPct' | 'liveUnitProgressPct' | 'liveNatoFrontProgressPct'> {
-  const sovMax: Partial<Record<'north' | 'south', number>> = {};
-  const natoMin: Partial<Record<'north' | 'south', number>> = {};
+export function liveRoadProgress(ground: ReadonlyArray<GroundTarget>, routes: RouteSet): Pick<SortieReport, 'liveFrontProgressPct' | 'liveUnitProgressPct' | 'liveNatoFrontProgressPct'> {
+  const sovMax: Partial<Record<string, number>> = {};
+  const natoMin: Partial<Record<string, number>> = {};
   const byUnit: Record<string, number> = {};
   for (const g of ground) {
     if (g.destroyed || !g.mobile || g.supplyShuttle || g.brokenDown) continue;
     const fId = g.frontId ?? g.roadTrack?.routeId;
-    if (fId !== 'north' && fId !== 'south') continue;
-    if (routes[fId].length < 2 || g.roadTrack?.mode === 'disembarking') continue;
-    const pct = routeProgressFraction(g.pos.x, g.pos.y, routes[fId]) * 100;
+    const route = fId === undefined ? undefined : routes[fId];
+    if (fId === undefined || !route || route.length < 2 || g.roadTrack?.mode === 'disembarking') continue;
+    const pct = routeProgressFraction(g.pos.x, g.pos.y, route) * 100;
     if (g.type.faction === 'soviet') {
       byUnit[g.uid] = pct;
       sovMax[fId] = Math.max(sovMax[fId] ?? pct, pct);
@@ -102,14 +100,14 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
 
   // Persistent air-to-air kills: include every aircraft splashed (falling wreck, destroyed damage state, or crashed)
   // (A mortally damaged aircraft still in the air when the sortie ends is lost too; safely landed aircraft are NOT lost.)
-  const isSplashed = (t: CombatTarget) => !t.landed && (t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed) || Boolean(t.damage?.crippled));
+  const isSplashed = (t: CombatTarget) => Boolean(t.calledDead) || (!t.landed && (t.down || Boolean(t.fall) || Boolean(t.damage?.destroyed) || Boolean(t.damage?.crippled)));
   const destroyedAirIds = [
     ...input.airTargets.filter((t) => t.team === 'red' && isSplashed(t)).map((t) => t.data.id),
     ...input.groundTargets.filter((g) => g.destroyed && g.qraAircraftId && g.type.faction === 'soviet').map((g) => g.qraAircraftId!),
   ];
   // The wingman is reported on his own (wingmanLost).
   const destroyedBlueAirIds = [
-    ...input.airTargets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && isSplashed(t)).map((t) => (t.data.id === 'tsr2' && t.data.name.startsWith('DAGGER') ? RELIEF_TSR2_ID : t.data.id)),
+    ...input.airTargets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && !t.calledDead && isSplashed(t)).map((t) => (t.data.id === 'tsr2' && t.data.name.startsWith('DAGGER') ? RELIEF_TSR2_ID : t.data.id)),
     ...input.groundTargets.filter((g) => g.destroyed && g.qraAircraftId && g.type.faction === 'nato').map((g) => g.qraAircraftId!),
   ];
   // Kills go to whoever did the damage, or was fighting him when he went in.
@@ -149,6 +147,8 @@ export function collectCampaignSortieReport(input: CollectSortieReportInput): So
     focusId: input.mission.focusId,
     dmpiUid: input.mission.dmpiUid,
     sightings: input.sightings,
+    ...(input.exercise ? { exercise: input.exercise } : {}),
+    ...(input.firstBombLateS !== undefined ? { firstBombLateS: input.firstBombLateS } : {}),
     destroyedUids,
     damagedUnits,
     bridgesDropped,

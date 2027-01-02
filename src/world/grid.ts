@@ -25,6 +25,8 @@ export interface WorldIndex {
   /** Overall tint per building colour index. */
   palette: string[];
   credits: string[];
+  /** The map is cut out of a continent: apron.js and apron_i.js hold the land round it, and there is no sea. */
+  apron?: boolean;
 }
 
 export class WorldGrid {

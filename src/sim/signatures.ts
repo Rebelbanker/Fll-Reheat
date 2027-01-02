@@ -1,4 +1,4 @@
-import { DEG, Vec3, clamp } from './vec';
+import { DEG, Vec3, clamp, normalize, qRotateInv, scale, sub, type Quat } from './vec';
 
 // How each object looks to the three kinds of sensor: radar (radar cross section), infrared (how hot it looks from a given side) and the
 // eye or a TV camera (how big it looks). Pure maths and data; no graphics. Plan: claude/WEAPONS-PLAN.md section 4c.
@@ -19,6 +19,39 @@ export interface RcsTable {
   m2: number[][];
 }
 
+export interface RadarShapingSpec {
+  intake: 's-duct-hidden' | 'shock-cone' | 'curved-duct' | 'straight-duct' | 'turboprop' | 'turboshaft';
+  leadingEdgeSweepDeg: number;
+  canopy: 'coated' | 'standard' | 'framed-bomber';
+  fins: 'single' | 'twin-upright' | 'twin-canted';
+  skin?: 'metal' | 'composite-partial' | 'ram-edges';
+  rotors?: 'none' | 'prop' | 'contra-prop' | 'helo-rotor';
+}
+
+export interface StoresRcsProfile {
+  /** Nose-on X-band RCS (m2) from external stores, racks, and pylons. */
+  frontalM2: number;
+  /** Broadside (az ~90 deg) X-band RCS (m2) from cylindrical bodies, fins, and pylon slabs. */
+  beamM2: number;
+  /** Tail-on (az ~180 deg) X-band RCS (m2) from nozzles, retarder housings, and rack aft faces. */
+  tailM2: number;
+  /** Dihedral/trihedral wing-pylon-MER corner-reflector RCS (m2), peaking quartering/ventral. */
+  cornerM2: number;
+  /** Share (0..1) of external store RCS mounted under the wing (partially masked in steep look-down). */
+  underwingFrac: number;
+  /** Long-wave VHF scaling factor (0.2..0.75). */
+  vhfScale: number;
+}
+
+export const ZERO_STORES_RCS: StoresRcsProfile = {
+  frontalM2: 0,
+  beamM2: 0,
+  tailM2: 0,
+  cornerM2: 0,
+  underwingFrac: 0,
+  vhfScale: 0.35,
+};
+
 export interface RadarSignature {
   tables: RcsTable[];
   /** Added (square metres) while the landing gear is down, seen from any side. */
@@ -27,6 +60,8 @@ export interface RadarSignature {
   bayOpenM2: number;
   /** How many degrees the viewing angle must change for the echo's flicker to change completely. */
   flickerCorrelationDeg: number;
+  /** Optional physical-geometry traits used to synthesize & audit multi-band RCS tables. */
+  shaping?: RadarShapingSpec;
 }
 
 /**
@@ -78,11 +113,36 @@ export function tableFor(sig: RadarSignature, band: RadarBand): RcsTable {
   return sig.tables.find((t) => t.band === band) ?? sig.tables.find((t) => t.band === 'x') ?? sig.tables[0]!;
 }
 
+/** Directional radar cross section (m2) of external pylons, racks, and stores from a body-frame viewing vector. */
+export function storesRcsAt(profile: StoresRcsProfile, dirBody: Vec3, band: RadarBand): number {
+  const { azDeg, elDeg } = aspectAngles(dirBody);
+  const azRad = azDeg * DEG;
+  const sinA = Math.sin(azRad);
+  const cosA = Math.cos(azRad);
+  const fwdW = cosA > 0 ? cosA * cosA : 0;
+  const aftW = cosA < 0 ? cosA * cosA : 0;
+  const beamW = sinA * sinA * sinA;
+  const cornerW = 0.45 + 0.55 * sinA;
+  const xBase = profile.frontalM2 * fwdW + profile.beamM2 * beamW + profile.tailM2 * aftW + profile.cornerM2 * cornerW;
+  // Ground SAMs looking up into underwing pylons/MERs see full/enhanced corner return; steep look-down is shadowed by the wing above.
+  const elMask = elDeg < -5
+    ? 1.0 + 0.22 * clamp((-elDeg - 5) / 40, 0, 1)
+    : 1.0 - 0.55 * clamp((elDeg - 10) / 35, 0, 1);
+  const visFactor = (1 - profile.underwingFrac) + profile.underwingFrac * elMask;
+  const bandScale = band === 'x' ? 1.0 : band === 's' ? 0.88 : profile.vhfScale;
+  return xBase * visFactor * bandScale;
+}
+
 /**
  * Average radar cross section (square metres) seen from a direction, blended smoothly between the table's directions. The blend is done in
  * decibels, because the numbers can differ a hundred times from one direction to the next.
  */
-export function rcsAt(sig: RadarSignature, band: RadarBand, dirBody: Vec3, extras: { gearDown?: number; bayOpen?: number; storesM2?: number } = {}): number {
+export function rcsAt(
+  sig: RadarSignature,
+  band: RadarBand,
+  dirBody: Vec3,
+  extras: { gearDown?: number; bayOpen?: number; storesM2?: number; storesProfile?: StoresRcsProfile } = {},
+): number {
   const t = tableFor(sig, band);
   const { azDeg, elDeg } = aspectAngles(dirBody);
   const [a0, a1, fa] = findSpan(t.azDeg, azDeg);
@@ -94,8 +154,38 @@ export function rcsAt(sig: RadarSignature, band: RadarBand, dirBody: Vec3, extra
   m2 += (extras.gearDown ?? 0) * sig.gearDownM2;
   // Open bay doors show from below only.
   if (elDeg < 0) m2 += (extras.bayOpen ?? 0) * sig.bayOpenM2 * Math.sin(-elDeg * DEG);
-  m2 += extras.storesM2 ?? 0;
+  m2 += extras.storesProfile ? storesRcsAt(extras.storesProfile, dirBody, band) : (extras.storesM2 ?? 0);
   return m2;
+}
+
+/** Aspect-aware target RCS (m2) seen from an arbitrary world `observerPos` (accounts for gear, open bay, and directional stores). */
+export function entityRcsAt(
+  ent: {
+    pos: Vec3;
+    q: Quat;
+    signatures: Signatures | null;
+    gearDown: number;
+    bayOpen: number;
+    storesRcsM2: number;
+    storesRcs?: StoresRcsProfile;
+  },
+  observerPos: Vec3,
+  band: RadarBand = 'x',
+  fallbackM2 = 5.5,
+): number {
+  const d = sub(observerPos, ent.pos);
+  const n = Math.hypot(d.x, d.y, d.z);
+  const dirWorld = n > 1e-3 ? scale(d, 1 / n) : { x: 1, y: 0, z: 0 };
+  const toObserverBody = qRotateInv(ent.q, dirWorld);
+  if (!ent.signatures) {
+    return fallbackM2 + (ent.storesRcs ? storesRcsAt(ent.storesRcs, toObserverBody, band) : ent.storesRcsM2);
+  }
+  return rcsAt(ent.signatures.radar, band, toObserverBody, {
+    gearDown: ent.gearDown,
+    bayOpen: ent.bayOpen,
+    storesM2: ent.storesRcsM2,
+    storesProfile: ent.storesRcs,
+  });
 }
 
 const hash3 = (i: number, j: number, seed: number): number => {

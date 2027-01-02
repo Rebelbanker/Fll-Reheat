@@ -1,0 +1,23 @@
+{
+  "$schema": "../../schemas/campaign.schema.json",
+  "id": "red-flag-1986",
+  "name": "Red Flag 86",
+  "shortName": "Red Flag 1986",
+  "subtitle": "RAF No. 617 Sqn Detachment · Nellis AFB, Nevada",
+  "blurb": "Two weeks over the Nevada desert against fighters and missile crews who do nothing else. Nobody gets killed, but everybody gets shot down.",
+  "date": "1986-02-17",
+  "map": "nevada",
+  "order": 0,
+  "capitalName": "Nellis",
+  "squadron": "RAF No. 617 Sqn Detachment (Nellis AFB)",
+  "bases": {"home": "KLSV", "capital": "KLSV"},
+  "awacsBase": "KLSV",
+  "bullseye": {"label": "RACHEL (BULL)", "lat": 37.645, "lon": -115.743},
+  "deliveriesEveryHours": null,
+  "sources": [
+    "The idea of Red Flag is a crew's first ten combat missions, flown where nobody dies: en.wikipedia.org/wiki/Exercise_Red_Flag. Ten flying days, 17 to 28 February, with the weekend off. The dates are ours: no RAF detachment of these days is claimed.",
+    "Student Gap is Pahroc Summit Pass on US 93 (otherhand.org and the US place-name file). Groom Lake, which crews called Dreamland, is closed to everybody.",
+    "RAF Vulcans and Buccaneers flew these ranges at 100 to 500 ft from 1977 on: aircrewinterview.tv, Fire in the desert. The crews' stories are retold in our own words; no one is quoted.",
+    "The steps after being shot down (called dead by range control, switches safe, a climbing roll in full reheat so that everybody can see it, off the range at height, back alive once at the edge) follow what aggressor and visiting crews have told of it."
+  ]
+}

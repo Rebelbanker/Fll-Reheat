@@ -1,5 +1,6 @@
 import { clamp, type ControlInput } from '../sim';
 import type { KeyEvent } from './sf2Keymap';
+import { layoutFor } from './stickLayouts';
 import { AXIS_ROLES, PRESS_EVENTS, defaultJoystickSettings, type AxisChoice, type AxisRole, type ButtonAction, type JoystickSettings } from './joystickSettings';
 
 // Browser Gamepad API input for USB joysticks, HOTAS setups (one plug or several), and Xbox/PlayStation controllers.
@@ -26,14 +27,8 @@ function shapeAxis(raw: number, deadzone: number, curve: number): number {
 
 const leverFraction = (raw: number): number => clamp(((1 - raw) * 0.5 - THROTTLE_END) / (1 - 2 * THROTTLE_END), 0, 1);
 
-const STANDARD_BUTTONS: Record<string, ButtonAction> = {
-  b0: 'fireWeapon', b1: 'fireGun', b2: 'targetAirNext', b3: 'targetGroundNext', b4: 'countermeasures', b5: 'speedBrakeShift',
-  b8: 'viewCockpit', b9: 'pause', b10: 'gearToggle', b11: 'padlock',
-  b12: 'weaponAgNext', b13: 'weaponAaNext', b14: 'flapsRetract', b15: 'flapsExtend',
-};
 const STANDARD_HAT: Record<string, ButtonAction> = { u: 'viewUp', d: 'viewDown', l: 'viewLeft', r: 'viewRight' };
-/** Second layer while the airbrake button is held. */
-const SHIFTED_BUTTONS: Record<string, KeyEvent> = { b0: 'extinguishFire', b1: 'hudFlirToggle', b2: 'masterModeCycle', b3: 'cueWso' };
+const HAT_WAYS: Partial<Record<string, 'up' | 'down' | 'left' | 'right'>> = { viewUp: 'up', viewDown: 'down', viewLeft: 'left', viewRight: 'right' };
 const PRESS_SET = new Set<string>(PRESS_EVENTS);
 
 export interface GamepadSample {
@@ -70,6 +65,10 @@ export class GamepadControls {
   devices: StickDevice[] = [];
   /** True while the Joystick page is on screen, so trying a button there does not fire a weapon. */
   setupOpen = false;
+  /** While the command menu is open the thumb hat works the menu and does not look around. */
+  menuOpen = false;
+  /** Hat pushes meant for the menu, since the last poll. */
+  readonly menuHat: Array<'up' | 'down' | 'left' | 'right'> = [];
   private previous = new Map<string, Set<string>>();
   private hatsSeen = new Map<string, Set<number>>();
   private events: KeyEvent[] = [];
@@ -94,7 +93,7 @@ export class GamepadControls {
     if (choice === null) return null;
     if (choice && this.devices.some((d) => d.key === choice.device)) return choice;
     const main = this.main;
-    const axis = AXIS_ROLES.indexOf(role);
+    const axis = main ? layoutFor(main.key).axis(role, main.axes.length) : 0;
     if (!main || axis >= main.axes.length || main.hats.includes(axis)) return null;
     if (role === 'throttle' && main.standard) return null; // the triggers do it
     // An axis the player gave to another job is no longer free: one lever never moves two things.
@@ -107,7 +106,7 @@ export class GamepadControls {
     const own = this.settings.buttons[device]?.[control];
     if (own) return own;
     if (this.main?.key !== device) return 'none';
-    return (control[0] === 'h' ? STANDARD_HAT[control.slice(-1)] : STANDARD_BUTTONS[control]) ?? 'none';
+    return (control[0] === 'h' ? STANDARD_HAT[control.slice(-1)] : layoutFor(device).buttons[control]) ?? 'none';
   }
 
   private rawAxis(c: AxisChoice | null): number {
@@ -150,7 +149,7 @@ export class GamepadControls {
     const all = this.devices.flatMap((d) => [...d.pressed].map((c) => ({ d, c, action: this.actionFor(d.key, c) })));
     const shifted = all.some((p) => p.action === 'speedBrakeShift');
     for (const { d, c, action } of all) {
-      const shiftAction = shifted && this.main === d ? SHIFTED_BUTTONS[c] : undefined;
+      const shiftAction = shifted && this.main === d ? layoutFor(d.key).shifted[c] : undefined;
       const fresh = !this.previous.get(d.key)?.has(c);
       if (shiftAction && action !== 'speedBrakeShift') {
         if (fresh && !this.setupOpen) { this.events.push(shiftAction); this.shiftUsed = true; }
@@ -158,6 +157,8 @@ export class GamepadControls {
         if (fresh && !this.setupOpen) this.events.push(action as KeyEvent);
       } else if (action === 'countermeasures') {
         if (fresh && !this.setupOpen) this.events.push('dropFlare', 'dropChaff');
+      } else if (this.menuOpen && HAT_WAYS[action]) {
+        if (fresh) this.menuHat.push(HAT_WAYS[action]);
       } else if (!this.setupOpen) this.holds.add(action);
     }
     // The airbrake moves on release, and only if the button was not used to reach the second layer.
@@ -196,6 +197,7 @@ export class GamepadControls {
 
   /** Read every connected device, queue button events, and return the control positions. */
   poll(dt: number): GamepadSample {
+    this.menuHat.length = 0;
     this.readDevices();
     this.readButtons();
     const main = this.main;

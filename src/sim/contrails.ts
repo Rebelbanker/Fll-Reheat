@@ -151,7 +151,7 @@ export const trailSightFactor = (sunZ: number, show: number | undefined): number
 /** Numbers per piece in `ContrailField.data`. Seven groups of four:
  *  0 start east, north, up, laid at (s) | 1 end, the same | 2 wind at the start east, north; at the end east, north |
  *  3 life at the start, at the end (s); strength at the start, at the end | 4 direction at the start, spread (m/s) |
- *  5 direction at the end, distance along the trail at the start (m) | 6 length (m), size of the aircraft (1 = fighter), number for the noise, free */
+ *  5 direction at the end, distance along the trail at the start (m) | 6 length (m), size of the aircraft (1 = fighter; below zero: engine smoke), number for the noise, free */
 export const TRAIL_STRIDE = 28;
 
 /** Longest straight piece, m. The ends of a piece hold the air's values, and what lies between is a straight line. */
@@ -175,6 +175,8 @@ export interface TrailMaker {
   reheat: number;
   /** 1 for a fighter, about 3 for a big four-engined aircraft. */
   size: number;
+  /** Engine smoke (engineSmoke.ts) instead of condensation: what it leaves behind now. */
+  smoke?: () => TrailOutlook;
   /** Where it was this many seconds ago, if it was up long before it was first seen. */
   before?: (agoS: number) => { pos: Vec3; vel: Vec3 } | null;
 }
@@ -230,9 +232,9 @@ export class ContrailField {
     let s = this.strands.get(m.id);
     const speed = Math.hypot(m.vel.x, m.vel.y, m.vel.z);
     if (!s || Math.hypot(m.pos.x - s.pos.x, m.pos.y - s.pos.y, m.pos.z - s.pos.z) > JUMP_M) {
-      const look = this.lookAt(m.pos, m.power, m.reheat);
+      const look = this.lookOf(m);
       s = {
-        slot: -1, last: this.node(m.pos, m.vel, timeS, look, this.world.windAt(m.pos.x, m.pos.y, m.pos.z)), along: 0, seed: this.seeds++ % 97, size: m.size,
+        slot: -1, last: this.node(m.pos, m.vel, timeS, look, this.world.windAt(m.pos.x, m.pos.y, m.pos.z)), along: 0, seed: this.seeds++ % 97, size: m.smoke ? -m.size : m.size,
         lookAtS: timeS + 0.5, look, wind: this.world.windAt(m.pos.x, m.pos.y, m.pos.z), pos: { ...m.pos }, seenS: timeS,
       };
       if (m.before) this.layBefore(s, m, timeS);
@@ -242,13 +244,15 @@ export class ContrailField {
     s.seenS = timeS;
     if (timeS >= s.lookAtS) {
       s.lookAtS = timeS + 0.5;
-      s.look = this.lookAt(m.pos, m.power, m.reheat);
+      s.look = this.lookOf(m);
       s.wind = this.world.windAt(m.pos.x, m.pos.y, m.pos.z);
     }
     s.pos.x = m.pos.x; s.pos.y = m.pos.y; s.pos.z = m.pos.z;
     if (speed < 30) return;
     this.extend(s, this.node(m.pos, m.vel, timeS, s.look, s.wind));
   }
+
+  private lookOf(m: TrailMaker): TrailOutlook { return m.smoke ? m.smoke() : this.lookAt(m.pos, m.power, m.reheat); }
 
   private lookAt(p: Vec3, power: number, reheat: number): TrailOutlook {
     // Too warm for a trail anywhere on earth below this.
@@ -304,6 +308,11 @@ export class ContrailField {
 
   /** A free place; when there is none, the piece that has the least time left of those looked at gives way. */
   private take(timeS: number): number {
+    // Smoke is soon gone: use its places again rather than keep a long list of empty ones.
+    for (let i = 0; i < 8 && this.count > 0; i++) {
+      this.cursor = (this.cursor + 1) % this.count;
+      if (this.deadAt[this.cursor]! < timeS) return this.cursor;
+    }
     if (this.count < this.capacity) return this.count++;
     let best = this.cursor;
     for (let i = 0; i < 256; i++) {

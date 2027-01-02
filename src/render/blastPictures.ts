@@ -156,7 +156,8 @@ export class BlastPictures {
       const alpha = max(cover, heat.mul(0.9)).mul(vLook.x);
       Discard(alpha.lessThan(0.004));
 
-      const day = smoothstep(-0.06, 0.12, atmoUniforms.sunDir.y);
+      const beam = smoothstep(-0.06, 0.12, atmoUniforms.sunDir.y); // at night `sunDir` is the moon
+      const day = clamp(atmoUniforms.skyLight.x, 0.0, 1.0);
       const thin = pow(float(1.0).sub(cover), 2.0);
       const lit = clamp(vSun.x, 0.0, 1.0).mul(two.x).add(clamp(vSun.x.negate(), 0.0, 1.0).mul(two.y))
         .add(clamp(vSun.y, 0.0, 1.0).mul(one.z)).add(clamp(vSun.z, 0.0, 1.0).mul(two.z))
@@ -165,9 +166,10 @@ export class BlastPictures {
       const sky = mix(atmoUniforms.horizon, atmoUniforms.zenith, one.z.mul(0.45)).mul(float(0.1).add(pow(one.z, 1.3).mul(0.62)));
       const soot = mix(vec3(0.035, 0.033, 0.032), vec3(0.88, 0.9, 0.93), vLook.z);
       const earth = select3(kind.equal(1), vec3(1.1, 1.0, 0.88), vec3(1.0));
-      const body = soot.mul(earth).mul(atmoUniforms.sunTint.mul(sun.mul(1.25).mul(day)).add(sky.mul(0.95)));
+      const body = soot.mul(earth).mul(atmoUniforms.sunTint.mul(sun.mul(1.25).mul(beam)).add(sky.mul(0.95)));
       // Burning gas: deep red through orange to near white, bright enough for the glow of the lens.
-      const burn = vec3(heat.mul(2.8), pow(heat, 1.7).mul(1.7), pow(heat, 3.8).mul(1.0)).mul(mix(0.95, atmoUniforms.hdrGain.mul(2.6), heat));
+      // In the dark the eye is wide open, and what is only just glowing would show as flat red.
+      const burn = vec3(heat.mul(2.8), pow(heat, 1.7).mul(1.7), pow(heat, 3.8).mul(1.0)).mul(mix(0.95, atmoUniforms.hdrGain.mul(2.6), heat)).mul(mix(smoothstep(0.03, 0.22, heat), float(1.0), day));
       const haze = float(1.0).sub(exp(vDist.mul(-0.000042))).mul(0.76);
       const col = mix(body.mul(float(1.0).sub(clamp(heat.mul(1.6), 0.0, 0.92))), atmoUniforms.horizon, haze).add(burn.mul(float(1.0).sub(haze.mul(0.6))));
       return vec4(col, clamp(alpha, 0.0, 0.985));
@@ -274,7 +276,7 @@ export class BlastPictures {
       this.crop[o + k * 2 + 1] = (f.up - up[f.frame + k]!) / span[f.frame + k]!;
     }
     this.look[o] = share * (1 - smooth(0.58, 1, f.done));
-    this.look[o + 1] = b.kind === 'water' ? 0 : b.fire;
+    this.look[o + 1] = b.kind === 'water' ? 0 : b.fire * (1 - smooth(2.2, 5.5, t)); // the last of the glow is too faint for the pictures: it came out in squares
     this.look[o + 2] = b.shade;
     this.look[o + 3] = down;
     // The foot of a cloud on the ground hardly moves (new dust keeps rising there); its top goes with the wind.

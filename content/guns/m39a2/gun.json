@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "m39a2",
+  "name": "20mm M39A2 (two)",
+  "caliberMm": 20,
+  "aircraft": {
+    "muzzleMs": 1030,
+    "stepS": 0.04,
+    "roundsPerBurst": 2,
+    "damage": 42,
+    "dispersionRad": 0.006,
+    "muzzleSideM": 0.25
+  },
+  "provenance": [
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "Two revolver cannon of about 1,500 rounds a minute each, firing the same 20 x 102 mm round as the M61; scatter and damage points are estimates."
+    }
+  ]
+}

@@ -1,10 +1,10 @@
 import {
   DataTexture, FloatType, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RenderTarget,
-  RGBAFormat, RepeatWrapping, type Texture,
+  RGBAFormat, RepeatWrapping, Vector2, Vector4, type Texture,
 } from 'three';
 import { NodeMaterial, QuadMesh, StorageBufferAttribute, type WebGPURenderer } from 'three/webgpu';
 import {
-  cos, float, Fn, If, int, ivec2, length, localId, max, outputStruct, round, select, sin, smoothstep, sqrt, storage, struct, texture,
+  cos, exp, float, floor, Fn, If, int, ivec2, length, localId, max, mix, outputStruct, round, select, sin, smoothstep, sqrt, storage, struct, uniformTexture,
   uniform, vec2, vec4, viewportCoordinate, workgroupArray, workgroupBarrier, workgroupId,
 } from 'three/tsl';
 import {
@@ -62,21 +62,45 @@ export class OceanFft {
   private vertCompute: Parameters<WebGPURenderer['compute']>[0] | null = null;
   private assembleComputeMat: NodeMaterial | null = null;
 
-  private uH0 = texture(dummyFloatTex);
+  private uH0 = uniformTexture(dummyFloatTex);
   private uTile = uniform(1.0);
   private uTime = uniform(0.0);
+  /** How the squeeze is averaged along the crests before it makes foam: CascadeData.gather. */
+  private uGather = uniform(new Vector4(0, 0, 1, 0));
 
-  private uIn0 = texture(dummyFloatTex);
-  private uIn1 = texture(dummyFloatTex);
-  private uNs = uniform(1);
+  private uIn0 = uniformTexture(dummyFloatTex);
+  private uIn1 = uniformTexture(dummyFloatTex);
+  /** Whole numbers: since three.js r188 a whole number divided by a float keeps its fraction, which made the sea flat. */
+  private uNs = uniform(1, 'int');
   private uHoriz = uniform(1);
 
-  private uF0 = texture(dummyFloatTex);
-  private uF1 = texture(dummyFloatTex);
-  private uPrev = texture(dummyFloatTex);
+  private uF0 = uniformTexture(dummyFloatTex);
+  private uF1 = uniformTexture(dummyFloatTex);
+  private uPrev = uniformTexture(dummyFloatTex);
   private uChop = uniform(1.0);
   private uThr = uniform(0.0);
   private uDecay = uniform(0.0);
+
+  /** How far the water has carried the foam since this cascade was last drawn, in grid cells (three.js x, z). */
+  private uDriftCells = uniform(new Vector2());
+  private driftX = 0;
+  private driftZ = 0;
+
+  /** The foam of the last picture, taken from upstream: foam left behind by a crest drifts with the water, and frays a little as it goes. */
+  private lastFoam(p: TslVal): TslVal {
+    const from = vec2(p).sub(this.uDriftCells);
+    const cell = floor(from);
+    const f = from.sub(cell);
+    const last = int(this.n - 1);
+    const at = (i: number, j: number): TslVal => this.uPrev.load(ivec2(int(cell.x).add(i).bitAnd(last), int(cell.y).add(j).bitAnd(last))).w;
+    return mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y);
+  }
+
+  /** The speed of the water at the surface, metres per second (three.js x, z). */
+  setDrift(x: number, z: number): void {
+    this.driftX = x;
+    this.driftZ = z;
+  }
 
   static supported(renderer: unknown): boolean {
     return Boolean(renderer);
@@ -143,9 +167,12 @@ export class OceanFft {
           const e = vec2(cos(ph), sin(ph));
           const h = cmulNode(h0.xy, vec2(e.x, e.y.negate())).add(cmulNode(h0.zw, e));
           const z0 = float(1.0).sub(kx).mul(h);
-          const m1 = kz.sub(kx.mul(kx).div(kl));
+          const across = kx.mul(this.uGather.x).add(kz.mul(this.uGather.y));
+          const down = kx.mul(this.uGather.y).sub(kz.mul(this.uGather.x)).mul(this.uGather.w);
+          const part = exp(across.mul(across).add(down.mul(down)).negate()).mul(this.uGather.z).div(kl);
+          const m1 = kz.sub(kx.mul(kx).mul(part));
           const z1 = vec2(h.y.negate(), h.x).mul(m1);
-          const z2 = cmulNode(vec2(kz.mul(kz).negate().div(kl), kx.mul(kz).negate().div(kl)), h);
+          const z2 = cmulNode(vec2(kz.mul(kz).negate().mul(part), kx.mul(kz).negate().mul(part)), h);
           specOut0.assign(vec4(z0, z1));
           specOut1.assign(vec4(z2, 0.0, 0.0));
         });
@@ -258,7 +285,7 @@ export class OceanFft {
       const jac = float(1.0).add(this.uChop.mul(a.w)).mul(float(1.0).add(this.uChop.mul(b.x)))
         .sub(this.uChop.mul(this.uChop).mul(b.y).mul(b.y));
       const fresh = float(1.0).sub(smoothstep(this.uThr.sub(FOAM_SOFT), this.uThr.add(FOAM_SOFT), jac));
-      const prev = this.uPrev.load(p).w.mul(this.uDecay);
+      const prev = this.lastFoam(p).mul(this.uDecay);
       return vec4(a.xyz, max(prev, fresh));
     })();
 
@@ -351,9 +378,12 @@ export class OceanFft {
             const e = vec2(cos(ph), sin(ph));
             const h = cmulNode(h0.xy, vec2(e.x, e.y.negate())).add(cmulNode(h0.zw, e));
             const z0 = float(1.0).sub(kx).mul(h);
-            const m1 = kz.sub(kx.mul(kx).div(kl));
+            const across = kx.mul(this.uGather.x).add(kz.mul(this.uGather.y));
+            const down = kx.mul(this.uGather.y).sub(kz.mul(this.uGather.x)).mul(this.uGather.w);
+            const part = exp(across.mul(across).add(down.mul(down)).negate()).mul(this.uGather.z).div(kl);
+            const m1 = kz.sub(kx.mul(kx).mul(part));
             const z1 = vec2(h.y.negate(), h.x).mul(m1);
-            const z2 = cmulNode(vec2(kz.mul(kz).negate().div(kl), kx.mul(kz).negate().div(kl)), h);
+            const z2 = cmulNode(vec2(kz.mul(kz).negate().mul(part), kx.mul(kz).negate().mul(part)), h);
             spec0.assign(vec4(z0, z1));
             spec1.assign(z2);
           });
@@ -399,7 +429,7 @@ export class OceanFft {
         const jac = float(1.0).add(this.uChop.mul(a.w)).mul(float(1.0).add(this.uChop.mul(b.x)))
           .sub(this.uChop.mul(this.uChop).mul(b.y).mul(b.y));
         const fresh = float(1.0).sub(smoothstep(this.uThr.sub(FOAM_SOFT), this.uThr.add(FOAM_SOFT), jac));
-        const prev = this.uPrev.load(p).w.mul(this.uDecay);
+        const prev = this.lastFoam(p).mul(this.uDecay);
         return vec4(a.xyz, max(prev, fresh));
       })();
 
@@ -513,9 +543,13 @@ export class OceanFft {
     this.quad.render(this.renderer);
   }
 
-  private drawCascade(c: number, timeS: number, foamKeep: number): void {
+  private drawCascade(c: number, timeS: number, foamKeep: number, sinceS: number): void {
     const n = this.n;
     const layout = this.layouts[c]!;
+    const cells = (sinceS * n) / layout.tileM;
+    const gather = this.cascades[c]!.gather;
+    this.uGather.value.set(gather.x, gather.z, gather.gain, gather.along);
+    this.uDriftCells.value.set(this.driftX * cells, this.driftZ * cells);
     const wrappedTime = ((timeS % LOOP_S) + LOOP_S) % LOOP_S;
     if (this.useCompute && this.horizCompute && this.vertCompute && this.assembleComputeMat) {
       this.uCascadeBase.value = c * n * n;
@@ -581,10 +615,10 @@ export class OceanFft {
     try {
       if (!this.primed) {
         for (let t = timeS - PRIME_S; t < timeS; t += PRIME_STEP_S) {
-          for (let c = 0; c < this.cascadeCount; c++) this.drawCascade(c, t, Math.pow(decayPerS, PRIME_STEP_S));
+          for (let c = 0; c < this.cascadeCount; c++) this.drawCascade(c, t, Math.pow(decayPerS, PRIME_STEP_S), PRIME_STEP_S);
         }
         for (let c = 0; c < this.cascadeCount; c++) {
-          this.drawCascade(c, timeS, 1);
+          this.drawCascade(c, timeS, 1, 0);
           this.lastDraw[c] = timeS;
         }
         this.primed = true;
@@ -610,7 +644,7 @@ export class OceanFft {
         }
       }
       if (bestC >= 0) {
-        this.drawCascade(bestC, timeS, bestSince > 0 ? Math.pow(decayPerS, bestSince) : 1);
+        this.drawCascade(bestC, timeS, bestSince > 0 ? Math.pow(decayPerS, bestSince) : 1, Math.max(0, bestSince));
         this.lastDraw[bestC] = timeS;
       }
     } finally {

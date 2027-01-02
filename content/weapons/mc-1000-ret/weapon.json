@@ -21,6 +21,10 @@
     "fragments": { "count": 6000, "massG": 15, "speedMs": 2000 }
   },
   "fuze": { "type": "impact", "armingS": 1.2, "delayS": 0 },
+  "labels": {"tag": "1000R", "call": "1000 lb bomb", "hud": "1000 LB RET"},
+  "side": "nato",
+  "supply": {"pool": "mc1000"},
+  "looks": {"model": "mc-1000-ret.glb"},
   "provenance": [
     {
       "fields": ["physical.massKg", "inServiceYear"],
@@ -33,6 +37,7 @@
       "status": "estimated",
       "note": "Size, drag, radar cross section, explosive fill, fragments and fuzing estimated for a British 1000 lb MC bomb. The retarding tail's drag (opened about 0.4 s after release, with the open vanes covering about 1.2 m2) is estimated so a bomb dropped from 100 m at 450 knots lands about 500 m ahead, half the throw of the plain bomb, and well behind the jet."
     },
-    { "fields": ["inServiceYear"], "status": "cited", "note": "The No. 117 tails came in around the time of the 1967 war (PPRuNe)." }
+    { "fields": ["inServiceYear"], "status": "cited", "note": "The No. 117 tails came in around the time of the 1967 war (PPRuNe)." },
+    { "fields": ["supply.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

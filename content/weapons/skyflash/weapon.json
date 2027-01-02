@@ -35,6 +35,11 @@
     "sprayHalfAngleDeg": 22
   },
   "fuze": { "type": "proximity-rf", "armingS": 1.5, "proximityM": 12 },
+  "labels": {"tag": "SKYFL", "call": "Skyflash"},
+  "side": "nato",
+  "supply": {"pool": "skyflash", "label": "Skyflash", "order": 8, "start": 24, "warStock": 96, "airlift": {"cap": 32, "add": 8}},
+  "ai": {"shot": {"baseMaxRangeM": 34000}},
+  "looks": {"model": "skyflash.glb", "shape": "sparrow", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
@@ -52,6 +57,7 @@
       "status": "estimated",
       "note": "Explosive share, annular fragmentation spray, fuze, carriage drag, radar cross section and launcher estimated."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["supply.*", "ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

@@ -13,8 +13,8 @@
   "mass": {
     "emptyKg": 8500,
     "crewKg": 200,
-    "fuelCapacityKg": 2130,
-    "defaultFuelKg": 1800,
+    "fuelCapacityKg": 1720,
+    "defaultFuelKg": 1500,
     "referenceMassKg": 10500,
     "inertiaKgM2": {
       "ixx": 61594,
@@ -450,31 +450,31 @@
           ],
           "m2": [
             [
-              9.9,
-              12.9,
-              21.8,
-              28,
-              17.8,
               11.9,
-              10.9
+              14.7,
+              24.9,
+              31.6,
+              24.8,
+              15.3,
+              12.7
             ],
             [
-              11,
-              14.3,
-              24.2,
-              28,
-              19.8,
-              13.2,
-              12.1
+              8.73,
+              13.7,
+              37.1,
+              52.6,
+              36.4,
+              13.9,
+              8.98
             ],
             [
-              12.1,
-              15.7,
-              26.6,
-              28,
-              21.8,
-              14.5,
-              13.3
+              12.6,
+              15.2,
+              25.1,
+              31.6,
+              24.8,
+              15.3,
+              12.7
             ]
           ]
         },
@@ -496,31 +496,31 @@
           ],
           "m2": [
             [
-              9.9,
-              12.9,
-              21.8,
-              28,
-              17.8,
-              11.9,
-              10.9
-            ],
-            [
-              11,
-              14.3,
-              24.2,
-              28,
-              19.8,
-              13.2,
-              12.1
-            ],
-            [
-              12.1,
-              15.7,
+              12.8,
+              15.8,
               26.6,
-              28,
-              21.8,
-              14.5,
-              13.3
+              33.7,
+              26.5,
+              16.4,
+              13.7
+            ],
+            [
+              9.31,
+              14.7,
+              39.2,
+              55.6,
+              38.6,
+              15,
+              9.69
+            ],
+            [
+              13.5,
+              16.3,
+              26.8,
+              33.7,
+              26.5,
+              16.4,
+              13.7
             ]
           ]
         },
@@ -542,38 +542,46 @@
           ],
           "m2": [
             [
-              9.9,
-              12.9,
-              21.8,
-              28,
-              17.8,
-              11.9,
-              10.9
+              16.8,
+              21,
+              35.9,
+              45.6,
+              35.7,
+              21.6,
+              17.6
             ],
             [
-              11,
-              14.3,
-              24.2,
-              28,
-              19.8,
-              13.2,
-              12.1
+              11.3,
+              18.9,
+              52.9,
+              75.4,
+              52.1,
+              19.4,
+              11.9
             ],
             [
-              12.1,
-              15.7,
-              26.6,
-              28,
-              21.8,
-              14.5,
-              13.3
+              17.1,
+              21.2,
+              36,
+              45.6,
+              35.7,
+              21.6,
+              17.6
             ]
           ]
         }
       ],
       "gearDownM2": 2.8,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "turboshaft",
+        "leadingEdgeSweepDeg": 12,
+        "canopy": "standard",
+        "fins": "single",
+        "skin": "metal",
+        "rotors": "helo-rotor"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -977,6 +985,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): turboshaft, 12 deg LE sweep, standard canopy, single tail, X/S/VHF tables."
     }
   ]
 }

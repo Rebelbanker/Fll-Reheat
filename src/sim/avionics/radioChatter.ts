@@ -54,6 +54,8 @@ export interface RadioChatterStepInput {
   homeRunwayStatus?: LiveAtcRunwayStatus | null;
   /** True when E-3A MAGIC 01 is airborne; false falls back to LOKI ground GCI. */
   awacsActive?: boolean;
+  /** Radio silence: news waits, unless somebody asks us for help. */
+  silent?: boolean;
   /** Optional live QRA alert board states. */
   activeQraAlerts?: ReadonlyArray<{
     airfieldId: string;
@@ -216,7 +218,8 @@ function buildLiveChatterCandidates(
 
 export class RadioChatterDirector {
   private readonly queue: WsoCallout[] = [];
-  private readonly warNews: Array<{ text: string; big?: boolean }> = [];
+  private readonly warNews: Array<{ text: string; big?: boolean; asksUs?: boolean }> = [];
+  private asked: 'landing' | 'wind' | null = null;
   private nextNewsAtS = 0;
   private departureCleared = false;
   private approachCleared = false;
@@ -233,6 +236,7 @@ export class RadioChatterDirector {
   reset(): void {
     this.queue.length = 0;
     this.warNews.length = 0;
+    this.asked = null;
     this.nextNewsAtS = 0;
     this.departureCleared = false;
     this.approachCleared = false;
@@ -255,8 +259,11 @@ export class RadioChatterDirector {
     return true;
   }
 
+  /** The pilot calls the tower. Answered at the next step. */
+  askTower(what: 'landing' | 'wind'): void { this.asked = what; }
+
   /** What NATO has just heard of the war. Said one at a time, and small news waits until nobody is shooting. */
-  hearWarNews(items: ReadonlyArray<{ text: string; big?: boolean }>): void {
+  hearWarNews(items: ReadonlyArray<{ text: string; big?: boolean; asksUs?: boolean }>): void {
     this.warNews.push(...items);
     this.warNews.sort((a, b) => Number(b.big ?? false) - Number(a.big ?? false));
     this.warNews.splice(6);
@@ -316,7 +323,7 @@ export class RadioChatterDirector {
         text: `${cs}, cleared for takeoff Runway ${ev.runwayId}, ${note}`,
         spoken: `${cs}, ${ev.airfieldName} Tower, cleared for takeoff runway ${speakDigits(ev.runwayId)}, ${note}`,
         priority: 'normal',
-        category: 'atc',
+        category: 'chatter',
       });
       return;
     }
@@ -348,7 +355,7 @@ export class RadioChatterDirector {
           text: `${cs}, cleared straight-in Runway ${ev.runwayId}.`,
           spoken: `${cs}, ${ev.airfieldName} Approach, cleared straight in runway ${speakDigits(ev.runwayId)}.`,
           priority: 'normal',
-          category: 'atc',
+          category: 'chatter',
         });
       } else if (ev.phase === 'go-around') {
         this.queue.push({
@@ -356,7 +363,7 @@ export class RadioChatterDirector {
           text: `${cs}, go around — active Runway ${ev.runwayId} occupied, climb runway heading.`,
           spoken: `${cs}, go around, active runway ${speakDigits(ev.runwayId)} occupied.`,
           priority: 'normal',
-          category: 'atc',
+          category: 'chatter',
         });
       } else {
         this.queue.push({
@@ -364,7 +371,7 @@ export class RadioChatterDirector {
           text: `${cs}, hold short Runway ${ev.runwayId}, traffic on the active.`,
           spoken: `${cs}, hold short runway ${speakDigits(ev.runwayId)}, traffic on the active.`,
           priority: 'normal',
-          category: 'atc',
+          category: 'chatter',
         });
       }
       return;
@@ -395,7 +402,7 @@ export class RadioChatterDirector {
       text: `${cs}, clear of the active at ${ev.airfieldId}, safe on deck.`,
       spoken: `${cs}, clear of the active at ${ev.airfieldId}, safe on deck.`,
       priority: 'normal',
-      category: 'atc',
+      category: 'chatter',
     });
   }
 
@@ -413,6 +420,23 @@ export class RadioChatterDirector {
     // Track farthest distance flown from home base so outbound climbs never trigger an inbound Approach clearance
     const distHomeNm = Math.hypot(inp.playerPos.x - inp.homeAirfield.x, inp.playerPos.y - inp.homeAirfield.y) / NM_M;
     if (distHomeNm > this.maxDistFromHomeNm) this.maxDistFromHomeNm = distHomeNm;
+
+    if (this.asked) {
+      const near = inp.friendlyAirfields.reduce<{ id: string; name: string; nm: number } | null>((best, af) => {
+        const nm = Math.hypot(af.x - inp.playerPos.x, af.y - inp.playerPos.y) / NM_M;
+        return best && best.nm <= nm ? best : { id: af.id, name: af.name, nm };
+      }, null) ?? { id: inp.homeAirfield.id, name: inp.homeAirfield.name, nm: distHomeNm };
+      const home = near.id === inp.homeAirfield.id;
+      const busy = home ? inp.homeRunwayStatus?.occupantCallsign?.split(' (')[0] : undefined;
+      const wind = `wind ${windDir} at ${windKt} knots`;
+      const text = this.asked === 'wind' ? `${near.name}, ${home ? `runway ${rwy}, ` : ''}${wind}.`
+        : inp.playerWeightOnWheels ? `${inp.playerCallsign}, you are on the ground.`
+          : near.nm > 40 ? `${inp.playerCallsign}, ${near.name} is ${Math.round(near.nm)} miles. Call again inside 40.`
+            : `${inp.playerCallsign}, cleared to land, ${near.name}${home ? `, runway ${rwy}` : ''}, ${wind}. Check gear down.${busy ? ` ${busy} is ahead of you.` : ''}`;
+      if (this.asked === 'landing' && near.nm <= 18) this.approachCleared = true;
+      this.asked = null;
+      this.queue.push({ callsign: `${near.id} TWR`, text, spoken: text.replace(windDir, speakDigits(windDir)).replace(`runway ${rwy}`, `runway ${speakDigits(rwy)}`), priority: 'normal', asked: true });
+    }
 
     // 1. Airfield Tower Departure Clearance (when rolling on takeoff throttle)
     if (!this.departureCleared && inp.playerWeightOnWheels && !inp.hasBeenAirborne && inp.playerThrottle > 0.55 && inp.playerSpeedMs > 8) {
@@ -439,9 +463,9 @@ export class RadioChatterDirector {
         if (inp.playerVel && distM > 1) {
           const closingMs = (inp.playerVel.x * dx + inp.playerVel.y * dy) / distM;
           if (closingMs < 25) continue;
-        } else if (af.id === inp.homeAirfield.id && this.maxDistFromHomeNm < 22 && inp.timeS < 80) {
-          continue;
         }
+        // Passing a field on the way out is not coming home.
+        if (this.maxDistFromHomeNm < 22) continue;
         this.approachCleared = true;
         const occ = inp.homeRunwayStatus && inp.homeRunwayStatus.airfieldId === af.id && inp.homeRunwayStatus.occupantCallsign
           ? ` Traffic ${inp.homeRunwayStatus.occupantCallsign.split(' (')[0]} on ${inp.homeRunwayStatus.phase === 'final' ? 'short final' : 'the active runway'}.`
@@ -460,21 +484,24 @@ export class RadioChatterDirector {
     // 3. Touchdown Welcome Back
     if (this.prevAirborne && inp.playerWeightOnWheels && !this.touchdownCalled && inp.timeS > 25) {
       this.touchdownCalled = true;
-      this.queue.push({
-        callsign: `${inp.homeAirfield.id} TWR`,
-        text: `Welcome back ${inp.playerCallsign} — taxi to dispersal, armourers and fuel bowser standing by.`,
-        spoken: `Welcome back ${inp.playerCallsign}, clear the active, armourers standing by.`,
+      // The tower of the field he is on; nobody speaks up in the middle of nowhere.
+      const at = [inp.homeAirfield, ...inp.friendlyAirfields].find((a) => Math.hypot(a.x - inp.playerPos.x, a.y - inp.playerPos.y) < 5000);
+      if (at) this.queue.push({
+        callsign: `${at.id} TWR`,
+        text: `${at.id === inp.homeAirfield.id ? 'Welcome back' : `Welcome to ${at.name}`} ${inp.playerCallsign} — taxi to dispersal, armourers and fuel bowser standing by.`,
+        spoken: `${at.id === inp.homeAirfield.id ? 'Welcome back' : `Welcome to ${at.name}`} ${inp.playerCallsign}, clear the active, armourers standing by.`,
         priority: 'normal',
         category: 'atc',
       });
     }
     this.prevAirborne = !inp.playerWeightOnWheels;
 
-    if (this.warNews.length > 0 && inp.timeS >= this.nextNewsAtS && (this.warNews[0]!.big || !inp.inCombat)) {
+    const next = inp.silent ? this.warNews.findIndex((n) => n.asksUs) : 0;
+    if (this.warNews.length > 0 && next >= 0 && inp.timeS >= this.nextNewsAtS && (this.warNews[next]!.big || !inp.inCombat)) {
       this.nextNewsAtS = inp.timeS + NEWS_GAP_S;
       this.nextAmbientAtS = Math.max(this.nextAmbientAtS, inp.timeS + NEWS_GAP_S);
-      const { text } = this.warNews.shift()!;
-      this.queue.push({ callsign: this.awacsCtrl, text, spoken: `${this.awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}. ${text}`, priority: 'normal', category: 'tactical' });
+      const { text, asksUs } = this.warNews.splice(next, 1)[0]!;
+      this.queue.push({ callsign: this.awacsCtrl, text, spoken: `${this.awacsCtrl === 'MAGIC 01' ? 'Magic zero one' : 'Loki'}. ${text}`, priority: 'normal', category: 'tactical', ...(asksUs ? { breaksSilence: true } : {}) });
     }
 
     // 4. Live Theater Radio Traffic (truthful live-flight chatter when `liveFlights` is provided; legacy fallback otherwise)

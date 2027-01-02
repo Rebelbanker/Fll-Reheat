@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 2,
-  "gun": {
-    "name": "20mm M61A1 Vulcan",
-    "caliberMm": 20,
-    "maxRounds": 675,
-    "muzzleMs": 1030,
-    "stepS": 0.04,
-    "roundsPerBurst": 4,
-    "damage": 42
-  },
+  "gun": { "type": "m61a1", "maxRounds": 675 },
   "radar": {
     "name": "AN/AWG-9",
     "rwrSymbol": "14",
@@ -33,7 +25,6 @@
     "menuTitle": "RIO · F-14A TOMCAT (AN/AWG-9)",
     "radarName": "AN/AWG-9",
     "ecmName": "ALQ-126",
-    "tialdLabel": "TCS",
     "hasBombBay": false,
     "primaryRole": "intercept",
     "rearVisualCapM": 12500

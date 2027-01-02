@@ -1,4 +1,4 @@
-import type { EngineHeat, Signatures } from '../signatures';
+import type { EngineHeat, Signatures, StoresRcsProfile } from '../signatures';
 import { N_IDLE, type EngineState } from '../engine';
 import type { SimState } from '../sim';
 import type { SeekerSpec } from '../sensors/seeker';
@@ -52,6 +52,7 @@ export interface SensorCheckSetup {
   player: SimState;
   playerSignatures: Signatures | null;
   playerStoresRcsM2: number;
+  playerStoresRcs?: StoresRcsProfile;
   /** Where the test radar stands (on the ground; the mast height is added). */
   radarSite: { x: number; y: number; groundM: number };
   drone: { signatures: Signatures; engine: EngineHeat; cruiseMs: number };
@@ -65,8 +66,11 @@ export interface SensorCheckSetup {
 export function makeSensorCheck(o: SensorCheckSetup): Battlespace {
   const b = new Battlespace(o.env, o.seed ?? 1);
   const s = o.player;
-  b.add({ ...blankObject(PLAYER_ID, o.playerSignatures, s.pos), name: 'TSR-2', team: 'blue', kind: 'aircraft', storesRcsM2: o.playerStoresRcsM2 });
-  syncPlayer(b, s, o.playerStoresRcsM2);
+  b.add({
+    ...blankObject(PLAYER_ID, o.playerSignatures, s.pos), name: 'TSR-2', team: 'blue', kind: 'aircraft',
+    storesRcsM2: o.playerStoresRcsM2, ...(o.playerStoresRcs ? { storesRcs: o.playerStoresRcs } : {}),
+  });
+  syncPlayer(b, s, o.playerStoresRcsM2, o.playerStoresRcs);
   const hdg = s.data.heading;
   const cx = s.pos.x + Math.sin(hdg) * 5000;
   const cy = s.pos.y + Math.cos(hdg) * 5000;
@@ -104,7 +108,7 @@ function aimGroundSeeker(b: Battlespace): void {
 }
 
 /** Copy the player's simulated jet into the check. */
-export function syncPlayer(b: Battlespace, s: SimState, storesRcsM2: number): void {
-  b.sync(PLAYER_ID, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, storesRcsM2 });
+export function syncPlayer(b: Battlespace, s: SimState, storesRcsM2: number, storesRcs?: StoresRcsProfile): void {
+  b.sync(PLAYER_ID, { pos: s.pos, vel: s.vel, q: s.q, mach: s.data.mach, engine: engineHeat(s.engines), gearDown: s.gearPos, storesRcsM2, ...(storesRcs ? { storesRcs } : {}) });
   aimGroundSeeker(b);
 }

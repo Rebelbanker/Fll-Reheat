@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "cas": {
+    "passes": 4,
+    "attackSpeedMs": 76,
+    "ingressAltM": 25,
+    "runInDistM": 3600,
+    "releaseMinM": 550,
+    "releaseMaxM": 1500,
+    "maxTurnDegS": 28,
+    "burstDurS": 1.6,
+    "fireIntervalS": 0.11,
+    "dispersionMrad": 13,
+    "rockets": { "weapon": "s-8", "count": 32, "speedMs": 580 },
+    "gun": { "type": "yakb-12-7", "rounds": 200, "roundsPerPulse": 6, "muzzleMs": 810 },
+    "defaultFor": "gunship"
+  },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "How a Hind attacks: low running fire with S-8 rockets and its nose gun." }
+  ]
+}

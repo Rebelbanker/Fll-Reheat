@@ -5,11 +5,7 @@
       "id": "bay-1",
       "name": "Bomb bay 1",
       "kind": "bay",
-      "posM": [
-        0.5,
-        -0.3,
-        2
-      ],
+      "posM": [4.6, -0.3, 1.7],
       "maxKg": 500,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -18,11 +14,7 @@
       "id": "bay-2",
       "name": "Bomb bay 2",
       "kind": "bay",
-      "posM": [
-        0.5,
-        0.3,
-        2
-      ],
+      "posM": [4.6, 0.3, 1.7],
       "maxKg": 500,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -31,11 +23,7 @@
       "id": "bay-3",
       "name": "Bomb bay 3",
       "kind": "bay",
-      "posM": [
-        -1.5,
-        -0.36,
-        2
-      ],
+      "posM": [2.6, -0.33, 1.7],
       "maxKg": 650,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -44,11 +32,7 @@
       "id": "bay-4",
       "name": "Bomb bay 4",
       "kind": "bay",
-      "posM": [
-        -1.5,
-        0.36,
-        2
-      ],
+      "posM": [2.6, 0.33, 1.7],
       "maxKg": 650,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -57,11 +41,7 @@
       "id": "bay-5",
       "name": "Bomb bay 5",
       "kind": "bay",
-      "posM": [
-        -3.5,
-        -0.3,
-        2
-      ],
+      "posM": [0.6, -0.3, 1.7],
       "maxKg": 500,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -70,11 +50,7 @@
       "id": "bay-6",
       "name": "Bomb bay 6",
       "kind": "bay",
-      "posM": [
-        -3.5,
-        0.3,
-        2
-      ],
+      "posM": [0.6, 0.3, 1.7],
       "maxKg": 500,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -83,11 +59,7 @@
       "id": "pylon-lo",
       "name": "Left outer pylon",
       "kind": "pylon",
-      "posM": [
-        -6.6,
-        -4.1,
-        0.5
-      ],
+      "posM": [-2.15, -4.1, 0.62],
       "maxKg": 600,
       "pylonMassKg": 50,
       "pylonDragAreaM2": 0.025,
@@ -98,11 +70,7 @@
       "id": "pylon-li",
       "name": "Left inner pylon",
       "kind": "pylon",
-      "posM": [
-        -5.4,
-        -2.6,
-        0.55
-      ],
+      "posM": [-1.4, -2.6, 0.67],
       "maxKg": 1000,
       "pylonMassKg": 60,
       "pylonDragAreaM2": 0.03,
@@ -113,11 +81,7 @@
       "id": "pylon-ri",
       "name": "Right inner pylon",
       "kind": "pylon",
-      "posM": [
-        -5.4,
-        2.6,
-        0.55
-      ],
+      "posM": [-1.4, 2.6, 0.67],
       "maxKg": 1000,
       "pylonMassKg": 60,
       "pylonDragAreaM2": 0.03,
@@ -128,11 +92,7 @@
       "id": "pylon-ro",
       "name": "Right outer pylon",
       "kind": "pylon",
-      "posM": [
-        -6.6,
-        4.1,
-        0.5
-      ],
+      "posM": [-2.15, 4.1, 0.62],
       "maxKg": 600,
       "pylonMassKg": 50,
       "pylonDragAreaM2": 0.025,
@@ -143,11 +103,7 @@
       "id": "tip-l",
       "name": "Left wingtip rail",
       "kind": "wingtip",
-      "posM": [
-        -9.22,
-        -6.14,
-        0.47
-      ],
+      "posM": [-4.4, -5.84, 0.475],
       "maxKg": 120,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -156,11 +112,7 @@
       "id": "tip-r",
       "name": "Right wingtip rail",
       "kind": "wingtip",
-      "posM": [
-        -9.22,
-        6.14,
-        0.47
-      ],
+      "posM": [-4.4, 5.84, 0.475],
       "maxKg": 120,
       "pylonMassKg": 0,
       "pylonDragAreaM2": 0
@@ -169,11 +121,7 @@
       "id": "cheek-l",
       "name": "Left cheek pod station",
       "kind": "cheek",
-      "posM": [
-        1.8,
-        -1.05,
-        1.45
-      ],
+      "posM": [5.85, -0.93, 2.18],
       "maxKg": 350,
       "pylonMassKg": 20,
       "pylonDragAreaM2": 0.012
@@ -182,11 +130,7 @@
       "id": "cheek-r",
       "name": "Right cheek pod station",
       "kind": "cheek",
-      "posM": [
-        1.8,
-        1.05,
-        1.45
-      ],
+      "posM": [5.85, 0.93, 2.18],
       "maxKg": 350,
       "pylonMassKg": 20,
       "pylonDragAreaM2": 0.012
@@ -543,6 +487,49 @@
         {
           "station": "cheek-l",
           "weapon": "tiald"
+        },
+        {
+          "station": "cheek-r",
+          "weapon": "sky-shadow"
+        },
+        {
+          "station": "tip-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "tip-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "cluster-bay",
+      "name": "Cluster bombs",
+      "blurb": "Six BL755 cluster bombs in the bay for one low pass over trucks or armour, the Sky Shadow pod, and two AIM-9L.",
+      "stores": [
+        {
+          "station": "bay-1",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-2",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-3",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-4",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-5",
+          "weapon": "bl755"
+        },
+        {
+          "station": "bay-6",
+          "weapon": "bl755"
         },
         {
           "station": "cheek-r",

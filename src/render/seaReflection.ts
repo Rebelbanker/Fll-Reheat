@@ -4,11 +4,12 @@ import {
 } from 'three';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
 import {
-  Break, clamp, floor, float, Fn, mix, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, texture, uniform, vec2, vec3, vec4, viewportUV,
+  Break, clamp, floor, float, Fn, mix, getScreenPosition, getViewPosition, If, Loop, max, min, normalize, pow, smoothstep, uniformTexture, uniform, vec2, vec3, vec4, viewportUV,
 } from 'three/tsl';
-import { atmoUniforms } from './tsl/atmosphereNodes';
+import { skyMirrorNode, skyMirrorUniforms } from './skyMirror';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { retireTarget } from './retireTargets';
+import { isFarDepth, isMaskDepth } from './depthDir';
 
 // Sea reflections (Build G2).
 //
@@ -16,9 +17,9 @@ import { retireTarget } from './retireTargets';
 // PREVIOUS frame's picture instead. After each frame is drawn, a half-size copy of it is kept (colour, and in the alpha channel how far
 // from the camera each pixel was). While the next frame's sea is shaded, each water pixel sends its reflected ray (bent by the waves)
 // through that old picture, stepping out from the water in growing strides until it passes behind something that was drawn there: that
-// colour is what the sea shows. A ray that never meets anything is looking at the sky, and takes the colour of the sky pixel in the old
-// picture in that direction (so the sea shows the real clouds, the sun's haze and the horizon band, not a clear-sky guess). A ray that
-// leaves the picture falls back to the painted sky, fading over the last few percent of the screen edge.
+// colour is what the sea shows. A ray that never meets anything, or leaves the picture, is looking at the sky and the clouds: those come from
+// a small picture of the whole sky (skyMirror.ts) that is the same however the aircraft is rolled. Reading them from the old picture too made
+// clouds in the sea come and go with the roll.
 //
 // The camera has only moved a little between two frames, and the reprojection uses both cameras exactly, so one frame of lag is not
 // visible. (After a cut, or when the picture changes size, the copy is switched off for a frame.)
@@ -33,11 +34,6 @@ const GROUND_GROWTH = 1.74;
 /** A surface must stand this much above the wet plane (plus a share of the distance, for the half-size copy's depth error) to be mirrored. */
 const GROUND_RISE_M = 0.3;
 const GROUND_RISE_SLOPE = 0.003;
-/** Extra looks at the sky for far water: how much higher (sine of the angle), how far to the side (radians), and the share of the colour. */
-const WAVE_STRIP: ReadonlyArray<readonly [number, number, number]> = [
-  [0.03, 0.05, 0.2], [0.07, -0.07, 0.2], [0.12, 0.025, 0.17], [0.18, -0.04, 0.14], [0.26, 0.065, 0.11],
-];
-const WAVE_STRIP_BASE = 0.18;
 /** The share that far land keeps of its own place in the mirror. */
 const LAND_STRIP_BASE = 0.2;
 /** A camera that has jumped further than this in one frame (metres) makes the old picture useless. */
@@ -48,11 +44,13 @@ const MASK_DEPTH = 0.0003;
 const MASK_FILL_STEPS: ReadonlyArray<number> = [0.01, 0.02, 0.035, 0.055, 0.08, 0.12];
 
 const DUMMY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+// Render targets are upside down in the WebGL fallback, and three.js looks at the texture in the slot when it builds the shader.
+(DUMMY as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true;
 DUMMY.needsUpdate = true;
 
 /** Shared with the ocean shader: the old picture and the camera it was drawn from. */
 export const seaReflUniforms = {
-  tex: texture(DUMMY),
+  tex: uniformTexture(DUMMY),
   /** 1 when the old picture is good to use. */
   on: uniform(0),
   /** The old camera's projection (view to clip), its world-to-view rotation, and where the current camera is relative to it. */
@@ -88,16 +86,6 @@ const smoothColour = Fn(([uv]: [TslVal]) => {
 });
 
 /**
- * The brightest that bare sky may be in the mirror, for a direction with sine of elevation `up`. By day 3 (no limit in practice). As night falls it closes
- * in on the sky dome's own night colour there (the same blend of horizon and zenith as `evalSkyRadianceNode`), which cuts the stars and nothing else.
- */
-const starlessCap = (up: TslVal): TslVal => {
-  const night = atmoUniforms.skyLight.z;
-  const dome = mix(atmoUniforms.horizon, atmoUniforms.zenith, pow(clamp(up, 0.0, 1.0), 0.5));
-  return mix(vec3(3.0), dome.mul(mix(float(3.0), float(1.04), smoothstep(0.5, 0.97, night))), smoothstep(0.0, 0.3, night));
-};
-
-/**
  * What a ray from a point `p` on the sea (metres, relative to the current camera) in unit direction `r` sees in the old picture.
  * Returns vec4(colour, weight): weight 0 means "use the painted sky", 1 means "use this colour".
  */
@@ -106,25 +94,12 @@ const starlessCap = (up: TslVal): TslVal => {
  * Flat wet ground seen at a low angle has a depth that one texel of the half-size copy cannot resolve far away, so without this the mirror would find the
  * far ground itself and smear it over the sky; real mirror images are of things that stand up (aircraft, buildings, hills, lights close by).
  */
-/**
- * The tall strip of the old picture that a patch of rough water mirrors round direction `d`: `own` (the colour already found there) with the share `base`, and the
- * rest from looks further up (WAVE_STRIP).
- */
-const waveStrip = Fn(([d, own, base]: [TslVal, TslVal, TslVal]) => {
-  const strip = own.mul(base).toVar();
-  const rest = float(1.0).sub(base).div(1 - WAVE_STRIP_BASE).toVar();
-  for (const [lift, side, weight] of WAVE_STRIP) {
-    const dir = normalize(vec3(d.x.sub(d.z.mul(side)), d.y.add(lift), d.z.add(d.x.mul(side))));
-    const at = getScreenPosition(seaReflUniforms.rotT.mul(vec4(dir, 0.0)).xyz.mul(100000.0), seaReflUniforms.proj);
-    const look = texSampleLod(seaReflUniforms.tex, clamp(at, vec2(0.012), vec2(0.988)), 0.0).toVar();
-    // Something close (the cockpit's black mask, the aircraft itself) is not sky: keep the colour already found for that share.
-    const isNear = look.a.greaterThan(0.5).and(look.a.lessThan(250.0));
-    strip.addAssign(min(isNear.select(own, look.rgb), look.a.lessThan(0.5).select(starlessCap(dir.y), vec3(3.0))).mul(rest.mul(weight)));
-  }
-  return strip;
-});
+/** Land mirrored in rough water: the share `base` of its own colour `own`, the rest is the sky above it. */
+const overLand = (p: TslVal, d: TslVal, own: TslVal, base: TslVal): TslVal =>
+  mix(skyMirrorUniforms.on.greaterThan(0.5).select(skyMirrorNode(p, normalize(vec3(d.x, d.y.add(0.12), d.z)), true), own), own, base);
 
 const makeReflectionNode = (steps: number, firstStepM: number, growth: number, riseM = 0, riseSlope = 0, waves = false) => Fn(([p, r]: [TslVal, TslVal]) => {
+  const reachM = firstStepM * growth ** (steps - 1);
   const out = vec4(0.0).toVar();
   If(seaReflUniforms.on.greaterThan(0.5), () => {
     const pd = p.add(seaReflUniforms.delta).toVar();
@@ -188,80 +163,41 @@ const makeReflectionNode = (steps: number, firstStepM: number, growth: number, r
         // mixes the hillside with the sky above it, the more so the further away the land is and the lower the look. Only something close by keeps its shape.
         const far = smoothstep(30.0, 500.0, tHit);
         const smear = float(1.0).sub(smoothstep(0.12, 0.70, r.y).mul(0.55));
-        found.assign(mix(found, waveStrip(r, found, mix(float(0.55), float(LAND_STRIP_BASE), far)), smear));
+        found.assign(mix(found, overLand(p, r, found, mix(float(0.55), float(LAND_STRIP_BASE), far)), smear));
       }
       out.assign(vec4(found, hit.mul(hitFade)));
     });
 
-    // No hit: the ray is looking at the sky, at cloud, or at something too far to step to. Take the pixel that lies in that direction in the old picture;
-    // when that direction is off the edge of the picture, take the nearest edge pixel and fade towards the painted sky the further out it is.
-    const why = float(0.0).toVar();
+    // No hit: land too far off to step to may still stand in that direction in the old picture. (The sky and the clouds there are not used: which of them
+    // are in the picture depends on how the aircraft is rolled. They come from skyMirror.ts.)
     If(hit.lessThan(0.5), () => {
-      // Rays skimming the horizon are lifted to about 3.5 degrees up, so they read the sky and not the old picture of the far sea itself (which would feed
-      // the sea back into the sea and grow grain); the direction is then blurred by a 4-tap box in the old picture, as waves send neighbouring pixels to
-      // neighbouring directions and a hard texel lookup of a cloud picture is grainy.
-      const rl = normalize(vec3(r.x, max(r.y, 0.06), r.z));
-      const vs = seaReflUniforms.rotT.mul(vec4(rl, 0.0)).xyz;
+      const vs = seaReflUniforms.rotT.mul(vec4(normalize(vec3(r.x, max(r.y, 0.06), r.z)), 0.0)).xyz;
       If(vs.z.lessThan(-0.02), () => {
-        const uv0 = getScreenPosition(vs.mul(100000.0), seaReflUniforms.proj);
-        const over = max(max(uv0.x.negate(), uv0.x.sub(1.0)), max(uv0.y.negate(), uv0.y.sub(1.0)));
-        const uv = clamp(uv0, vec2(0.012), vec2(0.988));
-        const s = texSampleLod(seaReflUniforms.tex, uv, 0.0);
-        // Sky (no distance recorded), cloud and rain (the cloud pass records a distance too, usually 500 m to several km), and anything far away. Only a near
-        // solid thing (under 250 m: the aircraft itself, a ship alongside) is refused, because seen from the sea the ray would not pass through it.
-        If(s.a.lessThan(0.5).or(s.a.greaterThan(250.0)), () => {
-          const bx = float(1.25).div(seaReflUniforms.res.x);
-          const by = float(1.25).div(seaReflUniforms.res.y);
-          const blur = smoothColour(uv.add(vec2(bx, by)))
-            .add(smoothColour(uv.sub(vec2(bx, by))))
-            .mul(0.5)
-            .toVar();
-          // Stars are points of a few texels, much brighter than the night sky round them, and smeared over a wave's height each one stood on the far sea as a
-          // pale column. So bare sky (no distance recorded) may not be brighter than the starless night sky in that direction (`starlessCap`).
-          If(s.a.lessThan(0.5), () => {
-            blur.assign(min(blur, starlessCap(rl.y)));
+        const uv = getScreenPosition(vs.mul(100000.0), seaReflUniforms.proj).toVar();
+        const edge = min(min(uv.x, uv.y), min(float(1.0).sub(uv.x), float(1.0).sub(uv.y)));
+        If(edge.greaterThan(0.004), () => {
+          If(texSampleLod(seaReflUniforms.tex, uv, 0.0).a.greaterThan(reachM), () => {
+            const land = smoothColour(uv).toVar();
+            if (waves) land.assign(overLand(p, r, land, float(LAND_STRIP_BASE)));
+            out.assign(vec4(land, smoothstep(0.004, 0.07, edge)));
           });
-          const sky = blur.toVar();
-          if (waves) {
-            // Far water is seen almost edge-on, and what shows of it is the sides of waves that lean towards the camera: each patch mirrors a tall, narrow
-            // strip of sky, from the horizon to some 20 degrees up. Read at one height only, every wisp of cloud there became a full-height vertical band.
-            const graze = float(1.0).sub(smoothstep(0.05, 0.30, r.y)).toVar();
-            If(graze.greaterThan(0.01), () => {
-              const strip = waveStrip(rl, blur, float(WAVE_STRIP_BASE));
-              sky.assign(mix(sky, strip, graze));
-            });
-          }
-          out.assign(vec4(sky, float(1.0).sub(smoothstep(0.0, 0.55, over))));
-          why.assign(over.greaterThan(0.55).select(float(2.0), float(0.0)));
-        }).Else(() => {
-          why.assign(3.0);
         });
-      }).Else(() => {
-        why.assign(1.0);
       });
     });
-    // The sun itself and very bright glare are left to the sea's own sun glitter.
-    out.assign(vec4(min(out.rgb, vec3(3.0)), out.a));
-    If(seaReflUniforms.debug.greaterThan(0.5), () => {
-      // Red: found something by stepping. Green: read the sky in the old picture. Magenta: that direction is behind the camera. Yellow: far off the picture's edge.
-      // Cyan: something nearer stands there in the old picture. Blue: nothing else applied.
-      out.assign(vec4(0.0, 0.0, 1.0, 1.0));
-      If(why.equal(1.0), () => {
-        out.assign(vec4(1.0, 0.0, 1.0, 1.0));
-      });
-      If(why.equal(2.0), () => {
-        out.assign(vec4(1.0, 1.0, 0.0, 1.0));
-      });
-      If(why.equal(3.0), () => {
-        out.assign(vec4(0.0, 1.0, 1.0, 1.0));
-      });
-      If(hit.lessThan(0.5).and(why.equal(0.0)).and(out.a.greaterThan(0.001)), () => {
-        out.assign(vec4(0.0, 1.0, 0.0, 1.0));
-      });
-      If(hit.greaterThan(0.5), () => {
-        out.assign(vec4(1.0, 0.0, 0.0, 1.0));
-      });
-    });
+  });
+  // Everything else is sky and cloud, the same whichever way the camera is turned.
+  const solid = out.a.toVar();
+  If(skyMirrorUniforms.on.greaterThan(0.5).and(solid.lessThan(0.999)), () => {
+    // Rays skimming the horizon are lifted to about 3.5 degrees up: waves show the sky above it.
+    const rl = normalize(vec3(r.x, max(r.y, 0.06), r.z)).toVar();
+    const sky = skyMirrorNode(p, rl, waves);
+    out.assign(vec4(mix(sky, out.rgb, solid), 1.0));
+  });
+  // The sun itself and very bright glare are left to the sea's own sun glitter.
+  out.assign(vec4(min(out.rgb, vec3(3.0)), out.a));
+  If(seaReflUniforms.debug.greaterThan(0.5), () => {
+    // Red: something solid from the old picture. Green: the picture of the sky. Blue: neither (painted sky).
+    out.assign(vec4(solid, float(1.0).sub(solid).mul(skyMirrorUniforms.on), float(1.0).sub(solid).mul(float(1.0).sub(skyMirrorUniforms.on)), 1.0));
   });
   return out;
 });
@@ -278,8 +214,8 @@ export class SeaReflection {
   private readonly captured = new Vector3();
   private readonly rot = new Matrix4();
   private readonly size = new Vector2(2, 2);
-  private readonly tColour = texture(DUMMY);
-  private readonly tDepth = texture(DUMMY);
+  private readonly tColour = uniformTexture(DUMMY);
+  private readonly tDepth = uniformTexture(DUMMY);
   private readonly uProjInv = uniform(new Matrix4());
   private readonly material: NodeMaterial;
 
@@ -386,9 +322,9 @@ export class SeaReflection {
       // The land and sky behind the cockpit are masked out before the world is drawn, so they are black here, and the sea beside a windscreen arch would
       // mirror that black as a dark strip. Put the nearest real picture to the left or right there instead. (Two pixels of margin: the edge is anti-aliased.)
       const margin = float(2.0).div(seaReflUniforms.res.x).toVar();
-      const isMask = (u: TslVal): TslVal => this.tDepth.sample(u).r.lessThan(MASK_DEPTH);
+      const isMask = (u: TslVal): TslVal => isMaskDepth(this.tDepth.sample(u).r, MASK_DEPTH);
       const found = float(1.0).toVar();
-      If(depth.lessThan(MASK_DEPTH).or(isMask(uv.add(vec2(margin, 0.0)))).or(isMask(uv.sub(vec2(margin, 0.0)))), () => {
+      If(isMaskDepth(depth, MASK_DEPTH).or(isMask(uv.add(vec2(margin, 0.0)))).or(isMask(uv.sub(vec2(margin, 0.0)))), () => {
         found.assign(0.0);
         const from = uv.toVar();
         for (const step of MASK_FILL_STEPS) {
@@ -408,7 +344,7 @@ export class SeaReflection {
       const col = texSampleLod(this.tColour, uv, 0.0).rgb;
       const posV = getViewPosition(uv, depth, this.uProjInv);
       // Distance in front of the camera (metres); 0 means sky, the far sea sheet or nothing drawn.
-      const dist = depth.greaterThan(0.99999).select(float(0.0), posV.z.negate());
+      const dist = isFarDepth(depth).select(float(0.0), posV.z.negate());
       return vec4(clamp(col, vec3(0.0), vec3(16.0)), dist);
     });
     const mat = new NodeMaterial();

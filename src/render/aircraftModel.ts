@@ -11,6 +11,7 @@ import type { NavLightMode } from './cockpit/mfd';
 import type { AircraftSpec, GearDrawing, GearSpec, SimState, StoreSpec, SurfaceDamageMark } from '../sim';
 import { atmosphere } from '../sim';
 import { makeStore } from './sidewinder';
+import type { UnitMarker } from './unitModels';
 import { DEFAULT_EXHAUST_RADIUS_M, ReheatPlume } from './reheatPlume';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
 import { aircraftSkinMaps } from './pbrTextures';
@@ -145,13 +146,20 @@ function defaultDrawing(u: GearSpec): GearDrawing {
   };
 }
 
+/** A unit's own parts out of the aircraft's Blender file (`gear_<unit>_leg`, `_piston`, `_bogie`, `_door`), drawn in place of the plain cylinders. */
+export interface GearParts {
+  leg?: Object3D;
+  piston?: Object3D;
+  bogie?: Object3D;
+}
+
 /**
  * Builds one gear unit from its data. The top of the leg is hinged at `rootM` inside the airframe and the wheel end is
  * wherever the sim puts it (attach point plus strut length), so a root set inboard of the attach point gives a leg that
  * splays outward, and the splay changes a little as the strut compresses. The leg is an oleo (thick tube) with a piston
  * and a two-bar torque link; a tandem bogie turns its beam flat before the whole leg swings up and back into the fuselage.
  */
-export function makeGear(u: GearSpec): GearRig {
+export function makeGear(u: GearSpec, parts: GearParts = {}): GearRig {
   const d = u.drawing ?? defaultDrawing(u);
   const [rx, ry, rz] = d.rootM;
   const root = new Vector3(ry, -rz, -rx); // model axes: x right, y up, -z forward
@@ -167,9 +175,11 @@ export function makeGear(u: GearSpec): GearRig {
   const oleo = new Mesh(new CylinderGeometry(lr, lr * 1.1, 1, 14), strutMat);
   const piston = new Mesh(new CylinderGeometry(lr * 0.62, lr * 0.62, 1, 12), hubMat);
   const collar = new Mesh(new CylinderGeometry(lr * 1.3, lr * 1.3, 0.14, 14), linkMat);
-  leg.add(oleo, piston, collar);
+  const modelled = parts.leg && parts.piston && parts.bogie ? { leg: parts.leg, piston: parts.piston, bogie: parts.bogie } : null;
+  if (!modelled) leg.add(oleo, piston, collar);
   const linkUpper = rod(0.028, linkMat, leg);
   const linkLower = rod(0.028, linkMat, leg);
+  if (modelled) linkUpper.visible = linkLower.visible = false; // the sizes of the plain leg: on a Blender leg they would hang beside it
 
   // The wheels, on a bogie beam (two axles) or a single axle, turning about the leg's own axis for steering.
   const bogie = new Group();
@@ -177,7 +187,7 @@ export function makeGear(u: GearSpec): GearRig {
   const off = d.wheelsPerAxle === 2 ? d.wheelWidthM / 2 + 0.04 : 0;
   const axleLen = (d.wheelsPerAxle === 2 ? 2 * off + d.wheelWidthM : d.wheelWidthM) + 0.1;
   const zs = d.axles === 2 ? [-d.axleSpacingM / 2, d.axleSpacingM / 2] : [0];
-  for (const z of zs) {
+  for (const z of modelled ? [] : zs) {
     const axle = new Mesh(new CylinderGeometry(0.06, 0.06, axleLen, 10).rotateZ(Math.PI / 2), linkMat);
     axle.position.set(0, 0, z);
     bogie.add(axle);
@@ -189,14 +199,20 @@ export function makeGear(u: GearSpec): GearRig {
       bogie.add(tyre, hub);
     }
   }
-  if (d.axles === 2) {
+  if (d.axles === 2 && !modelled) {
     const beam = new Mesh(new BoxGeometry(0.2, 0.18, d.axleSpacingM), strutMat);
     bogie.add(beam);
   }
   const boss = new Mesh(new CylinderGeometry(lr * 0.95, lr * 0.95, 0.3, 12), linkMat);
-  bogie.add(boss);
+  if (!modelled) bogie.add(boss);
 
   joinParts(bogie);
+  if (modelled) {
+    // They are drawn as they stand at rest, so they only turn by how far the leg has moved from there.
+    for (const p of [modelled.leg, modelled.piston, modelled.bogie]) p.position.set(0, 0, 0);
+    group.add(modelled.leg, modelled.piston);
+    bogie.add(modelled.bogie);
+  }
 
   // Where the wheel end sits when the strut is a little compressed: used to set the direction the leg swings to fold up.
   const axleAt = (compression: number, out: Vector3): Vector3 => {
@@ -236,6 +252,11 @@ export function makeGear(u: GearSpec): GearRig {
     const length = Math.max(v.length(), 0.4);
     const axis = v.clone().multiplyScalar(1 / length);
     leg.quaternion.setFromUnitVectors(DOWN, axis);
+    if (modelled) {
+      modelled.leg.quaternion.setFromUnitVectors(rest, axis);
+      modelled.piston.quaternion.copy(modelled.leg.quaternion);
+      modelled.piston.position.copy(v);
+    }
     oleo.scale.y = collarAt;
     oleo.position.y = -collarAt / 2;
     collar.position.y = -collarAt;
@@ -319,6 +340,8 @@ export interface AircraftModel {
   showStores(present: (s: StoreSpec) => boolean): void;
   /** Open or close the bomb bay doors: 0 shut .. 1 fully open (build W1). */
   setBayDoor(open: number): void;
+  /** While the pilot looks out of the 3D cockpit, the model's own glass and seats (node `inside`) would stand in the view. */
+  setPilotInside(inside: boolean): void;
   /** Exterior navigation, anti-collision strobe, and nose-gear landing lights mode. */
   setNavLights(mode: NavLightMode): void;
   /** The nose landing lamp's switch: off, taxi (dimmer) or landing. It only shines with the wheels down. */
@@ -436,9 +459,13 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   // Stores the loadout puts on the airframe that have a 3D model (so far the wingtip Sidewinders): fixed to the airframe, so built once.
   // mountM is [forward, right, down] from the CG.
   const drawnStores: Array<{ spec: StoreSpec; group: Group }> = [];
+  const stationMarks = (hull?.userData.markers ?? []) as readonly UnitMarker[];
   for (const st of stores) {
-    const store = makeStore(st);
-    store.position.set(st.mountM[1], -st.mountM[2], -st.mountM[0]);
+    const at = new Vector3(st.mountM[1], -st.mountM[2], -st.mountM[0]);
+    const station = st.station?.split('#')[0];
+    const end = stationMarks.find((m) => m.name === `at_station_${station}`)?.at;
+    const store = makeStore(st, { end: end ? end.clone().sub(at) : null, ownPylon: Boolean(hull?.getObjectByName(`pylon_${station}`)) });
+    store.position.copy(at);
     body.add(store);
     if (st.inBay) store.visible = false; // the doors start shut
     drawnStores.push({ spec: st, group: store });
@@ -463,7 +490,27 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
   }
 
   // Landing gear: one rig per wheeled unit in the aircraft data (nose, left main, right main, ...).
-  const gears = spec.gear.units.filter((u) => u.kind === 'wheel').map((u) => ({ unit: u.name, steer: u.steer, rig: makeGear(u) }));
+  const own = (name: string): Object3D | undefined => hull?.getObjectByName(name);
+  const gears = spec.gear.units.filter((u) => u.kind === 'wheel').map((u) => ({
+    unit: u.name, steer: u.steer, rig: makeGear(u, { leg: own(`gear_${u.name}_leg`), piston: own(`gear_${u.name}_piston`), bogie: own(`gear_${u.name}_bogie`) }),
+  }));
+  // Gear doors and the dark wells behind them: drawn open in the file, shut by `min` degrees, and gone once the skin of the hull is the door.
+  const gearDoors: Array<{ obj: Object3D; axis: Vector3; shut: number }> = [];
+  const gearWells: Object3D[] = [];
+  hull?.traverse((o) => {
+    if (/^gear_.*_door/.test(o.name)) {
+      const u = o.userData as { axis?: [number, number, number]; min?: number };
+      gearDoors.push({ obj: o, axis: new Vector3(...(u.axis ?? [0, 0, 1])).normalize(), shut: ((u.min ?? 0) * Math.PI) / 180 });
+    } else if (/^gear_.*_well/.test(o.name)) gearWells.push(o);
+  });
+  const pitParts: Object3D[] = [];
+  if (hull?.getObjectByName('inside')) hull.traverse((o) => {
+    const m = (o as Mesh).isMesh ? ((o as Mesh).material as MeshStandardMaterial) : null;
+    if (o.name === 'inside' || m?.name === 'canopy') pitParts.push(o);
+  });
+  // A pylon is drawn where something hangs from it: node `pylon_<station>`.
+  const carrying = new Set(stores.map((st) => st.station?.split('#')[0]));
+  hull?.traverse((o) => { if (o.name.startsWith('pylon_')) o.visible = carrying.has(o.name.slice('pylon_'.length)); });
   for (const g of gears) body.add(g.rig.group);
   const tailBumper = new Mesh(new SphereGeometry(0.13, 8, 6), rubber);
   const tb = spec.gear.units.find((u) => u.kind === 'skid');
@@ -623,6 +670,9 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
         if (m) m.visible = present(d.spec);
       }
     },
+    setPilotInside(inside: boolean) {
+      for (const o of pitParts) o.visible = !inside;
+    },
     setBayDoor(open: number) {
       if (hasGlbBayDoors) {
         setHinge('bay_l', -open * (Math.PI / 2));
@@ -688,6 +738,12 @@ export function buildAircraftModel(spec: AircraftSpec, hull?: Object3D, stores: 
         const state = s.gear.find((x) => x.name === g.unit);
         g.rig.update(state ? state.compression : 0, 1 - s.gearPos, g.steer ? s.steer : 0);
       }
+      const shut = smooth(0.72, 0.97, 1 - s.gearPos);
+      for (const d of gearDoors) {
+        d.obj.visible = shut < 1;
+        d.obj.quaternion.setFromAxisAngle(d.axis, d.shut * shut);
+      }
+      for (const w of gearWells) w.visible = shut < 1;
       // Reheat plumes: the shape follows each engine's reheat and how thin the air is; the clock is wall time, so they flicker even when paused.
       const delta = atmosphere(s.data.altitudeMsl).delta;
       const now = performance.now() / 1000;

@@ -3,7 +3,11 @@
 // Its brightness is evened out so that every value from 0 to 1 is equally common. The ocean shader lets the picture through where it is
 // brighter than 1 - strength, so a foam strength of 0.2 whitens exactly a fifth of the water, starting with the threads of the web.
 
-/** A size x size picture that tiles, one byte per pixel. */
+/**
+ * A size x size picture that tiles, two bytes per pixel. First the body of fresh foam; second old foam, torn into curling threads. The brightest
+ * parts of a plain noise are round peaks, so a little foam drawn from it is a scatter of dots; the brightest parts of the second picture are lines.
+ * (Threads along the contour lines of a noise, and the erosion of old foam into them, follow beautiful-water, MIT licence, see ATTRIBUTION.md.)
+ */
 export function equalisedFoam(size: number): Uint8Array<ArrayBuffer> {
   const hash = (x: number, y: number, seed: number): number => {
     let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
@@ -48,6 +52,8 @@ export function equalisedFoam(size: number): Uint8Array<ArrayBuffer> {
   };
   const n = size * size;
   const raw = new Float32Array(n);
+  const torn = new Float32Array(n);
+  const thread = (v: number, width: number) => Math.max(0, 1 - Math.abs(v - 0.5) / width);
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
       const u = i / size;
@@ -57,9 +63,20 @@ export function equalisedFoam(size: number): Uint8Array<ArrayBuffer> {
       const bv = v + (noise(u, v, 8, 32) - 0.5) * 0.09 + (noise(u, v, 24, 34) - 0.5) * 0.02;
       const patches = noise(u, v, 4, 17) * 0.5 + noise(u, v, 9, 18) * 0.32 + noise(u, v, 21, 19) * 0.18;
       raw[j * size + i] = patches * 1.25 + web(bu, bv, 11, 41) * 0.24 + web(bu, bv, 27, 51) * 0.15 + noise(u, v, 40, 21) * 0.14 + noise(u, v, 85, 20) * 0.14;
+      const big = noise(bu, bv, 7, 61) * 0.6 + noise(bu, bv, 15, 62) * 0.28 + noise(bu, bv, 33, 63) * 0.12;
+      const small = noise(bu, bv, 13, 64) * 0.6 + noise(bu, bv, 29, 65) * 0.4;
+      torn[j * size + i] = (thread(big, 0.16) * 0.62 + thread(small, 0.2) * 0.34) * (0.45 + noise(u, v, 6, 66) * 0.55 + noise(u, v, 17, 67) * 0.35) + noise(u, v, 64, 68) * 0.13;
     }
   }
-  // Rank every pixel by counting how many are darker, in fine steps: much quicker than sorting them.
+  const out = new Uint8Array(n * 2);
+  rank(raw, out, 0);
+  rank(torn, out, 1);
+  return out;
+}
+
+/** Writes each value's rank among all of them, 0 to 255, to every second byte of `out`. Counts how many are darker, in fine steps: much quicker than sorting. */
+function rank(raw: Float32Array, out: Uint8Array, channel: number): void {
+  const n = raw.length;
   let lo = Infinity;
   let hi = -Infinity;
   for (const v of raw) {
@@ -76,7 +93,5 @@ export function equalisedFoam(size: number): Uint8Array<ArrayBuffer> {
     count[k] = below + (here >> 1);
     below += here;
   }
-  const out = new Uint8Array(n);
-  for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.floor((count[step(raw[i]!)]! / n) * 256));
-  return out;
+  for (let i = 0; i < n; i++) out[i * 2 + channel] = Math.min(255, Math.floor((count[step(raw[i]!)]! / n) * 256));
 }

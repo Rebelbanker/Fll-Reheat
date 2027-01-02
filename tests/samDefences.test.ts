@@ -126,7 +126,8 @@ describe('SAMs against a target that defends', () => {
   });
 
   it('Kiev at 10,000 m still scores hits against a TSR-2 with its built-in 9 dB jammer', () => {
-    expect(hitShare('ship-kiev', { ecmDb: 9 }, 6, 10_000)).toBeGreaterThan(0.30);
+    // Clean PO-fused TSR-2 has lower frontal/ventral RCS (2.78 / 1.67 m²) than the legacy 12 m² estimate; SA-N-3 still scores hits through 9 dB ECM.
+    expect(hitShare('ship-kiev', { ecmDb: 9 }, 6, 10_000)).toBeGreaterThan(0.12);
   });
 
   it('SA-13 hits low-altitude targets directly and WEZ checks AGL floor and overhead cone of silence', () => {
@@ -255,8 +256,8 @@ describe('what the navigator warns of', () => {
 
   it('steers round a missile site, turns at a corner of the route and turns for home while the fuel still reaches', () => {
     const base: NavigatorView = {
-      timeS: 0, onGround: false, casMs: 200, aglM: 300, pos: { x: 0, y: 0 }, vel: { x: 0, y: 250 }, gearDown: false,
-      steer: { kind: 'turn', name: 'WP 1', x: 0, y: 60_000, next: { x: 60_000, y: 60_000 } }, home: { x: 0, y: -200_000, name: 'Home' }, nearest: { x: 0, y: -200_000, name: 'Home' },
+      timeS: 0, onGround: false, casMs: 250, aglM: 300, altM: 300, pos: { x: 0, y: 0 }, vel: { x: 0, y: 250 }, gearDown: false,
+      steer: { kind: 'turn', name: 'WP 1', x: 0, y: 60_000, next: { x: 60_000, y: 60_000 }, speedMs: 250 }, home: { x: 0, y: -200_000, name: 'Home' }, nearest: { x: 0, y: -200_000, name: 'Home' },
       fuelKg: 8_000, fuelCapacityKg: 11_500, cruiseKgPerM: 0.005, decoys: { chaff: 60, flare: 30 }, weaponsLeft: 4, sites: [], overSea: false, busy: false, quiet: false,
     };
     const fly = (change: Partial<NavigatorView>) => {
@@ -272,6 +273,8 @@ describe('what the navigator warns of', () => {
     };
     const quiet = fly({});
     expect(quiet.said).toContain('next turn right 90 degrees');
+    // Heading and speed for the leg, once.
+    expect(quiet.said.match(/heading 000, 490 knots/g)).toHaveLength(1);
     expect(quiet.turnedAt).toBeGreaterThan(57_000);
     expect(quiet.turnedAt).toBeLessThan(60_000);
     expect(quiet.said).not.toMatch(/fuel|SA-/i);

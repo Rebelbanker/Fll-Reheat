@@ -1,0 +1,9 @@
+{
+  "name": "Example Twin Rack",
+  "label": "TWIN",
+  "kind": "rack",
+  "massKg": 40,
+  "dragAreaM2": 0.02,
+  "slotsM": { "2": [[0, -0.3, 0.15], [0, 0.3, 0.15]] },
+  "allowedClasses": ["bomb", "bomb-retarded"]
+}

@@ -57,7 +57,7 @@ export type GroundTacticalMode =
   | 'rejoin-road';
 
 export interface GroundRoadTrack {
-  routeId: 'north' | 'south';
+  routeId: string;
   /** +1 = west toward Reykjavík (Soviet), -1 = east from Reykjavík (NATO). */
   direction: 1 | -1;
   /** Arc-length distance in metres along the route polyline (0 = east end, totalLen = Reykjavík). */
@@ -97,8 +97,8 @@ export interface GroundTarget {
   anchored?: boolean;
   /** True for mobile ground convoy units that advance along their campaign front route during flight. */
   mobile?: boolean;
-  /** Campaign front axis for mobile ground columns ('north' | 'south'). */
-  frontId?: 'north' | 'south';
+  /** Campaign front axis for mobile ground columns (string). */
+  frontId?: string;
   /** Source campaign formation ID for accurate live debrief sync. */
   formationId?: string;
   /** True while actively translating along a road or off-road maneuver path (drives visual dust plumes). */
@@ -119,6 +119,8 @@ export interface GroundTarget {
   swimming?: boolean;
   /** Per-vehicle arc-length road tracking and tactical off-road maneuver state. */
   roadTrack?: GroundRoadTrack;
+  /** Its column is falling back: it does not stop to fight, only shoots as it goes. */
+  breakingAway?: boolean;
   /** True when a hit warship is on fire (smoke/flames active in 3D, main radars knocked offline). */
   burning?: boolean;
   /** True when a mission-killed capital ship has broken off combat and is steaming away from Iceland. */

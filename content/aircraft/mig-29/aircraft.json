@@ -69,15 +69,15 @@
     "cd0": [
       [
         0,
-        0.0132
+        0.0177
       ],
       [
         0.7,
-        0.0138
+        0.0185
       ],
       [
         0.9,
-        0.022
+        0.0285
       ],
       [
         1.05,
@@ -581,31 +581,31 @@
           ],
           "m2": [
             [
-              4.5,
-              5.9,
-              9.9,
-              28,
-              8.1,
-              5.4,
-              5
+              5.67,
+              8.05,
+              16.1,
+              21.2,
+              16.1,
+              8.72,
+              6.8
             ],
             [
-              5,
-              6.5,
-              11,
-              28,
-              9,
-              6,
-              5.5
+              3.42,
+              7.84,
+              26.2,
+              38.1,
+              25.8,
+              7.87,
+              4.06
             ],
             [
-              5.5,
-              7.2,
-              12.1,
-              28,
-              9.9,
-              6.6,
-              6.1
+              6.39,
+              8.61,
+              16.3,
+              21.2,
+              16.1,
+              8.72,
+              6.8
             ]
           ]
         },
@@ -627,31 +627,31 @@
           ],
           "m2": [
             [
-              4.5,
-              5.9,
-              9.9,
-              28,
-              8.1,
-              5.4,
-              5
+              5.71,
+              8.24,
+              16.8,
+              22.2,
+              16.8,
+              8.96,
+              6.88
             ],
             [
-              5,
-              6.5,
-              11,
-              28,
-              9,
-              6,
-              5.5
+              3.11,
+              7.81,
+              27.3,
+              40,
+              27,
+              8,
+              3.91
             ],
             [
-              5.5,
-              7.2,
-              12.1,
-              28,
-              9.9,
-              6.6,
-              6.1
+              6.33,
+              8.73,
+              17,
+              22.2,
+              16.8,
+              8.96,
+              6.88
             ]
           ]
         },
@@ -673,38 +673,46 @@
           ],
           "m2": [
             [
-              4.5,
-              5.9,
-              9.9,
-              28,
-              8.1,
-              5.4,
-              5
+              6.47,
+              10.2,
+              22.3,
+              29.8,
+              22.2,
+              10.8,
+              7.61
             ],
             [
-              5,
-              6.5,
-              11,
-              28,
-              9,
-              6,
-              5.5
+              2.11,
+              9.07,
+              36.6,
+              54.1,
+              36,
+              9.27,
+              3.23
             ],
             [
-              5.5,
-              7.2,
-              12.1,
-              28,
-              9.9,
-              6.6,
-              6.1
+              6.79,
+              10.5,
+              22.4,
+              29.8,
+              22.2,
+              10.8,
+              7.61
             ]
           ]
         }
       ],
       "gearDownM2": 1.5,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "curved-duct",
+        "leadingEdgeSweepDeg": 42,
+        "canopy": "standard",
+        "fins": "twin-upright",
+        "skin": "composite-partial",
+        "rotors": "none"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -1037,6 +1045,10 @@
       ]
     ],
     "exhaustRadiusM": 0.42,
+    "engineSmoke": {
+      "gPerKg": 6,
+      "reheatShare": 0.35
+    },
     "cockpitEyeM": [
       4.85,
       0,
@@ -1054,7 +1066,6 @@
         0.1
       ]
     ],
-    "smokyExhaust": true,
     "procedural": {
       "archetype": "twin-fin-fighter",
       "scheme": "soviet-blue-grey",
@@ -1120,6 +1131,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): curved-duct, 42 deg LE sweep, standard canopy, twin-upright tail, X/S/VHF tables."
     }
   ]
 }

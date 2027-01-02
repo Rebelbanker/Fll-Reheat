@@ -5,10 +5,29 @@ import {
 import type { GroundTargetType } from '../../sim';
 import { buildSimpleAircraftMesh } from './aircraftMeshes';
 import { armorMaps } from '../pbrTextures';
+import { makeUnitModel, standHeightM } from '../unitModels';
+import { offsetUnits } from '../depthDir';
 
 // PBR procedural Three.js models for NATO & Soviet Cold War ground vehicles, SAM systems, radars and structures,
 // enhanced with rolled-steel / concrete micro-relief bump & roughness maps.
 // Axes match strikeView.ts: length along -z (front is -z), width along x, standing on y = 0.
+
+/** Parked aircraft that can be attacked: which aircraft each is, and how high its plain shape stands. */
+export const PARKED_TARGETS: Readonly<Record<string, { id: string; lift: number }>> = {
+  'qra-lightning': { id: 'lightning-f6', lift: 1.55 },
+  'qra-f15c': { id: 'f-15c', lift: 1.7 },
+  'qra-mig23': { id: 'mig-23mld', lift: 1.55 },
+  'qra-mig29': { id: 'mig-29', lift: 1.55 },
+  'qra-su27': { id: 'su-27s', lift: 1.75 },
+  'qra-mig31': { id: 'mig-31', lift: 1.85 },
+  'parked-su25': { id: 'su-25', lift: 1.55 },
+  'parked-mi24v': { id: 'mi-24v', lift: 1.45 },
+  'parked-il76md': { id: 'il-76md', lift: 3.2 },
+  'parked-an22': { id: 'an-22', lift: 3.2 },
+  'parked-an12': { id: 'an-12', lift: 2.5 },
+  'parked-mi8': { id: 'mi-8', lift: 1.45 },
+  'parked-f5e': { id: 'f-5e', lift: 1.7 },
+};
 
 const ARMOR = armorMaps();
 const pbr = (color: string, roughness = 0.72, metalness = 0.18, textured = true) =>
@@ -31,7 +50,7 @@ const M = {
   dark: pbr('#1f2225', 0.36, 0.68),
   black: pbr('#111214', 0.88, 0.06),
   rust: pbr('#6c4936', 0.78, 0.22),
-  padWhite: new MeshBasicMaterial({ color: '#ecece5', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  padWhite: new MeshBasicMaterial({ color: '#ecece5', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: offsetUnits(-2) }),
 };
 
 const box = (w: number, h: number, l: number, material: Material, x = 0, y = 0, z = 0): Mesh => {
@@ -424,6 +443,7 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
     }
     case 'qra-lightning':
     case 'qra-f15c':
+    case 'parked-f5e':
     case 'qra-mig23':
     case 'qra-mig29':
     case 'qra-su27':
@@ -434,21 +454,15 @@ export function makeDetailedGroundMesh(t: GroundTargetType): Group | null {
     case 'parked-an22':
     case 'parked-an12':
     case 'parked-mi8': {
-      const acMap: Record<string, { id: string; lift: number }> = {
-        'qra-lightning': { id: 'lightning-f6', lift: 1.55 },
-        'qra-f15c': { id: 'f-15c', lift: 1.7 },
-        'qra-mig23': { id: 'mig-23mld', lift: 1.55 },
-        'qra-mig29': { id: 'mig-29', lift: 1.55 },
-        'qra-su27': { id: 'su-27s', lift: 1.75 },
-        'qra-mig31': { id: 'mig-31', lift: 1.85 },
-        'parked-su25': { id: 'su-25', lift: 1.55 },
-        'parked-mi24v': { id: 'mi-24v', lift: 1.45 },
-        'parked-il76md': { id: 'il-76md', lift: 3.2 },
-        'parked-an22': { id: 'an-22', lift: 3.2 },
-        'parked-an12': { id: 'an-12', lift: 2.5 },
-        'parked-mi8': { id: 'mi-8', lift: 1.45 },
-      };
-      const entry = acMap[t.id] ?? { id: 'mig-29', lift: 1.55 };
+      const entry = PARKED_TARGETS[t.id] ?? { id: 'mig-29', lift: 1.55 };
+      const model = makeUnitModel('aircraft', entry.id);
+      if (model) {
+        model.setGear(true);
+        model.show(1);
+        model.group.position.y = standHeightM('aircraft', entry.id);
+        g.add(model.group);
+        return g;
+      }
       const built = buildSimpleAircraftMesh(entry.id);
       if (built) {
         built.group.position.y = entry.lift;

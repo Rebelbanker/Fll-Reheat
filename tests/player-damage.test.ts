@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Engagement, PLAYER, attitudeFromEuler, type CombatEvent, type SimState } from '../src/sim';
+import { CrewEscape, EjectionSequence, Engagement, PLAYER, Rng, applyBurst, attitudeFromEuler, newDamageState, type CombatEvent, type SimState } from '../src/sim';
 import { loadSpec } from './helpers';
 
 // Build D1: the player's jet takes hits through the engagement; the flight effects follow, fires burn on and can end the flight.
@@ -80,5 +80,49 @@ describe('the Bear\'s tail gunner', () => {
     expect(hits.every((h) => h.kind === 'hit' && h.byId === t.id && h.targetId === PLAYER)).toBe(true);
     const lost = eng.playerSpec!.parts.reduce((a, p) => a + (eng.playerDamage!.parts[p.id]!.maxHp - eng.playerDamage!.parts[p.id]!.hp), 0);
     expect(lost).toBeGreaterThan(150);
+  });
+});
+
+// ---- Getting out (build eject1) ----
+
+describe('ejected crews', () => {
+  const wind = () => ({ x: 8, y: 0, z: 0 });
+
+  it('the player gets out alive even upside down on the deck, comes down at a parachute\'s speed and drifts with the wind', () => {
+    const e = new EjectionSequence();
+    e.trigger({ x: 0, y: 0, z: 30 }, { x: 0, y: 150, z: 0 }, attitudeFromEuler(0, 0, Math.PI), () => 0);
+    let sink = 0;
+    let drift = 0;
+    for (let t = 0; t < 60 && !e.state.missionEnd; t += 0.01) {
+      const p = e.crew[0]!;
+      if (p.phase === 'chute' && p.open >= 1) { sink = -p.vel.z; drift = p.vel.x; }
+      e.step(0.01, () => 0, wind, t);
+    }
+    expect(e.crew.map((c) => c.alive)).toEqual([true, true]);
+    expect(sink).toBeGreaterThan(5);
+    expect(sink).toBeLessThan(8);
+    expect(drift).toBeCloseTo(8, 0);
+  });
+
+  it('who gets out depends on the shot and where it hits, and nobody leaves a transport', () => {
+    const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+    // 60 hits on a Su-27 by a weapon that arrives along `dir` (body axes) within a metre or two of its middle line; the share that got out alive.
+    const out = (id: string, weapon: string, dir: 1 | -1) => {
+      const spec = json(`content/aircraft/${id}/aircraft.json`).damage;
+      const warhead = json(`content/weapons/${weapon}/weapon.json`).warhead;
+      const crews = new CrewEscape();
+      const targets = Array.from({ length: 60 }, (_, i) => {
+        const rng = new Rng(i * 77 + 5);
+        const st = newDamageState(spec);
+        applyBurst(spec, st, warhead, { x: dir > 0 ? -9 : 9, y: rng.next() * 2 - 1, z: rng.next() * 2 - 1 }, { x: dir, y: 0, z: 0 }, 1, rng, null, dir > 0 ? 400 : 1300);
+        return { id: `t${i}`, team: 'red', down: false, fall: { vel: { x: 0, y: 200, z: 0 } }, entity: { pos: { x: i * 99, y: 0, z: 2000 }, vel: { x: 0, y: 200, z: 0 }, q: attitudeFromEuler(0, 0, 0) }, data: { id, damage: spec }, damage: st };
+      });
+      const eng = { time: 0, targets, b: { env: { windAt: wind } } };
+      for (; eng.time < 5; eng.time += 0.05) crews.step(0.05, eng as unknown as Engagement, () => 0);
+      return new Set(crews.jumpers.map((j) => j.id)).size;
+    };
+    expect(out('mig-21bis', 'r-33', -1)).toBeLessThan(5);
+    expect(out('mig-21bis', 'aim-9-rear-test', 1)).toBeGreaterThan(18); // no more than 24 flyers are kept
+    expect(out('il-76md', 'aim-9-rear-test', 1)).toBe(0);
   });
 });

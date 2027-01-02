@@ -7,6 +7,7 @@ import {
 import { NIGHT_LIGHT, SKY_LIGHT } from './sky';
 import { PLANET_RADIUS_M } from './tsl/atmosphereNodes';
 import type { TslVal } from './tsl/noiseNodes';
+import { farClipZ } from './depthDir';
 
 /**
  * The northern lights and the moon's disc, on a dome of their own that is only drawn at night, so the day pays nothing for them. The moon's LIGHT is
@@ -181,7 +182,7 @@ export class NightSky {
     const material = new MeshBasicNodeMaterial({ side: BackSide, transparent: true, depthWrite: false, depthTest: true, blending: AdditiveBlending, fog: false });
     material.vertexNode = Fn(() => {
       const clip = modelViewProjection;
-      return vec4(clip.xy, clip.w.mul(0.9999997), clip.w);
+      return vec4(clip.xy, farClipZ(clip.w, 3e-7), clip.w);
     })();
     material.colorNode = Fn(() => {
       const d = normalize(positionLocal).toVar();

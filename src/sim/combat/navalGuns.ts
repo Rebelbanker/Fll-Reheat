@@ -1,16 +1,17 @@
 import { jammingLossDb } from '../sensors/jamming';
+import { SHIP_MOUNTS, type ShipMount } from './shipMounts';
 import { DEG, add, clamp, cross, dot, length, normalize, qRotate, scale, sub, type Quat, type Vec3 } from '../vec';
 import { atmosphere } from '../atmosphere';
 import { K_OPTICAL, K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lineOfSight';
 import { daylightVisualFactor } from '../sensors/observe';
 import { transmission, type AtmosphereField } from '../sensors/transmission';
-import type { DamageSpec } from './damage';
+import type { DamageSpec, WarheadSpec } from './damage';
 import { shellVsJet } from './gun';
 import type { GroundTarget } from './groundTargets';
 import { closestApproach } from './missileFlight';
 
 // Historically accurate 1986 Soviet Northern Fleet naval anti-aircraft artillery (AAA) & CIWS simulation.
-// Every ship class in content/ground/targets.json carries its real 1986 deck gun & CIWS battery
+// Every ship class carries its real 1986 deck gun & CIWS battery from content/ground/armament.json and content/guns/
 // (caliber, mount count, muzzle velocity, effective AA range, radar vs optical fire control, burst doctrine,
 // 3D turret slew rate limits, tracking rate dispersion, radar-vs-optical acquisition delay, Sky Shadow ECM &
 // weather degradation, and IADS cold-surprise / Mach-1 acoustic arrival response times).
@@ -45,6 +46,8 @@ export interface NavalGunMountSpec {
   spreadRad: number;
   /** Proximity-fuze burst radius (m) for DP flak shells (0 for direct-impact autocannon/CIWS). */
   flakRadiusM: number;
+  /** What a proximity-fuzed shell bursts with. */
+  shell?: WarheadSpec;
   /** Can engage incoming bombs / anti-ship missiles inside CIWS range. */
   antiOrdnance: boolean;
   /** Damage points per direct hit / close proximity burst. */
@@ -68,422 +71,19 @@ export interface ShipGunProfile {
   batteries: ReadonlyArray<NavalGunMountSpec>;
 }
 
-const AK_130: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AK-130',
-  caliberMm: 130,
-  kind: 'dp-flak',
-  muzzleVelMs: 850,
-  maxRangeM: 12_000,
-  minRangeM: 700,
-  maxAltM: 9_000,
-  radarGuided: true, // MR-184 Lev-218 Kite Screech
-  salvoIntervalS: 1.05,
-  burstDurationS: 5.5,
-  cooldownS: 3.5,
-  spreadRad: 0.016,
-  flakRadiusM: 20,
-  antiOrdnance: false,
-  damagePoints: 34,
-  maxSlewDegS: 25,
-  trackRateDegS: 18,
-  reactionTimeS: 12,
-  acquireTimeS: 2.2,
-  surpriseDelayS: 3.0,
-};
+/** The guns of land units and of ships, by ground-unit id. Empty until the data layer has read content/ground/armament.json and content/guns/. */
+export const GROUND_AAA_PROFILES: Record<string, ShipGunProfile> = {};
+export const NAVAL_GUN_PROFILES: Record<string, ShipGunProfile> = {};
 
-const AK_100: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AK-100',
-  caliberMm: 100,
-  kind: 'dp-flak',
-  muzzleVelMs: 880,
-  maxRangeM: 10_000,
-  minRangeM: 600,
-  maxAltM: 8_000,
-  radarGuided: true, // MR-145 Lev-114 Kite Screech
-  salvoIntervalS: 1.15,
-  burstDurationS: 5.0,
-  cooldownS: 3.2,
-  spreadRad: 0.017,
-  flakRadiusM: 16,
-  antiOrdnance: false,
-  damagePoints: 26,
-  maxSlewDegS: 30,
-  trackRateDegS: 22,
-  reactionTimeS: 12,
-  acquireTimeS: 2.0,
-  surpriseDelayS: 3.0,
-};
-
-const SM_5_1: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'SM-5-1',
-  caliberMm: 100,
-  kind: 'dp-flak',
-  muzzleVelMs: 900,
-  maxRangeM: 10_000,
-  minRangeM: 800,
-  maxAltM: 8_500,
-  radarGuided: true, // SPN-500 / Yakor-M2 Egg Cup
-  salvoIntervalS: 1.8,
-  burstDurationS: 6.0,
-  cooldownS: 4.0,
-  spreadRad: 0.028, // 1950s electromechanical director
-  flakRadiusM: 15,
-  antiOrdnance: false,
-  damagePoints: 25,
-  maxSlewDegS: 18,
-  trackRateDegS: 14,
-  reactionTimeS: 14,
-  acquireTimeS: 3.0,
-  surpriseDelayS: 4.5,
-};
-
-const AK_726: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AK-726',
-  caliberMm: 76.2,
-  kind: 'dp-flak',
-  muzzleVelMs: 980,
-  maxRangeM: 10_000,
-  minRangeM: 500,
-  maxAltM: 7_500,
-  radarGuided: true, // MR-105 Turel Owl Screech
-  salvoIntervalS: 0.72,
-  burstDurationS: 4.5,
-  cooldownS: 3.8,
-  spreadRad: 0.019,
-  flakRadiusM: 12,
-  antiOrdnance: false,
-  damagePoints: 18,
-  maxSlewDegS: 35,
-  trackRateDegS: 24,
-  reactionTimeS: 12,
-  acquireTimeS: 1.9,
-  surpriseDelayS: 3.0,
-};
-
-const AK_725: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AK-725',
-  caliberMm: 57,
-  kind: 'dp-flak',
-  muzzleVelMs: 1020,
-  maxRangeM: 6_500,
-  minRangeM: 350,
-  maxAltM: 5_500,
-  radarGuided: true, // MR-103 Bars Muff Cob
-  salvoIntervalS: 0.42,
-  burstDurationS: 4.0,
-  cooldownS: 3.2,
-  spreadRad: 0.021,
-  flakRadiusM: 8,
-  antiOrdnance: false,
-  damagePoints: 14,
-  maxSlewDegS: 40,
-  trackRateDegS: 26,
-  reactionTimeS: 12,
-  acquireTimeS: 1.8,
-  surpriseDelayS: 3.0,
-};
-
-const ZIF_31B: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'ZIF-31B',
-  caliberMm: 57,
-  kind: 'autocannon',
-  muzzleVelMs: 1000,
-  maxRangeM: 5_500,
-  minRangeM: 300,
-  maxAltM: 4_500,
-  radarGuided: false, // optical only on Project 1171 Alligator
-  salvoIntervalS: 0.55,
-  burstDurationS: 3.8,
-  cooldownS: 3.5,
-  spreadRad: 0.032,
-  flakRadiusM: 6,
-  antiOrdnance: false,
-  damagePoints: 13,
-  maxSlewDegS: 28,
-  trackRateDegS: 16,
-  reactionTimeS: 12,
-  acquireTimeS: 3.2,
-  surpriseDelayS: 4.5,
-};
-
-const V_11: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'V-11',
-  caliberMm: 37,
-  kind: 'autocannon',
-  muzzleVelMs: 880,
-  maxRangeM: 4_000,
-  minRangeM: 200,
-  maxAltM: 3_500,
-  radarGuided: false, // optical twin 37mm mounts on Sverdlov-class Murmansk
-  salvoIntervalS: 0.22,
-  burstDurationS: 3.2,
-  cooldownS: 2.8,
-  spreadRad: 0.034,
-  flakRadiusM: 0,
-  antiOrdnance: false,
-  damagePoints: 9,
-  maxSlewDegS: 32,
-  trackRateDegS: 18,
-  reactionTimeS: 8,
-  acquireTimeS: 3.0,
-  surpriseDelayS: 4.5,
-};
-
-const M_2M3M: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: '2M-3M',
-  caliberMm: 25,
-  kind: 'autocannon',
-  muzzleVelMs: 890,
-  maxRangeM: 2_500,
-  minRangeM: 150,
-  maxAltM: 2_200,
-  radarGuided: false,
-  salvoIntervalS: 0.2,
-  burstDurationS: 2.8,
-  cooldownS: 3.0,
-  spreadRad: 0.036,
-  flakRadiusM: 0,
-  antiOrdnance: false,
-  damagePoints: 7,
-  maxSlewDegS: 40,
-  trackRateDegS: 20,
-  reactionTimeS: 8,
-  acquireTimeS: 2.8,
-  surpriseDelayS: 4.5,
-};
-
-const AK_630: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AK-630',
-  caliberMm: 30,
-  kind: 'ciws',
-  muzzleVelMs: 890,
-  maxRangeM: 4_000,
-  minRangeM: 180,
-  maxAltM: 3_500,
-  radarGuided: true, // MR-123 Vympel Bass Tilt
-  salvoIntervalS: 0.09,
-  burstDurationS: 2.2,
-  cooldownS: 2.6,
-  spreadRad: 0.015,
-  flakRadiusM: 0,
-  antiOrdnance: true,
-  damagePoints: 8,
-  maxSlewDegS: 70,
-  trackRateDegS: 42,
-  reactionTimeS: 8,
-  acquireTimeS: 1.1,
-  surpriseDelayS: 2.2,
-};
-
-/** Soviet ZSU-23-4 Shilka quad 23mm AZP-23 radar-guided SPAAG (1RL33 Gun Dish). */
-const AZP_23_SHILKA: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'AZP-23 Shilka',
-  caliberMm: 23,
-  kind: 'autocannon',
-  muzzleVelMs: 970,
-  maxRangeM: 2_600,
-  minRangeM: 120,
-  maxAltM: 2_000,
-  radarGuided: true, // 1RL33 Gun Dish
-  salvoIntervalS: 0.085,
-  burstDurationS: 2.0,
-  cooldownS: 2.4,
-  spreadRad: 0.017,
-  flakRadiusM: 0,
-  antiOrdnance: false,
-  damagePoints: 6,
-  maxSlewDegS: 60,
-  trackRateDegS: 34,
-  reactionTimeS: 20,
-  acquireTimeS: 1.5,
-  surpriseDelayS: 3.5,
-};
-
-/** Twin ZU-23 on a paratroop BTR-ZD: the Shilka's gun with two barrels, aimed by eye. */
-const ZU_23: Omit<NavalGunMountSpec, 'mounts'> = {
-  ...AZP_23_SHILKA,
-  weapon: 'ZU-23',
-  maxRangeM: 2_500,
-  maxAltM: 1_500,
-  radarGuided: false,
-  salvoIntervalS: 0.17,
-  cooldownS: 3.0,
-  spreadRad: 0.024,
-};
-
-/** NATO M163 VADS 20mm M61 Vulcan SPAAG (optical lead + range-only AN/VPS-2 radar). */
-const M163_VADS_20MM: Omit<NavalGunMountSpec, 'mounts'> = {
-  weapon: 'M61 Vulcan 20mm (VADS)',
-  caliberMm: 20,
-  kind: 'autocannon',
-  muzzleVelMs: 1030,
-  maxRangeM: 2_200,
-  minRangeM: 120,
-  maxAltM: 1_600,
-  radarGuided: false,
-  salvoIntervalS: 0.08,
-  burstDurationS: 1.8,
-  cooldownS: 2.2,
-  spreadRad: 0.019,
-  flakRadiusM: 0,
-  antiOrdnance: false,
-  damagePoints: 5,
-  maxSlewDegS: 75,
-  trackRateDegS: 45,
-  reactionTimeS: 8,
-  acquireTimeS: 1.4,
-  surpriseDelayS: 2.5,
-};
-
-/** Land-based AAA / SPAAG gun profiles (Soviet & NATO) stepped alongside warship batteries. */
-export const GROUND_AAA_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
-  'zsu-23-4': {
-    shipClass: 'ZSU-23-4 Shilka SPAAG',
-    summary: '4x 23mm AZP-23 autocannon (1RL33 Gun Dish radar)',
-    batteries: [{ ...AZP_23_SHILKA, mounts: 1 }],
-  },
-  'btr-zd': {
-    shipClass: 'BTR-ZD with ZU-23',
-    summary: '2x 23mm ZU-23 autocannon (optical sight)',
-    batteries: [{ ...ZU_23, mounts: 1 }],
-  },
-  'm163-vads': {
-    shipClass: 'M163 VADS 20mm SPAAG',
-    summary: '1x6 20mm M61 Vulcan rotary cannon (optical / range-only AN/VPS-2)',
-    batteries: [{ ...M163_VADS_20MM, mounts: 1 }],
-  },
-};
-
-/** Researched 1986 Northern Fleet naval gun & CIWS suites for all 14 ship classes in content/ground/targets.json. */
-export const NAVAL_GUN_PROFILES: Readonly<Record<string, ShipGunProfile>> = {
-  'ship-kirov': {
-    shipClass: 'Kirov-class (Proj. 1144)',
-    summary: '2x1 100mm AK-100 + 8x6 30mm AK-630 CIWS (MR-145 / Bass Tilt)',
-    batteries: [
-      { ...AK_100, mounts: 2 },
-      { ...AK_630, mounts: 8 },
-    ],
-  },
-  'ship-kiev': {
-    shipClass: 'Kiev-class (Proj. 1143)',
-    summary: '2x2 76.2mm AK-726 + 8x6 30mm AK-630 CIWS (Owl Screech / Bass Tilt)',
-    batteries: [
-      { ...AK_726, mounts: 2 },
-      { ...AK_630, mounts: 8 },
-    ],
-  },
-  'ship-slava': {
-    shipClass: 'Slava-class (Proj. 1164)',
-    summary: '1x2 130mm AK-130 + 6x6 30mm AK-630 CIWS (Kite Screech / Bass Tilt)',
-    batteries: [
-      { ...AK_130, mounts: 1 },
-      { ...AK_630, mounts: 6 },
-    ],
-  },
-  'ship-kresta2': {
-    shipClass: 'Kresta II-class (Proj. 1134A)',
-    summary: '2x2 57mm AK-725 + 4x6 30mm AK-630 CIWS (Muff Cob / Bass Tilt)',
-    batteries: [
-      { ...AK_725, mounts: 2 },
-      { ...AK_630, mounts: 4 },
-    ],
-  },
-  'ship-sverdlov': {
-    shipClass: 'Sverdlov-class (Proj. 68bis Murmansk)',
-    summary: '6x2 100mm SM-5-1 DP + 16x2 37mm V-11 optical AA (no CIWS)',
-    batteries: [
-      { ...SM_5_1, mounts: 6 },
-      { ...V_11, mounts: 16 },
-    ],
-  },
-  'ship-sovremenny': {
-    shipClass: 'Sovremenny-class (Proj. 956)',
-    summary: '2x2 130mm AK-130 + 4x6 30mm AK-630 CIWS (MR-184 / Bass Tilt)',
-    batteries: [
-      { ...AK_130, mounts: 2 },
-      { ...AK_630, mounts: 4 },
-    ],
-  },
-  'ship-udaloy': {
-    shipClass: 'Udaloy-class (Proj. 1155)',
-    summary: '2x1 100mm AK-100 + 4x6 30mm AK-630 CIWS (Kite Screech / Bass Tilt)',
-    batteries: [
-      { ...AK_100, mounts: 2 },
-      { ...AK_630, mounts: 4 },
-    ],
-  },
-  'ship-kashin': {
-    shipClass: 'Kashin-class (Proj. 61M)',
-    summary: '2x2 76.2mm AK-726 + 4x6 30mm AK-630 CIWS (Owl Screech / Bass Tilt)',
-    batteries: [
-      { ...AK_726, mounts: 2 },
-      { ...AK_630, mounts: 4 },
-    ],
-  },
-  'ship-krivak': {
-    shipClass: 'Krivak I/II-class (Proj. 1135)',
-    summary: '2x2 76.2mm AK-726 aft superfiring DP (no AK-630 CIWS)',
-    batteries: [
-      { ...AK_726, mounts: 2 },
-    ],
-  },
-  'ship-alligator': {
-    shipClass: 'Alligator-class LST (Proj. 1171)',
-    summary: '1x2 57mm ZIF-31B + 2x2 25mm 2M-3M optical AA',
-    batteries: [
-      { ...ZIF_31B, mounts: 1 },
-      { ...M_2M3M, mounts: 2 },
-    ],
-  },
-  'ship-ropucha': {
-    shipClass: 'Ropucha-class LST (Proj. 775)',
-    summary: '2x2 57mm AK-725 DP (MR-103 Bars Muff Cob radar)',
-    batteries: [
-      { ...AK_725, mounts: 2 },
-    ],
-  },
-  'ship-aist': {
-    shipClass: 'Aist-class Assault Hovercraft (Proj. 1232.1)',
-    summary: '2x2 30mm AK-230 radar/optical autocannons (MR-104 Drum Tilt)',
-    batteries: [
-      {
-        ...AK_630,
-        weapon: 'AK-230',
-        kind: 'autocannon',
-        antiOrdnance: false,
-        salvoIntervalS: 0.14,
-        maxSlewDegS: 50,
-        trackRateDegS: 30,
-        acquireTimeS: 1.6,
-        reactionTimeS: 10,
-        surpriseDelayS: 3.0,
-        mounts: 2,
-      },
-    ],
-  },
-  'ship-ondatra': {
-    shipClass: 'Ondatra-class Beach Landing Craft (Proj. 1176)',
-    summary: 'Unarmed beaching LCM (small arms / MANPADS only)',
-    batteries: [],
-  },
-  'ship-balzam': {
-    shipClass: 'Balzam-class SIGINT AGI (Proj. 1826)',
-    summary: '1x6 30mm AK-630 CIWS self-defense mount',
-    batteries: [
-      { ...AK_630, mounts: 1 },
-    ],
-  },
-  'ship-chilikin': {
-    shipClass: 'Boris Chilikin-class Oiler (Proj. 1559V)',
-    summary: 'Unarmed fleet replenishment oiler (1986 configuration)',
-    batteries: [],
-  },
-  'ship-roro': {
-    shipClass: 'Mobilized MMP Arctic Ro-Ro Transport',
-    summary: 'Unarmed merchant transport vessel',
-    batteries: [],
-  },
-};
+/** The gun that fires, as it stands on the ship's model: one on the side facing the target or on the centre line. Null for a ship without places. */
+export function gunOf(shipId: string, kind: NavalGunMountSpec['kind'], n: number, aimToStarboard: number): ShipMount | null {
+  const m = SHIP_MOUNTS[shipId];
+  const all = m && (kind === 'ciws' ? m.ciws ?? m.aagun : kind === 'autocannon' ? m.aagun ?? m.ciws ?? m.gun : m.gun ?? m.aagun);
+  if (!all) return null;
+  const bears = all.filter((g) => Math.abs(g[1]) < 1 || g[1] * aimToStarboard >= 0);
+  const from = bears.length > 0 ? bears : all;
+  return from[n % from.length]!;
+}
 
 export interface NavalProjectile {
   id: number;
@@ -498,6 +98,7 @@ export interface NavalProjectile {
   maxLifeS: number;
   /** Proximity burst distance for DP flak (0 for direct-impact autocannon/CIWS). */
   flakRadiusM: number;
+  shell?: WarheadSpec;
   damagePoints: number;
   /** Target ordnance ID if fired by CIWS against an incoming bomb/missile. */
   targetOrdnanceId?: string;
@@ -524,6 +125,7 @@ export interface NavalHitDetail {
   prevPos: Vec3;
   vel: Vec3;
   flakRadiusM: number;
+  shell?: WarheadSpec;
 }
 
 export interface AaaSpotReport {
@@ -1130,6 +732,7 @@ export class NavalGunSystem {
                   prevPos: { ...prevPos },
                   vel: { ...stepVel },
                   flakRadiusM: p.flakRadiusM,
+                  ...(p.shell ? { shell: p.shell } : {}),
                 };
                 if (lt.isPlayer) outcome.playerHits.push(detail);
                 else outcome.aiHits.push(detail);
@@ -1580,10 +1183,12 @@ export class NavalGunSystem {
           : (mountIdx % 2 === 0 ? 0.3 : -0.28) * shipLen;
         // The mounts on the side facing the target fire, never those that would shoot across their own deck.
         const side = !isShip || bat.kind !== 'ciws' ? 0 : (rt.aimDir.x * rightX + rt.aimDir.y * rightY >= 0 ? 1 : -1) * shipBeam * 0.42;
+        const gun = isShip ? gunOf(ship.type.id, bat.kind, mountIdx, rt.aimDir.x * rightX + rt.aimDir.y * rightY) : null;
+        const [ahead, toStarboard, up] = gun ?? [along, side, shipDeckH];
         const origin: Vec3 = {
-          x: ship.pos.x + fwdX * along + rightX * side,
-          y: ship.pos.y + fwdY * along + rightY * side,
-          z: ship.pos.z + shipDeckH,
+          x: ship.pos.x + fwdX * ahead + rightX * toStarboard,
+          y: ship.pos.y + fwdY * ahead + rightY * toStarboard,
+          z: ship.pos.z + up,
         };
 
         // Fire along actual physical barrel direction (preserving slew lag) with crossing/jink/ECM/weather error
@@ -1628,6 +1233,7 @@ export class NavalGunSystem {
           ageS: 0,
           maxLifeS: Math.max(0.4, maxLife),
           flakRadiusM: bat.flakRadiusM,
+          ...(bat.shell ? { shell: bat.shell } : {}),
           damagePoints: bat.damagePoints,
           targetOrdnanceId: targetOrdId,
         });

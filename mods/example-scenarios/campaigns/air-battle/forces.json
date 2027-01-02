@@ -1,0 +1,51 @@
+{
+  "fleet": null,
+  "supplyShips": null,
+  "sovietAir": {
+    "mig-23mld": {
+      "count": 10
+    },
+    "su-27s": {
+      "count": 6
+    },
+    "yak-38": {
+      "count": 0
+    },
+    "ka-27": {
+      "count": 0
+    },
+    "il-76md": {
+      "count": 0
+    },
+    "an-22": {
+      "count": 0
+    },
+    "an-12": {
+      "count": 0
+    },
+    "tu-95": {
+      "count": 4
+    },
+    "tu-22m3": {
+      "count": 4
+    },
+    "tu-16k": {
+      "count": 4
+    }
+  },
+  "airheadAir": {
+    "supplying": [],
+    "fighterOps": [
+      [
+        "mig-23mld",
+        4
+      ],
+      [
+        "su-27s",
+        2
+      ]
+    ],
+    "siege": [],
+    "fighterText": "MiG-23 and Su-27"
+  }
+}

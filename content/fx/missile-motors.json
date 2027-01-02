@@ -1,0 +1,10 @@
+{
+  "about": "How a missile's rocket motor looks: flame size (m), bright core (m), glow (life s, size m) and smoke trail. A weapon file names one under looks.motor. 'body' is the plain shape drawn when the missile has no model of its own. Lengths in metres, times in seconds.",
+  "surfaceToAir": { "motor": "heavy", "body": { "diameterM": 0.38, "lengthM": 5.2 } },
+  "motors": {
+    "heavy": { "flame": { "radiusM": 0.34, "lengthM": 5.8 }, "coreM": 2.4, "glow": { "lifeS": 0.14, "sizeM": 4.8 }, "trail": { "lifeS": 20, "widthM": 3.2, "growRate": 3.4, "sampleStepM": 5.5, "coastS": 16 }, "body": { "diameterM": 0.32, "lengthM": 4.4 } },
+    "medium": { "flame": { "radiusM": 0.22, "lengthM": 3.8 }, "coreM": 1.7, "glow": { "lifeS": 0.09, "sizeM": 3.2 }, "trail": { "lifeS": 14, "widthM": 2.2, "growRate": 2.8, "sampleStepM": 4.5, "coastS": 11 }, "body": { "diameterM": 0.24, "lengthM": 3.8 } },
+    "light": { "flame": { "radiusM": 0.14, "lengthM": 2.5 }, "coreM": 1.25, "glow": { "lifeS": 0.09, "sizeM": 2.1 }, "trail": { "lifeS": 9, "widthM": 1.4, "growRate": 2.8, "sampleStepM": 4.5, "coastS": 11 } },
+    "light-smoky": { "flame": { "radiusM": 0.14, "lengthM": 2.5 }, "coreM": 1.25, "glow": { "lifeS": 0.09, "sizeM": 2.1 }, "trail": { "lifeS": 11.5, "widthM": 1.75, "growRate": 2.8, "sampleStepM": 4.5, "coastS": 11 } }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-0163",
+  "name": "Panamint Springs Airport",
+  "referencePoint": {
+    "lat": 36.338192,
+    "lon": -117.46775,
+    "elevationM": 589.0
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 560,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 36.337746,
+          "lon": -117.47082,
+          "xM": -218722.1,
+          "yM": 14030.7,
+          "elevationM": 606.0
+        },
+        {
+          "id": "25",
+          "lat": 36.338638,
+          "lon": -117.464679,
+          "xM": -218168.5,
+          "yM": 14115.9,
+          "elevationM": 572.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

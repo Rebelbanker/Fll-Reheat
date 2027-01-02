@@ -23,6 +23,7 @@
     },
     "missiles": 2,
     "missileWeaponId": "red-top",
+    "campaignMissileWeaponId": "aim-9l",
     "bvrMissiles": 0,
     "gunRounds": 240,
     "gunMuzzleMs": 790,

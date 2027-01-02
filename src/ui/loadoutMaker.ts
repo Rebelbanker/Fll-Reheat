@@ -12,6 +12,10 @@ import {
   STATION_DRAG_INTERFERENCE,
   allowedRackCountsFor,
   maxRackCountFor,
+  rackCountUpTo,
+  rackFor,
+  stationAccepts,
+  weaponTag,
   resolveLoadout,
   storesEffect,
   type AircraftSpec,
@@ -62,25 +66,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
   }
   for (const c of children) if (c) node.append(c);
   return node;
-}
-
-function shortWeaponTag(w: WeaponSpec): string {
-  const id = w.id;
-  if (id === 'sea-eagle') return 'SEA EAG';
-  if (id === 'alarm') return 'ALARM';
-  if (id === 'paveway-ii-1000') return 'GBU-16';
-  if (id === 'agm-65d') return 'MAV-D';
-  if (id === 'bl755') return 'BL755';
-  if (id === 'jp233') return 'JP233';
-  if (id === 'mc-1000') return '1000lb';
-  if (id === 'mc-1000-ret') return '1000R';
-  if (id === 'skyflash') return 'SKYFL';
-  if (id === 'aim-9l') return 'AIM-9L';
-  if (id === 'red-top') return 'REDTOP';
-  if (id === 'tiald') return 'TIALD';
-  if (id === 'sky-shadow') return 'ECM';
-  if (id === 'pave-spike') return 'SPIKE';
-  return w.name.slice(0, 7).toUpperCase();
 }
 
 function kindLabel(kind: StationSpec['kind']): string {
@@ -309,7 +294,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     const w = weaponId ? weapons.get(weaponId) : null;
     const prev = slotMap.get(stationId);
     const desiredCount = requestedCount ?? (prev && prev.weapon === weaponId ? prev.count : 1);
-    const clampedCount = st && w ? Math.max(1, Math.min(desiredCount, maxRackCountFor(st, w))) : 1;
+    const clampedCount = st && w ? rackCountUpTo(st, w, desiredCount) : 1;
 
     if (weaponId) slotMap.set(stationId, { weapon: weaponId, count: clampedCount });
     else slotMap.delete(stationId);
@@ -319,8 +304,8 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
       if (mirror) {
         // Don't force-mirror asymmetric targeting/ECM pods (e.g. TIALD + Sky Shadow on cheek stations) unless clearing
         if (!weaponId || (w && w.class !== 'pod')) {
-          if (weaponId && w && w.carriage.stations.includes(mirror.kind) && w.physical.massKg <= mirror.maxKg) {
-            const mirrorCount = Math.max(1, Math.min(clampedCount, maxRackCountFor(mirror, w)));
+          if (weaponId && w && stationAccepts(mirror, w)) {
+            const mirrorCount = rackCountUpTo(mirror, w, clampedCount);
             slotMap.set(mirror.id, { weapon: weaponId, count: mirrorCount });
           } else if (!weaponId) {
             slotMap.delete(mirror.id);
@@ -384,14 +369,14 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
       const count = entry?.count ?? 1;
       const isSel = st.id === selectedStationId;
       const tag = w
-        ? (count > 1 ? `${count}× ${shortWeaponTag(w)}` : shortWeaponTag(w))
+        ? (count > 1 ? `${count}× ${weaponTag(w)}` : weaponTag(w))
         : (st.kind === 'bay' && auxActive ? 'AUX' : '—');
       const cls = `lm-node kind-${st.kind}${w ? ' loaded' : ''}${count > 1 ? ' mer' : ''}${isSel ? ' sel' : ''}`;
       const btn = el('button', {
         type: 'button',
         class: cls,
         style: `left:${leftPct.toFixed(1)}%;top:${topPct.toFixed(1)}%;`,
-        title: `${st.name} (${w ? (count > 1 ? `${count}× ${w.name} (${count >= 4 ? 'BRU-3/A MER' : 'TER'})` : w.name) : 'Empty'})`,
+        title: `${st.name} (${w ? (count > 1 ? `${count}× ${w.name} (${rackFor(st, w, count)?.name ?? 'rack'})` : w.name) : 'Empty'})`,
       }, tag);
       btn.addEventListener('click', () => {
         selectedStationId = st.id;
@@ -415,13 +400,14 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     const curCount = curEntry?.count ?? 1;
     const curWpn = curWid ? weapons.get(curWid) ?? null : null;
     const mirror = findMirrorStation(spec, st.id);
-    const compat = compatibleWeaponsForStation(st, weapons, 'nato');
+    const compat = compatibleWeaponsForStation(st, weapons, 'nato').filter((w) => stationAccepts(st, w));
 
     // Count how many of each weapon are already loaded across the committed flight (#1 + #2 if wingman active)
+    const stockOf = (id: string): string => weapons.get(id)?.supply?.pool ?? id;
     const usedCounts = new Map<string, number>();
     const addCounts = (map: ReadonlyMap<string, { weapon: string; count: number }>) => {
       for (const entry of map.values()) {
-        const bucket = entry.weapon === 'mc-1000-ret' ? 'mc-1000' : entry.weapon;
+        const bucket = stockOf(entry.weapon);
         usedCounts.set(bucket, (usedCounts.get(bucket) ?? 0) + entry.count);
       }
     };
@@ -429,7 +415,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     if (wingmanEnabled) addCounts(wingSlotMap);
 
     const merCapNote = (st.merMaxCount ?? 1) > 1
-      ? ` · BRU-3/A MER up to ${st.merMaxCount}× (${st.merMaxKg ?? st.maxKg} kg)`
+      ? ` · rack for up to ${st.merMaxCount}× (${st.merMaxKg ?? st.maxKg} kg)`
       : '';
     const shipTag = wingmanEnabled ? `${activeShip === 'wingman' ? 'WINGMAN #2' : 'LEAD #1'} · ` : '';
     const head = el('div', { class: 'lm-pick-head' },
@@ -444,9 +430,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
       if (rackChoices.length > 1) {
         const rackLabel = (n: number): string => {
           if (n === 1) return '1× Single';
-          if (n === 2) return '2× Twin';
-          if (n === 3) return '3× TER';
-          return `${n}× MER`;
+          return n === 2 ? '2× Twin' : `${n}× ${rackFor(st, curWpn, n)?.label ?? 'rack'}`;
         };
         const preview = storesEffect(
           resolveLoadout(makeCustomLoadoutSpec([{ station: st.id, weapon: curWpn.id, count: curCount }]), [st], weapons),
@@ -468,7 +452,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
         merBar = el('div', { class: 'lm-mer-bar' },
           el('div', { class: 'lm-mer-top' },
             el('span', { class: 'lm-mer-lbl' }, 'F-111 RACK:'),
-            el('span', { class: 'lm-mer-stat' }, `${Math.round(preview.massKg)} kg · +${preview.dragAreaM2.toFixed(2)} m²`)),
+            el('span', { class: 'lm-mer-stat' }, `${Math.round(preview.massKg)} kg · +${preview.dragAreaM2.toFixed(2)} m² drag · +${preview.rcsM2.toFixed(1)} m² RCS`)),
           el('div', { class: 'lm-mer-pills' }, ...pills));
       }
     }
@@ -483,7 +467,7 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
 
     const wpnButtons = compat.map((w) => {
       const stock = depotCountForWeapon(dep, w.id);
-      const bucket = w.id === 'mc-1000-ret' ? 'mc-1000' : w.id;
+      const bucket = stockOf(w.id);
       const used = usedCounts.get(bucket) ?? 0;
       const outOfStock = stock !== null && stock - used <= 0 && curWid !== w.id;
       const stockTxt = stock === null
@@ -525,10 +509,12 @@ export function createLoadoutMakerWidget(opts: LoadoutMakerOptions): LoadoutMake
     const auxSub = s.bayAuxFuelKg > 0 ? `Total ${s.totalFuelKg.toLocaleString('en-US')} kg (empty bay)` : `Bay armed (${s.totalFuelKg.toLocaleString('en-US')} kg fuel)`;
 
     const dragTone = s.externalDragM2 <= 0.12 ? '#7dff8e' : s.externalDragM2 <= 0.55 ? '#ffd24a' : '#ff8a65';
+    const rcsTone = s.loadedFrontalRcsM2 <= s.cleanFrontalRcsM2 * 1.4 ? '#7dff8e' : s.loadedFrontalRcsM2 <= 10 ? '#ffd24a' : '#ff8a65';
 
     perfStrip.replaceChildren(
       kpi('GROSS WEIGHT', `${(s.grossWeightKg / 1000).toFixed(1)} t`, `Stores ${Math.round(s.effect.massKg)} kg (${s.internalCount} int / ${s.externalCount} ext)`),
       kpi('AERO DRAG PENALTY', `+${s.externalDragM2.toFixed(2)} m²`, `Internal bay: 0.00 m² · Max M${s.maxDashMach.toFixed(2)}`, dragTone),
+      kpi('RADAR RCS (X-BAND)', `${s.loadedFrontalRcsM2.toFixed(1)} m²`, `Clean ${s.cleanFrontalRcsM2.toFixed(1)} · SAM ${s.loadedVentralRcsM2.toFixed(1)} · ×${s.radarRangeFactor.toFixed(2)} det`, rcsTone),
       kpi('DRY SUPERCRUISE', scVal, scSub, scTone),
       kpi('BAY AUX FUEL', auxVal, auxSub, auxTone),
     );

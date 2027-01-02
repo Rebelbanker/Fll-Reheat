@@ -11,6 +11,8 @@ export interface TakeoffPilotOptions {
   rotateSpeedMs?: number;
   /** Pitch attitude to hold after rotation (degrees). */
   climbPitchDeg?: number;
+  /** Above this height (m) the nose comes down to gather speed. */
+  levelOffAglM?: number;
   /** Raise the gear above this height above ground (m). */
   gearUpAglM?: number;
   /** Take the flaps up above this calibrated airspeed (m/s). */
@@ -78,13 +80,14 @@ export function makeTakeoffPilot(
     }
 
     // Rotate at the rotation speed, then hold a pitch attitude.
-    if (!rotating && d.cas >= vr && d.weightOnWheels) {
+    // A light jet can leave the ground before that speed: it needs its hands on the stick just the same.
+    if (!rotating && (d.weightOnWheels ? d.cas >= vr : d.altitudeAgl > 4.5 && d.cas > vr * 0.7)) {
       rotating = true;
       log.rotateTime = s.time;
       log.rotateSpeedMs = d.cas;
     }
     if (rotating) {
-      const target = d.weightOnWheels ? climbPitch : climbPitch * (d.altitudeAgl > 300 ? 0.7 : 1);
+      const target = d.weightOnWheels ? climbPitch : climbPitch * (d.altitudeAgl > (opts.levelOffAglM ?? Infinity) ? 0.35 : d.altitudeAgl > 300 ? 0.7 : 1);
       input.pitch = clamp((target - d.pitch) * 2.0 - s.omega.y * 0.4, -0.6, 0.7);
     }
 

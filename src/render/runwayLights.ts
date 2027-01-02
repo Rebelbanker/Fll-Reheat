@@ -14,31 +14,6 @@ export const LIGHT_FULL_M = 6000;
 export const LIGHT_HAZE_REACH = 1.6;
 export const LIGHT_CUTOFF = 0.02;
 
-export function lightGlow(rangeM: number): number {
-  return Math.min(1, LIGHT_FULL_M / Math.max(rangeM, 1));
-}
-
-export function lightHazeTransmission(rangeM: number, fogDensity: number): number {
-  const x = (fogDensity * Math.max(rangeM, 0)) / LIGHT_HAZE_REACH;
-  return Math.exp(-x * x);
-}
-
-export function lightIntensity(rangeM: number, fogDensity: number): number {
-  return lightGlow(rangeM) * lightHazeTransmission(rangeM, fogDensity);
-}
-
-export function lightRangeM(fogDensity: number): number {
-  let lo = 1;
-  let hi = 400000;
-  if (lightIntensity(hi, fogDensity) >= LIGHT_CUTOFF) return hi;
-  for (let i = 0; i < 40; i++) {
-    const mid = 0.5 * (lo + hi);
-    if (lightIntensity(mid, fogDensity) >= LIGHT_CUTOFF) lo = mid;
-    else hi = mid;
-  }
-  return lo;
-}
-
 export const LIGHT_COLOURS = {
   edge: new Color('#fff3d0'),
   green: new Color('#31ff6a'),

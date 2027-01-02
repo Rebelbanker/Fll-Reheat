@@ -577,6 +577,7 @@ export function evaluateShipRadar(
       gearDown: target.gearDown,
       bayOpen: target.bayOpen,
       storesM2: target.storesRcsM2,
+      storesProfile: target.storesRcs,
     });
     // Search radars integrate multiple pulses per dwell, smoothing Swerling flicker slightly
     const flicker = rcsFlicker(toRadarBody, rSig.flickerCorrelationDeg, target.seed);
@@ -704,6 +705,9 @@ export class NavalRadarNetwork {
   readonly tracks = new Map<string, NavalGciTrack>();
   /** Latest confirmed per-radar branch-tagged detections for SovietIads relay ingestion. */
   readonly lastConfirmedReports: RadarRawDetection[] = [];
+  /** Scans made so far. Whatever adds its own tracks after a scan (the MiG-31 relay) needs to run once per scan, not once per step. */
+  scans = 0;
+
   playerStatus: PlayerNavalRadarStatus = {
     detected: false,
     tracked: false,
@@ -778,6 +782,7 @@ export class NavalRadarNetwork {
     const sweepDt = this.initialized ? Math.max(dt, this.scanAccumS) : SCAN_STEP_S;
     this.initialized = true;
     this.scanAccumS = 0;
+    this.scans++;
     this.lastConfirmedReports.length = 0;
 
     // Collect living Soviet warships & ground EWR/TAR units with active air-search radars

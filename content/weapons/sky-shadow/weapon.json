@@ -25,6 +25,9 @@
     "daylightOnly": false,
     "ecmDb": 9
   },
+  "labels": {"tag": "ECM", "call": "Sky Shadow"},
+  "side": "nato",
+  "looks": {"model": "sky-shadow.glb", "shape": "jammer-pod"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "inServiceYear"],

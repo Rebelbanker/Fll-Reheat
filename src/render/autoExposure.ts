@@ -1,6 +1,6 @@
 import { DataTexture, HalfFloatType, LinearFilter, NoBlending, RGBAFormat, UnsignedByteType, Vector2, type Texture } from 'three';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
-import { clamp, dot, exp, exp2, float, Fn, log2, max, min, mix, pow, select, step, texture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
+import { clamp, dot, exp, exp2, float, Fn, log2, max, min, mix, pow, select, step, uniformTexture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 
 // Eye adaptation (Build G1, "smaller items").
@@ -43,9 +43,9 @@ export class AutoExposure {
   private readonly gains: RenderTarget[];
   private flip = 0;
   private snap = true;
-  private readonly tScene = texture(DUMMY);
-  private readonly tGrid = texture(DUMMY);
-  private readonly tPrev = texture(DUMMY);
+  private readonly tScene = uniformTexture(DUMMY);
+  private readonly tGrid = uniformTexture(DUMMY);
+  private readonly tPrev = uniformTexture(DUMMY);
   private readonly uBase = uniform(1);
   private readonly uDt = uniform(0.016);
   private readonly uSnap = uniform(1);

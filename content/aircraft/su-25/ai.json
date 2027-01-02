@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "cas": {
+    "passes": 4,
+    "attackSpeedMs": 165,
+    "ingressAltM": 520,
+    "runInDistM": 5000,
+    "releaseMinM": 750,
+    "releaseMaxM": 1850,
+    "maxTurnDegS": 16,
+    "burstDurS": 1.4,
+    "fireIntervalS": 0.1,
+    "dispersionMrad": 11,
+    "rockets": { "weapon": "s-8", "count": 28, "speedMs": 620 },
+    "gun": { "type": "gsh-30-2", "rounds": 250, "roundsPerPulse": 8, "muzzleMs": 860 },
+    "defaultFor": "fixed-wing"
+  },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "How a Frogfoot attacks: shallow dives with S-8 rockets and its gun." }
+  ]
+}

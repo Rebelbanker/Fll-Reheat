@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "azp-23",
+  "name": "AZP-23 Shilka",
+  "caliberMm": 23,
+  "antiAir": {
+    "kind": "autocannon",
+    "muzzleVelMs": 970,
+    "maxRangeM": 2600,
+    "minRangeM": 120,
+    "maxAltM": 2000,
+    "radarGuided": true,
+    "salvoIntervalS": 0.085,
+    "burstDurationS": 2,
+    "cooldownS": 2.4,
+    "spreadRad": 0.017,
+    "flakRadiusM": 0,
+    "antiOrdnance": false,
+    "damagePoints": 6,
+    "maxSlewDegS": 60,
+    "trackRateDegS": 34,
+    "reactionTimeS": 20,
+    "acquireTimeS": 1.5,
+    "surpriseDelayS": 3.5
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. The Shilka's four barrels with the 1RL33 Gun Dish radar."
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "NV98",
+  "name": "Caas Airport",
+  "referencePoint": {
+    "lat": 36.150348,
+    "lon": -115.899676,
+    "elevationM": 853.0
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 15.0,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 447,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 36.150351,
+          "lon": -115.902159,
+          "xM": -78099.6,
+          "yM": -9165.5,
+          "elevationM": 845.4
+        },
+        {
+          "id": "26",
+          "lat": 36.150344,
+          "lon": -115.897192,
+          "xM": -77652.6,
+          "yM": -9170.3,
+          "elevationM": 860.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -13,12 +13,8 @@ import { freeBytes, inflateInto, type BlobSource } from '../world/blobs';
 
 /** The 12 base layer names the shader expects (index = layer number). Names match `layer` in tools/assets/register.json. */
 export const MATERIAL_LAYERS = ['basalt', 'black-sand', 'cliff', 'grass', 'gravel', 'heath', 'moss-lava', 'snow', 'ice', 'wetland', 'farmland', 'pahoehoe'] as const;
-export type MaterialLayerName = (typeof MATERIAL_LAYERS)[number];
-export const MATERIAL_LAYER_COUNT = MATERIAL_LAYERS.length;
-
 /** Optional secondary variant layers packed into the same DataArrayTexture (0 extra WebGPU samplers). */
 export const MATERIAL_VARIANT_LAYERS = ['basalt-v2', 'moss-lava-v2', 'pahoehoe-v2', 'heath-v2', 'grass-v2', 'snow-v2'] as const;
-export type MaterialVariantName = (typeof MATERIAL_VARIANT_LAYERS)[number];
 export const ALL_MATERIAL_SLOTS = [...MATERIAL_LAYERS, ...MATERIAL_VARIANT_LAYERS] as const;
 export const MATERIAL_SLOT_COUNT = ALL_MATERIAL_SLOTS.length;
 

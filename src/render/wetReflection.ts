@@ -94,6 +94,3 @@ export const wetGroundReflection = Fn(([relIn, nIn, mirrorIn]: [TslVal, TslVal, 
   });
   return out;
 });
-
-/** Camera-relative position helper for materials that have a world position node. */
-export const relToCamera = (worldPos: TslVal): TslVal => worldPos.sub(cameraPosition);

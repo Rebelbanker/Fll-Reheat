@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6726",
+  "name": "Cedar Pipeline Ranch Airport",
+  "referencePoint": {
+    "lat": 37.727341,
+    "lon": -116.163476,
+    "elevationM": 1752.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1550,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 37.723773,
+          "lon": -116.161813,
+          "xM": -99411.3,
+          "yM": 165682.9,
+          "elevationM": 1750.7
+        },
+        {
+          "id": "20",
+          "lat": 37.73564,
+          "lon": -116.152553,
+          "xM": -98579.4,
+          "yM": 166990.5,
+          "elevationM": 1735.5
+        }
+      ]
+    },
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1481,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 37.725633,
+          "lon": -116.178128,
+          "xM": -100847.3,
+          "yM": 165906.5,
+          "elevationM": 1774.9
+        },
+        {
+          "id": "26",
+          "lat": 37.724318,
+          "lon": -116.161407,
+          "xM": -99374.9,
+          "yM": 165743.0,
+          "elevationM": 1748.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

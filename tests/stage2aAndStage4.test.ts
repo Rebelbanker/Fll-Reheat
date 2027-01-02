@@ -11,6 +11,7 @@ import {
   SIM_DT,
   WingmanDirector,
   computeBingoJokerKg,
+  homeTrip,
   createAiLandingState,
   flatRunwayWorld,
   flatWorld,
@@ -22,6 +23,7 @@ import {
   trimThrottle,
   type AiRunwayRef,
   type BattleEnvironment,
+  scriptedBurnKgS, scriptedTripHome,
 } from '../src/sim';
 import { wingmanKit } from './wingmanKit';
 
@@ -89,6 +91,13 @@ describe('Stage 2a & Stage 4 — Airfield Ops, QRA, Seeded Patrols, AWACS & Fuel
     const farEst = computeBingoJokerKg(tsr2, { x: 420_000, y: 100_000, z: 3_000 }, cap * 0.8, cap, 0, [bikfRef], 'BIKF');
     expect(farEst.bingoKg).toBeGreaterThan(closeEst.bingoKg);
     expect(farEst.jokerKg).toBeGreaterThan(farEst.bingoKg);
+    // AI fighters: a long way home is flown higher and needs more fuel, and never more than the tanks hold.
+    const ltg = aircraftById('lightning-f6');
+    const near = homeTrip(ltg, 40_000, 3_000);
+    const far = homeTrip(ltg, 250_000, 3_000);
+    expect(far.fuelKg).toBeGreaterThan(near.fuelKg);
+    expect(far.altM).toBeGreaterThan(near.altM);
+    expect(far.fuelKg).toBeLessThan(ltg.mass.fuelCapacityKg * 0.6);
 
     const world = flatWorld();
     const { effect } = loadoutEffect(tsr2, 'clean', weapons);
@@ -164,5 +173,32 @@ describe('Stage 2a & Stage 4 — Airfield Ops, QRA, Seeded Patrols, AWACS & Fuel
       friendlyLandingFields: [{ id: 'BIKF', name: 'Keflavík', x: 0, y: 0 }],
     });
     expect(deb.destroyedAirIds).not.toContain('mig-29');
+  });
+
+  it('7. Helicopters, attack jets and bombers burn fuel: low on fuel they go home and land, and slowly or high up they burn less', () => {
+    const tsr2 = aircraftById('tsr2');
+    const bieg = { ...bikfRef, faction: 'soviet' as const };
+    const mid = { x: (bikfRw.ends[0].xM + bikfRw.ends[1].xM) / 2, y: (bikfRw.ends[0].yM + bikfRw.ends[1].yM) / 2 };
+    const player = startAirborne(tsr2, flatWorld(), { x: mid.x + 4_000, y: mid.y, altitudeMslM: 4_000, headingRad: 0, speedMs: 240, fuelKg: 9_000, throttle: 0.7 });
+    const eng = new Engagement({
+      env: FLAT_ENV, player: player.state, playerSignatures: tsr2.signatures ?? null, playerStoresRcsM2: 0, stores: [], groundAt: () => 0,
+      playerAircraftId: 'tsr2', runways: [bieg], hostileWeapons: weapons, hostilitiesOpen: true,
+    });
+    const send = (id: string, kt: number, km: number, casRole: 'gunship' | 'fixed-wing') => eng.addTarget(
+      targetDataFromAircraft(aircraftById(id), kt, id),
+      { px: mid.x + km * 1000, py: mid.y, headingRad: 1, legM: 10_000, turnRadiusM: 3_000, z: 500, right: true }, 0, 'red', { casRole, initialFuelFrac: 0.2 },
+    );
+    const flights = [send('mi-24v', 120, 20, 'gunship'), send('su-25', 300, 60, 'fixed-wing')];
+    const home = (t: (typeof flights)[number]) => t.baseTraffic?.phase === 'turnaround';
+    for (let i = 0; i < 1800 / 0.05 && !flights.every(home); i++) eng.step(0.05);
+    for (const t of flights) {
+      expect(home(t)).toBe(true);
+      expect(t.tanks!.fuelKg).toBeGreaterThan(0);
+    }
+    const hind = aircraftById('mi-24v');
+    const burn = (speedMs: number) => scriptedBurnKgS(hind, 1_000, { altM: 300, speedMs, power: 0.8, reheat: 0, loaded: false });
+    expect(burn(40)).toBeLessThan(burn(0));
+    expect(burn(40)).toBeLessThan(burn(80));
+    expect(scriptedTripHome(aircraftById('tu-95'), null, 5_000, 0).fuelKg).toBeLessThan(84_000 * 0.5);
   });
 });

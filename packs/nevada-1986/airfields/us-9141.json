@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "US-9141",
+  "name": "Charleston View Airport",
+  "referencePoint": {
+    "lat": 35.968548,
+    "lon": -115.854942,
+    "elevationM": 822.6
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "04/22",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1625,
+      "ends": [
+        {
+          "id": "04",
+          "lat": 35.963762,
+          "lon": -115.863645,
+          "xM": -74810.4,
+          "yM": -29899.5,
+          "elevationM": 814.9
+        },
+        {
+          "id": "22",
+          "lat": 35.97304,
+          "lon": -115.849704,
+          "xM": -73544.2,
+          "yM": -28880.7,
+          "elevationM": 827.8
+        }
+      ]
+    },
+    {
+      "id": "12/30",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1197,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 35.972496,
+          "lon": -115.857915,
+          "xM": -74285.3,
+          "yM": -28934.8,
+          "elevationM": 821.0
+        },
+        {
+          "id": "30",
+          "lat": 35.964895,
+          "lon": -115.848502,
+          "xM": -73443.4,
+          "yM": -29785.3,
+          "elevationM": 827.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

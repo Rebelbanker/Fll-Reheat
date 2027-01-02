@@ -187,21 +187,11 @@ export class SectionTimes {
  * same command buffer finished), which made plain end - start add up to many times the frame on the M2 Max (2026-12-13
  * run). Pairs with an end before the start are skipped.
  */
-export function sumSections(records: readonly (readonly [offset: number, section: PerfSection])[], times: ArrayLike<bigint>): Map<PerfSection, number> {
-  const pairs: { start: bigint; end: bigint; section: PerfSection }[] = [];
-  for (const [offset, section] of records) {
-    const start = times[offset];
-    const end = times[offset + 1];
-    if (start === undefined || end === undefined || end < start) continue;
-    pairs.push({ start, end, section });
-  }
-  pairs.sort((x, y) => (x.end < y.end ? -1 : x.end > y.end ? 1 : 0));
+export function sumSections(pieces: readonly { section: PerfSection; start: number; end: number }[]): Map<PerfSection, number> {
   const out = new Map<PerfSection, number>();
-  let prevEnd = 0n;
-  for (const p of pairs) {
-    const from = p.start > prevEnd ? p.start : prevEnd;
-    const ns = p.end > from ? p.end - from : 0n;
-    out.set(p.section, (out.get(p.section) ?? 0) + Number(ns) / 1e6);
+  let prevEnd = 0;
+  for (const p of pieces.filter((q) => q.end >= q.start).sort((x, y) => x.end - y.end)) {
+    out.set(p.section, (out.get(p.section) ?? 0) + Math.max(p.end - Math.max(p.start, prevEnd), 0));
     prevEnd = p.end;
   }
   return out;

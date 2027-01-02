@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { aircraftLibrary, aircraftModelUrl } from '../../src/data/aircraft';
 import { expansionFighterById } from '../../src/data/expansionCatalog';
 import { weaponLibrary } from '../../src/data/weapons';
-import { fighterAiSpecFor } from '../../src/sim';
+import { fighterAiSpecFor, rcsAt, resolveLoadout, storesEffect, ZERO_STORES_RCS } from '../../src/sim';
 import { summarise, sustainedTurn } from './perf';
 
 // Modular aircraft & flight-model audit script.
@@ -65,6 +65,7 @@ function main(): void {
     if (!hasAv) issues.push('missing avionics.json');
     if (!spec.visual?.procedural && !hasGlb) issues.push('missing visual.procedural or .glb');
     if (!spec.signatures) issues.push('missing signatures');
+    if (!spec.signatures?.radar?.shaping) issues.push('missing signatures.radar.shaping');
     if (!spec.damage) issues.push('missing damage');
     if (isCombat && (!hasLo || (spec.loadouts?.length ?? 0) === 0 || (spec.stations?.length ?? 0) === 0)) {
       issues.push('missing loadouts.json/stations');
@@ -144,6 +145,44 @@ function main(): void {
         `| ${id} | ${Math.round(sum.lowMaxKt)} / ${sum.lowMaxMach.toFixed(2)} | ${Math.round(sum.lowDryKt)} | ${sum.highMaxMach.toFixed(2)} / ${refM} | ${Math.round(sum.climbMs)} | ${sum.sustainedDegS.toFixed(1)} / ${refStrSl} | ${strMid.degS.toFixed(1)} / ${refStrMid} | ${Math.round(sum.rangeHighKm)} |`,
       );
     }
+  }
+
+  // RCS & Loadout Signature summary
+  console.log('\n### 3D Multi-Band Radar Cross Section (X / VHF Band, Clean vs Heaviest Loadout)\n');
+  console.log('| ID | Shaping | Clean Nose X | Beam X | VHF Nose | Heaviest Loadout | Loaded Nose | Ventral SAM | ×Det |');
+  console.log('|---|---|---|---|---|---|---|---|---|');
+  const dirNose = { x: 1, y: 0, z: 0 };
+  const dirVentral = { x: 0.707, y: 0.383, z: 0.591 };
+  const dirBeam = { x: 0, y: 1, z: 0 };
+  for (const id of targetIds) {
+    const spec = lib.get(id);
+    if (!spec?.signatures?.radar) continue;
+    const rad = spec.signatures.radar;
+    const sh = rad.shaping;
+    const cleanNose = rcsAt(rad, 'x', dirNose, { gearDown: 0, bayOpen: 0, storesM2: 0, storesProfile: ZERO_STORES_RCS });
+    const cleanBeam = rcsAt(rad, 'x', dirBeam, { gearDown: 0, bayOpen: 0, storesM2: 0, storesProfile: ZERO_STORES_RCS });
+    const cleanVhf = rcsAt(rad, 'vhf', dirNose, { gearDown: 0, bayOpen: 0, storesM2: 0, storesProfile: ZERO_STORES_RCS });
+
+    let worstName = '-';
+    let worstNose = cleanNose;
+    let worstSam = rcsAt(rad, 'x', dirVentral, { gearDown: 0, bayOpen: 0, storesM2: 0, storesProfile: ZERO_STORES_RCS });
+    if (spec.stations && spec.loadouts) {
+      for (const lo of spec.loadouts) {
+        const carried = resolveLoadout(lo, spec.stations, weapons);
+        const eff = storesEffect(carried, 0);
+        const nose = rcsAt(rad, 'x', dirNose, { gearDown: 0, bayOpen: 0, storesM2: eff.rcsM2, storesProfile: eff.rcsProfile });
+        if (nose > worstNose) {
+          worstNose = nose;
+          worstName = lo.id;
+          worstSam = rcsAt(rad, 'x', dirVentral, { gearDown: 0, bayOpen: 0, storesM2: eff.rcsM2, storesProfile: eff.rcsProfile });
+        }
+      }
+    }
+    const detFactor = cleanNose > 0 ? Math.pow(worstNose / cleanNose, 0.25) : 1;
+    const shapingLabel = sh ? `${sh.intake} / ${sh.leadingEdgeSweepDeg}°` : 'MISSING';
+    console.log(
+      `| ${id} | ${shapingLabel} | ${cleanNose.toFixed(2)} m² | ${cleanBeam.toFixed(1)} m² | ${cleanVhf.toFixed(2)} m² | ${worstName} | ${worstNose.toFixed(2)} m² | ${worstSam.toFixed(2)} m² | ×${detFactor.toFixed(2)} |`,
+    );
   }
 
   console.log(`\nAudit complete: ${targetIds.length} checked, ${failures} with issues.`);

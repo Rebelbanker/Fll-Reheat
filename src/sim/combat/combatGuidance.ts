@@ -5,6 +5,8 @@ import { angleBetween } from '../sensors/seeker';
 import { nearestPart, type DamageSpec, type DamageState } from './damage';
 import { pnCommand } from './missileFlight';
 import { isCivilShip, isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
+import { isSilentSam } from './samCatalog';
+import { weaponCall } from '../weapons';
 import { NAVAL_RADAR_SPECS } from './navalRadar';
 import { PLAYER, type CombatTarget, type MissileInFlight } from './engagementTypes';
 
@@ -49,7 +51,7 @@ export function updateAgMissileTarget(
         m.seeker.state.reason = 'cloud obscured';
         return live;
       }
-      if (isTargetObscuredBySmoke(live, ground) && R > 1_500) {
+      if (isTargetObscuredBySmoke(live, ground) && R > (m.weapon.employment?.smokeHoldRangeM ?? 1_500)) {
         m.seeker.state.mode = 'memory';
         m.seeker.state.reason = 'smoke obscured';
         return live;
@@ -58,13 +60,13 @@ export function updateAgMissileTarget(
     // BAe ALARM anti-radiation missile: when target radar blinks dark into EMCON, re-acquire an adjacent hot emitter or deploy parachute loiter
     if (m.weapon.class === 'agm-arm' && isGroundSuppressed?.(live.uid)) {
       let alt: GroundTarget | null = null;
-      let bestDist = 8_000;
+      let bestDist = m.weapon.profile?.antiRadiation?.reacquireM ?? 0;
       for (const g of ground) {
         if (g.destroyed || g.burning || g.type.faction === 'nato') continue;
         const isArmEmitter = g.type.kind === 'radar' || g.type.kind === 'sam'
           || (g.type.kind === 'ship' && !isCivilShip(g) && Boolean(NAVAL_RADAR_SPECS[g.type.id]));
         if (!isArmEmitter) continue;
-        if (g.type.id === 'sa-13-telar' || g.uid === live.uid || isGroundSuppressed(g.uid)) continue;
+        if (isSilentSam(g.type.id) || g.uid === live.uid || isGroundSuppressed(g.uid)) continue;
         const d = length(sub(g.pos, live.pos));
         if (d <= bestDist && inView(g)) {
           bestDist = d;
@@ -78,11 +80,11 @@ export function updateAgMissileTarget(
         m.guide.u = null;
         m.guide.omega = { x: 0, y: 0, z: 0 };
         m.seeker.state.mode = 'tracking';
-        m.seeker.state.reason = 'ALARM re-acquired emitter';
+        m.seeker.state.reason = `${weaponCall(m.weapon)} re-acquired emitter`;
         return alt;
       }
       m.seeker.state.mode = 'memory';
-      m.seeker.state.reason = 'ALARM loiter — emitter dark';
+      m.seeker.state.reason = `${weaponCall(m.weapon)} loiter — emitter dark`;
       m.groundTargetPos = { x: live.pos.x, y: live.pos.y, z: live.pos.z + Math.max(150, live.type.sizeM[2]) };
       return live;
     }
@@ -97,7 +99,7 @@ export function updateAgMissileTarget(
   if (m.weapon.class === 'ashm') {
     const vDir = normalize(m.st.vel);
     let best: GroundTarget | null = null;
-    let bestR = 22_000;
+    let bestR = m.weapon.profile?.seaSkim?.reacquireM ?? 0;
     for (const g of ground) {
       if (g.destroyed || g.type.kind !== 'ship' || g.type.faction === 'nato' || isCivilShip(g)) continue;
       const d = sub(g.pos, m.st.pos);
@@ -171,25 +173,27 @@ export function computeGuidanceCommand(opts: {
       const capped = latMag > maxLat ? scale(lat, maxLat / latMag) : lat;
       return { x: capped.x, y: capped.y, z: Math.max(capped.z, 9.81 - Math.max(0, -m.st.vel.z) * 0.45) };
     }
-    if (m.weapon.class === 'agm-arm') {
+    const home = m.weapon.profile?.antiRadiation;
+    if (m.weapon.class === 'agm-arm' && home) {
       const horiz = Math.hypot(aim.x - m.st.pos.x, aim.y - m.st.pos.y);
-      if (horiz > 10_000) {
+      if (horiz > home.loftBeyondM) {
         const ux = (aim.x - m.st.pos.x) / horiz;
         const uy = (aim.y - m.st.pos.y) / horiz;
         const stepAhead = Math.min(horiz, 12_000);
-        const loftZ = Math.min(5_200, Math.max(aim.z + 1_200, aim.z + (horiz - 10_000) * 0.14));
+        const loftZ = Math.min(home.loftMaxAltM, Math.max(aim.z + 1_200, aim.z + (horiz - home.loftBeyondM) * home.loftSlope));
         aim = { x: m.st.pos.x + ux * stepAhead, y: m.st.pos.y + uy * stepAhead, z: loftZ };
       }
     }
-    if (m.weapon.class === 'ashm') {
+    const skim = m.weapon.class === 'ashm' ? m.weapon.profile?.seaSkim : undefined;
+    if (skim) {
       const horiz = Math.hypot(aim.x - m.st.pos.x, aim.y - m.st.pos.y);
-      if (horiz > 2500) {
+      if (horiz > skim.terminalRangeM) {
         const ux = (aim.x - m.st.pos.x) / horiz;
         const uy = (aim.y - m.st.pos.y) / horiz;
         const gHere = groundAt(m.st.pos.x, m.st.pos.y);
         const gAhead1 = groundAt(m.st.pos.x + ux * 600, m.st.pos.y + uy * 600);
         const gAhead2 = groundAt(m.st.pos.x + ux * 1200, m.st.pos.y + uy * 1200);
-        const skimZ = Math.max(gHere, gAhead1, gAhead2, 0) + 22;
+        const skimZ = Math.max(gHere, gAhead1, gAhead2, 0) + skim.cruiseM;
         const stepAhead = Math.min(1100, horiz);
         aim = { x: m.st.pos.x + ux * stepAhead, y: m.st.pos.y + uy * stepAhead, z: skimZ };
       }
@@ -206,10 +210,10 @@ export function computeGuidanceCommand(opts: {
     const vDir = normalize(vel);
     const err = sub(u, scale(vDir, dot(u, vDir)));
     const cmd = add(pn, scale(err, 110));
-    if (m.weapon.class === 'ashm') {
+    if (skim) {
       const horizToTgt = Math.hypot(m.groundTargetPos.x - m.st.pos.x, m.groundTargetPos.y - m.st.pos.y);
       const groundHere = Math.max(groundAt(m.st.pos.x, m.st.pos.y), 0);
-      const floorZ = groundHere + (horizToTgt > 2500 ? 18 : 6.5);
+      const floorZ = groundHere + (horizToTgt > skim.terminalRangeM ? skim.floorM : skim.terminalFloorM);
       if (m.st.pos.z < floorZ + 6 || (m.st.pos.z < floorZ + 15 && m.st.vel.z < -2)) {
         const upNeed = Math.max(0, (floorZ - m.st.pos.z) * 4.5 - m.st.vel.z * 3.5) + 9.81;
         const horizMag = Math.hypot(cmd.x, cmd.y);

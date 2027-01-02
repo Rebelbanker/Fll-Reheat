@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "KBTY",
+  "name": "Beatty Airport",
+  "iata": "BTY",
+  "referencePoint": {
+    "lat": 36.861133,
+    "lon": -116.786412,
+    "elevationM": 952.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 18,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1711,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 36.868841,
+          "lon": -116.786416,
+          "xM": -156220.8,
+          "yM": 71633.9,
+          "elevationM": 963.0
+        },
+        {
+          "id": "34",
+          "lat": 36.853426,
+          "lon": -116.786408,
+          "xM": -156251.3,
+          "yM": 69923.4,
+          "elevationM": 942.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

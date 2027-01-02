@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "K0L9",
+  "name": "Echo Bay Airport",
+  "referencePoint": {
+    "lat": 36.311052,
+    "lon": -114.463867,
+    "elevationM": 459.5
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "06/24",
+      "widthM": 15.0,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1021,
+      "ends": [
+        {
+          "id": "06",
+          "lat": 36.310167,
+          "lon": -114.469445,
+          "xM": 50728.9,
+          "yM": 8366.7,
+          "elevationM": 466.3
+        },
+        {
+          "id": "24",
+          "lat": 36.311936,
+          "lon": -114.458288,
+          "xM": 51729.8,
+          "yM": 8568.9,
+          "elevationM": 452.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

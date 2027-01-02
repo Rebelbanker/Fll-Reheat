@@ -20,7 +20,7 @@ describe('weapon data files', () => {
     expect([...weapons.keys()].sort()).toEqual([
       'agm-65d', 'aim-7m', 'aim-9-rear-test', 'aim-9l', 'alarm', 'bl755', 'jp233', 'mc-1000', 'mc-1000-ret',
       'pave-spike', 'paveway-ii-1000', 'r-24r', 'r-27r', 'r-33', 'r-60m', 'r-73', 'red-top',
-      'sea-eagle', 'sky-shadow', 'skyflash', 'tiald',
+      's-8', 'sea-eagle', 'sky-shadow', 'skyflash', 'tiald',
     ]);
     const aim9 = weapons.get('aim-9l')!;
     expect(aim9.physical.massKg).toBe(85.3);

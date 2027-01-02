@@ -3,15 +3,7 @@
   "hasRwr": true,
   "gciRelayTracks": 10,
   "crewCount": 2,
-  "gun": {
-    "name": "23mm GSh-6-23",
-    "caliberMm": 23,
-    "maxRounds": 260,
-    "muzzleMs": 860,
-    "stepS": 0.03,
-    "roundsPerBurst": 4,
-    "damage": 34
-  },
+  "gun": { "type": "gsh-6-23", "maxRounds": 260 },
   "radar": {
     "name": "RP-31 Zaslon PESA",
     "rwrSymbol": "31",
@@ -43,7 +35,6 @@
     "menuTitle": "NAV · MIG-31 FOXHOUND (RP-31 ZASLON)",
     "radarName": "RP-31 Zaslon",
     "ecmName": "ECM",
-    "tialdLabel": "8TP",
     "hasBombBay": false,
     "primaryRole": "intercept",
     "rearVisualCapM": 8500

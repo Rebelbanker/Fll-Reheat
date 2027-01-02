@@ -478,31 +478,31 @@
           ],
           "m2": [
             [
-              63,
-              81.9,
-              138.6,
-              210,
-              113.4,
-              75.6,
-              69.3
+              46.4,
+              62.6,
+              119.2,
+              155,
+              116.8,
+              59.9,
+              42.8
             ],
             [
-              70,
-              91,
-              154,
-              210,
-              126,
-              84,
-              77
+              21.6,
+              49.6,
+              178.6,
+              262,
+              172.9,
+              43.1,
+              13.3
             ],
             [
-              77,
-              100.1,
-              169.4,
-              210,
-              138.6,
-              92.4,
-              84.7
+              48.2,
+              64,
+              119.8,
+              155,
+              116.8,
+              59.9,
+              42.8
             ]
           ]
         },
@@ -524,31 +524,31 @@
           ],
           "m2": [
             [
-              63,
-              81.9,
-              138.6,
-              210,
-              113.4,
-              75.6,
-              69.3
+              46.8,
+              64.3,
+              124.5,
+              162.6,
+              122.5,
+              62.4,
+              44.3
             ],
             [
-              70,
-              91,
-              154,
-              210,
-              126,
-              84,
-              77
+              19.5,
+              49.7,
+              186.3,
+              274.9,
+              181.3,
+              44.6,
+              13.1
             ],
             [
-              77,
-              100.1,
-              169.4,
-              210,
-              138.6,
-              92.4,
-              84.7
+              48.4,
+              65.5,
+              125,
+              162.6,
+              122.5,
+              62.4,
+              44.3
             ]
           ]
         },
@@ -570,38 +570,46 @@
           ],
           "m2": [
             [
-              63,
-              81.9,
-              138.6,
-              210,
-              113.4,
-              75.6,
-              69.3
+              53.9,
+              79.3,
+              164,
+              216.8,
+              162.1,
+              79.6,
+              54.6
             ],
             [
-              70,
-              91,
-              154,
-              210,
-              126,
-              84,
-              77
+              12.8,
+              56.8,
+              246.8,
+              368.6,
+              241.9,
+              55.9,
+              12.3
             ],
             [
-              77,
-              100.1,
-              169.4,
-              210,
-              138.6,
-              92.4,
-              84.7
+              54.6,
+              79.9,
+              164.2,
+              216.8,
+              162.1,
+              79.6,
+              54.6
             ]
           ]
         }
       ],
       "gearDownM2": 17.5,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "straight-duct",
+        "leadingEdgeSweepDeg": 25,
+        "canopy": "framed-bomber",
+        "fins": "single",
+        "skin": "metal",
+        "rotors": "none"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -1062,6 +1070,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): straight-duct, 25 deg LE sweep, framed-bomber canopy, single tail, X/S/VHF tables."
     }
   ]
 }

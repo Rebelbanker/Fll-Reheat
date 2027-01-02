@@ -3,13 +3,13 @@
 ## Mandatory Documentation Rule
 - **Update `ARCHITECTURE.md` on structural changes**: Whenever you add, remove, rename, or refactor modules, data schemas, campaign mechanics, rendering/audio pipelines, UI workflows, or verification tests, update `ARCHITECTURE.md` before finishing so it stays an accurate blueprint of the codebase. Skip reading or editing `ARCHITECTURE.md` for localized bug fixes, tuning, or copy/comment edits.
 - **Respect `DECISIONS.md` & `Aircraftmodel.md`**: Check `DECISIONS.md` before changing core architecture, historical force structure, airframe specs, or asset/licensing rules. Follow `Aircraftmodel.md` for all aircraft physics, `aircraft.json` fields, store drag/inertia math, and GLB fitting. Record any major new architectural or historical decision as an ADR.
-- **Use Project Workspace Skills**: Follow `.agents/skills/add-aircraft/SKILL.md`, `.agents/skills/add-expansion-pack/SKILL.md`, and `.agents/skills/visual-qa/SKILL.md` for those workflows.
+- **Use Project Workspace Skills**: Follow `.agents/skills/add-aircraft/SKILL.md`, `.agents/skills/add-campaign/SKILL.md`, and `.agents/skills/visual-qa/SKILL.md` for those workflows.
 
 ## Core Project Invariants
 - **Pure Simulation (`src/sim/`)**: Never import `three`, DOM/browser globals (`document`, `window`, `navigator`, `requestAnimationFrame`), `src/campaign/`, `src/render/`, or `src/ui/` inside `src/sim/`. Never call `Math.random()`, `Date.now()`, or `performance.now()` in `src/sim/` — use `Rng` (`src/sim/battle/rng.ts`). Keep `tests/architecture.test.ts` 100% green.
 - **Scenario & Expansion-Pack Architecture**:
   - In *Operation Northern Watch (Iceland 1986)*, RAF strike packages use **RAF TSR-2** (Strike & BAe ALARM SEAD) and **RAF BAC Lightning F.6** (High-Cover Escort).
-  - Keep package/campaign systems data-driven (`ScenarioPackageDoctrine` in `src/campaign/packages.ts`) so future theater expansion packs can plug in new theaters, squadrons, aircraft, and weapons cleanly.
+  - A campaign is data with a date (`content/campaigns/<id>/`, or a mod's `campaigns/<id>/`, ADR-122). Never ask for a campaign by its id in code: what differs is a field in its files. `isIceland` is only for what belongs to the ground of that map.
 - **Preserved Specs**: Keep TSR-2 `vmoKias: 900`, `fuelCapacityKg: 11500` (+ `2200` kg empty-bay aux tank), no aerial refueling tankers, zero copyrighted/unlicensed assets, and leave `src/input/keyboard.ts` untouched unless explicitly requested.
 - **Flyable aircraft (ADR-107)**: The TSR-2 is the only one for now. Never set `"flyable": true` in another `content/aircraft/<id>/aircraft.json` unless Alex has said the aircraft is complete and polished.
 - **Keep the test suite small (ADR-060)**: Alex cut it from 1,519 tests to 106 on 2026-12-23. New work adds at most two short tests, and only for something that would break the game unnoticed (a rule, a save, a flight or weapon result). Extend an existing file first. Do not test looks, tuning numbers, wording or one source file at a time, and do not bring removed tests back.

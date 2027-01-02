@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7199",
+  "name": "Frans Star Ranch Airport",
+  "referencePoint": {
+    "lat": 36.939488,
+    "lon": -116.725049,
+    "elevationM": 1047.0
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 809,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 36.936688,
+          "lon": -116.727956,
+          "xM": -150876.0,
+          "yM": 79069.8,
+          "elevationM": 1044.4
+        },
+        {
+          "id": "21",
+          "lat": 36.942288,
+          "lon": -116.722141,
+          "xM": -150347.1,
+          "yM": 79682.1,
+          "elevationM": 1049.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

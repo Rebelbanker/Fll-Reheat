@@ -1,7 +1,7 @@
 import { frontCrossings } from './bridges';
 import { frontPosition, routeProgressPctNear } from './state';
 import { campaignTempoById } from './theater';
-import { theaterPackById } from './theaterPacks';
+import { seaFront, airFront, frontDef, theaterPackById } from './theaterPacks';
 import type { AirfieldStatus, CampaignState, ComingBattery, GroundFormation, GroundFront, PersistentUnit } from './types';
 
 // Where and when Soviet missile batteries stand. A battery is flown or shipped in, driven to its site and set up, and every step takes time.
@@ -29,10 +29,10 @@ const inHours = (c: CampaignState, h: number): number => c.elapsedHours + Math.m
 const isMissileUnit = (u: PersistentUnit): boolean => u.typeId.startsWith('sa-') && !u.typeId.startsWith('sa-13');
 const liveBattery = (f: GroundFormation): boolean => f.faction === 'soviet' && f.kind === 'sam-battery' && f.units.some((u) => !u.destroyed && isMissileUnit(u));
 
-const SPOTS: ReadonlyArray<readonly [number, number]> = [[0, 0], [-110, 80], [95, 120], [-60, -140], [210, -90], [150, 30]];
+const SPOTS: ReadonlyArray<readonly [number, number]> = [[0, 0], [-110, 80], [95, 120], [-60, -140], [210, -90], [150, 30], [-190, -40], [40, 215]];
 /** Vehicles of a battery spread over a few hundred metres. */
-export const batteryUnits = (prefix: string, typeIds: ReadonlyArray<string>): PersistentUnit[] => typeIds.map((typeId, i) => {
-  const [dx, dy] = SPOTS[i % SPOTS.length]!;
+export const batteryUnits = (prefix: string, typeIds: ReadonlyArray<string>, firstSpot = 0): PersistentUnit[] => typeIds.map((typeId, i) => {
+  const [dx, dy] = SPOTS[(firstSpot + i) % SPOTS.length]!;
   return { uid: `${prefix}-${i + 1}`, typeId, dx, dy, headingDeg: 270, destroyed: false };
 });
 
@@ -46,19 +46,19 @@ const routeLengthM = (f: GroundFront): number => {
 export function orderAirlift(c: CampaignState, af: AirfieldStatus): void {
   if (af.id !== theaterPackById(c.packId).airheadBase || c.batteriesFlown !== undefined) return;
   c.batteriesFlown = 0;
-  (c.batteriesComing ??= []).push({ id: 'air-1', by: 'air', frontId: 'north', from: af.id, dueHour: inHours(c, AIRLIFT_H) });
+  (c.batteriesComing ??= []).push({ id: 'air-1', by: 'air', frontId: airFront(theaterPackById(c.packId)), from: af.id, dueHour: inHours(c, AIRLIFT_H) });
 }
 
 /** A supply ship has put its battery on the quay. */
 export function landShippedBattery(c: CampaignState, shipUid: string): void {
-  (c.batteriesComing ??= []).push({ id: `sea-${shipUid}`, by: 'sea', frontId: 'south', from: theaterPackById(c.packId).beachheadBase, dueHour: inHours(c, UNLOAD_H) });
+  (c.batteriesComing ??= []).push({ id: `sea-${shipUid}`, by: 'sea', frontId: seaFront(theaterPackById(c.packId)), from: theaterPackById(c.packId).beachheadBase, dueHour: inHours(c, UNLOAD_H) });
 }
 
 interface Site { x: number; y: number; name: string; driveM: number; airfieldId?: string; routePct?: number }
 
 /** The next place worth a battery: a held airfield without one, else the crossing or town nearest the front that the column has left well behind
  * and that can be reached in a day's drive. */
-export function chooseSite(c: CampaignState, frontId: 'north' | 'south', coming: ReadonlyArray<ComingBattery> = []): Site | null {
+export function chooseSite(c: CampaignState, frontId: string, coming: ReadonlyArray<ComingBattery> = []): Site | null {
   const front = c.fronts.find((f) => f.id === frontId);
   if (!front) return null;
   const pack = theaterPackById(c.packId);
@@ -68,14 +68,14 @@ export function chooseSite(c: CampaignState, frontId: 'north' | 'south', coming:
   const driveTo = (pct: number): number => (Math.max(0, pct) / 100) * lengthM;
 
   for (const af of c.airfields) {
-    if (af.owner !== 'soviet' || (af.id === pack.beachheadBase) !== (frontId === 'south') || !free(af.x, af.y, 12_000)) continue;
-    const own = af.id === (frontId === 'south' ? pack.beachheadBase : pack.airheadBase);
+    if (af.owner !== 'soviet' || (pack.fronts.find((f) => f.base === af.id && f.bySea)?.id ?? airFront(pack)) !== frontId || !free(af.x, af.y, 12_000)) continue;
+    const own = af.id === (frontDef(c, frontId).base);
     return { x: af.x - 1_800, y: af.y + 1_600, name: af.id, driveM: own ? 5_000 : driveTo(routeProgressPctNear(front.route, af.x, af.y)), airfieldId: af.id };
   }
   const lastPct = front.progressPct - (SITE_BEHIND_M / lengthM) * 100;
   const places = [
     ...frontCrossings(c, frontId).map((x) => ({ pct: x.startPct, name: `${x.site.river} bridge` })),
-    ...(c.packId === 'oslo-1986' ? front.route.map((p) => ({ pct: routeProgressPctNear(front.route, p.x, p.y), name: p.name })) : []),
+    ...(!theaterPackById(c.packId).isIceland ? front.route.map((p) => ({ pct: routeProgressPctNear(front.route, p.x, p.y), name: p.name })) : []),
   ].filter((p) => p.pct > 0 && p.pct <= lastPct && driveTo(p.pct) <= SITE_DRIVE_M).sort((a, b) => b.pct - a.pct);
   for (const p of places) {
     const at = frontPosition({ ...front, progressPct: p.pct });
@@ -158,5 +158,5 @@ export function stepBatteries(c: CampaignState, events: string[]): void {
 /** Put the airlifted missiles of the airhead's battery in place. */
 export function landAirheadSams(c: CampaignState): void {
   const battery = c.formations.find((f) => f.id === 'vdv-bieg-sam');
-  if (battery && !battery.units.some(isMissileUnit)) battery.units.push(...batteryUnits('vdv-sam', theaterPackById(c.packId).sams.airlifted));
+  if (battery && !battery.units.some(isMissileUnit)) battery.units.push(...batteryUnits('vdv-sam', theaterPackById(c.packId).sams.airlifted, battery.units.length)); // beside what is already there
 }

@@ -315,6 +315,13 @@ export function alertStands(stands: readonly AirfieldStand[]): readonly Airfield
   return alert.length > 0 ? alert.slice(0, 2) : stands.length >= 4 ? stands.slice(-2) : [];
 }
 
+/** Where a second pair waits that is not quite as ready: two other fighter stands, or none where the field has no such stands. */
+export function secondAlertStands(stands: readonly AirfieldStand[]): readonly AirfieldStand[] {
+  const first = alertStands(stands);
+  const free = stands.filter((s) => s.size === 'fighter' && !first.includes(s));
+  return free.length >= 2 ? free.slice(-2) : [];
+}
+
 /** Hands out an airfield's stands one by one, so that two aircraft never stand on or in each other. */
 export class StandPlan {
   private taken: Array<{ x: number; y: number; half: number }> = [];

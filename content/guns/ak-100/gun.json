@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-100",
+  "name": "AK-100",
+  "caliberMm": 100,
+  "antiAir": {
+    "kind": "dp-flak",
+    "muzzleVelMs": 880,
+    "maxRangeM": 10000,
+    "minRangeM": 600,
+    "maxAltM": 8000,
+    "radarGuided": true,
+    "salvoIntervalS": 1.15,
+    "burstDurationS": 5,
+    "cooldownS": 3.2,
+    "spreadRad": 0.017,
+    "flakRadiusM": 16,
+    "antiOrdnance": false,
+    "damagePoints": 26,
+    "maxSlewDegS": 30,
+    "trackRateDegS": 22,
+    "reactionTimeS": 12,
+    "acquireTimeS": 2,
+    "surpriseDelayS": 3
+  },
+  "shell": {
+    "totalMassKg": 15.6,
+    "explosiveKgTnt": 1.7,
+    "fragments": { "count": 550, "massG": 11, "speedMs": 1350 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-145 Lev-114 Kite Screech."
+    }
+  ]
+}

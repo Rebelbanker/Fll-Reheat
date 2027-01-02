@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "us-airstrip-near-alamo-3782",
+  "name": "Airstrip near Alamo",
+  "referencePoint": {
+    "lat": 37.820706,
+    "lon": -116.06321,
+    "elevationM": 1621.5
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "16/34",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1695,
+      "ends": [
+        {
+          "id": "16",
+          "lat": 37.833694,
+          "lon": -116.060542,
+          "xM": -90350.4,
+          "yM": 177782.6,
+          "elevationM": 1602.8
+        },
+        {
+          "id": "34",
+          "lat": 37.818473,
+          "lon": -116.058937,
+          "xM": -90227.5,
+          "yM": 176091.8,
+          "elevationM": 1623.6
+        }
+      ]
+    },
+    {
+      "id": "05/23",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1532,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 37.812185,
+          "lon": -116.074423,
+          "xM": -91598.7,
+          "yM": 175408.6,
+          "elevationM": 1635.9
+        },
+        {
+          "id": "23",
+          "lat": 37.818473,
+          "lon": -116.058937,
+          "xM": -90227.5,
+          "yM": 176091.8,
+          "elevationM": 1623.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6449",
+  "name": "Rachel Airport",
+  "referencePoint": {
+    "lat": 37.659217,
+    "lon": -115.712702,
+    "elevationM": 1480.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 922,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 37.663242,
+          "lon": -115.711312,
+          "xM": -59740.2,
+          "yM": 158590.5,
+          "elevationM": 1474.2
+        },
+        {
+          "id": "36",
+          "lat": 37.655108,
+          "lon": -115.713441,
+          "xM": -59934.5,
+          "yM": 157689.1,
+          "elevationM": 1488.1
+        }
+      ]
+    },
+    {
+      "id": "10/28",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 740,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 37.660635,
+          "lon": -115.716848,
+          "xM": -60230.8,
+          "yM": 158304.6,
+          "elevationM": 1477.6
+        },
+        {
+          "id": "28",
+          "lat": 37.657883,
+          "lon": -115.709209,
+          "xM": -59558.8,
+          "yM": 157994.4,
+          "elevationM": 1484.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

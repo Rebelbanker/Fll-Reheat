@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../../content/schemas/campaign.schema.json",
+  "basedOn": "iceland-1986",
+  "words": null,
+  "story": null,
+  "name": "Exercise Cold Flag",
+  "shortName": "Example: a training week",
+  "subtitle": "Two squadrons to choose from",
+  "blurb": "Three days of flying against a Red force that shoots back with cameras. Everybody is alive again in the morning.",
+  "date": "1986-02-17",
+  "evacuation": null
+}

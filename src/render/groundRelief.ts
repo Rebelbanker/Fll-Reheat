@@ -17,6 +17,11 @@ export const RELIEF_METRES: Record<(typeof MATERIAL_LAYERS)[number], number> = {
   basalt: 1.9, 'black-sand': 0.25, cliff: 0, grass: 0.55, gravel: 0.75, heath: 0.95, 'moss-lava': 2.1, snow: 0.5, ice: 0.5, wetland: 0.6, farmland: 0.35, pahoehoe: 1.7,
 };
 
+/** The same for the desert versions of the materials: small stones, broken rock, low mounds under the bushes, flat dry lakes. */
+export const DESERT_RELIEF_METRES: typeof RELIEF_METRES = {
+  ...RELIEF_METRES, basalt: 0.22, 'black-sand': 0.2, grass: 0.4, gravel: 0.35, heath: 0.4, 'moss-lava': 0.35, wetland: 0.04, farmland: 0.25, pahoehoe: 1.0,
+};
+
 /** How much of the height comes from the 2.6 m copy; the rest is the 23.7 m copy. */
 export const RELIEF_FINE_SHARE = 0.16;
 

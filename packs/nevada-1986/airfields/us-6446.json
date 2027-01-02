@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6446",
+  "name": "Groom Mine Airstrip",
+  "referencePoint": {
+    "lat": 37.317511,
+    "lon": -115.771126,
+    "elevationM": 1449.3
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 539,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 37.319935,
+          "lon": -115.770957,
+          "xM": -65298.5,
+          "yM": 120527.3,
+          "elevationM": 1463.5
+        },
+        {
+          "id": "35",
+          "lat": 37.315086,
+          "lon": -115.771295,
+          "xM": -65332.7,
+          "yM": 119989.3,
+          "elevationM": 1435.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

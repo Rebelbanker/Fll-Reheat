@@ -3,7 +3,7 @@ import {
   Vector3, type Texture,
 } from 'three';
 import { MeshBasicNodeMaterial, NodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu';
-import { abs, clamp, float, floor, Fn, If, max, min, mix, positionWorld, smoothstep, step, texture, uniform, uv, vec2, vec4 } from 'three/tsl';
+import { abs, clamp, float, floor, Fn, If, max, min, mix, positionWorld, smoothstep, step, texture, uniformTexture, uniform, uv, vec2, vec4 } from 'three/tsl';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
 
 // Mountain shadows (Build G1, rebuilt in sn2).
@@ -75,7 +75,7 @@ export const horizonUniforms = {
    * The shadow heights, near map on the left and far map on the right: R = the height a point there must have to be half in the sun
    * (the top of the hills' shadow), G = half the depth of the soft edge (m).
    */
-  vis: texture(blank),
+  vis: uniformTexture(blank),
   /** Camera position (east, north) minus the middle of the near and of the far map, in metres. */
   nearOff: uniform(new Vector2(0, 0)),
   farOff: uniform(new Vector2(0, 0)),

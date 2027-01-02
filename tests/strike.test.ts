@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  Engagement, Rng, SIM_DT, Strike, attitudeFromEuler, flatWorld, forecastImpact, resolveLoadout, pickLoadout,
+  Engagement, GroundWarSystem, Rng, SIM_DT, Strike, attitudeFromEuler, flatWorld, forecastImpact, resolveLoadout, pickLoadout,
   startAirborne, stepBomb, targetDataFromAircraft, type BombState, type CarriedStore, type CombatEvent, type GroundTarget, type StrikeEvent, type StrikePlayer,
 } from '../src/sim';
 import { routeCombatEvent, type CombatEventRouterContext } from '../src/app/combatEventRouter';
@@ -108,6 +108,15 @@ describe('the bomber switchboard', () => {
     expect(strikeOnce()).toMatch(/already sunk/);
     const done = log.finalize(1, 1000, 'manual', false);
     expect([done.playerNavalKills, done.weaponHits]).toEqual([1, 1]);
+  });
+
+  it('a ship under way moves once per step, at its own speed', () => {
+    const { strike, player } = setup('strike-full');
+    const at = (uid: string, id: string, speedMs?: number): GroundTarget => ({ uid, type: groundContent().types.find((t) => t.id === id)!, pos: { x: 0, y: 9000, z: 0 }, headingRad: 0, damage: 0, destroyed: false, speedMs });
+    strike.addGround([at('kirov', 'ship-kirov'), at('boat', 'civ-trawler', 2.1)]);
+    const war = new GroundWarSystem({ zones: [], routes: { north: [], south: [] }, hostilitiesOpen: true, seed: 1 });
+    for (let i = 0; i < 100; i++) { strike.step(0.1, player); war.step(0.1, strike.ground, player.pos, () => 0); }
+    expect(strike.ground.map((g) => Math.round(g.pos.y - 9000))).toEqual([120, 21]);
   });
 
   it('allied TSR-2 CAS drops physical BL755 bombs that fall ballistically and destroy a Soviet ground target', () => {

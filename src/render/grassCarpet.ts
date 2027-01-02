@@ -60,6 +60,7 @@ import { atmoUniforms, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { coverageAlpha, coverageCutoffThreshold, gnoise2Node, ignNode, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import { swayStrength } from './treeMaterial';
+import { offsetUnits } from './depthDir';
 
 // Terrain-conforming Layered Shell Texturing (Fur/Turf Shells) for Icelandic grass, moss, and heath,
 // paired with sparse 3D Arctic lupine wildflower accents for low-and-fast (600-900 KIAS) TSR-2 sorties.
@@ -555,7 +556,7 @@ function makeShellMaterial(prof: GrassProfile): {
     envMapIntensity: 0.42,
     polygonOffset: true,
     polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetUnits: offsetUnits(-1),
   });
 
   const aTurfColor = attribute('aTurfColor', 'vec3');

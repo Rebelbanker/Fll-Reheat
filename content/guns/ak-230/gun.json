@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-230",
+  "name": "AK-230",
+  "caliberMm": 30,
+  "antiAir": {
+    "kind": "autocannon",
+    "muzzleVelMs": 890,
+    "maxRangeM": 4000,
+    "minRangeM": 180,
+    "maxAltM": 3500,
+    "radarGuided": true,
+    "salvoIntervalS": 0.14,
+    "burstDurationS": 2.2,
+    "cooldownS": 2.6,
+    "spreadRad": 0.015,
+    "flakRadiusM": 0,
+    "antiOrdnance": false,
+    "damagePoints": 8,
+    "maxSlewDegS": 50,
+    "trackRateDegS": 30,
+    "reactionTimeS": 10,
+    "acquireTimeS": 1.6,
+    "surpriseDelayS": 3
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-104 Drum Tilt."
+    }
+  ]
+}

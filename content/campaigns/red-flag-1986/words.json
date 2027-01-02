@@ -1,0 +1,42 @@
+{
+  "modeBlurb": "Ten flights over the Nevada desert in the TSR-2: {operation}.",
+  "opening": "Welcome to Nellis. {squadron} flies with Blue force for the next two weeks. Ten flying days, one flight a day, and the weekend off.",
+  "chapters": {
+    "hot": {
+      "badge": "RED FLAG",
+      "title": "Red Flag 86 · The First Week",
+      "headline": "Ten flights. Nobody dies, everybody learns.",
+      "text": [
+        "You are a guest of the US Air Force, and your jets stand on the ramp at Nellis. Each flying day has one flight with a briefing of its own, harder than the one before.",
+        "If you are shot down, range control tells you. Do what the navigator says: switches safe, full reheat, nose up and roll, and then off the range at height. You can come alive again at Student Gap, once."
+      ]
+    },
+    "beaches": {
+      "badge": "RED FLAG",
+      "title": "Red Flag 86 · The First Week",
+      "headline": "{sorties} flights flown.",
+      "text": [
+        "In the morning every target stands again and every aircraft is back. Only the score stays.",
+        "The next briefing waits for you. To leave a flight out, rest."
+      ]
+    },
+    "march": {
+      "badge": "RED FLAG",
+      "title": "Red Flag 86 · The Second Week",
+      "headline": "{sorties} flights flown.",
+      "text": ["Red has learnt how you fly. From now on you meet them where they want to be.", "The next briefing waits for you. To leave a flight out, rest."]
+    },
+    "victory": {
+      "badge": "WELL FLOWN",
+      "title": "Red Flag 86 · The Last Evening",
+      "headline": "{reason}",
+      "text": ["{sorties} flights. You may fly once more over the desert, play it again with the targets in other places, or start any other campaign."]
+    },
+    "ceasefire": {
+      "badge": "IT IS OVER",
+      "title": "Red Flag 86 · The Last Evening",
+      "headline": "{reason}",
+      "text": ["{sorties} flights. You may fly once more over the desert, play it again with the targets in other places, or start any other campaign."]
+    }
+  }
+}

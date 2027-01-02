@@ -41,11 +41,59 @@
     "runwayDispenser": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bomblets", "bombletKg", "mines"],
+      "required": [
+        "bomblets",
+        "bombletKg",
+        "mines",
+        "sixEmptyInS",
+        "sideMs",
+        "surestBelowM",
+        "failsAboveM",
+        "duds",
+        "runFromM",
+        "runAglM"
+      ],
       "properties": {
-        "bomblets": { "type": "integer", "minimum": 1 },
-        "bombletKg": { "type": "number", "exclusiveMinimum": 0 },
-        "mines": { "type": "integer", "minimum": 0 }
+        "bomblets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bombletKg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "mines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sixEmptyInS": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sideMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "surestBelowM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "failsAboveM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "runFromM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "runAglM": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
     "schemaVersion": {
@@ -70,6 +118,7 @@
         "agm-tv",
         "agm-arm",
         "ashm",
+        "rocket",
         "pod"
       ]
     },
@@ -111,6 +160,7 @@
         },
         "drawing": {
           "enum": [
+            "sidewinder",
             "aim-9l",
             "bomb",
             "none"
@@ -135,7 +185,8 @@
               "bay",
               "pylon",
               "wingtip",
-              "cheek"
+              "cheek",
+              "rocket-pod"
             ]
           }
         },
@@ -578,6 +629,280 @@
         "ecmDb": {
           "$ref": "#/$defs/nonneg",
           "description": "Active X-band ECM jamming reduction (dB) when this pod is transmitting."
+        }
+      }
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What it is called: tag on the cockpit screens, call by the crew, hud on the head-up display, short in lists, brevity as it leaves.",
+      "properties": {
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 7
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hud": {
+          "type": "string",
+          "minLength": 1
+        },
+        "short": {
+          "type": "string",
+          "minLength": 1
+        },
+        "brevity": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "side": {
+      "enum": [
+        "nato",
+        "soviet"
+      ]
+    },
+    "testOnly": {
+      "type": "boolean"
+    },
+    "supply": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The campaign's stock. Weapons with the same pool share one; exactly one of them gives the figures.",
+      "required": [
+        "pool"
+      ],
+      "properties": {
+        "pool": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "order": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "start": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "warStock": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "airlift": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cap",
+            "add"
+          ],
+          "properties": {
+            "cap": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "add": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        },
+        "lowAt": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "employment": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When the player's crew may fire or designate for it.",
+      "properties": {
+        "minRangeM": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "maxRangeM": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "designateRangeM": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "maxOffNoseDeg": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "minIrClearness": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "smokeRangeM": {
+          "$ref": "#/$defs/nonneg"
+        },
+        "smokeHoldRangeM": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How an anti-ship or anti-radiation missile flies its run in.",
+      "properties": {
+        "seaSkim": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cruiseM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "floorM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "terminalFloorM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "terminalRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "reacquireM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "gunDefenceRangeM": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        },
+        "antiRadiation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reacquireM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loftBeyondM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loftSlope": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loftMaxAltM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loiterS": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loiterSpeedMs": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "loiterSinkMs": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the computer's pilots use it.",
+      "properties": {
+        "shot": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rearRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "frontReheatRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "frontDryRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "maxOffNoseDeg": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "baseMaxRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "minRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "blindMinRangeM": {
+              "$ref": "#/$defs/nonneg"
+            }
+          }
+        },
+        "run": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "minRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "maxRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "releaseRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "approachAglM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "approachSpeedMs": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "maxOffNoseDeg": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "popUpRangeM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "stick": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "sightCrossM": {
+              "$ref": "#/$defs/nonneg"
+            },
+            "tfrApproach": {
+              "type": "boolean"
+            }
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/nonneg"
+          }
+        },
+        "minShipLengthM": {
+          "$ref": "#/$defs/nonneg"
+        }
+      }
+    },
+    "looks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shape": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "description": "One of the game's own drawings, used when there is no model: see src/render/weaponModels.ts."
+        },
+        "motor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "description": "Flame and smoke: a name from content/fx/missile-motors.json."
+        },
+        "rail": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "description": "The rail it hangs from at a wingtip: a model in content/launchers/."
+        },
+        "model": {
+          "type": "string",
+          "pattern": "\\.glb$",
+          "description": "A 3D model beside this file: nose along -z, up +y, metres, origin in the middle of its length."
         }
       }
     },

@@ -1,4 +1,4 @@
-import { natoPosition, REPORTED_WITHIN_M, theaterPackById, type CampaignState } from '../campaign/engine';
+import { frontDef, natoPosition, REPORTED_WITHIN_M, theaterPackById, type CampaignState } from '../campaign/engine';
 import type { TheaterPackId } from '../campaign/types';
 import type { TacviewTape } from '../mission/tacviewTape';
 import type { WorldMapVectors } from '../world/loadWorld';
@@ -95,7 +95,7 @@ export function drawDebriefMap(canvas: HTMLCanvasElement, d: DebriefMapData, c: 
       if (!f.active || f.route.length < 2 || !col) continue;
       line(f.route, 'rgba(160, 176, 188, 0.55)', 1.6, [5, 5]);
       dot(px(col.x), py(col.y), 6, RED);
-      if (onMap(px(col.x), py(col.y))) later.push(() => label(f.id === 'north' ? 'North column' : 'South column', px(col.x), py(col.y), '#ffc9c2'));
+      if (onMap(px(col.x), py(col.y))) later.push(() => label(`${frontDef(c, f.id).short} column`, px(col.x), py(col.y), '#ffc9c2'));
     }
     const fleets: Array<[number, number]> = [];
     for (const tf of c.taskForces) {
@@ -129,7 +129,7 @@ export function drawDebriefMap(canvas: HTMLCanvasElement, d: DebriefMapData, c: 
       if (at.located) { ctx.fillStyle = AMBER; ctx.fillRect(x - 3 * u, y - 3 * u, 6 * u, 6 * u); }
       if (onMap(x, y)) later.push(() => label(fresh ? 'Missile site found' : at.located ? 'Missile site' : 'Missile site reported', x, y, '#ffd3a1', fresh));
     }
-    const capital = c.airfields.find((a) => a.id === (pack.isIceland ? 'BIRK' : 'ENFB'));
+    const capital = c.airfields.find((a) => a.id === pack.capitalBase);
     if (capital) {
       dot(px(capital.x), py(capital.y), 4.5, BLUE);
       if (onMap(px(capital.x), py(capital.y))) later.push(() => label(pack.capitalName, px(capital.x), py(capital.y), '#cfe9ff'));

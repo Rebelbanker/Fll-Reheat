@@ -1,5 +1,6 @@
 import type { AircraftSpec } from '../aircraft';
-import { estimateOptimalCruiseBurn } from '../engine';
+import { atmosphere } from '../atmosphere';
+import { computeEngineOutput, estimateOptimalCruiseBurn, newEngine, solveTrimmedBurnAt } from '../engine';
 import type { Vec3 } from '../vec';
 import type { AiRunwayRef } from './runwayOps';
 
@@ -24,6 +25,100 @@ export function dryCruiseKgPerM(spec: AircraftSpec, totalMassKg: number, storesD
   const burn = estimateOptimalCruiseBurn(spec, totalMassKg, storesDragM2, 'high');
   return Math.max(0.0005, burn.kgPerM * 1.08); // includes ~8% climb/descent/maneuver allowance
 }
+
+/** One way to cruise: this height and Mach, and what it burns. */
+interface CruiseRow { altM: number; mach: number; kgPerM: number }
+
+/** Heights looked at for the trip home (m). */
+const HOME_ALTS_M = [2200, 3500, 5000, 6500, 8000, 9500, 11_000];
+const HOME_LOW_M = 2200;
+/** He flies a little faster than the very best speed: this much more fuel buys most of the time back (the usual long-range cruise). */
+const LONG_RANGE_CRUISE = 1.03;
+/** What a real trip burns over the solver's steady cruise: turns, speed changes and the way down (fitted with tools/lab/fuel-home.ts). */
+const TRIP_FACTOR = 1.15;
+/** Fuel for a climb over and above the cruise, less what the way down gives back: kg per kg of aircraft per metre (fitted the same way). */
+const CLIMB_KG = 1.3e-6;
+/** No faster than this: near the speed of sound dry power is only just enough, and the throttles wander into reheat. */
+const TOP_HOME_MACH = 0.86;
+
+const cruiseTables = new WeakMap<AircraftSpec, CruiseRow[]>();
+
+/** Best dry cruise at each height for this type, light and with a few missiles left. Worked out once per type. */
+function cruiseTable(spec: AircraftSpec): CruiseRow[] {
+  let rows = cruiseTables.get(spec);
+  if (rows) return rows;
+  rows = [];
+  const massKg = homeMassKg(spec);
+  for (const altM of HOME_ALTS_M) {
+    const pts: CruiseRow[] = [];
+    for (let mach = 0.25; mach <= Math.min(TOP_HOME_MACH, spec.limits.machMax * 0.92); mach += 0.02) {
+      const p = solveTrimmedBurnAt(spec, altM, mach, massKg, 0.05);
+      // With dry power to spare: where there is none he cannot hold the height, or wanders into reheat.
+      if (p && p.reheat === 0 && solveTrimmedBurnAt(spec, altM, mach + 0.04, massKg * 1.25, 0.15)?.reheat === 0) pts.push({ altM, mach, kgPerM: p.kgPerM });
+    }
+    if (!pts.length) continue;
+    const best = Math.min(...pts.map((p) => p.kgPerM));
+    rows.push(pts.filter((p) => p.kgPerM <= best * LONG_RANGE_CRUISE).pop()!);
+  }
+  cruiseTables.set(spec, rows);
+  return rows;
+}
+
+const homeMassKg = (spec: AircraftSpec): number => spec.mass.emptyKg + spec.mass.crewKg + spec.mass.fuelCapacityKg * 0.25;
+
+/** The trip home that burns least. */
+export interface HomeTrip {
+  altM: number;
+  mach: number;
+  /** Fuel to fly it and land, with enough for one go-around (kg). */
+  fuelKg: number;
+}
+
+/**
+ * The cheapest way home from here: how high, how fast, and the fuel it takes to fly it and land. Higher is cheaper per kilometre, but
+ * the climb has to pay for itself and there must be room to come down again, so short trips stay low. The circuit and landing take
+ * about 7 % of a Lightning's tanks; the rest of the reserve is for a wait behind others landing or one go-around.
+ */
+export function homeTrip(spec: AircraftSpec, distM: number, altM: number, ceilingM = Infinity): HomeTrip {
+  const reserveKg = Math.max(350, spec.mass.fuelCapacityKg * 0.13);
+  const topM = Math.min(ceilingM, Math.max(HOME_LOW_M, HOME_LOW_M + (distM - 35_000) * 0.08));
+  let best: HomeTrip | null = null;
+  for (const r of cruiseTable(spec)) {
+    if (best && r.altM > topM) break;
+    const fuelKg = distM * r.kgPerM * TRIP_FACTOR + Math.max(0, r.altM - altM) * homeMassKg(spec) * CLIMB_KG + reserveKg;
+    if (!best || fuelKg < best.fuelKg) best = { altM: r.altM, mach: r.mach, fuelKg };
+  }
+  if (best) return { ...best, altM: Math.min(best.altM, topM) };
+  // Nothing in the table holds level flight: use the planner's estimate.
+  const b = estimateOptimalCruiseBurn(spec, homeMassKg(spec), 0);
+  return { altM: Math.min(topM, b.altM), mach: b.mach, fuelKg: distM * b.kgPerM * 1.3 + reserveKg };
+}
+
+/**
+ * Where to point on the way home. Climbing: a spot a little ahead on the line to the field, at the trip's height, so that he is soon up
+ * where it is cheap. Coming down: the field itself, for a long shallow descent.
+ */
+export function homeAim(pos: Vec3, home: { x: number; y: number }, altM: number): Vec3 {
+  const d = Math.hypot(home.x - pos.x, home.y - pos.y);
+  const k = altM > pos.z && d > HOME_AIM_M ? HOME_AIM_M / d : 1;
+  return { x: pos.x + (home.x - pos.x) * k, y: pos.y + (home.y - pos.y) * k, z: altM };
+}
+const HOME_AIM_M = 15_000;
+
+/** Fuel for this many seconds of full reheat (or full dry power without one) at a fighting height and speed (kg). */
+export function fullPowerFuelKg(spec: AircraftSpec, seconds: number): number {
+  let kgS = fullPowerKgS.get(spec);
+  if (kgS === undefined) {
+    const e = newEngine();
+    e.n = 1;
+    e.reheat = spec.propulsion.reheatThrustSeaLevelN > spec.propulsion.dryThrustSeaLevelN ? 1 : 0;
+    computeEngineOutput(spec, e, atmosphere(3000), 0.8, 0, 0);
+    kgS = e.fuelFlowKgS * spec.propulsion.engineCount;
+    fullPowerKgS.set(spec, kgS);
+  }
+  return kgS * seconds;
+}
+const fullPowerKgS = new WeakMap<AircraftSpec, number>();
 
 /**
  * Compute distance-based Joker & Bingo fuel thresholds against all operational friendly runways,

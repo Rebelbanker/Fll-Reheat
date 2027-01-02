@@ -6,7 +6,8 @@ import type { ControlInput } from '../controls';
 import { startOnRunway } from '../scenario';
 import { Simulation } from '../sim';
 import { DEG, G0, Quat, Vec3, clamp } from '../vec';
-import type { WeaponSpec, StoresEffect } from '../weapons';
+import { addStoreRcs, createStoresRcsAccumulator, finalizeStoresRcsProfile } from '../rcsModel';
+import type { WeaponSpec, StoresEffect, StationSpec } from '../weapons';
 import { makeTerrainWorld, type RunwaySpec, type World } from '../world';
 import { flyHands, newHands, type FlightIntent, type GroundFn, type HandsState } from './hands';
 
@@ -202,17 +203,21 @@ export function createRunwayAiAirframe(
   return af;
 }
 
-/** The mass and drag of the missiles an AI aircraft still carries. */
+/** The mass, drag, and directional RCS of the missiles an AI aircraft still carries. */
 export function missileLoadEffect(loads: ReadonlyArray<{ weapon: WeaponSpec | undefined; count: number }>): StoresEffect {
   let massKg = 0;
   let dragAreaM2 = 0;
+  const rcsAcc = createStoresRcsAccumulator();
+  const stubPylon: StationSpec = { id: 'ai-pylon', name: 'Wing Pylon', kind: 'pylon', posM: [0, 2.5, 0.4], maxKg: 1000, pylonMassKg: 25, pylonDragAreaM2: 0.015 };
   for (const l of loads) {
     const w = l.weapon;
     if (!w || l.count <= 0) continue;
     massKg += l.count * (w.physical.massKg + w.carriage.launcherMassKg);
     dragAreaM2 += l.count * (w.physical.carriageDragAreaM2 + w.carriage.launcherDragAreaM2);
+    for (let i = 0; i < l.count; i++) addStoreRcs(rcsAcc, w, stubPylon, 1, 0);
   }
-  return { massKg, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2, rcsM2: 0, stores: [] };
+  const rcsProfile = finalizeStoresRcsProfile(rcsAcc);
+  return { massKg, momentKgM: { x: 0, y: 0, z: 0 }, inertia: { ixx: 0, iyy: 0, izz: 0, ixz: 0 }, dragAreaM2, rcsM2: rcsProfile.frontalM2, rcsProfile, stores: [] };
 }
 
 export function setAirframeStores(af: AiAirframe, stores: StoresEffect): void {

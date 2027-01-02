@@ -3,390 +3,25 @@ import { K_OPTICAL, K_RADAR, lineOfSight, type LosTerrain } from '../sensors/lin
 import { chaffCorridorAttenuation, daylightVisualFactor, observeFlare, observeHeat, observeRadar, type SensedObject, type SensorEnvironment } from '../sensors/observe';
 import { jammingLossDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
-import { effectiveIrDecoyRejection, type SeekerSpec } from '../sensors/seeker';
+import { effectiveIrDecoyRejection } from '../sensors/seeker';
 import type { DamageSpec, WarheadSpec } from './damage';
 import { segmentIntersectsBox } from './combatGuidance';
-import { closestApproach, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightSpec, type MissileFlightState } from './missileFlight';
+import { closestApproach, newMissileFlight, pnCommand, stepMissileFlight, type MissileFlightState } from './missileFlight';
 import { isMobileSamType, scheduleMobileSamScoot, type GroundTarget } from './groundTargets';
 import { NAVAL_RADAR_SPECS } from './navalRadar';
 import { sovietBranchForGroundType, type SovietBranch } from './sovietIads';
 import type { Rng } from '../battle/rng';
 import type { Decoy } from '../countermeasures';
+import {
+  type SamSystemSpec, type SamDefectKind, SAM_CATALOG, NATO_SAM_CATALOG, SAM_TRACK_RANGE_FACTOR, JAM_SPOILS_DB, steadyChaff,
+  JAM_FULL_CHAFF_DB, VLS_TIP_START_S, VLS_TIP_RATE_DEG_S,
+} from './samCatalog';
 
-// Live Soviet & NATO SAM battery simulation (pure sim, deterministic).
-// Uses observeRadar() with Earth curvature, terrain masking, low-altitude surface clutter, rain,
-// multipath jitter, Sky Shadow ECM, chaff seduction, Doppler notching, optical EO backup (SHORAD),
-// vertical cold-launch VLS profiles, midcourse lofting, truth-differentiated PN, shoot-shoot salvo
-// doctrine, and historical 1986 mechanical/guidance/fuze defect probabilities.
-
-export type SamGuidanceMode = 'tvm' | 'sarh' | 'command' | 'command-eo' | 'ir';
-export type SamDefectKind = 'none' | 'ignition' | 'guidance' | 'fuze-dud' | 'fuze-early';
-
-/** A vertical-launch missile starts tipping over this long after its motor lights, at this rate. Estimated. */
-const VLS_TIP_START_S = 0.3;
-const VLS_TIP_RATE_DEG_S = 55;
-
-export interface SamLoftSpec {
-  /** Minimum slant range (m) to trigger midcourse energy lofting. */
-  minRangeM: number;
-  /** Peak upward loft pitch angle (degrees) during midcourse climb. */
-  apexAngleDeg: number;
-  /** Slant range (m) at which loft tapers off into terminal PN dive. */
-  diveRangeM: number;
-}
-
-export interface SamReliabilitySpec {
-  ignitionFailProb: number;
-  guidanceFailProb: number;
-  fuzeFailProb: number;
-}
-
-export interface SamOpticalBackupSpec {
-  /** Typical steady pointing error of an operator following the target by hand, milliradians seen from the launcher. */
-  errorMrad: number;
-  /** How far behind a turning target the operator's aim trails, seconds. */
-  lagS: number;
-}
-
-export interface SamSystemSpec {
-  id: string;
-  name: string;
-  symbol: string;
-  guidanceMode: SamGuidanceMode;
-  /** ECM/chaff rejection capability (0.35 early 1960s .. 0.85 modern phased-array). */
-  eccmLevel: number;
-  /** True for cold-launch vertical canister VLS (SA-10 / SA-N-6). */
-  verticalLaunch?: boolean;
-  /** Midcourse lofting profile for medium/long-range missiles. */
-  loft?: SamLoftSpec;
-  /** Simultaneous distinct targets engaged per battery/ship. */
-  channels: number;
-  /** Missiles per salvo (2 for shoot-shoot doctrine, reduced to 1 on Cadet). */
-  salvoSize: 1 | 2;
-  /** Seconds between 1st and 2nd missile in a salvo. */
-  salvoSpacingS: number;
-  /** Maximum engagement ceiling altitude MSL (m). */
-  maxAltM: number;
-  /** Physical missile dimensions (m) for 3D rendering. */
-  lengthM: number;
-  diameterM: number;
-  reliability: SamReliabilitySpec;
-  /** Radar unit typeId that must survive for this launcher to fire (null for self-contained TELARs & ships). */
-  requiresRadarType: string | null;
-  minRangeM: number;
-  maxRangeM: number;
-  /** Lock settle time before launch at Normal difficulty (seconds). */
-  /** Time to settle a fresh launch solution on a target already engaged (follow-up shots). */
-  lockTimeS: number;
-  /** Detection to first launch, from published figures. The same at every difficulty. */
-  reactionTimeS: number;
-  /** Detection to first launch when a command post or radar network has already given it the target. */
-  reactionCuedTimeS?: number;
-  reloadS: number;
-  ammo: number;
-  /**
-   * What the crew can still do through the daylight optical sight once jamming or chaff has spoilt the radar picture. Without this a
-   * 'command-eo' system tracks perfectly by eye.
-   */
-  opticalBackup?: SamOpticalBackupSpec;
-  /** Share of heat-seeking rounds no flare will fool, in daylight (as `flareProofChance` on the air-launched heat missiles). */
-  flareProofChance?: number;
-  /**
-   * Share of radar-guided rounds that follow the target's reflection in the sea when it flies at 60 m or lower, fading to none at 180 m.
-   * Estimated: Sea Dart hit with 2 of 19 rounds against low aircraft in 1982, against 4 of 5 higher up.
-   */
-  seaImageChance?: number;
-  /** Half-angle engagement sector of this system's fire-control radar / phased array face (deg). */
-  sectorHalfDeg?: number;
-  /** Mechanical rotation / re-orientation speed of fire-control dish between sectors (deg/s). */
-  dishSlewDegS?: number;
-  /** Additional crew/radar reaction time when caught cold without same-branch IADS cueing (s). */
-  coldSurpriseS?: number;
-  /** Optional receding-target WEZ clamp floor (default 0.58; lower for short-burn SHORAD vs Mach 1 egress). */
-  recedingRangeFloor?: number;
-  /** Maximum target elevation angle above the horizon (deg, overhead cone-of-silence limit). */
-  maxElevDeg?: number;
-  radar: SeekerSpec;
-  flight: MissileFlightSpec;
-  proximityM: number;
-  warheadDamage: number;
-  /** What actually goes off (see `samWarhead`). */
-  warhead?: WarheadSpec;
-  /** No proximity fuze: when it goes off it has hit the airframe (Rapier). */
-  contactFuzed?: boolean;
-}
-
-/**
- * A blast-fragmentation warhead from its published total mass. The share that is explosive (about 45 % as TNT), the share that becomes
- * fragments (about 45 %) and the fragment size are estimates. Warhead masses: published figures for each missile (approximate).
- */
-export function samWarhead(totalMassKg: number, type: 'blast-frag' | 'expanding-rod' = 'blast-frag'): WarheadSpec {
-  const massG = totalMassKg > 100 ? 10 : totalMassKg >= 40 ? 8 : totalMassKg >= 10 ? 5 : 3;
-  return {
-    type,
-    totalMassKg,
-    explosiveKgTnt: totalMassKg * 0.45,
-    fragments: { count: Math.round((totalMassKg * 0.45 * 1000) / massG), massG, speedMs: 1900 },
-    sprayHalfAngleDeg: 30,
-  };
-}
-
-const REL_NATO_MODERN: SamReliabilitySpec = { ignitionFailProb: 0.015, guidanceFailProb: 0.02, fuzeFailProb: 0.02 };
-const REL_NATO_SHORAD: SamReliabilitySpec = { ignitionFailProb: 0.02, guidanceFailProb: 0.03, fuzeFailProb: 0.025 };
-const REL_SOV_MODERN: SamReliabilitySpec = { ignitionFailProb: 0.035, guidanceFailProb: 0.055, fuzeFailProb: 0.045 };
-const REL_SOV_MID: SamReliabilitySpec = { ignitionFailProb: 0.04, guidanceFailProb: 0.07, fuzeFailProb: 0.05 };
-const REL_SOV_EARLY: SamReliabilitySpec = { ignitionFailProb: 0.065, guidanceFailProb: 0.12, fuzeFailProb: 0.075 };
-
-/**
- * 5V55R round, ashore and afloat. Solid motor at about 235 s specific impulse and drag set so that, climbing steeply into thin air first, it
- * reaches a jet at medium height about 58 km out in 65 s (published: reach 75 km, top speed 1,900 to 2,000 m/s). Estimated.
- */
-const S300_FLIGHT = { launchMassKg: 1480, propellantKg: 860, boostThrustN: 220_000, boostTimeS: 9.0, sustainThrustN: 0, sustainTimeS: 0, refAreaM2: 0.20, cdMach: [[0, 0.26], [1, 0.43], [4, 0.26]] as Array<[number, number]>, cnAlphaPerRad: 22, cnMax: 12, maxG: 18, navGain: 3.5, maxFlightS: 90, minSpeedMs: 260, tauS: 0.36, apn: false };
-
-/**
- * V-611M round of the Shtorm-M. Published: 1,844 kg, 0.6 m across, top speed 1,200 m/s, 650 to 800 m/s on average, reach 55 km. Propellant,
- * thrust and drag set to give those speeds. Estimated.
- */
-const SHTORM_FLIGHT = { launchMassKg: 1844, propellantKg: 1000, boostThrustN: 240_000, boostTimeS: 4.0, sustainThrustN: 67_000, sustainTimeS: 18, refAreaM2: 0.283, cdMach: [[0, 0.3], [1, 0.5], [3, 0.3]] as Array<[number, number]>, cnAlphaPerRad: 18, cnMax: 10, maxG: 14, navGain: 3.2, maxFlightS: 80, minSpeedMs: 210, tauS: 0.42, apn: false };
-
-/*
- * Reaction times (detection to launch). Published: SA-6 22-28 s (24 used), SA-8 about 26 s, SA-11 22 s, SA-13 6.5 s, SA-N-7 16-19 s (18),
- * S-300 5-7 s with a command post and 22 s alone (the later PMU1 version), Rapier about 6 s, I-Hawk about 30 s before its 1980s upgrades (20).
- * No figure found, so estimated: SA-N-1 30 s, SA-N-3 28 s, SA-N-4 as the SA-8.
- */
-/** Osa crew on the optical sight with the radar jammed or full of chaff. Estimated, set so the SA-8's results fit 1973-1999 combat records. */
-const OSA_OPTICAL: SamOpticalBackupSpec = { errorMrad: 1.8, lagS: 0.55 };
-
-/** Jamming this strong (dB) spoils the radar picture enough that an SA-8 crew has to follow the target through the optical sight. Estimated. */
-const JAM_SPOILS_DB = 3;
-/** Jamming this strong (dB) helps chaff as much as jamming can. Estimated. */
-const JAM_FULL_CHAFF_DB = 9;
-
-
-/**
- * How well chaff works for a jet that holds its course towards or away from the radar. Low down the radar already has the surface behind the
- * jet to deal with; high in clear air the chaff just drops behind and the tracker stays on the jet, unless the jet also turns. Estimated.
- */
-const steadyChaff = (altM: number): number => 0.75 - 0.6 * clamp((altM - 1_000) / 2_000, 0, 1);
-
-/** A SAM's radar starts working a closing target this many times farther out than it can shoot. Estimated. */
-export const SAM_TRACK_RANGE_FACTOR = 2;
-
-/*
- * `jamFactor`: how badly a jammer hurts each radar. The 1960s sets (SA-N-1, SA-N-3, SA-6) suffer most; the single-pulse trackers of the
- * SA-11 and SA-10 families were designed to resist it. Estimated: no real figures are public.
- */
-export const SAM_CATALOG: Record<string, SamSystemSpec> = {
-  'sa-10-tel': {
-    id: 'sa-10', name: 'SA-10 Grumble (5V55R)', symbol: '10', guidanceMode: 'tvm', eccmLevel: 0.72,
-    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
-    channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_SOV_MODERN,
-    requiresRadarType: 'sa-10-radar', minRangeM: 3000, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 14, ammo: 4,
-    sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5, maxElevDeg: 80,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
-      acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.35, refRangeM: 65_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 80_000, dopplerGateMs: 18, clutterLossDb: 7, multipathAltM: 60, multipathNoiseDeg: 2.1, minAltM: 25, jamFactor: 0.55 },
-    },
-    flight: S300_FLIGHT,
-    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
-  },
-  'sa-11-telar': {
-    id: 'sa-11', name: 'SA-11 Gadfly (9M38)', symbol: '11', guidanceMode: 'sarh', eccmLevel: 0.56,
-    loft: { minRangeM: 10_000, apexAngleDeg: 24, diveRangeM: 7_500 },
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 14_000, lengthM: 5.55, diameterM: 0.40, reliability: REL_SOV_MID,
-    requiresRadarType: null, minRangeM: 2500, maxRangeM: 32_000, reactionTimeS: 22, lockTimeS: 5.0, reloadS: 16, ammo: 4,
-    sectorHalfDeg: 28, dishSlewDegS: 32, coldSurpriseS: 5.0, maxElevDeg: 78,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 35, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.42, refRangeM: 38_000,
-      radar: { notchMs: 25, clutterElevDeg: 2.5, maxRangeM: 42_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 75, multipathNoiseDeg: 2.3, minAltM: 30, jamFactor: 0.78 },
-    },
-    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 16, navGain: 3.4, maxFlightS: 45, minSpeedMs: 220, tauS: 0.38, apn: false },
-    proximityM: 18, warheadDamage: 80, warhead: samWarhead(70),
-  },
-  'sa-6-tel': {
-    id: 'sa-6', name: 'SA-6 Gainful (3M9)', symbol: '6', guidanceMode: 'sarh', eccmLevel: 0.38,
-    loft: { minRangeM: 9_000, apexAngleDeg: 20, diveRangeM: 6_500 },
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.8, maxAltM: 12_000, lengthM: 5.8, diameterM: 0.335, reliability: REL_SOV_EARLY,
-    requiresRadarType: 'sa-6-radar', minRangeM: 3500, maxRangeM: 24_000, reactionTimeS: 24, lockTimeS: 6.0, reloadS: 18, ammo: 4,
-    sectorHalfDeg: 24, dishSlewDegS: 24, coldSurpriseS: 7.0, maxElevDeg: 72,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 1.8, settleS: 0.6,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.52, refRangeM: 30_000,
-      radar: { notchMs: 30, clutterElevDeg: 3.0, maxRangeM: 34_000, dopplerGateMs: 20, clutterLossDb: 11, multipathAltM: 95, multipathNoiseDeg: 2.7, minAltM: 45, jamFactor: 1.25 },
-    },
-    flight: { launchMassKg: 599, propellantKg: 249, boostThrustN: 64_000, boostTimeS: 4.5, sustainThrustN: 18_000, sustainTimeS: 14, refAreaM2: 0.088, cdMach: [[0, 0.40], [1, 0.76], [2.8, 0.52]], cnAlphaPerRad: 18, cnMax: 10, maxG: 14, navGain: 3.2, maxFlightS: 40, minSpeedMs: 210, tauS: 0.40, apn: false },
-    proximityM: 16, warheadDamage: 72, warhead: samWarhead(59),
-  },
-  'sa-8-telar': {
-    id: 'sa-8', name: 'SA-8 Gecko (9M33)', symbol: '8', guidanceMode: 'command-eo', eccmLevel: 0.46,
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_500, lengthM: 3.16, diameterM: 0.21, reliability: REL_SOV_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, opticalBackup: OSA_OPTICAL, reactionTimeS: 26, lockTimeS: 4.5, reloadS: 12, ammo: 6,
-    sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 6.0, recedingRangeFloor: 0.38, maxElevDeg: 75,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 1.5, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.46, refRangeM: 18_000,
-      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 2.2, minAltM: 25, jamFactor: 1.15 },
-    },
-    flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 15, navGain: 3.3, maxFlightS: 24, minSpeedMs: 170, tauS: 0.35, apn: false },
-    proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
-  },
-  'sa-13-telar': {
-    id: 'sa-13', name: 'SA-13 Gopher (9M37M)', symbol: '13', guidanceMode: 'ir', eccmLevel: 0.50,
-    channels: 1, salvoSize: 2, salvoSpacingS: 1.8, maxAltM: 3_500, lengthM: 2.23, diameterM: 0.12, reliability: REL_SOV_MID,
-    requiresRadarType: null, minRangeM: 500, maxRangeM: 5_000, flareProofChance: 0.14, reactionTimeS: 6.5, lockTimeS: 3.0, reloadS: 10, ammo: 4,
-    sectorHalfDeg: 35, dishSlewDegS: 45, coldSurpriseS: 3.5, recedingRangeFloor: 0.45, maxElevDeg: 80,
-    radar: {
-      kind: 'ir', band: 'ir', fovDeg: 4.5, gimbalDeg: 75, trackRateDegS: 35, memoryS: 1.5, settleS: 0.3,
-      acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.20, refRangeM: 3_800,
-      ir: { sees: { tailpipe: 1.0, plume: 0.65, skin: 0.35 }, sunSnr: 24, sunConeDeg: 6, decoyRejection: 1.25 },
-    },
-    flight: { launchMassKg: 40, propellantKg: 16, boostThrustN: 8_200, boostTimeS: 1.8, sustainThrustN: 2_200, sustainTimeS: 4.5, refAreaM2: 0.0113, cdMach: [[0, 0.45], [1, 0.88], [2.2, 0.65]], cnAlphaPerRad: 20, cnMax: 13, maxG: 18, navGain: 3.8, maxFlightS: 15, minSpeedMs: 160, tauS: 0.16, apn: false },
-    proximityM: 5.5, warheadDamage: 32, warhead: samWarhead(3, 'expanding-rod'),
-  },
-  'ship-kirov': {
-    id: 'sa-n-6', name: 'Kirov S-300F Fort (SA-N-6)', symbol: 'KR', guidanceMode: 'tvm', eccmLevel: 0.72, seaImageChance: 0.55,
-    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
-    channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_SOV_MODERN,
-    requiresRadarType: null, minRangeM: 3500, maxRangeM: 72_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.5, reloadS: 10, ammo: 12,
-    sectorHalfDeg: 60, dishSlewDegS: 30, coldSurpriseS: 3.5, maxElevDeg: 80,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
-      acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.35, refRangeM: 74_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 88_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 2.1, minAltM: 25, jamFactor: 0.55 },
-    },
-    flight: S300_FLIGHT,
-    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
-  },
-  'ship-slava': {
-    id: 'sa-n-6', name: 'Slava S-300F Fort (SA-N-6)', symbol: 'SL', guidanceMode: 'tvm', eccmLevel: 0.72, seaImageChance: 0.55,
-    verticalLaunch: true, loft: { minRangeM: 26_000, apexAngleDeg: 50, diveRangeM: 20_000 },
-    channels: 4, salvoSize: 2, salvoSpacingS: 2.5, maxAltM: 25_000, lengthM: 7.25, diameterM: 0.51, reliability: REL_SOV_MODERN,
-    requiresRadarType: null, minRangeM: 3500, maxRangeM: 68_000, reactionTimeS: 22, reactionCuedTimeS: 7, lockTimeS: 4.8, reloadS: 11, ammo: 10,
-    sectorHalfDeg: 60, dishSlewDegS: 28, coldSurpriseS: 4.0, maxElevDeg: 80,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 40, memoryS: 2.5, settleS: 0.4,
-      acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.35, refRangeM: 70_000,
-      radar: { notchMs: 28, clutterElevDeg: 2.0, maxRangeM: 84_000, dopplerGateMs: 18, clutterLossDb: 8, multipathAltM: 60, multipathNoiseDeg: 2.1, minAltM: 25, jamFactor: 0.55 },
-    },
-    flight: S300_FLIGHT,
-    proximityM: 24, warheadDamage: 95, warhead: samWarhead(133),
-  },
-  'ship-sovremenny': {
-    id: 'sa-n-7', name: 'Sovremenny M-22 Uragan (SA-N-7)', symbol: 'SV', guidanceMode: 'sarh', eccmLevel: 0.56, seaImageChance: 0.55,
-    loft: { minRangeM: 10_000, apexAngleDeg: 24, diveRangeM: 7_500 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 14_000, lengthM: 5.55, diameterM: 0.40, reliability: REL_SOV_MID,
-    requiresRadarType: null, minRangeM: 2500, maxRangeM: 28_000, reactionTimeS: 18, lockTimeS: 4.5, reloadS: 12, ammo: 8,
-    sectorHalfDeg: 30, dishSlewDegS: 32, coldSurpriseS: 4.5, maxElevDeg: 78,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.42, refRangeM: 35_000,
-      radar: { notchMs: 25, clutterElevDeg: 2.2, maxRangeM: 38_000, dopplerGateMs: 16, clutterLossDb: 9, multipathAltM: 65, multipathNoiseDeg: 2.3, minAltM: 18, jamFactor: 0.78 },
-    },
-    flight: { launchMassKg: 690, propellantKg: 330, boostThrustN: 86_000, boostTimeS: 5.5, sustainThrustN: 26_000, sustainTimeS: 8.5, refAreaM2: 0.125, cdMach: [[0, 0.34], [1, 0.62], [3, 0.42]], cnAlphaPerRad: 20, cnMax: 11, maxG: 16, navGain: 3.4, maxFlightS: 45, minSpeedMs: 220, tauS: 0.38, apn: false },
-    proximityM: 18, warheadDamage: 78, warhead: samWarhead(70),
-  },
-  'ship-kiev': {
-    // Authentic 1986 M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor — TSR-2 TFR sea-skimming under-flies it!
-    id: 'sa-n-3', name: 'Kiev M-11 Shtorm (SA-N-3)', symbol: 'KV', guidanceMode: 'command', eccmLevel: 0.36,
-    loft: { minRangeM: 18_000, apexAngleDeg: 38, diveRangeM: 14_000 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 25_000, lengthM: 6.1, diameterM: 0.60, reliability: REL_SOV_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 55_000, reactionTimeS: 28, lockTimeS: 5.5, reloadS: 16, ammo: 8,
-    sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5, maxElevDeg: 72,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.50, refRangeM: 60_000,
-      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 70_000, clutterLossDb: 18, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100, jamFactor: 1.30 },
-    },
-    flight: SHTORM_FLIGHT,
-    proximityM: 24, warheadDamage: 75, warhead: samWarhead(150),
-  },
-  'ship-kresta2': {
-    // Authentic 1986 Kresta II M-11 Shtorm (SA-N-3 Goblet): 100 m minimum altitude floor, 2 channels
-    id: 'sa-n-3', name: 'Kresta II M-11 Shtorm (SA-N-3)', symbol: 'K2', guidanceMode: 'command', eccmLevel: 0.36,
-    loft: { minRangeM: 18_000, apexAngleDeg: 38, diveRangeM: 14_000 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.6, maxAltM: 25_000, lengthM: 6.1, diameterM: 0.60, reliability: REL_SOV_EARLY,
-    requiresRadarType: null, minRangeM: 3000, maxRangeM: 55_000, reactionTimeS: 28, lockTimeS: 5.8, reloadS: 17, ammo: 6,
-    sectorHalfDeg: 25, dishSlewDegS: 22, coldSurpriseS: 5.5, maxElevDeg: 72,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 30, memoryS: 2.0, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.50, refRangeM: 58_000,
-      radar: { notchMs: 26, clutterElevDeg: 3.0, maxRangeM: 68_000, clutterLossDb: 18, multipathAltM: 120, multipathNoiseDeg: 2.3, minAltM: 100, jamFactor: 1.30 },
-    },
-    flight: SHTORM_FLIGHT,
-    proximityM: 24, warheadDamage: 75, warhead: samWarhead(150),
-  },
-  'ship-kashin': {
-    // Forward radar picket Kashin: M-1 Volna (SA-N-1 Goa), 100 m floor, single-channel Peel Group. V-601 round, published: 980 kg, 730 m/s,
-    // 14 km ceiling, 22 km reach; thrust and drag set to give that speed. Estimated.
-    id: 'sa-n-1', name: 'Kashin M-1 Volna (SA-N-1)', symbol: 'KN', guidanceMode: 'command', eccmLevel: 0.30,
-    loft: { minRangeM: 9_000, apexAngleDeg: 18, diveRangeM: 6_000 },
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.7, maxAltM: 14_000, lengthM: 5.9, diameterM: 0.42, reliability: REL_SOV_EARLY,
-    requiresRadarType: null, minRangeM: 2800, maxRangeM: 22_000, reactionTimeS: 30, lockTimeS: 6.2, reloadS: 19, ammo: 4,
-    sectorHalfDeg: 22, dishSlewDegS: 20, coldSurpriseS: 6.0, maxElevDeg: 72,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 26, memoryS: 1.6, settleS: 0.6,
-      acquireSnr: 1.0, loseSnr: 0.55, noiseDeg: 0.58, refRangeM: 28_000,
-      radar: { notchMs: 30, clutterElevDeg: 3.2, maxRangeM: 30_000, clutterLossDb: 12, multipathAltM: 120, multipathNoiseDeg: 2.5, minAltM: 100, jamFactor: 1.35 },
-    },
-    flight: { launchMassKg: 980, propellantKg: 415, boostThrustN: 140_000, boostTimeS: 3.5, sustainThrustN: 20_000, sustainTimeS: 20, refAreaM2: 0.14, cdMach: [[0, 0.4], [1, 0.72], [2.6, 0.5]], cnAlphaPerRad: 16, cnMax: 9, maxG: 12, navGain: 3.0, maxFlightS: 36, minSpeedMs: 200, tauS: 0.56, apn: false },
-    proximityM: 16, warheadDamage: 72, warhead: samWarhead(60),
-  },
-  'ship-krivak': {
-    // Close-in Krivak I/II escort: M-4 Osa-M (SA-N-4 Gecko), 12 km range, 25 m floor, single-channel Pop Group
-    id: 'sa-n-4', name: 'Krivak M-4 Osa-M (SA-N-4)', symbol: 'FK', guidanceMode: 'command-eo', eccmLevel: 0.46, seaImageChance: 0.50,
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.2, maxAltM: 5_000, lengthM: 3.16, diameterM: 0.21, reliability: REL_SOV_MID,
-    requiresRadarType: null, minRangeM: 1500, maxRangeM: 12_000, opticalBackup: OSA_OPTICAL, reactionTimeS: 26, lockTimeS: 4.8, reloadS: 14, ammo: 6,
-    sectorHalfDeg: 25, dishSlewDegS: 35, coldSurpriseS: 5.0, recedingRangeFloor: 0.38, maxElevDeg: 75,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 1.5, settleS: 0.5,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.46, refRangeM: 18_000,
-      radar: { notchMs: 22, clutterElevDeg: 2.5, maxRangeM: 20_000, clutterLossDb: 8, multipathAltM: 55, multipathNoiseDeg: 2.2, minAltM: 25, jamFactor: 1.15 },
-    },
-    flight: { launchMassKg: 130, propellantKg: 48, boostThrustN: 22_000, boostTimeS: 2.5, sustainThrustN: 4200, sustainTimeS: 9.0, refAreaM2: 0.034, cdMach: [[0, 0.45], [1, 0.88], [2.4, 0.65]], cnAlphaPerRad: 20, cnMax: 10, maxG: 15, navGain: 3.3, maxFlightS: 24, minSpeedMs: 170, tauS: 0.35, apn: false },
-    proximityM: 12, warheadDamage: 55, warhead: samWarhead(19),
-  },
-};
-
-/** Close-in SA-N-4 Osa-M backup spec for Kiev-class when low-flying TSR-2 presses inside 12 km (below SA-N-3 100 m floor). */
-const KIEV_OSA_BACKUP: SamSystemSpec = {
-  ...SAM_CATALOG['ship-krivak']!,
-  coldSurpriseS: 4.5,
-  name: 'Kiev M-4 Osa-M (SA-N-4)',
-  symbol: 'KV',
-};
-
-/** Live NATO Western Airfield SAM batteries (MIM-23B Improved HAWK & RAF Regiment BAe Rapier FS.B2). */
-export const NATO_SAM_CATALOG: Record<string, SamSystemSpec> = {
-  'ihawk-launcher': {
-    id: 'mim-23b', name: 'MIM-23B Improved HAWK', symbol: 'HK', guidanceMode: 'sarh', eccmLevel: 0.84,
-    loft: { minRangeM: 11_000, apexAngleDeg: 24, diveRangeM: 8_000 },
-    channels: 2, salvoSize: 2, salvoSpacingS: 2.4, maxAltM: 18_000, lengthM: 5.08, diameterM: 0.37, reliability: REL_NATO_MODERN,
-    requiresRadarType: 'ihawk-radar', minRangeM: 2500, maxRangeM: 40_000, reactionTimeS: 20, lockTimeS: 4.0, reloadS: 14, ammo: 6,
-    sectorHalfDeg: 45, dishSlewDegS: 35, coldSurpriseS: 2.5, maxElevDeg: 78,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 38, memoryS: 2.2, settleS: 0.45,
-      acquireSnr: 1.0, loseSnr: 0.45, noiseDeg: 0.14, refRangeM: 44_000,
-      radar: { notchMs: 18, clutterElevDeg: 2.0, maxRangeM: 46_000, dopplerGateMs: 14, clutterLossDb: 7, multipathAltM: 55, multipathNoiseDeg: 1.5, minAltM: 35, jamFactor: 0.45 },
-    },
-    flight: { launchMassKg: 627, propellantKg: 345, boostThrustN: 74_000, boostTimeS: 5.5, sustainThrustN: 18_500, sustainTimeS: 16.0, refAreaM2: 0.108, cdMach: [[0, 0.40], [1, 0.78], [2.7, 0.55]], cnAlphaPerRad: 22, cnMax: 14, maxG: 22, navGain: 4.1, maxFlightS: 48, minSpeedMs: 220, tauS: 0.22, apn: true },
-    proximityM: 28, warheadDamage: 110, warhead: samWarhead(74),
-  },
-  'rapier-launcher': {
-    id: 'rapier-fsb2', name: 'BAe Rapier FS.B2', symbol: 'RP', guidanceMode: 'command-eo', eccmLevel: 0.78,
-    channels: 1, salvoSize: 2, salvoSpacingS: 2.0, maxAltM: 4_500, lengthM: 2.24, diameterM: 0.13, reliability: REL_NATO_SHORAD,
-    requiresRadarType: null, minRangeM: 600, maxRangeM: 8_500, opticalBackup: { errorMrad: 1.1, lagS: 0.35 }, reactionTimeS: 6, lockTimeS: 3.5, reloadS: 10, ammo: 8,
-    sectorHalfDeg: 35, dishSlewDegS: 45, coldSurpriseS: 2.0, maxElevDeg: 80,
-    radar: {
-      kind: 'radar', band: 'radar-x', fovDeg: 360, gimbalDeg: 90, trackRateDegS: 45, memoryS: 1.5, settleS: 0.35,
-      acquireSnr: 1.0, loseSnr: 0.5, noiseDeg: 0.20, refRangeM: 12_000,
-      radar: { notchMs: 18, clutterElevDeg: 1.5, maxRangeM: 12_000, clutterLossDb: 6, multipathAltM: 25, multipathNoiseDeg: 1.2, minAltM: 15, jamFactor: 0.55 },
-    },
-    flight: { launchMassKg: 45, propellantKg: 21, boostThrustN: 14_000, boostTimeS: 2.2, sustainThrustN: 3400, sustainTimeS: 6.5, refAreaM2: 0.015, cdMach: [[0, 0.44], [1, 0.85], [2.4, 0.62]], cnAlphaPerRad: 22, cnMax: 14, maxG: 24, navGain: 4.2, maxFlightS: 18, minSpeedMs: 180, tauS: 0.18, apn: true },
-    proximityM: 6, warheadDamage: 85, warhead: { totalMassKg: 1.4, explosiveKgTnt: 0.5, fragments: { count: 260, massG: 4, speedMs: 1300 }, sprayHalfAngleDeg: 45, internal: true }, contactFuzed: true,
-  },
-};
+// Moved to their own files; still offered here for the code that asks this file for them.
+export {
+  type SamGuidanceMode, type SamDefectKind, type SamLoftSpec, type SamReliabilitySpec, type SamOpticalBackupSpec, type SamSystemSpec,
+  samSpecOf, samReachM, isSilentSam, fillSamCatalog, SAM_TRACK_RANGE_FACTOR, SAM_CATALOG, NATO_SAM_CATALOG,
+} from './samCatalog';
 
 export interface HostileSamMissile {
   id: string;
@@ -509,12 +144,12 @@ const isSamScooting = (g: GroundTarget): boolean =>
 
 export type SamEvent =
   | { kind: 'samLaunch'; time: number; missileId: string; shooterUid: string; targetId?: string; systemName: string; symbol: string; pos: Vec3; relBearingDeg: number }
-  | { kind: 'samHit'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead?: WarheadSpec; contactFuzed?: boolean }
+  | { kind: 'samHit'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead: WarheadSpec; contactFuzed?: boolean }
   | { kind: 'samMiss'; time: number; missileId: string; targetId?: string; systemName: string; pos: Vec3; reason: string; defect?: SamDefectKind };
 
 export type FriendlySamEvent =
   | { kind: 'natoSamLaunch'; time: number; missileId: string; shooterUid: string; systemName: string; targetId: string; pos: Vec3 }
-  | { kind: 'natoSamHit'; time: number; missileId: string; systemName: string; targetId: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead?: WarheadSpec; contactFuzed?: boolean };
+  | { kind: 'natoSamHit'; time: number; missileId: string; systemName: string; targetId: string; pos: Vec3; vel?: Vec3; damage: number; rel?: Vec3; warhead: WarheadSpec; contactFuzed?: boolean };
 
 export interface SamWezResult {
   inWez: boolean;
@@ -1126,12 +761,13 @@ export class SamDefenseDirector {
         if (!baseSpec) continue;
         const origin = samOriginOf(g);
 
-        // Kiev switches to close-in SA-N-4 Osa-M when a low-flying attacker enters Pop Group range and no high-altitude target requires SA-N-3.
-        let useKievOsa = false;
-        if (g.type.id === 'ship-kiev') {
+        // A ship with a close-in system (the Kiev's Osa-M) turns to it when a low jet comes within its reach and nothing higher needs the big missiles.
+        const closeIn = baseSpec.closeIn;
+        let useCloseIn = false;
+        if (closeIn) {
           let hasLowClose = false;
-          let hasHighPriority = this.missiles.some((m) => !m.done && m.shooterUid === g.uid && m.spec.id === 'sa-n-3');
-          const osaTrackRangeM = KIEV_OSA_BACKUP.maxRangeM * SAM_TRACK_RANGE_FACTOR;
+          let hasHighPriority = this.missiles.some((m) => !m.done && m.shooterUid === g.uid && m.spec.id === baseSpec.id);
+          const closeTrackRangeM = closeIn.spec.maxRangeM * SAM_TRACK_RANGE_FACTOR;
           const stExisting = this.sites.get(g.uid);
           const existingId = stExisting?.lockedTargetId ?? stExisting?.engagedTargetId ?? null;
           for (const cand of candidates) {
@@ -1140,14 +776,14 @@ export class SamDefenseDirector {
               ? Math.max(env.los.heightAt(cand.obj.pos.x, cand.obj.pos.y), 0)
               : Math.max(groundAt(cand.obj.pos.x, cand.obj.pos.y), 0);
             const candAgl = Math.max(0, cand.obj.pos.z - candGnd);
-            if (candAgl < 100 && dCand <= osaTrackRangeM) hasLowClose = true;
-            if (candAgl >= 100 && cand.obj.pos.z <= baseSpec.maxAltM && (dCand <= baseSpec.maxRangeM || cand.id === existingId)) {
+            if (candAgl < closeIn.belowAglM && dCand <= closeTrackRangeM) hasLowClose = true;
+            if (candAgl >= closeIn.belowAglM && cand.obj.pos.z <= baseSpec.maxAltM && (dCand <= baseSpec.maxRangeM || cand.id === existingId)) {
               hasHighPriority = true;
             }
           }
-          useKievOsa = hasLowClose && !hasHighPriority;
+          useCloseIn = hasLowClose && !hasHighPriority;
         }
-        const spec = useKievOsa ? KIEV_OSA_BACKUP : baseSpec;
+        const spec = closeIn && useCloseIn ? closeIn.spec : baseSpec;
         const radarOrigin = this.radarOriginOf(g, spec, ground);
 
         let st = this.sites.get(g.uid);
@@ -1621,7 +1257,7 @@ export class SamDefenseDirector {
             st.lockS += stepS;
           }
 
-          if (natoIadsCtx?.onOpticalSpot && g.type.id === 'rapier-launcher') {
+          if (natoIadsCtx?.onOpticalSpot && spec.opticalBackup) {
             natoIadsCtx.onOpticalSpot({
               sourceUid: g.uid,
               sourceName: g.type.name,

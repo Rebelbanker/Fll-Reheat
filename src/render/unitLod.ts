@@ -37,10 +37,6 @@ let lodEnabled = true;
 export function setUnitLodEnabled(on: boolean): void {
   lodEnabled = on;
 }
-export function unitLodEnabled(): boolean {
-  return lodEnabled;
-}
-
 /** Pixels per metre at 1 m distance for a camera: viewport height in px over 2 tan(fov/2). */
 export function pixelScale(viewportPx: number, fovDeg: number): number {
   return viewportPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
@@ -78,12 +74,20 @@ const LOW_MATERIAL = new MeshStandardMaterial({ vertexColors: true, roughness: 0
 const TEXTURED_GREY = new Color(0.55, 0.56, 0.57);
 const lowGeometryCache = new Map<string, BufferGeometry | null>();
 
+/** A copy in plain numbers: a model's places and directions may be stored in 8 or 16 bits, which cannot be moved about. */
+function asFloats(a: BufferGeometry['attributes'][string]): BufferAttribute {
+  const out = new BufferAttribute(new Float32Array(a.count * 3), 3);
+  for (let i = 0; i < a.count; i++) out.setXYZ(i, a.getX(i), a.getY(i), a.getZ(i));
+  return out;
+}
+
 function partColour(mat: Material | Material[] | undefined, out: Color): Color | null {
   const m = Array.isArray(mat) ? mat[0] : mat;
   if (!m || m.transparent || !m.visible) return null;
   const c = (m as MeshStandardMaterial).color as Color | undefined;
   out.copy(c ?? TEXTURED_GREY);
-  if ((m as MeshStandardMaterial).map) out.multiply(TEXTURED_GREY);
+  // Painted by vertex colours, the picture under them is nearly white.
+  if ((m as MeshStandardMaterial).map && !(m as MeshStandardMaterial).vertexColors) out.multiply(TEXTURED_GREY);
   return out;
 }
 
@@ -106,17 +110,18 @@ export function bakeLowGeometry(root: Object3D, skip: (o: Object3D) => boolean =
       if (c) {
         const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
         const g = new BufferGeometry();
-        g.setAttribute('position', src.attributes.position!.clone());
-        if (src.attributes.normal) g.setAttribute('normal', src.attributes.normal.clone());
+        g.setAttribute('position', asFloats(src.attributes.position!));
+        if (src.attributes.normal) g.setAttribute('normal', asFloats(src.attributes.normal));
         else g.computeVertexNormals();
         rel.multiplyMatrices(inv, mesh.matrixWorld);
         g.applyMatrix4(rel);
         const n = g.attributes.position!.count;
         const colours = new Float32Array(n * 3);
+        const paint = (mesh.material as MeshStandardMaterial).vertexColors ? src.attributes.color : undefined;
         for (let i = 0; i < n; i++) {
-          colours[i * 3] = c.r;
-          colours[i * 3 + 1] = c.g;
-          colours[i * 3 + 2] = c.b;
+          colours[i * 3] = c.r * (paint ? paint.getX(i) : 1);
+          colours[i * 3 + 1] = c.g * (paint ? paint.getY(i) : 1);
+          colours[i * 3 + 2] = c.b * (paint ? paint.getZ(i) : 1);
         }
         g.setAttribute('color', new BufferAttribute(colours, 3));
         parts.push(g);

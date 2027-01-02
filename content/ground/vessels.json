@@ -1,0 +1,465 @@
+{
+  "schemaVersion": 1,
+  "note": "The ships of the Soviet Northern Fleet as of May 1986: size, radar reach, what they carry against ships and aircraft, and the chance (\"seaSkimmerDefProb\") that guns and chaff stop one unjammed sea-skimming missile (\"closeInChannels\": how many at a time, 1 if left out). How their missiles and guns behave is in content/sams/, content/guns/ and armament.json. Ivan Rogov-class landing ships are left out on purpose: in May 1986 both belonged to the Pacific Fleet.",
+  "vessels": [
+    {
+      "id": "ship-kiev",
+      "name": "Kiev-class Heavy Aviation Cruiser",
+      "project": "Project 1143 Krechyet",
+      "role": "KPUG",
+      "northernFleetHulls": [
+        "Kiev"
+      ],
+      "displacementT": 41370,
+      "lengthM": 273,
+      "beamM": 53,
+      "maxSpeedKt": 32,
+      "airWing": "12x Yak-38M Forger (279th OKShAP), 19x Ka-27PL / Ka-25Ts helicopters",
+      "surfaceWeapons": "8x P-500 Bazalt (SS-N-12 Sandbox), 2x2 76mm AK-726",
+      "aaArmament": {
+        "primarySam": { "system": "M-11 Shtorm", "nato": "SA-N-3 Goblet", "radar": "4R60 Grom (Head Lights)", "maxRangeM": 55000, "minAltM": 100, "channels": 2, "missiles": 72 },
+        "secondarySam": { "system": "M-4 Osa-M", "nato": "SA-N-4 Gecko", "radar": "4R33 (Pop Group)", "maxRangeM": 12000, "minAltM": 25, "channels": 1, "missiles": 40 },
+        "ciwsGuns": "8x AK-630 30mm rotary CIWS (Bass Tilt)",
+        "manpads": false,
+        "chaffSystem": "PK-2",
+        "closeInChannels": 2,
+        "seaSkimmerDefProb": 0.22
+      },
+      "rwrSymbol": "KV",
+      "searchRadarRangeM": 165000,
+      "lockRadarRangeM": 55000
+    },
+    {
+      "id": "ship-kirov",
+      "name": "Kirov-class Nuclear Battlecruiser",
+      "project": "Project 1144 Orlan",
+      "role": "KUG",
+      "northernFleetHulls": [
+        "Kirov"
+      ],
+      "displacementT": 28000,
+      "lengthM": 252,
+      "beamM": 28.5,
+      "maxSpeedKt": 31,
+      "airWing": "3x Ka-27PL / Ka-25Ts helicopters",
+      "surfaceWeapons": "20x P-700 Granit (SS-N-19 Shipwreck), 2x 100mm AK-100",
+      "aaArmament": {
+        "primarySam": { "system": "S-300F Fort", "nato": "SA-N-6 Grumble", "radar": "3R41 Volna (Top Dome)", "maxRangeM": 72000, "minAltM": 25, "channels": 6, "missiles": 96 },
+        "secondarySam": { "system": "M-4 Osa-M", "nato": "SA-N-4 Gecko", "radar": "4R33 (Pop Group)", "maxRangeM": 12000, "minAltM": 25, "channels": 1, "missiles": 40 },
+        "ciwsGuns": "8x AK-630 30mm rotary CIWS (Bass Tilt)",
+        "manpads": false,
+        "chaffSystem": "PK-2",
+        "closeInChannels": 2,
+        "seaSkimmerDefProb": 0.24
+      },
+      "rwrSymbol": "KR",
+      "searchRadarRangeM": 190000,
+      "lockRadarRangeM": 75000
+    },
+    {
+      "id": "ship-slava",
+      "name": "Slava-class Guided-Missile Cruiser",
+      "project": "Project 1164 Atlant",
+      "role": "KUG",
+      "northernFleetHulls": [
+        "Marshal Ustinov"
+      ],
+      "displacementT": 11490,
+      "lengthM": 186,
+      "beamM": 20.8,
+      "maxSpeedKt": 32,
+      "airWing": "1x Ka-27 / Ka-25Ts helicopter",
+      "surfaceWeapons": "16x P-500 Bazalt (SS-N-12 Sandbox), 1x2 130mm AK-130",
+      "aaArmament": {
+        "primarySam": { "system": "S-300F Fort", "nato": "SA-N-6 Grumble", "radar": "3R41 Volna (Top Dome)", "maxRangeM": 68000, "minAltM": 25, "channels": 6, "missiles": 64 },
+        "secondarySam": { "system": "M-4 Osa-M", "nato": "SA-N-4 Gecko", "radar": "4R33 (Pop Group)", "maxRangeM": 12000, "minAltM": 25, "channels": 1, "missiles": 40 },
+        "ciwsGuns": "6x AK-630 30mm rotary CIWS (Bass Tilt)",
+        "manpads": false,
+        "chaffSystem": "PK-2",
+        "closeInChannels": 2,
+        "seaSkimmerDefProb": 0.2
+      },
+      "rwrSymbol": "SL",
+      "searchRadarRangeM": 175000,
+      "lockRadarRangeM": 70000
+    },
+    {
+      "id": "ship-kresta2",
+      "name": "Kresta II-class ASW/AAW Cruiser",
+      "project": "Project 1134A Berkut-A",
+      "role": "KPUG",
+      "northernFleetHulls": [
+        "Admiral Isakov",
+        "Admiral Makarov",
+        "Kronshtadt",
+        "Marshal Timoshenko",
+        "Admiral Yumashev"
+      ],
+      "displacementT": 7535,
+      "lengthM": 159,
+      "beamM": 17,
+      "maxSpeedKt": 33,
+      "airWing": "1x Ka-25PL helicopter",
+      "surfaceWeapons": "8x URK-3 Metel (SS-N-14 Silex), 2x2 57mm AK-725",
+      "aaArmament": {
+        "primarySam": { "system": "M-11 Shtorm", "nato": "SA-N-3 Goblet", "radar": "4R60 Grom (Head Lights)", "maxRangeM": 55000, "minAltM": 100, "channels": 2, "missiles": 48 },
+        "secondarySam": null,
+        "ciwsGuns": "4x AK-630 30mm rotary CIWS (Bass Tilt)",
+        "manpads": false,
+        "chaffSystem": "PK-2",
+        "seaSkimmerDefProb": 0.15
+      },
+      "rwrSymbol": "K2",
+      "searchRadarRangeM": 145000,
+      "lockRadarRangeM": 55000
+    },
+    {
+      "id": "ship-sverdlov",
+      "name": "Sverdlov-class Gun Cruiser (Fire Support)",
+      "project": "Project 68bis",
+      "role": "OKP",
+      "northernFleetHulls": [
+        "Murmansk",
+        "Aleksandr Nevsky"
+      ],
+      "displacementT": 16640,
+      "lengthM": 210,
+      "beamM": 22,
+      "maxSpeedKt": 32,
+      "surfaceWeapons": "12x 152mm/50 B-38 (4 triple turrets — heavy shore bombardment), 12x 100mm SM-5-1",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "12x 100mm DP + 32x 37mm V-11 optical/radar AAA (no SAMs)",
+        "manpads": false,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0.03
+      },
+      "rwrSymbol": "GS",
+      "searchRadarRangeM": 85000,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-sovremenny",
+      "name": "Sovremenny-class Guided-Missile Destroyer",
+      "project": "Project 956 Sarych",
+      "role": "KUG",
+      "northernFleetHulls": [
+        "Sovremenny",
+        "Otchayanny",
+        "Otlichnyy"
+      ],
+      "displacementT": 7940,
+      "lengthM": 156,
+      "beamM": 17.3,
+      "maxSpeedKt": 32,
+      "airWing": "1x Ka-27 helicopter",
+      "surfaceWeapons": "8x P-270 Moskit (SS-N-22 Sunburn), 2x2 130mm AK-130 (rapid shore bombardment)",
+      "aaArmament": {
+        "primarySam": { "system": "M-22 Uragan", "nato": "SA-N-7 Gadfly", "radar": "6x MR-90 Orekh (Front Dome)", "maxRangeM": 28000, "minAltM": 18, "channels": 4, "missiles": 48 },
+        "secondarySam": null,
+        "ciwsGuns": "4x AK-630 30mm rotary CIWS (Bass Tilt)",
+        "manpads": false,
+        "chaffSystem": "PK-2",
+        "seaSkimmerDefProb": 0.18
+      },
+      "rwrSymbol": "SV",
+      "searchRadarRangeM": 130000,
+      "lockRadarRangeM": 30000
+    },
+    {
+      "id": "ship-udaloy",
+      "name": "Udaloy-class Large ASW Destroyer",
+      "project": "Project 1155 Fregat",
+      "role": "KPUG",
+      "northernFleetHulls": [
+        "Udaloy",
+        "Vice-Admiral Kulakov",
+        "Marshal Vasilevsky"
+      ],
+      "displacementT": 7570,
+      "lengthM": 163,
+      "beamM": 19.3,
+      "maxSpeedKt": 30,
+      "airWing": "2x Ka-27PL ASW helicopters",
+      "surfaceWeapons": "8x URK-5 Rastrub (SS-N-14 Silex), 2x 100mm AK-100",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "4x AK-630 30mm rotary CIWS + 2x 100mm AK-100 (1986: SA-N-9 silos empty)",
+        "manpads": true,
+        "chaffSystem": "PK-2",
+        "seaSkimmerDefProb": 0.14
+      },
+      "rwrSymbol": "UD",
+      "searchRadarRangeM": 120000,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-kashin",
+      "name": "Kashin-class Radar Picket Destroyer",
+      "project": "Project 61 / 61M",
+      "role": "KUG",
+      "northernFleetHulls": [
+        "Soobrazitelny",
+        "Smyshlenny",
+        "Ognevoy"
+      ],
+      "displacementT": 4510,
+      "lengthM": 144,
+      "beamM": 15.8,
+      "maxSpeedKt": 35,
+      "surfaceWeapons": "4x P-15M Termit (61M), 2x2 76mm AK-726",
+      "aaArmament": {
+        "primarySam": { "system": "M-1 Volna", "nato": "SA-N-1 Goa", "radar": "4R90 Yatagan (Peel Group)", "maxRangeM": 22000, "minAltM": 100, "channels": 1, "missiles": 32 },
+        "secondarySam": null,
+        "ciwsGuns": "4x 76mm AK-726 DP (4x AK-630 on 61M)",
+        "manpads": false,
+        "chaffSystem": "PK-16",
+        "seaSkimmerDefProb": 0.1
+      },
+      "rwrSymbol": "KN",
+      "searchRadarRangeM": 125000,
+      "lockRadarRangeM": 22000
+    },
+    {
+      "id": "ship-krivak",
+      "name": "Krivak I/II-class Escort Frigate",
+      "project": "Project 1135 Burevestnik",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "Bditelny",
+        "Doblestny",
+        "Dostoyny",
+        "Zadorny"
+      ],
+      "displacementT": 3575,
+      "lengthM": 123,
+      "beamM": 14.2,
+      "maxSpeedKt": 32,
+      "surfaceWeapons": "4x URK-3 Metel (SS-N-14), 2x 100mm AK-100 (or 2x2 76mm)",
+      "aaArmament": {
+        "primarySam": { "system": "M-4 Osa-M", "nato": "SA-N-4 Gecko", "radar": "4R33 (Pop Group)", "maxRangeM": 12000, "minAltM": 25, "channels": 1, "missiles": 40 },
+        "secondarySam": null,
+        "ciwsGuns": "2x 100mm AK-100 DP",
+        "manpads": false,
+        "chaffSystem": "PK-16",
+        "seaSkimmerDefProb": 0.09
+      },
+      "rwrSymbol": "FK",
+      "searchRadarRangeM": 95000,
+      "lockRadarRangeM": 13000
+    },
+    {
+      "id": "ship-alligator",
+      "name": "Alligator-class Heavy Landing Ship (BDK)",
+      "project": "Project 1171 Tapir",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "BDK-62",
+        "Petr Ilyichev"
+      ],
+      "displacementT": 4700,
+      "lengthM": 113,
+      "beamM": 15.6,
+      "maxSpeedKt": 16.5,
+      "amphibLift": {
+        "vehicles": 20,
+        "troops": 350,
+        "note": "Heavy beachable LST carrying T-55AMV/BTR-80 company + artillery"
+      },
+      "surfaceWeapons": "1x2 57mm ZIF-31B, 1x40 122mm A-215 Grad-M beach rockets",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "2x 57mm ZIF-31B optical AAA",
+        "manpads": true,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-ropucha",
+      "name": "Ropucha-class Tank Landing Ship (BDK)",
+      "project": "Project 775",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "Olenegorskiy Gornyak",
+        "Georgiy Pobedonosets",
+        "Aleksandr Otrakovskiy",
+        "Kondopoga",
+        "Kotlas"
+      ],
+      "displacementT": 4080,
+      "lengthM": 112.5,
+      "beamM": 15,
+      "maxSpeedKt": 18,
+      "amphibLift": {
+        "vehicles": 12,
+        "troops": 190,
+        "note": "Ro-Ro beachable LST carrying 61st Naval Infantry assault wave"
+      },
+      "surfaceWeapons": "2x2 57mm AK-725, 2x40 122mm A-215 Grad-M beach rockets",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "4x 57mm AK-725 (Muff Cob)",
+        "manpads": true,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-aist",
+      "name": "Aist-class Air-Cushion Assault Hovercraft (MDK)",
+      "project": "Project 1232.1 Dzheyran",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "MDK-88",
+        "MDK-113",
+        "MDK-123"
+      ],
+      "displacementT": 275,
+      "lengthM": 47.3,
+      "beamM": 17.5,
+      "maxSpeedKt": 65,
+      "amphibLift": {
+        "vehicles": 4,
+        "troops": 150,
+        "note": "High-speed beach-crossing LCAC shuttling PT-76B/BTR-80 & Naval Infantry ashore"
+      },
+      "surfaceWeapons": "2x2 30mm AK-230 CIWS/beach suppression turrets",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "4x 30mm AK-230 optical/radar AAA",
+        "manpads": true,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-ondatra",
+      "name": "Ondatra-class Beach Landing Craft (DKA)",
+      "project": "Project 1176 Akula",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "D-464",
+        "D-465",
+        "D-704"
+      ],
+      "displacementT": 107,
+      "lengthM": 24.5,
+      "beamM": 5.4,
+      "maxSpeedKt": 11.5,
+      "amphibLift": {
+        "vehicles": 1,
+        "troops": 40,
+        "note": "Beaching LCM ferrying main battle tank or Naval Infantry platoon onto shore"
+      },
+      "surfaceWeapons": "Unarmed beaching landing craft",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "None (small arms / MANPADS)",
+        "manpads": true,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-roro",
+      "name": "Mobilized MMP Arctic Ro-Ro Transport",
+      "project": "Inzhener Machulskiy / SA-15 Class",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "Inzhener Machulskiy",
+        "Kapitan Smirnov"
+      ],
+      "displacementT": 14500,
+      "lengthM": 140,
+      "beamM": 19.2,
+      "maxSpeedKt": 17,
+      "amphibLift": {
+        "vehicles": 45,
+        "troops": 500,
+        "note": "2nd-echelon Motorized Rifle T-72B/SA-11 & fuel for East Iceland piers"
+      },
+      "surfaceWeapons": "Unarmed mobilized Ministry of Merchant Fleet vessel",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "None (unarmed merchantman)",
+        "manpads": false,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-chilikin",
+      "name": "Boris Chilikin-class Fleet Replenishment Oiler",
+      "project": "Project 1559V Morskoy Prostor",
+      "role": "DESO",
+      "northernFleetHulls": [
+        "Genrikh Gasanov",
+        "Dnestr"
+      ],
+      "displacementT": 22460,
+      "lengthM": 162,
+      "beamM": 21.4,
+      "maxSpeedKt": 17,
+      "surfaceWeapons": "Unarmed underway replenishment tanker (13,000 t fuel & munitions lifeline)",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "None (fleet auxiliary)",
+        "manpads": false,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0
+      },
+      "rwrSymbol": null,
+      "searchRadarRangeM": 0,
+      "lockRadarRangeM": 0
+    },
+    {
+      "id": "ship-balzam",
+      "name": "Balzam-class SIGINT Intelligence Ship (AGI)",
+      "project": "Project 1826 Rubidium",
+      "role": "AGI",
+      "northernFleetHulls": [
+        "Lira"
+      ],
+      "displacementT": 4900,
+      "lengthM": 105,
+      "beamM": 15.5,
+      "maxSpeedKt": 20,
+      "surfaceWeapons": "Dedicated ELINT/SIGINT collector tracking Keflavik & GIUK NATO traffic",
+      "aaArmament": {
+        "primarySam": null,
+        "secondarySam": null,
+        "ciwsGuns": "1x AK-630 30mm + SA-N-5 MANPADS",
+        "manpads": true,
+        "chaffSystem": null,
+        "seaSkimmerDefProb": 0.04
+      },
+      "rwrSymbol": "AG",
+      "searchRadarRangeM": 60000,
+      "lockRadarRangeM": 0
+    }
+  ]
+}

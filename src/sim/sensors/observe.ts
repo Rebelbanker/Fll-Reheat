@@ -1,5 +1,5 @@
 import { chaffRcs, flareHeat, type Decoy } from '../countermeasures';
-import { heatFrom, rcsAt, rcsFlicker, type EngineHeat, type RadarBand, type Signatures } from '../signatures';
+import { heatFrom, rcsAt, rcsFlicker, type EngineHeat, type RadarBand, type Signatures, type StoresRcsProfile } from '../signatures';
 import { DEG, Quat, Vec3, add, clamp, dot, length, normalize, qRotate, qRotateInv, scale, sub } from '../vec';
 import { jammingLossDb } from './jamming';
 import { K_OPTICAL, K_RADAR, lineOfSight, type LosResult, type LosTerrain } from './lineOfSight';
@@ -41,6 +41,8 @@ export interface SensedObject {
   bayOpen: number;
   /** Radar cross section added by external stores (square metres). */
   storesRcsM2: number;
+  /** Optional directional store RCS profile (wings/pylons/MER corner reflectors). */
+  storesRcs?: StoresRcsProfile;
   /** Strength of its radar jammer while it is switched on, dB (see jamming.ts). */
   ecmDb?: number;
   /** Seed for the radar echo's flicker (so each object flickers in its own way). */
@@ -168,7 +170,12 @@ export function observeRadar(spec: SeekerSpec, from: Vec3, fromVel: Vec3, target
   if (target.signatures) {
     const toRadarBody = qRotateInv(target.q, scale(dir, -1));
     const sig = target.signatures.radar;
-    sigma = rcsAt(sig, radarBandOf(spec.band), toRadarBody, { gearDown: target.gearDown, bayOpen: target.bayOpen, storesM2: target.storesRcsM2 });
+    sigma = rcsAt(sig, radarBandOf(spec.band), toRadarBody, {
+      gearDown: target.gearDown,
+      bayOpen: target.bayOpen,
+      storesM2: target.storesRcsM2,
+      storesProfile: target.storesRcs,
+    });
     sigma *= rcsFlicker(toRadarBody, sig.flickerCorrelationDeg, target.seed);
   }
   // The ground echo: a target low against the ground (from a ground radar, low over the horizon; from the air, looking down

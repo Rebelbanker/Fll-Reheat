@@ -48,6 +48,23 @@ describe('joystick', () => {
     expect(g.consumeEvents()).toEqual([]);
   });
 
+  it('flies a HOTAS X at once: throttle on the lever and rudder on the twist, in browsers that number axes with and without gaps', () => {
+    for (const [id, rest, twist] of [['T.Flight Hotas X (Vendor: 044f Product: b108)', [0, 0, 1, 0, 0, 0, 0, 0, 0, 1.29], 5], ['44f-b108-T.Flight Hotas X', [0, 0, 1, 0, 0], 3]] as const) {
+      const pad = fakePad(id, [...rest]);
+      plugIn(pad);
+      const g = new GamepadControls();
+      g.poll(DT);
+      pad.axes[2] = -1;
+      expect(g.poll(DT), id).toMatchObject({ throttleAbs: 1, yaw: 0, roll: 0, pitch: 0 });
+      pad.axes[twist] = 1;
+      expect(g.poll(DT), id).toMatchObject({ throttleAbs: null, yaw: 1 });
+      press(pad, 0, true);
+      expect(g.poll(DT).gunHeld, 'trigger').toBe(true);
+      press(pad, 9, true); press(pad, 5, true); g.poll(DT);
+      expect(g.consumeEvents(), 'second set').toEqual(['parkingBrake']);
+    }
+  });
+
   it('keeps good saved choices and drops damaged ones', () => {
     const good = { axes: { roll: { device: 'A', axis: 2, invert: true }, yaw: null }, buttons: { A: { b1: 'gearToggle', h9u: 'viewUp' } }, deadzone: 0.1, curve: 0, handling: 'full' };
     expect(readJoystickSettings(JSON.parse(JSON.stringify(good)))).toEqual(good);

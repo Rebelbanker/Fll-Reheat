@@ -509,12 +509,13 @@ def main():
     ap.add_argument("--osm", required=True)
     ap.add_argument("--out", default=os.path.join(ROOT, "content", "airfield-layouts"))
     ap.add_argument("--only")
+    ap.add_argument("--airfields", default=os.path.join(ROOT, "content", "airfields"), help="folder of airfield files (packs/<map>/airfields for another map)")
     a = ap.parse_args()
-    aero = json.load(open(os.path.join(a.osm, "aeroway-iceland.json"), encoding="utf-8"))["elements"]
+    aero = json.load(open(a.osm if a.osm.endswith(".json") else os.path.join(a.osm, "aeroway-iceland.json"), encoding="utf-8"))["elements"]
     blds = world_buildings()
     os.makedirs(a.out, exist_ok=True)
     total = 0
-    for f in sorted(glob.glob(os.path.join(ROOT, "content", "airfields", "*.json"))):
+    for f in sorted(glob.glob(os.path.join(a.airfields, "*.json"))):
         af = json.load(open(f, encoding="utf-8"))
         if a.only and af["id"] != a.only:
             continue

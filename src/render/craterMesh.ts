@@ -1,9 +1,10 @@
 import { BufferAttribute, BufferGeometry, Mesh, MeshLambertMaterial, Quaternion, Vector3 } from 'three';
+import { offsetUnits } from './depthDir';
 
 // Bomb craters and burnt ground (ADR-078), drawn alike in the flight that makes them and in the flights after it.
 
 export const UP = new Vector3(0, 1, 0);
-export const SCORCH = new MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+export const SCORCH = new MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: offsetUnits(-2) });
 
 /** Something repeatable in 0..1 for the i-th spoke. */
 export const jag = (i: number, k: number): number => {
@@ -67,7 +68,7 @@ export const PAVED_UP_M = 0.12;
 export const PAVED_ORDER = 8;
 export const RUBBLE = SCORCH.clone();
 RUBBLE.polygonOffsetFactor = -11;
-RUBBLE.polygonOffsetUnits = -60;
+RUBBLE.polygonOffsetUnits = offsetUnits(-60);
 // three.js (r180, WebGPU) keeps one pipeline for materials that differ only in polygonOffset, so this one would be drawn with SCORCH's weak pull
 // and vanish under the runway. The stencil mask is part of its pipeline key and does nothing here (no stencil test), so it keeps the two apart.
 RUBBLE.stencilFuncMask = 0xfe;

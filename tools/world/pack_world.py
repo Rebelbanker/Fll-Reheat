@@ -20,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (  # noqa: E402
     COARSE_CELLS, COARSE_M, H_OFFSET, H_STEP, IMG_BORDER, IMG_PX, ORIGIN_LAT, ORIGIN_LON, OV_PX, POST_M, POSTS, THEATER_ID, TILE_M, X0, Y1, NX, NY,
-    read_blob, write_blob,
+    read_blob, theater_config, write_blob,
 )
 
 TERRAIN_CREDIT = (
@@ -29,7 +29,7 @@ TERRAIN_CREDIT = (
     else "Terrain: Copernicus DEM GLO-30 (30 m), European Union / European Space Agency, Airbus Defence and Space."
 )
 
-CREDITS = [
+CREDITS = theater_config().get("credits") or [
     "Satellite imagery: Sentinel-2 cloudless 2024 by EOX IT Services GmbH (https://s2maps.eu), contains modified Copernicus Sentinel data 2024, CC BY-NC-SA 4.0.",
     TERRAIN_CREDIT,
     "Buildings: Overture Maps Foundation buildings theme (OpenStreetMap contributors, Microsoft, Google Open Buildings and others), ODbL.",
@@ -73,6 +73,8 @@ def main(world: str) -> None:
         "palette": bmeta["palette"],
         "credits": CREDITS,
     }
+    if os.path.exists(f"{world}/apron.js"):
+        index["apron"] = True  # land all round (nevada_surround.py), no sea
     n = write_blob(f"{world}/index.js", "index", json.dumps(index, separators=(",", ":")).encode())
     print(f"index.js     {n / 1024:8.1f} KB  ({len(tiles)} land tiles)")
 

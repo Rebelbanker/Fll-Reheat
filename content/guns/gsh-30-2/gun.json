@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "gsh-30-2",
+  "name": "30mm GSh-30-2",
+  "caliberMm": 30,
+  "aircraft": { "muzzleMs": 870, "stepS": 0.04, "roundsPerBurst": 2, "damage": 64, "dispersionRad": 0.007, "muzzleSideM": 0.48 },
+  "ground": { "armour": 0.09, "soft": 0.2 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

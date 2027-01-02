@@ -1,7 +1,7 @@
 import { Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { Storage3DTexture, type WebGPURenderer } from 'three/webgpu';
 import {
-  clamp, dot, float, floor, Fn, fract, instanceIndex, int, ivec3, length, Loop, max, min, mix, mod, pow, sqrt,
+  clamp, dot, float, floor, Fn, fract, instanceIndex, int, ivec3, Loop, max, min, mix, mod, pow, sqrt,
   textureStore, vec3, vec4,
 } from 'three/tsl';
 import type { TslVal } from './tsl/noiseNodes';

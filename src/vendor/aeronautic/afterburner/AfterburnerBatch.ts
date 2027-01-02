@@ -387,6 +387,8 @@ export class AfterburnerBatch {
         camera.projectionMatrix,
         camera.matrixWorldInverse,
       ),
+      camera.coordinateSystem,
+      camera.reversedDepth,
     );
 
     camera.getWorldPosition(scratchPosition);

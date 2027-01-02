@@ -1,10 +1,10 @@
-import { Box3, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, TextureLoader, type Object3D, type Texture } from 'three';
+import { Box3, Group, Mesh, MeshStandardMaterial, type Object3D, type Texture } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import { clamp, float, mix, uniform } from 'three/tsl';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBinary } from '../data/binary';
 import type { AircraftSpec } from '../sim';
 import { aircraftSkinMaps } from './pbrTextures';
+import { parseModel, readUnitModel } from './unitModels';
 
 /** Shared weather response uniforms for exterior aircraft airframes (rain wet clearcoat & sheen). */
 export const aircraftWeatherUniforms = {
@@ -25,8 +25,7 @@ export interface HullOptions {
 }
 
 export async function loadHull(url: string, spec: AircraftSpec, options: HullOptions): Promise<Object3D> {
-  const buffer = await loadBinary(url, '3D model');
-  const gltf = await new GLTFLoader().parseAsync(buffer, '');
+  const gltf = await parseModel(await loadBinary(url, '3D model'));
   return fitHull(gltf.scene, spec, options);
 }
 
@@ -37,19 +36,17 @@ export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOption
   const fitted = new Group();
   fitted.add(scene);
 
-  scene.rotation.y = (visual.yawDeg * Math.PI) / 180;
-  scene.updateMatrixWorld(true);
-  const raw = new Box3().setFromObject(scene);
-  const scale = spec.geometry.lengthM / (raw.max.z - raw.min.z);
-  scene.scale.setScalar(scale);
-  scene.updateMatrixWorld(true);
-  const box = new Box3().setFromObject(scene);
-  scene.position.set(-(box.min.x + box.max.x) / 2, visual.topAboveCgM - box.max.y, -visual.noseToCgM - box.min.z);
-
+  // One of our own Blender files (unitModels.ts) is already at its true size and place; the player's aircraft is always seen close.
+  const ours = readUnitModel(scene);
+  if (ours) {
+    fitted.add(ours.versions[0]!);
+    fitted.remove(scene);
+    fitted.userData.markers = ours.markers;
+  } else placeBySize(scene, spec, visual);
   const skinMaps = aircraftSkinMaps();
   const wet = clamp(aircraftWeatherUniforms.rain, 0.0, 1.0);
   const upgraded = new Map<MeshStandardMaterial, MeshStandardMaterial | MeshPhysicalNodeMaterial>();
-  scene.traverse((o) => {
+  fitted.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
     const srcMat = mesh.material as MeshStandardMaterial;
@@ -106,38 +103,14 @@ export function fitHull(scene: Object3D, spec: AircraftSpec, options: HullOption
   return fitted;
 }
 
-/** Swap alternate squadron skin diffuse textures onto matching GLB material names (e.g. `fuselage.jpg`, `wings.jpg`). */
-export async function applyHullSkin(hull: Object3D, skinTextures: Record<string, string>, maxAnisotropy = 4): Promise<void> {
-  const entries = Object.entries(skinTextures);
-  if (entries.length === 0) return;
-  const loader = new TextureLoader();
-  const loaded = new Map<string, Texture>();
-  await Promise.all(
-    entries.map(async ([name, url]) => {
-      try {
-        const tex = await loader.loadAsync(url);
-        tex.flipY = false; // glTF UV convention
-        tex.colorSpace = SRGBColorSpace;
-        tex.anisotropy = maxAnisotropy;
-        tex.needsUpdate = true;
-        loaded.set(name.toLowerCase(), tex);
-      } catch (err) {
-        console.warn(`Could not load skin texture "${name}":`, err);
-      }
-    }),
-  );
-  const updated = new Set<MeshStandardMaterial | MeshPhysicalNodeMaterial>();
-  hull.traverse((o) => {
-    const mesh = o as Mesh;
-    if (!mesh.isMesh) return;
-    const mat = mesh.material as MeshStandardMaterial | MeshPhysicalNodeMaterial;
-    if (updated.has(mat)) return;
-    const hit = loaded.get((mat.name || '').toLowerCase());
-    if (hit) {
-      if (mat.map && mat.map !== hit) mat.map.dispose();
-      mat.map = hit;
-      mat.needsUpdate = true;
-      updated.add(mat);
-    }
-  });
+/** A model file that knows neither its size nor where its centre of gravity is (a mod's): turned, scaled to the real length and slid into place. */
+function placeBySize(scene: Object3D, spec: AircraftSpec, visual: NonNullable<AircraftSpec['visual']>): void {
+  scene.rotation.y = (visual.yawDeg * Math.PI) / 180;
+  scene.updateMatrixWorld(true);
+  const raw = new Box3().setFromObject(scene);
+  const scale = spec.geometry.lengthM / (raw.max.z - raw.min.z);
+  scene.scale.setScalar(scale);
+  scene.updateMatrixWorld(true);
+  const box = new Box3().setFromObject(scene);
+  scene.position.set(-(box.min.x + box.max.x) / 2, visual.topAboveCgM - box.max.y, -visual.noseToCgM - box.min.z);
 }

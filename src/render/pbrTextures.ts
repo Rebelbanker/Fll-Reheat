@@ -57,8 +57,6 @@ function makeGreyTex(data: Uint8Array, size: number, repeatX = 1, repeatY = 1): 
 let cachedAircraft: PbrSurfaceMaps | null = null;
 let cachedNaval: PbrSurfaceMaps | null = null;
 let cachedArmor: PbrSurfaceMaps | null = null;
-let cachedCrinkle: PbrSurfaceMaps | null = null;
-let cachedPanel: PbrSurfaceMaps | null = null;
 
 /** Riveted & paneled military aircraft skin (crisp recessed panel seams, subtle directional metal grain & oil-streak roughness). */
 export function aircraftSkinMaps(): PbrSurfaceMaps {
@@ -170,53 +168,4 @@ export function upgradePbrSurfaceTextures(maxAnisotropy = 8): void {
   };
   apply(navalHullMaps(), 'naval-hull-bump', 'naval-hull-rough');
   apply(armorMaps(), 'armor-bump', 'armor-rough');
-}
-
-/** Cold War cockpit crinkle-coat matte black enamel for glareshield coamings and instrument bezels. */
-export function cockpitCrinkleMaps(): PbrSurfaceMaps {
-  if (cachedCrinkle) return cachedCrinkle;
-  const N = 256;
-  const bump = new Uint8Array(N * N);
-  const rough = new Uint8Array(N * N);
-  for (let y = 0; y < N; y++) {
-    const v = y / N;
-    for (let x = 0; x < N; x++) {
-      const u = x / N;
-      const idx = y * N + x;
-      const fine = hash2(x, y, 521);
-      const med = smoothNoise(u, v, 32, 617);
-      const crinkle = fine * 0.55 + med * 0.45;
-      bump[idx] = Math.round(Math.max(0, Math.min(1, 0.25 + crinkle * 0.72)) * 255);
-      rough[idx] = Math.round(Math.max(0.75, Math.min(1, 0.86 + (crinkle - 0.5) * 0.22)) * 255);
-    }
-  }
-  cachedCrinkle = {
-    bumpMap: makeGreyTex(bump, N, 6, 6),
-    roughnessMap: makeGreyTex(rough, N, 6, 6),
-  };
-  return cachedCrinkle;
-}
-
-/** Brushed satin-painted RAF/USN cockpit enamel with subtle hand-wear sheen variation for sills and canopy arches. */
-export function cockpitPanelMaps(): PbrSurfaceMaps {
-  if (cachedPanel) return cachedPanel;
-  const N = 256;
-  const bump = new Uint8Array(N * N);
-  const rough = new Uint8Array(N * N);
-  for (let y = 0; y < N; y++) {
-    const v = y / N;
-    for (let x = 0; x < N; x++) {
-      const u = x / N;
-      const idx = y * N + x;
-      const brush = smoothNoise(u * 2, v * 0.5, 16, 733);
-      const wear = fbm(u, v, 4, 3, 827);
-      bump[idx] = Math.round(Math.max(0, Math.min(1, 0.44 + brush * 0.24 + (wear - 0.5) * 0.14)) * 255);
-      rough[idx] = Math.round(Math.max(0.60, Math.min(1, 0.80 + (wear - 0.5) * 0.28)) * 255);
-    }
-  }
-  cachedPanel = {
-    bumpMap: makeGreyTex(bump, N, 4, 4),
-    roughnessMap: makeGreyTex(rough, N, 4, 4),
-  };
-  return cachedPanel;
 }

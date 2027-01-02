@@ -7,6 +7,7 @@ import cockpitSchema from '../../content/schemas/aircraft-cockpit.schema.json';
 import signaturesSchema from '../../content/schemas/signatures.schema.json';
 import countermeasuresSchema from '../../content/schemas/countermeasures.schema.json';
 import damageSchema from '../../content/schemas/damage.schema.json';
+import { registeredGunType, type GunType } from '../sim/weaponRegistry';
 import { damageProblems } from './damageCheck';
 import { fitProblems } from './countermeasureLoader';
 import { plainEnglish, unlabelledFields, type ErrorLike } from './dataErrors';
@@ -63,11 +64,19 @@ function prefixProvenance(
   }));
 }
 
+/** A gun given as `{ "type": "aden", "maxRounds": 240 }` gets that gun's figures from content/guns/; what the aircraft itself says comes on top. */
+function withGunFigures(avionics: unknown, gunOf: (id: string) => GunType | undefined): void {
+  if (!isJsonObj(avionics) || !isJsonObj(avionics.gun) || typeof avionics.gun.type !== 'string') return;
+  const g = gunOf(avionics.gun.type);
+  if (!g?.aircraft) throw new AircraftDataError([`Its gun "${avionics.gun.type}" is not in content/guns/, or that file has no "aircraft" figures.`]);
+  avionics.gun = { name: g.name, caliberMm: g.caliberMm, ...g.aircraft, ...avionics.gun };
+}
+
 /**
  * Assemble an aircraft folder's modular files (aircraft.json + optional avionics.json, loadouts.json, ai.json, cockpit.json,
  * or custom relative paths named in `aircraft.json`'s `modules` field, like SF2's AvionicsDataFile / LoadoutFile / CockpitDataFile).
  */
-export function composeAircraftFolder(baseRaw: unknown, resolveModule: (relPath: string) => unknown | undefined): unknown {
+export function composeAircraftFolder(baseRaw: unknown, resolveModule: (relPath: string) => unknown | undefined, gunOf: (id: string) => GunType | undefined = registeredGunType): unknown {
   if (!isJsonObj(baseRaw)) return baseRaw;
   const out: JsonObj = structuredClone(baseRaw);
   const explicit = isJsonObj(out.modules) ? (out.modules as Record<string, string | undefined>) : {};
@@ -122,6 +131,7 @@ export function composeAircraftFolder(baseRaw: unknown, resolveModule: (relPath:
     provenance.push(...prefixProvenance(p, 'cockpit'));
   }
 
+  withGunFigures(out.avionics, gunOf);
   out.provenance = provenance;
   return out;
 }

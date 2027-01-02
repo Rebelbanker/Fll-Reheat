@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-1948",
+  "name": "Darwin Landing Strip",
+  "referencePoint": {
+    "lat": 36.263252,
+    "lon": -117.597903,
+    "elevationM": 1428.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 842,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 36.267044,
+          "lon": -117.598091,
+          "xM": -230352.1,
+          "yM": 6481.4,
+          "elevationM": 1440.1
+        },
+        {
+          "id": "35",
+          "lat": 36.25946,
+          "lon": -117.597716,
+          "xM": -230340.7,
+          "yM": 5639.1,
+          "elevationM": 1416.7
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

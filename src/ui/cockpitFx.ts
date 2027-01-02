@@ -51,7 +51,6 @@ export class CockpitOverlayFx {
   private clock = 0;
   private readonly drops: CanopyDrop[] = [];
   private lastW = 0;
-  private lastH = 0;
 
   constructor(parent: HTMLElement = document.body) {
     this.canvas = document.createElement('canvas');
@@ -126,7 +125,6 @@ export class CockpitOverlayFx {
       this.canvas.height = h;
     }
     this.lastW = w;
-    this.lastH = h;
     const ctx = this.ctx;
     ctx.clearRect(0, 0, w, h);
 

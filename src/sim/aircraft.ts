@@ -338,6 +338,30 @@ export interface AircraftGunSpec {
   stepS: number;
   roundsPerBurst: number;
   damage: number;
+  /** Full width of the scatter, radians, and how far either side of the middle the muzzles are, metres. */
+  dispersionRad?: number;
+  muzzleSideM?: number;
+  /** The gun in content/guns/ that the figures come from (avionics.json may name just this and the rounds carried). */
+  type?: string;
+}
+
+/** How it attacks troops and vehicles (ai.json "cas"). It fires rockets and its gun, or drops bombs if it has a "bombs" block. */
+export interface AircraftCasSpec {
+  passes: number;
+  attackSpeedMs: number;
+  ingressAltM: number;
+  runInDistM: number;
+  releaseMinM: number;
+  releaseMaxM: number;
+  maxTurnDegS: number;
+  burstDurS?: number;
+  fireIntervalS?: number;
+  dispersionMrad?: number;
+  bombs?: { weapon: string; count: number; stick: number; gapS: number; runAglM: number };
+  rockets?: { weapon: string; count: number; speedMs: number };
+  gun?: { type: string; rounds: number; roundsPerPulse: number; muzzleMs: number };
+  /** Aircraft of this kind that have no "cas" block of their own attack as this one does. */
+  defaultFor?: 'fixed-wing' | 'gunship';
 }
 
 export interface UnifiedRadarSpec {
@@ -389,7 +413,6 @@ export interface AircraftBackseatSpec {
   menuTitle: string;
   radarName: string;
   ecmName: string;
-  tialdLabel: string;
   hasBombBay: boolean;
   primaryRole: 'strike' | 'intercept';
   rearVisualCapM?: number;
@@ -439,6 +462,8 @@ export interface AircraftAiFighterConfig {
   preferSternConversion?: boolean;
   missiles: number;
   missileWeaponId?: string;
+  /** Carried instead in the campaign. */
+  campaignMissileWeaponId?: string;
   bvrMissiles: number;
   bvrWeaponId?: string;
   bvrMinRangeM?: number;
@@ -467,6 +492,8 @@ export interface AircraftAiStyleConfig {
 export interface AircraftAiModuleSpec {
   fighter?: AircraftAiFighterConfig;
   style?: AircraftAiStyleConfig;
+  /** How it attacks troops and vehicles, and with what. */
+  cas?: AircraftCasSpec;
   qraGroundTypeId?: string;
   alternatingPairBreak?: boolean;
   friendlyInterceptWarning?: boolean;
@@ -553,7 +580,14 @@ export interface VisualSpec {
   wingtipM?: Vec3Tuple[];
   /** The cone of cloud that forms round the rear of the aircraft near Mach 1. Optional. */
   vaporConeM?: { fromM: Vec3Tuple; toM: Vec3Tuple; radiusFromM: number; radiusToM: number };
-  /** True if engines leave a visible dark turbojet/turbofan soot trail at military power (e.g. RD-33, R-35, J79). */
+  /** The dark smoke its engines leave (sim/engineSmoke.ts). Optional: without it they burn clean. */
+  engineSmoke?: {
+    /** Grams of soot per kilogram of fuel at full dry power: 0.8 a faint haze, 2.5 plainly smoky, 6 notorious. */
+    gPerKg: number;
+    /** Share of the smoke left in full reheat, 0 to 1. Optional (0.35). */
+    reheatShare?: number;
+  };
+  /** Older switch, still read for mods: true is the same as `engineSmoke` of 2.5. */
   smokyExhaust?: boolean;
   /** Optional dorsal anti-collision beacon height above CG (m, model +Y). */
   beaconDorsalM?: number;
@@ -568,8 +602,10 @@ export interface StoreSpec {
   name: string;
   /** Optional weapon id from content/weapons/ so the renderer can attach a bundled 3D .glb weapon model. */
   weaponId?: string;
-  /** What to draw. "aim-9l" is a Sidewinder on a wingtip rail; "bomb" is a bomb, pod or missile on a pylon or bay. */
-  type: 'aim-9l' | 'bomb';
+  /** The station it hangs on, so that the aircraft's own pylon for it is drawn. */
+  station?: string;
+  /** What to draw. "sidewinder" is a Sidewinder on a wingtip rail; "bomb" is a bomb, pod or missile on a pylon or bay. */
+  type: 'sidewinder' | 'bomb';
   /** Middle of the missile's length: [forward, right, down] metres from the centre of gravity. The sign of "right" says which wing it is on. */
   mountM: Vec3Tuple;
   /** Bombs: hangs in the bomb bay (only seen while the doors are open). */
@@ -578,10 +614,14 @@ export interface StoreSpec {
   lengthM?: number;
   diameterM?: number;
   retarded?: boolean;
-  /** True on the primary slot of an F-111-style BRU-3/A Multiple Ejection Rack to draw the elongated MER/TER spine beam. */
-  merBeam?: boolean;
-  /** Number of rack slots (2..6) for `merBeam` geometry alignment (TER vs tandem 2×2 / 2×3 BRU-3/A MER). */
-  merRackSize?: number;
+  /** One of the game's own drawings (src/render/weaponModels.ts), for a weapon without a model file. */
+  shape?: string;
+  /** On the first store of a rack: where its beam and pylon are, from that store (m). */
+  rack?: { sideM: number; forwardM: number; rowGapM: number; beamLengthM: number };
+  /** Its place on a rack: which rack, where from the station [forward, right, down], and how far forward the middle of the rack is (m). */
+  slot?: { rackId: string; atM: readonly [number, number, number]; midM: number };
+  /** The rail of a wingtip missile: a model in content/launchers/. */
+  rail?: string;
   /** True on secondary MER/TER slots so the renderer draws the weapon without duplicating the wing pylon mesh. */
   suppressPylon?: boolean;
 }

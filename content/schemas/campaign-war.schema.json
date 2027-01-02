@@ -1,0 +1,278 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/campaign-war.schema.json",
+  "title": "Campaign war",
+  "description": "war.json of a campaign folder, if it has one: how the war goes. Without it the campaign is a landing, as in Iceland. See .agents/skills/add-campaign/SKILL.md.",
+  "$defs": {
+    "place": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "Metres east and north of the map's origin."},
+    "goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "destroy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A unit group, a group of ships or an airfield by id, or all the enemy's ships, columns, sams, sites or airfields."
+        },
+        "share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "ownField": {"type": "string", "minLength": 1},
+        "enemyField": {"type": "string", "minLength": 1},
+        "front": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {"id": {"type": "string", "minLength": 1}, "atLeast": {"type": "number"}, "atMost": {"type": "number"}}
+        },
+        "airKills": {"type": "integer", "minimum": 1},
+        "sorties": {"type": "integer", "minimum": 1},
+        "flights": {"description": "How many of the flights have been flown, or \"all\".", "type": ["integer", "string"]},
+        "airframesBelow": {"type": "integer", "minimum": 1},
+        "hour": {"type": "number", "minimum": 0},
+        "flag": {"type": "string", "minLength": 1},
+        "survived": {"type": "integer", "minimum": 1, "description": "Flights from which the player came home without being shot down."},
+        "successes": {"type": "integer", "minimum": 1, "description": "Flights that did what they were sent to do."}
+      },
+      "description": "Everything named in one goal has to be true."
+    },
+    "routePoints": {
+      "type": "array",
+      "description": "Places on the way: [metres east, metres north, name, height in feet].",
+      "items": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": [{"type": "number"}, {"type": "number"}, {"type": "string", "minLength": 1}, {"type": "number", "minimum": 50}]
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [],
+  "properties": {
+    "$schema": {"type": "string", "minLength": 1},
+    "kind": {
+      "enum": ["war", "exercise"],
+      "description": "exercise: nobody is really lost, and everything that was hit is there again the next morning. The score stays."
+    },
+    "sides": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enemy", "own"],
+      "properties": {
+        "enemy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "people": {"type": "string", "minLength": 1}},
+          "description": "name stands for \"NATO\" or \"Soviet\", people for \"the Soviets\"."
+        },
+        "own": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "people": {"type": "string", "minLength": 1}},
+          "description": "name stands for \"NATO\" or \"Soviet\", people for \"the Soviets\"."
+        }
+      },
+      "description": "What the two sides are called instead of Soviet and NATO."
+    },
+    "startsAtHour": {"type": "number", "minimum": 0, "description": "When the shooting starts, in hours after 06:00Z of the first day. Left out: 12. 0: at once."},
+    "endsAtHour": {"type": ["number", "null"], "description": "When it ends, whatever happens. Left out: 144. null: never."},
+    "atTheEnd": {"enum": ["ceasefire", "victory", "defeat"]},
+    "landing": {"type": "boolean", "description": "The paratroops, the landing ships and what comes with them. Left out: true."},
+    "relief": {"type": "boolean", "description": "The NATO brigades that come to the rescue. Left out: the same as landing."},
+    "alliesFromHour": {"type": ["number", "null"], "description": "Without relief: from when allied fighters and strike aircraft fly along. Left out: 0. null: never."},
+    "enemySupply": {"type": "boolean", "description": "The enemy's columns live on what ships and trucks bring. Left out: the same as landing."},
+    "fronts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "short", "road"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+          "name": {"type": "string", "minLength": 1},
+          "short": {"type": "string", "minLength": 1},
+          "long": {"type": "string", "minLength": 1},
+          "road": {
+            "description": "\"north\" or \"south\": one of the map's own roads. Or places from the enemy's end to the player's: [x, y, \"name\"].",
+            "anyOf": [
+              {"enum": ["north", "south"]},
+              {
+                "type": "array",
+                "minItems": 2,
+                "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": [{"type": "number"}, {"type": "number"}, {"type": "string", "minLength": 1}]}
+              }
+            ]
+          },
+          "startPct": {"type": "number", "minimum": 0, "maximum": 99},
+          "enemy": {"enum": ["attacks", "holds"]},
+          "base": {"type": "string", "minLength": 1},
+          "enemyTakes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "ownTakes": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    "airfields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["side"],
+        "properties": {"side": {"enum": ["enemy", "own"]}, "stage": {"enum": ["seized", "supplying", "fighter-ops"]}}
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "side", "kind", "units"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+          "name": {"type": "string", "minLength": 1},
+          "side": {"enum": ["enemy", "own"]},
+          "kind": {"enum": ["column", "sam", "site"]},
+          "front": {"type": "string", "minLength": 1},
+          "at": {"$ref": "#/$defs/place"},
+          "airfield": {"type": "string", "minLength": 1},
+          "fromHour": {"type": "number", "minimum": 0},
+          "strength": {"type": "number", "minimum": 1, "maximum": 100},
+          "news": {"type": "string", "minLength": 1},
+          "units": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "anyOf": [
+                {"type": "string", "minLength": 1},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type"],
+                  "properties": {
+                    "type": {"type": "string", "minLength": 1},
+                    "name": {"type": "string", "minLength": 1},
+                    "at": {"$ref": "#/$defs/place", "description": "Metres east and north of the middle of the group."},
+                    "headingDeg": {"type": "number"}
+                  }
+                }
+              ]
+            }
+          },
+          "untilHour": {"type": "number", "minimum": 0, "description": "When it goes again."},
+          "oneOf": {
+            "type": "array",
+            "minItems": 2,
+            "items": {"$ref": "#/$defs/place"},
+            "description": "Instead of at: one of these places, another one in every new campaign."
+          }
+        }
+      }
+    },
+    "goals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["win"],
+      "properties": {
+        "win": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/goal"}},
+        "lose": {"type": "array", "items": {"$ref": "#/$defs/goal"}},
+        "won": {"type": "string", "minLength": 1},
+        "lost": {"type": "string", "minLength": 1},
+        "ended": {"type": "string", "minLength": 1}
+      },
+      "description": "win: all of them. lose: any one of them; left out, the enemy reaching the end of a front."
+    },
+    "flights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "title", "summary", "briefing", "target"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+          "kind": {"enum": ["RECON", "ANTI-SHIP", "AIRFIELD-STRIKE", "SEAD", "GROUND-ATTACK", "FIGHTER-SWEEP"]},
+          "title": {"type": "string", "minLength": 1},
+          "summary": {"type": "string", "minLength": 1},
+          "briefing": {"type": "string", "minLength": 1},
+          "target": {"anyOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/place"}]},
+          "targetName": {"type": "string", "minLength": 1},
+          "ip": {"$ref": "#/$defs/place"},
+          "loadout": {"type": "string", "minLength": 1},
+          "transitAltFt": {"type": "number", "minimum": 50},
+          "fromHour": {"type": "number", "minimum": 0},
+          "untilHour": {"type": "number", "minimum": 0},
+          "after": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "via": {"$ref": "#/$defs/routePoints"},
+          "home": {"$ref": "#/$defs/routePoints"},
+          "with": {
+            "type": "array",
+            "items": {"enum": ["wingman", "sead", "escort", "pair"]},
+            "description": "Who comes along. pair: two more bombers, from another side. Left out, the game decides; an empty list is nobody."
+          },
+          "onTimeS": {"type": "number", "exclusiveMinimum": 0, "description": "The first bomb has to burst within this many seconds of the time over target."},
+          "when": {"enum": ["shot-down"], "description": "An extra flight, on the afternoon after the player was shot down in an exercise. It counts for no goal."}
+        }
+      }
+    },
+    "onlyFlights": {"type": "boolean"},
+    "squadrons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "base"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+          "name": {"type": "string", "minLength": 1},
+          "base": {"type": "string", "minLength": 1},
+          "note": {"type": "string", "minLength": 1},
+          "airframes": {"type": "integer", "minimum": 1, "maximum": 24}
+        }
+      }
+    },
+    "resetsAtZulu": {"type": "number", "minimum": 0, "maximum": 23},
+    "enemyAir": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fromHour", "aircraft"],
+        "properties": {
+          "fromHour": {"type": "number", "minimum": 0},
+          "aircraft": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+          "over": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/place"}, "description": "Where its pairs wait."}
+        }
+      },
+      "description": "How many aircraft the enemy flies from an hour on, by type. Each entry replaces the one before; a type that is not named stays on the ground."
+    },
+    "jumpToFlights": {"type": "boolean", "description": "The clock goes on to the next flight by itself."},
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["callsign", "control", "backAt"],
+      "description": "Exercise: hits on aircraft are only counted, and range control says over the radio who is dead.",
+      "properties": {
+        "callsign": {"type": "string", "minLength": 1},
+        "control": {"type": "string", "minLength": 1},
+        "backAt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["at", "name"],
+          "properties": {"at": {"$ref": "#/$defs/place"}, "name": {"type": "string", "minLength": 1}},
+          "description": "Where somebody who was shot down comes back alive, once a flight."
+        },
+        "keepOut": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "radiusKm", "name"],
+            "properties": {"at": {"$ref": "#/$defs/place"}, "radiusKm": {"type": "number", "exclusiveMinimum": 0}, "name": {"type": "string", "minLength": 1}}
+          }
+        }
+      }
+    }
+  }
+}

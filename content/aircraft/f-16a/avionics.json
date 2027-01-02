@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "20mm M61A1 Vulcan",
-    "caliberMm": 20,
-    "maxRounds": 511,
-    "muzzleMs": 1030,
-    "stepS": 0.04,
-    "roundsPerBurst": 4,
-    "damage": 42
-  },
+  "gun": { "type": "m61a1", "maxRounds": 511 },
   "radar": {
     "name": "AN/APG-66",
     "rwrSymbol": "16",

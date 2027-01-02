@@ -10,11 +10,6 @@
 export const TERRAIN_LEVELS = 4;
 /** Metres between mesh posts at each level. Level 0 uses every height post (64 m), level 3 uses every 8th (512 m). */
 export const TERRAIN_STEP_M = [64, 128, 256, 512];
-/**
- * The far ring (src/render/farRing.ts): beyond level 3 the whole country is one coarse mesh, a post every FAR_RING_STEP_M (10 x 10 cells
- * a tile), out to the horizon, which from high up is hundreds of km away (farTerrainLimitM).
- */
-export const FAR_RING_STEP_M = 1280;
 const EARTH_R_M = 6371000;
 /** The far ring only reaches past level 3 above this camera height. */
 export const FAR_RING_MIN_ALT_M = 0;
@@ -56,8 +51,6 @@ export function terrainLevelFor(dist: number, current: number, limits: readonly 
   return level;
 }
 
-/** Building size classes: 0 = A (5000 m2 and up), 1 = B (800-5000), 2 = C (150-800), 3 = D (under 150). */
-export const BUILDING_CLASSES = 4;
 export const BUILDING_RANGE_M = [36000, 21000, 11500, 8000];
 /** Batch cell size per class: big buildings are rare, so they share big cells and cost few draw calls. */
 export const BUILDING_CELL_M = [6400, 3200, 1600, 1600];

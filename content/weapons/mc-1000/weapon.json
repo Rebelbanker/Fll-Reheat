@@ -18,6 +18,10 @@
     "fragments": { "count": 6000, "massG": 15, "speedMs": 2000 }
   },
   "fuze": { "type": "impact", "armingS": 3.0, "delayS": 0 },
+  "labels": {"tag": "1000lb", "call": "1000 lb bomb", "hud": "1000 LB MC"},
+  "side": "nato",
+  "supply": {"pool": "mc1000", "label": "MC 1000", "order": 7, "start": 64, "warStock": 192, "airlift": {"cap": 80, "add": 20}},
+  "looks": {"model": "mc-1000.glb", "shape": "bomb-1000lb"},
   "provenance": [
     {
       "fields": ["physical.massKg", "inServiceYear"],
@@ -29,6 +33,7 @@
       "fields": ["physical.lengthM", "physical.diameterM", "physical.spanM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
       "status": "estimated",
       "note": "Size, drag, radar cross section, explosive fill, fragments and fuzing estimated for a British 1000 lb MC bomb. Dropped and flown in W1."
-    }
+    },
+    { "fields": ["supply.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

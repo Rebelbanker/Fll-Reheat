@@ -1,3 +1,4 @@
+import { heloLevelPowerW, heloPowerAvailableW, newHeloState, rotorOf, stepHelo } from '../src/sim/combat/heloFlight';
 import { describe, expect, it } from 'vitest';
 import { aircraftById, aircraftLibrary } from '../src/data/aircraft';
 import {
@@ -9,7 +10,7 @@ import { KT, runway } from './helpers';
 const ALL_AIRCRAFT_IDS = [
   'tsr2',
   // NATO combat
-  'lightning-f6', 'f-15c',
+  'lightning-f6', 'f-15c', 'f-5e',
   // NATO support & transport
   'c-130h', 'c-141b', 'vc10-c1', 'e-3a', 'p-3c', 'hh-3e',
   // Soviet combat
@@ -64,6 +65,21 @@ describe('campaign aircraft library and flight models', () => {
       expect(s.data.weightOnWheels, `${id} hit ground in cruise`).toBe(false);
       expect(Math.abs(s.data.roll / DEG), `${id} rolled off in cruise`).toBeLessThan(10);
       expect(Math.abs(s.pos.z - altitudeMslM), `${id} lost/gained too much altitude`).toBeLessThan(200);
+    }
+  });
+
+  it('helicopters fly as fast, climb and hover as published, and come to a stop where they should', () => {
+    for (const [id, massKg, kmh, hoverM] of [['mi-24v', 11_000, 335, 1500], ['ka-27', 11_000, 270, 900], ['mi-8', 11_100, 250, 800]] as const) {
+      const r = rotorOf(aircraftById(id));
+      const spare = (ms: number, z: number) => heloPowerAvailableW(r, z) - heloLevelPowerW(r, massKg, ms, z);
+      expect(spare((kmh * 0.95) / 3.6, 0), `${id} too slow`).toBeGreaterThan(0);
+      expect(spare((kmh * 1.05) / 3.6, 0), `${id} too fast`).toBeLessThan(0);
+      expect(spare(0, hoverM * 0.7), `${id} cannot hover`).toBeGreaterThan(0);
+      expect(spare(0, hoverM + 500), `${id} hovers too high`).toBeLessThan(0);
+      let p = { pos: { x: 0, y: 0, z: 60 }, vel: { x: 0, y: 55, z: 0 } };
+      const h = newHeloState(p.vel);
+      for (let t = 0; t < 90; t += 0.05) p = stepHelo(h, r, massKg, p, { goal: { x: 300, y: 2500, z: 20 }, speedMs: 55, clearM: 5, stop: true }, () => 0, 0.05);
+      expect(Math.hypot(p.pos.x - 300, p.pos.y - 2500, p.pos.z - 20), `${id} did not stop over the spot`).toBeLessThan(8);
     }
   });
 });

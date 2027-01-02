@@ -1,10 +1,13 @@
+import { supplyPools } from '../sim/weaponRegistry';
 import type { Rng } from '../sim';
 import { refreshCampaignWeather } from './campaignWeather';
 import { columnLoads } from './supply';
+import type { ReliefShift } from './sortieResult';
 import type { CampaignTempoId } from './theater';
-import type { CampaignState, NatoAirId, OrdnanceDepot, SortieReport, SovietAirTypeId, StoryEventOutcome, TheaterPackId, TurnDebrief } from './types';
+import { theaterPackById } from './theaterPacks';
+import type { CampaignState, NatoAirId, OrdnanceDepot, SortieReport, SovietAirTypeId, StoryEventOutcome, TurnDebrief } from './types';
 
-// Data-driven branching campaign story arc & random event engine.
+// Data-driven branching campaign story arc & random event engine. The events are in each campaign's story.json.
 // Evaluates deterministic conditions against CampaignState, SortieReport, outcome, and Rng.
 
 export type StoryFlagValue = boolean | number | string;
@@ -12,7 +15,6 @@ export type StoryFlagValue = boolean | number | string;
 const LANDING_SHIP_IDS = new Set(['ship-alligator', 'ship-ropucha', 'ship-aist', 'ship-ondatra']);
 
 export interface StoryEventCondition {
-  packIds?: ReadonlyArray<TheaterPackId>;
   minTurn?: number;
   maxTurn?: number;
   outcomes?: ReadonlyArray<TurnDebrief['outcome']>;
@@ -39,6 +41,8 @@ export interface StoryEventEffect {
   setFlags?: Readonly<Record<string, StoryFlagValue>>;
   weatherOverride?: string;
   reliefEtaDeltaHours?: number;
+  /** Why the relief is due earlier or later, for the debrief: a few plain words. */
+  reliefReason?: string;
   natoStrengthDelta?: number;
   depotDelta?: Partial<Record<keyof OrdnanceDepot, number>>;
   airframesDelta?: number;
@@ -61,29 +65,11 @@ export interface StoryEventDefinition {
 }
 
 export interface StoryEvaluationResult {
+  reliefShifts: ReliefShift[];
   triggered: StoryEventOutcome[];
   theaterEvents: string[];
   strategicImpacts: string[];
   narrativeOverride?: string;
-}
-
-const storyEventRegistry: StoryEventDefinition[] = [];
-
-/** Register a story arc or random event definition (idempotent by id). */
-export function registerStoryEvent(def: StoryEventDefinition): void {
-  const idx = storyEventRegistry.findIndex((e) => e.id === def.id);
-  if (idx >= 0) storyEventRegistry[idx] = def;
-  else storyEventRegistry.push(def);
-}
-
-/** Return registered story event definitions. */
-export function getRegisteredStoryEvents(): readonly StoryEventDefinition[] {
-  return storyEventRegistry;
-}
-
-/** Clear all registered story events (useful for isolated tests or expansion pack swaps). */
-export function clearStoryEvents(): void {
-  storyEventRegistry.length = 0;
 }
 
 function matchesCondition(
@@ -94,9 +80,6 @@ function matchesCondition(
   rng: Rng,
 ): boolean {
   const c = def.condition;
-  const activePack: TheaterPackId = state.packId ?? 'iceland-1986';
-  const allowedPacks: ReadonlyArray<TheaterPackId> = c.packIds ?? ['iceland-1986'];
-  if (!allowedPacks.includes(activePack)) return false;
   const triggeredIds = state.triggeredEventIds ?? [];
   if (def.once !== false && triggeredIds.includes(def.id)) return false;
   if (c.minTurn !== undefined && state.turn < c.minTurn) return false;
@@ -130,7 +113,7 @@ function matchesCondition(
   if (c.minLowDepotWeapon) {
     const dep = state.ordnanceDepot;
     if (!dep) return false;
-    const isLow = dep.seaEagle <= 8 || dep.alarm <= 6 || dep.paveway <= 6 || dep.aim9l <= 10 || dep.maverick <= 12;
+    const isLow = supplyPools().some((p) => p.lowAt !== undefined && (dep[p.id] ?? 0) <= p.lowAt);
     if (!isLow) return false;
   }
   if (c.tempos && !c.tempos.includes(state.campaignTempo ?? 'standard')) return false;
@@ -159,15 +142,16 @@ export function evaluateStoryEvents(
   report: SortieReport,
   outcome: TurnDebrief['outcome'],
   rng: Rng,
-  catalog: readonly StoryEventDefinition[] = storyEventRegistry,
+  catalog: readonly StoryEventDefinition[] = theaterPackById(state.packId).story,
 ): StoryEvaluationResult {
   const triggered: StoryEventOutcome[] = [];
   const theaterEvents: string[] = [];
   const strategicImpacts: string[] = [];
+  const reliefShifts: ReliefShift[] = [];
   let narrativeOverride: string | undefined;
 
   if (catalog.length === 0) {
-    return { triggered, theaterEvents, strategicImpacts };
+    return { triggered, theaterEvents, strategicImpacts, reliefShifts };
   }
 
   const ordered = [...catalog].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
@@ -183,7 +167,10 @@ export function evaluateStoryEvents(
       refreshCampaignWeather(state);
     }
     if (eff.reliefEtaDeltaHours !== undefined && !state.natoReliefArrived) {
-      state.natoReliefEtaHour = Math.max(30, Math.min(60, state.natoReliefEtaHour + eff.reliefEtaDeltaHours));
+      const was = state.natoReliefEtaHour;
+      state.natoReliefEtaHour = Math.max(30, Math.min(60, was + eff.reliefEtaDeltaHours));
+      const hours = Math.round(state.natoReliefEtaHour - was);
+      if (hours !== 0) reliefShifts.push({ hours, why: eff.reliefReason ?? (hours < 0 ? 'the way is clearer' : 'the enemy got in the way') });
     }
     if (eff.natoStrengthDelta !== undefined) {
       for (const f of state.fronts) {
@@ -245,15 +232,16 @@ export function evaluateStoryEvents(
       for (const f of state.fronts) {
         if (!f.active || (eff.frontPushDeltaPct > 0 && columnLoads(state, f.id) <= 0)) continue; // no fuel, no push
         const oldPct = f.progressPct;
-        const leadNato = state.formations.find(
+        // A blown road or a storm holds a column up. It does not put it back behind ground it has already covered.
+        if (eff.frontPushDeltaPct < 0) {
+          f.delayPct = (f.delayPct ?? 0) + Math.min(oldPct, -eff.frontPushDeltaPct);
+          continue;
+        }
+        const leadPct = state.formations.find(
           (fm) => fm.faction === 'nato' && fm.frontId === f.id && fm.kind === 'armour-column' && fm.units.some((u) => !u.destroyed),
-        );
-        const leadPct = leadNato?.routeProgressPct;
+        )?.routeProgressPct;
         const maxWest = leadPct !== undefined ? Math.max(oldPct, Math.min(97, leadPct - 0.5)) : 97;
         f.progressPct = Math.max(0, Math.min(maxWest, Math.round((oldPct + eff.frontPushDeltaPct) * 10) / 10));
-        if (leadNato && leadPct !== undefined && f.progressPct < oldPct && leadPct - oldPct <= 3.5) {
-          leadNato.routeProgressPct = Math.min(99.5, Math.round((f.progressPct + 0.5) * 10) / 10);
-        }
       }
     }
     state.triggeredEventIds = [...(state.triggeredEventIds ?? []), def.id];
@@ -274,5 +262,5 @@ export function evaluateStoryEvents(
     }
   }
 
-  return { triggered, theaterEvents, strategicImpacts, narrativeOverride };
+  return { triggered, theaterEvents, strategicImpacts, reliefShifts, narrativeOverride };
 }

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6728",
+  "name": "Butterfield Springs Airport",
+  "referencePoint": {
+    "lat": 38.44501,
+    "lon": -115.012339,
+    "elevationM": 1619.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 754,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 38.448335,
+          "lon": -115.013207,
+          "xM": 1841.7,
+          "yM": 245523.1,
+          "elevationM": 1619.3
+        },
+        {
+          "id": "33",
+          "lat": 38.441686,
+          "lon": -115.011471,
+          "xM": 1993.5,
+          "yM": 244785.1,
+          "elevationM": 1620.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

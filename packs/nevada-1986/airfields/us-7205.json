@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7205",
+  "name": "Indian Springs Auxiliary Field Number 2",
+  "referencePoint": {
+    "lat": 37.534465,
+    "lon": -116.495178,
+    "elevationM": 1583.7
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1713,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 37.536802,
+          "lon": -116.504413,
+          "xM": -129937.5,
+          "yM": 145341.7,
+          "elevationM": 1594.1
+        },
+        {
+          "id": "28",
+          "lat": 37.532127,
+          "lon": -116.485945,
+          "xM": -128313.2,
+          "yM": 144798.0,
+          "elevationM": 1573.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

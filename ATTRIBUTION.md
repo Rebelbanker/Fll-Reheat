@@ -42,6 +42,18 @@ The close-up ground texture (grass, moss, lava rock, gravel) is generated in cod
 
 The photos are re-projected and re-compressed (WebP), so they are modified versions of the originals. The Sentinel-2 images are a mosaic of many satellite passes, so they show no sun shadows and a few seams, and they are about 10 m per pixel, so single buildings and cars are not visible in them.
 
+### Nevada 1986 (the `packs/nevada-1986` folder)
+
+| What | Where it is used | Source and licence |
+| --- | --- | --- |
+| USGS 3D Elevation Program (3DEP), 1/3 arc-second | `world/h/`, `world/d/`, `world/coarse.js`, `world/apron.js` | U.S. Geological Survey, public domain |
+| ESA WorldCover 2021 Sentinel-2 composites | `world/apron_i.js` | (c) ESA WorldCover project, CC BY 4.0, contains modified Copernicus Sentinel data |
+| Copernicus Sentinel-2 L2A scenes | `world/i/`, `world/ov.js` | Contains modified Copernicus Sentinel data, processed by this project (free and open Copernicus licence) |
+| Landsat 5 TM, June 1986 | The same photos where the land has changed: Las Vegas, Lake Mead, Tolicha Peak, Groom Lake | USGS/NASA Landsat, public domain |
+| Overture Maps Foundation and OpenStreetMap: roads, buildings, airfield outlines | `world/roads.js`, `world/buildings.js`, `content/airfield-layouts/`; what was built after 1986 is taken out | (c) OpenStreetMap contributors, ODbL 1.0 |
+| ESA WorldCover 2021 v200 | `world/lc/` | (c) ESA WorldCover project, CC BY 4.0, contains modified Copernicus Sentinel data |
+| Desert ground materials | `world/mat/` | Made from the project's CC0 ground materials by `tools/assets/desert_materials.py`, CC0 |
+
 ## Airfield
 
 | What | Source |
@@ -67,15 +79,16 @@ All numbers in `content/aircraft/tsr2/aircraft.json` carry a `provenance` entry 
 - Landing gear (secondary sources; the `gear.*` provenance note in `aircraft.json` says which figure came from where): Steve Naylor's HyperScale articles on the Airfix 1/48 TSR.2 main gear, https://hyperscale.com/2009/features/tsr2splaysn_1.htm (quotes the maximum main-gear track of 13 ft 6 in from F. Barnett-Jones's book "TSR-2 Phoenix or Folly?", second-hand) and https://mail.hyperscale.com/2009/features/tsr2splaysn_2.htm (his measurement of an 18 degree leg splay on the starboard leg of XR220 at RAF Cosford); BAE Systems Heritage TSR-2 page, https://heritage.baesystems.com/page/bac-tsr-2 (tandem main wheel units retracting into the fuselage); the PPRuNe thread "TSR-2 (Merged a few times)", https://www.pprune.org/aviation-history-nostalgia/63009-tsr-2-merged-few-times-9.html (an extract from Barnett-Jones's 1997 Aeroplane Monthly article mentioning a tandem wheel configuration, and a poster saying the TSR-2 main gears retracted forward and turned about the ankle joint); and the Migflug page listed above (tandem twin-wheel main units retracting forward into the fuselage sides). None of them gives a main tyre count, so two tyres a bogie is a reading of "tandem". Facts only; nothing copied.
 - War Thunder forum thread quoting the BAC TSR.2 Weapons System brochure, https://forum.warthunder.com/t/bac-tsr-2-technical-data-and-discussion/1611 : g limits (secondary source).
 
-Everything else (aerodynamic tables, engine lapse, gear springs, control gains, fuel flow) is an estimate tuned against the cited figures and is marked as such. The 3D body is a model supplied by Alex (see below). The simple built-in shape the game falls back to (`?hull=0`) and the animated landing gear and afterburner flames are original work built from basic shapes.
+Everything else (aerodynamic tables, engine lapse, gear springs, control gains, fuel flow) is an estimate tuned against the cited figures and is marked as such. The 3D body is original work made in Blender (see below). The simple built-in shape the game falls back to (`?hull=0`) and the animated landing gear and afterburner flames are original work built from basic shapes.
 
-### TSR-2 3D model and textures
+### Aircraft, weapon and rack models (ADR-139)
 
 | What | Detail |
 | --- | --- |
-| Files | `Aircraft/TSR2/model/` (`base.obj`, `base.mtl`, PBR texture maps) and `Aircraft/TSR2/textures/` (the same maps), supplied by Alex. |
-| Origin and licence | **Not yet recorded.** The files do not say who made them or under what terms. Alex to confirm the source (for example the artist, the website or the AI tool used) and that the model may be redistributed with a freeware release, then this entry gets completed. Until then the project cannot claim a licence for the model. |
-| What we did to it | `tools/model/obj_to_glb.py` converts it to `content/aircraft/tsr2/tsr2.glb` (one compact file). The shape and textures are unchanged; the paint map is re-saved as JPEG and the three maps are packed into the GLB. Scale, turn and position are set in `aircraft.json` ("visual"). |
+| Files | `content/aircraft/<id>/<id>.glb`: TSR-2, Lightning F.6, F-14A, F-15C, JA 37, MiG-21bis, MiG-23MLD, MiG-25PD, MiG-29, MiG-31, F-16A, Su-25, Su-27S and Yak-38. |
+| Origin | Original work for this project, built by Python scripts in Blender. Paint and markings are painted by the scripts. |
+| Shape reference | Three-view drawings, used only to measure outlines and not shipped with the game. TSR-2 and MiG-21bis: Greg Goebel, public domain, from Wikimedia Commons. The other drawings also come from Wikimedia Commons; their authors and licences are still to be noted here before a release. |
+| TSR-2 | Replaces the model Alex supplied. Its body sections were checked against that model too, whose origin was never recorded (`Aircraft/TSR2/model/`, no longer used by the game). |
 
 ### Wingtip AIM-9L Sidewinders (Build 12)
 
@@ -152,6 +165,8 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 
 `content/fx/blasts.bin` and `content/fx/blasts.json` are original: made by `tools/fx/bake_explosions.py`, this project's own fluid simulation. No outside pictures or footage were used.
 
+`content/fx/fires.bin` and `content/fx/fires.json` (flames on wrecks and ships) are pictures of a fire worked out with Fire Pro by Daniel Greenheck, https://github.com/dgreenheck/threejs-fire-pro , commit c284f0b, MIT licence. The fire's settings and the pictures are ours (`tools/fx/wreckfire/`). None of Fire Pro's code or pictures are in the game.
+
 ## Software
 
 | Library | Licence |
@@ -159,6 +174,7 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 | three.js | MIT, Copyright (c) 2010-2025 three.js authors. https://threejs.org |
 | Ajv | MIT. https://ajv.js.org |
 | Advanced Terrain Erosion Filter and Phacelle Noise | Code: `src/render/tsl/erosionFilter.ts` (rewritten for three.js TSL, slopes only) | Rune Skovbo Johansen, 2025, https://www.shadertoy.com/view/wXcfWn ; after Luke Mitchell's C# version, https://github.com/lpmitchell/AdvancedTerrainErosion . Mozilla Public License 2.0, which covers that file only. |
+| beautiful-water (ideas for the sea foam and whitecaps) | Code: `src/render/ocean.ts`, `oceanFft.ts`, `foamPicture.ts` | MIT, Copyright (c) 2026 beautiful-water contributors. https://github.com/VictorZakharov/beautiful-water |
 | aeronautic (engine sound, wing vapour and reheat flames) | Code: `src/vendor/aeronautic/` | Romain Le Gall, 2026, https://github.com/Romainlg29/aeronautic , commit 1ab4698. MIT licence, in full in `src/vendor/aeronautic/LICENSE`. |
 | Vite, Vitest | MIT |
 | EZ-Tree 1.1.0 (tree models in `content/flora/`, leaves in `content/textures/tree-atlas.webp`; used ahead of time only) | MIT, Copyright (c) Daniel Greenheck. https://github.com/dgreenheck/ez-tree |
@@ -171,6 +187,10 @@ The cockpit (`src/render/cockpit/`, `src/cockpit/avionics.ts`) is original work 
 ## Trademarks
 
 "Strike Fighters" is a product line of Third Wire Productions. This is an independent, non-commercial fan project and is not affiliated with or endorsed by them. The game is called Full Reheat; "Strike Fighters 2" is used here only to say which mods and key layout it follows.
+
+## Radio rules
+
+Who may speak when on the radio (`src/sim/avionics/radioNet.ts`) follows the idea of `radio.rs` in Sortie (https://github.com/atharvajshinde/Sortie), copyright (c) 2026 The Sortie contributors, MIT licence. Written anew in TypeScript.
 
 <!-- assets:begin (written by tools/assets/attribution.ts from tools/assets/register.json; do not edit by hand) -->
 ## Outside textures and models

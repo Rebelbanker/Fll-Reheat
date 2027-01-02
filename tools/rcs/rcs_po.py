@@ -95,6 +95,40 @@ def po_rcs(tri, normal, area, dirs, wavelength):
     return out
 
 
+def extras_from_shaping(spec, fallback_extras):
+    """Derive engine-intake, exhaust, cockpit, and wing-body corner extras from signatures.radar.shaping when present."""
+    shaping = spec.get("signatures", {}).get("radar", {}).get("shaping")
+    if not isinstance(shaping, dict):
+        return fallback_extras
+    engines = max(1, int(spec.get("propulsion", {}).get("engineCount", 1)))
+    skin = shaping.get("skin", "metal")
+    skin_scale = 0.76 if skin == "ram-edges" else (0.90 if skin == "composite-partial" else 1.0)
+    intake_kind = shaping.get("intake", "straight-duct")
+    intake_per_eng = {
+        "straight-duct": 3.4,
+        "shock-cone": 1.35,
+        "curved-duct": 0.75,
+        "s-duct-hidden": 0.16,
+        "turboprop": 0.55,
+        "turboshaft": 0.55,
+    }.get(intake_kind, 2.8) * skin_scale
+    canopy_m2 = {"coated": 0.20, "standard": 0.95, "framed-bomber": 2.3}.get(shaping.get("canopy", "standard"), 0.95)
+    exhaust_per_eng = (0.85 if intake_kind in ("turboprop", "turboshaft") else 1.8) * skin_scale
+    sweep = float(shaping.get("leadingEdgeSweepDeg", 35.0))
+    span_m = float(spec.get("geometry", {}).get("spanM", 12.0))
+    fins = 1.35 if shaping.get("fins") == "twin-upright" else (0.85 if shaping.get("fins") == "twin-canted" else 1.0)
+    corners_m2 = max(1.0, 0.24 * span_m * fins * max(0.45, 1.0 - max(0.0, sweep - 30.0) / 80.0) * skin_scale)
+    return {
+        "note": f"Derived from signatures.radar.shaping (intake={intake_kind}, sweep={sweep:.0f}deg, canopy={shaping.get('canopy', 'standard')}, skin={skin}).",
+        "terms": [
+            {"name": "intakes", "m2": round2(engines * intake_per_eng), "axis": [1, 0, 0], "coneDeg": 45 if intake_kind in ("curved-duct", "s-duct-hidden") else 60},
+            {"name": "exhausts", "m2": round2(engines * exhaust_per_eng), "axis": [-1, 0, 0], "coneDeg": 50},
+            {"name": "cockpit", "m2": round2(canopy_m2), "axis": [0.94, 0, -0.34], "coneDeg": 40},
+            {"name": "corners", "m2": round2(corners_m2), "axis": [0, 1, 0], "coneDeg": 25},
+        ],
+    }
+
+
 def extras_rcs(dirs, extras):
     """The hand-set extras for each direction: a lobe of `m2` along `axis`, falling to nothing at `coneDeg` off it (cos squared)."""
     total = np.zeros(len(dirs))
@@ -154,9 +188,12 @@ def round2(v):
 def main():
     path = sys.argv[1]
     step = float(sys.argv[sys.argv.index("--step") + 1]) if "--step" in sys.argv else 1.5
-    extras = json.load(open(sys.argv[sys.argv.index("--extras") + 1])) if "--extras" in sys.argv else DEFAULT_EXTRAS
     folder = os.path.dirname(path)
     spec = json.load(open(path))
+    if "--extras" in sys.argv:
+        extras = json.load(open(sys.argv[sys.argv.index("--extras") + 1]))
+    else:
+        extras = extras_from_shaping(spec, DEFAULT_EXTRAS)
     glb = os.path.join(folder, spec["visual"]["model"])
     t0 = time.time()
     tri, normal, area, _ = body_triangles(glb, path)
@@ -205,8 +242,14 @@ def main():
     data = json.loads(text)
     radar = data["signatures"]["radar"]
     x_table = {"band": "x", "azDeg": TABLE_AZ, "elDeg": TABLE_EL, "m2": m2}
-    # Ordinary 1980s aircraft look much the same in every band, so the lower bands get the same numbers (a stealth aircraft would not).
-    radar["tables"] = [x_table, {**x_table, "band": "s"}, {**x_table, "band": "vhf"}]
+    # Lower bands: S-band preserves most shaping; VHF penetrates thin RAM and dampens high-frequency cavity glint, while big fuselages resonate slightly higher.
+    shaping = radar.get("shaping") or {}
+    skin = shaping.get("skin", "metal")
+    vhf_boost = 1.45 if skin == "ram-edges" else (1.18 if skin == "composite-partial" else 1.05)
+    s_boost = 1.08 if skin == "ram-edges" else 1.02
+    s_m2 = [[round2(v * s_boost) for v in row] for row in m2]
+    vhf_m2 = [[round2(max(0.8, v * vhf_boost * (0.9 if col_i == 3 else 1.08))) for col_i, v in enumerate(row)] for row in m2]
+    radar["tables"] = [x_table, {"band": "s", "azDeg": TABLE_AZ, "elDeg": TABLE_EL, "m2": s_m2}, {"band": "vhf", "azDeg": TABLE_AZ, "elDeg": TABLE_EL, "m2": vhf_m2}]
     text = jc.set_value(text, ("signatures", "radar", "tables"), radar["tables"])
     text = jc.set_value(text, ("signatures", "visual", "presentedAreaM2"), areas)
     data = json.loads(text)

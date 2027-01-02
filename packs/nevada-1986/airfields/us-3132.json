@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-3132",
+  "name": "Joker Mine Airport",
+  "referencePoint": {
+    "lat": 36.09265,
+    "lon": -114.16379,
+    "elevationM": 440.7
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 420,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 36.093399,
+          "lon": -114.165929,
+          "xM": 78202.2,
+          "yM": -15484.5,
+          "elevationM": 451.9
+        },
+        {
+          "id": "28",
+          "lat": 36.091901,
+          "lon": -114.161652,
+          "xM": 78588.8,
+          "yM": -15647.3,
+          "elevationM": 429.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -112,12 +112,6 @@ export function steamPuffSpec(site: GeothermalSite, rnd: () => number): SteamPuf
   };
 }
 
-/** Which sites are within `rangeM` of a point (metres on the local plane). */
-export function steamSitesInRange(sites: readonly GeothermalSite[], x: number, y: number, rangeM = STEAM_RANGE_M): GeothermalSite[] {
-  const r2 = rangeM * rangeM;
-  return sites.filter((s) => (s.x - x) ** 2 + (s.y - y) ** 2 <= r2);
-}
-
 export interface SteamUpdate {
   /** The camera on the local plane (metres). */
   x: number;

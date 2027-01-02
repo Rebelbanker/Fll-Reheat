@@ -11,7 +11,6 @@
 // that of the cell upwind of it plus one cell, and zero on land. The swell's shelter is swept the same way along the swell's own heading.
 // The map is refilled a few rows per frame into a second copy and then swapped, so no single frame pays for it.
 
-import { foamCoverage } from './oceanSpectrum';
 
 export const FIELD_N = 128;
 export const FIELD_CELL_M = 2000;
@@ -246,12 +245,6 @@ export class SeaField {
   }
 }
 
-/** Share of the whitecaps' foam that the wind has drawn out into long streaks: none below force 6, about half of it in a strong gale. */
-export function streakShare(windMs: number): number {
-  const t = Math.min(1, Math.max(0, (windMs - 13) / 10));
-  return 0.55 * t * t * (3 - 2 * t);
-}
-
 /** Beaufort force of a wind speed (m/s), with fractions, by the usual law v = 0.836 B^1.5. */
 export const beaufortOf = (windMs: number): number => Math.min(12, Math.pow(Math.max(windMs, 0) / 0.836, 2 / 3));
 
@@ -260,6 +253,3 @@ const SEA_WORDS = ['Calm sea', 'Ripples', 'Small wavelets', 'Scattered whitecaps
 
 /** What the sea looks like at a wind speed, in the words of the Beaufort scale. */
 export const describeSea = (windMs: number): string => SEA_WORDS[Math.round(beaufortOf(windMs))]!;
-
-/** Foam cover at a wind compared with another (how much the camera's foam is turned up or down elsewhere on the map). */
-export const foamRatio = (windMs: number, camMs: number): number => foamCoverage(windMs) / Math.max(foamCoverage(camMs), 1e-5);

@@ -1,13 +1,14 @@
 import type { Rng } from '../sim';
-import { supplyRoadCut } from './bridges';
+import { heldCrossing, supplyRoadCut } from './bridges';
 import { isDarkAt } from './daylight';
 import { truckReach } from './roadMarch';
 import { campaignTempoById, difficultyById } from './theater';
 import { aboutCount, fuelReport } from './intel';
 import { landShippedBattery } from './samSites';
-import { theaterPackById } from './theaterPacks';
+import { headingIn } from './startForces';
+import { frontDef, theaterPackById, type TheaterPackDescriptor } from './theaterPacks';
 import {
-  type CampaignState, type CampaignSupply, type GroundFront, type NatoConvoy, type NavalTaskForce, type PersistentUnit,
+  routeLengthKm, type CampaignState, type CampaignSupply, type GroundFront, type NatoConvoy, type NavalTaskForce, type PersistentUnit,
 } from './types';
 
 // Supply by ship and truck. Soviet stores reach the beach only aboard ships, and the columns only aboard trucks; the NATO relief comes on a
@@ -66,16 +67,13 @@ export function loadLandingStores(c: CampaignState): void {
   }
 }
 
-function supplyShips(iceland: boolean): PersistentUnit[] {
-  const names = iceland
-    ? ['Kapitan Smirnov', 'Kapitan Mezentsev', 'Inzhener Yermoshkin', 'Dnestr', 'Druzhny', 'Razumny']
-    : ['Kompozitor Glinka', 'Skulptor Konenkov', 'Magnitogorsk', 'Kola', 'Bodry', 'Leningradsky Komsomolets'];
+function supplyShips(pack: TheaterPackDescriptor): PersistentUnit[] {
   const spec: Array<[string, number, number]> = [
     ['ship-roro', 0, 0], ['ship-roro', 1100, 700], ['ship-roro', 1100, -700], ['ship-chilikin', 2200, 0],
     ['ship-krivak', -1500, 1100], ['ship-krivak', -1500, -1100],
   ];
   return spec.map(([typeId, dx, dy], i) => ({
-    uid: `supply-${i + 1}`, typeId, hullName: names[i]!, dx, dy, headingDeg: iceland ? 270 : 0, destroyed: false,
+    uid: `supply-${i + 1}`, typeId, hullName: pack.forces.supplyShips[i]!, dx, dy, headingDeg: headingIn(pack), destroyed: false,
   }));
 }
 
@@ -110,8 +108,8 @@ export function createSupply(c: Pick<CampaignState, 'packId' | 'campaignTempo' |
     // What the paratroops brought with them.
     ashoreLoads: 6,
     truckPool: 4,
-    atFront: { north: 2, south: 2 },
-    inPort: supplyShips(theaterPackById(c.packId).isIceland),
+    atFront: Object.fromEntries(theaterPackById(c.packId).fronts.map((f) => [f.id, 2])),
+    inPort: supplyShips(theaterPackById(c.packId)),
     sailHour: c.elapsedHours + Math.round(30 * clock),
   };
 }
@@ -171,10 +169,10 @@ export function runSupplyShips(c: CampaignState, events: string[], unload: boole
     }
     c.taskForces.push({
       id: SUPPLY_FORCE_ID,
-      name: pack.isIceland ? 'Murmansk Supply Convoy' : 'Baltiysk Supply Convoy',
+      name: pack.words.supplyConvoy,
       role: 'supply',
       x: pack.supplySeaPoint.x, y: pack.supplySeaPoint.y,
-      destX: (landing?.destX ?? 0) + 4_000, destY: (landing?.destY ?? 0) + (pack.isIceland ? 1_500 : -4_000),
+      destX: (landing?.destX ?? 0) + 4_000, destY: (landing?.destY ?? 0) + (pack.seaSide === 'east' ? 1_500 : -4_000),
       speedKt: 16, spotted: true, anchored: false, landed: false, offloadWaves: 0, nextOffloadHour: null,
       ships: sup.inPort.filter((s) => !s.destroyed),
     });
@@ -215,13 +213,32 @@ export function runSupplyShips(c: CampaignState, events: string[], unload: boole
 
 const kmToGo = (tf: NavalTaskForce): number => Math.hypot(tf.destX - tf.x, tf.destY - tf.y) / 1000;
 
-export function liveTrucks(c: CampaignState, frontId: 'north' | 'south'): number {
+export function liveTrucks(c: CampaignState, frontId: string): number {
   return c.formations.filter((f) => f.faction === 'soviet' && f.kind === 'logistics' && f.frontId === frontId)
     .reduce((n, f) => n + f.units.filter((u) => !u.destroyed && isSupplyTruck(u)).length, 0);
 }
 
 /** Loads the column on this front has left; a state without supply accounting never runs dry. */
-export const columnLoads = (c: Pick<CampaignState, 'supply'>, frontId: 'north' | 'south'): number => c.supply?.atFront[frontId] ?? COLUMN_STORES;
+export const columnLoads = (c: Pick<CampaignState, 'supply'>, frontId: string): number => c.supply?.atFront[frontId] ?? COLUMN_STORES;
+
+const marching = (c: CampaignState, front: GroundFront): PersistentUnit[] => c.formations
+  .filter((f) => f.faction === 'soviet' && f.kind === 'armour-column' && f.frontId === front.id).flatMap((f) => f.units).filter((u) => !u.destroyed && !u.brokenDown);
+
+/** A column with vehicles that can use the fuel: not all of them wait at a dropped bridge. */
+const canMove = (c: CampaignState, front: GroundFront): boolean => marching(c, front).some((u) => !heldCrossing(c, front.id, u));
+
+const kmLeft = (front: GroundFront): number => (1 - front.progressPct / 100) * routeLengthKm(front.route);
+
+/**
+ * Who gets fuel and trucks first (ADR-136). Soviet supply went to the main effort first, and success was reinforced, not failure (DTIC ADA383295,
+ * FM 100-2-1): the column with the least road left before the capital is the main effort. But one that is about to stop comes before one
+ * that is not, and one that waits at a dropped bridge comes last.
+ */
+export function supplyOrder(c: CampaignState): GroundFront[] {
+  if (!theaterPackById(c.packId).isIceland) return c.fronts;
+  const need = (f: GroundFront): number => (!canMove(c, f) ? 2 : columnLoads(c, f.id) < 1 ? 0 : 1);
+  return [...c.fronts].sort((a, b) => need(a) - need(b) || kmLeft(a) - kmLeft(b));
+}
 
 /**
  * Trucks bring stores forward from the beach, and the column uses them up. In the dark both go at the night `pace`, and past
@@ -231,10 +248,11 @@ export function feedColumn(c: CampaignState, front: GroundFront, advanced: boole
   const sup = c.supply;
   if (!sup) return;
   // Close to the beach the column fetches its own.
+  const held = sup.atFront[front.id] ?? 0;
   const carried = front.progressPct < 8 ? COLUMN_STORES : supplyRoadCut(c, front) ? 0 : liveTrucks(c, front.id) * LOADS_PER_TRUCK * pace * truckReach(kmOut);
-  const brought = Math.min(carried, sup.ashoreLoads, COLUMN_STORES - sup.atFront[front.id]);
+  const brought = Math.min(carried, sup.ashoreLoads, COLUMN_STORES - held);
   sup.ashoreLoads = half(sup.ashoreLoads - brought);
-  sup.atFront[front.id] = half(Math.max(0, sup.atFront[front.id] + brought - (advanced ? Math.max(0.5, pace) : 0.5)));
+  sup.atFront[front.id] = half(Math.max(0, held + brought - (advanced ? Math.max(0.5, pace) : 0.5)));
 }
 
 /** Draw trucks for a convoy from those that have come ashore. */
@@ -315,12 +333,12 @@ export function supplyReport(c: CampaignState): Array<{ side: 'soviet' | 'nato';
   if (!sup || c.status !== 'active' || !c.hostilitiesOpen) return [];
   const out: Array<{ side: 'soviet' | 'nato'; text: string }> = [];
   const fronts = c.fronts.filter((f) => f.active && c.formations.some((x) => x.faction === 'soviet' && x.kind === 'armour-column' && x.frontId === f.id && x.units.some((u) => !u.destroyed)));
-  const trucks = sup.truckPool + liveTrucks(c, 'north') + liveTrucks(c, 'south');
+  const trucks = sup.truckPool + c.fronts.reduce((n, f) => n + liveTrucks(c, f.id), 0);
   const hours = Math.round((sup.ashoreLoads * TURN_H) / Math.max(1, fronts.length));
   out.push({ side: 'soviet', text: `Soviet dumps: ${sup.ashoreLoads === 0 ? 'empty, say locals' : hours <= 9 ? 'running low' : 'well stocked'}, ${aboutCount(trucks)} trucks` });
   for (const f of fronts) {
-    const n = sup.atFront[f.id];
-    const name = f.id === 'north' ? 'North column' : 'South column';
+    const n = sup.atFront[f.id] ?? 0;
+    const name = `${frontDef(c, f.id).short} column`;
     out.push({ side: 'soviet', text: `${name}: ${fuelReport(n)}${n > 0 && f.progressPct >= 8 && liveTrucks(c, f.id) === 0 ? ', no trucks reaching it' : ''}` });
   }
   const tf = c.taskForces.find((t) => t.id === SUPPLY_FORCE_ID);

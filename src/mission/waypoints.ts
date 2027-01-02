@@ -35,6 +35,8 @@ export interface WaypointQuery {
   customWaypoints?: ReadonlyArray<PlannedWaypoint>;
   /** NATO troops who have asked for help, last on the list. */
   help?: { x: number; y: number; label: string } | null;
+  /** Where the crew has been sent, before anything on the route: a place, or home. */
+  sent?: { x: number; y: number; name: string } | 'home' | null;
 }
 
 /** Priority order for identifying the Soviet flagship / highest-value ship in a naval task force. */
@@ -58,7 +60,7 @@ const SWEEP_PURSUIT_RADIUS_M = 60_000;
 export function sweepBandits(m: GeneratedMission, q: Pick<WaypointQuery, 'airTargets' | 'playerPos' | 'designatedAirId'>): CombatTarget[] {
   const range = (t: CombatTarget): number => Math.hypot(t.entity.pos.x - q.playerPos.x, t.entity.pos.y - q.playerPos.y);
   const out = q.airTargets.filter(
-    (t) => t.team === 'red' && !t.down && !t.fall && Boolean(t.fighterAi)
+    (t) => t.team === 'red' && !t.calledDead && !t.down && !t.fall && Boolean(t.fighterAi)
       && (Math.hypot(t.entity.pos.x - m.targetX, t.entity.pos.y - m.targetY) <= SWEEP_AREA_RADIUS_M || range(t) <= SWEEP_PURSUIT_RADIUS_M),
   );
   return out.sort((a, b) => Number(b.id === q.designatedAirId) - Number(a.id === q.designatedAirId) || range(a) - range(b));
@@ -172,7 +174,7 @@ export function resolveNextWaypoint(q: WaypointQuery): NextWaypoint {
     if (m.kind === 'FIGHTER-SWEEP') {
       const bandit = sweepBandits(m, q)[0];
       // Complete once the patrol area holds no live fighter and at least one Soviet fighter has gone down.
-      if (!bandit && q.airTargets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (t.down || Boolean(t.fall)))) return homeWp(true);
+      if (!bandit && q.airTargets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (Boolean(t.calledDead) || t.down || Boolean(t.fall)))) return homeWp(true);
       return {
         kind: 'target',
         label: bandit ? `SWEEP · ${bandit.data.name}` : `SWEEP · ${m.targetName}`,
@@ -481,6 +483,14 @@ export function resolveActiveWaypoint(
   alternates: ReadonlyArray<DiversionAirfield> = [],
 ): RouteWaypoint {
   const route = buildWaypointRoute(q, alternates);
+  if (q.sent) {
+    const home = route.find((wp) => wp.code === 'RTB');
+    if (q.sent !== 'home') {
+      const { x, y, name } = q.sent;
+      return { kind: 'target', code: 'BACK', label: name.toUpperCase(), color: GOLD, objectiveComplete: false, index: 1, total: Math.max(1, route.length), pos: { x, y, z: Math.max(0, q.groundAt(x, y)) + 6_000 } };
+    }
+    if (home) return home;
+  }
   if (selectedIndex !== null && route.length > 0) {
     const idx = ((selectedIndex % route.length) + route.length) % route.length;
     return route[idx]!;
@@ -497,10 +507,71 @@ export function resolveActiveWaypoint(
   return { ...auto, index: 1, total: Math.max(1, route.length), code: auto.kind === 'home' ? 'RTB' : 'TGT' };
 }
 
-/** The active waypoint as the navigator talks about it. `after` is the next one of the route, when the pilot flies it point by point. */
+/** Where the crew is on the briefed route while nobody picks points by hand: the corners before `leg` are behind them. */
+export interface RouteProgress { leg: number }
+
+/**
+ * The point to fly to when the pilot leaves the route to the navigator: the corners of the briefed flight plan one after the other, the target, and
+ * after the attack the way out and home. Corners that have been passed, skipped with Shift+N or flown wide of are left out.
+ */
+export function followRoute(q: WaypointQuery, progress: RouteProgress, alternates: ReadonlyArray<DiversionAirfield> = []): RouteWaypoint {
+  const auto = resolveActiveWaypoint(q, null, alternates);
+  const m = q.mission;
+  if (q.sent) return auto;
+  if (!m || m.kind === 'EVACUATION' || !q.customWaypoints || q.customWaypoints.length < 2) return auto;
+  // Fighters near enough to fight are the next point, wherever the plan goes.
+  if (m.kind === 'FIGHTER-SWEEP' && !auto.objectiveComplete) {
+    const bandit = sweepBandits(m, q)[0];
+    if (bandit && Math.hypot(bandit.entity.pos.x - q.playerPos.x, bandit.entity.pos.y - q.playerPos.y) < SWEEP_PURSUIT_RADIUS_M) return auto;
+  }
+  const route = buildWaypointRoute(q, alternates);
+  const target = route.findIndex((w) => w.code === 'TGT');
+  const home = route.findIndex((w) => w.code === 'RTB');
+  if (target < 0) return auto;
+  const out = !auto.objectiveComplete;
+  const end = out ? target : home;
+  const first = out ? 0 : target + 1;
+  const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number => Math.hypot(a.x - b.x, a.y - b.y);
+  const me = q.playerPos;
+  let leg = Math.max(progress.leg, first);
+  if (out && target > 0 && dist(me, route[target]!.pos) <= dist(route[target - 1]!.pos, route[target]!.pos)) leg = target;
+  for (; leg < end; leg++) {
+    const at = route[leg]!.pos;
+    const from = leg === 0 ? q.homeAirfield : route[leg - 1]!.pos;
+    const past = (me.x - at.x) * (at.x - from.x) + (me.y - at.y) * (at.y - from.y) > 0;
+    if (!past && dist(me, at) > 1_000) break;
+  }
+  progress.leg = Math.min(leg, end);
+  return leg < end ? route[leg]! : auto;
+}
+
+/** Ground speed the crew will fly on a leg, and how far off the plan they may go to be on time, knots. */
+const LEG_SPEED_KT = { min: 380, max: 600, attackExtra: 60 };
+const KT = 0.514444;
+
+/**
+ * The speed for the leg to `wp`, m/s over the ground, and how late the target would be reached at the present speed (null: no time to keep).
+ * `leftS`: time left until the time on target.
+ */
+export function legSpeed(route: readonly RouteWaypoint[], wp: RouteWaypoint, pos: { x: number; y: number }, groundSpeedMs: number, cruiseKt: number, leftS: number | null): { speedMs: number; lateS: number | null } {
+  const target = route.findIndex((w) => w.code === 'TGT');
+  const at = wp.index - 1;
+  if (target < 0 || at > target) return { speedMs: cruiseKt * KT, lateS: null };
+  const plan = (cruiseKt + (at === target ? LEG_SPEED_KT.attackExtra : 0)) * KT;
+  if (leftS === null || leftS < 30) return { speedMs: plan, lateS: null };
+  let left = Math.hypot(wp.pos.x - pos.x, wp.pos.y - pos.y);
+  for (let i = at; i < target; i++) left += Math.hypot(route[i + 1]!.pos.x - route[i]!.pos.x, route[i + 1]!.pos.y - route[i]!.pos.y);
+  return {
+    // Early or not, nobody dawdles on the way from the IP to the target.
+    speedMs: Math.max((at === target ? cruiseKt : LEG_SPEED_KT.min) * KT, Math.min(LEG_SPEED_KT.max * KT, left / leftS)),
+    lateS: left / Math.max(groundSpeedMs, 100) - leftS,
+  };
+}
+
+/** The active waypoint as the navigator talks about it. `after` is the next one of the route, when it is flown point by point. */
 export function steerForNavigator(wp: RouteWaypoint, after?: RouteWaypoint): NavigatorView['steer'] {
-  const at = { name: wp.label, x: wp.pos.x, y: wp.pos.y };
-  if (wp.code === 'RTB') return { ...at, kind: 'home', done: wp.objectiveComplete };
+  const at = { name: wp.label, x: wp.pos.x, y: wp.pos.y, done: wp.objectiveComplete };
+  if (wp.code === 'RTB') return { ...at, kind: 'home' };
   if (wp.code === 'TGT' || wp.code === 'CAP' || wp.code === '2ND' || wp.code === 'HELP') return { ...at, kind: 'target' };
   return wp.code !== 'ALT' && wp.code !== 'RNG' && after ? { ...at, kind: 'turn', next: { x: after.pos.x, y: after.pos.y } } : { ...at, kind: 'other' };
 }

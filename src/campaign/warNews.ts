@@ -2,7 +2,7 @@ import { isBridgeDown, campaignBridges } from './bridges';
 import { aboutCount } from './intel';
 import { formatCampaignClockForState, frontPosition, isNatoInContactWithFront, liveCount } from './state';
 import { columnLoads, convoyTransports } from './supply';
-import { theaterPackById } from './theaterPacks';
+import { frontDef, theaterPackById } from './theaterPacks';
 import type { CampaignState, WarNews } from './types';
 
 // What NATO hears of the war as it goes on (ADR-066): from radar, from people along the road, from its own side. One list serves the radio
@@ -21,6 +21,8 @@ export interface WarDigest {
   relief: boolean;
   down: string[];
   batteries: string[];
+  /** NATO columns behind a river, or on the way to one. */
+  rivers: Record<string, string>;
   jets: number;
   polarLows: number;
 }
@@ -46,17 +48,18 @@ export function warDigest(c: CampaignState): WarDigest {
     relief: c.natoReliefArrived,
     down: campaignBridges(c).filter((b) => isBridgeDown(c, b.id)).map((b) => b.id),
     batteries: c.formations.filter((f) => f.faction === 'soviet' && f.kind === 'sam-battery' && liveCount(f.units) > 0).map((f) => f.id),
+    rivers: Object.fromEntries(c.formations.flatMap((f) => (f.riverLine ? [[f.frontId, `${f.riverLine.bridgeId}/${f.riverLine.reached ? 'held' : 'making for'}`]] : []))),
     jets: c.squadron.airframesAvailable,
     polarLows: c.polarLowHours?.length ?? 0,
   };
 }
 
 const plain = (name: string): string => name.replace(/\s*\([^)]*\)/g, '').trim();
-const side = (id: string): string => (id === 'north' ? 'northern' : 'southern');
 
 /** The news between `was` and the state now. */
 export function newsSince(was: WarDigest, c: CampaignState): WarNews[] {
   const now = warDigest(c);
+  const side = (id: string): string => frontDef(c, id).long.toLowerCase();
   const out: WarNews[] = [];
   const pack = theaterPackById(c.packId);
   const say = (text: string, big = false, at?: { x: number; y: number }): void => {
@@ -104,6 +107,13 @@ export function newsSince(was: WarDigest, c: CampaignState): WarNews[] {
     if (g.landed && !old.landed && g.transports > 0) say(`The ${v.name} is in ${pack.capitalName}. Troops and vehicles are coming ashore.`, true);
   }
   if (now.relief && !was.relief && !(c.natoConvoys ?? []).length) say('The first NATO relief has landed.', true);
+  for (const fm of c.formations) {
+    if (!fm.riverLine || now.rivers[fm.frontId] === was.rivers[fm.frontId]) continue;
+    const river = campaignBridges(c).find((b) => b.id === fm.riverLine!.bridgeId)?.river ?? 'next river';
+    say(fm.riverLine.reached
+      ? `NATO troops on the ${side(fm.frontId)} road hold the far bank of the ${river}. They have blown the bridge.`
+      : `NATO troops on the ${side(fm.frontId)} road are falling back to the ${river}.`, true, fm);
+  }
   for (const b of campaignBridges(c)) {
     if (was.down.includes(b.id) && !now.down.includes(b.id)) say(`Locals say engineers have opened the ${b.river} bridge.`, true);
   }

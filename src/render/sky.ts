@@ -12,6 +12,7 @@ import {
 import { texSampleLod } from './tsl/noiseNodes';
 import { ANCHOR_SUN_ELEVATION_DEG, fillSkyViewLut, makeSkyPaletteCache, type SkyPaletteRatio } from './skyModel';
 import { wxThresholdNode, wxTslUniforms } from './tsl/weatherNodes';
+import { farClipZ } from './depthDir';
 
 /** Shared mutable sky/atmosphere colour & sun objects referenced uniformly by sky, sea, fog, clouds, and airframes. */
 export const HORIZON = ATMO_HORIZON;
@@ -203,7 +204,7 @@ export function makeSky(): Mesh {
   });
   material.vertexNode = Fn(() => {
     const clip = modelViewProjection;
-    return vec4(clip.xy, clip.w.mul(0.99999975), clip.w);
+    return vec4(clip.xy, farClipZ(clip.w, 2.5e-7), clip.w);
   })();
   material.colorNode = evalSkyRadianceNode(normalize(positionLocal), cameraPosition.y, float(1.0));
   const sky = new Mesh(new SphereGeometry(100000, 32, 16), material);

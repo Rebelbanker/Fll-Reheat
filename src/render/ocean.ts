@@ -1,12 +1,12 @@
 import {
-  BufferAttribute, BufferGeometry, Color, DataTexture, FloatType, LessEqualDepth, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, RedFormat, RepeatWrapping,
+  BufferAttribute, BufferGeometry, Color, DataTexture, FloatType, LessEqualDepth, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, RepeatWrapping, RGFormat,
   RGBAFormat, UnsignedByteType,
   Vector2, Vector3, Vector4, type IUniform, type Texture,
 } from 'three';
 import { MeshBasicNodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
   abs, atan, Break, cameraPosition, clamp, cos, dFdx, dFdy, dot, exp, float, Fn, fract, If, int, length, log2, Loop, max, min, mix,
-  floor, modelViewProjection, normalize, positionLocal, pow, reflect, sin, smoothstep, sqrt, texture, uniform, uniformArray, vec2, vec3, vec4,
+  floor, modelViewProjection, normalize, positionLocal, pow, reflect, sin, smoothstep, sqrt, texture, uniformTexture, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { spindrift } from '../sim/airEffects';
 import { HORIZON, SUN_DIRECTION, SUN_TINT, ZENITH } from './sky';
@@ -21,7 +21,9 @@ import { equalisedFoam } from './foamPicture';
 import { PLANET_RADIUS_M, atmoUniforms, evalSkyRadianceNode } from './tsl/atmosphereNodes';
 import { gnoise2Node, hash22Node, texBilinearLod0, texSampleGrad, type TslVal } from './tsl/noiseNodes';
 import { seaReflectionNode } from './seaReflection';
+import { skyMirrorNode, skyMirrorUniforms } from './skyMirror';
 import { wxTslUniforms, wxSurfaceSunVisNode } from './tsl/weatherNodes';
+import { farClipZ } from './depthDir';
 
 export type OceanQuality = 'low' | 'medium' | 'high';
 const WAVES_BY_QUALITY: Record<OceanQuality, number> = { low: 24, medium: 40, high: 56 };
@@ -40,6 +42,10 @@ const STREAK_DIRECTIONS = 24;
 /** Whitecaps too far off for the wave model are drawn one per cell of two grids of these sizes. */
 const CAP_CELL_M = [64, 91] as const;
 const CAP_LIFE_S = 6;
+/** Share of its life that a far whitecap is breaking: it runs downwind with its wave, then leaves its foam lying on the water. */
+const CAP_BREAKS = 0.38;
+/** Speed of the water at the surface, and so of foam lying on it, as a share of the wind (wind drift, plus the push of the waves). */
+const FOAM_DRIFT = 0.04;
 /** Steps of the walk along the line of sight over the big waves, by quality (0 = the sea is drawn flat). */
 const WAVE_WALK: Record<OceanQuality, number> = { low: 0, medium: 5, high: 8 };
 const SURF_SPACING_M = 34;
@@ -65,7 +71,7 @@ dummyFftTex.needsUpdate = true;
 
 function foamTexture(): DataTexture {
   const size = 256;
-  const tex = new DataTexture(equalisedFoam(size), size, size, RedFormat, UnsignedByteType);
+  const tex = new DataTexture(equalisedFoam(size), size, size, RGFormat, UnsignedByteType);
   tex.wrapS = RepeatWrapping;
   tex.wrapT = RepeatWrapping;
   tex.minFilter = LinearMipmapLinearFilter;
@@ -119,7 +125,6 @@ export class Ocean {
   private invL = new Vector3();
   private camUv = [new Vector2(), new Vector2(), new Vector2()];
   private tailVec = Array.from({ length: 16 }, () => new Vector4());
-  private drift = [0, 0];
   private wind = [1, 0];
 
   /** The map of local wind and shelter round the camera, and where it lies (three.js x and z of its corner). */
@@ -129,6 +134,8 @@ export class Ocean {
   private readonly uField = uniform(new Vector4());
   /** xy: how far the gusts have moved (x, z); z: how far blown spray has moved downwind; w: how far foam streaks have. */
   private readonly uDrift = uniform(new Vector4());
+  /** How far the water (xy) and the small chop (zw) have moved downwind (x, z). */
+  private readonly uWater = uniform(new Vector4());
   /** x: the wind the waves near the camera are built for; y: the share of foam that wind gives. */
   private readonly uSeaWind = uniform(new Vector4(1, 1e-5, 0, 0));
   private target: SeaState | null = null;
@@ -136,7 +143,7 @@ export class Ocean {
   private lastTimeS: number | null = null;
   private sprayRun = 0;
 
-  private readonly uFftTex = [texture(dummyFftTex), texture(dummyFftTex), texture(dummyFftTex)];
+  private readonly uFftTex = [uniformTexture(dummyFftTex), uniformTexture(dummyFftTex), uniformTexture(dummyFftTex)];
 
   constructor(
     state: SeaState = seaStateFromBeaufort(6),
@@ -208,6 +215,7 @@ export class Ocean {
     const fieldTexNode = texture(this.fieldTex);
     const uField = this.uField;
     const uDrift = this.uDrift;
+    const uWater = this.uWater;
     const uSeaWind = this.uSeaWind;
 
     /** The sea at a place (three.js x, z), from the wind map: foam wind, wind direction times middle waves, long waves (see seaField.ts). */
@@ -229,46 +237,59 @@ export class Ocean {
     const distantCaps = Fn(([p, d, share, dRx, dRy, lace]: [TslVal, TslVal, TslVal, TslVal, TslVal, TslVal]) => {
       const sum = float(0.0).toVar();
       const grow = held(clamp(sqrt(share.div(0.056)), 1.0, 1.8));
-      const prob = held(clamp(share.div(quality === 'low' ? 0.035 : 0.07), 0.0, 0.8));
+      const prob = held(clamp(share.div(quality === 'low' ? 0.04 : 0.07), 0.0, 0.8));
       // Size of a pixel along and across the wind (squared, metres): far off a pixel is long and thin, and only its long side blurs.
       const dc = vec2(d.y.negate(), d.x);
       const px = held2(vec2(dot(dRx, d), dot(dRx, dc)));
       const py = held2(vec2(dot(dRy, d), dot(dRy, dc)));
       const pixel = held(px.mul(px).add(py.mul(py)).mul(0.3));
-      const grids = quality === 'low' ? CAP_CELL_M.slice(0, 1) : CAP_CELL_M;
+      /** Low draws its whitecaps this way close by too, where hard edges would show. */
+      const nearToo = quality === 'low';
+      const grids = CAP_CELL_M;
       grids.forEach((cellM, layer) => {
-        const q = held2((layer === 0 ? p : vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))).div(cellM));
+        // Each row of cells is shifted by its own amount, and the rows wind a little, or the whitecaps would line up in files when seen along the grid.
+        const g0 = held2((layer === 0 ? p : vec2(p.x.mul(0.8).sub(p.y.mul(0.6)), p.x.mul(0.6).add(p.y.mul(0.8)))).div(cellM));
+        const g = held2(vec2(g0.x, g0.y.add(sin(g0.x.mul(0.43)).mul(0.55)).add(sin(g0.x.mul(0.171).add(1.3)).mul(0.9))));
+        const q = held2(vec2(g.x.add(hash22Node(vec2(floor(g.y), layer * 31.7 + 5.3)).x), g.y));
         const dl = layer === 0 ? d : vec2(d.x.mul(0.8).sub(d.y.mul(0.6)), d.x.mul(0.6).add(d.y.mul(0.8)));
         const id = held2(floor(q));
         const own = held2(hash22Node(id.add(layer * 71.7)));
-        const clock = held(wxTslUniforms.time.div(CAP_LIFE_S).add(own.x.mul(17.0)));
+        const clock = held(uParam2.x.div(CAP_LIFE_S).add(own.x.mul(17.0)));
         const turn = held(floor(clock));
         const age = held(clock.sub(turn));
         const h = held2(hash22Node(id.mul(1.37).add(vec2(turn.mul(3.1), turn.mul(1.7)))));
         const h2 = held2(hash22Node(h.mul(311.0).add(id)));
-        const off = held2(q.sub(id).sub(0.5).sub(h.sub(0.5).mul(0.6)).mul(cellM));
-        const along = dot(off, dl);
+        const inCell = held2(q.sub(id).sub(0.5));
+        // While it breaks it runs downwind at the speed of its wave, about half the wind; the way it has come stays white behind it.
+        const reach = held(clamp(uSeaWind.x.mul(0.5 * CAP_LIFE_S * CAP_BREAKS), 5.0, 20.0).mul(cellM / 64));
+        const run = held(smoothstep(0.0, 1.0, age.div(CAP_BREAKS * 1.25)).mul(reach));
+        const off = held2(inCell.sub(h.sub(0.5).mul(0.46)).mul(cellM));
+        const along = dot(off, dl).add(reach.mul(0.5)).sub(run);
         const across = held(dot(off, vec2(dl.y.negate(), dl.x)));
         // Many small ones and a few big ones.
-        const size = held(mix(0.42, 1.9, h2.x.mul(h2.x).mul(h2.x)).mul(grow).mul(cellM / 64));
+        const size = held(mix(nearToo ? 0.55 : 0.4, nearToo ? 1.25 : 1.5, h2.x.mul(h2.x).mul(h2.x)).mul(grow).mul(cellM / 64));
         const bend = own.y.sub(0.4).mul(0.022);
-        const a = held(along.add(across.mul(across).mul(bend)).add(across.mul(h.x.sub(0.5)).mul(0.9)).sub(age.mul(7.0)).add(lace.sub(0.5).mul(size).mul(4.0)));
-        const wa = size.mul(1.7);
-        const wc = size.mul(mix(4.0, 10.0, own.y));
+        const a = held(along.add(across.mul(across).mul(bend)).add(across.mul(h.x.sub(0.5)).mul(0.9)).add(lace.sub(0.5).mul(size).mul(nearToo ? 3.8 : 4.0)).add(nearToo ? sin(across.div(size).mul(0.75).add(h.y.mul(40.0))).add(sin(across.div(size).mul(1.9).add(h.x.mul(40.0))).mul(0.6)).mul(size).mul(0.55) : float(0.0)));
+        // Close by: a narrow front, and behind it foam that thins out, or it looks like a scrap of paper.
+        const wa = nearToo ? size.mul(mix(4.4, 1.5, smoothstep(-1.5, 1.5, a.div(size)))) : size.mul(1.7);
+        const wc = size.mul(nearToo ? mix(9.0, 19.0, own.y) : mix(6.0, 13.0, own.y));
         const pa = held(sqrt(wa.mul(wa).add(pixel.x)));
         const pc = held(sqrt(wc.mul(wc).add(pixel.y)));
         const crest = exp(a.mul(a).div(pa.mul(pa)).add(across.mul(across).div(pc.mul(pc))).negate()).mul(wa.mul(wc).div(pa.mul(pc)));
-        const wt = size.mul(4.5);
+        const wt = size.mul(1.8).add(run.mul(0.6));
         const pt = held(sqrt(wt.mul(wt).add(pixel.x)));
-        const b = a.add(size.mul(4.0));
-        const trail = exp(b.mul(b).div(pt.mul(pt)).add(across.mul(across).div(pc.mul(pc))).negate()).mul(wt.div(pt)).mul(0.24);
-        const life = smoothstep(0.0, 0.12, age).mul(float(1.0).sub(smoothstep(0.45, 1.0, age)));
+        const b = a.add(run.mul(0.55));
+        const trail = exp(b.mul(b).div(pt.mul(pt)).add(across.mul(across).div(pc.mul(pc))).negate()).mul(wt.div(pt)).mul(nearToo ? 0.32 : 0.26);
+        const breaking = smoothstep(0.0, 0.07, age).mul(float(1.0).sub(smoothstep(CAP_BREAKS * 0.8, CAP_BREAKS * 1.4, age)));
+        const lying = smoothstep(0.04, 0.3, age).mul(float(1.0).sub(smoothstep(0.5, 1.0, age)));
+        // Nothing may reach the edge of its cell, where it would be cut off straight.
+        const inside = float(1.0).sub(smoothstep(0.4, 0.5, max(abs(inCell.x), abs(inCell.y))));
         const there = smoothstep(prob.add(0.04), prob.sub(0.04), h2.y);
-        sum.addAssign(crest.mul(1.5).add(trail).mul(life).mul(there));
+        sum.addAssign(crest.mul(nearToo ? 1.15 : 1.7).mul(breaking).add(trail.mul(lying)).mul(there).mul(inside));
       });
       // Up close the foam picture breaks them into ragged patches.
       const thick = held(float(1.0).sub(exp(sum.mul(-1.5))));
-      const ragged = froth(thick, lace, float(0.4)).mul(mix(0.6, 1.0, lace));
+      const ragged = froth(nearToo ? thick.mul(0.85) : thick, lace, float(nearToo ? 0.5 : 0.4)).mul(mix(nearToo ? 0.3 : 0.6, 1.0, lace));
       return mix(ragged, thick, smoothstep(8.0, 60.0, pixel.x.add(pixel.y)));
     });
 
@@ -281,9 +302,9 @@ export class Ocean {
       // The fine layer is turned against the coarse one, so that their repeats never fall together into rows.
       const turned = (v: TslVal): TslVal => vec2(v.x.mul(FOAM_TURN[0]).sub(v.y.mul(FOAM_TURN[1])), v.x.mul(FOAM_TURN[1]).add(v.y.mul(FOAM_TURN[0])));
       const uv2 = turned(ocFoamUvNode(rel, float(FOAM_FINE_M)).add(uFoamUv.zw));
-      const t1 = texSampleGrad(foamTexNode, uv1, ocFoamUvNode(dRx, float(FOAM_COARSE_M)), ocFoamUvNode(dRy, float(FOAM_COARSE_M))).r;
-      const t2 = texSampleGrad(foamTexNode, uv2, turned(ocFoamUvNode(dRx, float(FOAM_FINE_M))), turned(ocFoamUvNode(dRy, float(FOAM_FINE_M)))).r;
-      return vec2(t1, t2);
+      const t1 = texSampleGrad(foamTexNode, uv1, ocFoamUvNode(dRx, float(FOAM_COARSE_M)), ocFoamUvNode(dRy, float(FOAM_COARSE_M)));
+      const t2 = texSampleGrad(foamTexNode, uv2, turned(ocFoamUvNode(dRx, float(FOAM_FINE_M))), turned(ocFoamUvNode(dRy, float(FOAM_FINE_M))));
+      return vec4(t1.r, t2.r, t1.g, t2.g);
     });
 
     const ocSwashWidthNode = Fn(([fp, t1]: [TslVal, TslVal]) => {
@@ -394,15 +415,11 @@ export class Ocean {
         });
       }
 
-      const tn = ocNoiseNode(rel, dRx, dRy);
-      const t1 = held(tn.x);
-      const t2 = held(tn.y);
-      const tex = held(t1.mul(0.55).add(t2.mul(0.45)));
-
       const slope = vec2(0.0).toVar();
       const hgt = float(0.0).toVar();
       const foam = float(0.0).toVar();
       const tail = float(0.0).toVar();
+      const longSlope = vec2(0.0).toVar();
 
       if (cascades > 0) {
         for (let i = 0; i < cascades; i++) {
@@ -411,7 +428,10 @@ export class Ocean {
           const here = i === 0 ? long : i === 1 ? middle : float(1.0);
           hgt.addAssign(samp.x.mul(here));
           slope.addAssign(samp.yz.mul(here));
-          if (i === 0) foam.assign(samp.w);
+          if (i === 0) {
+            foam.assign(samp.w);
+            longSlope.assign(samp.yz.mul(here));
+          }
           else if (i < foamCascades) {
             // The shorter waves break on the backs of the big ones, near their crests: this also hides that their picture repeats every 200 m or so.
             const onCrest = smoothstep(-1.15, 1.35, hgt.div(max(uParam.z.mul(0.25), 0.15)));
@@ -463,13 +483,22 @@ export class Ocean {
         const f2 = float(1.0).sub(smoothstep(thr.sub(FOAM_SOFT), thr.add(FOAM_SOFT), j2)).mul(FOAM_TRAIL_WEIGHT[2]);
         foam.assign(min(max(f0, max(f1, f2)).mul(FOAM_BOOST), 1.3));
       }
+      if (cascades === 0) longSlope.assign(slope);
       tail.mulAssign(clamp(uHere.div(uSeaWind.x), 0.15, 2.5));
+
+      // The water goes to and fro as each big wave passes, and carries the foam with it: bunched up on the crests, drawn out in the troughs.
+      const swing = held2(longSlope.mul(min(uParam.z.mul(4.0), 14.0)));
+      const tn = held4(ocNoiseNode(rel.sub(swing.mul(min(float(3.0).div(max(length(swing), 0.01)), 1.0))), dRx, dRy));
+      const t1 = held(tn.x);
+      const t2 = held(tn.y);
+      const tex = held(t1.mul(0.55).add(t2.mul(0.45)));
 
       slope.addAssign(ocRainRipples(rel, fp));
 
       // Aperiodic multi-scale wind-gust "cat's paws" + cross-swell chop to break FFT periodicity & calm/gust variation (0 new samplers).
       const pWorld = rel.add(cameraPosition.xz);
       const pGust = pWorld.sub(uDrift.xy);
+      const pWater = held2(pWorld.sub(uWater.xy));
       const gustB = held(gnoise2Node(pGust.div(610.0).add(vec2(19.3, 41.7))));
       const gustC = held(gnoise2Node(pWorld.div(1950.0).add(vec2(53.2, 11.9))));
       const catPaw = held(lite
@@ -479,16 +508,19 @@ export class Ocean {
       const group = held(clamp(catPaw.sub(0.5).mul(4.6).add(1.0), 0.08, 2.4));
 
       const resolved = held(float(1.0).sub(smoothstep(cascades > 0 ? 1.1 : 1.5, cascades > 0 ? 6.0 : 12.0, fp)));
-      const crestsSeen = held(float(1.0).sub(smoothstep(cascades > 0 ? 2.2 : 1.5, cascades > 0 ? 7.0 : 12.0, fp)));
+      // Low's wave model is too coarse (8 m a cell) to show a crest breaking, so there every whitecap is drawn one at a time, save in a storm.
+      const crestsSeen = held(lite ? smoothstep(13.5, 19.0, uSeaWind.x).mul(0.8) : float(1.0).sub(smoothstep(cascades > 0 ? 2.2 : 1.5, cascades > 0 ? 7.0 : 12.0, fp)));
       const swellK = held(uParam2.y.mul(long));
       const crossChop = vec2(0.0).toVar();
       If(resolved.greaterThan(0.01), () => {
-        const c1 = vec2(pWorld.x.mul(0.8387).sub(pWorld.y.mul(0.5446)), pWorld.x.mul(0.5446).add(pWorld.y.mul(0.8387))).div(21.0);
-        const c2 = vec2(pWorld.x.mul(0.6157).add(pWorld.y.mul(0.7880)), pWorld.x.mul(-0.7880).add(pWorld.y.mul(0.6157))).div(53.0);
-        const chopPhase = vec2(wxTslUniforms.time.mul(0.38), wxTslUniforms.time.mul(-0.24));
+        // The chop runs downwind like the waves it stands for, the longer one faster.
+        const p1 = held2(pWorld.sub(uWater.zw));
+        const p2 = held2(pWorld.sub(uWater.zw.mul(1.5)));
+        const c1 = vec2(p1.x.mul(0.8387).sub(p1.y.mul(0.5446)), p1.x.mul(0.5446).add(p1.y.mul(0.8387))).div(21.0);
+        const c2 = vec2(p2.x.mul(0.6157).add(p2.y.mul(0.7880)), p2.x.mul(-0.7880).add(p2.y.mul(0.6157))).div(53.0);
         const chop = (o1: TslVal, o2: TslVal): TslVal => {
-          const a = gnoise2Node(c1.add(chopPhase).add(o1));
-          return lite ? a.mul(0.72) : a.mul(0.58).add(gnoise2Node(c2.sub(chopPhase.mul(0.6)).add(o2)).mul(0.42));
+          const a = gnoise2Node(c1.add(o1));
+          return lite ? a.mul(0.72) : a.mul(0.58).add(gnoise2Node(c2.add(o2)).mul(0.42));
         };
         const ch0 = held(chop(vec2(0.0), vec2(0.0)));
         const chx = chop(vec2(0.14, 0.0), vec2(0.11, -0.08));
@@ -505,10 +537,24 @@ export class Ocean {
       // Near: the crests that the wave model says are breaking, dissolving into lace as they age.
       const strength = held(clamp(foam.mul(clamp(cover.div(uSeaWind.y), 0.0, 5.0)).mul(group).mul(caps).mul(mix(0.35, 1.0, smoothstep(-0.1, 0.35, hgt.div(max(uParam.z, 0.5))))), 0.0, 1.0));
       const blur = smoothstep(0.12, 1.5, fp);
-      const lumps = held((lite ? float(0.0) : gnoise2Node(pWorld.div(19.0).add(vec2(6.1, 2.3))).sub(0.5).mul(0.7)));
-      const lace = held(clamp(mix(t1.mul(0.35).add(t2.mul(0.65)), t1, smoothstep(0.1, 1.0, fp)).sub(0.5).mul(1.05).add(lumps).add(0.5), 0.0, 1.0));
+      // Bars along the crests, across the wind: a broad breaker is a few ragged lines of foam, not one round sheet. In a storm they run together.
+      const windDir = normalize(uWind.xy);
+      // Bent and pushed about, so that no two are as wide or as far apart as the next: even bars look like a comb.
+      const downwind = held(dot(pWater, windDir));
+      const sideways = held(dot(pWater, vec2(windDir.y.negate(), windDir.x)));
+      const wobble = sin(sideways.div(9.0).add(sin(downwind.div(13.0)).mul(2.0))).mul(0.45).add(sin(downwind.div(7.7).add(sideways.div(23.0))).mul(0.6)).add(t1.sub(0.5).mul(0.6));
+      const bars = held(lite ? float(0.0) : gnoise2Node(vec2(downwind.div(5.6).add(wobble), sideways.div(21.0).add(6.1))).sub(0.5));
+      const lumps = held(bars.mul(0.8));
+      const barred = held(strength.mul(lite ? float(1.0) : mix(clamp(bars.mul(5.5).add(0.85), 0.1, 1.8), float(1.0), smoothstep(13.0, 20.0, uSeaWind.x).mul(0.8))));
+      // Where a crest has just broken the foam is a thick sheet with holes; as it ages it tears into threads. So little foam is thin lines, not dots. In a storm the foam
+      // of many breakers lies on top of each other, and the threads close up again.
+      const aged = held(float(1.0).sub(smoothstep(0.4, 1.15, strength)));
+      const fineness = held(smoothstep(0.1, 1.0, fp));
+      const sheet = mix(t1.mul(0.35).add(t2.mul(0.65)), t1, fineness);
+      const web = mix(max(tn.z, tn.w.mul(0.94)).mul(0.6).add(tn.z.add(tn.w).mul(0.2)), tn.z, fineness);
+      const lace = held(clamp(mix(sheet, web, aged.mul(float(0.85).sub(smoothstep(13.0, 22.0, uSeaWind.x).mul(0.5)))).sub(0.5).mul(1.05).add(lumps).add(0.5), 0.0, 1.0));
       // Even a fresh one keeps holes and thin places, or it looks like a sheet of ice.
-      const foamNear = held(froth(float(1.0).sub(exp(strength.mul(-1.55))), lace, mix(0.32, 0.5, blur)).mul(mix(0.5, 1.0, lace)));
+      const foamNear = held(froth(float(1.0).sub(exp(barred.mul(-1.75))), lace, mix(0.34, 0.5, blur)).mul(mix(0.5, 1.0, lace)).mul(mix(1.0, 0.72, aged)));
       // Far: one whitecap at a time, then only their average once they are much smaller than a pixel.
       const foamFar = float(0.0).toVar();
       If(crestsSeen.lessThan(0.995), () => {
@@ -521,7 +567,7 @@ export class Ocean {
           foamFar.assign(mix(mean, distantCaps(pWorld, dirHere, share, dRx, dRy, lace).add(max(share.sub(0.1), 0.0).mul(0.6)), singly));
         });
       });
-      const foamAmt = held(mix(foamFar, foamNear, crestsSeen));
+      const foamAmt = held(lite ? max(foamFar, foamNear.mul(crestsSeen)) : mix(foamFar, foamNear, crestsSeen));
 
       // Streaks along the wind, and in a storm the spray torn off the crests, driven over the water in the same direction but much faster.
       const spray = float(0.0).toVar();
@@ -570,7 +616,8 @@ export class Ocean {
           });
         });
         // Streak foam is thin: water shows through it, and the crests still break white on top.
-        thin.assign(lines.mul(mix(float(0.42).add(lace.mul(0.4)), float(0.62), blur)));
+        // The first hint of them, in a fresh breeze, is left out: it showed as a grey net under the water.
+        thin.assign(lines.mul(mix(float(0.42).add(lace.mul(0.4)), float(0.62), blur)).mul(smoothstep(0.003, 0.02, strengthS)));
         spray.assign(gale.mul(mix(float(0.03), float(0.18), catPaw)));
       });
       foamAmt.assign(clamp(foamAmt, 0.0, 1.0));
@@ -584,15 +631,18 @@ export class Ocean {
         const wb = ocSwashWidthNode(fp, t1);
         const amp = float(0.8).add(swellK.mul(0.2));
         const swash = float(1.0).sub(smoothstep(wb.mul(0.12), wb, sd)).mul(clamp(float(0.55).add(t2.mul(0.9)), 0.0, 1.0)).mul(amp);
-        const sdw = sd.add(t1.sub(0.5).mul(18.0));
+        // Breakers bend in long curves along the shore, with a little raggedness from the foam picture.
+        const sdw = sd.add(gnoise2Node(pWorld.div(47.0).add(vec2(2.7, 8.8))).sub(0.5).mul(24.0)).add(t1.sub(0.5).mul(6.0));
         const ph = fract(sdw.div(SURF_SPACING_M).add(uParam2.w));
-        const front = pow(float(1.0).sub(ph), 2.5).mul(smoothstep(0.0, 0.08, ph));
+        const front = pow(float(1.0).sub(ph), 2.5).mul(smoothstep(0.0, 0.13, ph));
         const lineVis = float(1.0).sub(smoothstep(SURF_SPACING_M * 0.15, SURF_SPACING_M * 0.35, fp));
-        const gate = smoothstep(0.35, 0.6, t1.mul(0.55).add(t2.mul(0.45)).add(float(1.0).sub(ph).mul(0.1)));
+        // The front of each breaker is a sheet of foam; behind it the foam tears into threads, like the whitecaps out at sea.
+        const torn = held(tn.z.mul(0.55).add(tn.w.mul(0.45)));
+        const gate = smoothstep(0.3, 0.72, mix(tex, torn, smoothstep(0.05, 0.4, ph)).add(float(1.0).sub(ph).mul(0.12)));
         const surfMask = float(1.0).sub(smoothstep(12.0, 72.0, sd));
         const lineFoam = front.mul(surfMask).mul(lineVis).mul(float(0.35).add(swellK.mul(0.65))).mul(gate);
         const zone = float(1.0).sub(smoothstep(0.0, float(34.0).add(fp.mul(1.4)), sd)).mul(float(0.14).add(swellK.mul(0.26)));
-        const lacy = smoothstep(0.32, 0.78, t2.mul(0.65).add(t1.mul(0.35)));
+        const lacy = smoothstep(0.3, 0.92, torn.mul(0.65).add(tex.mul(0.35)));
         const zoneFoam = clamp(zone.mul(float(0.18).add(lacy.mul(0.95))), 0.0, 1.0);
         foamAmt.assign(max(foamAmt, max(max(swash, lineFoam.mul(0.90)), zoneFoam)));
         shallowW.assign(float(1.0).sub(smoothstep(10.0, 62.0, sd)).mul(0.55));
@@ -616,13 +666,19 @@ export class Ocean {
       If(F.greaterThan(0.035), () => {
         const rf = seaReflectionNode(vec3(rel.x, cameraPosition.y.negate(), rel.y), R);
         sky.assign(mix(paintedSky, rf.rgb, rf.a));
+      }).Else(() => {
+        // Looking steeply down the mirror is faint: no search for ships and land, but the same sky. With the painted sky here, blue beside grey cloud, every
+        // wave that tilts across the limit flipped its colour: a band of speckles.
+        If(skyMirrorUniforms.on.greaterThan(0.5), () => {
+          sky.assign(skyMirrorNode(vec3(rel.x, cameraPosition.y.negate(), rel.y), R, true));
+        });
       });
 
       const L = normalize(atmoUniforms.sunDir);
       const sunUp = max(atmoUniforms.sunDir.y, 0.0);
       const crest = held(smoothstep(-1.4, 2.0, hgt.div(max(uParam.z.mul(0.5), 0.3))));
       // Water full of bubbles under and round the foam is paler and greener.
-      const bubbles = held(clamp(strength.mul(0.55).add(foamAmt.mul(0.25)), 0.0, 0.6).mul(resolved));
+      const bubbles = held(clamp(strength.mul(lite ? crestsSeen.mul(0.55) : 0.55).add(foamAmt.mul(0.25)), 0.0, 0.6).mul(resolved));
       const backLight = pow(max(dot(toCam, L.negate()), 0.0), 3.0).mul(sunVis).mul(1.15);
       const sssGlow = uSss.mul(crest).mul(float(0.22).add(sunUp.mul(0.44)).add(backLight.mul(float(1.0).sub(NV.mul(0.55))).mul(0.90)));
       // Foam and the bed of the shallows lose their brightness with the daylight as fast as the snow on the shore does, and take the colour of dusk.
@@ -782,6 +838,7 @@ export class Ocean {
   update(camera: Vector3, timeS: number): void {
     const frac = (v: number) => ((v % 1) + 1) % 1;
     if (this.fft) {
+      this.fft.setDrift(this.wind[0]! * this.state.windMs * FOAM_DRIFT, this.wind[1]! * this.state.windMs * FOAM_DRIFT);
       this.fft.update(timeS);
       const tex = this.fft.textures();
       this.fft.layouts.forEach((l, i) => {
@@ -800,7 +857,7 @@ export class Ocean {
     this.param2.x = timeS % 3600;
     this.param2.z = (SWASH_RATE * timeS) % TAU;
     this.param2.w = frac((timeS * SURF_SPEED) / SURF_SPACING_M);
-    // The foam picture drifts with the surface water (3 % of the wind), gusts at a third of the wind, spray at two thirds of it. The distances are
+    // The foam picture drifts with the surface water (4 % of the wind), gusts at a third of the wind, spray at two thirds of it. The distances are
     // added up step by step, so a wind that changes does not shift what is already there.
     const dt = this.lastTimeS === null ? timeS % 600 : Math.min(1, Math.max(0, timeS - this.lastTimeS));
     this.lastTimeS = timeS;
@@ -808,10 +865,12 @@ export class Ocean {
     const run = this.state.windMs * dt;
     const d = this.uDrift.value;
     this.sprayRun = run * 0.65;
-    d.set(d.x + wx * run * 0.33, d.y + wz * run * 0.33, d.z + run * 0.65, (d.w + run * 0.03) % STREAK_NARROW_M[0]);
-    this.drift = [this.drift[0]! + wx * run * 0.03, this.drift[1]! + wz * run * 0.03];
-    const px = camera.x - this.drift[0]!;
-    const pz = camera.z - this.drift[1]!;
+    d.set(d.x + wx * run * 0.33, d.y + wz * run * 0.33, d.z + run * 0.65, (d.w + run * FOAM_DRIFT) % STREAK_NARROW_M[0]);
+    const w = this.uWater.value;
+    const chop = Math.min(this.state.windMs * 0.5, 6) * dt;
+    w.set(w.x + wx * run * FOAM_DRIFT, w.y + wz * run * FOAM_DRIFT, w.z + wx * chop, w.w + wz * chop);
+    const px = camera.x - w.x;
+    const pz = camera.z - w.y;
     this.foamUv.set(frac(px / FOAM_COARSE_M), frac(pz / FOAM_COARSE_M), frac(px / FOAM_FINE_M), frac(pz / FOAM_FINE_M));
     if (this.fieldShown !== this.field.version) {
       this.fieldShown = this.field.version;
@@ -833,7 +892,7 @@ export class Ocean {
     mat.positionNode = vec3(positionLocal.x, positionLocal.y.sub(drop), positionLocal.z);
     mat.vertexNode = Fn(() => {
       const clip = modelViewProjection;
-      return vec4(clip.xy, clip.w.mul(0.99999950), clip.w);
+      return vec4(clip.xy, farClipZ(clip.w, 5e-7), clip.w);
     })();
     mat.colorNode = Fn(() => {
       const rel = vOcRel.xz;

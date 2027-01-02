@@ -88,7 +88,8 @@ export abstract class SourceVoice<Part extends string = string> {
     player.gain.gain.setTargetAtTime(PANNED * gain, now, GLIDE_SECONDS);
 
     if (gain > 0) {
-      player.pitch.setTargetAtTime(hertz / player.hertz, now, GLIDE_SECONDS);
+      // Full Reheat: bent up by a fast jet coming closer, a fan can pass what the sound card can play, and the browser complains each frame.
+      player.pitch.setTargetAtTime(Math.min(hertz / player.hertz, this._context.sampleRate / 2), now, GLIDE_SECONDS);
     }
   }
 

@@ -1,11 +1,14 @@
 import {
   BoxGeometry, type BufferGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshLambertMaterial, Quaternion, Vector3, type Material,
 } from 'three';
+import { MeshLambertNodeMaterial } from 'three/webgpu';
 import { isCrater, type BattleScar } from '../campaign/engine';
 import type { GroundTargetType } from '../sim';
 import { BURN_GEO, CRATER_GEO, PAVED_GEO, PAVED_ORDER, PAVED_UP_M, RUBBLE, SCORCH, UP, jag } from './craterMesh';
+import { aboveSea } from './models/shipMeshes';
 import { SmokeColumns } from './smokeColumns';
 import type { SmokeWind } from './smokeWind';
+import type { WreckFires } from './wreckFires';
 import { makeGroundTarget, type EffectSink } from './strikeView';
 import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
 import { bakeLowGeometry } from './unitLod';
@@ -26,6 +29,8 @@ const MAX_FIRES = 16;
 const SMOKES_H = { ship: 36, big: 12, vehicle: 5, crash: 3 };
 
 const WRECK = new MeshLambertMaterial({ vertexColors: true });
+const SHIPWRECK = new MeshLambertNodeMaterial({ vertexColors: true });
+SHIPWRECK.maskNode = aboveSea;
 const SCRAP = new MeshLambertMaterial({ color: '#8d8880' });
 /** What is left of an aircraft: a torn fuselage, a wing, a tail and scraps, all burnt. */
 function crashGeometry(): BufferGeometry | null {
@@ -81,6 +86,8 @@ interface Placed { s: BattleScar; kind: Kind | null; ageH: number; burns: boolea
 
 export class ScarView {
   readonly group = new Group();
+  /** Flames as pictures (wreckFires.ts); null: glowing puffs as before. */
+  flames: WreckFires | null = null;
   private items: Placed[] = [];
   private kinds = new Map<string, Kind>();
   private craters: InstancedMesh | null = null;
@@ -171,7 +178,7 @@ export class ScarView {
       char(geo);
       if (type && type.kind !== 'ship') crumple(geo, type.sizeM[0], /hangar|infrastructure|bunker/.test(type.kind) ? 1 : 0.4);
     }
-    const mesh = this.instances(geo, WRECK, n);
+    const mesh = this.instances(geo, type?.kind === 'ship' ? SHIPWRECK : WRECK, n);
     mesh.castShadow = true;
     const k = type?.kind;
     const big = k === 'hangar' || k === 'infrastructure' || k === 'bunker';
@@ -257,6 +264,9 @@ export class ScarView {
         mw: HEAT_MW[kind!.size] * (0.25 + 0.75 * k), heat: k, footM: (1.6 + 1.2 * k) * Math.sqrt(big),
       };
     }).reverse(), nowS);
+    this.flames?.set('earlier', this.fires.filter(({ p }) => p.ageH <= 1.5).map(({ p: { s, kind, ageH } }) => ({
+      key: s.x * 7 + s.y, x: s.x, y: this.stand(s.x, s.y, x, y), z: -s.y, size: kind!.size === 'ship' ? 2.4 : kind!.size === 'big' ? 1.9 : 1, heat: 1 - ageH / 1.6,
+    })));
   }
 
   /** Height of the ground as drawn, lowered with the curve of the Earth as seen from the camera. */
@@ -281,7 +291,7 @@ export class ScarView {
   private glow(f: { p: Placed; nextAt: number }, nowS: number): void {
     const { s, kind, ageH } = f.p;
     f.nextAt = nowS + 0.5 + 0.4 * Math.random();
-    if (ageH > 1.5) return;
+    if (ageH > 1.5 || this.flames) return;
     const big = kind!.size === 'ship' ? 2.4 : kind!.size === 'big' ? 2 : 1;
     this.fx.glow(this.pos.set(s.x + (Math.random() - 0.5) * 3, this.stand(s.x, s.y, this.atX, this.atY) + 1.6, -s.y + (Math.random() - 0.5) * 3), nowS, 0.9, 3 * big, 0.6);
   }

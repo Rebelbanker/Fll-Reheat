@@ -12,6 +12,7 @@ import { applyPlanetCurvatureInstancedNode, atmoUniforms, planetCurvatureDropNod
 import { climateTslUniforms } from './tsl/climateNodes';
 import { coverageAlpha, coverageCutoffThreshold, ignNode, type TslVal } from './tsl/noiseNodes';
 import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
+import { offsetUnits } from './depthDir';
 
 export const [TREE_FADE_FROM_M, TREE_FADE_TO_M, TREE_END_FROM_M, TREE_END_TO_M] = treeFadeRange(800, 3000);
 
@@ -168,7 +169,7 @@ export function treeMaterial(level: 0 | 1, sway: TreeSway, range: TreeRange = ne
     // A hair farther off than the tree itself: the two shaders may round a corner differently.
     m.polygonOffset = true;
     m.polygonOffsetFactor = 1;
-    m.polygonOffsetUnits = 2;
+    m.polygonOffsetUnits = offsetUnits(2);
     return m;
   }
 

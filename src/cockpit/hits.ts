@@ -61,27 +61,6 @@ export interface HitsRunway {
 const fwd = (course: number): [number, number] => [Math.sin(course), Math.cos(course)];
 const rgt = (course: number): [number, number] => [Math.cos(course), -Math.sin(course)];
 
-/** The runway number for a course: tens of degrees, 01 to 36. */
-export function runwayNumber(course: number): string {
-  const deg = ((course / DEG) % 360 + 360) % 360;
-  const n = Math.round(deg / 10) % 36;
-  return String(n === 0 ? 36 : n).padStart(2, '0');
-}
-
-/**
- * The two approaches of a runway given its ends (the same ends the map and the HSI use): landing from end 0 towards end 1, and the other way.
- * `names` are the numbers the game calls the two ends (Keflavik is "10" and "28" in the menu); without them they come from the course.
- */
-export function approachEnds(r: { x0: number; y0: number; x1: number; y1: number }, groundAt: (x: number, y: number) => number, names?: [string, string]): HitsRunway[] {
-  const length = Math.hypot(r.x1 - r.x0, r.y1 - r.y0);
-  const course01 = Math.atan2(r.x1 - r.x0, r.y1 - r.y0);
-  const course10 = course01 + Math.PI;
-  return [
-    { id: names?.[0] ?? runwayNumber(course01), x: r.x0, y: r.y0, z: groundAt(r.x0, r.y0), course: course01, lengthM: length },
-    { id: names?.[1] ?? runwayNumber(course10), x: r.x1, y: r.y1, z: groundAt(r.x1, r.y1), course: course10, lengthM: length },
-  ];
-}
-
 /**
  * The two approaches of a runway as the game stores it: landing towards end 1 from end 0, and the other way. The threshold is the runway end and its
  * height is the published elevation (the sim levels the ground to exactly that), so this needs no look at the terrain.

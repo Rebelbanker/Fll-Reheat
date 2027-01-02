@@ -378,6 +378,7 @@ export class NatoIads {
             gearDown: ac.obj.gearDown,
             bayOpen: ac.obj.bayOpen,
             storesM2: ac.obj.storesRcsM2,
+            storesProfile: ac.obj.storesRcs,
           });
         }
         const rcsScale = clamp(Math.pow(Math.max(0.5, rawSigma) / 5.5, 0.25), 0.55, 1.45);

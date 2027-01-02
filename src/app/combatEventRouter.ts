@@ -1,4 +1,5 @@
-import { PLAYER, WINGMAN, footprintDistance, isCivilShip, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState } from '../sim';
+import { PLAYER, WINGMAN, footprintDistance, isCivilShip, length, sub, type CombatEvent, type Engagement, type RadioChatterDirector, type SimState, type Vec3 } from '../sim';
+import { sf2Keymap } from '../input/sf2Keymap';
 import type { SortieLog } from '../mission/debrief';
 import type { TacviewFlash } from '../mission/tacviewTape';
 
@@ -7,6 +8,12 @@ const compass8 = (deg: number): string => COMPASS_8[Math.round((((deg % 360) + 3
 
 /** A burst this close to something already destroyed is reported as a hit on it (m). */
 const WRECK_HIT_M = 15;
+
+/** How strong the bangs are, kg of TNT: a 1,000 lb bomb, an air-to-air warhead, a SAM's, and a jet with its fuel going up. */
+const BOMB_KG = 200;
+const MISSILE_KG = 10;
+const SAM_KG = 50;
+const CRASH_KG = 120;
 
 // Typed CombatEvent router extracted from src/main.ts.
 // Routes every simulation CombatEvent cleanly to audio, HUD flashes, crew/WSO radio comms, sortie logs, and crash triggers.
@@ -20,18 +27,20 @@ export interface CombatEventRouterContext {
   groundOrSea: (eastM: number, northM: number) => number;
   sound: {
     clunk(): void;
-    boom(distM: number, pan?: number): void;
+    /** Heard late and faint, or never, as the distance and the jet's speed have it. */
+    explosion(pos: Vec3, kg: number): void;
+    explosionHere(): void;
+    motor(pos: Vec3, big: boolean): void;
     launch(): void;
     pop(): void;
-    cannon(distM: number, durS: number, pan?: number): void;
+    cannon(pos: Vec3, durS: number): void;
     thump(strength: number): void;
   };
-  panTo?: (pos: { x: number; y: number; z: number }) => number;
   hud: {
     flash(text: string, nowMs: number, durationMs?: number): void;
   };
   crewComms: {
-    emit(msg: { callsign: string; text: string; spoken: string; priority: 'normal' | 'urgent' }, nowMs: number): void;
+    emit(msg: { callsign: string; text: string; spoken: string; priority: 'normal' | 'urgent'; category?: 'chatter'; breaksSilence?: boolean; casualty?: boolean }, nowMs: number): void;
   };
   radioChatter: Pick<RadioChatterDirector, 'notifyNatoSamLaunch' | 'notifyNatoSamHit'>
     & Partial<Pick<RadioChatterDirector, 'notifyAiTakeoff' | 'notifyAiApproach' | 'notifyAiLanded'>>;
@@ -49,17 +58,39 @@ export interface CombatEventRouterContext {
 /** Summarize a missile proximity/direct burst event into a single readable HUD/log sentence. */
 export function formatBurstWords(e: Extract<CombatEvent, { kind: 'burst' }>): string {
   const name = e.targetName ?? 'the target';
-  const where = e.direct ? `Direct hit on the ${name}` : `Hit: burst ${Math.max(1, Math.round(e.missM))} m from the ${name}`;
+  const ours = e.targetId === PLAYER;
+  const it = ours ? 'your aircraft' : `the ${name}`;
+  const where = e.direct ? `Direct hit on ${it}` : `Hit: burst ${Math.max(1, Math.round(e.missM))} m from ${it}`;
   const gone = e.hits.filter((h) => h.destroyedNow).map((h) => `${h.name} destroyed${h.fireNow ? ' (fire)' : ''}`);
   const hurt = e.hits.filter((h) => !h.destroyedNow && h.points > 20).slice(0, 2).map((h) => `${h.name} damaged`);
   const what = [...gone, ...hurt].slice(0, 4).join(', ');
-  return `${where}${what ? ': ' + what : ''}${e.killed ? `. ${name} going down (${e.cause})` : ''}`;
+  return `${where}${what ? ': ' + what : ''}${e.killed ? `. ${ours ? 'We are' : name} going down (${e.cause})` : ''}`;
 }
 
 /** Route a single CombatEvent to audio, HUD, WSO/radio comms, sortie telemetry, and crash triggers. */
 export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext): void {
   const { nowMs: now, simState, eng, sound, hud, crewComms, radioChatter, sortieLog } = ctx;
   const distTo = (p: { x: number; y: number; z: number }) => length(sub(p, simState.pos));
+
+  // An exercise: nothing really hits anybody. Range control and the crew say what there is to say (sim/exercise.ts).
+  if (eng.exercise) {
+    if ((e.kind === 'hit' || e.kind === 'crippled' || e.kind === 'samHit') && 'targetId' in e && (e.targetId ?? PLAYER) === PLAYER) return;
+    if (e.kind === 'calledDead') {
+      sortieLog.recordDamage(simState.time, `Shot down, on paper: ${e.by}`);
+      return;
+    }
+    if (e.kind === 'kill' && e.onPaper) {
+      const name = e.targetName.split(' (')[0]!;
+      const team = eng.targets.find((t) => t.id === e.targetId)?.team;
+      if (e.byPlayer !== false && team !== 'blue') {
+        ctx.onPlayerAirKill();
+        sortieLog.recordPlayerKill(simState.time, 'air', e.targetName, e.cause);
+        hud.flash(`RANGE CONTROL: good kill, ${name}`, now, 6000);
+      } else if (e.byId === WINGMAN && team !== 'blue') sortieLog.recordWingmanKill(simState.time, ctx.wingmanCallsign ?? 'Wingman', e.targetName, true);
+      else if (team === 'blue') hud.flash(`RANGE CONTROL: ${name} is dead and goes home`, now, 5000);
+      return;
+    }
+  }
 
   switch (e.kind) {
     case 'bombRelease':
@@ -79,11 +110,15 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     }
 
     case 'bombBurst': {
-      sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
+      sound.explosion(e.pos, e.bomblet ? 1 : BOMB_KG);
       if (e.bomblet) return;
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'explosion', label: e.hits.length > 0 ? 'HIT' : undefined });
       // Somebody else's bomb or missile (the wingman's): he reports it himself, and it is not the player's hit.
-      if (e.byId) return;
+      if (e.byId) {
+        const hurt = e.byId === WINGMAN ? e.hits.find((h) => !h.destroyedNow && h.damage > 0.2) : undefined;
+        if (hurt) sortieLog.recordWingmanDamage(simState.time, ctx.wingmanCallsign ?? 'Wingman', hurt.name);
+        return;
+      }
       const parts: string[] = [];
       if (e.score) {
         parts.push(e.score.distM < 4 ? `Direct on the ${e.score.targetName}` : `${Math.round(e.score.distM)} m ${compass8(e.score.bearingDeg)} of the ${e.score.targetName}`);
@@ -143,15 +178,15 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
         });
       }
       if (distTo(e.impactPos) <= 25_000) {
-        if (!e.physicalOrdnance) sound.boom(distTo(e.impactPos), ctx.panTo?.(e.impactPos));
+        if (!e.physicalOrdnance) sound.explosion(e.impactPos, BOMB_KG);
         if (e.team === 'blue') {
           const msg = e.physicalOrdnance
             ? `Bombs away (${e.weaponLabel}) on ${e.targetName}!`
             : `Rolling in hot (${e.weaponLabel}) on ${e.targetName}${e.destroyedNow ? ' — shack!' : '!'}`;
-          crewComms.emit({ callsign: cs, text: msg, spoken: `${cs}, ${msg}`, priority: 'normal' }, now);
+          crewComms.emit({ callsign: cs, text: msg, spoken: `${cs}, ${msg}`, priority: 'normal', category: 'chatter' }, now);
         } else {
           const msg = `Bandit CAS (${cs}) striking ${e.targetName}!`;
-          crewComms.emit({ callsign: 'MAGIC 01', text: msg, spoken: `Magic zero one, ${msg}`, priority: 'normal' }, now);
+          crewComms.emit({ callsign: 'MAGIC 01', text: msg, spoken: `Magic zero one, ${msg}`, priority: 'normal', category: 'chatter' }, now);
         }
       }
       return;
@@ -175,6 +210,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       return;
 
     case 'enemyMissileLaunch': {
+      sound.motor(e.pos, false);
       // For the debrief only. Nothing is said in the air until the crew would know of it ('crewWarned').
       if (e.targetId && e.targetId !== PLAYER) return;
       const rngNm = Math.max(1, Math.round(distTo(e.pos) / 1852));
@@ -183,9 +219,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     }
 
     case 'crewWarned': {
-      const distM = distTo(e.pos);
-      const rngNm = Math.max(1, Math.round(distM / 1852));
-      sound.launch();
+      const rngNm = Math.max(1, Math.round(distTo(e.pos) / 1852));
       if (e.source === 'sam') {
         const counter = e.guidance === 'ir' ? 'break and flares (X)!' : 'drop low, chaff (C) & ECM (Z)!';
         hud.flash(`SAM! ${e.weapon}, ${rngNm} NM — ${counter}`, now, 6500);
@@ -200,7 +234,13 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'escortCallout': {
       const cs = e.shooterName.split(' (')[0] ?? 'LIGHTNING';
-      crewComms.emit({ callsign: cs, text: e.text, spoken: `${cs}, ${e.text}`, priority: 'normal' }, now);
+      // A fight far away is other people's business; a bandit on us is ours.
+      const shooter = eng.targets.find((t) => t.id === e.shooterId);
+      const forUs = e.text.startsWith('Bandit on you');
+      const far = !forUs && shooter !== undefined && !(e.casualty && shooter.fighterAi?.escortPlayer) && distTo(shooter.entity.pos) > 40_000;
+      const casualty = Boolean(e.casualty) && !far;
+      if (casualty) sortieLog.add(simState.time, 'WINGMAN', `${cs}: ${e.text}`);
+      crewComms.emit({ callsign: cs, text: e.text, spoken: `${cs}, ${e.text}`, priority: forUs || casualty ? 'urgent' : 'normal', breaksSilence: forUs || casualty, ...(casualty ? { casualty } : {}), ...(far ? { category: 'chatter' as const } : {}) }, now);
       return;
     }
 
@@ -209,18 +249,17 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       return;
 
     case 'crewSaw':
-      hud.flash(`The ${e.targetName}'s crew has seen your missile: flares and chaff`, now, 4500);
+      if (e.shooterId === PLAYER) hud.flash(`The ${e.targetName}'s crew has seen your missile: flares and chaff`, now, 4500);
       return;
 
     case 'burst': {
-      const distM = distTo(e.pos);
       if (e.byPlayer !== false || e.targetId === PLAYER) {
         const words = formatBurstWords(e);
         hud.flash(words, now, 6000);
         if (e.byPlayer !== false && e.hits.length > 0 && !e.killed) sortieLog.recordWeaponHit(simState.time, words);
       }
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: e.killed ? 'kill' : 'explosion', label: e.killed ? `SPLASH ${e.targetName ?? ''}`.trim() : 'BURST' });
-      if (distM < 12_000) sound.boom(distM, ctx.panTo?.(e.pos));
+      sound.explosion(e.pos, MISSILE_KG);
       return;
     }
 
@@ -228,7 +267,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (e.byPlayer === false) return;
       const fooled = e.fooledBy === 'flare' ? 'went for a flare, then ' : e.fooledBy === 'chaff' ? 'went for the chaff, then ' : e.fooledBy === 'sun' ? 'went for the sun, then ' : '';
       hud.flash(`Missed: the missile ${fooled}${e.reason}${Number.isFinite(e.closestM) ? ` (closest ${Math.round(e.closestM)} m)` : ''}`, now, 4500);
-      if (e.reason !== 'hit the ground' && e.reason !== 'lost its target') sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
+      if (e.reason !== 'hit the ground' && e.reason !== 'lost its target') sound.explosion(e.pos, MISSILE_KG);
       return;
     }
 
@@ -236,8 +275,8 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (e.targetId === PLAYER) {
         ctx.onPlayerMidAirBreakup(`Shot down: ${e.cause}`);
         sortieLog.recordCrash(simState.time, `Shot down (${e.cause})`);
-        hud.flash(`You are hit: ${e.cause} — Press Shift+X to Eject!`, now, 8000);
-        sound.boom(0);
+        hud.flash(`You are hit: ${e.cause} — press ${sf2Keymap.labelFor('eject')} to eject!`, now, 8000);
+        sound.explosionHere();
       } else {
         const killedTgt = eng.targets.find((t) => t.id === e.targetId);
         if (e.targetId === WINGMAN) {
@@ -257,6 +296,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       return;
 
     case 'samLaunch': {
+      sound.motor(e.pos, true);
       ctx.onTacviewFlash?.({ t: simState.time, x: e.pos.x, y: e.pos.y, kind: 'sam', label: e.systemName });
       ctx.onSamLaunch?.(e.shooterUid, e.targetId);
       const aimedAtPlayer = !e.targetId || e.targetId === PLAYER;
@@ -275,21 +315,24 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       if (hitPlayer) {
         sortieLog.recordDamage(simState.time, `SAM impact: ${e.systemName} (${Math.round(e.damage)} dmg)`);
         hud.flash(`SAM IMPACT! ${e.systemName} proximity burst (${Math.round(e.damage)} dmg)`, now, 6500);
-        sound.boom(0);
+        sound.thump(1);
+        sound.explosion(e.pos, SAM_KG);
         ctx.addCockpitImpulse(1.0);
       } else {
         const victimName = eng.targets.find((t) => t.id === e.targetId)?.data.name ?? 'Allied flight';
         if (distTo(e.pos) < 35_000) hud.flash(`${victimName} hit by ${e.systemName}!`, now, 4000);
-        sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
+        sound.explosion(e.pos, SAM_KG);
       }
       return;
     }
 
     case 'natoSamLaunch':
+      sound.motor(e.pos, true);
       radioChatter.notifyNatoSamLaunch(simState.time, e.systemName);
       return;
 
     case 'natoSamHit': {
+      sound.explosion(e.pos, SAM_KG);
       const victim = eng.targets.find((t) => t.id === e.targetId);
       radioChatter.notifyNatoSamHit(e.systemName, victim?.data.name ?? 'Bandit');
       return;
@@ -303,7 +346,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'gunBurst': {
       const distM = distTo(e.pos);
-      if (distM < 6_000) sound.cannon(distM, e.durS, ctx.panTo?.(e.pos));
+      sound.cannon(e.pos, e.durS);
       // Only warn the player when the shooter is actually firing at the player (never for distant AI-vs-AI dogfights!)
       const aimedAtPlayer = e.targetId === undefined || e.targetId === PLAYER;
       if (aimedAtPlayer && distM < 3_500 && !ctx.getGunWarned()) {
@@ -329,7 +372,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
     case 'crippled':
       if (e.targetId === PLAYER) {
         sortieLog.recordDamage(simState.time, `Mortally damaged: ${e.cause}`);
-        hud.flash(`MORTALLY DAMAGED: ${e.cause}. She will not last. Shift+X to eject.`, now, 10000);
+        hud.flash(`MORTALLY DAMAGED: ${e.cause}. She will not last. ${sf2Keymap.labelFor('eject')} to eject.`, now, 10000);
       } else if (e.byPlayer) {
         hud.flash(`${e.targetName.split(' (')[0]} is badly hit and going home`, now, 5000);
       }
@@ -339,7 +382,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
       const text = e.team === 'blue'
         ? `${e.callsign} (${e.count}x ${e.aircraftId.toUpperCase()}) scrambling off ${e.airfieldId}!`
         : `MAGIC 01: Bandit scramble — ${e.count}x ${e.aircraftId.toUpperCase()} (${e.callsign}) lifting off ${e.airfieldId}!`;
-      crewComms.emit({ callsign: 'MAGIC 01', text, spoken: text, priority: 'urgent' }, now);
+      crewComms.emit({ callsign: 'MAGIC 01', text, spoken: text, priority: 'normal', ...(e.team === 'blue' ? { category: 'chatter' as const } : {}) }, now);
       sortieLog.add(simState.time, e.team === 'red' ? 'THREAT' : 'NAV', text);
       return;
     }
@@ -399,7 +442,7 @@ export function routeCombatEvent(e: CombatEvent, ctx: CombatEventRouterContext):
 
     case 'crash':
       hud.flash(`The ${e.targetName} has hit the ${ctx.groundOrSea(e.pos.x, e.pos.y) > 0 ? 'ground' : 'sea'}`, now, 5000);
-      sound.boom(distTo(e.pos), ctx.panTo?.(e.pos));
+      sound.explosion(e.pos, CRASH_KG);
       return;
   }
 }

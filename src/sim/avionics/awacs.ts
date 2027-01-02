@@ -34,6 +34,9 @@ const NM_M = 1852;
 const FT_M = 0.3048;
 /** E-3A AN/APY-1 & ground surveillance radar rotation period: 6 RPM = 10 seconds per 360° sweep. */
 export const AWACS_SWEEP_PERIOD_S = 10.0;
+/** Unasked, the controller tells where the nearest group is this often, and only when it is near enough to matter. */
+const PICTURE_EVERY_S = 180;
+const PICTURE_WITHIN_NM = 80;
 const AWACS_LOOKDOWN_RANGE_M = 215 * NM_M; // ~398 km against low-altitude targets in clutter
 const AWACS_LOOKUP_RANGE_M = 300 * NM_M;   // ~556 km against medium/high-altitude targets
 const NOTCH_CLUTTER_ALT_M = 3_500;
@@ -83,7 +86,7 @@ export interface AwacsStepInput {
   contacts: ReadonlyArray<AwacsAirContact>;
   los: LosTerrain | null;
   hostilitiesOpen: boolean;
-  homeAirfield: { id: string; name: string; x: number; y: number; runwayHeadingDeg?: number };
+  homeAirfield: { id: string; name: string; x: number; y: number; /** The runway end in use, as painted on it. */ runwayId?: string };
   weatherLabel: string;
   /** Live NATO ground GCI radomes (defaults to ICELAND_GCI_SITES if omitted). */
   activeGciSites?: ReadonlyArray<{ id: string; name: string; pos: Vec3; maxRangeM: number }>;
@@ -422,6 +425,8 @@ export class AwacsController {
       // Proactive POP-UP warning for newly appearing close-in hostile (< 38 NM)
       if (
         c.team === 'red'
+        // A helicopter or a transport is no surprise attack.
+        && c.isFighter !== false
         && !prevIds.has(c.id)
         && this.checkedIn
         && !inp.playerWeightOnWheels
@@ -444,6 +449,7 @@ export class AwacsController {
       if (
         stillAlive
         && old.team === 'red'
+        && old.isFighter !== false
         && this.checkedIn
         && !this.judy
         && inp.timeS - this.lastFadeAt >= 25
@@ -481,14 +487,15 @@ export class AwacsController {
               `${inp.playerCallsign.toUpperCase()}, ${this.activeController} — MERGED! ${closest.natoName.toUpperCase()}, ${alt.text}!`,
               `${inp.playerCallsign}, ${this.spokenCtrl(this.activeController)}, merged! ${closest.natoName}, ${alt.spoken}.`,
               'urgent',
+              closest.isFighter !== false,
             );
-          } else if (distNm <= 18 && asp === 'hot' && (closest.isFighter !== false || !closest.identified) && !this.judy && inp.timeS - this.lastThreatAt >= 30) {
+          } else if (distNm <= 18 && asp === 'hot' && (closest.isFighter !== false || !closest.identified) && !this.judy && inp.timeS - this.lastThreatAt >= 60) {
             this.lastThreatAt = inp.timeS;
-            this.emitSingleBraa(inp, closest, 'THREAT', 'urgent');
+            this.emitSingleBraa(inp, closest, 'THREAT', 'urgent', inp.hostilitiesOpen);
           } else if (
             inp.hostilitiesOpen
             && !this.judy
-            && inp.timeS - this.lastSilentWarnAt >= 32
+            && inp.timeS - this.lastSilentWarnAt >= 120
           ) {
             // Live E-3A AWACS counter to Soviet Constant Peg Lazur radar-off EMCON & stern-conversion ambushes!
             const silentThreat = hostiles
@@ -509,8 +516,8 @@ export class AwacsController {
               const text = `${inp.playerCallsign.toUpperCase()}, ${ctrl} — CAUTION RADAR-SILENT ${silentThreat.h.natoName.toUpperCase()}: BRAA ${String(brg).padStart(3, '0')} / ${nm} NM, ${alt.text}, ${silentThreat.asp.toUpperCase()} — POSSIBLE GCI AMBUSH!`;
               const spoken = `${inp.playerCallsign}, ${this.spokenCtrl(ctrl)}, caution radar silent ${silentThreat.h.natoName}, Bra ${speakHeading(brg)} for ${nm} miles, ${alt.spoken}, ${silentThreat.asp}. Possible G C I ambush.`;
               this.pushCallout(ctrl, text, spoken, 'urgent');
-            } else if (inp.timeS >= 45 && inp.timeS - this.lastPictureAt >= 65) {
-              // Periodic live E-3A AWACS Bullseye Picture update so airspace awareness stays current
+            } else if (inp.timeS >= 45 && distNm <= PICTURE_WITHIN_NM && inp.timeS - this.lastPictureAt >= PICTURE_EVERY_S) {
+              // The nearest group only, now and then; the whole picture is there for the asking.
               this.lastPictureAt = inp.timeS;
               this.emitPicture(inp, false);
             }
@@ -551,6 +558,7 @@ export class AwacsController {
     t: AwacsTrackedContact,
     prefix: 'BOGEY DOPE' | 'POP-UP' | 'THREAT',
     priority: 'normal' | 'urgent',
+    breaksSilence = false,
   ): void {
     const ctrl = this.activeController;
     const brg = Math.round(bearingDegFrom(inp.playerPos, t.pos));
@@ -563,7 +571,7 @@ export class AwacsController {
     const typeSpoken = t.identified ? `, ${t.natoName}` : '';
     const text = `${inp.playerCallsign.toUpperCase()}, ${ctrl} — ${prefix}: BRAA ${String(brg).padStart(3, '0')} / ${nm} NM, ${alt.text}, ${asp.toUpperCase()} — ${cls}${typeTag}.`;
     const spoken = `${inp.playerCallsign}, ${this.spokenCtrl(ctrl)}, ${prefix.toLowerCase()}. Bra ${speakHeading(brg)} for ${nm} miles, ${alt.spoken}, ${asp}. Single ${clsSpoken}${typeSpoken}.`;
-    this.pushCallout(ctrl, text, spoken, priority);
+    this.pushCallout(ctrl, text, spoken, priority, breaksSilence);
   }
 
   private emitBogeyDope(inp: AwacsStepInput): void {
@@ -597,7 +605,7 @@ export class AwacsController {
       return;
     }
 
-    const top = hostiles.slice(0, 3);
+    const top = hostiles.slice(0, requested ? 3 : 1);
     const cls = inp.hostilitiesOpen ? 'BANDIT' : 'BOGEY';
     const partsText: string[] = [];
     const partsSpoken: string[] = [];
@@ -667,15 +675,13 @@ export class AwacsController {
     const ctrl = this.activeController;
     const brg = Math.round(bearingDegFrom(inp.playerPos, inp.homeAirfield));
     const nm = Math.max(1, Math.round(Math.hypot(inp.homeAirfield.x - inp.playerPos.x, inp.homeAirfield.y - inp.playerPos.y) / NM_M));
-    const rwy = inp.homeAirfield.runwayHeadingDeg !== undefined
-      ? ` RWY ${String(Math.round(inp.homeAirfield.runwayHeadingDeg / 10) || 36).padStart(2, '0')}`
-      : '';
+    const rwy = inp.homeAirfield.runwayId ? ` RWY ${inp.homeAirfield.runwayId}` : '';
     const text = `${inp.playerCallsign.toUpperCase()}, ${ctrl} — VECTOR HOME PLATE (${inp.homeAirfield.id}): HEADING ${String(brg).padStart(3, '0')}° FOR ${nm} NM${rwy} · ${inp.weatherLabel.toUpperCase()}.`;
     const spoken = `${inp.playerCallsign}, ${this.spokenCtrl(ctrl)}, vector home plate ${inp.homeAirfield.name}, heading ${speakHeading(brg)} for ${nm} miles, weather ${inp.weatherLabel}.`;
     this.pushCallout(ctrl, text, spoken, 'normal');
   }
 
-  private pushCallout(callsign: ControllerSource, text: string, spoken: string, priority: 'normal' | 'urgent'): void {
-    this.outbox.push({ callsign, text, spoken, priority });
+  private pushCallout(callsign: ControllerSource, text: string, spoken: string, priority: 'normal' | 'urgent', breaksSilence = false): void {
+    this.outbox.push({ callsign, text, spoken, priority, ...(breaksSilence ? { breaksSilence } : {}) });
   }
 }

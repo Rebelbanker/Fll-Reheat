@@ -261,7 +261,7 @@ export class RoadIndex {
   private cells = new Map<number, number[]>();
   private segments: Float32Array;
 
-  constructor(lines: readonly RoadLine[], private marginM = 1.5) {
+  constructor(lines: readonly RoadLine[], marginM = 1.5) {
     const seg: number[] = [];
     for (const l of lines) {
       const reach = (ROAD_WIDTH_M[l.cls] ?? 4) / 2 + marginM;

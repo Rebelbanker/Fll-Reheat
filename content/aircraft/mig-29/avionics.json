@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "30mm GSh-301",
-    "caliberMm": 30,
-    "maxRounds": 150,
-    "muzzleMs": 860,
-    "stepS": 0.04,
-    "roundsPerBurst": 1,
-    "damage": 68
-  },
+  "gun": { "type": "gsh-301", "maxRounds": 150 },
   "radar": {
     "name": "N019 Rubin (Slot Back)",
     "rwrSymbol": "29",

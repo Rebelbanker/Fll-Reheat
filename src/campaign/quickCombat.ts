@@ -1,6 +1,7 @@
 import { computeSovietCapZones } from './capZones';
 import { generateMissions } from './missions';
 import { createCampaignAtStage } from './presets';
+import { createFullDepot } from './state';
 import type { DifficultyId } from './theater';
 import type { CampaignState, GeneratedMission, SovietCapZone } from './types';
 
@@ -47,7 +48,7 @@ export function createQuickCombatTheatre(opts: QuickCombatOptions = {}): Campaig
   }
   if (isCampaignTime(opts.timeOfDay)) c.timeOfDay = opts.timeOfDay;
   // A single sortie: the Keflavík depot never runs short.
-  c.ordnanceDepot = { seaEagle: 99, alarm: 99, paveway: 99, maverick: 99, bl755: 99, jp233: 99, mc1000: 99, skyflash: 99, aim9l: 99, redTop: 99 };
+  c.ordnanceDepot = createFullDepot();
   // One sortie on a picture that is already plotted: nothing to find first.
   delete c.intel;
   c.lastDebrief = null;

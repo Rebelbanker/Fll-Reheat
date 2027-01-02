@@ -105,6 +105,8 @@ def main() -> None:
     ap.add_argument("--tiles", default="")
     ap.add_argument("--bbox", default="")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--round", type=float, default=0.0, help="heights to the nearest so many metres, for smaller files (0 = the 5 cm steps of the format)")
+    ap.add_argument("--min-relief", type=float, default=0.0, help="leave out tiles flatter than this, metres: the 64 m heights say all there is to say")
     a = ap.parse_args()
 
     sub = "d" if a.step == 20.0 else "d10"
@@ -142,6 +144,10 @@ def main() -> None:
             if h is None or h.max() <= 0.05:
                 meta["tiles"].pop(f"{tx}_{ty}", None)
                 continue
+            if h.max() - h.min() < a.min_relief:
+                continue
+            if a.round:
+                h = np.round(h / a.round) * a.round
             total_bytes += write_blob(path, key, pack_heights(h))
             meta["tiles"][f"{tx}_{ty}"] = [round(float(h.min()), 1), round(float(h.max()), 1)]
             written += 1

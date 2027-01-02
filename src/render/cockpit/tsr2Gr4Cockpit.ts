@@ -135,19 +135,55 @@ function panelPaint(mat: MeshStandardMaterial, made: Map<string, Material>): Mat
   return m;
 }
 
-/** Load the cockpit model once, before the cockpit is built. If it cannot be read there is no cockpit view. */
-export async function preloadGr4Cockpit(maxAnisotropy = 4): Promise<void> {
+/** The cockpit's pictures that Low draws at half size. The painted panels' colour picture is not one of them: it carries the lettering. */
+const halved: Texture[] = [];
+
+async function halve(tex: Texture): Promise<void> {
+  const full = tex.image as ImageBitmap;
+  if (typeof createImageBitmap === 'undefined' || !(full instanceof ImageBitmap)) return;
+  tex.image = await createImageBitmap(full, {
+    resizeWidth: full.width / 2, resizeHeight: full.height / 2, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none',
+  });
+  tex.needsUpdate = true;
+  full.close();
+  halved.push(tex);
+}
+
+/** Put the full-size pictures back, when a level above Low is chosen in flight. */
+export async function loadFullCockpitPictures(): Promise<void> {
+  const list = halved.splice(0);
+  if (list.length === 0) return;
+  const gltf = await new GLTFLoader().parseAsync(await loadBinary(modelUrl, 'TSR-2 GR.4 cockpit'), '');
+  const byName = new Map<string, Texture>();
+  gltf.scene.traverse((o) => {
+    const mat = (o as Mesh).isMesh ? ((o as Mesh).material as MeshStandardMaterial) : null;
+    for (const t of [mat?.map, mat?.normalMap, mat?.roughnessMap]) if (t) byName.set(t.name, t);
+  });
+  for (const tex of list) {
+    const full = byName.get(tex.name);
+    if (!full) continue;
+    tex.dispose(); // the chip's copy has the old size
+    tex.image = full.image;
+    tex.needsUpdate = true;
+  }
+}
+
+/** Load the cockpit model once, before the cockpit is built. If it cannot be read there is no cockpit view. `small` (Low): most pictures at half size, which saves 94 MB on the graphics chip. */
+export async function preloadGr4Cockpit(maxAnisotropy = 4, small = false): Promise<void> {
   if (template) return;
   try {
     const gltf = await new GLTFLoader().parseAsync(await loadBinary(modelUrl, 'TSR-2 GR.4 cockpit'), '');
     gltf.scene.updateMatrixWorld(true);
     const made = new Map<string, Material>();
+    const toHalve = new Set<Texture>();
     gltf.scene.traverse((o) => {
       const mesh = o as Mesh;
       const mat = mesh.isMesh ? (mesh.material as MeshStandardMaterial) : null;
       if (mat && !mat.name.startsWith('glass')) mesh.material = withBakedLight(mat, made, mesh.geometry);
       for (const t of [mat?.map, mat?.normalMap, mat?.roughnessMap, mat?.emissiveMap]) if (t) t.anisotropy = maxAnisotropy;
+      if (small && mat) for (const t of [mat.name === 'panels' ? null : mat.map, mat.normalMap, mat.roughnessMap]) if (t) toHalve.add(t);
     });
+    await Promise.all([...toHalve].map(halve));
     template = gltf.scene;
   } catch (err) {
     console.error('Could not load the GR.4 cockpit model, so there is no cockpit view.', err);
@@ -649,11 +685,10 @@ export function buildTsr2Gr4Cockpit(_eye: CockpitEye, _opts: { envMap?: Texture;
     flick('bay_doors', bayOpen ? 1 : -1);
     flick('fuze', b.fuze === 'delay' ? 1 : -1);
     const bay = b.bayDoor >= 0.98 ? 'BAY OPEN' : b.bayDoor > 0.02 ? 'BAY MOVING' : 'BAY SHUT';
-    const bombName = (id: string, name: string) => (/ret/.test(id) ? '1000 LB RET' : /^mc-1000/.test(id) ? '1000 LB MC' : name.toUpperCase());
     const missile = b.agMissile && b.trigger === 'ground' ? b.agMissile : null;
     const what = b.trigger !== 'ground' ? 'A/A MISSILE'
       : b.agMissile ? `${b.agMissile.name.toUpperCase()} x${b.agMissile.count}  ${b.agMissile.locked ? 'LOCK' : 'SRCH'}`
-        : b.bomb ? `${bombName(b.bomb.id, b.bomb.name)} x${b.bomb.count}` : 'NO A/G STORE';
+        : b.bomb ? `${b.bomb.hud} x${b.bomb.count}` : 'NO A/G STORE';
     lamp('arm', [
       { t: missile ? what : `${what}   RIP ${b.rippleWords}${b.ripple > 1 ? ` @${b.rippleIntervalS}` : ''}`, c: b.trigger === 'ground' ? GREEN : undefined },
       { t: `${b.armed ? 'ARMED' : 'SAFE'}   ${bay}   ${b.fuze === 'delay' ? 'DELAY' : 'INSTANT'}`, c: b.armed ? undefined : DIM },

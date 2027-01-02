@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "hasRwr": true,
+  "crewCount": 1,
+  "gun": {
+    "type": "m39a2",
+    "maxRounds": 560
+  },
+  "radar": {
+    "name": "AN/APQ-159",
+    "rwrSymbol": "5",
+    "refRangeM": 22000,
+    "maxRangeM": 37000,
+    "fovDeg": 45,
+    "elFovDeg": 40,
+    "lookDownClutterDb": 24,
+    "trackSnrDb": 5,
+    "tailAspectLossDb": 5,
+    "tailLossLookDownOnly": true,
+    "lowAltMultipathDb": 10,
+    "notchMs": 36,
+    "ecmVulnScale": 1.1,
+    "minAltM": 60
+  },
+  "irst": null,
+  "provenance": [
+    {
+      "fields": [
+        "gun.*",
+        "radar.name",
+        "radar.maxRangeM",
+        "crewCount"
+      ],
+      "status": "cited",
+      "note": "Two 20 mm M39A2 with 280 rounds each (FAS, MILAVIA); APQ-159 with a range of 20 nautical miles (Wikipedia).",
+      "url": "https://en.wikipedia.org/wiki/F-5E"
+    },
+    {
+      "fields": [
+        "*"
+      ],
+      "status": "estimated",
+      "note": "Small pulse radar without look-down: losses set like the game's MiG-21 radar."
+    }
+  ]
+}

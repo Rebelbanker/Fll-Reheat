@@ -605,31 +605,31 @@
           ],
           "m2": [
             [
-              16.2,
-              21.1,
-              35.6,
-              68,
+              12.5,
+              16,
+              29,
+              37.6,
+              28.3,
+              14.4,
+              10.6
+            ],
+            [
+              9.25,
+              15.9,
+              47,
+              67.6,
+              45.3,
+              12.4,
+              5.18
+            ],
+            [
+              13.2,
+              16.5,
               29.2,
-              19.4,
-              17.8
-            ],
-            [
-              18,
-              23.4,
-              39.6,
-              68,
-              32.4,
-              21.6,
-              19.8
-            ],
-            [
-              19.8,
-              25.7,
-              43.6,
-              68,
-              35.6,
-              23.8,
-              21.8
+              37.6,
+              28.3,
+              14.4,
+              10.6
             ]
           ]
         },
@@ -651,31 +651,31 @@
           ],
           "m2": [
             [
-              16.2,
-              21.1,
-              35.6,
-              68,
-              29.2,
-              19.4,
-              17.8
+              12.2,
+              16,
+              30.2,
+              39.5,
+              29.6,
+              14.9,
+              10.8
             ],
             [
-              18,
-              23.4,
-              39.6,
-              68,
-              32.4,
-              21.6,
-              19.8
+              8.16,
+              15.5,
+              48.8,
+              71,
+              47.4,
+              12.7,
+              5.01
             ],
             [
-              19.8,
-              25.7,
-              43.6,
-              68,
-              35.6,
-              23.8,
-              21.8
+              12.8,
+              16.5,
+              30.4,
+              39.5,
+              29.6,
+              14.9,
+              10.8
             ]
           ]
         },
@@ -697,38 +697,46 @@
           ],
           "m2": [
             [
-              16.2,
-              21.1,
-              35.6,
-              68,
-              29.2,
-              19.4,
-              17.8
+              12.2,
+              18.4,
+              39.5,
+              53,
+              39.2,
+              18.4,
+              12.5
             ],
             [
-              18,
-              23.4,
+              4.46,
+              16.1,
+              64.4,
+              95.8,
+              63.4,
+              15.3,
+              4.25
+            ],
+            [
+              12.5,
+              18.7,
               39.6,
-              68,
-              32.4,
-              21.6,
-              19.8
-            ],
-            [
-              19.8,
-              25.7,
-              43.6,
-              68,
-              35.6,
-              23.8,
-              21.8
+              53,
+              39.2,
+              18.4,
+              12.5
             ]
           ]
         }
       ],
       "gearDownM2": 4.5,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "straight-duct",
+        "leadingEdgeSweepDeg": 41,
+        "canopy": "standard",
+        "fins": "twin-upright",
+        "skin": "metal",
+        "rotors": "none"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -1021,6 +1029,10 @@
       ]
     ],
     "exhaustRadiusM": 0.56,
+    "engineSmoke": {
+      "gPerKg": 1.8,
+      "reheatShare": 0.35
+    },
     "cockpitEyeM": [
       6.35,
       0,
@@ -1038,7 +1050,6 @@
         0.1
       ]
     ],
-    "smokyExhaust": true,
     "procedural": {
       "archetype": "twin-fin-fighter",
       "scheme": "soviet-light-grey",
@@ -1090,6 +1101,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): straight-duct, 41 deg LE sweep, standard canopy, twin-upright tail, X/S/VHF tables."
     }
   ]
 }

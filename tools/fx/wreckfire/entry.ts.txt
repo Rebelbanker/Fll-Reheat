@@ -1,0 +1,2 @@
+export { FluidSimulation } from './FluidSimulation.ts';
+export { DEFAULT_FLAME_SETTINGS } from './flame.ts';

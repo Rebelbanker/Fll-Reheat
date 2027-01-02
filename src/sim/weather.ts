@@ -433,8 +433,11 @@ export class WeatherSystem {
   /** Returns the effective local CloudLayer at (x, y), modulated by the synoptic WeatherMap when active. */
   effectiveLayerAt(layerIndex: number, x: number, y: number): CloudLayer {
     const base = this.state.layers[layerIndex]!;
-    if (!this.weatherMap) return base;
-    const m = sampleWeatherMap(this.weatherMap, x, y, this.mapDrift[0], this.mapDrift[1]);
+    return this.weatherMap ? this.layerOver(base, layerIndex, sampleWeatherMap(this.weatherMap, x, y, this.mapDrift[0], this.mapDrift[1])) : base;
+  }
+
+  /** The same, when the map has been read at this place already: reading it is the slow part. */
+  private layerOver(base: CloudLayer, layerIndex: number, m: WeatherMapSample): CloudLayer {
     if (layerIndex === 0) {
       return {
         ...base,
@@ -680,8 +683,10 @@ export class WeatherSystem {
   cloudDensityAt(x: number, y: number, z: number): number {
     let best = this.storms.airAt(x, y, z).cloud;
     for (let i = 0; i < this.state.layers.length; i++) {
+      const base = this.state.layers[i]!;
+      if (z < base.baseM || z > base.baseM + base.thicknessM) continue;
       const l = this.effectiveLayerAt(i, x, y);
-      if (l.cover <= 0.001 || z < l.baseM || z > l.baseM + l.thicknessM) continue;
+      if (l.cover <= 0.001) continue;
       const d = this.drift[i]!;
       const th = cloudThickness(l, layerNoise(l, this.noise, x - d[0], y - d[1]));
       if (th <= 0.001) continue;
@@ -703,7 +708,9 @@ export class WeatherSystem {
     if (rainScale <= 0.005) return 0;
     let best = 0;
     for (let i = 0; i < s.layers.length; i++) {
-      const l = this.effectiveLayerAt(i, x, y);
+      const base = s.layers[i]!;
+      if (z >= base.baseM + base.thicknessM) continue;
+      const l = localMap ? this.layerOver(base, i, localMap) : base;
       if (l.precip <= 0.01 || l.cover <= 0.05) continue;
       const d = this.drift[i]!;
       const n = layerNoise(l, this.noise, x - d[0], y - d[1]);

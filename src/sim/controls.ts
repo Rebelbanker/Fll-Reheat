@@ -170,7 +170,6 @@ export function commandSurfaces(
   const massRatio = Math.max(0.4, fd.massKg / spec.mass.referenceMassKg);
   const ixx = spec.mass.inertiaKgM2.ixx * massRatio;
   const iyy = spec.mass.inertiaKgM2.iyy * massRatio;
-  const izz = spec.mass.inertiaKgM2.izz * massRatio;
   const qS = fd.qbar * g.wingAreaM2;
 
   // ---- Pitch ----

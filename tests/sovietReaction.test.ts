@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { computeFrontAdvanceRate, computeSovietCapZones, newCampaign, resolveCampaignTurn } from '../src/campaign/engine';
+import {
+  computeFrontAdvanceRate, computeSovietCapZones, createCampaignAtStage, fighterProgramme, flySquadronSortie, newCampaign, orderTarget, resolveCampaignTurn, strikeRisk, workingOrder,
+} from '../src/campaign/engine';
 import { isDarkAt, sovietPace } from '../src/campaign/daylight';
-import { sovietFightersUp } from '../src/campaign/sovietReaction';
+import { kievJetsUp } from '../src/campaign/sovietReaction';
 import type { CampaignState, SortieReport } from '../src/campaign/types';
+import { Rng } from '../src/sim';
 
 const flight = (destroyedUids: string[] = []): SortieReport => ({
   missionId: 'test', kind: 'RECON', destroyedUids, reconConfirmed: true, playerCrashed: false, landedAtAirfield: 'BIKF', airKills: 0,
@@ -16,10 +19,10 @@ const isKiev = (typeId: string): boolean => typeId === 'ship-kiev';
 describe('what the Soviets know about the TSR-2s (ADR-063)', () => {
   it('lose the air cover over the shore with Kiev, but land on the same timetable', () => {
     const start = afterRecon();
-    expect(sovietFightersUp(start)).toBe(true);
+    expect(kievJetsUp(start)).toBeGreaterThan(0);
     const run = (sunk: string[]): { uncovered: boolean; schedule: string[] } => {
       let c = resolveCampaignTurn(start, flight(sunk));
-      const uncovered = !sovietFightersUp(c) && computeSovietCapZones(c).length === 0;
+      const uncovered = kievJetsUp(c) === 0 && computeSovietCapZones(c).length === 0;
       const schedule: string[] = [];
       for (let t = 0; t < 8; t++) {
         const tf = force(c, 'tf-deso');
@@ -48,5 +51,41 @@ describe('Soviets move by day (ADR-063)', () => {
     const night = computeFrontAdvanceRate(c, front, 0, 0.3).marchKmPerTurn;
     expect(day).toBeGreaterThan(0);
     expect(night / day).toBeCloseTo(0.3, 1);
+  });
+});
+
+describe('Soviet fighter jobs and the other crews (ADR-126)', () => {
+  it('cover what is happening, drop the least important job first, and make a strike dangerous', () => {
+    const c = createCampaignAtStage('stage-3-beachhead', 'normal', 1986);
+    c.sovietAir['mig-31'].available = 12;
+    force(c, 'tf-deso').nextOffloadHour = null;
+    c.elapsedHours += 4;
+    const full = fighterProgramme(c);
+    expect(full.patrols[0]!.job).toBe('airlift');
+    expect(full.alert.length).toBeGreaterThan(0);
+    const risk = strikeRisk(c, 'columns', orderTarget(c, 'columns')!, 0);
+    expect(strikeRisk(c, 'columns', orderTarget(c, 'columns')!, 2).fighters).toBeLessThan(risk.fighters);
+
+    // Without transports there is no airlift to cover and little fuel; with three jets only the alert pair is left.
+    const noLift = structuredClone(c);
+    for (const id of ['il-76md', 'an-22', 'an-12'] as const) noLift.sovietAir[id].available = 0;
+    expect(fighterProgramme(noLift).patrols.some((p) => p.job === 'airlift')).toBe(false);
+    expect(fighterProgramme(noLift).patrols.length).toBeLessThanOrEqual(full.patrols.length);
+    const few = structuredClone(c);
+    few.sovietAir['mig-31'].available = 3;
+    few.sovietAir['su-27s'].available = 0;
+    expect(fighterProgramme(few)).toMatchObject({ patrols: [], alert: [{ aircraftId: 'mig-31', laterS: 0 }] });
+
+    const jets = (): number => c.sovietAir['mig-31'].available + c.sovietAir['su-27s'].available;
+    const vehicles = (): number => c.formations.filter((f) => f.kind === 'armour-column').flatMap((f) => f.units).filter((u) => u.destroyed).length;
+    const before = { jets: jets(), vehicles: vehicles() };
+    c.squadron.orders = 'parked';
+    const dice = new Rng(7);
+    for (let i = 0; i < 12; i++) flySquadronSortie(c, dice, [], [], 'rested');
+    expect(jets()).toBeLessThan(before.jets);
+    expect(vehicles()).toBe(before.vehicles);
+    c.squadron.orders = 'ships';
+    c.ordnanceDepot!.seaEagle = 0;
+    expect(workingOrder(c)).toBe('columns');
   });
 });

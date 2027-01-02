@@ -33,6 +33,8 @@ export class TiledHeights implements HeightField {
   private tiles = new Map<number, Float32Array>();
   /** Corrected posts by tile: place in the tile's list, height, ... */
   private levels = new Map<number, number[]>();
+  /** The ground outside the map, for a map that is not an island. */
+  beyond: ((x: number, y: number) => number) | null = null;
   private coarseCols: number;
   private coarseRows: number;
 
@@ -88,7 +90,7 @@ export class TiledHeights implements HeightField {
     const g = this.grid;
     const tx = g.tileX(x);
     const ty = g.tileY(y);
-    if (!g.inGrid(tx, ty)) return 0;
+    if (!g.inGrid(tx, ty)) return this.beyond?.(x, y) ?? 0;
     const t = this.tiles.get(g.key(tx, ty));
     if (!t) return this.coarseAt(x, y);
     const n = g.posts;

@@ -2,14 +2,15 @@ import { BackSide, BoxGeometry, DataTexture, DynamicDrawUsage, InstancedBufferGe
 import { NodeMaterial } from 'three/webgpu';
 import {
   abs, attribute, cameraFar, cameraNear, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cross, Discard, dot, exp, float, floor, Fn, fract,
-  If, length, log2, Loop, max, min, mix, normalize, positionGeometry, pow, select, sign, smoothstep, sqrt, texture, uniform, varying, vec2, vec3, vec4,
-  viewportUV, viewZToPerspectiveDepth,
+  If, length, log2, Loop, max, min, mix, normalize, positionGeometry, pow, select, sign, smoothstep, sqrt, texture, uniformTexture, uniform, varying, vec2, vec3, vec4,
+  viewportUV,
 } from 'three/tsl';
 import { TRAIL_STRIDE, type ContrailField } from '../sim';
 import { CLOUD_DEPTH_SCALE } from './cloudShader';
 import { atmoUniforms, evalAerialPerspectiveNode, planetCurvatureDropNode } from './tsl/atmosphereNodes';
 import { tex3DSampleLod, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
+import { depthOfViewZ, keepInsideFar } from './depthDir';
 
 // Draws the trails of sim/contrails.ts: all of them in two draw calls (near and far), one box of 12 triangles for each straight piece of up to 2 km.
 //
@@ -84,8 +85,8 @@ export class ContrailView {
   private readonly uCloudOn = uniform(0);
 
   constructor(private readonly field: ContrailField, level: keyof typeof STEPS) {
-    this.uCloud = texture(NO_CLOUD);
-    this.uCloudDepth = texture(NO_CLOUD);
+    this.uCloud = uniformTexture(NO_CLOUD);
+    this.uCloudDepth = uniformTexture(NO_CLOUD);
     this.far = makeBatch(field.data, this.material(0, false));
     this.near = makeBatch(new Float32Array(field.data.length), this.material(STEPS[level], true));
     this.near.mesh.renderOrder += 0.1;
@@ -145,7 +146,7 @@ export class ContrailView {
         const atB = positionGeometry.y.greaterThan(0.0);
         const end = select(atB, b, a).toVar();
         const px = max(length(a), length(b)).div(this.uPxScale);
-        const sg = max(sigmaNode(select(atB, ageB, ageA) as unknown as TslVal, select(atB, t6.w, t4.w) as unknown as TslVal, t6.y as unknown as TslVal), vec2(px.mul(0.55))).mul(SIGMA_BOX).toVar();
+        const sg = max(sigmaNode(select(atB, ageB, ageA) as unknown as TslVal, select(atB, t6.w, t4.w) as unknown as TslVal, abs(t6.y) as unknown as TslVal), vec2(px.mul(0.55))).mul(SIGMA_BOX).toVar();
         // A little longer than the piece: the end planes of a bend cut at a slant, and a pixel only half covered by the box leaves a dark line at the joint.
         const over = max(sg.x, sg.y).mul(0.15).add(1.0).add(px.mul(4.0));
         const p = end.add(side.mul(positionGeometry.x.mul(sg.x))).add(up.mul(positionGeometry.z.mul(sg.y))).add(axis.mul(positionGeometry.y.mul(over))).toVar();
@@ -160,7 +161,7 @@ export class ContrailView {
         const view = cameraViewMatrix.mul(vec4(p, 0.0)).xyz;
         const c = cameraProjectionMatrix.mul(vec4(view, 1.0)).toVar();
         // Nothing is cut off by the far end of the picture's depth.
-        clip.assign(select(mine, vec4(c.xy, min(c.z, c.w.mul(0.99999)), c.w), vec4(2.0, 2.0, 2.0, 1.0)));
+        clip.assign(select(mine, vec4(c.xy, keepInsideFar(c.z, c.w, 1e-5), c.w), vec4(2.0, 2.0, 2.0, 1.0)));
       });
       return clip;
     })();
@@ -195,17 +196,19 @@ export class ContrailView {
       const age = max(mix(vA.w, vB.w, t), 0.0).toVar();
       const life = max(mix(vLife.x, vLife.y, t), 1.0).toVar();
       const k01 = clamp(age.div(life), 0.0, 1.0).toVar();
-      const real = sigmaNode(age as unknown as TslVal, mix(vTa.w, vMisc.w, t) as unknown as TslVal, vMisc.y as unknown as TslVal)
-        .mul(shrinkNode(k01 as unknown as TslVal, life as unknown as TslVal)).toVar();
+      // Below zero: engine smoke (sim/engineSmoke.ts). It only thins out; it does not dry up as ice does.
+      const soot = vMisc.y.lessThan(0.0).toVar();
+      const real = sigmaNode(age as unknown as TslVal, mix(vTa.w, vMisc.w, t) as unknown as TslVal, abs(vMisc.y) as unknown as TslVal)
+        .mul(select(soot, float(1.0), shrinkNode(k01 as unknown as TslVal, life as unknown as TslVal))).toVar();
       const drawn = max(real, vec2(best.div(this.uPxScale).mul(0.55))).toVar();
       const ks = s.div(drawn);
       const ko = o.div(drawn);
       best.assign(clamp(dot(ks, ko).negate().div(max(dot(ks, ks), 1e-9)), near, far));
-      return { d, axis, side, up, near, far, best, t, age, life, k01, real, drawn, ks, ko };
+      return { d, axis, side, up, near, far, best, t, age, life, k01, soot, real, drawn, ks, ko };
     };
 
     const colour = Fn(() => {
-      const { d, axis, side, up, near, far, best, t, age, life, k01, real, drawn, ks, ko } = ray();
+      const { d, axis, side, up, near, far, best, t, age, life, k01, soot, real, drawn, ks, ko } = ray();
       // Where along the trail this is, in metres that never change for a given bit of mist.
       const along = vTb.w.add(vMisc.x.mul(t)).toVar();
       const seed = vMisc.z;
@@ -219,8 +222,9 @@ export class ContrailView {
       const dying = clamp(k01.add(float(0.5).sub(patch).mul(0.6).mul(smoothstep(0.2, 0.65, k01))), 0.0, 1.0).toVar();
       const fray = smoothstep(0.3, 1.0, dying).toVar();
       // How thick it is through the middle: solid white behind the aircraft, a half-clear band after some minutes. The ice needs a third of a second to form.
-      const thick = float(4.2).mul(pow(max(age, 8.0).div(8.0), -0.4))
-        .mul(mix(vLife.z, vLife.w, t)).mul(smoothstep(0.12, 0.7, age)).mul(float(1.0).sub(smoothstep(0.58, 1.0, dying))).mul(float(1.0).sub(smoothstep(0.88, 1.0, k01)));
+      // Smoke is there from the nozzle on, and the same soot is spread over an ever wider trail.
+      const thick = select(soot, float(0.3989).div(real.x).mul(smoothstep(0.0, 0.03, age)), float(4.2).mul(pow(max(age, 8.0).div(8.0), -0.4)).mul(smoothstep(0.12, 0.7, age)))
+        .mul(mix(vLife.z, vLife.w, t)).mul(float(1.0).sub(smoothstep(0.58, 1.0, dying))).mul(float(1.0).sub(smoothstep(0.88, 1.0, k01)));
       const kk = max(dot(ks, ks), 1e-12);
       const k = sqrt(kk);
       const mid = clamp(dot(ks, ko).negate().div(kk), -1.0e6, 1.0e6);
@@ -243,7 +247,8 @@ export class ContrailView {
 
       if (steps > 0) {
         const pixels = real.y.mul(this.uPxScale).div(max(best, 1.0));
-        const near01 = smoothstep(1.5, 3.5, pixels).mul(float(1.0).sub(smoothstep(BILLOWS_M * 0.6, BILLOWS_M, best))).toVar();
+        // Thin smoke has no puffs to show: it keeps to the smooth law, which costs a fraction.
+        const near01 = select(soot, float(0.0), smoothstep(1.5, 3.5, pixels).mul(float(1.0).sub(smoothstep(BILLOWS_M * 0.6, BILLOWS_M, best)))).toVar();
         If(near01.greaterThan(0.01), () => {
           const along01 = abs(dot(d, axis)).toVar();
           // The puffs grow out of the smooth trail as it comes nearer and gets older, and show less when it is seen along its length.
@@ -261,7 +266,7 @@ export class ContrailView {
           const two = twoWakes(age as unknown as TslVal).toVar();
           // The wake breaks up in lumps some hundreds of metres apart while it does.
           const lump = smoothstep(18.0, 60.0, age).mul(float(1.0).sub(smoothstep(200.0, 700.0, age)));
-          const wave = tex3DSampleLod(wxTslUniforms.shape3D, vec3(along.div(vMisc.y.mul(620.0)), seed.mul(0.31), 0.4) as unknown as TslVal, 0.0).y.sub(0.45).mul(lump).toVar();
+          const wave = tex3DSampleLod(wxTslUniforms.shape3D, vec3(along.div(abs(vMisc.y).mul(620.0)), seed.mul(0.31), 0.4) as unknown as TslVal, 0.0).y.sub(0.45).mul(lump).toVar();
           const sum = float(0.0).toVar();
           const sunSum = float(0.0).toVar();
           const seen = float(0.0).toVar();
@@ -317,6 +322,8 @@ export class ContrailView {
       const silver = pow(toSun, 6.0).mul(0.55).mul(float(1.0).sub(alpha.mul(0.5))).add(pow(toSun, 60.0).mul(0.5));
       const lit = clamp(float(0.8).add(shade.mul(0.42)), 0.38, 1.25);
       const col = wxTslUniforms.tint.mul(wxTslUniforms.view.w).mul(lit.mul(0.88).add(silver)).add(mix(wxTslUniforms.amb.mul(0.84), mix(wxTslUniforms.haze, wxTslUniforms.zenith, 0.25).mul(0.85), 0.5)).mul(wxTslUniforms.grade).toVar();
+      // Soot swallows most of the light.
+      col.assign(select(soot, wxTslUniforms.amb.mul(wxTslUniforms.grade).mul(vec3(0.085, 0.08, 0.075)), col));
       const air = evalAerialPerspectiveNode(d, best, cameraPosition.y as unknown as TslVal, cameraPosition.y.add(d.y.mul(best)) as unknown as TslVal);
       col.assign(mix(col, air.xyz, air.w));
       return vec4(col, alpha);
@@ -326,7 +333,7 @@ export class ContrailView {
     mat.depthNode = Fn(() => {
       const { d, best } = ray();
       const z = cameraViewMatrix.mul(vec4(d.mul(best), 0.0)).z;
-      return clamp(viewZToPerspectiveDepth(min(z, float(-1.0)), cameraNear, cameraFar), 0.0, 0.99999);
+      return depthOfViewZ(min(z, float(-1.0)), cameraNear, cameraFar);
     })() as unknown as TslVal;
     return mat;
   }

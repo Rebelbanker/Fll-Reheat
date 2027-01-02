@@ -1,0 +1,43 @@
+{
+  "$schema": "../../schemas/campaign.schema.json",
+  "id": "iceland-1986",
+  "name": "Operation Northern Watch",
+  "shortName": "Iceland 1986",
+  "subtitle": "RAF No. 617 Sqn Detachment · NAS Keflavík (BIKF)",
+  "blurb": "Hold the GIUK Gap against the Soviet Northern Fleet and VDV airheads across Iceland.",
+  "date": "1986-03-14",
+  "map": "iceland",
+  "climate": "march",
+  "order": 1,
+  "capitalName": "Reykjavík",
+  "squadron": "RAF No. 617 Sqn Detachment (NAS Keflavík)",
+  "bases": { "home": "BIKF", "capital": "BIRK", "airhead": "BIEG", "beachhead": "BIHN", "siege": "BIAR", "reserve": "BIIS" },
+  "fronts": { "north": "Northern Ring Road Axis (Egilsstaðir → Akureyri → Reykjavík)", "south": "Southern Coast Axis (Hornafjörður → Vík → Selfoss → Reykjavík)" },
+  "evacuation": {
+    "id": "evac-greenland",
+    "title": "Operation Last Watch — Evacuate Keflavík West to Greenland",
+    "summary": "Reykjavík has fallen. Take off from Keflavík (BIKF) and turn West out to sea toward Greenland — mission completes automatically once feet-wet westbound.",
+    "briefing": "FINAL EVACUATION ORDER — OPERATION LAST WATCH. Soviet armour has captured Reykjavík and is pushing onto the Reykjanes Peninsula. Take off from Keflavík (BIKF) runway in clean/ferry trim, climb out, and turn WEST (heading 270°) out over the Denmark Strait toward Kulusuk / East Greenland. You only need to fly the takeoff and turn out to sea — once airborne and ~10 NM feet-wet westbound, the sortie concludes automatically.",
+    "targetName": "Denmark Strait — Course West to Greenland",
+    "target": [-24000, 4000],
+    "then": { "bearingDeg": 280, "distanceNm": 420 }
+  },
+  "awacsBase": "KULUSUK",
+  "bullseye": { "label": "SÓL (BULL)", "lat": 64.95, "lon": -19 },
+  "radarSites": [
+    { "label": "H-1", "lat": 64.02, "lon": -22.64 },
+    { "label": "H-2", "lat": 66.15, "lon": -15.3 },
+    { "label": "H-3", "lat": 64.26, "lon": -14.96 },
+    { "label": "H-4", "lat": 66.43, "lon": -22.38 }
+  ],
+  "supplyFrom": [630000, 90000],
+  "reliefSeaRoute": [[400000, -450000], [100000, -145000], [-60000, -14000], [-30000, 26000], [22000, 28000]],
+  "deliveriesEveryHours": null,
+  "follows": { "campaign": "red-flag-1986", "medal": "Red Flag 86" },
+  "sources": [
+    "Su-27 and MiG-31 at the airhead: Kilpyavr to Egilsstaðir is about 2,010 km across Norway and 2,160 km round the North Cape, one way and without refuelling (no Soviet fighter had a probe in 1986). MiG-29 (2,100 km with tanks), Su-25 and MiG-23 cannot do it with any reserve; MiG-31 (3,000 km) and Su-27 (3,530 km) can. The Kola had its first six Su-27s in December 1985. The Mi-24s come as cargo in the An-22s.",
+    "Missiles ashore: a paratroop division has no radar missiles, and the naval infantry brigade only its Shilkas and SA-13s. The SA-8s are from the anti-aircraft regiment of the 131st Motor Rifle Division, which had five batteries of four: two launchers land with the ro-ro and one drives with the column, the rest follow as whole batteries.",
+    "The landing: the 61st Naval Infantry Brigade, then part of the 131st Motor Rifle Division (Pechenga), which had T-55s, MT-LBs and an SA-8 regiment, and no newer tanks.",
+    "The relief convoy comes up from the south-west, round Reykjanes and Garðskagi, across Faxaflói."
+  ]
+}

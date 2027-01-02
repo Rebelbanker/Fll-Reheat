@@ -5,7 +5,7 @@ import { transmission } from '../sensors/transmission';
 import { ejectDecoy, type DecoyKind } from '../countermeasures';
 import type { Battlespace } from '../battle/battlespace';
 import { missileTtgS } from './dlz';
-import type { CombatEvent, CombatTarget, CountermeasureState, MissileInFlight } from './engagementTypes';
+import { PLAYER, type CombatEvent, type CombatTarget, type CountermeasureState, type MissileInFlight } from './engagementTypes';
 
 // Pure countermeasure dispensing and AI crew threat-spotting subsystem (extracted from Engagement).
 
@@ -130,7 +130,7 @@ export function stepAiCrews(opts: {
         if (b.rng.next() >= p) continue;
       }
       c.seen.add(m.id);
-      events.push({ kind: 'crewSaw', time, targetId: t.id, targetName: t.data.name, missileId: m.id });
+      events.push({ kind: 'crewSaw', time, targetId: t.id, targetName: t.data.name, missileId: m.id, shooterId: m.shooterId ?? PLAYER });
       const skill = Math.max(0.35, enemySkill);
       const ttgS = missileTtgS(m.st.pos, m.st.vel, e.pos, e.vel);
       // Hold decoy release until the incoming seeker approaches its active terminal/gate zone

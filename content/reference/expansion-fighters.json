@@ -2086,7 +2086,7 @@
     "f-5e": {
       "name": "Northrop F-5E Tiger II",
       "faction": "nato",
-      "inLiveSim": false,
+      "inLiveSim": true,
       "emptyKg": 4350,
       "engineId": null,
       "engineCount": 2,

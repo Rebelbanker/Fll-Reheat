@@ -1,8 +1,9 @@
+import { depthDir } from './depthDir';
 import {
-  DirectionalLight, PCFSoftShadowMap, type DirectionalLightShadow, type Material, type Mesh, type Object3D, type Vector3,
+  DirectionalLight, PCFShadowMap, type DirectionalLightShadow, type Material, type Mesh, type Object3D, type Vector3,
 } from 'three';
 import type { NodeBuilder, WebGPURenderer } from 'three/webgpu';
-import { Fn, type float, lightShadowMatrix, normalWorld, reference, renderGroup, shadowPositionWorld, vec3, vec4 } from 'three/tsl';
+import { max, add, dot, float, Fn, fract, lightShadowMatrix, normalWorld, reference, renderGroup, shadowPositionWorld, texture, vec2, vec3, vec4 } from 'three/tsl';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 
 /** The parts of three.js r180's ShadowNode and CSMShadowNode that its types leave out. */
@@ -17,6 +18,7 @@ interface CascadeNode {
   setupShadowCoord(builder: NodeBuilder, position: unknown): unknown;
   getShadowFilterFn(type: number): unknown;
   setupShadowFilter(builder: NodeBuilder, inputs: Record<string, unknown>): unknown;
+  setupShadow(builder: NodeBuilder): unknown;
   setup(builder: NodeBuilder): unknown;
 }
 type CsmInternals = { camera: unknown; _shadowNodes: CascadeNode[]; _init(builder: NodeBuilder): void };
@@ -31,18 +33,42 @@ type ShadowTarget = NonNullable<DirectionalLightShadow['map']>;
  * as the sun was high enough for shadows.
  */
 function depthOnlyShadow(c: CascadeNode, builder: NodeBuilder): unknown {
-  const { light, shadow, depthLayer } = c;
-  const { depthTexture, shadowMap } = c.setupRenderTarget(shadow, builder);
-  shadow.camera.updateProjectionMatrix();
-  const normalBias = (reference('normalBias', 'float', shadow) as unknown as { setGroup(g: unknown): ReturnType<typeof float> }).setGroup(renderGroup);
-  const position = lightShadowMatrix(light).mul(shadowPositionWorld.add(normalWorld.mul(normalBias)));
-  const shadowCoord = c.setupShadowCoord(builder, position);
-  const filterFn = c.getShadowFilterFn((builder.renderer as unknown as WebGPURenderer).shadowMap.type ?? PCFSoftShadowMap);
-  c.shadowMap = shadowMap;
-  shadow.map = shadowMap;
-  const open = c.setupShadowFilter(builder, { filterFn, shadowTexture: shadowMap.texture, depthTexture, shadowCoord, shadow, depthLayer });
-  return vec4(vec3(open as ReturnType<typeof float>), 1);
+  // r188: ShadowNode no longer samples the colour picture unless shadowMap.transmitted is on, and it sets the depth map's soft filter itself.
+  return vec4(vec3(c.setupShadow(builder) as ReturnType<typeof float>), 1);
 }
+
+/**
+ * Soft shadow edges as in three.js r180 (PCFSoftShadowFilter): a smooth blend of the 4 x 4 depths round the spot,
+ * fetched in 4 reads instead of 16.
+ *
+ * r188 replaced it with five samples turned by a noise pattern on the screen, which shows as fine dots in soft shadow edges on snow.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const smoothShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: any) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mapSize: any = reference('mapSize', 'vec2', shadow).setGroup(renderGroup);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const f: any = fract(shadowCoord.xy.mul(mapSize).add(0.5)).toVar();
+  // Past the far end of the shadow camera there is nothing to throw a shadow. Counted backwards (depthDir.ts) such a depth is below 0, which three.js
+  // r188 doesn't look for: without this all ground from about 1.4 km out stood in shade.
+  const z = depthDir.reversed ? max(shadowCoord.z, 0) : shadowCoord.z;
+  const uv = shadowCoord.xy.sub(f.mul(vec2(1).div(mapSize))).toVar(); // the middle of a depth point
+  // One read fetches four neighbouring points, already compared, in the order (left, low), (right, low), (right, high), (left, high) of the picture.
+  // The last four arguments are what each column and row of the four counts for.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const four = (dx: number, dy: number, left: any, right: any, high: any, low: any): any => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let read: any = texture(depthTexture, uv.add(vec2(dx, dy).div(mapSize)));
+    if (depthTexture.isArrayTexture) read = read.depth(depthLayer);
+    return dot(read.gather().compare(z), vec4(left.mul(low), right.mul(low), right.mul(high), left.mul(high)));
+  };
+  const one = float(1);
+  const near = vec2(1).sub(f).toVar();
+  return add(
+    four(-0.5, -0.5, near.x, one, near.y, one), four(1.5, -0.5, one, f.x, near.y, one),
+    four(-0.5, 1.5, near.x, one, one, f.y), four(1.5, 1.5, one, f.x, one, f.y),
+  ).mul(1 / 9);
+});
 
 /**
  * Cascaded sun shadows that also let the ground's own shading of the sun (clouds and hills, `material.receivedShadowNode`) work at every distance.
@@ -56,6 +82,7 @@ export class GroundAwareCsmNode extends CSMShadowNode {
     const self = this as unknown as CsmInternals;
     if (self.camera === null) self._init(builder);
     for (const c of self._shadowNodes) {
+      (c.shadow as unknown as { filterNode: unknown }).filterNode = smoothShadowFilter;
       c.setup = (b: NodeBuilder) =>
         Fn(() => {
           c.setupShadowPosition(b);
@@ -157,7 +184,7 @@ export class SunShadow {
       this.csm.dispose();
       this.csm = null;
     }
-    sh.shadowNode = undefined;
+    sh.shadowNode = null;
 
     if (quality === 'off') {
       this.sun.castShadow = false;
@@ -166,7 +193,7 @@ export class SunShadow {
 
     const cfg = CSM_CONFIG[quality];
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.shadowMap.type = PCFShadowMap;
     this.sun.shadow.mapSize.set(cfg.mapSize, cfg.mapSize);
     const c = this.sun.shadow.camera;
     c.left = -SHADOW_HALF_M;

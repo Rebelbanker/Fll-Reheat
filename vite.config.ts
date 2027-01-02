@@ -65,6 +65,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/content.ts'], // the simulation gets its weapons, guns and aircraft from content/, as in the game
     environment: 'node',
     testTimeout: 15_000,
     poolOptions: {

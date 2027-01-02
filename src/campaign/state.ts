@@ -1,42 +1,35 @@
+import { setUpWar } from './warPlan';
+import { openHostilities, watchNumber } from './warClock';
+import { supplyPools, type SupplyPool } from '../sim/weaponRegistry';
 import { marchOffsets, roadPace, roadWords } from './roadMarch';
 import { firstLight, sovietPace } from './daylight';
-import { MARCH_1986_SEASON, Rng, routeAdvanceBearing } from '../sim';
+import { routeAdvanceBearing } from '../sim';
 import { zuluToLocalSolarHour } from '../sim/timeOfDay';
 import { batteryUnits } from './samSites';
 import { campaignTempoById, difficultyById, type CampaignTempoId, type DifficultyId } from './theater';
-import { createOsloNatoSamFormations, createOsloShipManifests, OSLO_EAST_E6_ROUTE, OSLO_WEST_E18_ROUTE, buildCarryoverPilotRoster, createOsloAirfields, createOsloNatoAirInventory, createOsloSovietAirInventory, createOsloTaskForces } from './osloTheater';
-import { createWesternNatoSamFormations, ensureWesternNatoSamDefenses } from './capZones';
+import { CAMPAIGN_START_ZULU, dateAfter, dateLabel as labelOf, type CampaignDate } from './calendar';
+import { airfieldsOf, createInitialPilotRoster, DEFAULT_START, natoAirOf, natoSamsOf, rosterAfter, sovietAirOf, taskForcesOf } from './startForces';
+import { ensureWesternNatoSamDefenses } from './capZones';
 import { heldCrossing, supplyRoadCut } from './bridges';
+import { fallingBack, sovietOrder, type ColumnOrder } from './columnOrders';
 import { garrisonsAirfield } from './endings';
-import { columnLoads, convoyEtaHour, convoyTransports, createNatoConvoys, createSupply, drawTrucks, isSupplyTruck, landStores, liveTrucks, loadLandingStores, reliefHour, supplyReport, TRUCKS_PER_CONVOY } from './supply';
-import { theaterPackById } from './theaterPacks';
+import { columnLoads, convoyEtaHour, createNatoConvoys, createSupply, drawTrucks, isSupplyTruck, landStores, liveTrucks, loadLandingStores, reliefHour, supplyOrder, supplyReport, TRUCKS_PER_CONVOY } from './supply';
+import { seaFront, airFront, frontDef, DEFAULT_CAMPAIGN_ID, theaterPackById } from './theaterPacks';
 import { refreshCampaignWeather } from './campaignWeather';
 import {
-  EAST_COAST_X_M, ENVELOPE_200NM_X_M, LANDING_SHIP_IDS, NORTH_ROUTE, SOUTH_ROUTE, TERRITORIAL_12NM_M, routeLengthKm,
-  type AirfieldStatus, type AirheadStage, type CampaignClockInfo, type CampaignState, type EmbarkedCargoUnit,
+  LANDING_SHIP_IDS, routeLengthKm,
+  type AirfieldStatus, type AirheadStage, type CampaignClockInfo, type CampaignState,
   type GroundFormation, type GroundFront, type NavalTaskForce, type OrdnanceDepot, type PersistentUnit,
-  type PilotRecord, type SovietAirInventory, type SovietAirTypeId, type SovietAirWingEntry, type NatoAirInventory,
+  type SovietAirTypeId,
   type TheaterPackId,
 } from './types';
 
 // Campaign OOB initialization, accounting, clock/weather helpers, airhead staging, and amphibious offloads.
 
 
-/** What NATO has: ten Lightnings, one E-3A on station from Greenland, and the airlift that supplies the island. */
-export function createInitialNatoAirInventory(): NatoAirInventory {
-  const entry = (name: string, n: number) => ({ name, initial: n, available: n, lost: 0 });
-  return {
-    'lightning-f6': entry('RAF Lightning F.6', 10),
-    'e-3a': entry('E-3A Sentry', 1),
-    'c-141b': entry('C-141B StarLifter', 4),
-    'c-130h': entry('C-130H Hercules', 4),
-    'vc10-c1': entry('VC10 C.1', 3),
-  };
-}
-
 /** Flat map of NATO aircraft still on strength, by type id (passed to aiTraffic.ts). */
 export function natoAirLiveCounts(c: CampaignState): Record<string, number> {
-  const inv = c.natoAir ?? createInitialNatoAirInventory();
+  const inv = c.natoAir ?? natoAirOf(theaterPackById(c.packId));
   return Object.fromEntries(Object.entries(inv).map(([id, e]) => [id, e.available]));
 }
 
@@ -45,47 +38,42 @@ export function squadronCanFlyWingman(c: CampaignState): boolean {
   return c.squadron.airframesAvailable >= 2 && (c.squadron.roster?.some((p) => !p.isPlayer && p.status === 'active') ?? true);
 }
 
-export function createInitialOrdnanceDepot(): OrdnanceDepot {
-  return {
-    seaEagle: 24,
-    alarm: 24,
-    paveway: 24,
-    maverick: 48,
-    bl755: 48,
-    jp233: 12,
-    mc1000: 64,
-    skyflash: 24,
-    aim9l: 36,
-    redTop: 18,
-  };
+const stocks = (of: (p: SupplyPool) => number): OrdnanceDepot => Object.fromEntries(supplyPools().map((p) => [p.id, of(p)])) as OrdnanceDepot;
+
+/** What each weapon's file says ("supply"). */
+export const createInitialOrdnanceDepot = (): OrdnanceDepot => stocks((p) => p.start);
+
+/** Everything a squadron without deliveries will have for the whole war: they were filled up before it began. */
+export const createWarStock = (): OrdnanceDepot => stocks((p) => p.warStock);
+
+/** What a squadron of this campaign begins with. Without deliveries it was filled up before the war began. */
+function openingStock(c: { packId?: CampaignState['packId']; campaignTempo?: CampaignTempoId }): OrdnanceDepot {
+  if (!theaterPackById(c.packId).timedDeliveries) return createWarStock();
+  const scale = campaignTempoById(c.campaignTempo ?? 'standard').depotScale;
+  return scale === 1 ? createInitialOrdnanceDepot() : stocks((p) => Math.max(4, Math.round(p.start * scale)));
 }
 
-/** Everything the Iceland squadrons will have for the whole war: they were filled up before it began. */
-export function createWarStock(): OrdnanceDepot {
-  return { seaEagle: 72, alarm: 72, paveway: 96, maverick: 144, bl755: 144, jp233: 36, mc1000: 192, skyflash: 96, aim9l: 144, redTop: 40 };
-}
+/** What is left of the weapons that decide the war: those whose file says when they run short. */
+export const depotLine = (d: OrdnanceDepot, between: string): string =>
+  supplyPools().filter((p) => p.lowAt !== undefined).map((p) => `${d[p.id] ?? 0} ${p.label}`).join(between);
 
-/** Convert continuous `elapsedHours` (from 14 MAR 1986 06:00Z) into date, Zulu clock, day, and local solar lighting.
+/** For a single sortie: nothing runs short. */
+export const createFullDepot = (): OrdnanceDepot => stocks(() => 99);
+
+/** Convert continuous `elapsedHours` (from 06:00Z on the campaign's first day) into date, Zulu clock, day, and local solar lighting.
  * Pass `lonDeg` (degrees east, e.g. +56 for Hormuz or -58 for Falklands) to derive lighting from local solar time rather than raw Zulu. */
 export function formatCampaignClock(
   elapsedHours: number,
   lonDeg = 0,
-  opts?: { startDayOfMonth?: number; monthLabel?: string; year?: number },
+  start: CampaignDate = DEFAULT_START,
 ): CampaignClockInfo {
   const minutes = Math.max(0, Math.round(elapsedHours * 60));
   const hTotal = Math.floor(minutes / 60);
-  const startHour = 6; // 06:00Z on campaign start day
-  const absHours = startHour + hTotal;
+  const absHours = CAMPAIGN_START_ZULU + hTotal;
   const dayOffset = Math.floor(absHours / 24);
   const hourOfDay = absHours % 24;
   const day = dayOffset + 1;
-  const startDom = opts?.startDayOfMonth ?? MARCH_1986_SEASON.startDayOfMonth;
-  const monthLbl = opts?.monthLabel ?? MARCH_1986_SEASON.monthLabel;
-  const yr = opts?.year ?? MARCH_1986_SEASON.year;
-  const calDay = startDom + dayOffset;
-  const dateLabel = calDay <= 31
-    ? `${calDay} ${monthLbl} ${yr}`
-    : `${calDay - 31} APR ${yr}`;
+  const dateLabel = labelOf(dateAfter(start, hTotal));
   const zuluTime = `${String(hourOfDay).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}Z`;
   const solarHour = lonDeg === 0 ? hourOfDay : zuluToLocalSolarHour(hourOfDay, lonDeg);
   // Classify daylight phase by local solar hour (at lonDeg = 0 preserves exact Iceland 1986 Zulu lighting)
@@ -106,7 +94,7 @@ export function formatCampaignClock(
 /** Format campaign clock using the active theater pack's start day and local solar longitude. */
 export function formatCampaignClockForState(c: Pick<CampaignState, 'elapsedHours' | 'packId'>): CampaignClockInfo {
   const pack = theaterPackById(c.packId);
-  return formatCampaignClock(c.elapsedHours, pack.solarLonDeg, { startDayOfMonth: pack.startDayOfMonth });
+  return formatCampaignClock(c.elapsedHours, pack.solarLonDeg, pack.start);
 }
 
 function withWeather(c: CampaignState): CampaignState {
@@ -117,8 +105,9 @@ function withWeather(c: CampaignState): CampaignState {
 /** Interpolate (x, y) along a ground front's route by cumulative road arc-length for progressPct in 0..100. */
 /** Load the ships and set up both sides' supply on a new campaign. */
 function withSupply(c: CampaignState): CampaignState {
-  c.supply = createSupply(c);
-  c.natoConvoys = createNatoConvoys(c);
+  const { war } = theaterPackById(c.packId);
+  if (war.enemySupply) c.supply = createSupply(c);
+  c.natoConvoys = war.relief ? createNatoConvoys(c) : [];
   loadLandingStores(c);
   c.intel = {};
   return withWeather(c);
@@ -182,12 +171,6 @@ export function routeProgressPctNear(route: ReadonlyArray<{ x: number; y: number
   return Math.round((cum[bestIdx]! / total) * 100);
 }
 
-/** Distance in km from a front's spearhead to Reykjavík City (BIRK). */
-export function frontDistanceToReykjavikKm(f: GroundFront): number {
-  const p = frontPosition(f);
-  return Math.round(Math.hypot(p.x - 32_536, p.y - 16_257) / 1000);
-}
-
 /** Distance in km from a front's spearhead to the active theater pack's capital city. */
 export function frontDistanceToCapitalKm(f: GroundFront, packId?: TheaterPackId): number {
   const pack = theaterPackById(packId);
@@ -219,101 +202,12 @@ export function friendlyNatoAirfields(c: CampaignState): AirfieldStatus[] {
   return c.airfields.filter((a) => a.owner === 'nato');
 }
 
-/** Construct initial Day 1 1986 Soviet Air & Naval Aviation inventory (carrier, Kola, VTA, plus 0 forward-staged until airheads stage). */
-export function createInitialSovietAirInventory(): SovietAirInventory {
-  const mk = (
-    id: SovietAirTypeId,
-    label: string,
-    group: SovietAirWingEntry['group'],
-    base: string,
-    initial: number,
-  ): SovietAirWingEntry => ({
-    id, label, group, base, committed: initial, available: initial, lost: 0,
-  });
-  return {
-    'yak-38': mk('yak-38', 'Yak-38M Forger-A', 'kiev', 'TAKR Kiev (279th OKShAP)', 12),
-    'ka-27': mk('ka-27', 'Ka-27PL/RLD Helix', 'kiev', 'TAKR Kiev (830th OKPLVP)', 14),
-    'tu-95': mk('tu-95', 'Tu-95RTs Bear-D', 'kola', 'Fedotovo / Kola AV-MF', 4),
-    'tu-22m3': mk('tu-22m3', 'Tu-22M3 Backfire-C', 'kola', '57th MRAD, Baltic Fleet detachment', 8),
-    'tu-16k': mk('tu-16k', 'Tu-16K/P Badger-H', 'kola', 'Severomorsk-1 / 987th MRAP', 4),
-    'a-50': mk('a-50', 'A-50 Mainstay AEW', 'kola', 'Monchegorsk / 144th ODRLO', 2),
-    'il-76md': mk('il-76md', 'Il-76MD Candid', 'vta', 'Pskov / 334th VTAP', 6),
-    'an-22': mk('an-22', 'An-22 Antei', 'vta', 'Migalovo / 8th VTAP', 3),
-    'an-12': mk('an-12', 'An-12BP Cub', 'vta', 'Kola Tactical VTA', 6),
-    'su-25': mk('su-25', 'Su-25 Frogfoot', 'airhead', 'Forward Iceland Airhead', 0),
-    'mi-24v': mk('mi-24v', 'Mi-24V Hind-E', 'airhead', 'Forward Iceland Airhead', 0),
-    'mig-23mld': mk('mig-23mld', 'MiG-23MLD Flogger-K', 'airhead', 'Forward Iceland Airhead', 0),
-    'mig-29': mk('mig-29', 'MiG-29 Fulcrum-A', 'airhead', 'Forward Iceland Airhead', 0),
-    'su-27s': mk('su-27s', 'Su-27S Flanker-B', 'airhead', 'Forward Iceland Airhead', 0),
-    'mig-31': mk('mig-31', 'MiG-31 Foxhound', 'airhead', 'Akureyri (BIAR) Airhead', 0),
-  };
-}
-
 /** Human-readable readiness band for player crew fatigue percentage. */
 export function fatigueLabel(pct: number): 'FRESH' | 'ALERT' | 'TIRED' | 'EXHAUSTED' {
   if (pct >= 85) return 'EXHAUSTED';
   if (pct >= 60) return 'TIRED';
   if (pct >= 35) return 'ALERT';
   return 'FRESH';
-}
-
-/** What each ship of the Iceland landing carries: the 61st Naval Infantry Brigade, then part of the 131st Motor Rifle Division. */
-export function createDefaultShipManifests(): Record<string, EmbarkedCargoUnit[]> {
-  return {
-    'deso-tortsev': [
-      { uid: 'amp-inf-1', typeId: 'naval-infantry', label: '61st Naval Inf. Platoon', wave: 1 },
-      { uid: 'amp-pt76-1', typeId: 'pt-76', label: 'PT-76B Amphibious Tank', wave: 1 },
-      { uid: 'amp-btr-1', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 1 },
-      { uid: 'amp-fuel-1', typeId: 'kamaz-fuel', label: 'KamAZ-4310 POL Bowzer', wave: 1 },
-      { uid: 'amp-w2-1', typeId: 'naval-infantry', label: '2nd Echelon Naval Inf.', wave: 2 },
-    ],
-    'deso-ilyichev': [
-      { uid: 'amp-pt76-2', typeId: 'pt-76', label: 'PT-76B Amphibious Tank', wave: 1 },
-      { uid: 'amp-mtlb-1', typeId: 'mt-lb', label: 'MT-LB Command Tractor', wave: 1 },
-      { uid: 'amp-bm21-1', typeId: 'bm-21', label: 'BM-21 Grad MRL', wave: 1 },
-      { uid: 'amp-zsu-1', typeId: 'zsu-23-4', label: 'ZSU-23-4 Shilka SPAAG', wave: 1 },
-      { uid: 'amp-w2-2', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 2 },
-    ],
-    'deso-gornyak': [
-      { uid: 'amp-t55-1', typeId: 't-55a', label: 'T-55A Tank', wave: 1 },
-      { uid: 'amp-btr-2', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 1 },
-      { uid: 'amp-sa13-2', typeId: 'sa-13-telar', label: 'SA-13 Gopher IR-SAM', wave: 1 },
-      { uid: 'amp-w3-1', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 3 },
-    ],
-    'deso-pobedonosets': [
-      { uid: 'amp-spg-1', typeId: 'spg-2s1', label: '2S1 Gvozdika 122mm SPG', wave: 1 },
-      { uid: 'amp-btr-3', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 1 },
-      { uid: 'amp-w2-3', typeId: 'pt-76', label: 'PT-76B Recon Tank', wave: 2 },
-    ],
-    'deso-otrakovskiy': [
-      { uid: 'amp-t55-2', typeId: 't-55a', label: 'T-55A Tank', wave: 1 },
-      { uid: 'amp-sa13-1', typeId: 'sa-13-telar', label: 'SA-13 Gopher IR-SAM', wave: 1 },
-      { uid: 'amp-w3-2', typeId: 'naval-infantry', label: '3rd Echelon Naval Inf.', wave: 3 },
-    ],
-    'deso-kondopoga': [
-      { uid: 'amp-inf-2', typeId: 'naval-infantry', label: 'Air-Landing Battalion Platoon', wave: 1 },
-      { uid: 'amp-pt76-3', typeId: 'pt-76', label: 'PT-76B Assault Tank', wave: 1 },
-    ],
-    'deso-kotlas': [
-      { uid: 'amp-btr-4', typeId: 'btr-60pb', label: 'BTR-60PB APC', wave: 1 },
-    ],
-    'deso-ondatra-1': [
-      { uid: 'amp-w2-4', typeId: 'ural-4320', label: 'Ural-4320 Munitions Truck', wave: 2 },
-    ],
-    'deso-ondatra-2': [
-      { uid: 'amp-w3-3', typeId: 'kamaz-fuel', label: 'KamAZ-4310 Reserve Fuel', wave: 3 },
-    ],
-    // Follow-on from the 131st Motor Rifle Division (Pechenga), which had T-55s, MT-LBs and an SA-8 regiment, and no newer tanks.
-    'deso-roro': [
-      { uid: 'amp-mrd-t55-1', typeId: 't-55a', label: 'T-55A Tank (131st MRD)', wave: 2 },
-      { uid: 'amp-mrd-t55-2', typeId: 't-55a', label: 'T-55A Tank (131st MRD)', wave: 2 },
-      { uid: 'amp-mrd-sa8-1', typeId: 'sa-8-telar', label: 'SA-8B Gecko TELAR (131st MRD)', wave: 2 },
-      { uid: 'amp-mrd-sa8-2', typeId: 'sa-8-telar', label: 'SA-8B Gecko TELAR (131st MRD)', wave: 2 },
-      { uid: 'amp-mrd-t55-3', typeId: 't-55a', label: 'T-55A Tank (131st MRD)', wave: 3 },
-      { uid: 'amp-mrd-t55-4', typeId: 't-55a', label: 'T-55A Tank (131st MRD)', wave: 3 },
-      { uid: 'amp-mrd-sa8-3', typeId: 'sa-8-telar', label: 'SA-8B Gecko TELAR (131st MRD)', wave: 3 },
-    ],
-  };
 }
 
 /**
@@ -328,8 +222,8 @@ export function withoutRoutePoints(c: CampaignState): CampaignState {
 export function ensureCampaignAccounting(c: CampaignState): CampaignState {
   const pack = theaterPackById(c.packId);
   if (!c.sovietAir) {
-    c.sovietAir = pack.id === 'oslo-1986' ? createOsloSovietAirInventory() : createInitialSovietAirInventory();
-    if (!isKievAlive(c) && pack.isIceland) {
+    c.sovietAir = sovietAirOf(pack);
+    if (!isKievAlive(c) && pack.hasCarrier) {
       c.sovietAir['yak-38'].lost += c.sovietAir['yak-38'].available;
       c.sovietAir['yak-38'].available = 0;
       c.sovietAir['yak-38'].base = 'TAKR Kiev (SUNK)';
@@ -347,17 +241,17 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
       }
     }
   }
-  if (!c.sovietAir['a-50']) {
-    c.sovietAir['a-50'] = createInitialSovietAirInventory()['a-50'];
-  }
+  // Campaigns without the Mainstay lose it from older saves too.
+  const packA50 = sovietAirOf(pack)['a-50'];
+  if (!c.sovietAir['a-50'] || packA50.committed === 0) c.sovietAir['a-50'] = packA50;
   if (!c.natoAir) {
-    c.natoAir = pack.id === 'oslo-1986' ? createOsloNatoAirInventory() : createInitialNatoAirInventory();
+    c.natoAir = natoAirOf(pack);
   }
   if (!c.ordnanceDepot) {
     c.ordnanceDepot = createInitialOrdnanceDepot();
   }
   if (!c.squadron.roster || c.squadron.roster.length === 0) {
-    c.squadron.roster = createInitialPilotRoster();
+    c.squadron.roster = createInitialPilotRoster(theaterPackById(c.packId));
   }
   if (!Array.isArray(c.squadron.maintenanceQueue)) {
     c.squadron.maintenanceQueue = [];
@@ -374,18 +268,12 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
   if (!c.campaignTempo) {
     c.campaignTempo = 'standard';
   }
+  // A weapon that came after the save was made, such as a mod's, starts with the stock it would have had.
+  if (supplyPools().some((p) => c.ordnanceDepot![p.id] === undefined)) c.ordnanceDepot = { ...openingStock(c), ...c.ordnanceDepot };
 
-  // Iceland fronts always follow the game's current Route 1 polylines: saves leave the points out
-  // (see withoutRoutePoints), and older saves carry an earlier, coarser version of the road.
-  if (pack.isIceland) {
-    for (const f of c.fronts) f.route = f.id === 'north' ? NORTH_ROUTE : SOUTH_ROUTE;
-  } else {
-    for (const f of c.fronts) {
-      if (f.route.length === 0) {
-        f.route = f.id === 'north' ? OSLO_EAST_E6_ROUTE : OSLO_WEST_E18_ROUTE;
-      }
-    }
-  }
+  // The fronts always follow the map's own roads: saves leave the points out (see withoutRoutePoints), and older saves carry an earlier,
+  // coarser version of them.
+  for (const f of c.fronts) f.route = frontDef(c, f.id).route;
 
   // Migrate legacy water/cliff Iceland airfield & SAM/formation coordinates cleanly
   if (pack.isIceland) {
@@ -418,7 +306,7 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
   }
 
   // Backfill ship speeds & per-ship embarked manifests on legacy saves
-  const manifests = c.packId === 'oslo-1986' ? createOsloShipManifests() : createDefaultShipManifests();
+  const manifests = new Map(taskForcesOf(pack).flatMap((tf) => tf.ships.map((s) => [s.uid, s.embarkedUnits ?? []])));
   for (const tf of c.taskForces) {
     if (tf.speedKt === undefined) {
       tf.speedKt = tf.role === 'amphibious' ? 16 : 18;
@@ -426,7 +314,7 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
     if (tf.id === 'tf-deso') {
       for (const s of tf.ships) {
         if (!s.destroyed && s.embarkedUnits === undefined) {
-          const base = manifests[s.uid] ?? [];
+          const base = manifests.get(s.uid) ?? [];
           s.embarkedUnits = base
             .filter((u) => u.wave > tf.offloadWaves)
             .map((u) => ({ ...u }));
@@ -437,9 +325,9 @@ export function ensureCampaignAccounting(c: CampaignState): CampaignState {
   }
 
   // Saves from before supplies were counted.
-  if (!c.supply) {
+  if (!c.supply && pack.war.enemySupply) {
     c.supply = createSupply(c);
-    if (c.fronts.some((f) => f.id === 'south' && f.active)) { c.supply.ashoreLoads = 14; c.supply.truckPool = 8; }
+    if (c.fronts.some((f) => f.id === seaFront(pack) && f.active)) { c.supply.ashoreLoads = 14; c.supply.truckPool = 8; }
     loadLandingStores(c);
     if (!pack.timedDeliveries) {
       const full = createWarStock();
@@ -479,6 +367,7 @@ export function alignColumnAlongRoute(
   anchorPct: number,
   direction: 1 | -1,
   spacingM = 46,
+  order: ColumnOrder = 'push-on',
 ): void {
   const clampedPct = Math.max(0, Math.min(100, anchorPct));
   fm.routeProgressPct = clampedPct;
@@ -488,7 +377,7 @@ export function alignColumnAlongRoute(
   const totalM = Math.max(1000, routeLengthKm(route) * 1000);
   let liveIdx = 0;
   // A Soviet column is strung out in groups. Near its start it is still forming up.
-  const march = direction === 1 ? marchOffsets(fm.units) : null;
+  const march = direction === 1 ? marchOffsets(fm.units, order) : null;
   const longestM = march ? Math.max(1, ...march.values()) : 1;
   const squeeze = Math.min(1, ((clampedPct / 100) * totalM) / longestM);
   for (const u of fm.units) {
@@ -550,14 +439,16 @@ export function isNatoInContactWithFront(
     };
   }
   let eastmostPct = 100;
+  let foremost = liveNatoCols[0]!;
   for (const fm of liveNatoCols) {
     const p = fm.routeProgressPct ?? routeProgressPctNear(front.route, fm.x, fm.y);
-    if (p < eastmostPct) eastmostPct = p;
+    if (p < eastmostPct) { eastmostPct = p; foremost = fm; }
   }
   const totalKm = Math.max(120, routeLengthKm(front.route));
   const gapKm = (Math.abs(eastmostPct - front.progressPct) / 100) * totalKm;
   return {
-    inContact: gapKm <= 18,
+    // A column that has broken away is out of the fight until it has its next position.
+    inContact: gapKm <= 18 && !fallingBack(foremost),
     gapKm,
     natoPct: eastmostPct,
     hasExplicitColumn: true,
@@ -579,6 +470,7 @@ export function spawnNatoReliefFormations(c: CampaignState, reinforceWave = fals
   if (!c.natoReliefArrived) return;
   for (const front of c.fronts) {
     if (!front.active) continue;
+    const def = frontDef(c, front.id);
     const id = `nato-relief-${front.id}`;
     const existing = c.formations.find((f) => f.id === id);
 
@@ -591,7 +483,7 @@ export function spawnNatoReliefFormations(c: CampaignState, reinforceWave = fals
 
     if (!existing) {
       const startPct = Math.min(99.5, Math.max(98.5, front.progressPct + 0.6));
-      const specs: Array<[string, string]> = front.id === 'north'
+      const specs: Array<[string, string]> = !def.bySea
         ? [
             ['scorpion', 'RM CVR(T) Scorpion #1'],
             ['scorpion', 'RM CVR(T) Scorpion #2'],
@@ -620,9 +512,7 @@ export function spawnNatoReliefFormations(c: CampaignState, reinforceWave = fals
       if (units.length === 0) continue;
       const fm: GroundFormation = {
         id,
-        name: front.id === 'north'
-          ? 'Royal Marines 45 Commando Relief Group (Route 1 North)'
-          : '2nd Marine / RM Relief Column (Route 1 South)',
+        name: def.reliefName,
         faction: 'nato',
         kind: 'armour-column',
         frontId: front.id,
@@ -653,9 +543,7 @@ export function spawnNatoReliefFormations(c: CampaignState, reinforceWave = fals
             const w2Start = Math.min(99.5, Math.max(98.5, front.progressPct + 0.8));
             const w2Fm: GroundFormation = {
               id: w2Id,
-              name: front.id === 'north'
-                ? 'NATO 2nd Brigade Port Echelon (Route 1 North)'
-                : 'NATO 2nd Brigade Port Echelon (Route 1 South)',
+              name: def.secondName,
               faction: 'nato',
               kind: 'armour-column',
               frontId: front.id,
@@ -693,7 +581,10 @@ export function spawnNatoReliefFormations(c: CampaignState, reinforceWave = fals
  * a convoy short of trucks gets one more each turn, a convoy wiped out is replaced after 6 hours, and with none left there is no convoy.
  */
 export function ensureSovietSupplyConvoys(c: CampaignState): void {
-  for (const front of c.fronts) {
+  const pack = theaterPackById(c.packId);
+  if (!pack.war.enemySupply) return; // nothing to bring, and nothing to burn
+  const escort = pack.forces.truckEscort;
+  for (const front of supplyOrder(c)) {
     if (!front.active || front.progressPct < 8) continue;
     const id = `sov-supply-${front.id}`;
     const liveSpearhead = c.formations
@@ -702,7 +593,8 @@ export function ensureSovietSupplyConvoys(c: CampaignState): void {
     const existing = c.formations.find((f) => f.id === id);
 
     if (liveSpearhead <= 0) {
-      // Nobody left to supply: the trucks turn back and leave the road.
+      // Nobody left to supply: the trucks turn back and leave the road. They go to the other column as it needs them.
+      if (existing && c.supply && pack.isIceland) c.supply.truckPool += liveTrucks(c, front.id);
       if (existing) c.formations.splice(c.formations.indexOf(existing), 1);
       continue;
     }
@@ -716,9 +608,7 @@ export function ensureSovietSupplyConvoys(c: CampaignState): void {
         ['kamaz-fuel', `KamAZ Fuel Tanker (${front.id.toUpperCase()} POL-1)`],
         ['ural-4320', `Ammunition Truck (${front.id.toUpperCase()} Log-2)`],
         ['kamaz-fuel', `KamAZ Fuel Tanker (${front.id.toUpperCase()} POL-2)`],
-        c.packId === 'oslo-1986'
-          ? ['btr-80', `Convoy Escort BTR-80 (${front.id.toUpperCase()})`]
-          : ['btr-60pb', `Convoy Escort BTR-60PB (${front.id.toUpperCase()})`],
+        [escort, `Convoy Escort ${escort.toUpperCase()} (${front.id.toUpperCase()})`],
       ];
       return specs.filter((_, i) => i >= TRUCKS_PER_CONVOY || i < trucks).map(([typeId, hullName], idx) => {
         const p = frontPosition({ ...front, progressPct: Math.max(1.5, supPct - idx * 0.14) });
@@ -738,14 +628,10 @@ export function ensureSovietSupplyConvoys(c: CampaignState): void {
     if (!existing) {
       const trucks = drawTrucks(c, TRUCKS_PER_CONVOY);
       if (trucks === 0) continue;
-      const pack = theaterPackById(c.packId);
-      const axisLabel = pack.isIceland ? 'Route 1' : (front.id === 'north' ? 'E6' : 'E18');
-      const fromBase = front.id === 'north' ? pack.airheadBase : pack.beachheadBase;
+      const def = frontDef(c, front.id);
       c.formations.push({
         id,
-        name: front.id === 'north'
-          ? `Soviet ${axisLabel} Northern Logistics Shuttle (${fromBase} → Front)`
-          : `Soviet ${axisLabel} Southern Logistics Shuttle (${fromBase} → Front)`,
+        name: `Soviet ${def.road} ${def.long} Logistics Shuttle (${def.base} → Front)`,
         faction: 'soviet',
         kind: 'logistics',
         frontId: front.id,
@@ -788,30 +674,19 @@ export function ensureSovietSupplyConvoys(c: CampaignState): void {
   }
 }
 
-/** Named 1986 RAF 617 / XV Squadron aircrew roster persisted across the Iceland campaign. */
-export function createInitialPilotRoster(): PilotRecord[] {
-  return [
-    { id: 'p-1', callsign: 'VULCAN 1', rank: 'Sqn Ldr', name: 'A. Vance (YOU)', isPlayer: true, status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-    { id: 'p-2', callsign: 'VULCAN 2', rank: 'Flt Lt', name: 'G. Alistair (Wingman)', status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-    { id: 'p-3', callsign: 'VULCAN 3', rank: 'Flt Lt', name: 'R. Callaghan', status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-    { id: 'p-4', callsign: 'VULCAN 4', rank: 'Fg Off', name: 'M. Hargreaves', status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-    { id: 'p-5', callsign: 'VULCAN 5', rank: 'Sqn Ldr', name: 'D. MacLeod', status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-    { id: 'p-6', callsign: 'VULCAN 6', rank: 'Flt Lt', name: 'C. Pemberton', status: 'active', sorties: 0, airKills: 0, navalKills: 0, groundKills: 0, medals: [] },
-  ];
-}
-
 /** Flat map of live Soviet airframe counts by aircraft type id (passed to aiTraffic.ts). */
 export function sovietAirLiveCounts(c: CampaignState): Record<string, number> {
   ensureCampaignAccounting(c);
   const out: Record<string, number> = {};
   for (const [id, entry] of Object.entries(c.sovietAir)) {
-    out[id] = entry.available;
+    out[id] = entry?.available ?? 0;
   }
   return out;
 }
 
 /** Compute live NATO Air Superiority (0..100%) from surviving Soviet air/SAM threats across sea & land. */
 export function computeNatoAirSuperiorityPct(c: CampaignState): number {
+  const pack = theaterPackById(c.packId);
   let threat = 0;
   // Carrier Kiev embarked air threat
   if (isKievAlive(c) && (c.sovietAir?.['yak-38']?.available ?? 1) > 0) threat += 18;
@@ -835,14 +710,14 @@ export function computeNatoAirSuperiorityPct(c: CampaignState): number {
   // Operational Soviet airheads staging tactical fighters
   for (const af of c.airfields) {
     if (af.owner !== 'soviet' || !af.operational) continue;
-    if (af.airheadStage === 'fighter-ops') threat += af.id === 'BIAR' ? 20 : 16;
+    if (af.airheadStage === 'fighter-ops') threat += pack.isIceland && af.id === pack.siegeBase ? 20 : 16;
     else if (af.airheadStage === 'supplying') threat += 8;
     else if (af.airheadStage === 'seized') threat += 3;
   }
   // Surviving Kola Backfires & A-50 Mainstay AEW radar planes
   const backfires = c.sovietAir?.['tu-22m3']?.available ?? 4;
   threat += Math.min(5, Math.ceil(backfires * 0.6));
-  const a50KilledBonus = c.sovietAir?.['a-50'] ? Math.max(0, 2 - c.sovietAir['a-50'].available) * 4 : 0;
+  const a50KilledBonus = (c.sovietAir?.['a-50']?.lost ?? 0) * 4;
   // Friendly Keflavík squadron readiness factor
   const sqRatio = c.squadron ? c.squadron.airframesAvailable / Math.max(1, c.squadron.airframesMax) : 1;
   const sqPenalty = Math.round((1 - sqRatio) * 14);
@@ -859,6 +734,7 @@ export function stageAirheadAircraft(c: CampaignState, airfieldId: string, tier:
   const { supplying, fighterOps, siege, limits } = pack.airheadAir;
   const add = (id: SovietAirTypeId, n: number) => {
     const e = c.sovietAir[id];
+    if (!e) return;
     const qty = Math.min(Math.max(1, Math.round(n * vtaScale * tempoScale)), (limits[id] ?? Infinity) - e.committed);
     if (qty <= 0) return;
     e.committed += qty;
@@ -891,9 +767,7 @@ export function upcomingMilestones(c: CampaignState): string[] {
   const pack = theaterPackById(c.packId);
   const out: string[] = [];
   if (!c.hostilitiesOpen) {
-    out.push(pack.isIceland
-      ? 'Soviet Northern Fleet steaming west at 200 NM — approaching 12 NM territorial waters limit in ~12h.'
-      : 'Soviet Baltic Fleet steaming north across Skagerrak — approaching Oslofjord narrows in ~12h.');
+    out.push(pack.words.peacetimeMilestone);
     return out;
   }
   for (const af of c.airfields) {
@@ -922,12 +796,14 @@ export function upcomingMilestones(c: CampaignState): string[] {
     const lstLeft = deso.ships.filter((s) => !s.destroyed && LANDING_SHIP_IDS.has(s.typeId)).length;
     if (lstLeft > 0) {
       const rem = Math.max(1, deso.nextOffloadHour - c.elapsedHours);
-      const unitLbl = pack.isIceland ? 'Soviet 37th LSD' : 'Soviet 76th Baltic Bde';
-      out.push(`${unitLbl} (${lstLeft} landing vessels) — next beach offload wave in ~${rem}h.`);
+      out.push(`${pack.words.landingUnit} (${lstLeft} landing vessels) — next beach offload wave in ~${rem}h.`);
     }
   }
   const relief = reliefHour(c);
-  if (relief === null) {
+  if (!pack.war.relief) {
+    const allies = pack.war.alliesFromHour;
+    if (!c.natoReliefArrived && allies !== null) out.push(`Allied fighters join in ~${Math.max(1, Math.round(allies - c.elapsedHours))}h.`);
+  } else if (relief === null) {
     out.push('NATO Ground Forces: NONE — every relief transport has been sunk. Only air power is left.');
   } else if (!c.natoReliefArrived && c.status === 'active') {
     const rem = Math.max(3, Math.round(relief - c.elapsedHours));
@@ -944,8 +820,7 @@ export function upcomingMilestones(c: CampaignState): string[] {
 }
 
 /**
- * Create a Day 1 Turn 1 campaign for any theater pack (`iceland-1986` or sequel `oslo-1986`).
- * Passing a victorious Iceland `prevCampaign` into `oslo-1986` carries over surviving 617 Sqn crews & medals!
+ * Day 1, turn 1 of any campaign, out of its file. The state of the last campaign, given to one that carries on from it, brings its crews along.
  */
 export function newCampaignForPack(
   packId: TheaterPackId,
@@ -956,38 +831,22 @@ export function newCampaignForPack(
     prevCampaign?: CampaignState | null;
   },
 ): CampaignState {
-  const difficulty = opts?.difficulty ?? 'normal';
-  const seed = opts?.seed ?? 1986;
-  const tempo = opts?.tempo ?? 'standard';
-  if (packId === 'iceland-1986') {
-    return newCampaign(difficulty, seed, tempo);
-  }
-  const pack = theaterPackById('oslo-1986');
-  const clk = formatCampaignClock(0, pack.solarLonDeg, { startDayOfMonth: pack.startDayOfMonth });
-  const tp = campaignTempoById(tempo);
-  const depot = createInitialOrdnanceDepot();
-  if (tp.depotScale !== 1) {
-    for (const k of Object.keys(depot) as Array<keyof OrdnanceDepot>) {
-      depot[k] = Math.max(4, Math.round((depot[k] ?? 0) * tp.depotScale));
-    }
-  }
-  const manifests = createOsloShipManifests();
-  const withCargo = (s: PersistentUnit): PersistentUnit => ({
-    ...s,
-    embarkedUnits: (manifests[s.uid] ?? []).map((u) => ({ ...u })),
-    offloadedUnitsCount: 0,
-  });
-  return withSupply({
+  const pack = theaterPackById(packId);
+  const clk = formatCampaignClock(0, pack.solarLonDeg, pack.start);
+  const tp = campaignTempoById(opts?.tempo ?? 'standard');
+  const c = withSupply({
     version: 4,
-    packId: 'oslo-1986',
-    seed,
-    difficulty,
+    // The first campaign of the game goes without a name in its saves, as it did when it was the only one.
+    ...(pack.id === DEFAULT_CAMPAIGN_ID ? {} : { packId: pack.id }),
+    seed: opts?.seed ?? 1986,
+    difficulty: opts?.difficulty ?? 'normal',
     campaignTempo: tp.id,
     turn: 1,
     day: clk.day,
     elapsedHours: 0,
     phase: 1,
     hostilitiesOpen: false,
+    ...(pack.forces.sovietsReactToTsr2 ? { sovietsKnowTsr2: false } : {}),
     territorialWatersBreached: false,
     timeOfDay: clk.timeOfDay,
     weather: 'fair',
@@ -997,189 +856,53 @@ export function newCampaignForPack(
     lastLuckNote: null,
     natoReliefArrived: false,
     natoReliefEtaHour: tp.natoReliefBaseHour,
-    natoAirSuperiorityPct: 45,
-    sovietAir: createOsloSovietAirInventory(),
-    natoAir: createOsloNatoAirInventory(),
-    ordnanceDepot: depot,
+    natoAirSuperiorityPct: pack.forces.airSuperiorityPct,
+    sovietAir: sovietAirOf(pack),
+    natoAir: natoAirOf(pack),
+    ordnanceDepot: openingStock({ packId: pack.id, campaignTempo: tp.id }),
     squadron: {
       name: pack.squadronName,
       homeBase: pack.homeBase,
-      airframesAvailable: tp.startingAirframes,
-      airframesMax: 16,
+      airframesAvailable: pack.airframes ?? (pack.timedDeliveries ? tp.startingAirframes : 16),
+      airframesMax: pack.airframes ?? 16,
       airframesLost: 0,
       nextReplacementHour: 12,
       sortieTempo: 'routine',
-      roster: buildCarryoverPilotRoster(opts?.prevCampaign),
+      roster: rosterAfter(pack, opts?.prevCampaign),
       maintenanceQueue: [],
       fatiguePct: 0,
       consecutiveSorties: 0,
     },
-    airfields: createOsloAirfields(),
-    taskForces: createOsloTaskForces(withCargo),
-    fronts: [
-      { id: 'north', name: pack.frontNorthTitle, progressPct: 0, route: OSLO_EAST_E6_ROUTE, natoStrength: 0, active: false },
-      { id: 'south', name: pack.frontSouthTitle, progressPct: 0, route: OSLO_WEST_E18_ROUTE, natoStrength: 0, active: false },
-    ],
-    formations: createOsloNatoSamFormations(),
+    airfields: airfieldsOf(pack),
+    taskForces: taskForcesOf(pack),
+    fronts: pack.fronts.map((f) => ({ id: f.id, name: f.title, progressPct: 0, route: f.route, natoStrength: 0, active: false })),
+    formations: natoSamsOf(pack),
     score: { sortiesFlown: 0, shipsSunk: 0, samsDestroyed: 0, airfieldsDisabled: 0, vehiclesDestroyed: 0, reconMissions: 0, airKills: 0 },
-    history: [
-      `${clk.dateLabel} ${clk.zuluTime} — Operation Skagerrak Shield opened! Following the defense of Iceland, RAF No. 617 Sqn redeployed to Oslo Gardermoen (ENGM) as Soviet Baltic Fleet amphibious groups mass south of Oslofjord.`,
-    ],
+    history: [`${clk.dateLabel} ${clk.zuluTime} — ${pack.words.opening}`],
     lastDebrief: null,
   });
+  if (pack.war.given) {
+    // A campaign that goes from flight to flight starts at the first briefing.
+    const first = pack.war.jumpToFlights ? Math.min(...pack.war.flights.filter((f) => !f.when).map((f) => f.fromHour ?? 0)) : 0;
+    if (first > 0 && Number.isFinite(first)) {
+      c.elapsedHours = first;
+      const at = formatCampaignClockForState(c);
+      Object.assign(c, { day: at.day, timeOfDay: at.timeOfDay, history: [`${at.dateLabel} ${at.zuluTime} — ${pack.words.opening}`] });
+    }
+    setUpWar(c);
+    if (pack.war.startsAtHour <= 0) {
+      c.turn = watchNumber(c.elapsedHours, 0);
+      openHostilities(c, { events: [], impacts: [] });
+    }
+  }
+  return c;
 }
 
-/** Create a fresh Day 1 Turn 1 Operation Northern Watch campaign (200 NM offshore peacetime shadowing). */
-export function newCampaign(
-  difficulty: DifficultyId = 'normal',
-  seed = 1986,
-  tempo: CampaignTempoId = 'standard',
-): CampaignState {
-  const clk = formatCampaignClock(0);
-  const tp = campaignTempoById(tempo);
-  return withSupply({
-    version: 4,
-    seed,
-    difficulty,
-    campaignTempo: tp.id,
-    turn: 1,
-    day: clk.day,
-    elapsedHours: 0,
-    phase: 1,
-    hostilitiesOpen: false,
-    sovietsKnowTsr2: false,
-    territorialWatersBreached: false,
-    timeOfDay: clk.timeOfDay,
-    weather: 'fair',
-    status: 'active',
-    evacuationFlown: false,
-    consecutiveFailures: 0,
-    lastLuckNote: null,
-    natoReliefArrived: false,
-    natoReliefEtaHour: tp.natoReliefBaseHour,
-    natoAirSuperiorityPct: 42,
-    sovietAir: createInitialSovietAirInventory(),
-    natoAir: createInitialNatoAirInventory(),
-    ordnanceDepot: createWarStock(),
-    squadron: {
-      name: 'RAF No. 617 Sqn Detachment (NAS Keflavík)',
-      homeBase: 'BIKF',
-      airframesAvailable: 16,
-      airframesMax: 16,
-      airframesLost: 0,
-      nextReplacementHour: 12,
-      sortieTempo: 'routine',
-      roster: createInitialPilotRoster(),
-      maintenanceQueue: [],
-      fatiguePct: 0,
-      consecutiveSorties: 0,
-    },
-    airfields: [
-      { id: 'BIKF', name: 'Keflavík (Main NATO Base)', x: -886, y: 1, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-      { id: 'BIRK', name: 'Reykjavík (Capital)', x: 32_536, y: 16_257, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-      { id: 'BIAR', name: 'Akureyri (North Iceland)', x: 208_464, y: 193_814, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-      { id: 'BIIS', name: 'Ísafjörður (Westfjords)', x: -23_999, y: 231_235, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-      { id: 'BIEG', name: 'Egilsstaðir (East Iceland)', x: 381_899, y: 169_465, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-      { id: 'BIHN', name: 'Hornafjörður / Höfn (SE Coast)', x: 356_404, y: 55_334, owner: 'nato', operational: true, airheadStage: 'none', stageNextHour: null, repairCompleteHour: null, siegeHoursLeft: null, siegeAttackerFront: null },
-    ],
-    taskForces: (() => {
-      const manifests = createDefaultShipManifests();
-      const withCargo = (s: PersistentUnit): PersistentUnit => ({
-        ...s,
-        embarkedUnits: (manifests[s.uid] ?? []).map((u) => ({ ...u })),
-        offloadedUnitsCount: 0,
-      });
-      return [
-      {
-        id: 'tf-deso',
-        name: '37th Landing Ship Div. (DESO) & OKP Fire Support',
-        role: 'amphibious' as const,
-        x: 788_000, // ~190 NM east of Iceland's East Coast (~434 NM from Keflavík!)
-        y: 154_000,
-        destX: 366_000, // 6-9 NM off Hornafjörður / Höfn landing beach (0.0 m sea)
-        destY: 42_000,
-        speedKt: 16,
-        spotted: false,
-        anchored: false,
-        landed: false,
-        offloadWaves: 0,
-        nextOffloadHour: null,
-        ships: [
-          withCargo({ uid: 'deso-tortsev', typeId: 'ship-alligator', hullName: 'BDK-62', dx: 0, dy: 0, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-ilyichev', typeId: 'ship-alligator', hullName: 'Petr Ilyichev', dx: 700, dy: 620, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-gornyak', typeId: 'ship-ropucha', hullName: 'Olenegorskiy Gornyak', dx: 700, dy: -620, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-pobedonosets', typeId: 'ship-ropucha', hullName: 'Georgiy Pobedonosets', dx: 1550, dy: 420, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-otrakovskiy', typeId: 'ship-ropucha', hullName: 'Aleksandr Otrakovskiy', dx: 1550, dy: -420, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-kondopoga', typeId: 'ship-ropucha', hullName: 'Kondopoga', dx: 2350, dy: 980, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-kotlas', typeId: 'ship-ropucha', hullName: 'Kotlas', dx: 2350, dy: -1250, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-ondatra-1', typeId: 'ship-ondatra', hullName: 'D-464 (Ondatra LCM)', dx: 350, dy: 960, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-ondatra-2', typeId: 'ship-ondatra', hullName: 'D-465 (Ondatra LCM)', dx: 350, dy: -960, headingDeg: 270, destroyed: false }),
-          withCargo({ uid: 'deso-roro', typeId: 'ship-roro', hullName: 'Inzhener Machulskiy (MMP Ro-Ro)', dx: 2350, dy: 0, headingDeg: 270, destroyed: false }),
-          { uid: 'deso-chilikin', typeId: 'ship-chilikin', hullName: 'Genrikh Gasanov (Fleet Oiler)', dx: 2900, dy: -750, headingDeg: 270, destroyed: false },
-          { uid: 'okp-murmansk', typeId: 'ship-sverdlov', hullName: 'Murmansk (OKP Gun Cruiser)', dx: -1350, dy: 0, headingDeg: 270, destroyed: false },
-          { uid: 'deso-krivak-1', typeId: 'ship-krivak', hullName: 'Bditelny', dx: -1100, dy: 1050, headingDeg: 270, destroyed: false },
-          { uid: 'deso-krivak-2', typeId: 'ship-krivak', hullName: 'Doblestny', dx: -1100, dy: -1050, headingDeg: 270, destroyed: false },
-        ],
-      },
-      {
-        id: 'tf-kug',
-        name: '43rd Missile Ship Div. (KUG Air-Cover Screen)',
-        role: 'kug' as const,
-        x: 774_000, // ~183 NM east
-        y: 112_000,
-        destX: 374_000, // Anchored ~10 NM off Höfn inside 12 NM territorial waters providing SAM air cover!
-        destY: 32_000,
-        speedKt: 18,
-        spotted: false,
-        anchored: false,
-        landed: false,
-        offloadWaves: 0,
-        nextOffloadHour: null,
-        ships: [
-          { uid: 'kug-kirov', typeId: 'ship-kirov', hullName: 'Kirov', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-          { uid: 'kug-ustinov', typeId: 'ship-slava', hullName: 'Marshal Ustinov', dx: 1200, dy: -950, headingDeg: 270, destroyed: false },
-          { uid: 'kug-sovremenny', typeId: 'ship-sovremenny', hullName: 'Sovremenny', dx: -1400, dy: 800, headingDeg: 270, destroyed: false },
-          { uid: 'kug-otchayanny', typeId: 'ship-sovremenny', hullName: 'Otchayanny', dx: -1400, dy: -800, headingDeg: 270, destroyed: false },
-          { uid: 'kug-kashin', typeId: 'ship-kashin', hullName: 'Soobrazitelny (Radar Picket)', dx: -3600, dy: 0, headingDeg: 270, destroyed: false },
-        ],
-      },
-      {
-        id: 'tf-kpug',
-        name: 'Northern Fleet Carrier Group (KPUG — Kiev)',
-        role: 'carrier' as const,
-        x: 804_000, // ~199 NM east
-        y: 66_000,
-        destX: 404_000, // Offshore carrier operating box (~26 NM seaward, launching Yak-38M air support)
-        destY: 16_000,
-        speedKt: 18,
-        spotted: false,
-        anchored: false,
-        landed: false,
-        offloadWaves: 0,
-        nextOffloadHour: null,
-        ships: [
-          { uid: 'kpug-kiev', typeId: 'ship-kiev', hullName: 'Kiev', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-          { uid: 'kpug-isakov', typeId: 'ship-kresta2', hullName: 'Admiral Isakov', dx: -1400, dy: 900, headingDeg: 270, destroyed: false },
-          { uid: 'kpug-makarov', typeId: 'ship-kresta2', hullName: 'Admiral Makarov', dx: -1400, dy: -900, headingDeg: 270, destroyed: false },
-          { uid: 'kpug-udaloy', typeId: 'ship-udaloy', hullName: 'Udaloy', dx: 1350, dy: 1050, headingDeg: 270, destroyed: false },
-          { uid: 'kpug-kulakov', typeId: 'ship-udaloy', hullName: 'Vice-Admiral Kulakov', dx: 1350, dy: -1050, headingDeg: 270, destroyed: false },
-          { uid: 'kpug-lira', typeId: 'ship-balzam', hullName: 'Lira (Balzam SIGINT AGI)', dx: -2600, dy: -1600, headingDeg: 270, destroyed: false },
-        ],
-      },
-      ];
-    })(),
-    fronts: [
-      { id: 'north', name: 'Northern Ring Road Axis (Egilsstaðir → Akureyri → Reykjavík)', progressPct: 0, route: NORTH_ROUTE, natoStrength: 0, active: false },
-      { id: 'south', name: 'Southern Coast Axis (Hornafjörður → Vík → Selfoss → Reykjavík)', progressPct: 0, route: SOUTH_ROUTE, natoStrength: 0, active: false },
-    ],
-    formations: createWesternNatoSamFormations(),
-    score: { sortiesFlown: 0, shipsSunk: 0, samsDestroyed: 0, airfieldsDisabled: 0, vehiclesDestroyed: 0, reconMissions: 0, airKills: 0 },
-    history: [
-      `${clk.dateLabel} ${clk.zuluTime} — SOSUS & maritime patrol plot a major Soviet Northern Fleet deployment ~200 NM east of Iceland. Intentions unconfirmed (SPRINGEX-86 exercise or invasion?). NATO has ZERO ground forces on Iceland; TSR-2 tasked for long-range Weapons Hold shadowing overflight.`,
-    ],
-    lastDebrief: null,
-  });
-}
+/** Day 1, turn 1 of the campaign that the game starts with. */
+export const newCampaign = (difficulty: DifficultyId = 'normal', seed = 1986, tempo: CampaignTempoId = 'standard'): CampaignState =>
+  newCampaignForPack(DEFAULT_CAMPAIGN_ID, { difficulty, seed, tempo });
+
+export { createInitialPilotRoster } from './startForces';
 
 export function liveCount(units: ReadonlyArray<PersistentUnit>): number {
   return units.filter((u) => !u.destroyed).length;
@@ -1321,7 +1044,7 @@ export function computeFrontAdvanceRate(
   const fuelMod = hasFuelTruck ? 1.0 : 0.75;
   // A column down to its last stores drives slowly; an empty one stands still (below).
   const supplyMod = loads < 1 ? 0.6 : 1.0;
-  const navalMod = front.id === 'south'
+  const navalMod = frontDef(c, front.id).bySea
     ? (murmanskAlive ? 1.08 : 0.90)
     : 1.0;
   const shockMod = frontKillsThisTurn >= 2 ? 0.72 : frontKillsThisTurn === 1 ? 0.88 : 1.0;
@@ -1342,7 +1065,8 @@ export function computeFrontAdvanceRate(
   let pushExactPct = Math.max(effectiveNatoBlock >= 35 && rawKm <= 2 ? 0 : 1, (Math.max(0, rawKm) / totalKm) * 100);
   let counterPushExactPct = 0;
   let marchKmPerTurn = Math.max(0, Math.round(rawKm));
-  if (loads <= 0) { pushPct = 0; pushExactPct = 0; marchKmPerTurn = 0; }
+  const { holds } = frontDef(c, front.id);
+  if (loads <= 0 || holds) { pushPct = 0; pushExactPct = 0; marchKmPerTurn = 0; }
 
   // Without its own trucks the NATO column holds, but cannot follow up.
   if (contact.inContact && c.natoReliefArrived && front.natoStrength >= 20 && natoLiveUnits > 0 && !natoBesieged && !natoTrucksLost) {
@@ -1378,17 +1102,23 @@ export function computeFrontAdvanceRate(
   if (brokenDown > 0) modifiers.push(`${brokenDown} broken down by the road`);
   if (pace < 0.99) modifiers.push(`Dark: crawling with lights on (-${Math.round((1 - pace) * 100)}%)`);
   if (!hasFuelTruck) modifiers.push('Fuel-starved (-25%)');
+  if (front.delayPct) modifiers.push('Held up on the road');
+  if (holds) modifiers.push('Dug in: not advancing');
   if (loads <= 0) modifiers.push('Out of fuel: stopped');
   else if (loads < 1) modifiers.push('Short of fuel (-40%)');
   if (supplyInterdicted) modifiers.push('No trucks getting through');
   if (natoTrucksLost) modifiers.push('NATO column has lost its trucks');
-  if (front.id === 'south') {
+  const order = sovietOrder(c, front, contact.inContact && front.natoStrength > 0);
+  if (loads > 0 && order !== 'push-on') modifiers.push(order === 'close-up' ? 'Closed up to attack' : 'Opened out against air attack');
+  if (frontDef(c, front.id).bySea) {
     if (murmanskAlive) modifiers.push('Murmansk NGS (+8%)');
     else modifiers.push('No NGS (-10%)');
   }
   if (contact.inContact && front.natoStrength > 0) modifiers.push(`NATO Marines ${front.natoStrength}%`);
   else if (c.natoReliefArrived && contact.natoPct !== null && front.natoStrength > 0) {
-    modifiers.push(`NATO Marines marching east (~${Math.round(contact.gapKm)} km W)`);
+    const line = c.formations.find((f) => f.id === `nato-relief-${front.id}`)?.riverLine;
+    const doing = !line ? 'marching east' : line.reached ? 'holding a river' : 'falling back to the next river';
+    modifiers.push(`NATO Marines ${doing} (~${Math.round(contact.gapKm)} km W)`);
   }
 
   return {
@@ -1412,7 +1142,7 @@ export function computeFrontAdvanceRate(
 export function spawnCapturedAirfieldFacilities(
   c: CampaignState,
   af: AirfieldStatus,
-  frontId: 'north' | 'south',
+  frontId: string,
   stage: AirheadStage = 'seized',
 ): void {
   const fmId = `airhead-${af.id.toLowerCase()}`;
@@ -1432,7 +1162,7 @@ export function spawnCapturedAirfieldFacilities(
     : stage === 'supplying' ? fighterStageHour(c, af) : null;
 
   const existing = c.formations.find((f) => f.id === fmId);
-  const aaa = pack.isIceland && af.id === pack.airheadBase ? 'btr-zd' : 'zsu-23-4'; // a Shilka cannot be dropped with the paratroops
+  const aaa = af.id === pack.airheadBase ? pack.forces.paratroops.airfieldGun : 'zsu-23-4';
   const freshUnits: PersistentUnit[] = [
     { uid: `${fmId}-rwy`, typeId: 'runway', hullName: `${af.id} Main Runway`, dx: 0, dy: 0, headingDeg: 35, destroyed: false },
     { uid: `${fmId}-pol`, typeId: 'fuel-tank', hullName: `${af.id} Jet Fuel Depot`, dx: 240, dy: 140, headingDeg: 0, destroyed: false },
@@ -1465,8 +1195,9 @@ export function spawnVdvAirhead(c: CampaignState, stage: AirheadStage = 'seized'
   const pack = theaterPackById(c.packId);
   if (c.formations.some((f) => f.id === 'vdv-bieg-sam')) return;
   const ah = c.airfields.find((a) => a.id === pack.airheadBase)!;
-  spawnCapturedAirfieldFacilities(c, ah, 'north', stage);
-  const north = c.fronts.find((f) => f.id === 'north')!;
+  const frontId = airFront(pack);
+  spawnCapturedAirfieldFacilities(c, ah, frontId, stage);
+  const north = c.fronts.find((f) => f.id === frontId)!;
   north.active = true;
   north.progressPct = Math.max(north.progressPct, 4);
   const startPos = frontPosition(north);
@@ -1475,29 +1206,11 @@ export function spawnVdvAirhead(c: CampaignState, stage: AirheadStage = 'seized'
     name: '76th Guards VDV Air-Assault Spearhead',
     faction: 'soviet',
     kind: 'armour-column',
-    frontId: 'north',
+    frontId,
     x: startPos.x,
     y: startPos.y,
     routeProgressPct: north.progressPct,
-    units: pack.isIceland ? [
-      { uid: 'vdv-arm-1', typeId: 'bmd-1', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-2', typeId: 'bmd-1', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-3', typeId: 'bmd-1', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-4', typeId: 'bmd-1', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-5', typeId: 'btr-zd', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-      { uid: 'vdv-arm-6', typeId: 'btr-zd', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-      { uid: 'vdv-arm-7', typeId: 'naval-infantry', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-8', typeId: 'kamaz-fuel', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-    ] : [
-      { uid: 'vdv-arm-1', typeId: 'bmd-2', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-2', typeId: 'bmd-2', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-3', typeId: 'bmd-2', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-4', typeId: 'mt-lb', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-5', typeId: 'sa-13-telar', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-      { uid: 'vdv-arm-6', typeId: 'zsu-23-4', dx: 0, dy: 0, headingDeg: 270, destroyed: false },
-      { uid: 'vdv-arm-7', typeId: 'naval-infantry', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-      { uid: 'vdv-arm-8', typeId: 'kamaz-fuel', dx: 0, dy: 0, headingDeg: 275, destroyed: false },
-    ],
+    units: pack.forces.paratroops.column.map((typeId, i) => ({ uid: `vdv-arm-${i + 1}`, typeId, dx: 0, dy: 0, headingDeg: i === 4 || i === 5 ? 270 : 275, destroyed: false })),
   };
   alignColumnAlongRoute(vdvCol, north.route, north.progressPct, 1, 46);
   c.formations.push(
@@ -1506,7 +1219,7 @@ export function spawnVdvAirhead(c: CampaignState, stage: AirheadStage = 'seized'
       name: `Airhead Air Defence (${ah.id})`,
       faction: 'soviet',
       kind: 'sam-battery',
-      frontId: 'north',
+      frontId,
       airfieldId: ah.id,
       x: ah.x - 1_500,
       y: ah.y - 3_000,
@@ -1524,7 +1237,7 @@ export function spawnVdvAirhead(c: CampaignState, stage: AirheadStage = 'seized'
 export function liberateSovietAirfield(
   c: CampaignState,
   af: AirfieldStatus,
-  frontId: 'north' | 'south',
+  frontId: string,
 ): { jetsEvacuated: number } {
   af.owner = 'nato';
   af.operational = true;
@@ -1634,6 +1347,7 @@ export function offloadAmphibiousWave(
 
   tf.landed = true;
   tf.offloadWaves = targetWave;
+  tf.lastOffloadHour = c.elapsedHours;
   const anyRemainingCargo = tf.ships.some(
     (s) => !s.destroyed && !s.burning && !s.withdrawing && (s.embarkedUnits?.length ?? 0) > 0,
   );
@@ -1641,7 +1355,8 @@ export function offloadAmphibiousWave(
   tf.nextOffloadHour = anyRemainingCargo && targetWave < 3 ? firstLight(c, c.elapsedHours + waveGap) : null;
   landStores(c, tf, tf.nextOffloadHour === null);
 
-  const south = c.fronts.find((f) => f.id === 'south')!;
+  const frontId = seaFront(theaterPackById(c.packId));
+  const south = c.fronts.find((f) => f.id === frontId)!;
   south.active = true;
 
   // The first SA-8s of the follow-on division set up at the beach; everything else joins the column.
@@ -1654,16 +1369,16 @@ export function offloadAmphibiousWave(
     const pack = theaterPackById(c.packId);
     south.progressPct = Math.max(south.progressPct, 2);
     const bihn = c.airfields.find((a) => a.id === pack.beachheadBase)!;
-    spawnCapturedAirfieldFacilities(c, bihn, 'south', 'seized');
+    spawnCapturedAirfieldFacilities(c, bihn, frontId, 'seized');
     const beachPos = frontPosition(south);
     const ampCol: GroundFormation = {
       id: 'amp-south-armour',
       name: roroSurvived
-        ? `${pack.isIceland ? '61st' : '336th Guards'} Naval Infantry & Motorized Rifle Spearhead`
-        : `${pack.isIceland ? '61st' : '336th Guards'} Naval Infantry Beachhead Column`,
+        ? `${pack.words.marines} Naval Infantry & Motorized Rifle Spearhead`
+        : `${pack.words.marines} Naval Infantry Beachhead Column`,
       faction: 'soviet',
       kind: 'armour-column',
-      frontId: 'south',
+      frontId,
       x: beachPos.x,
       y: beachPos.y,
       routeProgressPct: south.progressPct,
@@ -1678,7 +1393,7 @@ export function offloadAmphibiousWave(
         name: 'Soviet Beachhead Air Defence',
         faction: 'soviet',
         kind: 'sam-battery',
-        frontId: 'south',
+        frontId,
         airfieldId: bihn.id,
         x: bihn.x + 2_000,
         y: bihn.y - 3_000,

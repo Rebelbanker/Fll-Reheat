@@ -1,8 +1,8 @@
 # Full Reheat: Controls and keyboard map
 
-Last updated: 2026-12-25. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
+Last updated: 2027-01-01. Data file: `content/controls/sf2-default.json`. This page is generated from it (`npm run controls-doc`), so change the data file and regenerate rather than editing the tables by hand.
 
-This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 25 of our own, 153 in all. **114** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
+This is the Strike Fighters 2 default keyboard layout: 128 commands from the manuals plus 26 of our own, 154 in all. **115** have a feature in the sim and **39** are reserved: the key is mapped now, and the feature can be added later without touching the key list. Pressing a reserved key shows a short "not built yet" message instead of doing nothing.
 
 ## Where the list comes from
 
@@ -79,7 +79,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `O` | Cycle time compression (x2, x4, x8, x1) | press | Sim has it | Remapped from SF2 Alt+T to avoid browser Tools-menu / Option-key conflicts. |
 | `Shift+O` | Reset time compression to x1 | press | Sim has it | Remapped from SF2 Alt+R to avoid browser conflicts. |
 | `Shift+N` | Skip ahead: out to a point beyond missile reach (TSR-2 at 200 ft, terrain following on), or home | press | Sim has it | Remapped from SF2 Alt+N so browsers never open a new tab or dead-key accent. |
-| `Tab` | Open WSO / radio tasking menu | press | Sim has it | Browser moves focus on Tab, so the game must call preventDefault. |
+| `Tab` | Command menu: wingman, navigator, radar controller, tower | press | Sim has it | Browser moves focus on Tab, so the game must call preventDefault. |
 | `` ` `` | Chat with team (multiplayer) | press | Reserved |  |
 | `` Shift+` `` | Chat with an enemy player (multiplayer) | press | Reserved |  |
 | `` Ctrl+` `` | Chat with a friendly player (multiplayer) | press | Reserved |  |
@@ -99,7 +99,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `2` (also `F2`) | Cockpit view, wide | press | Sim has it |  |
 | `3` (also `F3`) | Cockpit view, narrow (gunsight) | press | Sim has it | 3 avoids browser F3 Find-in-page. |
 | `Shift+F1` | Cockpit view, front tilted 45 degrees up | press | Sim has it |  |
-| `Shift+V` (also `F4`) | Padlock designated target in cockpit (toggle) | press | Sim has it | Shift+V (or F4) tracks the designated air or ground target smoothly in the cockpit view. |
+| `Shift+V` (also `F4`) | Padlock designated target in cockpit (toggle) | press | Sim has it | Shift+V (or F4) tracks the designated air or ground target smoothly in the cockpit view. It lets go 8 seconds after the pilot loses sight of it: behind a hill, in cloud, too far away, hidden by the jet or in the sun. |
 | `Numpad 8` | Look forward (hold) | hold | Sim has it |  |
 | `Numpad 7` | Look front-left (hold) | hold | Sim has it |  |
 | `Numpad 4` | Look left (hold) | hold | Sim has it |  |
@@ -245,6 +245,7 @@ Status: **Sim has it** means the feature exists in the sim. **Reserved** means t
 | `Shift+Enter` | Toss bombing: automatic release (toggle) | press | Sim has it | Pick a bomb and a ground target, arm, fly at it and pull up on the cue. Same as the TOSS switch. |
 | `Shift+I` | Ice protection (toggle) | press | Sim has it | The navigator switches it on by himself when ice builds. |
 | `Shift+U` | Autopilot speed hold (toggle) | press | Sim has it | Works the throttle for you; moving the throttle takes over. Same as the MACH button. |
+| `Shift+/` | 1986 RAF kneeboard & comms log (toggle) | press | Sim has it |  |
 
 ## Wired in (Build 3)
 

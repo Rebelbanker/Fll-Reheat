@@ -7,7 +7,7 @@ import {
   runwayCoords, runwayFrame, startOnRunway, transonicBuffet, windmillingDragAreaM2,
 } from '../src/sim';
 import { weaponLibrary } from '../src/data/weapons';
-import { stereoPanFromSimPos } from '../src/app/audioController';
+import { arrivalS, blastDb, hear } from '../src/ui/worldSound';
 import { FT, loadSpec, loadWorld, runway } from './helpers';
 
 const spec = loadSpec();
@@ -152,11 +152,14 @@ describe('crashing', () => {
     expect(typeof sim.state.crashed).toBe('string');
   });
 
-  it('pans 3D audio left, center, and right relative to the camera', () => {
-    const camPos = { x: 0, y: 100, z: 0 };
-    const camRight = { x: 1, y: 0, z: 0 };
-    expect(stereoPanFromSimPos({ x: 500, y: 0, z: 100 }, camPos, camRight)).toBeCloseTo(0.92, 5);
-    expect(stereoPanFromSimPos({ x: -500, y: 0, z: 100 }, camPos, camRight)).toBeCloseTo(-0.92, 5);
-    expect(stereoPanFromSimPos({ x: 0, y: 1000, z: 100 }, camPos, camRight)).toBeCloseTo(0, 5);
+  it('hears a bang late, never when the jet outruns it, and hardly at all from far away', () => {
+    const at = { x: 0, y: 0, z: 0 };
+    const ears = (y: number, vy: number) => ({ pos: { x: 0, y, z: 0 }, vel: { x: 0, y: vy, z: 0 }, right: { x: 1, y: 0, z: 0 } });
+    expect(arrivalS(at, ears(1005, 0))).toBeCloseTo(3, 5);
+    expect(arrivalS(at, ears(1000, 235))).toBeCloseTo(10, 5);
+    expect(arrivalS(at, ears(1000, 400))).toBeNull();
+    expect(arrivalS(at, ears(-1470, 400))).toBeCloseTo(2, 5);
+    expect(hear(at, blastDb(200), ears(500, 0))!.gain).toBeGreaterThan(2 * hear(at, blastDb(200), ears(5000, 0))!.gain);
+    expect(hear({ x: 500, y: 0, z: 0 }, blastDb(200), ears(0, 0))!.pan).toBeCloseTo(0.85, 5);
   });
 });

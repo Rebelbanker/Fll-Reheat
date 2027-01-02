@@ -34,7 +34,7 @@ export class VoiceWarnings {
     const out: Warning[] = [];
     if (s.crashed) return out;
     if (pullUp(s)) out.push({ id: 'pull', text: 'Pull up, pull up', every: 4 });
-    if (c.missile) out.push({ id: 'missile', text: 'Missile, missile', every: 8 });
+    if (c.missile) out.push({ id: 'missile', text: 'Missile, missile', every: 20 });
     const burning = spec.damage && damage ? spec.damage.parts.filter((p) => damage.parts[p.id]?.burning) : [];
     for (const p of burning) {
       if (p.kind === 'engine') out.push({ id: `fire-${p.id}`, text: p.engine === 0 ? 'Fire, left engine' : 'Fire, right engine', every: 10 });

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7194",
+  "name": "Mellan Airstrip",
+  "referencePoint": {
+    "lat": 37.684299,
+    "lon": -116.623944,
+    "elevationM": 1645.7
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "11/29",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1509,
+      "ends": [
+        {
+          "id": "11",
+          "lat": 37.688148,
+          "lon": -116.630997,
+          "xM": -140842.0,
+          "yM": 162317.3,
+          "elevationM": 1644.9
+        },
+        {
+          "id": "29",
+          "lat": 37.68045,
+          "lon": -116.616892,
+          "xM": -139612.3,
+          "yM": 161442.4,
+          "elevationM": 1646.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

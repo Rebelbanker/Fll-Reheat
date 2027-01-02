@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": false,
   "crewCount": 1,
-  "gun": {
-    "name": "23mm GSh-23L",
-    "caliberMm": 23,
-    "maxRounds": 250,
-    "muzzleMs": 715,
-    "stepS": 0.04,
-    "roundsPerBurst": 2,
-    "damage": 34
-  },
+  "gun": { "type": "gsh-23l", "maxRounds": 250 },
   "radar": null,
   "irst": null,
   "provenance": [

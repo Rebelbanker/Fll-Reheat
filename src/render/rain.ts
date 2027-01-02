@@ -105,7 +105,7 @@ export class Rain {
       depthWrite: false,
       fog: false,
       vertexNode: vertNode,
-      colorNode: this.uColour,
+      colorNode: this.uColour as never,
       opacityNode: vAlpha.mul(mix(float(1.0), spot, this.uSnow)).mul(mix(mix(float(0.55), float(0.72), this.uSnow), float(0.20), this.uWisp)),
       alphaTest: 0.005,
     });

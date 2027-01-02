@@ -5,7 +5,7 @@ import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { fitFor } from '../src/data/countermeasures';
 import { weaponLibrary } from '../src/data/weapons';
-import { Engagement, NavalGunSystem, SIM_DT, attitudeFromEuler, flatWorld, resolveLoadout, startAirborne, trimThrottle, type GroundTarget } from '../src/sim';
+import { Engagement, NavalGunSystem, moveShip, SIM_DT, attitudeFromEuler, flatWorld, resolveLoadout, startAirborne, trimThrottle, type GroundTarget } from '../src/sim';
 const E = process.env;
 const GROUPS: Record<string, Array<[string, number, number]>> = { // type, dx, dy as in src/campaign/state.ts
   kug: [['kirov', 0, 0], ['slava', 1200, -950], ['sovremenny', -1400, 800], ['sovremenny', -1400, -800], ['kashin', -3600, 0]],
@@ -42,7 +42,7 @@ function trial(seed: number, salvo: number, rangeM: number, off: number) {
     if (def && t >= nextCm && eng.samDefense.missiles.some((m) => !m.done && Math.hypot(m.st.pos.x - pos.x, m.st.pos.y - pos.y) < 7500)) { if (eng.dispense('me', 'chaff')) cm++; eng.dispense('me', 'chaff'); nextCm = t + 1.4; }
     pos.x += Math.sin(h) * V * SIM_DT; pos.y += Math.cos(h) * V * SIM_DT;
     s.pos = { x: pos.x, y: pos.y, z: alt }; s.vel = { x: Math.sin(h) * V, y: Math.cos(h) * V, z: 0 }; s.q = attitudeFromEuler(h, 0, bank); s.data.nz = nz; s.data.mach = V / 340; s.time = t; s.crashed = false;
-    eng.syncPlayer(s, 2); eng.step(SIM_DT);
+    eng.syncPlayer(s, 2); eng.step(SIM_DT); for (const q of ships) moveShip(q, SIM_DT, () => 0);
     for (const e of eng.events as any[]) if (!e._c) { e._c = 1; if (e.kind === 'samLaunch') sams++; if (e.kind === 'samHit') samHits++; }
     const dead = () => eng.playerDamage!.destroyed || eng.playerDamage!.crippled;
     if (!cause && dead()) cause = samHits ? 'sam' : 'gun';

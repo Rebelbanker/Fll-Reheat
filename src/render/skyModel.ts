@@ -209,14 +209,6 @@ const LUT_SUN_STEPS = 4;
 /** Converts unit-sun Hillaire spectral radiance to engine linear HDR units matching CLEAR_ZENITH / CLEAR_HORIZON at 24.2° sun. */
 const SKY_LUT_EXPOSURE = 6.8;
 
-/** Non-linear latitude UV packing concentrating texels near the horizon (el = 0) for crisp twilight/Earth-shadow bands. */
-export function encodeSkyLutV(elevRad: number): number {
-  const halfPi = Math.PI * 0.5;
-  const clamped = Math.max(-halfPi, Math.min(halfPi, elevRad));
-  const s = Math.sqrt(Math.abs(clamped) / halfPi);
-  return 0.5 + 0.5 * (clamped < 0 ? -s : s);
-}
-
 /** Inverse of `encodeSkyLutV`: converts normalized texture V ∈ [0, 1] to view elevation in radians. */
 export function decodeSkyLutV(v: number): number {
   const s = (Math.max(0, Math.min(1, v)) - 0.5) * 2;

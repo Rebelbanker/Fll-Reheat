@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-3585",
+  "name": "Ash Meadows Sky Ranch",
+  "referencePoint": {
+    "lat": 36.358317,
+    "lon": -116.29554,
+    "elevationM": 670.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 850,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 36.362043,
+          "lon": -116.296631,
+          "xM": -113290.8,
+          "yM": 14713.7,
+          "elevationM": 667.5
+        },
+        {
+          "id": "33",
+          "lat": 36.35459,
+          "lon": -116.294449,
+          "xM": -113105.7,
+          "yM": 13884.1,
+          "elevationM": 674.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

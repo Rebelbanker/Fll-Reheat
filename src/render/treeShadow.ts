@@ -5,6 +5,7 @@ import {
   mix, modelWorldMatrix, positionGeometry, smoothstep, step, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { newTreeRange, type TreeRange } from './treeMaterial';
+import { offsetUnits } from './depthDir';
 
 export const SHADOW_MAX_LENGTH = 6;
 export const SHADOW_NO_SUN = 0.02;
@@ -73,7 +74,7 @@ export function treeShadowMaterial(
   mat.depthTest = true;
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = -2;
-  mat.polygonOffsetUnits = -2;
+  mat.polygonOffsetUnits = offsetUnits(-2);
   mat.fog = false;
   mat.uniforms = { uTS, uTreeRange: range };
 

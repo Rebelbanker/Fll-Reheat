@@ -1,6 +1,9 @@
+import type { HeloState } from './heloFlight';
+import type { Tanks } from './scriptedFuel';
+import type { HomeTrip } from '../ai/fuelPlan';
 import type { NavalGciVector } from './navalRadar';
 import type { AircraftSpec } from '../aircraft';
-import type { Signatures } from '../signatures';
+import type { Signatures, StoresRcsProfile } from '../signatures';
 import { attitudeFromEuler } from '../attitude';
 import type { SimState } from '../sim';
 import type { Quat, Vec3 } from '../vec';
@@ -80,6 +83,7 @@ export interface FighterLook {
   dogfighter: boolean;
   acquired: { visual: boolean; radar: boolean; irst: boolean; memory: boolean };
   knownFighters: number;
+  armedFighterNear: boolean;
   contrail: number | undefined;
   irSeekerReady: boolean;
 }
@@ -89,6 +93,15 @@ export interface CombatTarget {
   team: 'blue' | 'red';
   /** What an AI fighter pilot saw and chose at his last look round. */
   look?: FighterLook;
+  /** How clear the air was between him and his target, 0 to 1, for eyes and for infrared, a moment ago. */
+  clear?: { atS: number; targetId: string; visible: number; ir: number };
+  /** Fuel an AI fighter needs to get home, and when it is worked out again. */
+  homeFuel?: HomeTrip & { dueS: number };
+  /** Fuel of an aircraft that flies a script (fighters have theirs in `fighterAi`). */
+  tanks?: Tanks;
+  /** Rotor of a helicopter; bank of any other aircraft that flies a script (rad). */
+  helo?: HeloState;
+  rollRad?: number;
   data: TargetData;
   entity: BattleEntity;
   track: Racetrack;
@@ -104,6 +117,8 @@ export interface CombatTarget {
   gun: GunState | null;
   /** Active carrier-defense, Soviet interceptor, or RAF Lightning F.6 escort AI. */
   fighterAi?: FighterAiState | null;
+  /** The bandit he last called on the radio, and when. */
+  tallied?: { id: string; atS: number };
   /** Live SAM evasion kinematics for non-fighter blue AI (e.g., BANSHEE SEAD / P-3C / E-3A). */
   samEvade?: { active: boolean; untilS: number; emitterPos: Vec3; emitterUid: string; breakSign: 1 | -1; nextChaffS: number; kind?: 'radar' | 'ir' } | null;
   /** Optional flight-lead target ID for welded-wing Soviet pairs (lead loss causes brief disorientation). */
@@ -123,6 +138,8 @@ export interface CombatTarget {
   /** Once it is lost: who gets the credit (null = nobody). Undefined while it still flies. */
   creditedTo?: string | null;
   fall: FallState | null;
+  /** In an exercise: shot down on paper, and on its way home. */
+  calledDead?: { atS: number };
   /** The wreck has hit the ground or the sea. */
   down: boolean;
   /** Safely landed and parked at a friendly airfield (excluded from combat losses). */
@@ -207,13 +224,17 @@ export type CombatEvent =
   | { kind: 'enemyMissileLaunch'; time: number; missileId: string; shooterId: string; shooterName: string; targetId?: string; weapon: string; pos: Vec3 }
   /** The player's crew has just become aware of a missile coming at them (how soon depends on the difficulty). */
   | { kind: 'crewWarned'; time: number; missileId: string; source: 'aam' | 'sam'; guidance: 'ir' | 'radar'; weapon: string; shooterName: string | null; pos: Vec3 }
-  | { kind: 'escortCallout'; time: number; shooterId: string; shooterName: string; text: string }
+  /** `casualty`: `shooterId` is hit or lost; `shooterName` is whoever says so. */
+  | { kind: 'escortCallout'; time: number; shooterId: string; shooterName: string; text: string; casualty?: boolean }
   | { kind: 'burst'; time: number; missileId: string; pos: Vec3; targetId: string | null; targetName: string | null; missM: number; direct: boolean; hits: PartHit[]; killed: boolean; cause: string | null; byPlayer?: boolean }
   | { kind: 'miss'; time: number; missileId: string; pos: Vec3; reason: string; closestM: number; fooledBy: string | null; byPlayer?: boolean }
   | { kind: 'dispense'; time: number; ownerId: string; decoy: DecoyKind; left: number }
-  | { kind: 'crewSaw'; time: number; targetId: string; targetName: string; missileId: string }
+  /** `shooterId` is left out for a surface-to-air missile. */
+  | { kind: 'crewSaw'; time: number; targetId: string; targetName: string; missileId: string; shooterId?: string }
   /** `byId` is who gets the credit: PLAYER, an aircraft id, DEFENCES, or null for nobody. `byPlayer` is `byId === PLAYER`. */
-  | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean; byId?: string | null }
+  | { kind: 'kill'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean; byId?: string | null; /** In an exercise: it flies home. */ onPaper?: boolean }
+  /** In an exercise: the player would have been shot down. */
+  | { kind: 'calledDead'; time: number; targetId: string; targetName: string; by: string }
   | { kind: 'crash'; time: number; targetId: string; targetName: string; pos: Vec3 }
   /** Mortally damaged but still flying: it will be lost within a few minutes. */
   | { kind: 'crippled'; time: number; targetId: string; targetName: string; cause: string; byPlayer?: boolean }
@@ -247,6 +268,7 @@ export interface CombatSetup {
   player: SimState;
   playerSignatures: Signatures | null;
   playerStoresRcsM2: number;
+  playerStoresRcs?: StoresRcsProfile;
   stores: CarriedStore[];
   groundAt: (x: number, y: number) => number;
   windAt?: (p: Vec3, t: number) => Vec3;
@@ -276,6 +298,8 @@ export interface CombatSetup {
   homeBase?: { name: string; x: number; y: number; elevationM?: number };
   /** Optional theater-specific blue ground radar specs for NatoIads (defaults to 1986 Iceland NADGE / I-HAWK). */
   blueRadarSpecs?: Readonly<Record<string, NavalRadarSpec>>;
+  /** Hits are only counted: nobody is hurt by the other side's weapons (sim/exercise.ts). Bombs on the ground are real. */
+  exercise?: boolean;
   /** Every air-to-air missile works and none is blind to flares (for tests of guidance and decoy geometry). */
   perfectShots?: boolean;
 }

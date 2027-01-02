@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "KU08",
+  "name": "Perkins Field",
+  "referencePoint": {
+    "lat": 36.568127,
+    "lon": -114.443336,
+    "elevationM": 413.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "14/32",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1650,
+      "ends": [
+        {
+          "id": "14",
+          "lat": 36.574592,
+          "lon": -114.447885,
+          "xM": 52487.1,
+          "yM": 37720.5,
+          "elevationM": 415.7
+        },
+        {
+          "id": "32",
+          "lat": 36.561662,
+          "lon": -114.438787,
+          "xM": 53310.3,
+          "yM": 36290.7,
+          "elevationM": 410.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

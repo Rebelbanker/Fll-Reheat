@@ -26,7 +26,7 @@ export interface AiFlightSpawn {
   s0: number;
   /** True when this blue RAF Lightning F.6 pair is tasked to fly high-cover hit-and-run escort for the player's TSR-2! */
   escortPlayer?: boolean;
-  /** Optional A/A missile override (e.g. 'aim-9l' war-mod for Lightning F.6 TSR-2 strike escorts). */
+  /** Optional A/A missile override (a weapon id). */
   weaponIdOverride?: string;
   /** Optional initial fuel fraction (0.55..0.95) for mid-sortie CAP randomization (Stage 2a). */
   initialFuelFrac?: number;
@@ -107,6 +107,19 @@ export function targetDataFromAircraft(
   };
 }
 
+/** The role of a pair that covers something (campaign/fighterTasking.ts) starts with this. */
+export const JOB_CAP = 'Cover CAP: ';
+
+/** How each type patrols. */
+const PATROL_PAIR: Readonly<Record<string, { family: string; kt: number; legM: number; altM: number }>> = {
+  'mig-23mld': { family: 'FLOGGER', kt: 390, legM: 54_000, altM: 5000 },
+  'mig-29': { family: 'FULCRUM', kt: 390, legM: 56_000, altM: 4600 },
+  'su-27s': { family: 'FLANKER', kt: 400, legM: 72_000, altM: 6200 },
+  'mig-31': { family: 'FOXHOUND', kt: 440, legM: 72_000, altM: 8800 },
+  'f-5e': { family: 'BANDIT', kt: 380, legM: 40_000, altM: 4500 },
+  'f-15c': { family: 'EAGLE', kt: 420, legM: 64_000, altM: 7000 },
+};
+
 /**
  * Generate the living friendly + hostile AI flights flying across Iceland during a campaign turn.
  * `sovietAirheadPos`: non-null when Soviet forces hold an operational (undestroyed) airfield (`BIEG`/`BIHN`/`BIAR`).
@@ -129,6 +142,10 @@ export function buildCampaignAirTraffic(opts: {
   /** Kiev's jets in the air (2 when missing); four puts a second pair low over the landing side. */
   kievJets?: number;
   fleetPos: { x: number; y: number } | null;
+  /** A map without a sea: nobody hunts submarines there. */
+  inland?: boolean;
+  /** The flight plan says who comes along, and there is no escort in it. */
+  noEscort?: boolean;
   sovietAirheadPos: { x: number; y: number } | null;
   sovietAirheadStage?: 'none' | 'seized' | 'supplying' | 'fighter-ops' | 'cratered';
   biarSovietFighterOps?: boolean;
@@ -143,6 +160,8 @@ export function buildCampaignAirTraffic(opts: {
   natoReliefArrived?: boolean;
   /** Optional progressive Soviet CAP rings computed from campaign state so 3D CAP orbits match the live tactical CAP rings. */
   sovietCapZones?: ReadonlyArray<{ tier: 'carrier' | 'ferry' | 'forward' | 'barrier'; x: number; y: number; radiusM: number }>;
+  /** The Soviet fighter pairs from the captured airfields: what each covers and where it waits. Missing: one pair of every type at the CAP ring. */
+  fighterPatrols?: ReadonlyArray<{ id: string; aircraftId: string; airfieldId: string; x: number; y: number }> | null;
   /** Optional coordinated ATO strike package support flights (e.g. RAF TSR-2 ALARM SEAD + RAF Lightning F.6 high-cover escort). */
   packageFlights?: ReadonlyArray<{
     role: 'sead' | 'escort';
@@ -218,6 +237,8 @@ export function buildCampaignAirTraffic(opts: {
       if (initialFuelFrac === undefined) initialFuelFrac = 0.55 + rng.next() * 0.40;
     }
     const defaultRtb = extra?.rtbAirfieldId ?? (team === 'blue' ? 'BIKF' : opts.sovietHomeAirfieldId);
+    // What it carries in the campaign, if its file names something else for that.
+    const missile = extra?.weaponIdOverride ?? spec.ai?.fighter?.campaignMissileWeaponId;
     flights.push({
       team,
       role,
@@ -225,6 +246,7 @@ export function buildCampaignAirTraffic(opts: {
       track,
       s0: finalS0,
       ...(extra ?? {}),
+      ...(missile ? { weaponIdOverride: missile } : {}),
       ...(initialFuelFrac !== undefined ? { initialFuelFrac } : {}),
       ...(defaultRtb ? { rtbAirfieldId: defaultRtb } : {}),
     });
@@ -232,14 +254,14 @@ export function buildCampaignAirTraffic(opts: {
   // Soviet fighters go about in pairs: the second sits off the leader's quarter, and the engagement links them as a section.
   const addPair = (
     acId: string, role: string, family: string, cruiseKt: number, px: number, py: number, headingDeg: number,
-    legM: number, altM: number, s0: number, rtbAirfieldId?: string,
+    legM: number, altM: number, s0: number, rtbAirfieldId?: string, no = 1,
   ) => {
     const fuelFrac = rng ? 0.55 + rng.next() * 0.40 : undefined;
-    add(acId, 'red', role, `${family} 1`, cruiseKt, px, py, headingDeg, legM, altM, s0, {
+    add(acId, 'red', role, `${family} ${no}`, cruiseKt, px, py, headingDeg, legM, altM, s0, {
       initialFuelFrac: fuelFrac,
       rtbAirfieldId,
     });
-    add(acId, 'red', `${role} Wing`, `${family} 2`, cruiseKt, px - 900, py - 700, headingDeg, legM, altM + 120, s0 - 600, {
+    add(acId, 'red', `${role} Wing`, `${family} ${no + 1}`, cruiseKt, px - 900, py - 700, headingDeg, legM, altM + 120, s0 - 600, {
       initialFuelFrac: fuelFrac !== undefined ? Math.max(0.52, fuelFrac - 0.02) : undefined,
       rtbAirfieldId,
     });
@@ -247,7 +269,7 @@ export function buildCampaignAirTraffic(opts: {
 
   // Who gets the Lightnings there are: the strike escort first, then the Bear alert pair, then the standing patrol.
   const hasPkgEscort = Boolean(opts.packageFlights?.some((pf) => pf.role === 'escort'));
-  const deployEscort = !hasPkgEscort && opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
+  const deployEscort = !hasPkgEscort && !opts.noEscort && opts.hostilitiesOpen && ((opts.turn ?? 0) >= 3 || opts.phase >= 2) && (opts.playerAircraftId ?? 'tsr2') === 'tsr2';
   const relief = opts.natoReliefArrived ?? false;
   let lightnings = natoRemaining.get('lightning-f6') ?? Infinity;
   const share = (wanted: number): number => {
@@ -275,10 +297,9 @@ export function buildCampaignAirTraffic(opts: {
   });
 
   // 2. RAF BAC Lightning F.6 QRA intercepting probing Soviet Tu-95RTs Bears
-  // Every campaign Lightning carries the all-aspect AIM-9L (a what-if: the period Red Top could rarely shoot a fighter head-on).
   if (!opts.externalQra) {
-    if (qraCount >= 1) add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000, { weaponIdOverride: 'aim-9l' });
-    if (qraCount >= 2) add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200, { weaponIdOverride: 'aim-9l' });
+    if (qraCount >= 1) add('lightning-f6', 'blue', 'QRA Bear Intercept', 'LIGHTNING 1', 420, 45_000, 28_000, 75, 75_000, 5200, 15_000);
+    if (qraCount >= 2) add('lightning-f6', 'blue', 'QRA Wingman', 'LIGHTNING 2', 420, 44_200, 27_400, 75, 75_000, 5250, 14_200);
   }
 
   // 2b. Coordinated Strike Package Support Flights (pluggable by scenario doctrine:
@@ -350,7 +371,7 @@ export function buildCampaignAirTraffic(opts: {
             22_500 - i * 800,
             {
               escortPlayer: true,
-              weaponIdOverride: pf.weaponIdOverride ?? 'aim-9l',
+              weaponIdOverride: pf.weaponIdOverride,
             },
           );
         }
@@ -372,13 +393,11 @@ export function buildCampaignAirTraffic(opts: {
     if (escortLeft >= 1) {
       add('lightning-f6', 'blue', 'TSR-2 Strike Escort Lead', 'LIGHTNING 3', 440, ex, ey + 2500, hdgDeg, 45_000, 6800, 22_500, {
         escortPlayer: true,
-        weaponIdOverride: 'aim-9l',
       });
     }
     if (escortLeft >= 2) {
       add('lightning-f6', 'blue', 'TSR-2 Strike Escort Wing', 'LIGHTNING 4', 440, ex - 1200, ey - 2500, hdgDeg, 45_000, 7100, 22_500, {
         escortPlayer: true,
-        weaponIdOverride: 'aim-9l',
       });
     }
   }
@@ -394,8 +413,8 @@ export function buildCampaignAirTraffic(opts: {
     }
   } else {
     // Short-legged, so they stay nearer home than the Eagles will.
-    if (patrolCount >= 1) add('lightning-f6', 'blue', 'Standing CAP', 'LIGHTNING 5', 420, 45_000, 55_000, 45, 50_000, 6800, 12_000, { weaponIdOverride: 'aim-9l' });
-    if (patrolCount >= 2) add('lightning-f6', 'blue', 'Standing CAP Wing', 'LIGHTNING 6', 420, 44_100, 54_300, 45, 50_000, 6920, 11_400, { weaponIdOverride: 'aim-9l' });
+    if (patrolCount >= 1) add('lightning-f6', 'blue', 'Standing CAP', 'LIGHTNING 5', 420, 45_000, 55_000, 45, 50_000, 6800, 12_000);
+    if (patrolCount >= 2) add('lightning-f6', 'blue', 'Standing CAP Wing', 'LIGHTNING 6', 420, 44_100, 54_300, 45, 50_000, 6920, 11_400);
   }
 
   // The E-3A (campaign-placed orbit), and a P-3C from Greenland that stays well to the west and out of the war.
@@ -406,7 +425,7 @@ export function buildCampaignAirTraffic(opts: {
       e3Orbit?.x ?? 60_000, e3Orbit?.y ?? 110_000, e3Orbit?.headingDeg ?? 15, e3Orbit?.legM ?? 70_000, e3Orbit?.altM ?? 9200, 0,
     );
   }
-  add('p-3c', 'blue', 'Maritime Patrol', 'TRIDENT 4', 240, -230_000, 60_000, 270, 120_000, 2800, 25_000);
+  if (!opts.inland) add('p-3c', 'blue', 'Maritime Patrol', 'TRIDENT 4', 240, -230_000, 60_000, 270, 120_000, 2800, 25_000);
 
   // ---- Soviet Dynamic Air Operations (Strictly 1986 Range- & Airfield-Gated!) ----
   // 4. Long-range Kola AV-MF maritime recon (Tu-95RTs Bear-D — even during Turn 1 Cold War shadowing!)
@@ -464,7 +483,17 @@ export function buildCampaignAirTraffic(opts: {
     const ah = opts.sovietAirheadPos;
     add('su-25', 'red', 'Forward Ground Attack', 'FROGFOOT 1', 300, opts.objectivePos.x - 8000, opts.objectivePos.y, 265, 38_000, 1200, 5000, { casRole: 'fixed-wing' });
     add('mi-24v', 'red', 'Airhead Assault Gunship', 'HIND 1', 120, opts.objectivePos.x - 6000, opts.objectivePos.y - 4000, 270, 22_000, 450, 2000, { casRole: 'gunship' });
-    if (stage === 'supplying') {
+    if (opts.fighterPatrols) {
+      const up = new Map<string, number>();
+      for (const st of opts.fighterPatrols) {
+        const p = PATROL_PAIR[st.aircraftId];
+        if (!p) continue;
+        const no = up.get(st.aircraftId) ?? 1;
+        up.set(st.aircraftId, no + 2);
+        // The job is the role, so that a pair keeps its place on the timetable for as long as the job lasts.
+        addPair(st.aircraftId, `${JOB_CAP}${st.id}`, p.family, p.kt, st.x, st.y, 250, p.legM, p.altM, 8000, st.airfieldId, no);
+      }
+    } else if (stage === 'supplying') {
       const fx = ferryCap ? ferryCap.x : ah.x - 18_000;
       const fy = ferryCap ? ferryCap.y : ah.y + 10_000;
       addPair('mig-23mld', 'Forward Ferry CAP', 'FLOGGER', 390, fx, fy, 250, 54_000, 5000, 8000);

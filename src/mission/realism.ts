@@ -145,10 +145,6 @@ const isTargeting = (v: unknown): v is TargetingRealism => v === 'any' || v === 
 const isWaypoint = (v: unknown): v is WaypointRealism => v === 'full' || v === 'map-only' || v === 'off';
 const isFlightModel = (v: unknown): v is FlightModelRealism => v === 'assisted' || v === 'realistic';
 
-export function defaultRealism(): RealismSettings {
-  return { ...DEFAULT_REALISM };
-}
-
 export function realismPresetById(id: string): RealismPreset | undefined {
   return REALISM_PRESETS.find((p) => p.id === id);
 }

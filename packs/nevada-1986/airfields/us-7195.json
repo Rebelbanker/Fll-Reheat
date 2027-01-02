@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7195",
+  "name": "C14 Airport",
+  "referencePoint": {
+    "lat": 37.757717,
+    "lon": -116.646811,
+    "elevationM": 1657.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 90,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1565,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 37.747631,
+          "lon": -116.6508,
+          "xM": -142475.9,
+          "yM": 168948.4,
+          "elevationM": 1651.5
+        },
+        {
+          "id": "19",
+          "lat": 37.761647,
+          "lon": -116.648839,
+          "xM": -142276.6,
+          "yM": 170501.0,
+          "elevationM": 1656.4
+        }
+      ]
+    },
+    {
+      "id": "10/28",
+      "widthM": 90,
+      "surface": "grass",
+      "lit": false,
+      "lengthM": 1530,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 37.761536,
+          "lon": -116.65243,
+          "xM": -142593.3,
+          "yM": 170494.0,
+          "elevationM": 1654.1
+        },
+        {
+          "id": "28",
+          "lat": 37.760053,
+          "lon": -116.635173,
+          "xM": -141075.5,
+          "yM": 170303.8,
+          "elevationM": 1664.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

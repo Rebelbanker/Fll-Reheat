@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "KINS",
+  "name": "Indian Springs Air Force Auxiliary Field",
+  "iata": "INS",
+  "referencePoint": {
+    "lat": 36.585495,
+    "lon": -115.672986,
+    "elevationM": 948.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2740,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 36.584496,
+          "lon": -115.695562,
+          "xM": -59178.6,
+          "yM": 38862.8,
+          "elevationM": 956.1
+        },
+        {
+          "id": "26",
+          "lat": 36.583412,
+          "lon": -115.664979,
+          "xM": -56442.5,
+          "yM": 38724.2,
+          "elevationM": 945.6
+        }
+      ]
+    },
+    {
+      "id": "13/31",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1798,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 36.596913,
+          "lon": -115.678299,
+          "xM": -57624.6,
+          "yM": 40230.2,
+          "elevationM": 945.4
+        },
+        {
+          "id": "31",
+          "lat": 36.583493,
+          "lon": -115.667038,
+          "xM": -56626.7,
+          "yM": 38734.4,
+          "elevationM": 945.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

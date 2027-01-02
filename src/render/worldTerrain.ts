@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
-  abs, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, floor, Fn, If, length, log2, Loop, max, min, mix, normalize, positionLocal,
+  abs, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, floor, Fn, If, length, log2, max, min, mix, normalize, positionLocal,
   positionWorld, pow, smoothstep, sqrt, step, struct, texture, transformNormalToView, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { World } from '../sim';
@@ -18,14 +18,16 @@ import type { LayoutIndex } from '../world/airfieldLayout';
 import { DETAIL_GRID, FINE_GRID, MOUNTAIN_RELIEF_THRESHOLD_M, buildTileMesh, finePostBlend } from '../world/tileMesh';
 import { buildMountainSubTileMeshAsync, buildTileMeshAsync } from '../world/tileMeshWorker';
 import { loadMaterialArray, placeholderMaterialArray } from './materialArray';
+import { makeApron } from './apron';
 import { FarRing } from './farRing';
+import { dropAfterUpload } from './gpuOnly';
 import { applyRoads } from './roadMap';
 import { DETAIL_POSTS, DETAIL_STEP_M, FINE_POSTS, FINE_STEP_M, decodeFineHeights } from '../world/detail';
 import { decodeDetailReliefAsync } from '../world/detailWorker';
 import { sortDryFirst, waterTable } from '../world/waterCells';
 import type { Ocean } from './ocean';
 import { wetGroundReflection } from './wetReflection';
-import { DETAIL_SCALES, createGroundDetailNode, groundNoiseTexture, groundNormalTexture, noiseOffset } from './groundDetail';
+import { DETAIL_SCALES, createGroundDetailNode, desertWarm, groundNoiseTexture, groundNormalTexture, noiseOffset } from './groundDetail';
 import { SNOW_SKY_GAIN, SNOW_SUN_GAIN } from './tsl/snowLight';
 import { renderScaleUniforms } from './tsl/renderScale';
 import { horizonUniforms, horizonVisNode, type TerrainMeshSource } from './horizonShadow';
@@ -120,8 +122,13 @@ interface TileNode {
   meshPending: boolean[];
 }
 
-/** Where the sun was when the satellite photo was taken (azimuth 160 degrees, 40 degrees up), as a direction towards it in the game's axes (x east, y up, z south). */
-const ACQ_SUN = { x: Math.sin((160 * Math.PI) / 180) * Math.cos((40 * Math.PI) / 180), y: Math.sin((40 * Math.PI) / 180), z: -Math.cos((160 * Math.PI) / 180) * Math.cos((40 * Math.PI) / 180) };
+/** Where the sun was when the satellite photo was taken (compass direction and height in degrees), as a direction towards it in the game's axes (x east, y up, z south). */
+const sunAt = ([az, up]: readonly [number, number]) => {
+  const [a, e] = [(az * Math.PI) / 180, (up * Math.PI) / 180];
+  return { x: Math.sin(a) * Math.cos(e), y: Math.sin(e), z: -Math.cos(a) * Math.cos(e) };
+};
+/** The photos of the northern maps. */
+const NORTHERN_PHOTO_SUN = [160, 40] as const;
 /** The part of the photo's brightness that comes from the sky and not from the sun (a slope turned away from the sun is not black). */
 const ACQ_SKY = 0.3;
 
@@ -200,6 +207,10 @@ export interface GroundSettings {
   drySplit: boolean;
   /** Stretches the 10 m near distance (`?finenear=`, 1 = standard, 700 m). */
   fineScale: number;
+  /** Compass direction and height of the sun in the satellite photos, degrees. */
+  photoSun: readonly [number, number];
+  /** Desert ground: see groundDetail.ts. */
+  desert: boolean;
   /** Paving and buildings of the airfields: the ground is drawn level with the simulation's under them. */
   airfields?: LayoutIndex;
 }
@@ -257,6 +268,8 @@ export class WorldTerrain implements TerrainMeshSource {
   generation = 0;
   private sea: Mesh;
   private groundRoads: boolean;
+  private photoSun: { x: number; y: number; z: number };
+  private desert: boolean;
   private blankShore: DataTexture;
   private nodes = new Map<number, TileNode>();
   private blank: Texture;
@@ -320,6 +333,8 @@ export class WorldTerrain implements TerrainMeshSource {
   constructor(private data: LoadedWorld, private sim: World, private ocean: Ocean, anisotropy = 8, ground: Partial<GroundSettings> = {}) {
     this.anisotropy = anisotropy;
     this.groundRoads = ground.groundRoads ?? false;
+    this.photoSun = sunAt(ground.photoSun ?? NORTHERN_PHOTO_SUN);
+    this.desert = ground.desert ?? false;
     this.mountainMesh = ground.mountainMesh ?? 'high';
     this.patchScale = Math.max(0.25, Math.min(4, ground.patchScale ?? 1)) || 1;
     this.fineMesh = (ground.fineMesh ?? true) && this.mountainMesh === 'high';
@@ -381,7 +396,9 @@ export class WorldTerrain implements TerrainMeshSource {
 
     // The sea: a flat sheet that follows the camera, drawn first and kept out of the depth buffer (see terrain.ts for why).
     this.sea = ocean.sheet();
-    this.group.add(this.sea);
+    // A map cut out of a continent has land all round instead of sea (apron.ts).
+    if (this.data.apron) void makeApron(this.data.apron, this.data.grid, (x, y) => this.sim.groundHeight(x, y), this.ground.uSnowline as unknown as TslVal).then((m) => this.group.add(m));
+    else this.group.add(this.sea);
     this.inlandMaterial = this.makeSharedMaterial(false);
     this.coastalMaterial = this.makeSharedMaterial(true);
   }
@@ -598,6 +615,7 @@ export class WorldTerrain implements TerrainMeshSource {
         vErosion: hollowVar,
         uSnowline: this.ground.uSnowline as unknown as TslVal,
         uDrab: this.ground.uDrab as unknown as TslVal,
+        desert: this.desert,
         tileDx,
         tileDy,
         ...(this.materialsSupported && !this.lean ? {
@@ -724,9 +742,10 @@ export class WorldTerrain implements TerrainMeshSource {
           lakeW.assign(smoothstep(0.35, 0.65, lakeCov).mul(float(1.0).sub(water)));
         }
 
-        const photoRaw = (smooth ? texTrilinear : texTrilinearNoSampler)(photoTexNode, photoUv, photoUvDx, photoUvDy).rgb;
-        const acqShade = clamp(dot(nGroundVar, vec3(ACQ_SUN.x, ACQ_SUN.y, ACQ_SUN.z)), 0.0, 1.0).mul(1.0 - ACQ_SKY).add(ACQ_SKY);
-        const acqFlat = ACQ_SUN.y * (1.0 - ACQ_SKY) + ACQ_SKY;
+        const photoStored = (smooth ? texTrilinear : texTrilinearNoSampler)(photoTexNode, photoUv, photoUvDx, photoUvDy).rgb;
+        const photoRaw = this.desert ? desertWarm(photoStored) : photoStored;
+        const acqShade = clamp(dot(nGroundVar, vec3(this.photoSun.x, this.photoSun.y, this.photoSun.z)), 0.0, 1.0).mul(1.0 - ACQ_SKY).add(ACQ_SKY);
+        const acqFlat = this.photoSun.y * (1.0 - ACQ_SKY) + ACQ_SKY;
         const delightGain = mix(float(1.0), clamp(float(acqFlat).div(acqShade), 0.6, 1.7), this.ground.uDelight as unknown as TslVal);
         const photoCol = photoRaw.mul(delightGain).toVar();
 
@@ -856,7 +875,10 @@ export class WorldTerrain implements TerrainMeshSource {
       if (withWater) {
         If(water.greaterThan(0.002), () => {
           // The bed that shows through the shallows is dark volcanic sand: the snow on the beach does not go on under water, where it looked like a rim of ice.
-          const bed = landAlbedo.mul(min(float(1.0), float(0.11).div(max(max(landAlbedo.r, landAlbedo.g), 0.02))));
+          const shoreBed = landAlbedo.mul(min(float(1.0), float(0.11).div(max(max(landAlbedo.r, landAlbedo.g), 0.02))));
+          // Only at the very edge does the bed look like the beach. Further out it is the same sand everywhere: what the maps say lies there (snow, grass, lava)
+          // changes in straight lines, which showed through the water as an edge between light and dark.
+          const bed = mix(shoreBed, vec3(0.085, 0.085, 0.078), smoothstep(0.0, 9.0, shoreD));
           const shallowEstimate = bed.mul(wxTslUniforms.grade).mul(mix(0.45, 1.0, groundSun));
           outEmissive.addAssign(this.ocean.tsl.oceanColor(seaRel, seaDx, seaDy, toCam, shoreD, shallowEstimate).mul(water));
         });
@@ -1007,8 +1029,8 @@ export class WorldTerrain implements TerrainMeshSource {
   private syncRelief(node: TileNode): void {
     const packed = this.data.streamer.detail.get(node.key);
     if (!packed) {
-      if (node.reliefTexture) {
-        node.reliefTexture.dispose();
+      if (node.reliefTexture || node.detailHeights) {
+        node.reliefTexture?.dispose();
         node.reliefTexture = null;
         node.detailHeights = null;
         node.patchHeights = null;
@@ -1020,7 +1042,8 @@ export class WorldTerrain implements TerrainMeshSource {
       }
       return;
     }
-    if (node.reliefTexture || node.reliefPending || this.reliefDecodes >= 2 || node.level > 2) return;
+    // Low's shader never reads the relief picture, so there only the heights are kept; leaving Low makes the pictures then.
+    if (node.reliefTexture || (this.lean && node.detailHeights) || node.reliefPending || this.reliefDecodes >= 2 || node.level > 2) return;
     node.reliefPending = true;
     this.reliefDecodes++;
     void decodeDetailReliefAsync(packed, this.data.grid.index).then(({ heights, halfRgba }) => {
@@ -1039,7 +1062,9 @@ export class WorldTerrain implements TerrainMeshSource {
       node.patchHeights = patchHeightRanges(heights);
       node.reliefSpanM = maxH - minH;
       node.isMountain = node.reliefSpanM >= MOUNTAIN_RELIEF_THRESHOLD_M;
+      if (this.lean) return;
       const tex = new DataTexture(halfRgba, DETAIL_POSTS, DETAIL_POSTS, RGBAFormat, HalfFloatType);
+      dropAfterUpload(tex);
       tex.wrapS = ClampToEdgeWrapping;
       tex.wrapT = ClampToEdgeWrapping;
       // The land shader reads it smoothly. The water shader blends by hand: it was built with a stand-in with nearest filtering, so its reads are
@@ -1581,7 +1606,7 @@ export class WorldTerrain implements TerrainMeshSource {
     this.farKeys.clear();
     if (this.farOn) {
       if (!this.far) {
-        this.far = new FarRing(this.data.grid, (x, y) => this.sim.groundHeight(x, y), this.data.overview, this.ground.uSnowline as unknown as TslVal, this.data.shore);
+        this.far = new FarRing(this.data.grid, (x, y) => this.sim.groundHeight(x, y), this.data.overview, this.ground.uSnowline as unknown as TslVal, this.data.shore, this.desert);
         this.group.add(this.far.mesh);
       }
       const reach = farTerrainLimitM(Math.max(this.cameraPos.y, 150));

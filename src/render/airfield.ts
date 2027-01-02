@@ -1,11 +1,11 @@
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ClampToEdgeWrapping, CylinderGeometry, DataTexture, DoubleSide, Group, LinearFilter,
-  LinearMipmapLinearFilter, Mesh, RGBAFormat, RepeatWrapping, SRGBColorSpace, Texture, UnsignedByteType,
+  LinearMipmapLinearFilter, Mesh, RGBAFormat, RepeatWrapping, SRGBColorSpace, Texture, UnsignedByteType, Vector2,
 } from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu';
 import {
   abs, attribute, cameraPosition, clamp, dot, exp, float, Fn, floor, fract, fwidth, length, max, min, mix, normalWorldGeometry, normalize, positionLocal,
-  positionWorld, pow, reflect, smoothstep, sqrt, step, texture, transformNormalToView, uv, varying, vec2, vec3, vec4,
+  positionWorld, pow, reflect, smoothstep, sqrt, step, texture, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { runwayFrame, runwayPlaneHeight, type RunwayFrame, type RunwaySpec, type RunwaySurface, type World } from '../sim';
 import type { WorldGrid } from '../world/grid';
@@ -20,6 +20,7 @@ import { gnoise2Node, hash21Node, stochasticTileNode, type TslVal } from './tsl/
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
+import { offsetUnits } from './depthDir';
 
 // PBR runway surfaces with full-resolution multi-scale Nano Banana asphalt, paver lanes, bitumen tar-snakes, repair patches,
 // fwidth-antialiased ICAO markings, crisp designator numbers, anisotropic touchdown rubber, dual-lobe wet reflections,
@@ -376,6 +377,25 @@ export function buildAirfield(
   return group;
 }
 
+/** Runways with the same look share their drawing programs: what `runwaySurface` decides in code, not by numbers. Keep the two in step. */
+function runwayLook(spec: RunwaySpec, order: number): string {
+  const len = runwayFrame(spec).length;
+  return [spec.surface ?? 'asphalt', runwayIsLit(spec), spec.widthM >= 52, len >= 1000, len >= 1600, order].join();
+}
+
+/** One runway surface of each look in the country, for preparing their shaders while loading. */
+export function runwaySamples(fields: ReadonlyArray<{ runways: readonly RunwaySpec[] }>, world: World, renderer: WebGPURenderer, grid?: WorldGrid | null): Group {
+  const group = new Group();
+  const seen = new Set<string>();
+  for (const f of fields) f.runways.forEach((spec, order) => {
+    const look = runwayLook(spec, order);
+    if (seen.has(look)) return;
+    seen.add(look);
+    group.add(...runwaySurface(spec, order, world, renderer, undefined, grid));
+  });
+  return group;
+}
+
 /**
  * The surface of one runway from 60 m before end 0 to 60 m past end 1 (matching where the physics treats the ground as paved).
  * Subdivided every 16 m along and 3 points across, with a fringe that fades out all round, so it conforms tightly to the triangulated
@@ -458,9 +478,14 @@ function runwaySurface(
     side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: factor,
-    polygonOffsetUnits: units,
+    polygonOffsetUnits: offsetUnits(units),
   });
 
+  // What differs from runway to runway goes in as numbers the chip is given, never written into the program: then every runway shares a few programs,
+  // and a new airfield coming into view doesn't hold up the picture while its own is built.
+  const own = (v: number): TslVal => uniform(v) as unknown as TslVal;
+  const uHw = own(hw);
+  const uRwLen = own(rw.length);
   const detailTexNode = texture(detailTex);
   const rc = varying(attribute('aRunwayCoord', 'vec2')) as unknown as TslVal;
   const along = rc.x;
@@ -486,10 +511,10 @@ function runwaySurface(
     const detBlend = mix(detMeso, detMicro, microFade);
 
     // Calibrated weathered basalt asphalt (sRGB 0.35 -> ~0.10 linear; slightly cool basaltic grey)
-    const rwLen = float(rw.length);
+    const rwLen = uRwLen;
     const usableHalfM = spec.widthM >= 52 ? hw - 3.5 : hw - 1.2;
-    const usableHw = float(usableHalfM);
-    const outerShoulder = smoothstep(usableHalfM - 0.1, usableHalfM + 0.3, absAcross);
+    const usableHw = own(usableHalfM);
+    const outerShoulder = smoothstep(usableHw.sub(0.1), usableHw.add(0.3), absAcross);
 
     // Paver lanes (4.5 m longitudinal strips), cold seams, 24 m transverse joints & resurfaced patches
     const laneCoord = across.div(4.5).add(0.5);
@@ -545,26 +570,26 @@ function runwaySurface(
     const insideUsable = step(absAcross, usableHw);
 
     // Side edge lines (`0.90 m` wide inside usable edges)
-    let whiteMask: TslVal = aaBand(absAcross.sub(usableHalfM - 0.90), 0.45, fAcross).mul(inRunway);
+    let whiteMask: TslVal = aaBand(absAcross.sub(usableHw.sub(0.90)), 0.45, fAcross).mul(inRunway);
     // Centerline dashes (30 m dash / 20 m gap past runway numbers)
     const clDash = step(0.4, fract(along.sub(78.0).div(50.0).add(0.0)).lessThan(0.6).select(float(1.0), float(0.0)));
     const clBand = aaBand(across, 0.45, fAcross).mul(step(78.0, fromEnd)).mul(clDash).mul(inRunway);
     whiteMask = max(whiteMask, clBand);
 
     // Threshold bar (`0..2.2 m`) + ICAO piano keys (`6..36 m`, 3.4 m pitch, 1.8 m wide, skipping inner 1.7 m center gap)
-    const threshBar = aaRect(fromEnd, 0.2, 2.2, absAcross, 0.0, usableHalfM - 1.2);
+    const threshBar = aaRect(fromEnd, 0.2, 2.2, absAcross, 0.0, usableHw.sub(1.2));
     const keyPeriod = abs(fract(absAcross.div(3.4)).sub(0.5)).mul(3.4);
     const keyBars = aaBand(keyPeriod, 0.90, fAcross)
       .mul(aaBand(fromEnd.sub(21.0), 15.0, fAlong))
       .mul(step(3.6, absAcross))
-      .mul(step(absAcross, usableHalfM - 2.0));
+      .mul(step(absAcross, usableHw.sub(2.0)));
     whiteMask = max(whiteMask, max(threshBar, keyBars).mul(inRunway));
 
     // Aiming point blocks (`300..345 m`) + TDZ bar groups (`150, 450, 600, 750 m`)
     if (rw.length >= 1000) {
       const aimOuter = Math.min(12.2, usableHalfM - 2.5);
       const aimInner = Math.min(6.0, aimOuter - 2.8);
-      whiteMask = max(whiteMask, aaRect(fromEnd, 300.0, 345.0, absAcross, aimInner, aimOuter).mul(inRunway));
+      whiteMask = max(whiteMask, aaRect(fromEnd, 300.0, 345.0, absAcross, own(aimInner), own(aimOuter)).mul(inRunway));
     }
     if (rw.length >= 1600) {
       const tdz3 = aaRect(fromEnd, 150.0, 172.5, absAcross, 5.5, 7.3)
@@ -584,8 +609,8 @@ function runwaySurface(
     const v0 = clamp(along.sub(40.0).div(32.0), 0.002, 0.998);
     const box0 = step(40.0, along).mul(step(along, 72.0)).mul(step(absAcross, 16.0));
     const u1 = clamp(across.add(16.0).div(32.0), 0.0, 1.0).mul(0.496).add(0.502);
-    const v1 = clamp(float(rw.length - 40.0).sub(along).div(32.0), 0.002, 0.998);
-    const box1 = step(float(rw.length - 72.0), along).mul(step(along, float(rw.length - 40.0))).mul(step(absAcross, 16.0));
+    const v1 = clamp(uRwLen.sub(40.0).sub(along).div(32.0), 0.002, 0.998);
+    const box1 = step(uRwLen.sub(72.0), along).mul(step(along, uRwLen.sub(40.0))).mul(step(absAcross, 16.0));
     const numAlpha = max(desigTexNode.sample(vec2(u0, v0)).a.mul(box0), desigTexNode.sample(vec2(u1, v1)).a.mul(box1)).mul(inRunway);
     whiteMask = max(whiteMask, numAlpha);
 
@@ -593,7 +618,7 @@ function runwaySurface(
     let yellowMask: TslVal = float(0.0);
     if (rw.length >= 1600) {
       const fromOver = max(along.negate(), along.sub(rwLen));
-      const inOverrun = step(0.8, fromOver).mul(step(fromOver, 58.0)).mul(step(absAcross, usableHalfM - 1.2));
+      const inOverrun = step(0.8, fromOver).mul(step(fromOver, 58.0)).mul(step(absAcross, usableHw.sub(1.2)));
       const chevCoord = fromOver.sub(absAcross);
       const chevPhase = fract(chevCoord.div(16.0)).sub(0.5).mul(16.0);
       const chevBars = aaBand(chevPhase, 0.65, max(fAlong, fAcross))
@@ -604,8 +629,8 @@ function runwaySurface(
         // 45-degree yellow shoulder chevrons along the paved outer shoulder outside usable edge lines
         const shPhase = fract(along.add(absAcross).div(32.0)).sub(0.5).mul(32.0);
         const shBars = aaBand(shPhase, 0.50, max(fAlong, fAcross))
-          .mul(step(usableHalfM + 0.55, absAcross))
-          .mul(step(absAcross, hw - 0.55))
+          .mul(step(usableHw.add(0.55), absAcross))
+          .mul(step(absAcross, uHw.sub(0.55)))
           .mul(inRunway);
         yellowMask = max(yellowMask, shBars);
       }
@@ -649,7 +674,7 @@ function runwaySurface(
     const dryCol = mix(paintedCol, rubberCol, rubberAmt.mul(mix(0.84, 0.66, paintCover)));
 
     // Crown-aware wheel-rut puddle drainage mask
-    const crownBias = smoothstep(0.0, usableHalfM * 0.85, absAcross).mul(0.16);
+    const crownBias = smoothstep(0.0, usableHw.mul(0.85), absAcross).mul(0.16);
     const rutBias = exp(absAcross.sub(4.2).div(2.6).pow(2).negate()).mul(0.24)
       .add(exp(absAcross.sub(11.0).div(3.0).pow(2).negate()).mul(0.12)).mul(inRunway);
     const basin = detMacro.a.mul(0.50)
@@ -705,9 +730,9 @@ function runwaySurface(
 
     let lightStreaks: TslVal = vec3(0.0);
     if (runwayIsLit(spec)) {
-      const rwOrigin = vec2(rw.x0, -rw.y0);
-      const rwDirXZ = vec2(rw.ux, -rw.uy);
-      const rwLeftXZ = vec2(-rw.uy, -rw.ux);
+      const rwOrigin = uniform(new Vector2(rw.x0, -rw.y0)) as unknown as TslVal;
+      const rwDirXZ = uniform(new Vector2(rw.ux, -rw.uy)) as unknown as TslVal;
+      const rwLeftXZ = uniform(new Vector2(-rw.uy, -rw.ux)) as unknown as TslVal;
       const camAlong = dot(cameraPosition.xz.sub(rwOrigin), rwDirXZ);
       const awayDir = along.greaterThanEqual(camAlong).select(float(1.0), float(-1.0));
       const vRay = normalize(vOcRel);
@@ -736,8 +761,8 @@ function runwaySurface(
       for (const stepM of [0, 60, 120, 240, 480, 900]) {
         const la = clamp(sBase.add(awayDir.mul(stepM)), 0.0, rwLen);
         const dA = la.sub(along);
-        edgeSum = edgeSum.add(evalLightLobe(dA, float(hw + 1.5).sub(across), 0.42));
-        edgeSum = edgeSum.add(evalLightLobe(dA, float(-hw - 1.5).sub(across), 0.42));
+        edgeSum = edgeSum.add(evalLightLobe(dA, uHw.add(1.5).sub(across), 0.42));
+        edgeSum = edgeSum.add(evalLightLobe(dA, uHw.add(1.5).negate().sub(across), 0.42));
       }
       lightStreaks = lightStreaks.add(vec3(1.0, 0.91, 0.72).mul(edgeSum.mul(2.1)));
 
@@ -745,16 +770,16 @@ function runwaySurface(
         const cBase = floor(along.div(30.0).add(0.5)).mul(30.0);
         let clSum: TslVal = float(0.0);
         for (const stepM of [0, 30, 90, 210]) {
-          const ca = clamp(cBase.add(awayDir.mul(stepM)), 30.0, rw.length - 30.0);
+          const ca = clamp(cBase.add(awayDir.mul(stepM)), 30.0, uRwLen.sub(30.0));
           clSum = clSum.add(evalLightLobe(ca.sub(along), across.negate(), 0.14));
         }
         lightStreaks = lightStreaks.add(vec3(0.95, 0.89, 0.74).mul(clSum.mul(1.5)));
       }
       // Bidirectional, discrete 3 m-spaced threshold reflections (green when approaching from outside that end, red toward far end)
-      const barLap = floor(clamp(across, float(-hw), float(hw)).div(3.0).add(0.5)).mul(3.0);
+      const barLap = floor(clamp(across, uHw.negate(), uHw).div(3.0).add(0.5)).mul(3.0);
       const barAcross = barLap.sub(across);
       const end0Glow = evalLightLobe(float(-1.0).sub(along), barAcross, 0.35);
-      const end1Glow = evalLightLobe(float(rw.length + 1.0).sub(along), barAcross, 0.35);
+      const end1Glow = evalLightLobe(uRwLen.add(1.0).sub(along), barAcross, 0.35);
       const end0Green = camAlong.lessThan(0.0).select(float(1.0), float(0.0));
       const end1Green = camAlong.greaterThan(rwLen).select(float(1.0), float(0.0));
       const greenSum = end0Glow.mul(end0Green).add(end1Glow.mul(end1Green));
@@ -771,7 +796,8 @@ function runwaySurface(
     // Gravel / grass loose strip: canvas texture out to the edge
     const texNode = texture(looseTex!);
     const detA = stochasticTileNode(detailTexNode, positionWorld.xz, 18.0, 53.0, vec4(0.5, 0.5, 0.80, 0.5));
-    const looseCol = texNode.sample(uv()).rgb.mul(mix(0.90, 1.10, detA.b));
+    const looseTint = spec.surface === 'gravel' ? climateTslUniforms.gravelTint.mul(1.5).sub(0.5) : vec3(1, 1, 1);
+    const looseCol = texNode.sample(uv()).rgb.mul(mix(0.90, 1.10, detA.b)).mul(looseTint);
     const porousWet = pow(looseCol.max(vec3(0.002)), vec3(float(1.0).add(rwWet.mul(0.25))))
       .mul(mix(1.0, 0.62, rwWet.mul(0.42)));
     const baseCol = mix(looseCol, porousWet, rwWet.mul(0.85));
@@ -790,7 +816,7 @@ function runwaySurface(
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.renderOrder = 2 + order;
-  const rim = pavingRim(mesh, rimIndex, pavingRimMaterial(mat, max(absAcross.sub(hw), max(along.negate(), along.sub(rw.length)).sub(over))));
+  const rim = pavingRim(mesh, rimIndex, pavingRimMaterial(mat, max(absAcross.sub(uHw), max(along.negate(), along.sub(uRwLen)).sub(over))));
   rim.renderOrder += 0.5 + order * 0.1;
   return [mesh, rim];
 }

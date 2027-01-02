@@ -31,9 +31,20 @@ export const LOOP_W0 = (2 * Math.PI) / LOOP_S;
  * the breaking crests are few and each leaves its own patch; in a storm new foam mostly lands on old, so the gain is smaller. (Fitted to the
  * CPU copy of the sea at forces 4 to 10.)
  */
-export const foamPersistGain = (windMs: number): number => 1.2 + 9 * Math.exp(-Math.max(windMs, 0) / 12);
+export const foamPersistGain = (windMs: number): number => 1 + 2.2 * Math.exp(-Math.max(windMs, 0) / 12);
 /** Seconds a patch of foam takes to fade to a third of its strength. */
-export const FOAM_DECAY_S = 4;
+export const FOAM_DECAY_S = 3.5;
+
+/**
+ * A wave breaks along a stretch of its crest, not at a point. So the squeeze that decides where foam starts is averaged along the crests, across the
+ * wind, over about this many metres either way (more in a stronger wind, whose crests are longer); without it short crossing waves make round dots of foam. Done on the spectrum, so it costs nothing.
+ */
+export const crestGatherM = (windMs: number): number => Math.min(12, Math.max(2, windMs * 0.85 - 1));
+/**
+ * It is averaged a little along the wind too. That takes out the shortest waves, which are slow and die at once, so that the foam starts on the
+ * longer ones and is seen to run downwind with them.
+ */
+export const waveGatherM = (windMs: number): number => Math.min(2.5, windMs * 0.11);
 
 /** Foam is only made by cascades whose tile is at least this long: a small tile would repeat its foam blobs in an obvious lattice. */
 export const FOAM_MIN_TILE_M = 120;
@@ -83,12 +94,15 @@ export class SeaSpectrum {
   private readonly swellW: number;
   private readonly swellSigma: number;
   private readonly swellM0: number;
-  private readonly wind: [number, number];
+  /** The way the wind blows, three.js x and z. */
+  readonly wind: [number, number];
+  readonly windMs: number;
   private readonly swellDir: [number, number];
 
   constructor(readonly state: SeaState) {
     const u = Math.max(state.windMs, 0.5);
     this.wp = (0.877 * GRAVITY) / u;
+    this.windMs = u;
     this.wind = travelDirection(state.windFromDeg);
     this.swellDir = travelDirection(state.swellFromDeg);
     this.swellW = (2 * Math.PI) / Math.max(state.swellPeriodS, 4);
@@ -207,7 +221,11 @@ export interface CascadeData {
   slopeVariance: number;
   /** Covariance of the three horizontal-displacement slopes (Dxx, Dzz, Dxz) in that order: [xx, zz, xz, xx-zz, xx-xz, zz-xz]. */
   cov: Float64Array;
+  /** For foam: the squeeze of wave (kx, kz) is multiplied by gain * exp(-(kx * x + kz * z)^2 - (along * (kx * z - kz * x))^2). The gain gives back the strength that averaging takes. */
+  gather: { x: number; z: number; gain: number; along: number };
 }
+
+const gathered = (g: CascadeData['gather'], kx: number, kz: number): number => g.gain * Math.exp(-((kx * g.x + kz * g.z) ** 2) - (g.along * (kx * g.z - kz * g.x)) ** 2);
 
 /** Wave numbers of bin (u, v) of an n x n grid with tile length L. */
 export function binK(u: number, v: number, n: number, tileM: number): [number, number] {
@@ -246,6 +264,9 @@ export function buildCascade(spec: SeaSpectrum, layout: CascadeLayout): CascadeD
   }
   const h0 = new Float32Array(new ArrayBuffer(n * n * 4 * 4));
   const cov = new Float64Array(6);
+  const across = layout.foam ? crestGatherM(spec.windMs) / Math.SQRT2 : 0;
+  const gather = { x: -spec.wind[1] * across, z: spec.wind[0] * across, gain: 1, along: waveGatherM(spec.windMs) / crestGatherM(spec.windMs) };
+  let gatheredVariance = 0;
   let variance = 0;
   let slopeVariance = 0;
   for (let v = 0; v < n; v++) {
@@ -265,9 +286,11 @@ export function buildCascade(spec: SeaSpectrum, layout: CascadeLayout): CascadeD
       const kl = Math.sqrt(kl2);
       variance += e;
       slopeVariance += kl2 * e;
-      const dxx = kx * kx / kl;
-      const dzz = kz * kz / kl;
-      const dxz = (kx * kz) / kl;
+      const part = gathered(gather, kx, kz);
+      gatheredVariance += kl2 * e * part * part;
+      const dxx = (part * kx * kx) / kl;
+      const dzz = (part * kz * kz) / kl;
+      const dxz = (part * kx * kz) / kl;
       cov[0]! += dxx * dxx * e;
       cov[1]! += dzz * dzz * e;
       cov[2]! += dxz * dxz * e;
@@ -276,7 +299,9 @@ export function buildCascade(spec: SeaSpectrum, layout: CascadeLayout): CascadeD
       cov[5]! += dzz * dxz * e;
     }
   }
-  return { layout, h0, variance, slopeVariance, cov };
+  if (gatheredVariance > 0) gather.gain = Math.sqrt(slopeVariance / gatheredVariance);
+  for (let i = 0; i < 6; i++) cov[i]! *= gather.gain ** 2;
+  return { layout, h0, variance, slopeVariance, cov, gather };
 }
 
 /** Time-quantised angular frequency: the same rounding the GPU does, so every wave repeats exactly every LOOP_S seconds. */
@@ -364,11 +389,12 @@ export function cascadeFields(c: CascadeData, timeS: number): CascadeFields {
       const m0 = 1 - kx;
       z0.re[i] = m0 * hr;
       z0.im[i] = m0 * hi;
-      const m1 = kz - (kx * kx) / kl;
+      const part = gathered(c.gather, kx, kz);
+      const m1 = kz - (part * kx * kx) / kl;
       z1.re[i] = -m1 * hi;
       z1.im[i] = m1 * hr;
-      const a2 = -(kz * kz) / kl;
-      const b2 = -(kx * kz) / kl;
+      const a2 = -(part * kz * kz) / kl;
+      const b2 = -(part * kx * kz) / kl;
       z2.re[i] = a2 * hr - b2 * hi;
       z2.im[i] = a2 * hi + b2 * hr;
     }

@@ -1,15 +1,20 @@
+import type { AircraftCasSpec } from '../aircraft';
 import { registeredAircraftSpec } from '../aircraftRegistry';
+import { registeredGunType, registeredWeapon } from '../weaponRegistry';
 import { attitudeFromEuler } from '../attitude';
 import { Rng } from '../battle/rng';
 import { DEG, clamp, normalize, scale, add, type Quat, type Vec3 } from '../vec';
-import type { WeaponSpec } from '../weapons';
+import { weaponShortName, type WeaponSpec } from '../weapons';
 import { isTargetObscuredBySmoke, type GroundTarget } from './groundTargets';
 import type { Shell } from './gun';
+import { bankedTurn } from './bankedTurn';
+import { newHeloState, rotorOf, stepHelo, type HeloCommand, type HeloState } from './heloFlight';
 import { avoidSamThreatRings, type SamThreatZone } from './samSite';
 
 // Pure-sim active 3D Close Air Support (CAS) state machine (zero DOM / three.js).
 //
 // Drives low-level physical ordnance CAS runs for:
+// What each aircraft carries and how it flies its runs is in its ai.json ("cas"). Runs for:
 //  - Soviet Forward Ground Attack (Su-25 Frogfoot) & Assault Gunship (Mi-24V Hind-E) firing real ballistic S-8 rockets & cannon bursts
 //  - Post-relief Allied CAS Strikes (RAF TSR-2) dropping real ballistic BL755 cluster sticks
 // Transitions gracefully: search -> ingress -> attack-run -> egress -> search (plus threat-reactive evade),
@@ -24,6 +29,8 @@ export interface AiCasThreatContext {
   airThreat?: { pos: Vec3; vel: Vec3; rangeM: number } | null;
   aaaThreat?: { pos: Vec3; rangeM: number; underFire: boolean } | null;
   damageFrac?: number;
+  /** 'joker': no fuel for another attack. 'bingo': home now, though a run already begun is finished. */
+  fuel?: 'joker' | 'bingo' | null;
 }
 
 export interface AiCasState {
@@ -49,6 +56,12 @@ export interface AiCasState {
   evadeKind?: 'radar' | 'ir' | 'aaa';
   breakSign?: 1 | -1;
   nextDecoyS?: number;
+  /** Bank now (rad). */
+  rollRad?: number;
+  /** Helicopter without a tilt state from outside. */
+  helo?: HeloState;
+  evadeHdg?: number;
+  evadeLookS?: number;
 }
 
 export interface AiCasBombDrop {
@@ -85,13 +98,6 @@ export interface AiCasStepResult {
   rtbReady?: boolean;
 }
 
-const S8_ROCKET_WARHEAD: NonNullable<WeaponSpec['warhead']> = {
-  type: 'blast-frag',
-  totalMassKg: 3.6,
-  explosiveKgTnt: 0.9,
-  fragments: { count: 420, massG: 4, speedMs: 1700 },
-};
-
 interface CasProfile {
   weaponLabel: string;
   passes: number;
@@ -115,63 +121,33 @@ interface CasProfile {
   cannonMuzzleMs?: number;
   dispersionMrad?: number;
   cannonDmg?: { armour: number; soft: number };
+  rocket?: { name: string; warhead: NonNullable<WeaponSpec['warhead']> };
 }
 
-const CAS_PROFILES: Readonly<Record<string, CasProfile>> = {
-  'su-25': {
-    weaponLabel: 'S-8 Rockets / 30mm GSh-30-2',
-    passes: 4,
-    attackSpeedMs: 165,
-    ingressAltM: 520,
-    runInDistM: 5_000,
-    releaseMinM: 750,
-    releaseMaxM: 1_850,
-    maxTurnDegS: 16,
-    initialRockets: 28,
-    initialCannonRounds: 250,
-    cannonRoundsPerPulse: 8,
-    burstDurS: 1.4,
-    fireIntervalS: 0.10,
-    rocketSpeedMs: 620,
-    cannonMuzzleMs: 860,
-    dispersionMrad: 11,
-    cannonDmg: { armour: 0.09, soft: 0.20 },
-  },
-  'mi-24v': {
-    weaponLabel: 'S-8 Rockets / 12.7mm YakB',
-    passes: 4,
-    attackSpeedMs: 68,
-    ingressAltM: 145,
-    runInDistM: 2_400,
-    releaseMinM: 600,
-    releaseMaxM: 1_650,
-    maxTurnDegS: 28,
-    initialRockets: 32,
-    initialCannonRounds: 200,
-    cannonRoundsPerPulse: 6,
-    burstDurS: 1.6,
-    fireIntervalS: 0.11,
-    rocketSpeedMs: 580,
-    cannonMuzzleMs: 810,
-    dispersionMrad: 13,
-    cannonDmg: { armour: 0.03, soft: 0.14 },
-  },
-  tsr2: {
-    weaponLabel: 'BL755 Cluster',
-    passes: 2,
-    attackSpeedMs: 230,
-    ingressAltM: 300,
-    runInDistM: 6_000,
-    releaseMinM: 1_200,
-    releaseMaxM: 2_700,
-    maxTurnDegS: 14,
-    initialBombs: 4,
-    bombWeaponId: 'bl755',
-    stickCount: 2,
-    stickGapS: 0.08,
-    bombRunAglM: 240,
-  },
-};
+const casProfiles = new Map<string, CasProfile>();
+const casDefaults = new Map<AiCasRole, CasProfile>();
+
+/** From an aircraft's ai.json "cas" block, with its weapons' and gun's own figures filled in. */
+function casProfileOf(c: AircraftCasSpec): CasProfile {
+  const { bombs, rockets, gun, defaultFor: _, ...run } = c;
+  const bomb = registeredWeapon(bombs?.weapon), rocket = registeredWeapon(rockets?.weapon), cannon = registeredGunType(gun?.type);
+  return {
+    ...run,
+    weaponLabel: [bomb && weaponShortName(bomb), rocket && weaponShortName(rocket), cannon?.name].filter(Boolean).join(' / '),
+    ...(bombs && bomb ? { initialBombs: bombs.count, bombWeaponId: bomb.id, stickCount: bombs.stick, stickGapS: bombs.gapS, bombRunAglM: bombs.runAglM } : {}),
+    ...(rockets && rocket?.warhead ? { initialRockets: rockets.count, rocketSpeedMs: rockets.speedMs, rocket: { name: rocket.name, warhead: rocket.warhead } } : {}),
+    ...(gun && cannon?.ground ? { initialCannonRounds: gun.rounds, cannonRoundsPerPulse: gun.roundsPerPulse, cannonMuzzleMs: gun.muzzleMs, cannonDmg: cannon.ground } : {}),
+  };
+}
+
+export function registerCasProfile(aircraftId: string, c: AircraftCasSpec): void {
+  const p = casProfileOf(c);
+  casProfiles.set(aircraftId, p);
+  // The first one stays: a mod's copy of that aircraft must not change how the others attack.
+  if (c.defaultFor && !casDefaults.has(c.defaultFor)) casDefaults.set(c.defaultFor, p);
+}
+
+export const unregisterCasProfile = (aircraftId: string): void => void casProfiles.delete(aircraftId);
 
 const CAS_SEARCH_RADIUS_M = 45_000;
 
@@ -183,7 +159,7 @@ const wrapPi = (a: number): number => {
 };
 
 function profileFor(st: AiCasState): CasProfile {
-  return CAS_PROFILES[st.aircraftId] ?? (st.role === 'gunship' ? CAS_PROFILES['mi-24v']! : CAS_PROFILES['su-25']!);
+  return casProfiles.get(st.aircraftId) ?? casDefaults.get(st.role)!;
 }
 
 function hasOrdnance(st: AiCasState): boolean {
@@ -215,7 +191,7 @@ function enterAttackRun(st: AiCasState, target: GroundTarget, hdgToTgt: number, 
 }
 
 export function createAiCasState(role: AiCasRole, aircraftId: string, initialCooldownS = 4): AiCasState {
-  const prof = CAS_PROFILES[aircraftId] ?? (role === 'gunship' ? CAS_PROFILES['mi-24v']! : CAS_PROFILES['su-25']!);
+  const prof = casProfiles.get(aircraftId) ?? casDefaults.get(role)!;
   return {
     role,
     aircraftId,
@@ -244,6 +220,7 @@ function isValidCasTarget(gt: GroundTarget, opposingFaction: 'nato' | 'soviet'):
 }
 
 function steerCasFlight(
+  st: AiCasState,
   pos: Vec3,
   vel: Vec3,
   goal: Vec3,
@@ -254,31 +231,90 @@ function steerCasFlight(
   floorAglM: number,
   groundAt: (x: number, y: number) => number,
   dt: number,
-): { pos: Vec3; vel: Vec3; q: Quat } {
+): { pos: Vec3; vel: Vec3; q: Quat; power?: number } {
   const dx = goal.x - pos.x;
   const dy = goal.y - pos.y;
   const wantHdg = Math.hypot(dx, dy) > 1 ? Math.atan2(dx, dy) : Math.atan2(vel.x, Math.max(1e-6, vel.y));
   const curSpd = Math.hypot(vel.x, vel.y);
   const curHdg = curSpd > 1 ? Math.atan2(vel.x, vel.y) : wantHdg;
-  const diff = wrapPi(wantHdg - curHdg);
+  const spec = registeredAircraftSpec(st.aircraftId);
   const maxTurn = maxTurnDegS * DEG * dt;
-  const stepTurn = clamp(diff, -maxTurn, maxTurn);
-  const newHdg = wrapPi(curHdg + stepTurn);
-  const turnRate = dt > 1e-4 ? stepTurn / dt : 0;
-  const bankRad = clamp(Math.atan((Math.max(curSpd, targetSpeedMs) * turnRate) / 9.81), -42 * DEG, 42 * DEG);
+  const newHdg = wrapPi(spec
+    ? bankedTurn(st, spec, Math.max(curSpd, 60), pos.z, curHdg, wantHdg, maxTurnDegS, dt)
+    : curHdg + clamp(wrapPi(wantHdg - curHdg), -maxTurn, maxTurn));
 
   // With the climb in it: judged by the ground speed alone, a jet that climbed over a ridge crept along at 15 m/s for ever.
   const airSpd = Math.hypot(vel.x, vel.y, vel.z);
   const spd = airSpd > 5 ? airSpd + (targetSpeedMs - airSpd) * clamp(dt * 0.9, 0, 1) : targetSpeedMs;
-  const dz = clamp((goal.z - pos.z) * 0.75, -maxDiveMs, maxClimbMs);
+  // He pulls up and pushes over like a jet, not in an instant.
+  const dz = clamp(clamp((goal.z - pos.z) * 0.75, -maxDiveMs, maxClimbMs), vel.z - 12 * dt, vel.z + 32 * dt);
   const hSpd = Math.sqrt(Math.max(225, spd * spd - dz * dz));
   const nextVel = { x: Math.sin(newHdg) * hSpd, y: Math.cos(newHdg) * hSpd, z: dz };
   const rawX = pos.x + nextVel.x * dt;
   const rawY = pos.y + nextVel.y * dt;
   const floorZ = Math.max(0, groundAt(rawX, rawY)) + floorAglM;
   const nextPos = { x: rawX, y: rawY, z: Math.max(floorZ, pos.z + nextVel.z * dt) };
+  if (floorZ >= nextPos.z) nextVel.z = clamp((floorZ - pos.z) / Math.max(dt, 1e-4), 0, maxClimbMs);
   const pitchRad = Math.atan2(nextVel.z, hSpd);
-  return { pos: nextPos, vel: nextVel, q: attitudeFromEuler(newHdg, pitchRad, bankRad) };
+  return { pos: nextPos, vel: nextVel, q: attitudeFromEuler(newHdg, pitchRad, st.rollRad ?? 0) };
+}
+
+/**
+ * How Soviet Hinds attacked (US Army monograph ADA167200, 1986): low along the ground, a sharp climb to 20 to 100 m at 3 to 5 km, firing in a
+ * shallow descent, rockets from about 1,500 m and the gun from 1 km, then a sharp break down to the ground. Firing from the hover was not usual.
+ */
+const HELO_LOW_M = 22;
+const POP_UP_M = 80;
+const POP_UP_FROM_M = 2_700;
+const NOSE_OVER_M = 1_700;
+
+function popUp(pos: Vec3, aim: Vec3, prof: CasProfile): HeloCommand {
+  const d = Math.hypot(aim.x - pos.x, aim.y - pos.y);
+  if (d > POP_UP_FROM_M) return { goal: aim, speedMs: prof.attackSpeedMs, clearM: HELO_LOW_M, hug: true };
+  const z = aim.z + (d > NOSE_OVER_M ? POP_UP_M : POP_UP_M * Math.max(0.35, d / NOSE_OVER_M));
+  return { goal: { ...aim, z }, speedMs: prof.attackSpeedMs, clearM: HELO_LOW_M, hard: true };
+}
+
+/** The attack heading, within 80 degrees of the direct one, whose start the ground hides from the target while he can still see it once he has popped up. */
+function hiddenRunIn(target: Vec3, directRad: number, runInM: number, groundAt: (x: number, y: number) => number): number {
+  let best = directRad;
+  let bestCost = Infinity;
+  for (const off of [0, 20, -20, 40, -40, 60, -60, 80, -80]) {
+    const h = directRad + off * DEG;
+    const at = (d: number) => Math.max(0, groundAt(target.x - Math.sin(h) * d, target.y - Math.cos(h) * d));
+    const slope = (z: number, d: number) => (z - target.z - 3) / d;
+    let hill = -Infinity;
+    let near = -Infinity;
+    for (let d = 300; d < runInM; d += 300) {
+      const s = slope(at(d), d);
+      hill = Math.max(hill, s);
+      if (d < NOSE_OVER_M) near = Math.max(near, s);
+    }
+    const hidden = hill > slope(at(runInM) + HELO_LOW_M, runInM);
+    const blocked = near > slope(target.z + POP_UP_M, NOSE_OVER_M);
+    const cost = Math.abs(off) / 160 + (hidden ? 0 : 1) + (blocked ? 3 : 0);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = h;
+    }
+  }
+  return wrapPi(best);
+}
+
+/** Away from the threat, down into the lowest ground. */
+function lowestWayOut(pos: Vec3, awayRad: number, groundAt: (x: number, y: number) => number): number {
+  let best = awayRad;
+  let bestCost = Infinity;
+  for (const off of [0, 25, -25, 50, -50]) {
+    const h = awayRad + off * DEG;
+    const g = (d: number) => Math.max(0, groundAt(pos.x + Math.sin(h) * d, pos.y + Math.cos(h) * d));
+    const cost = g(700) + g(1_600) + Math.abs(off) * 0.4;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = h;
+    }
+  }
+  return wrapPi(best);
 }
 
 /**
@@ -298,6 +334,8 @@ export function stepAiCas(
     hostilitiesOpen: boolean;
     bombForecast?: (pos: Vec3, vel: Vec3) => { pos: Vec3; timeS: number } | null;
     threats?: AiCasThreatContext;
+    /** A helicopter's rotor, weight and share of engine power. */
+    helo?: { state: HeloState; massKg: number; engines: number };
   },
 ): AiCasStepResult {
   const noOp = (pos: Vec3, vel: Vec3): AiCasStepResult => ({
@@ -314,11 +352,27 @@ export function stepAiCas(
     return { ...noOp(pose.pos, pose.vel), ...(rtbReady ? { rtbReady: true } : {}) };
   }
 
+  // Short of fuel: home, unless he is in the middle of a run or of getting away.
+  if (ctx.threats?.fuel && (st.phase === 'search' || (st.phase === 'ingress' && ctx.threats.fuel === 'bingo'))) {
+    st.passesLeft = 0;
+    st.phase = 'search';
+    st.targetUid = null;
+    return { ...noOp(pose.pos, pose.vel), ...(st.rtbHandedOff ? {} : { rtbReady: true }) };
+  }
+
   const prof = profileFor(st);
   const opposingFaction: 'nato' | 'soviet' = ctx.team === 'red' ? 'nato' : 'soviet';
   st.phaseTimeS += ctx.dt;
   const threats = ctx.threats;
   const curHdg = Math.hypot(pose.vel.x, pose.vel.y) > 1 ? Math.atan2(pose.vel.x, pose.vel.y) : st.attackHeadingRad;
+
+  const spec = registeredAircraftSpec(st.aircraftId);
+  const flyHelo = st.role === 'gunship' && spec
+    ? (cmd: HeloCommand) => {
+      const h = ctx.helo ?? { state: (st.helo ??= newHeloState(pose.vel)), massKg: spec.mass.referenceMassKg, engines: 1 };
+      return stepHelo(h.state, rotorOf(spec), h.massKg, pose, cmd, ctx.groundAt, ctx.dt, h.engines);
+    }
+    : null;
 
   // 1. Battle-damage RTB abort: stop throwing a damaged airframe back into the teeth of SHORAD/SAMs
   if ((threats?.damageFrac ?? 0) >= 0.35 && st.passesLeft > 0) {
@@ -361,8 +415,12 @@ export function stepAiCas(
     const threatPos = st.evadeThreatPos ?? pose.pos;
     const toThreatHdg = Math.atan2(threatPos.x - pose.pos.x, threatPos.y - pose.pos.y);
     const bSign = st.breakSign ?? 1;
-    const evadeHdg = st.role === 'gunship'
-      ? wrapPi(toThreatHdg + Math.PI + bSign * 0.45)
+    if (flyHelo && (st.evadeHdg === undefined || st.phaseTimeS >= (st.evadeLookS ?? 0) || st.phaseTimeS <= ctx.dt)) {
+      st.evadeHdg = lowestWayOut(pose.pos, wrapPi(toThreatHdg + Math.PI + bSign * 0.45), ctx.groundAt);
+      st.evadeLookS = st.phaseTimeS + 3;
+    }
+    const evadeHdg = flyHelo
+      ? st.evadeHdg!
       : wrapPi(toThreatHdg + bSign * (Math.PI * 0.55));
     const ux = Math.sin(evadeHdg);
     const uy = Math.cos(evadeHdg);
@@ -375,7 +433,7 @@ export function stepAiCas(
     const evTurn = st.role === 'gunship' ? 36 : isLowStrike ? 20 : 26;
     const evZ = Math.max(gNow, g1, g2) + clearance;
     const goal: Vec3 = { x: pose.pos.x + ux * 5_000, y: pose.pos.y + uy * 5_000, z: evZ };
-    const res = steerCasFlight(pose.pos, pose.vel, goal, evSpd, evTurn, 30, 36, clearance, ctx.groundAt, ctx.dt);
+    const res = flyHelo ? flyHelo({ goal, speedMs: 90, clearM: HELO_LOW_M, hug: true, hard: true }) : steerCasFlight(st, pose.pos, pose.vel, goal, evSpd, evTurn, 30, 36, clearance, ctx.groundAt, ctx.dt);
 
     st.nextDecoyS = Math.max(0, (st.nextDecoyS ?? 0) - ctx.dt);
     let dispenseDecoy: 'chaff' | 'flare' | null = null;
@@ -396,7 +454,7 @@ export function stepAiCas(
     return {
       active: true,
       ...res,
-      power: 1.0,
+      power: flyHelo ? res.power! : 1.0,
       reheat: isLowStrike ? 0.95 : 0,
       dispenseDecoy,
       ecmActive: isLowStrike || st.evadeKind === 'radar',
@@ -424,13 +482,16 @@ export function stepAiCas(
 
     st.targetUid = best.uid;
     st.attackHeadingRad = Math.atan2(best.pos.x - pose.pos.x, best.pos.y - pose.pos.y);
+    if (st.role === 'gunship') st.attackHeadingRad = hiddenRunIn(best.pos, st.attackHeadingRad, prof.runInDistM, ctx.groundAt);
     st.phase = 'ingress';
     st.phaseTimeS = 0;
   }
 
   if (st.phase === 'egress') {
-    const egressDur = st.role === 'gunship' ? 9 : 12;
-    const breakHdg = wrapPi(st.attackHeadingRad + 0.55);
+    const egressDur = st.role === 'gunship' ? 22 : 12;
+    // A jet goes on over the target; a helicopter swings round sharply before it and is gone behind the next hill.
+    st.breakSign = st.breakSign ?? (ctx.rng.chance(0.5) ? 1 : -1);
+    const breakHdg = wrapPi(st.attackHeadingRad + (flyHelo ? st.breakSign * 2.2 : 0.55));
     const egressDist = 4_500;
     const ex = pose.pos.x + Math.sin(breakHdg) * egressDist;
     const ey = pose.pos.y + Math.cos(breakHdg) * egressDist;
@@ -439,8 +500,8 @@ export function stepAiCas(
     if (threats?.samZones && threats.samZones.length > 0) {
       egressGoal = avoidSamThreatRings(pose.pos, egressGoal, threats.samZones, ctx.groundAt, { bufferM: 2_500, headingRad: curHdg });
     }
-    const res = steerCasFlight(
-      pose.pos, pose.vel, egressGoal,
+    const res = flyHelo ? flyHelo({ goal: egressGoal, speedMs: 88, clearM: HELO_LOW_M, hug: true, hard: true }) : steerCasFlight(
+      st, pose.pos, pose.vel, egressGoal,
       prof.attackSpeedMs * 1.1, prof.maxTurnDegS * 1.25, 42, 10,
       st.role === 'gunship' ? 75 : 140, ctx.groundAt, ctx.dt,
     );
@@ -454,7 +515,7 @@ export function stepAiCas(
     return {
       active: true,
       ...res,
-      power: 1.0,
+      power: flyHelo ? res.power! : 1.0,
       reheat: 0,
       ...(rtbReady ? { rtbReady: true } : {}),
     };
@@ -470,7 +531,7 @@ export function stepAiCas(
   }
 
   if (st.phase === 'ingress') {
-    if (st.phaseTimeS > 95) {
+    if (st.phaseTimeS > (flyHelo ? 420 : 95)) {
       st.phase = 'search';
       st.phaseTimeS = 0;
       st.targetUid = null;
@@ -485,7 +546,8 @@ export function stepAiCas(
     const hdgErr = Math.abs(wrapPi(hdgToTgt - curHdg));
 
     const altReady = !(prof.bombWeaponId && ctx.bombForecast) || (pose.pos.z - Math.max(0, target.pos.z) <= prof.ingressAltM + 450);
-    if (altReady && distToTgt >= prof.releaseMaxM + 500 && distToTgt <= prof.runInDistM + 1_500 && hdgErr < 35 * DEG) {
+    const inLine = !flyHelo || Math.abs(wrapPi(hdgToTgt - st.attackHeadingRad)) < 25 * DEG;
+    if (altReady && inLine && distToTgt >= prof.releaseMaxM + 500 && distToTgt <= prof.runInDistM + 1_500 && hdgErr < 35 * DEG) {
       enterAttackRun(st, target, hdgToTgt, ctx.ground, ctx.rng);
     } else {
       const ipX = target.pos.x - ux * prof.runInDistM;
@@ -499,12 +561,12 @@ export function stepAiCas(
         if (threats?.samZones && threats.samZones.length > 0) {
           ipGoal = avoidSamThreatRings(pose.pos, ipGoal, threats.samZones, ctx.groundAt, { bufferM: 2_500, headingRad: curHdg });
         }
-        const res = steerCasFlight(
-          pose.pos, pose.vel, ipGoal,
+        const res = flyHelo ? flyHelo({ goal: ipGoal, speedMs: prof.attackSpeedMs, clearM: HELO_LOW_M, hug: true, hard: Math.abs(wrapPi(Math.atan2(ipGoal.x - pose.pos.x, ipGoal.y - pose.pos.y) - curHdg)) > 0.5 }) : steerCasFlight(
+          st, pose.pos, pose.vel, ipGoal,
           prof.attackSpeedMs * 1.05, prof.maxTurnDegS, 28, 28,
           st.role === 'gunship' ? 65 : 120, ctx.groundAt, ctx.dt,
         );
-        return { active: true, ...res, power: 0.88, reheat: 0 };
+        return { active: true, ...res, power: flyHelo ? res.power! : 0.88, reheat: 0 };
       }
     }
   }
@@ -536,7 +598,7 @@ export function stepAiCas(
         steerGoal = { x: preAim.x - uy * cross, y: preAim.y + ux * cross, z: runZ };
       }
       const res = steerCasFlight(
-        pose.pos, pose.vel, steerGoal,
+        st, pose.pos, pose.vel, steerGoal,
         prof.attackSpeedMs, prof.maxTurnDegS * 1.25, 24, 24,
         floorAgl, ctx.groundAt, ctx.dt,
       );
@@ -610,9 +672,14 @@ export function stepAiCas(
       y: target.pos.y + (st.aimOffsetY ?? 0),
       z: target.pos.z + 2,
     };
-    const floorAgl = st.role === 'gunship' ? 55 : 95;
-    const res = steerCasFlight(
-      pose.pos, pose.vel, aimGoal,
+    const floorAgl = 95;
+    const runLimitS = flyHelo ? 80 : 45;
+    // A jet holds its height until the target is near, then dives at it.
+    const farM = Math.hypot(aimGoal.x - pose.pos.x, aimGoal.y - pose.pos.y) - prof.releaseMaxM;
+    const diveGoal = farM > 0 ? { ...aimGoal, z: aimGoal.z + Math.min(prof.ingressAltM, prof.releaseMaxM * 0.2 + farM * 0.25) } : aimGoal;
+    const hdgToTgtNow = Math.atan2(target.pos.x - pose.pos.x, target.pos.y - pose.pos.y);
+    const res = flyHelo ? flyHelo(popUp(pose.pos, aimGoal, prof)) : steerCasFlight(
+      st, pose.pos, pose.vel, diveGoal,
       prof.attackSpeedMs, prof.maxTurnDegS * 1.2, 24, 38,
       floorAgl, ctx.groundAt, ctx.dt,
     );
@@ -632,7 +699,7 @@ export function stepAiCas(
     const fireShells: Shell[] = [];
     let attack: AiCasAttackReport | undefined;
 
-    if (firing && st.phaseTimeS <= 28 && slantM >= prof.releaseMinM * 0.75) {
+    if (firing && st.phaseTimeS <= runLimitS && slantM >= prof.releaseMinM * 0.75) {
       st.firingBurstS = (st.firingBurstS ?? 0) + ctx.dt;
       st.fireAccS = (st.fireAccS ?? 0) + ctx.dt;
       const hs = Math.max(1, Math.hypot(res.vel.x, res.vel.y));
@@ -684,8 +751,8 @@ export function stepAiCas(
           tracer: true,
           incendiary: true,
           by: '',
-          ...(isRocket
-            ? { rocketWarhead: { name: 'S-8 80mm Rocket', warhead: S8_ROCKET_WARHEAD, team: ctx.team } }
+          ...(isRocket && prof.rocket
+            ? { rocketWarhead: { ...prof.rocket, team: ctx.team } }
             : { groundDmg: { ...(prof.cannonDmg ?? { armour: 0.08, soft: 0.18 }), team: ctx.team } }),
         });
       }
@@ -706,7 +773,7 @@ export function stepAiCas(
     }
 
     const doneBurst = (st.firingBurstS ?? 0) >= burstDurS;
-    const overshootOrTimeout = slantM < prof.releaseMinM * 0.85 || st.phaseTimeS > 28;
+    const overshootOrTimeout = slantM < prof.releaseMinM * 0.85 || st.phaseTimeS > runLimitS;
     const winchesterNow = !hasOrdnance(st);
     if (doneBurst || overshootOrTimeout || winchesterNow) {
       st.passesLeft = winchesterNow ? 0 : Math.max(0, st.passesLeft - 1);
@@ -717,12 +784,13 @@ export function stepAiCas(
       st.cooldownS = 22 + ctx.rng.next() * 14;
       st.phase = 'egress';
       st.phaseTimeS = 0;
+      if (flyHelo) st.attackHeadingRad = hdgToTgtNow;
     }
 
     return {
       active: true,
       ...res,
-      power: firing ? 0.96 : 0.92,
+      power: flyHelo ? res.power! : firing ? 0.96 : 0.92,
       reheat: 0,
       ...(fireShells.length > 0 ? { fireShells } : {}),
       ...(attack ? { attack } : {}),

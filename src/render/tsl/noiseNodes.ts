@@ -4,7 +4,12 @@ import {
 } from 'three/tsl';
 
 /** Scalar/vec node alias derived from TSL constructors so strict TS stays clean without loosening tsconfig. */
-export type TslVal = ReturnType<typeof float>;
+/**
+ * A value in a shader: number, vector, colour or texture read. Deliberately unchecked: three.js types each exact kind separately since r188, and our
+ * helpers take whichever they are given. `tools/wgsl-check` compiles every shader, which catches what this can't.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type TslVal = any;
 
 /** Current main render-target MSAA sample count (`4` on 1080p / no-TAA, `1` on HiDPI 4K + TAA). */
 export const msaaUniforms = {

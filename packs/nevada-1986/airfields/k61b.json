@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "K61B",
+  "name": "Boulder City Municipal Airport",
+  "iata": "BLD",
+  "referencePoint": {
+    "lat": 35.947522,
+    "lon": -114.861436,
+    "elevationM": 651.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "09/27",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1464,
+      "ends": [
+        {
+          "id": "09",
+          "lat": 35.947469,
+          "lon": -114.869047,
+          "xM": 14909.7,
+          "yM": -32014.0,
+          "elevationM": 643.0
+        },
+        {
+          "id": "27",
+          "lat": 35.945247,
+          "lon": -114.853051,
+          "xM": 16353.4,
+          "yM": -32258.0,
+          "elevationM": 652.2
+        }
+      ]
+    },
+    {
+      "id": "15/33",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1170,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 35.953791,
+          "lon": -114.863456,
+          "xM": 15413.0,
+          "yM": -31311.7,
+          "elevationM": 670.7
+        },
+        {
+          "id": "33",
+          "lat": 35.943583,
+          "lon": -114.860189,
+          "xM": 15709.7,
+          "yM": -32443.8,
+          "elevationM": 638.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

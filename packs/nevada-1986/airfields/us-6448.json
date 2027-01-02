@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6448",
+  "name": "Penoyer Farms Airport",
+  "referencePoint": {
+    "lat": 37.655171,
+    "lon": -115.78605,
+    "elevationM": 1460.9
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1172,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 37.650156,
+          "lon": -115.788131,
+          "xM": -66530.1,
+          "yM": 157188.8,
+          "elevationM": 1463.0
+        },
+        {
+          "id": "19",
+          "lat": 37.660186,
+          "lon": -115.78397,
+          "xM": -66154.1,
+          "yM": 158299.0,
+          "elevationM": 1458.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

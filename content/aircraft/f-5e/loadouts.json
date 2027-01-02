@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "stations": [
+    {
+      "id": "rail-l",
+      "name": "Left wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -0.9,
+        -4.05,
+        0.1
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    },
+    {
+      "id": "rail-r",
+      "name": "Right wingtip rail",
+      "kind": "wingtip",
+      "posM": [
+        -0.9,
+        4.05,
+        0.1
+      ],
+      "maxKg": 120,
+      "pylonMassKg": 0,
+      "pylonDragAreaM2": 0
+    }
+  ],
+  "loadouts": [
+    {
+      "id": "cap",
+      "name": "Aggressor",
+      "blurb": "Two Sidewinders on the wingtips and two 20 mm guns.",
+      "stores": [
+        {
+          "station": "rail-l",
+          "weapon": "aim-9l"
+        },
+        {
+          "station": "rail-r",
+          "weapon": "aim-9l"
+        }
+      ]
+    },
+    {
+      "id": "clean",
+      "name": "Clean",
+      "blurb": "Guns only.",
+      "stores": []
+    }
+  ],
+  "provenance": [
+    {
+      "fields": [
+        "stations.*",
+        "loadouts.*"
+      ],
+      "status": "estimated",
+      "note": "Wingtip rails as on the real aircraft, places from its published span. Two Sidewinders and the guns, as the Nellis Aggressors flew."
+    }
+  ]
+}

@@ -11,7 +11,7 @@
     "spanM": 0.51,
     "carriageDragAreaM2": 0.042,
     "rcsM2": 0.05,
-    "drawing": "aim-9l"
+    "drawing": "sidewinder"
   },
   "carriage": { "stations": ["pylon", "wingtip"], "launcherMassKg": 16, "launcherDragAreaM2": 0.009 },
   "seeker": {
@@ -50,6 +50,10 @@
     "sprayHalfAngleDeg": 20
   },
   "fuze": { "type": "proximity-ir", "armingS": 0.45, "proximityM": 7.5 },
+  "labels": {"tag": "R-73", "call": "R-73"},
+  "side": "soviet",
+  "ai": {"shot": {"rearRangeM": 6800, "frontReheatRangeM": 5200, "frontDryRangeM": 3800, "maxOffNoseDeg": 34}},
+  "looks": {"model": "r-73.glb", "motor": "light-smoky"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
@@ -61,6 +65,7 @@
       "status": "estimated",
       "note": "Lethal inside 6-8 km with 45 deg off-boresight gimbal and 32 G TVC turns, but short 3.8 s boost bleeds energy quickly in a tail chase against a Mach 1.1+ TSR-2 running away; 1.25 decoy rejection means cutting reheat + flares gives a realistic escape chance."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

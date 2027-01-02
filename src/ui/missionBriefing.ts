@@ -1,8 +1,8 @@
 import {
   applyDmpiToMission, buildStrategicForecast, buildStrikePackage, computeSovietCapZones, formatTotOffset,
   friendlyNatoAirfields, listDmpiCandidatesAt, QUICK_COMBAT_FRONT_X_M, isQuickCombatMissionId,
-  squadronCanFlyWingman, theaterPackById, type CampaignState, type DmpiCandidate, type GeneratedMission,
-  type PackageEditOverrides, type StrikePackagePlan, 
+  sequelOf, squadronCanFlyWingman, theaterPackById, type CampaignState, type DmpiCandidate, type GeneratedMission,
+  type PackageEditOverrides, type StrikePackagePlan,
   missionTask, natoPosition,
 } from '../campaign/engine';
 import type { WorldMapVectors } from '../world/loadWorld';
@@ -28,7 +28,7 @@ import { createLoadoutMakerWidget } from './loadoutMaker';
 import { drawRouteProfileCanvas } from './routeProfileCanvas';
 import { createWeatherBriefingCard } from './weatherBriefingCard';
 import {
-  DEFAULT_MAP_LAYERS, DEFAULT_VIEWPORT, canvasToWorld, clampViewport, drawCampaignStrategicMap,
+  DEFAULT_MAP_LAYERS, canvasToWorld, clampViewport, drawCampaignStrategicMap,
   fitViewportToWaypoints, theaterBoundsForPack, worldToCanvas, zoomViewport,
   type MapLayerOptions, type MapViewport,
 } from './theaterMap';
@@ -36,7 +36,7 @@ import {
 // Dedicated full-screen 1986 RAF / NATO Mission Briefing Room with Interactive Tactical Theater Map
 // & Drag-and-Drop Flight-Plan Waypoint Planner + Post-Sortie Narrative Debrief.
 
-export type BriefingResult = 'launch' | 'launch-ip' | 'back' | 'new-campaign' | 'deploy-oslo';
+export type BriefingResult = 'launch' | 'launch-ip' | 'back' | 'new-campaign' | 'deploy-next';
 
 export interface BriefingOutcome {
   action: BriefingResult;
@@ -138,7 +138,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const { campaign: c, mission: m, choice, loadout, weaponsList } = opts;
   const acName = opts.aircraftName ?? AIRCRAFT_CHOICES.find((a) => a.id === choice.aircraft)?.name ?? choice.aircraft;
   const skinName = choice.skin ? AIRCRAFT_SKINS[choice.aircraft]?.find((s) => s.id === choice.skin)?.name : undefined;
-  const callsign = (registeredAircraftSpec(choice.aircraft)?.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase();
+  const callsign = (registeredAircraftSpec(choice.aircraft)?.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase().replace(/^VULCAN/, theaterPackById(c.packId).forces.strikePackage.roles.strike.callsignPrefix);
   const acLabel = skinName ? `${acName} · ${skinName}` : acName;
   const d = buildBriefingDossier(c, m, acName);
   // The combat quick start borrows this room but has no campaign behind it: no turns, no forecast, no depot.
@@ -148,9 +148,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const packBounds = theaterBoundsForPack(pack.id);
   const homeAf = airfieldById(m.homeAirfield) ?? {
     id: pack.homeBase,
-    name: pack.isIceland ? 'Keflavik' : 'Gardermoen',
-    x: pack.isIceland ? -886 : 27_000,
-    y: pack.isIceland ? 1 : 33_210,
+    ...pack.forces.airfields[pack.homeBase]!,
   };
   const friendlyAfs = friendlyNatoAirfields(c);
 
@@ -201,7 +199,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const voiceBriefBtn = el('button', {
     type: 'button',
     class: 'mpill',
-    title: 'Filter voice radio traffic: All (ATC + ambient chatter + combat), Essential Only (combat/urgent only), or Muted',
+    title: 'Filter voice radio traffic: All (ATC + ambient chatter + combat), Essential Only (urgent calls and the headings from the navigator), or Muted',
   }, voiceTrafficLabel(briefVoiceMode)) as HTMLButtonElement;
   const syncVoiceBriefBtn = (): void => {
     voiceBriefBtn.textContent = briefVoiceMode === 'all'
@@ -295,7 +293,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
       ['default', 'Standard'],
       ['direct', 'Direct'],
       ['north-flank', 'North Flank'],
-      ['south-coast', 'South Coast'],
+      ['south-coast', theaterPackById(c.packId).desert ? 'South Flank' : 'South Coast'],
     ] as const
   ).map(([id, label]) => ({
     id,
@@ -831,7 +829,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
           el('strong', {}, briefForecast.squadron.nextResupplyHours === null ? 'NO MORE COMING' : `RESUPPLY ~${briefForecast.squadron.nextResupplyHours}h`))
       : null);
 
-  const homeLabel = pack.isIceland ? 'Keflavík' : 'Gardermoen';
+  const homeLabel = pack.words.homeName;
   const departLabel = m.kind === 'EVACUATION'
     ? `${homeLabel} Runway (Forced Evac Takeoff)`
     : choice.start === 'ip'
@@ -1065,8 +1063,9 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
 
   // ---- Footer Buttons ----
   const backBtn = el('button', { type: 'button', class: 'card brief-btn' }, quick ? '← Back to Start Screen' : '← Back to Command Map');
-  const deployOsloBtn = !quick && c.status === 'victory' && pack.id === 'iceland-1986'
-    ? el('button', { type: 'button', class: 'fly', style: 'background:#1e6f43;border-color:#7dff8e;' }, 'Deploy to Norway — Battle of Oslo →')
+  const sequel = !quick && c.status === 'victory' ? sequelOf(pack.id) : null;
+  const deployBtn = sequel
+    ? el('button', { type: 'button', class: 'fly', style: 'background:#1e6f43;border-color:#7dff8e;' }, `Deploy to ${sequel.words.country} — ${sequel.operation} →`)
     : null;
   const resetBtn = c.status !== 'active'
     ? el('button', { type: 'button', class: 'card brief-btn' }, 'Start New Campaign (Day 1)')
@@ -1077,7 +1076,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
   const launchBtn = el('button', { type: 'button', class: 'fly' }, 'Launch Sortie') as HTMLButtonElement;
   const updateLaunchButtonLabel = (): void => {
     launchBtn.textContent = m.kind === 'EVACUATION'
-      ? `Take Off West to ${pack.isIceland ? 'Greenland' : 'Bergen'}`
+      ? `Take Off West to ${pack.words.evacuateTo}`
       : choice.start === 'ip'
         ? 'Launch In-Flight Near Objective'
         : c.status === 'victory'
@@ -1090,7 +1089,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
               ? 'Launch Overflight Recon'
               : 'Launch Sortie';
   };
-  const btnWrap = el('div', { class: 'brief-actions' }, backBtn, resetBtn, deployOsloBtn, launchIpBtn, launchBtn);
+  const btnWrap = el('div', { class: 'brief-actions' }, backBtn, resetBtn, deployBtn, launchIpBtn, launchBtn);
   const summary = el('div', { class: 'summary' },
     `${acLabel} · ${activeLoadoutLabel} · ${departLabel} · ${realismDesc}`);
   const footer = el('footer', {}, summary, btnWrap);
@@ -1192,7 +1191,7 @@ export function showMissionBriefing(opts: MissionBriefingOptions): Promise<Brief
     };
     window.addEventListener('keydown', onKey);
     backBtn.addEventListener('click', () => finish('back'));
-    deployOsloBtn?.addEventListener('click', () => finish('deploy-oslo'));
+    deployBtn?.addEventListener('click', () => finish('deploy-next'));
     resetBtn?.addEventListener('click', () => finish('new-campaign'));
     launchIpBtn?.addEventListener('click', () => finish('launch-ip'));
     launchBtn.addEventListener('click', () => finish('launch'));

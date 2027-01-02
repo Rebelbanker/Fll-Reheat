@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../../content/schemas/campaign.schema.json",
+  "basedOn": "iceland-1986",
+  "words": null,
+  "story": null,
+  "name": "Operation Push East",
+  "shortName": "Example: NATO attacks",
+  "subtitle": "RAF No. 617 Sqn Detachment · NAS Keflavík (BIKF)",
+  "blurb": "The Soviets hold the east. NATO drives along the south coast to throw them out, and you open the road.",
+  "date": "1986-04-10",
+  "evacuation": null
+}

@@ -4,7 +4,7 @@ import type { Airfield } from '../data/airfieldLoader';
 import type { TargetSpec } from '../data/targetLoader';
 import { CHOICE_PARAMS, DEFAULT_AIRFIELD, placeById, type LoadoutCard, type MissionChoice, type TargetCard } from '../mission/mission';
 import { resolveLoadout, storesEffect, tasFromKias, type AircraftSpec, type WeaponSpec } from '../sim';
-import type { GeneratedMission } from '../campaign/engine';
+import { theaterPackById, type GeneratedMission } from '../campaign/engine';
 import type { WorldInfo } from '../ui/missionScreen';
 import type { LoadedWorld } from '../world/loadWorld';
 
@@ -126,7 +126,7 @@ export function resolveAirStartPlace(
     };
   }
   if (mission.start === 'air') {
-    if (mission.pack && mission.pack !== 'iceland-1986') {
+    if (mission.pack && !theaterPackById(mission.pack).isIceland) {
       return {
         id: homeAirfield.id ?? 'airfield',
         name: homeAirfield.name ?? 'Selected Airfield',

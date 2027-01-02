@@ -2,10 +2,12 @@ import { BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, RedFormat,
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { attribute, cameraPosition, float, max, mix, normalLocal, positionLocal, smoothstep, texture, uv, vec3 } from 'three/tsl';
 import { SNOW_SKY_GAIN, SNOW_SUN_GAIN } from './tsl/snowLight';
+import { desertTone } from './groundDetail';
 import type { TslVal } from './tsl/noiseNodes';
 import type { WorldGrid } from '../world/grid';
 import { SHORE_OFFSET, SHORE_POSTS, decodeShore } from '../world/shore';
 import { applyPlanetCurvatureLocalNode } from './tsl/atmosphereNodes';
+import { dropAfterFirstDraw, dropAfterUpload } from './gpuOnly';
 
 // The far ring: the whole country beyond the level 3 tiles, out to the horizon, as ONE mesh and ONE draw call.
 //
@@ -187,22 +189,24 @@ export function buildFarRingGeometry(grid: WorldGrid, height: (x: number, y: num
 
 export class FarRing {
   readonly mesh: Mesh;
-  private geo: FarRingGeometry;
+  /** What is still needed once the chip has the posts: which triangles belong to which tile. */
+  private geo: Pick<FarRingGeometry, 'ranges' | 'tileIndices'>;
   /** Tiles drawn now and the level each is drawn at. */
   private shown = new Map<number, number>();
   private atlasStarted = false;
 
   /** `snowline` is the terrain's snow line uniform (metres where snow half covers the ground), so the far land is as white as the near. */
-  constructor(private grid: WorldGrid, private height: (x: number, y: number) => number, private overview: Map<number, Uint8Array>, snowline?: TslVal, private shore: Map<number, Uint8Array> = new Map()) {
-    this.geo = buildFarRingGeometry(grid, height, new Set(shore.keys()));
+  constructor(private grid: WorldGrid, private height: (x: number, y: number) => number, private overview: Map<number, Uint8Array>, snowline?: TslVal, private shore: Map<number, Uint8Array> = new Map(), desert = false) {
+    const geo = buildFarRingGeometry(grid, height, new Set(shore.keys()));
+    this.geo = { ranges: geo.ranges, tileIndices: geo.tileIndices };
     const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(this.geo.positions, 3));
-    g.setAttribute('normal', new BufferAttribute(this.geo.normals, 3));
-    g.setAttribute('uv', new BufferAttribute(this.geo.uvs, 2));
+    g.setAttribute('position', new BufferAttribute(geo.positions, 3));
+    g.setAttribute('normal', new BufferAttribute(geo.normals, 3));
+    g.setAttribute('uv', new BufferAttribute(geo.uvs, 2));
     // The true ground height for the snow line: positionLocal in the colour step already has the planet-curvature drop in it (hundreds of metres
     // far out), which put all far land below the snow line.
-    g.setAttribute('aGroundH', new BufferAttribute(this.geo.heights, 1));
-    g.setAttribute('aCoastUv', new BufferAttribute(this.geo.coastUvs, 2));
+    g.setAttribute('aGroundH', new BufferAttribute(geo.heights, 1));
+    g.setAttribute('aCoastUv', new BufferAttribute(geo.coastUvs, 2));
     g.setIndex(new BufferAttribute(new Uint32Array(0), 1));
     // The coast atlas: every tile's shoreline distance map shrunk to COAST_PX a side. Inland tiles stay 'land' (byte = the offset + 30 m inland).
     const cw = grid.nx * COAST_PX;
@@ -238,7 +242,7 @@ export class FarRing {
     const material = new MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
     // The photos are summer pictures; the tile terrain lays snow over them above the snow line, so the ring does too (a plain version:
     // by height, shed on steep slopes), or the far land would turn green-brown where it meets the white near land.
-    const photoCol = texture(tex, uv()).rgb;
+    const photoCol = desert ? desertTone(texture(tex, uv()).rgb as unknown as TslVal) : texture(tex, uv()).rgb;
     const line = snowline ? float(snowline) : float(715.0);
     // Snow cover: by height around the line, plus a floor on gentle ground when the line is low (March: 68 m), where the near lowland is mostly
     // snow-covered too, so the far flats do not turn dark grey-blue beside it.
@@ -270,6 +274,7 @@ export class FarRing {
     this.mesh.receiveShadow = false;
     this.mesh.visible = false;
     this.mesh.name = 'farRing';
+    dropAfterFirstDraw(this.mesh, ['position', 'normal', 'uv', 'aGroundH', 'aCoastUv']); // 25 MB
   }
 
   private coast: { data: Uint8Array; tex: DataTexture };
@@ -359,7 +364,12 @@ export class FarRing {
       }));
       (globalThis as Record<string, unknown>).__coastDone = i + 16;
       // The whole atlas is uploaded again on each update (22 MB), so only every 48 tiles and at the end.
-      if ((i + 16) % 48 === 0 || i + 16 >= keys.length) tex.needsUpdate = true;
+      const last = i + 16 >= keys.length;
+      if (last) {
+        dropAfterUpload(tex);
+        this.coast.data = new Uint8Array(0);
+      }
+      if ((i + 16) % 48 === 0 || last) tex.needsUpdate = true;
       await new Promise((r) => setTimeout(r, 0)); // a few tiles a turn, so the main thread keeps drawing
     }
   }

@@ -32,6 +32,9 @@ export class DamageView {
   /** Where each hurt part last gave something off, and when: the trail is laid along the line between there and where it is now. */
   private readonly trails = new Map<string, { t: number; p: Vector3 }>();
 
+  /** Fires are drawn as strips (airFires.ts), not with puffs. */
+  strips = false;
+
   constructor(private readonly em: Emitters) {}
 
   /**
@@ -43,7 +46,7 @@ export class DamageView {
     for (const part of spec.parts) {
       const level = partLevel(st, part.id);
       const what = emitsFrom(part, level);
-      if (what === 'none') continue;
+      if (what === 'none' || (what === 'fire' && this.strips)) continue;
       const key = `${owner}:${part.id}`;
       const style = what === 'fire' ? FIRE : what === 'vapour' ? VAPOUR : SMOKE[level === 'ok' ? 'light' : level]!;
       const p = anchor(part, this.tmp);

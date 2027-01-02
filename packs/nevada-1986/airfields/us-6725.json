@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6725",
+  "name": "Cherry Canyon Airport",
+  "referencePoint": {
+    "lat": 38.119787,
+    "lon": -115.528668,
+    "elevationM": 1755.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 858,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 38.121514,
+          "lon": -115.533043,
+          "xM": -43741.1,
+          "yM": 209359.4,
+          "elevationM": 1766.1
+        },
+        {
+          "id": "28",
+          "lat": 38.11806,
+          "lon": -115.524292,
+          "xM": -42975.7,
+          "yM": 208972.0,
+          "elevationM": 1745.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

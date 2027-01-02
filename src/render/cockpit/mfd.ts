@@ -5,7 +5,7 @@ import { SKY_LIGHT } from '../sky';
 import { DEG, clamp, estimateOptimalCruiseBurn, stormScope, type AirborneRadar, type AircraftSpec, type BomberStatus, type DlzZone, type PackageTotSnapshot, type RwrSystem, type SimState, type StormField, type WsoDirector } from '../../sim';
 import {
   FT, KT, NM, bearingTo, compass3, enduranceMin, engineReadout, flightPathMarker, groundTrack, headingDelta, mapHeights, radarAltitudeFt,
-  terrainProfile, tfrDemand, tfrRadarProfile,
+  tfrDemand, tfrRadarProfile,
 } from '../../cockpit/avionics';
 import { CRT_BG, CRT_DIM, CRT_GREEN, boxedText, crtFinish, font, glow, glowOff, line, text } from './draw';
 
@@ -1918,7 +1918,7 @@ export class Mfd {
           : fallbackItem
             ? (fallbackItem.kind === 'pod' ? 'POD' : `×${fallbackItem.count - fallbackItem.inBay}`)
             : '---';
-      const active = Boolean(mer && mer.count > 0 && b?.agMissile?.id === 'agm-65d') || Boolean(fallbackItem?.selected);
+      const active = Boolean(mer && mer.count > 0 && b?.agMissile?.id === mer.weaponId) || Boolean(fallbackItem?.selected);
       const col = isInop ? colRed : active ? colAmb : (mer && mer.count > 0) || fallbackItem ? colGrn : this.ink(0.42);
       const bw = 54;
       const bh = 44;

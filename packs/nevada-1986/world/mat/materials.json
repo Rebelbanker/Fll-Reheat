@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "size": 1024,
+  "layers": [
+    {
+      "layer": "basalt",
+      "id": "desert-basalt (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "basalt_a.ktx2",
+      "b": "basalt_b.ktx2",
+      "aJs": "basalt_a.js",
+      "bJs": "basalt_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "black-sand",
+      "id": "desert-black-sand (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "black-sand_a.ktx2",
+      "b": "black-sand_b.ktx2",
+      "aJs": "black-sand_a.js",
+      "bJs": "black-sand_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "cliff",
+      "id": "desert-cliff (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "cliff_a.ktx2",
+      "b": "cliff_b.ktx2",
+      "aJs": "cliff_a.js",
+      "bJs": "cliff_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "farmland",
+      "id": "desert-farmland (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "farmland_a.ktx2",
+      "b": "farmland_b.ktx2",
+      "aJs": "farmland_a.js",
+      "bJs": "farmland_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "grass",
+      "id": "desert-grass (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "grass_a.ktx2",
+      "b": "grass_b.ktx2",
+      "aJs": "grass_a.js",
+      "bJs": "grass_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "gravel",
+      "id": "desert-gravel (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "gravel_a.ktx2",
+      "b": "gravel_b.ktx2",
+      "aJs": "gravel_a.js",
+      "bJs": "gravel_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "heath",
+      "id": "desert-heath (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "heath_a.ktx2",
+      "b": "heath_b.ktx2",
+      "aJs": "heath_a.js",
+      "bJs": "heath_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "ice",
+      "id": "acg-snow006",
+      "a": "ice_a.ktx2",
+      "b": "ice_b.ktx2",
+      "aJs": "ice_a.js",
+      "bJs": "ice_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "moss-lava",
+      "id": "desert-moss-lava (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "moss-lava_a.ktx2",
+      "b": "moss-lava_b.ktx2",
+      "aJs": "moss-lava_a.js",
+      "bJs": "moss-lava_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "pahoehoe",
+      "id": "desert-pahoehoe (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "pahoehoe_a.ktx2",
+      "b": "pahoehoe_b.ktx2",
+      "aJs": "pahoehoe_a.js",
+      "bJs": "pahoehoe_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "snow",
+      "id": "acg-snow010a",
+      "a": "snow_a.ktx2",
+      "b": "snow_b.ktx2",
+      "aJs": "snow_a.js",
+      "bJs": "snow_b.js",
+      "licence": "CC0-1.0"
+    },
+    {
+      "layer": "wetland",
+      "id": "desert-wetland (from the CC0 ambientCG photos, tools/assets/desert_materials.py)",
+      "a": "wetland_a.ktx2",
+      "b": "wetland_b.ktx2",
+      "aJs": "wetland_a.js",
+      "bJs": "wetland_b.js",
+      "licence": "CC0-1.0"
+    }
+  ]
+}

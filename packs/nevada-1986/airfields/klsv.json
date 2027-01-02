@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "KLSV",
+  "name": "Nellis Air Force Base",
+  "iata": "LSV",
+  "referencePoint": {
+    "lat": 36.236151,
+    "lon": -115.034295,
+    "elevationM": 563.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03R/21L",
+      "widthM": 46,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 3081,
+      "ends": [
+        {
+          "id": "03R",
+          "lat": 36.224739,
+          "lon": -115.044388,
+          "xM": -907.0,
+          "yM": -1260.6,
+          "elevationM": 555.5
+        },
+        {
+          "id": "21L",
+          "lat": 36.245608,
+          "lon": -115.021786,
+          "xM": 1124.8,
+          "yM": 1055.1,
+          "elevationM": 568.7
+        }
+      ]
+    },
+    {
+      "id": "03L/21R",
+      "widthM": 61,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 3076,
+      "ends": [
+        {
+          "id": "03L",
+          "lat": 36.226714,
+          "lon": -115.046793,
+          "xM": -1123.2,
+          "yM": -1041.4,
+          "elevationM": 558.3
+        },
+        {
+          "id": "21R",
+          "lat": 36.247539,
+          "lon": -115.024209,
+          "xM": 907.0,
+          "yM": 1269.4,
+          "elevationM": 570.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

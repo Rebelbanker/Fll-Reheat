@@ -55,6 +55,10 @@
     "sprayHalfAngleDeg": 24
   },
   "fuze": { "type": "proximity-rf", "armingS": 2.0, "proximityM": 15 },
+  "labels": {"tag": "R-33", "call": "R-33"},
+  "side": "soviet",
+  "ai": {"shot": {"baseMaxRangeM": 42000, "minRangeM": 8000, "blindMinRangeM": 10000}},
+  "looks": {"model": "r-33.glb", "motor": "heavy"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
@@ -66,6 +70,7 @@
       "status": "estimated",
       "note": "Realistic 1980s combat envelope (~45-65 km high-alt vs brochure 120 km): Mach 4+ sprint with a strict 8 G maneuvering ceiling — deadly against high, straight-flying bombers or unwary cruisers, but defeated by a 5 G break turn, beaming notch, Sky Shadow ECM, or dropping to 200 ft TFR."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

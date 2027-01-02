@@ -1,10 +1,12 @@
 import type { Rng } from '../sim';
-import { AIRHEAD_TYPES, stationAircraft } from './airheadAircraft';
+import { airheadTypes, isGuest, stationAircraft } from './airheadAircraft';
 import { difficultyById } from './theater';
 import {
-  formatCampaignClock, formatCampaignClockForState, isKievAlive, liveCount,
+  formatCampaignClock, formatCampaignClockForState, isKievAlive,
 } from './state';
+import { fighterProgramme, type FighterJobKind } from './fighterTasking';
 import { kievJetsUp } from './sovietReaction';
+import { flySquadronSortie } from './squadronStrike';
 import { theaterPackById } from './theaterPacks';
 import type { AirfieldStatus, CampaignState, GeneratedMission, SovietAirTypeId } from './types';
 
@@ -71,6 +73,7 @@ const AIRCRAFT_DISPLAY: Record<string, string> = {
   'mig-29': 'MiG-29 Fulcrum-A',
   'su-27s': 'Su-27S Flanker-B',
   'mig-31': 'MiG-31 Foxhound',
+  'f-5e': 'F-5E Tiger II',
 };
 
 export function aircraftLabelOf(id: string): string {
@@ -93,7 +96,7 @@ function windowStr(startHourOffset: number, minStart: number, minEnd: number): s
 export function selectSovietQraTypeForAirhead(
   af: AirfieldStatus,
   avail: Readonly<Record<string, number>>,
-  siegeBaseId = 'BIAR',
+  siegeBaseId: string,
 ): SovietAirTypeId | null {
   if (af.owner !== 'soviet' || !af.operational) return null;
   if (af.airheadStage !== 'fighter-ops' && af.airheadStage !== 'supplying') return null;
@@ -102,18 +105,13 @@ export function selectSovietQraTypeForAirhead(
   if (af.airheadStage === 'fighter-ops' && (avail['mig-31'] ?? 0) >= 2) return 'mig-31';
   if (af.airheadStage === 'fighter-ops' && (avail['su-27s'] ?? 0) >= 2) return 'su-27s';
   if ((avail['mig-23mld'] ?? 0) >= 2) return 'mig-23mld';
+  if (af.airheadStage === 'fighter-ops') return Object.keys(avail).find((id) => isGuest(id) && avail[id]! >= 2) ?? null;
   return null;
 }
 
-/** The alert pair of each open airfield, from the fighters stationed there. */
-export function sovietAlertPairs(c: CampaignState): Array<{ airfieldId: string; aircraftId: SovietAirTypeId }> {
-  const siegeBase = theaterPackById(c.packId).siegeBase;
-  const stationed = stationAircraft(c);
-  return c.airfields.flatMap((af) => {
-    const aircraftId = selectSovietQraTypeForAirhead(af, stationed.get(af.id) ?? {}, siegeBase);
-    return aircraftId ? [{ airfieldId: af.id, aircraftId }] : [];
-  });
-}
+export const sovietAlertCallsign = (id: string): string => (id === 'mig-31' ? 'FOXTROT QRA' : id === 'su-27s' ? 'FLANKER QRA' : id === 'mig-23mld' ? 'FLOGGER QRA' : isGuest(id) ? 'BANDIT QRA' : 'FULCRUM QRA');
+
+const PATROL_ROLE: Readonly<Record<FighterJobKind, string>> = { guard: 'AREA CAP', landing: 'LANDING CAP', airlift: 'AIRLIFT CAP', strike: 'STRIKE COVER', column: 'COLUMN CAP' };
 
 /** Transports that stand on a captured airfield, by the stage it is in. */
 const UNLOADING: Partial<Record<AirfieldStatus['airheadStage'], readonly SovietAirTypeId[]>> = {
@@ -228,7 +226,7 @@ export function buildTheaterAto(
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 180),
       status: 'airborne',
-      targetSummary: pack.isIceland ? '57th FIS Western GIUK Barrier CAP' : '331 Sqn / F-15C Gardermoen Barrier CAP',
+      targetSummary: pack.words.barrierCap,
     });
   } else if (remLightnings >= 2) {
     remLightnings -= 2;
@@ -243,7 +241,7 @@ export function buildTheaterAto(
       baseId: home,
       windowLabel: windowStr(c.elapsedHours, 0, 150),
       status: 'airborne',
-      targetSummary: `${pack.isIceland ? 'Western' : 'Northern'} approach defensive CAP`,
+      targetSummary: pack.words.approachCap,
     });
   }
   if (e3a > 0) {
@@ -258,7 +256,7 @@ export function buildTheaterAto(
       baseId: pack.awacsOrbitBase,
       windowLabel: windowStr(c.elapsedHours, 0, 180),
       status: 'airborne',
-      targetSummary: pack.isIceland ? 'Greenland-staged GIUK radar surveillance & fighter control' : 'Bodø/Sola-staged Skagerrak radar surveillance & fighter control',
+      targetSummary: pack.words.awacsTask,
     });
   }
   if (bikfOpen && c141 > 0) {
@@ -310,7 +308,7 @@ export function buildTheaterAto(
   // ---- 2. SOVIET 3-HOUR ATO & EXACT 1-TO-1 RAMP INVENTORY ----
   const sovPool: Record<string, number> = {};
   for (const [id, entry] of Object.entries(c.sovietAir)) {
-    sovPool[id] = Math.max(0, Math.floor(entry.available));
+    sovPool[id] = Math.max(0, Math.floor(entry?.available ?? 0));
   }
   const airborneSovietBudgets: Record<string, number> = {};
   const takeAirborne = (id: string, wanted: number): number => {
@@ -336,7 +334,7 @@ export function buildTheaterAto(
       baseId: 'KOLA',
       windowLabel: windowStr(c.elapsedHours, 0, 165),
       status: 'airborne',
-      targetSummary: 'GIUK naval targeting & maritime patrol',
+      targetSummary: `${pack.words.patrolSea} naval targeting & maritime patrol`,
     });
   }
   if (c.hostilitiesOpen) {
@@ -369,11 +367,11 @@ export function buildTheaterAto(
         baseId: 'KOLA',
         windowLabel: windowStr(c.elapsedHours, 15, 145),
         status: 'airborne',
-        targetSummary: 'Barrage radar jamming screen over East Iceland',
+        targetSummary: `Barrage radar jamming screen over ${pack.words.coverArea}`,
       });
     }
-    const biarOps = c.airfields.some((a) => a.id === 'BIAR' && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops');
-    if (c.phase >= 2 || biarOps) {
+    const siegeBaseOps = c.airfields.some((a) => a.id === pack.siegeBase && a.owner === 'soviet' && a.operational && a.airheadStage === 'fighter-ops');
+    if (c.phase >= 2 || siegeBaseOps) {
       const a50N = takeAirborne('a-50', 1);
       if (a50N > 0) {
         sovietFlights.push({
@@ -444,30 +442,46 @@ export function buildTheaterAto(
     return n;
   };
   if (c.hostilitiesOpen && opAirheads.length > 0) {
-    // 1. The alert pairs come first.
-    for (const { airfieldId, aircraftId: qraType } of sovietAlertPairs(c)) {
+    // 1. The fighters: who sits ready, and who is up over what.
+    const programme = fighterProgramme(c);
+    for (const { airfieldId, aircraftId: qraType, laterS } of programme.alert) {
       const here = stationed.get(airfieldId)!;
       here[qraType] = here[qraType]! - 2;
       sovietFlights.push({
-        id: `ato-t${c.turn}-red-qra-${airfieldId.toLowerCase()}`,
+        id: `ato-t${c.turn}-red-qra-${airfieldId.toLowerCase()}${laterS > 0 ? '-2' : ''}`,
         side: 'soviet',
         role: 'QRA',
-        callsign: qraType === 'mig-31' ? 'FOXTROT QRA' : qraType === 'su-27s' ? 'FLANKER QRA' : 'FULCRUM QRA',
+        callsign: sovietAlertCallsign(qraType),
         aircraftId: qraType,
         aircraftLabel: aircraftLabelOf(qraType),
         count: 2,
         baseId: airfieldId,
         windowLabel: windowStr(c.elapsedHours, 0, 180),
         status: 'qra-alert',
-        targetSummary: `Parked on ${airfieldId} alert apron (scrambles on IADS radar track)`,
+        targetSummary: `On the ground at ${airfieldId}; takes off when radar or the troops report somebody`,
+      });
+    }
+    for (const p of programme.patrols) {
+      const here = stationed.get(p.airfieldId)!;
+      here[p.aircraftId] = here[p.aircraftId]! - 2;
+      airborneSovietBudgets[p.aircraftId] = (airborneSovietBudgets[p.aircraftId] ?? 0) + 2;
+      sovietFlights.push({
+        id: `ato-t${c.turn}-red-cap-${p.job}-${p.airfieldId.toLowerCase()}-${p.aircraftId}-${sovietFlights.length}`,
+        side: 'soviet',
+        role: PATROL_ROLE[p.job],
+        callsign: `${p.aircraftId.toUpperCase()} 1-2`,
+        aircraftId: p.aircraftId,
+        aircraftLabel: aircraftLabelOf(p.aircraftId),
+        count: 2,
+        baseId: p.airfieldId,
+        windowLabel: windowStr(c.elapsedHours, 0, 150),
+        status: 'airborne',
+        targetSummary: `Covers ${p.what}`,
       });
     }
 
     // 2. Allocate airborne VTA & tactical sorties (strictly ~35-45% sortie rate)
     const anyStage = opAirheads.some((a) => a.airheadStage === 'supplying' || a.airheadStage === 'fighter-ops');
-    const anyFighterOps = opAirheads.some((a) => a.airheadStage === 'fighter-ops');
-    const siegeFighterOps = opAirheads.some((a) => a.id === pack.siegeBase && a.airheadStage === 'fighter-ops');
-
     const vtaIl = takeAirborne('il-76md', 1);
     if (vtaIl > 0) {
       sovietFlights.push({
@@ -552,73 +566,6 @@ export function buildTheaterAto(
       }
     }
 
-    if (anyStage && !anyFighterOps) {
-      const mig23N = takeStationed('mig-23mld', 2);
-      if (mig23N > 0) {
-        sovietFlights.push({
-          id: `ato-t${c.turn}-red-mig23`,
-          side: 'soviet',
-          role: 'FERRY CAP',
-          callsign: 'FLOGGER 1-2',
-          aircraftId: 'mig-23mld',
-          aircraftLabel: aircraftLabelOf('mig-23mld'),
-          count: mig23N,
-          baseId: opAirheads[0]!.id,
-          windowLabel: windowStr(c.elapsedHours, 0, 140),
-          status: 'airborne',
-          targetSummary: 'Forward airhead CAP umbrella',
-        });
-      }
-    } else if (anyFighterOps) {
-      const mig29N = takeStationed('mig-29', 2);
-      if (mig29N > 0) {
-        sovietFlights.push({
-          id: `ato-t${c.turn}-red-mig29`,
-          side: 'soviet',
-          role: 'FORWARD CAP',
-          callsign: 'FULCRUM 1-2',
-          aircraftId: 'mig-29',
-          aircraftLabel: aircraftLabelOf('mig-29'),
-          count: mig29N,
-          baseId: opAirheads[0]!.id,
-          windowLabel: windowStr(c.elapsedHours, 0, 150),
-          status: 'airborne',
-          targetSummary: 'Forward Iceland air-superiority CAP',
-        });
-      }
-      const su27N = takeStationed('su-27s', 2);
-      if (su27N > 0) {
-        sovietFlights.push({
-          id: `ato-t${c.turn}-red-su27`,
-          side: 'soviet',
-          role: 'ESCORT CAP',
-          callsign: 'FLANKER 1-2',
-          aircraftId: 'su-27s',
-          aircraftLabel: aircraftLabelOf('su-27s'),
-          count: su27N,
-          baseId: opAirheads[0]!.id,
-          windowLabel: windowStr(c.elapsedHours, 0, 160),
-          status: 'airborne',
-          targetSummary: 'Deep fighter sweep & airhead cover',
-        });
-      }
-      const mig31N = takeStationed('mig-31', 2);
-      if (mig31N > 0) {
-        sovietFlights.push({
-          id: `ato-t${c.turn}-red-mig31`,
-          side: 'soviet',
-          role: siegeFighterOps ? 'BARRIER CAP' : 'FORWARD CAP',
-          callsign: 'FOXHOUND 1-2',
-          aircraftId: 'mig-31',
-          aircraftLabel: aircraftLabelOf('mig-31'),
-          count: mig31N,
-          baseId: siegeFighterOps ? pack.siegeBase : opAirheads.find((a) => a.airheadStage === 'fighter-ops')!.id,
-          windowLabel: windowStr(c.elapsedHours, 0, 175),
-          status: 'airborne',
-          targetSummary: siegeFighterOps ? 'High-altitude Northern barrier patrol' : 'High-altitude CAP over the airhead',
-        });
-      }
-    }
   }
   // 3. Everything else stands on the ground, also where the runway is cut: all that is stationed there, and the transports that are unloading.
   if (c.hostilitiesOpen) {
@@ -637,7 +584,7 @@ export function buildTheaterAto(
         sovPool[id] = sovPool[id]! - 1;
         park(id, 1, 'unloading');
       }
-      for (const id of AIRHEAD_TYPES) park(id, stationed.get(af.id)?.[id] ?? 0, id === 'mi-24v' || id === 'su-25' ? 'rearming' : 'turnaround');
+      for (const id of airheadTypes(c)) park(id, stationed.get(af.id)?.[id] ?? 0, id === 'mi-24v' || id === 'su-25' ? 'rearming' : 'turnaround');
     }
   }
 
@@ -649,32 +596,6 @@ export function buildTheaterAto(
     sovietRampAircraft,
     airborneSovietBudgets,
   };
-}
-
-/** One crew of the squadron other than the player's goes for a Soviet column. */
-export function flySquadronSortie(c: CampaignState, rng: Rng, events: string[], strategicImpacts: string[], doing: 'rested' | 'flew'): void {
-  const diff = difficultyById(c.difficulty);
-  const pack = theaterPackById(c.packId);
-  const spareCrew = c.squadron.roster?.find((p) => !p.isPlayer && p.status === 'active');
-  const bikfOpen = c.airfields.some((a) => a.id === pack.homeBase && a.owner === 'nato' && a.operational);
-  if (bikfOpen && spareCrew && c.squadron.airframesAvailable >= 2) {
-    spareCrew.sorties += 1;
-    // Target exposed forward column or Soviet airfield support vehicle
-    const col = c.formations.find((f) => f.faction === 'soviet' && f.kind === 'armour-column' && liveCount(f.units) > 0);
-    const hitChance = Math.min(0.75, (0.32 + c.natoAirSuperiorityPct * 0.003) * diff.alliedSkill);
-    if (col && rng.chance(hitChance)) {
-      const victims = col.units.filter((u) => !u.destroyed);
-      const kills = Math.min(victims.length, rng.chance(0.4) ? 2 : 1);
-      for (let i = 0; i < kills; i++) victims[i]!.destroyed = true;
-      spareCrew.groundKills += kills;
-      c.score.vehiclesDestroyed += kills;
-      if (c.ordnanceDepot) c.ordnanceDepot.bl755 = Math.max(0, c.ordnanceDepot.bl755 - 4);
-      events.push(`ATO SORTIE (${spareCrew.callsign} · ${spareCrew.rank} ${spareCrew.name}): Struck ${col.name} while you ${doing}, knocking out ${kills}× vehicle${kills > 1 ? 's' : ''}.`);
-      strategicImpacts.push(`Off-screen squadron sortie (${spareCrew.callsign}) degraded ${col.name} (-${kills} units).`);
-    } else {
-      events.push(`ATO SORTIE (${spareCrew.callsign} · ${spareCrew.rank} ${spareCrew.name}): Flew armed recce over East Iceland; weather/SAM screen prevented clean release.`);
-    }
-  }
 }
 
 /**
@@ -691,7 +612,7 @@ export function resolveOffscreenAtoTurn(
   if (!c.hostilitiesOpen || c.status !== 'active') return;
   const diff = difficultyById(c.difficulty);
 
-  // 1. Other RAF 617 Sqn crews fly an ATO interdiction slot while the player rests
+  // 1. The squadron's other crews fly their strike while the player rests
   flySquadronSortie(c, rng, events, strategicImpacts, 'rested');
 
   // 2. Live ATO QRA / CAP intercept vs. airborne Soviet probes

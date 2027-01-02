@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "70CL",
+  "name": "Amargosa Airport",
+  "referencePoint": {
+    "lat": 36.301349,
+    "lon": -116.417524,
+    "elevationM": 623.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 15.0,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 584,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 36.303972,
+          "lon": -116.417293,
+          "xM": -124211.2,
+          "yM": 8418.0,
+          "elevationM": 623.6
+        },
+        {
+          "id": "35",
+          "lat": 36.298726,
+          "lon": -116.417756,
+          "xM": -124261.1,
+          "yM": 7836.5,
+          "elevationM": 624.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

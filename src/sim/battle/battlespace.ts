@@ -1,4 +1,4 @@
-import type { EngineHeat, Signatures } from '../signatures';
+import type { EngineHeat, Signatures, StoresRcsProfile } from '../signatures';
 import { attitudeFromEuler } from '../attitude';
 import { DEG, Quat, Vec3, dot, length, normalize, qIdentity, qRotate, sub } from '../vec';
 import { stepDecoy, type Decoy } from '../countermeasures';
@@ -140,7 +140,7 @@ export class Battlespace {
   }
 
   /** Copy a simulated aircraft's state in (the player's jet is flown by its own Simulation; the battlespace only watches it). */
-  sync(id: string, s: { pos: Vec3; vel: Vec3; q: Quat; mach: number; engine: EngineHeat; gearDown: number; bayOpen?: number; storesRcsM2?: number; ecmDb?: number }): void {
+  sync(id: string, s: { pos: Vec3; vel: Vec3; q: Quat; mach: number; engine: EngineHeat; gearDown: number; bayOpen?: number; storesRcsM2?: number; storesRcs?: StoresRcsProfile; ecmDb?: number }): void {
     const e = this.entity(id);
     if (!e) return;
     e.pos = { ...s.pos };
@@ -151,6 +151,7 @@ export class Battlespace {
     e.gearDown = s.gearDown;
     e.bayOpen = s.bayOpen ?? 0;
     e.storesRcsM2 = s.storesRcsM2 ?? e.storesRcsM2;
+    if (s.storesRcs !== undefined) e.storesRcs = s.storesRcs;
     if (s.ecmDb !== undefined) e.ecmDb = s.ecmDb;
   }
 

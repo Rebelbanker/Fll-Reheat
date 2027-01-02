@@ -1,3 +1,4 @@
+import { apronHeight, loadApron, type Apron } from './apron';
 import { parseAirfield, sortAirfields, type Airfield } from '../data/airfieldLoader';
 import type { BlobSource } from './blobs';
 import { parseBuildingPack, type BuildingTile } from './buildingData';
@@ -34,6 +35,8 @@ export interface LoadedWorld {
   airfields?: Airfield[];
   /** Optional simplified coastline & lake vectors parsed from map_vectors.js (present in expansion packs). */
   mapVectors?: WorldMapVectors;
+  /** The land round the map's edge (maps cut out of a continent). */
+  apron?: Apron;
 }
 
 /** The overview pack: u32 header length, a JSON header {"tiles": {"tx_ty": [offset, length]}}, then the WebP images back to back. */
@@ -77,6 +80,8 @@ export async function loadWorld(source: BlobSource, opts: StreamerOptions = DEFA
   const coarse = await decodeHeights(coarseBytes, rows, cols, index);
   levelInlandVoids(coarse, rows, cols); // lakes the elevation model has no data for: lifted from sea level to their shore
   const heights = new TiledHeights(grid, coarse);
+  const apron = index.apron ? await loadApron(source) : null;
+  if (apron) heights.beyond = (x, y) => apronHeight(apron, x, y);
   const buildings = buildingBytes ? await parseBuildingPack(buildingBytes) : [];
   const coarseMax = coarseMaxBytes ? await decodeHeights(coarseMaxBytes, rows, cols, index) : null;
   let airfields: Airfield[] | undefined;
@@ -95,5 +100,6 @@ export async function loadWorld(source: BlobSource, opts: StreamerOptions = DEFA
     shore: shoreBytes ? parseShorePack(shoreBytes, grid) : new Map(), roads: roadBytes ? parseRoadPack(roadBytes, grid) : new Map(), coarseMax,
     ...(airfields ? { airfields } : {}),
     ...(mapVectors ? { mapVectors } : {}),
+    ...(apron ? { apron } : {}),
   };
 }

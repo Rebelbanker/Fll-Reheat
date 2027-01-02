@@ -319,11 +319,6 @@ export function foamVisible(strength: number): number {
   return Math.min(Math.max(strength * FOAM_BOOST, 0), 1);
 }
 
-/** How white the sea is at a point (averaged over the foam picture). */
-export function foamAt(table: WaveTable, x: number, z: number, t: number): number {
-  return foamVisible(foamFromJacobian(waveField(table, x, z, t).jacobian, table.foamThreshold));
-}
-
 /** Finds the Jacobian threshold at which the average visible foam over a patch of sea equals the target coverage. */
 function calibrateFoam(table: WaveTable): number {
   if (table.foamTarget < 1e-4) return -1;

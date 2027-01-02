@@ -17,17 +17,6 @@ import { texSampleGrad, type TslVal } from './tsl/noiseNodes';
 // The shore: the map is 20 m cells, so its edge is blocky. The share of water among the four nearest cells is blended smoothly (and wobbled by the
 // ground noise) to give a soft, ragged edge, and the reflection fades towards it, so the transition into the photo's shallows does not show a seam.
 
-/** Ripple slope (rise over run) the wind raises on a lake: nothing at a dead calm, a lot in a gale. */
-export function lakeRippleSlope(windMs: number): number {
-  return Math.min(0.3, Math.max(0.012, 0.018 * windMs));
-}
-
-/** Share of light a smooth water surface reflects at this angle (Schlick: 2 % looking straight down, all of it at a grazing angle). */
-export function lakeFresnel(cosView: number): number {
-  const c = Math.min(1, Math.max(0, cosView));
-  return 0.02 + 0.98 * Math.pow(1 - c, 5);
-}
-
 export type TslTexNode = ReturnType<typeof texture>;
 
 export interface LakeNodes {

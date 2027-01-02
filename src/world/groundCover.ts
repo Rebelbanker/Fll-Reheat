@@ -13,10 +13,13 @@ export const COVER_KIND = {
   scrub: 2,
   tussock: 3,
 } as const;
-export type CoverKind = (typeof COVER_KIND)[keyof typeof COVER_KIND];
-
 /** Floats per item in a GroundCoverPlan buffer: [worldX, worldY, groundH, widthM, heightM, yawRad, tint01, snowMix01]. */
 export const COVER_STRIDE = 8;
+
+/** What a desert grows and sheds: odds per 20 m cell of a rock, a bush, a bunch of dry grass. Sagebrush and creosote stand a few metres apart. */
+const DESERT_COVER: Readonly<Record<number, readonly [number, number, number]>> = {
+  [GROUND.bare]: [0.10, 0.22, 0.10], [GROUND.grass]: [0.03, 0.34, 0.34], [GROUND.shrub]: [0.03, 0.62, 0.26], [GROUND.forest]: [0.07, 0.30, 0.20], [GROUND.field]: [0, 0.02, 0.05],
+};
 
 /** Side length (metres) of one streamed ground-cover patch. */
 export const COVER_PATCH_M = 800;
@@ -55,6 +58,8 @@ export interface CoverPatchInput {
   exclusions?: readonly CoverExclusion[];
   /** Optional climate snowline altitude (metres MSL, default 690 -> transition starts at 520 m). */
   snowlineM?: number;
+  /** A desert: no lava and no moss, and bushes at any height. */
+  desert?: boolean;
   /** Bigger rocks get a few smaller ones that broke off beside them. */
   companions?: boolean;
   /** Optional exact obstacle-clearance predicate (e.g. from AirfieldSurfaceMask). */
@@ -130,6 +135,7 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
   const { x0, y0, heightAt, landByteAt, exclusions, isExcluded } = input;
   const density = Math.max(0, input.density ?? 1);
   const snowStartM = (input.snowlineM ?? 690) - 170;
+  const desert = input.desert ?? false;
   const cells = Math.round(COVER_PATCH_M / COVER_STEP_M);
   // Generous upper-bound scratch buffers (trimmed to exact count before returning).
   const companions = input.companions ?? false;
@@ -236,7 +242,8 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
       const canopy = lcCover(raw);
       const cls = rawCls !== GROUND.none ? rawCls : inferProceduralGroundClass(wx, wy, h, slope);
 
-      if (cls === GROUND.water || cls === GROUND.built) continue;
+      if (cls === GROUND.water || cls === GROUND.built || cls === GROUND.playa) continue;
+      const grows = desert ? DESERT_COVER[cls] ?? DESERT_COVER[GROUND.bare]! : null;
       // Skip dense forest interior (already populated by WorldTrees)
       const forestMask = canopy >= 4 ? 0.15 : canopy >= 2 ? 0.45 : 1.0;
 
@@ -263,9 +270,10 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
       else if (cls === GROUND.moss) rockProb = 0.085;
       else if (cls === GROUND.grass || cls === GROUND.shrub) rockProb = 0.032;
       else if (cls === GROUND.snow && slope > 0.18) rockProb = 0.055; // rocky alpine outcrops jutting from snow
+      if (grows) rockProb = grows[0];
       // Scree aprons & coastal basalt boulders get extra density
       if (slope > 0.13 && slope < 0.46) rockProb += 0.10 * Math.min(1, (slope - 0.13) / 0.20);
-      if (h > 2.0 && h < 22.0 && slope > 0.04) rockProb += 0.055;
+      if (!desert && h > 2.0 && h < 22.0 && slope > 0.04) rockProb += 0.055;
       rockProb *= (0.25 + 1.45 * cRock) * density * forestMask;
 
       if (roll < rockProb) {
@@ -292,7 +300,8 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
 
       // 2. Iconic Icelandic mossy lava hummocks ("hraun")
       let moundProb = 0;
-      if (cls === GROUND.moss && h < 420 && slope < 0.28) moundProb = 0.18;
+      if (desert) moundProb = 0;
+      else if (cls === GROUND.moss && h < 420 && slope < 0.28) moundProb = 0.18;
       else if (cls === GROUND.bare && h < 260 && slope < 0.20 && cMoss > 0.55) moundProb = 0.065;
       else if ((cls === GROUND.grass || cls === GROUND.shrub) && h < 280 && slope < 0.22 && cMoss > 0.62) moundProb = 0.045;
       moundProb *= (0.18 + 1.60 * cMoss) * density * forestMask * (1 - snowMix);
@@ -307,7 +316,8 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
 
       // 3. Sub-arctic dwarf birch & willow scrub (sheltered valleys, heath, field margins below 300 m)
       let scrubProb = 0;
-      if (h < 300 && slope < 0.30) {
+      if (grows) scrubProb = slope < 0.45 ? grows[1] : grows[1] * 0.4;
+      else if (h < 300 && slope < 0.30) {
         if (cls === GROUND.shrub) scrubProb = 0.24;
         else if (cls === GROUND.grass || cls === GROUND.forest) scrubProb = 0.095;
         else if (cls === GROUND.moss && h < 210) scrubProb = 0.055;
@@ -318,16 +328,17 @@ export function generateGroundCoverPatch(input: CoverPatchInput): GroundCoverPla
 
       const roll3 = hash3(cxIdx, cyIdx, 449);
       if (roll3 < scrubProb) {
-        const elevScale = Math.max(0.55, 1.08 - h / 380);
+        const elevScale = desert ? 0.72 : Math.max(0.55, 1.08 - h / 380);
         const w = (1.6 + 2.5 * sSize) * elevScale;
-        const ht = (0.95 + 1.65 * sAspect) * elevScale;
+        const ht = (0.95 + (desert ? 0.9 : 1.65) * sAspect) * elevScale;
         nScrub = push(scrub, nScrub, wx, wy, h, w, ht, yaw, tint, snowMix * 0.5);
         continue;
       }
 
       // 4. Low arctic heather, sedge & grass tussock clumps (high low-level speed sensation)
       let tussProb = 0;
-      if (h < 380 && slope < 0.32) {
+      if (grows) tussProb = slope < 0.40 ? grows[2] : 0;
+      else if (h < 380 && slope < 0.32) {
         if (cls === GROUND.grass || cls === GROUND.wetland) tussProb = 0.24;
         else if (cls === GROUND.shrub) tussProb = 0.20;
         else if (cls === GROUND.moss) tussProb = 0.14;
@@ -395,15 +406,16 @@ export function generateNearCoverPatch(input: CoverPatchInput): NearCoverPlan {
       if (h <= 0 || slope > 0.6) continue;
       const raw = landByteAt ? landByteAt(mx, my) : 0;
       const cls = lcClass(raw) !== GROUND.none ? lcClass(raw) : inferProceduralGroundClass(mx, my, h, slope);
-      if (cls === GROUND.water || cls === GROUND.built || lcCover(raw) >= 4) continue;
+      if (cls === GROUND.water || cls === GROUND.built || cls === GROUND.playa || lcCover(raw) >= 4) continue;
       const snowMix = cls === GROUND.snow ? 1 : Math.min(1, Math.max(0, (h + (coverNoise(mx, my, 1400, 509) - 0.5) * 240 - snowStartM) / 340));
 
       let stones = cls === GROUND.bare ? 0.42 : cls === GROUND.moss ? 0.2 : cls === GROUND.snow ? (slope > 0.18 ? 0.16 : 0.012) : cls === GROUND.field ? 0.008 : 0.055;
       if (slope > 0.13) stones += 0.3 * Math.min(1, (slope - 0.13) / 0.2);
-      if (h > 1.6 && h < 14 && slope > 0.03) stones += 0.12;
+      if (!input.desert && h > 1.6 && h < 14 && slope > 0.03) stones += 0.12;
       stones *= (0.1 + 1.9 * coverCluster(mx, my, 701)) * density;
       let tufts = 0;
-      if (h < 380 && slope < 0.32) tufts = cls === GROUND.grass || cls === GROUND.wetland ? 0.5 : cls === GROUND.shrub ? 0.42 : cls === GROUND.moss ? 0.26 : cls === GROUND.field ? 0.1 : 0;
+      if (input.desert) tufts = cls === GROUND.grass ? 0.34 : cls === GROUND.shrub ? 0.28 : cls === GROUND.field ? 0.05 : 0.14;
+      else if (h < 380 && slope < 0.32) tufts = cls === GROUND.grass || cls === GROUND.wetland ? 0.5 : cls === GROUND.shrub ? 0.42 : cls === GROUND.moss ? 0.26 : cls === GROUND.field ? 0.1 : 0;
       tufts *= (0.1 + 1.7 * coverCluster(mx, my, 809)) * density * (1 - snowMix);
       if (stones + tufts <= 0) continue;
 

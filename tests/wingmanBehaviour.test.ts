@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { routeCombatEvent, type CombatEventRouterContext } from '../src/app/combatEventRouter';
 import { ICELAND_BRIDGES } from '../src/campaign/bridgeSites';
 import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { weaponLibrary } from '../src/data/weapons';
+import { SortieLog } from '../src/mission/debrief';
 import {
-  Engagement, SIM_DT, WingmanDirector, createFighterAi, evaluateMissileWez, fighterAiSpecFor, flatWorld, loadoutEffect, makeBridgeTargets, startAirborne,
+  Engagement, RadioNet, SIM_DT, WingmanDirector, createFighterAi, evaluateMissileWez, fighterAiSpecFor, flatWorld, heardInSilence, loadoutEffect, makeBridgeTargets, startAirborne,
   stepFighterAi, targetDataFromAircraft, trimThrottle,
-  type BattleEnvironment, type GroundTarget, type WingmanWaypoint,
+  type BattleEnvironment, type GroundTarget, type WingmanWaypoint, type WsoCallout,
 } from '../src/sim';
 import { flyWith, wingmanKit } from './wingmanKit';
 
@@ -143,6 +145,32 @@ describe('Wingman Behaviour — Agreed Waypoints, Doctrinal Weapons & TSR-2 Low-
     }
     expect(chased.size).toBeGreaterThan(0);
     expect(cover.filter((c) => c.down || c.fall)).toHaveLength(0);
+  });
+
+  it('4b. A Lightning says it is hit, the other reports it lost, and both calls are heard under radio silence', () => {
+    const { sim, eng } = setupFlight('strike-lgb', 0, 0, 100, 0, 250);
+    const [hit, mate] = [3, 4].map((n) => eng.addTarget(
+      targetDataFromAircraft(aircraftById('lightning-f6'), 450, `LIGHTNING ${n} (Lightning F.6)`),
+      { px: n * 900, py: -1_500, headingRad: 0, legM: 200_000, turnRadiusM: 6_000, z: 3_000, right: true }, 100_000, 'blue', { escortPlayer: true },
+    ));
+    const net = new RadioNet();
+    const heard: string[] = [];
+    for (let i = 0; i < 24 / SIM_DT; i++) {
+      const t = i * SIM_DT;
+      if (i === Math.round(3 / SIM_DT)) hit!.damage!.crippled = { leftS: 600, cause: 'test' };
+      if (i === Math.round(8 / SIM_DT)) hit!.damage!.destroyed = true;
+      if (i === Math.round(10 / SIM_DT)) mate!.damage!.destroyed = true;
+      eng.step(SIM_DT);
+      for (const e of eng.events.splice(0)) {
+        routeCombatEvent(e, {
+          nowMs: t * 1000, simState: sim.state, eng, sound: { clunk() {}, boom() {}, launch() {}, pop() {}, cannon() {}, thump() {} }, hud: { flash() {} },
+          crewComms: { emit: (c: WsoCallout) => { if (heardInSilence(c)) net.call(c, t); } }, sortieLog: new SortieLog('Test', '', '', 0),
+        } as unknown as CombatEventRouterContext);
+      }
+      const c = net.next(t, false, () => 3);
+      if (c) heard.push(`${c.callsign}: ${c.text}`);
+    }
+    expect(heard).toEqual(["LIGHTNING 3: I'm badly hit, she won't last.", 'LIGHTNING 4: LIGHTNING 3 is down.', 'LOKI: LIGHTNING 4 is down.']);
   });
 
   it('5. Phases fighter defensive evasion and IR throttle chops by missile time-to-go (ttgS)', () => {

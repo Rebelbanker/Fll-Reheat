@@ -1,0 +1,324 @@
+{
+  "$schema": "../../schemas/campaign-forces.schema.json",
+  "airfields": {
+    "ENGM": { "name": "Oslo Gardermoen (Main NATO Base)", "x": 27000, "y": 33210 },
+    "ENFB": { "name": "Oslo Fornebu (Capital)", "x": 0, "y": 0 },
+    "ENKJ": { "name": "Kjeller (Skedsmo / E6 Guard)", "x": 23410, "y": 8190 },
+    "ENNO": { "name": "Notodden (West Telemark)", "x": -78500, "y": -36790 },
+    "ENSN": { "name": "Skien Geiteryggen (South Reserve)", "x": -58700, "y": -79190 },
+    "ENRY": { "name": "Moss Rygge (East Oslofjord)", "x": 9400, "y": -57590 },
+    "ENTO": { "name": "Sandefjord Torp (West Oslofjord)", "x": -20040, "y": -79000 }
+  },
+  "airSuperiorityPct": 45,
+  "natoAir": {
+    "lightning-f6": { "name": "RAF Lightning F.6 / RNoAF QRA", "count": 10 },
+    "e-3a": { "name": "E-3A Sentry (Bodø / Sola Orbit)", "count": 1 },
+    "c-141b": { "name": "C-141B StarLifter", "count": 4 },
+    "c-130h": { "name": "C-130H Hercules", "count": 4 },
+    "vc10-c1": { "name": "VC10 C.1", "count": 3 }
+  },
+  "natoSams": [
+    {
+      "id": "nato-sam-engm",
+      "name": "Gardermoen (ENGM) I-HAWK & RBS-70 Belt",
+      "front": "north",
+      "airfield": "ENGM",
+      "x": 25200,
+      "y": 31400,
+      "units": [
+        { "uid": "nato-engm-hawk-rdr", "type": "ihawk-radar", "name": "ENGM AN/MPQ-50 I-HAWK Radar", "at": [0, 0], "headingDeg": 185 },
+        { "uid": "nato-engm-hawk-1", "type": "ihawk-launcher", "name": "ENGM MIM-23B I-HAWK Alpha", "at": [110, 95], "headingDeg": 180 },
+        { "uid": "nato-engm-hawk-2", "type": "ihawk-launcher", "name": "ENGM MIM-23B I-HAWK Bravo", "at": [-115, -90], "headingDeg": 180 },
+        { "uid": "nato-engm-rapier-1", "type": "rapier-launcher", "name": "ENGM RAF Regt Rapier FS.B2", "at": [-160, 120], "headingDeg": 180 },
+        { "uid": "nato-engm-vads-1", "type": "m163-vads", "name": "ENGM M163 VADS Perimeter", "at": [95, -70], "headingDeg": 180 },
+        { "uid": "nato-engm-radome", "type": "nato-radome", "name": "Romerike CRC Radar Dome", "at": [-240, 45], "headingDeg": 0 }
+      ]
+    },
+    {
+      "id": "nato-sam-enfb",
+      "name": "Oslo Fornebu (ENFB) I-HAWK & Rapier Belt",
+      "front": "south",
+      "airfield": "ENFB",
+      "x": -2600,
+      "y": 1900,
+      "units": [
+        { "uid": "nato-enfb-hawk-rdr", "type": "ihawk-radar", "name": "ENFB AN/MPQ-50 I-HAWK Radar", "at": [0, 0], "headingDeg": 170 },
+        { "uid": "nato-enfb-hawk-1", "type": "ihawk-launcher", "name": "ENFB MIM-23B I-HAWK", "at": [105, 80], "headingDeg": 175 },
+        { "uid": "nato-enfb-rapier-1", "type": "rapier-launcher", "name": "ENFB Rapier Battery", "at": [-120, 85], "headingDeg": 170 },
+        { "uid": "nato-enfb-vads-1", "type": "m163-vads", "name": "ENFB M163 VADS", "at": [-110, -75], "headingDeg": 170 }
+      ]
+    },
+    {
+      "id": "nato-sam-enno",
+      "name": "Notodden (ENNO) Western I-HAWK & Rapier Site",
+      "front": "south",
+      "airfield": "ENNO",
+      "x": -76000,
+      "y": -35200,
+      "units": [
+        { "uid": "nato-enno-hawk-rdr", "type": "ihawk-radar", "name": "ENNO AN/MPQ-50 I-HAWK Radar", "at": [0, 0], "headingDeg": 115 },
+        { "uid": "nato-enno-hawk-1", "type": "ihawk-launcher", "name": "ENNO MIM-23B I-HAWK", "at": [95, 60], "headingDeg": 115 },
+        { "uid": "nato-enno-rapier-1", "type": "rapier-launcher", "name": "ENNO Rapier Point-Defence", "at": [-110, -50], "headingDeg": 115 }
+      ]
+    },
+    {
+      "id": "nato-sam-enkj",
+      "name": "Kjeller (ENKJ) Rapier & VADS Detachment",
+      "front": "north",
+      "airfield": "ENKJ",
+      "x": 22800,
+      "y": 9100,
+      "units": [
+        { "uid": "nato-enkj-rapier-1", "type": "rapier-launcher", "name": "ENKJ Rapier Guard", "at": [0, 0], "headingDeg": 170 },
+        { "uid": "nato-enkj-vads-1", "type": "m163-vads", "name": "ENKJ M163 VADS", "at": [-85, 65], "headingDeg": 170 }
+      ]
+    },
+    {
+      "id": "nato-sam-magero",
+      "name": "Mågerø / Tjøme NATO CRC IADS Dome",
+      "front": "south",
+      "airfield": "ENTO",
+      "x": -11200,
+      "y": -80500,
+      "units": [{ "uid": "nato-magero-radome", "type": "nato-radome", "name": "Mågerø Coastal IADS Dome", "at": [0, 0], "headingDeg": 0 }]
+    }
+  ],
+  "sovietAir": {
+    "yak-38": { "label": "Yak-38M Forger-A", "group": "kiev", "base": "None in Baltic Fleet (Skagerrak)", "count": 0 },
+    "ka-27": { "label": "Ka-27PL/RLD Helix", "group": "kiev", "base": "Baltic KUG Escorts", "count": 8 },
+    "tu-95": { "label": "Tu-95RTs Bear-D", "group": "kola", "base": "Bykhov / Baltic MRAD", "count": 2 },
+    "tu-22m3": { "label": "Tu-22M3 Backfire-C", "group": "kola", "base": "Tartu / 132nd TBAP (Estonia)", "count": 10 },
+    "tu-16k": { "label": "Tu-16K/P Badger-H", "group": "kola", "base": "Kaliningrad / Baltic Fleet AV-MF", "count": 4 },
+    "a-50": { "label": "A-50 Mainstay AEW", "group": "kola", "base": "Šiauliai / Baltic PVO", "count": 2 },
+    "il-76md": { "label": "Il-76MD Candid", "group": "vta", "base": "Pskov / 334th VTAP", "count": 8 },
+    "an-22": { "label": "An-22 Antei", "group": "vta", "base": "Migalovo / 8th VTAP", "count": 3 },
+    "an-12": { "label": "An-12BP Cub", "group": "vta", "base": "Baltic Tactical VTA", "count": 6 },
+    "su-25": { "label": "Su-25 Frogfoot", "group": "airhead", "base": "Forward Oslofjord Airhead", "count": 0 },
+    "mi-24v": { "label": "Mi-24V Hind-E", "group": "airhead", "base": "Forward Oslofjord Airhead", "count": 0 },
+    "mig-23mld": { "label": "MiG-23MLD Flogger-K", "group": "airhead", "base": "Forward Oslofjord Airhead", "count": 0 },
+    "mig-29": { "label": "MiG-29 Fulcrum-A", "group": "airhead", "base": "Forward Oslofjord Airhead", "count": 0 },
+    "su-27s": { "label": "Su-27S Flanker-B", "group": "airhead", "base": "Forward Oslofjord Airhead", "count": 0 },
+    "mig-31": { "label": "MiG-31 Foxhound", "group": "airhead", "base": "Kjeller (ENKJ) Airhead", "count": 0 }
+  },
+  "sovietsReactToTsr2": false,
+  "fleet": {
+    "tf-deso": {
+      "name": "Baltic 76th Landing Brigade (DESO)",
+      "role": "amphibious",
+      "speedKt": 16,
+      "start": [4000, -158000],
+      "atWar": [-6500, -94000],
+      "station": [-6500, -94000],
+      "ships": [
+        {
+          "uid": "deso-tortsev",
+          "type": "ship-alligator",
+          "name": "BDK Voronezhskiy Komsomolets",
+          "at": [0, 0],
+          "cargo": [
+            { "uid": "amp-inf-1", "type": "naval-infantry", "label": "61st Naval Inf. Platoon", "wave": 1 },
+            { "uid": "amp-pt76-1", "type": "pt-76", "label": "PT-76B Amphibious Tank", "wave": 1 },
+            { "uid": "amp-btr-1", "type": "btr-80", "label": "BTR-80 APC", "wave": 1 },
+            { "uid": "amp-fuel-1", "type": "kamaz-fuel", "label": "KamAZ-4310 POL Bowzer", "wave": 1 },
+            { "uid": "amp-w2-1", "type": "naval-infantry", "label": "2nd Echelon Naval Inf.", "wave": 2 }
+          ]
+        },
+        {
+          "uid": "deso-ilyichev",
+          "type": "ship-alligator",
+          "name": "BDK Doneckiy Shakhter",
+          "at": [700, -520],
+          "cargo": [
+            { "uid": "amp-pt76-2", "type": "pt-76", "label": "PT-76B Amphibious Tank", "wave": 1 },
+            { "uid": "amp-mtlb-1", "type": "mt-lb", "label": "MT-LB Command Tractor", "wave": 1 },
+            { "uid": "amp-bm21-1", "type": "bm-21", "label": "BM-21 Grad MRL", "wave": 1 },
+            { "uid": "amp-zsu-1", "type": "zsu-23-4", "label": "ZSU-23-4 Shilka SPAAG", "wave": 1 },
+            { "uid": "amp-w2-2", "type": "bmp-2", "label": "BMP-2 IFV", "wave": 2 }
+          ]
+        },
+        {
+          "uid": "deso-gornyak",
+          "type": "ship-ropucha",
+          "name": "BDK-105",
+          "at": [-700, -520],
+          "cargo": [
+            { "uid": "amp-t80-1", "type": "t-80bv", "label": "T-80BV MBT", "wave": 1 },
+            { "uid": "amp-btr-2", "type": "btr-80", "label": "BTR-80 APC", "wave": 1 },
+            { "uid": "amp-sa8-1", "type": "sa-8-telar", "label": "SA-8B Gecko TELAR", "wave": 1 },
+            { "uid": "amp-w3-1", "type": "bmp-2", "label": "BMP-2 IFV", "wave": 3 }
+          ]
+        },
+        {
+          "uid": "deso-pobedonosets",
+          "type": "ship-ropucha",
+          "name": "BDK-43",
+          "at": [1200, -1150],
+          "cargo": [
+            { "uid": "amp-spg-1", "type": "spg-2s3", "label": "2S3 Akatsiya 152mm SPG", "wave": 1 },
+            { "uid": "amp-bmp-1", "type": "bmp-2", "label": "BMP-2 IFV", "wave": 1 },
+            { "uid": "amp-w2-3", "type": "pt-76", "label": "PT-76B Recon Tank", "wave": 2 }
+          ]
+        },
+        {
+          "uid": "deso-bdk45",
+          "type": "ship-ropucha",
+          "name": "BDK-58",
+          "at": [-1200, -1150],
+          "cargo": [
+            { "uid": "amp-t80-2", "type": "t-80bv", "label": "T-80BV MBT", "wave": 1 },
+            { "uid": "amp-sa13-1", "type": "sa-13-telar", "label": "SA-13 Gopher IR-SAM", "wave": 1 },
+            { "uid": "amp-w3-2", "type": "naval-infantry", "label": "3rd Echelon Naval Inf.", "wave": 3 }
+          ]
+        },
+        {
+          "uid": "deso-aist-1",
+          "type": "ship-aist",
+          "name": "MDK-94 (Baltic Aist LCAC)",
+          "at": [480, 520],
+          "cargo": [
+            { "uid": "amp-inf-2", "type": "naval-infantry", "label": "Air-Cushion Assault Squad", "wave": 1 },
+            { "uid": "amp-pt76-3", "type": "pt-76", "label": "PT-76B Assault Tank", "wave": 1 }
+          ]
+        },
+        {
+          "uid": "deso-aist-2",
+          "type": "ship-aist",
+          "name": "MDK-109 (Baltic Aist LCAC)",
+          "at": [-480, 520],
+          "cargo": [{ "uid": "amp-bmd-1", "type": "bmd-2", "label": "BMD-2 Airborne IFV", "wave": 1 }]
+        },
+        {
+          "uid": "deso-ondatra-1",
+          "type": "ship-ondatra",
+          "name": "D-705 (Ondatra LCM)",
+          "at": [960, 280],
+          "cargo": [{ "uid": "amp-w2-4", "type": "ural-4320", "label": "Ural-4320 Munitions Truck", "wave": 2 }]
+        },
+        {
+          "uid": "deso-ondatra-2",
+          "type": "ship-ondatra",
+          "name": "D-708 (Ondatra LCM)",
+          "at": [-960, 280],
+          "cargo": [{ "uid": "amp-w3-3", "type": "kamaz-fuel", "label": "KamAZ-4310 Reserve Fuel", "wave": 3 }]
+        },
+        {
+          "uid": "deso-roro",
+          "type": "ship-roro",
+          "name": "Geroi Shipki (Baltic Ro-Ro)",
+          "at": [0, -2100],
+          "cargo": [
+            { "uid": "amp-t72-1", "type": "t-72b", "label": "T-72B Heavy Tank", "wave": 2 },
+            { "uid": "amp-t72-2", "type": "t-72b", "label": "T-72B Heavy Tank", "wave": 2 },
+            { "uid": "amp-t72-3", "type": "t-72b", "label": "T-72B Heavy Tank", "wave": 3 },
+            { "uid": "amp-t72-4", "type": "t-72b", "label": "T-72B Heavy Tank", "wave": 3 }
+          ]
+        },
+        { "uid": "deso-chilikin", "type": "ship-chilikin", "name": "Olekma (Baltic Fleet Oiler)", "at": [-850, -2600] },
+        { "uid": "okp-murmansk", "type": "ship-sverdlov", "name": "Oktyabrskaya Revolyutsiya (Sverdlov)", "at": [0, 1200] },
+        { "uid": "deso-krivak-1", "type": "ship-krivak", "name": "Silny", "at": [1100, 900] },
+        { "uid": "deso-krivak-2", "type": "ship-krivak", "name": "Storozhevoy", "at": [-1100, 900] }
+      ]
+    },
+    "tf-kug": {
+      "name": "Baltic Missile Strike Group (KUG)",
+      "role": "kug",
+      "speedKt": 18,
+      "start": [-14000, -150000],
+      "atWar": [2500, -102000],
+      "station": [2500, -102000],
+      "ships": [
+        { "uid": "kug-kirov", "type": "ship-kirov", "name": "Kalinin (Baltic Kirov)", "at": [0, 0] },
+        { "uid": "kug-ustinov", "type": "ship-slava", "name": "Chervona Ukraina", "at": [1150, -850] },
+        { "uid": "kug-sovremenny", "type": "ship-sovremenny", "name": "Okrylenny", "at": [-1250, 700] },
+        { "uid": "kug-otchayanny", "type": "ship-sovremenny", "name": "Otlichny", "at": [1250, 700] },
+        { "uid": "kug-kashin", "type": "ship-kashin", "name": "Slavny (Radar Picket)", "at": [0, 2400] }
+      ]
+    },
+    "tf-kpug": {
+      "name": "Skagerrak ASW & EW Screen Group",
+      "role": "carrier",
+      "speedKt": 18,
+      "start": [20000, -165000],
+      "atWar": [9000, -112000],
+      "station": [9000, -112000],
+      "ships": [
+        { "uid": "kpug-isakov", "type": "ship-kresta2", "name": "Kronstadt", "at": [-1100, 650] },
+        { "uid": "kpug-makarov", "type": "ship-kresta2", "name": "Vasiliy Chapaev", "at": [1100, 650] },
+        { "uid": "kpug-udaloy", "type": "ship-udaloy", "name": "Admiral Tributs", "at": [-1300, -800] },
+        { "uid": "kpug-kulakov", "type": "ship-udaloy", "name": "Admiral Spiridonov", "at": [1300, -800] },
+        { "uid": "kpug-lira", "type": "ship-balzam", "name": "Pribaltika (Balzam SIGINT AGI)", "at": [0, -2000] }
+      ]
+    }
+  },
+  "supplyShips": ["Kompozitor Glinka", "Skulptor Konenkov", "Magnitogorsk", "Kola", "Bodry", "Leningradsky Komsomolets"],
+  "paratroops": { "column": ["bmd-2", "bmd-2", "bmd-2", "mt-lb", "sa-13-telar", "zsu-23-4", "naval-infantry", "kamaz-fuel"], "airfieldGun": "zsu-23-4" },
+  "truckEscort": "btr-80",
+  "airheadAir": {
+    "supplying": [["su-25", 4], ["mi-24v", 4], ["mig-23mld", 4]],
+    "fighterOps": [["mig-29", 6], ["su-27s", 4]],
+    "siege": [["mig-31", 4]],
+    "limits": {},
+    "fightersAfterH": 0,
+    "supplyingText": "Su-25 / Mi-24V / MiG-23MLD",
+    "fighterText": "MiG-29 / Su-27S"
+  },
+  "sams": {
+    "dropped": ["btr-zd", "btr-zd"],
+    "airlifted": ["sa-11-radar", "sa-11-telar", "sa-11-telar", "sa-8-telar", "ewr-bar-lock"],
+    "beach": ["zsu-23-4", "sa-13-telar"],
+    "beachSecond": ["sa-6-radar", "sa-6-tel", "sa-6-tel"],
+    "followOn": ["sa-6-radar", "sa-6-tel", "sa-6-tel", "sa-6-tel"],
+    "shipped": 2
+  },
+  "strikePackage": {
+    "packName": "Operation Skagerrak Shield — RAF Norway Detachment",
+    "factionName": "Royal Air Force (Norway Deployment)",
+    "description": "RAF TSR-2 handles both deep Strike and ALARM SEAD while RAF BAC Lightning F.6 provides supersonic high-cover fighter escort.",
+    "roles": {
+      "strike": {
+        "aircraftId": "tsr2",
+        "aircraftLabel": "BAC TSR-2",
+        "loadoutId": "maritime-strike",
+        "loadoutLabel": "Assigned Strike Loadout",
+        "callsignPrefix": "VULCAN",
+        "cruiseKt": 480,
+        "cruiseAltFt": 15000,
+        "totOffsetS": 0,
+        "aircraftCount": 2
+      },
+      "sead": {
+        "aircraftId": "tsr2",
+        "aircraftLabel": "BAC TSR-2 (SEAD)",
+        "loadoutId": "sead-alarm",
+        "loadoutLabel": "4× BAe ALARM + Sky Shadow ECM",
+        "callsignPrefix": "BANSHEE",
+        "cruiseKt": 500,
+        "cruiseAltFt": 500,
+        "totOffsetS": -75,
+        "aircraftCount": 2
+      },
+      "escort": {
+        "aircraftId": "lightning-f6",
+        "aircraftLabel": "BAC Lightning F.6",
+        "loadoutId": "aim-9l",
+        "loadoutLabel": "2× AIM-9L + Twin 30mm ADEN",
+        "callsignPrefix": "SWORD",
+        "cruiseKt": 460,
+        "cruiseAltFt": 22000,
+        "totOffsetS": -45,
+        "aircraftCount": 2
+      },
+      "recon": {
+        "aircraftId": "tsr2",
+        "aircraftLabel": "BAC TSR-2 (Recon)",
+        "loadoutId": "bvr-skyflash",
+        "loadoutLabel": "SLAR / Optical Recon + Skyflash",
+        "callsignPrefix": "VULCAN",
+        "cruiseKt": 490,
+        "cruiseAltFt": 28000,
+        "totOffsetS": 0,
+        "aircraftCount": 1
+      }
+    }
+  }
+}

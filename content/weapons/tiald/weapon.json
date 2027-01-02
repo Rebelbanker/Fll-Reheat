@@ -24,6 +24,9 @@
     "laserRangeM": 18000,
     "daylightOnly": false
   },
+  "labels": {"tag": "TIALD", "call": "TIALD"},
+  "side": "nato",
+  "looks": {"model": "tiald.glb", "shape": "targeting-pod"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "pod.daylightOnly"],

@@ -8,6 +8,7 @@ import {
 } from 'three/tsl';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { vnoise2Node, type TslVal } from './tsl/noiseNodes';
+import { offsetUnits } from './depthDir';
 
 export const KELVIN_TAN = Math.tan(Math.asin(1 / 3));
 
@@ -53,14 +54,14 @@ export function buildBowWaveGeometry(L: number, W: number, peakHeightM: number, 
   const uvs = new Float32Array(cols * rows * 2);
   const indices: number[] = [];
 
-  const zStart = -L * 0.515;
+  const zStart = -L * 0.502; // from the stem itself: further ahead the two sides leave a gap
   const zSpan = L * 0.35;
 
   for (let iu = 0; iu <= segU; iu++) {
     const u = iu / segU;
     const zBase = zStart + u * zSpan;
     const bowFlare = Math.pow(Math.min(1, u / 0.72), 0.72);
-    const xBase = side * (W * 0.10 + W * 0.37 * bowFlare + u * W * 0.20);
+    const xBase = side * (W * 0.01 + W * 0.46 * bowFlare + u * W * 0.20);
     const hProfile = Math.sin(Math.pow(u, 0.72) * Math.PI) * peakHeightM;
 
     for (let iv = 0; iv <= segV; iv++) {
@@ -153,7 +154,7 @@ export function buildShipWaterInteraction(shipId: string, L: number, W: number, 
     const stemSplash = exp(
       pow(s.sub(1.0), 2.0).div(max(14.0, Wf.mul(Wf).mul(0.12))).negate()
         .sub(ax.mul(ax).div(max(10.0, Wf.mul(Wf).mul(0.10)))),
-    ).mul(float(0.7).add(nFine.mul(0.3)));
+    ).mul(float(0.7).add(nFine.mul(0.3))).mul(smoothstep(-6.0, -0.5, s)); // gone where the drawing ends, or a wide ship shows a straight edge
     const bowFoam = clamp(bowEnv.mul(bowBand.mul(float(0.48).add(nMid.mul(0.65))).add(bowCrest.mul(0.72))).add(stemSplash.mul(0.85)), 0.0, 1.0);
 
     // 2. Hull wash collar
@@ -249,7 +250,7 @@ export function buildShipWaterInteraction(shipId: string, L: number, W: number, 
     side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -3,
-    polygonOffsetUnits: -3,
+    polygonOffsetUnits: offsetUnits(-3),
   });
   wakeMat.colorNode = evalWake().rgb;
   wakeMat.opacityNode = evalWake().a;

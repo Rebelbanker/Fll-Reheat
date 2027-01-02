@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "L92",
+  "name": "Alamo Landing Field",
+  "referencePoint": {
+    "lat": 37.363425,
+    "lon": -115.195476,
+    "elevationM": 1137.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "13/31",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1327,
+      "ends": [
+        {
+          "id": "13",
+          "lat": 37.368507,
+          "lon": -115.199425,
+          "xM": -14627.7,
+          "yM": 125680.3,
+          "elevationM": 1144.3
+        },
+        {
+          "id": "31",
+          "lat": 37.358344,
+          "lon": -115.191527,
+          "xM": -13930.0,
+          "yM": 124551.1,
+          "elevationM": 1129.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

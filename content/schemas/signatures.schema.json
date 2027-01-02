@@ -65,7 +65,22 @@
         },
         "gearDownM2": { "$ref": "#/$defs/nonneg" },
         "bayOpenM2": { "$ref": "#/$defs/nonneg" },
-        "flickerCorrelationDeg": { "type": "number", "exclusiveMinimum": 0 }
+        "flickerCorrelationDeg": { "type": "number", "exclusiveMinimum": 0 },
+        "shaping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["intake", "leadingEdgeSweepDeg", "canopy", "fins"],
+          "properties": {
+            "intake": {
+              "enum": ["s-duct-hidden", "shock-cone", "curved-duct", "straight-duct", "turboprop", "turboshaft"]
+            },
+            "leadingEdgeSweepDeg": { "type": "number", "minimum": 0, "maximum": 80 },
+            "canopy": { "enum": ["coated", "standard", "framed-bomber"] },
+            "fins": { "enum": ["single", "twin-upright", "twin-canted"] },
+            "skin": { "enum": ["metal", "composite-partial", "ram-edges"] },
+            "rotors": { "enum": ["none", "prop", "contra-prop", "helo-rotor"] }
+          }
+        }
       }
     },
     "infrared": {

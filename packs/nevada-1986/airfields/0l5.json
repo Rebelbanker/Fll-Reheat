@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "0L5",
+  "name": "Goldfield Airport",
+  "referencePoint": {
+    "lat": 37.7212,
+    "lon": -117.240783,
+    "elevationM": 1713.6
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 15.0,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 927,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 37.71807,
+          "lon": -117.237378,
+          "xM": -194244.5,
+          "yM": 166698.6,
+          "elevationM": 1712.8
+        },
+        {
+          "id": "19",
+          "lat": 37.726255,
+          "lon": -117.23532,
+          "xM": -194041.9,
+          "yM": 167602.8,
+          "elevationM": 1695.4
+        }
+      ]
+    },
+    {
+      "id": "15/33",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 572,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 37.722725,
+          "lon": -117.246059,
+          "xM": -194997.6,
+          "yM": 167232.9,
+          "elevationM": 1720.4
+        },
+        {
+          "id": "33",
+          "lat": 37.717752,
+          "lon": -117.244374,
+          "xM": -194862.0,
+          "yM": 166677.6,
+          "elevationM": 1725.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

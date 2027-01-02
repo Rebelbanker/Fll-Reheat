@@ -17,7 +17,7 @@ export interface ModsPanelOptions {
   listing: ModListing;
   /** Read the mods again and put them in the game. */
   refresh(): Promise<ModListing>;
-  /** The aircraft on offer have changed. */
+  /** The aircraft and campaigns on offer have changed. */
   changed(): void;
 }
 
@@ -76,7 +76,7 @@ export function buildModsPanel(opts: ModsPanelOptions): HTMLElement {
     box.checked = m.on;
     box.addEventListener('change', () => void again(async () => setModOn(m.folder, box.checked)));
     const by = [m.version ? `version ${m.version}` : null, m.author ? `by ${m.author}` : null].filter(Boolean).join(', ');
-    const has = [...m.aircraft.map((a) => a.spec.name), ...m.weapons.map((w) => w.name)].join(', ');
+    const has = [...m.aircraft.map((a) => a.spec.name), ...m.weapons.map((w) => w.name), ...m.guns.map((g) => `${g.name} (gun)`), ...m.launchers.map((l) => `${l.name} (rack)`), ...m.campaigns.map((c) => `${c.file.name} (campaign)`)].join(', ');
     const out = el('div', { class: m.on ? 'mod' : 'mod off' },
       el('label', {}, box, el('strong', {}, m.title), by ? el('span', { class: 'mod-by' }, by) : null),
       m.on ? null : el('p', {}, 'Turned off.'),

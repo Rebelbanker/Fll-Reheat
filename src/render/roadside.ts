@@ -6,7 +6,7 @@
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { Discard, Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cross, float, fract, length, max, mix, normalGeometry, normalize, positionGeometry, positionWorld, screenSize, smoothstep, step, uniform, vec2, vec3, vec4, vertexColor, viewportCoordinate } from 'three/tsl';
+import { Discard, Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cross, float, fract, length, max, mix, normalGeometry, normalize, positionGeometry, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4, vertexColor, viewportCoordinate } from 'three/tsl';
 import type { World } from '../sim';
 import type { AirfieldSurfaceMask } from '../world/airfieldMask';
 import { inferProceduralGroundClass, sampleLandByte } from '../world/groundCover';
@@ -28,6 +28,8 @@ import { wxCloudShadowTintNode, wxGroundSunVisNode, wxTslUniforms } from './tsl/
 /** How far off a cell still moves to the ground as drawn when that changes (m). */
 const REFIT_M = 1500;
 const RANGE_M = { post: 900, pole: 3600, car: 1100 } as const;
+/** While cells come in at the edge of the range, the draws are filled again after this many frames, not in every one: each time copies everything that stands near. */
+const REFILL_FRAMES = 15;
 /** How far away a street lamp shines (m). */
 export const LAMP_GLOW_M = RANGE_M.pole * 0.75;
 /** Weathered wood, marker yellow, tarred pole, galvanised lamp post. */
@@ -135,6 +137,8 @@ export class Roadside {
   private shade: GroundShade;
   private glow = new LampGlow(LAMP_GLOW_M);
   private key = '';
+  /** Frames since the first cell that is built but not in the draws yet; 0 = none waits. */
+  private waiting = 0;
 
   constructor(private data: LoadedWorld, private sim: World, private fields: Map<number, LandCoverField> | null, private roads: RoadSource, private airfield?: AirfieldSurfaceMask) {
     this.posts = new InstancedPool(new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), this.postMaterial(RANGE_M.post), POST_FLOATS, 4096);
@@ -408,8 +412,11 @@ export class Roadside {
     }
 
     const key = `${ce}:${cn}`;
-    if (!changed && key === this.key) return;
+    if (changed || this.waiting > 0) this.waiting++;
+    // Refilled at once when the aircraft enters another cell or nothing more is to be built.
+    if (key === this.key && (this.waiting === 0 || (wanted.length > maxNew && this.waiting < REFILL_FRAMES))) return;
     this.key = key;
+    this.waiting = 0;
     const lists: { posts: Float32Array[]; poles: Float32Array[]; lamps: Float32Array[]; cars: Float32Array[]; wires: Float32Array[]; shade: Float32Array[]; glow: Float32Array[]; rises: Float32Array[] } = { posts: [], poles: [], lamps: [], cars: [], wires: [], shade: [], glow: [], rises: [] };
     for (const [id, cell] of this.cells) {
       const [cx, cy] = id.split(':').map(Number) as [number, number];
@@ -423,7 +430,7 @@ export class Roadside {
       }
       if (cell.cars.length && d < RANGE_M.car + ROADSIDE_CELL_M) lists.cars.push(cell.cars);
       if (cell.lamps.length && d < RANGE_M.pole * 0.6 + ROADSIDE_CELL_M) lists.lamps.push(cell.lamps);
-      if (cell.glow.length) {
+      if (cell.glow.length && d < LAMP_GLOW_M + ROADSIDE_CELL_M) {
         lists.glow.push(cell.glow);
         lists.rises.push(cell.rises);
       }

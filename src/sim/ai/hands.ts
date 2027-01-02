@@ -28,6 +28,11 @@ export interface FlightIntent {
    * asks for much less, or he would ride over every crest and never come down the other side.
    */
   pushBandM?: number;
+  /**
+   * The highest ground near a point, for looking ahead. Far from the player `groundAt` reads a smoothed map that shaves up to about
+   * 80 m off sharp ridges, and the real ridge appears when its tile loads, a few seconds in front of him.
+   */
+  highestAt?: GroundFn;
   /** He may roll inverted and pull through: a split-S to a target behind and below, or to get down quickly. */
   mayInvert?: boolean;
 }
@@ -45,8 +50,8 @@ export const newHands = (): HandsState => ({ speedI: 0.7, recovering: false });
 
 export type GroundFn = (x: number, y: number) => number;
 
-/** Seconds ahead along the track at which the ground is sampled. */
-const LOOK_S = [1, 2, 3.5, 5, 7, 9.5, 12, 15];
+/** Seconds ahead along the track at which the ground is sampled: close enough together that a sharp ridge cannot hide between two of them. */
+const LOOK_S = [0.7, 1.4, 2.1, 2.8, 3.5, 4.3, 5.1, 6, 7, 8, 9, 10, 11.2, 12.4, 13.7, 15];
 
 const wrapPi = (a: number): number => {
   let r = a;
@@ -129,7 +134,9 @@ export function flyHands(sim: Simulation, intent: FlightIntent, hands: HandsStat
   let needGamma = -Math.PI / 2;
   for (const t of LOOK_S) {
     const dist = V * t;
-    const h = Math.max(0, groundAt(s.pos.x + ux * dist, s.pos.y + uy * dist));
+    const px = s.pos.x + ux * dist;
+    const py = s.pos.y + uy * dist;
+    const h = Math.max(0, groundAt(px, py), intent.highestAt ? intent.highestAt(px, py) : 0);
     if (h > peak) peak = h;
     // The climb needed to pass over this point with the floor to spare.
     needGamma = Math.max(needGamma, Math.atan2(h + intent.floorM - s.pos.z, dist));

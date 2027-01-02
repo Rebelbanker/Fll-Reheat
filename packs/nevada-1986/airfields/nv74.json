@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "NV74",
+  "name": "Calvada Meadows Airport",
+  "referencePoint": {
+    "lat": 36.265918,
+    "lon": -115.993791,
+    "elevationM": 826.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "15/33",
+      "widthM": 15.0,
+      "surface": "gravel",
+      "lit": true,
+      "lengthM": 1183,
+      "ends": [
+        {
+          "id": "15",
+          "lat": 36.27695,
+          "lon": -115.997005,
+          "xM": -86495.1,
+          "yM": 4962.6,
+          "elevationM": 814.7
+        },
+        {
+          "id": "33",
+          "lat": 36.26672,
+          "lon": -115.993305,
+          "xM": -86174.0,
+          "yM": 3824.1,
+          "elevationM": 827.8
+        }
+      ]
+    },
+    {
+      "id": "17/35",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 771,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 36.263477,
+          "lon": -115.992439,
+          "xM": -86099.7,
+          "yM": 3463.5,
+          "elevationM": 831.8
+        },
+        {
+          "id": "35",
+          "lat": 36.256526,
+          "lon": -115.992415,
+          "xM": -86105.2,
+          "yM": 2692.2,
+          "elevationM": 832.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

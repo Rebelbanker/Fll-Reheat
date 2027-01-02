@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-2141",
+  "name": "Mount Wilson Guest Ranch Airport",
+  "referencePoint": {
+    "lat": 38.253047,
+    "lon": -114.467371,
+    "elevationM": 1977.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1728,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 38.251614,
+          "lon": -114.477072,
+          "xM": 48784.7,
+          "yM": 223828.8,
+          "elevationM": 1945.7
+        },
+        {
+          "id": "25",
+          "lat": 38.254478,
+          "lon": -114.457669,
+          "xM": 50481.5,
+          "yM": 224156.8,
+          "elevationM": 2009.9
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

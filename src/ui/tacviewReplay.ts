@@ -1,3 +1,4 @@
+import { theaterPackById } from '../campaign/engine';
 import { airfields } from '../data/airfields';
 import { formatMissionTime, type TimelineEntry } from '../mission/debrief';
 import { sampleTapeAt, type TacviewTape } from '../mission/tacviewTape';
@@ -92,9 +93,10 @@ export function createTacviewReplayWidget(
   onTimeUpdate?: (timeS: number) => void,
   opts?: TacviewReplayOptions,
 ): TacviewReplayHandle {
-  const isIceland = !opts?.packId || opts.packId === 'iceland-1986';
+  const pack = theaterPackById(opts?.packId);
+  const isIceland = pack.isIceland;
   const allAirfields = isIceland ? airfields().filter((a) => MAJOR_AIRFIELDS.has(a.id)) : airfields();
-  const homeId = opts?.homeId ?? (isIceland ? 'BIKF' : allAirfields[0]?.id ?? '');
+  const homeId = opts?.homeId ?? pack.homeBase;
 
   let playing = true;
   let speedIdx = tape.durationS > 180 ? 2 : tape.durationS > 60 ? 1 : 0; // Start at 4x/2x/1x depending on sortie length

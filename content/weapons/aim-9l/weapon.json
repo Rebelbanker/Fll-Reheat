@@ -4,7 +4,7 @@
   "name": "AIM-9L Sidewinder",
   "class": "aam-ir",
   "inServiceYear": 1977,
-  "physical": { "massKg": 85.3, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.63, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "aim-9l" },
+  "physical": { "massKg": 85.3, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.63, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "sidewinder" },
   "carriage": { "stations": ["wingtip", "pylon"], "launcherMassKg": 10, "launcherDragAreaM2": 0.008 },
   "seeker": {
     "kind": "ir",
@@ -42,6 +42,11 @@
     "sprayHalfAngleDeg": 20
   },
   "fuze": { "type": "proximity-ir", "armingS": 0.5, "proximityM": 9 },
+  "labels": {"tag": "AIM-9L", "call": "Sidewinder"},
+  "side": "nato",
+  "supply": {"pool": "aim9l", "label": "AIM-9L", "order": 9, "start": 36, "warStock": 144, "airlift": {"cap": 48, "add": 12}, "lowAt": 10},
+  "ai": {"shot": {"rearRangeM": 8200, "frontReheatRangeM": 6400, "frontDryRangeM": 4800, "maxOffNoseDeg": 26}},
+  "looks": {"model": "aim-9l.glb", "motor": "light"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "fuze.type", "inServiceYear"],
@@ -69,6 +74,7 @@
       "status": "estimated",
       "note": "Carriage drag (with fin and rail interference), radar cross section on the wingtip and rail weight estimated. Drawn by src/render/sidewinder.ts (Build 12)."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["supply.*", "ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

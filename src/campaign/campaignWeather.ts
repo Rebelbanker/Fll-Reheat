@@ -1,5 +1,5 @@
 import {
-  ICELAND_HIGHLAND, NORWAY_HIGHLAND, classifySynoptic, climatePreset, describeLocalWeather, generateWeatherMap, makeSynopticModel, sampleSynoptic, synopticScene,
+  ICELAND_HIGHLAND, NORWAY_HIGHLAND, SIERRA_HIGHLAND, classifySynoptic, climatePreset, describeLocalWeather, generateWeatherMap, makeSynopticModel, sampleSynoptic, synopticScene,
   weatherPreset, weatherStateFromSynoptic, type SynopticModel, type SynopticSample, type WeatherMap, type WeatherState,
 } from '../sim';
 import { theaterPackById } from './theaterPacks';
@@ -19,7 +19,8 @@ export function campaignSynopticModel(c: Pick<CampaignState, 'seed' | 'packId' |
     seed: c.seed,
     origin: { lat: pack.originLat, lon: pack.originLon },
     meanTempC: climatePreset(pack.climateId)?.seaLevelTempC,
-    highland: pack.weatherRegion === 'oslo' ? NORWAY_HIGHLAND : ICELAND_HIGHLAND,
+    highland: { iceland: ICELAND_HIGHLAND, oslo: NORWAY_HIGHLAND, nevada: SIERRA_HIGHLAND }[pack.weatherRegion],
+    moisture: pack.weatherRegion === 'nevada' ? 0.6 : 1,
     polarLows: (c.polarLowHours ?? []).map((hour) => ({ hour })),
   });
 }

@@ -4,6 +4,7 @@
 //   SORTIES=2 node tools/check-campaign.mjs                   (how many missions to go through)
 //   SAVE=/tmp/war.json MISSION='Convoy Cover' node tools/check-campaign.mjs   (from a saved war, and the mission whose card says this)
 //   KILL='^amp-sam-' HITS=2 node tools/check-campaign.mjs     (destroy that many units with such ids before going home, to see a debrief with hits)
+//   PACK=oslo-1986 ...                                         (another campaign: one of the game's or of a mod in mods/)
 //   FLY=60 ...                                                (fly straight on for that many seconds first)
 // Pictures go to shots/campaign-*.png. Needs dist/world (a copy or link of the world folder).
 import { spawn } from 'node:child_process';
@@ -16,7 +17,10 @@ const MISSION = process.env.MISSION ?? '';
 const KILL = process.env.KILL ?? '';
 const FLY = Number(process.env.FLY ?? 0);
 const HITS = Number(process.env.HITS ?? 2);
-const NAME = process.env.NAME ?? (STAGE || 'start');
+// DEAD=3000,153400: in an exercise, be shot down, and come back alive at that place.
+const DEAD = process.env.DEAD ?? '';
+const PACK = process.env.PACK ?? '';
+const NAME = process.env.NAME ?? (STAGE || PACK || 'start');
 const SORTIES = Number(process.env.SORTIES ?? 1);
 const PORT = Number(process.env.PORT ?? 4176);
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
@@ -44,12 +48,12 @@ try {
   const missing = new Set();
   page.on('response', (r) => { if (r.status() === 404) missing.add(new URL(r.url()).pathname); });
   page.on('console', (m) => { if (m.type() === 'error' && !/status of 404/.test(m.text())) errors.push(m.text()); });
-  const saved = () => page.evaluate(() => {
+  const saved = () => page.evaluate((pack) => {
     for (const k of Object.keys(localStorage)) {
-      try { const v = JSON.parse(localStorage.getItem(k)); if (v?.fronts && v?.turn) return { turn: v.turn, hours: v.elapsedHours, status: v.status, flown: v.score.sortiesFlown }; } catch {}
+      try { const v = JSON.parse(localStorage.getItem(k)); if (v?.fronts && v?.turn && (!pack || v.packId === pack)) return { turn: v.turn, hours: v.elapsedHours, status: v.status, flown: v.score.sortiesFlown }; } catch {}
     }
     return null;
-  });
+  }, PACK);
   const flyReady = async () => {
     await page.waitForSelector('#mission .fly', { visible: true, timeout: 60000 });
     await page.waitForFunction(() => { const b = document.querySelector('#mission .fly'); return b && !b.disabled; }, { timeout: 180000 });
@@ -58,10 +62,14 @@ try {
 
   await page.goto(`http://localhost:${PORT}/?pr=0.35&gfx=low${STAGE ? `&stage=${STAGE}` : ''}`, { waitUntil: 'load' });
   if (SAVE) {
-    await page.evaluate((s) => localStorage.setItem('sf2.campaign.v5', s), SAVE);
+    await page.evaluate((s) => { const id = JSON.parse(s).packId; localStorage.setItem(`sf2.campaign.v5${id ? `.${id}` : ''}`, s); }, SAVE);
     await page.reload({ waitUntil: 'load' });
   }
   for (let n = 1; n <= SORTIES; n++) {
+    if (PACK && n === 1) {
+      await page.waitForSelector(`#mission [data-pack="${PACK}"]`, { timeout: 60000 });
+      await page.click(`#mission [data-pack="${PACK}"]`);
+    }
     await flyReady();
     await page.evaluate(() => [...document.querySelectorAll('#mission [aria-label="Game mode"] .card')][0].click());
     await page.evaluate(() => { const c = [...document.querySelectorAll('#mission [aria-label="Graphics"] .card')].find((x) => /Fast|Low/.test(x.textContent)); c?.click(); });
@@ -111,6 +119,25 @@ try {
     if (FLY) {
       for (let t = 0; t < FLY; t += 5) { await page.evaluate(() => { window.__sf2.advance?.(5); }); await wait(120); }
       await shot(`${n}d4-flown-on`);
+      console.log('   after that:', await page.evaluate(() => { const e = window.__sf2.combat(); return JSON.stringify({ out: e.playerOut, crashed: window.__sf2.state().crashed, air: e.targets.filter((t) => t.team === 'red' || t.calledDead || t.down || t.fall).map((t) => `${t.data.id}${t.calledDead ? ' called dead' : ''}${t.down ? ' down' : ''}${t.fall ? ' falling' : ''}`) }); }));
+    }
+    if (DEAD) {
+      // An exercise: shot down on paper, the roll, back at the edge of the range and alive again.
+      const play = async (sec) => { for (let t = 0; t < sec; t++) { await page.evaluate(() => { window.__sf2.advance?.(1); }); await wait(120); } };
+      const out = () => page.evaluate(() => window.__sf2.combat().playerOut);
+      await page.evaluate(() => { const e = window.__sf2.combat(); e.hitPlayer(Object.keys(e.playerDamage.parts)[0], 9999, e.targets.find((t) => t.team === 'red')?.id ?? 'AIM-9L'); });
+      check(await out() && await page.evaluate(() => !window.__sf2.state().crashed), 'shot down on paper, and the jet is whole');
+      await play(11);
+      await shot(`${n}d5-dead`);
+      await page.keyboard.down('ArrowRight'); await play(8); await page.keyboard.up('ArrowRight');
+      await play(25);
+      await shot(`${n}d6-leaving`);
+      const at = DEAD.split(',').map(Number);
+      await page.evaluate(([x, y]) => { const s = window.__sf2.state(); s.pos.x = x; s.pos.y = y; s.pos.z = 6000; s.fuelKg = 12000; }, at);
+      await play(3);
+      check(!(await out()), 'alive again at the edge of the range');
+      await shot(`${n}d7-back`);
+      console.log('   radio:', await page.evaluate(() => JSON.stringify(window.__sf2.log?.().entries?.filter((e) => /Range|RANGE|WSO|NAV/.test(JSON.stringify(e))).slice(-14).map((e) => e.text ?? e.message ?? e))));
     }
     if (KILL) {
       const hit = await page.evaluate((re, n) => { const g = window.__sf2.combat().strike; return g.ground.filter((x) => !x.destroyed && new RegExp(re).test(x.uid)).slice(0, n).map((x) => (g.destroyGround(x.uid), x.uid)); }, KILL, HITS);

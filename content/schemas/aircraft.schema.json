@@ -956,6 +956,11 @@
             "type": "number",
             "minimum": 0
           },
+          "lengthLimitM": { "$ref": "#/$defs/pos" },
+          "diameterLimitM": { "$ref": "#/$defs/pos" },
+          "allowedClasses": { "type": "array", "items": { "type": "string" }, "description": "Weapon classes that fit here. Left out: all." },
+          "attachment": { "type": "array", "items": { "enum": ["nato", "soviet"] }, "description": "Whose weapons fit. Left out: all." },
+          "racks": { "type": "array", "items": { "type": "string" }, "description": "Racks from content/launchers/ that fit here. Left out: any." },
           "merMaxCount": {
             "type": "integer",
             "minimum": 1,
@@ -1120,7 +1125,17 @@
             }
           }
         },
-        "smokyExhaust": { "type": "boolean" },
+        "engineSmoke": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gPerKg"],
+          "description": "The dark smoke its engines leave. Without it they burn clean.",
+          "properties": {
+            "gPerKg": { "type": "number", "minimum": 0, "maximum": 20, "description": "Grams of soot per kilogram of fuel at full dry power: 0.8 a faint haze, 2.5 plainly smoky, 6 notorious." },
+            "reheatShare": { "type": "number", "minimum": 0, "maximum": 1, "description": "Share of the smoke left in full reheat (0.35 if missing)." }
+          }
+        },
+        "smokyExhaust": { "type": "boolean", "description": "Older switch, still read: true is the same as engineSmoke of 2.5." },
         "beaconDorsalM": { "type": "number" },
         "beaconVentralM": { "type": "number" },
         "procedural": {

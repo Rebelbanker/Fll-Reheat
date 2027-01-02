@@ -1,13 +1,14 @@
 import { DataTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, NoBlending, RGBAFormat, Vector2, Vector3, Vector4, type PerspectiveCamera, type Texture } from 'three';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
 import {
-  Fn, If, Loop, abs, clamp, cos, dot, exp, float, floor, fract, getViewPosition, int, length, max, min, mix, normalize, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
+  Fn, If, Loop, abs, clamp, cos, dot, exp, float, floor, fract, getViewPosition, int, length, max, min, mix, normalize, pow, sin, smoothstep, step, texture, uniformTexture, uniform, uv, vec2, vec3, vec4,
   viewportUV,
 } from 'three/tsl';
 import { NEAR_MAP, horizonVisNode } from './horizonShadow';
 import { retireTarget } from './retireTargets';
 import { ignNode, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { wxSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
+import { isFarDepth } from './depthDir';
 
 // Light in the air: sun shafts, sea mist along the cliffs and snow blowing off the ridges (`?air=0` turns it off).
 //
@@ -71,7 +72,7 @@ blank.needsUpdate = true;
 /** What the frame blending needs to lay the result over the world picture. */
 export const airLightUniforms = {
   /** R sunlight scattered to the eye, G skylight scattered to the eye, B what is left of the light from behind, A distance of the pixel (m). */
-  tex: texture(blank),
+  tex: uniformTexture(blank),
   size: uniform(new Vector2(1, 1)),
   on: uniform(0),
 };
@@ -101,7 +102,8 @@ export function airOverNode(at: TslVal, dist: TslVal): { apply(col: TslVal): Tsl
       sum.addAssign(vec3(sx, sy, sz).mul(w));
       wSum.addAssign(w);
     }
-    air.assign(sum.div(max(wSum, 1e-4)));
+    // None at this distance (an aerial, a rail or an edge against the sky): clear air. Dividing the almost nothing found by 0.0001 made it black.
+    air.assign(sum.add(vec3(0.0, 0.0, 1e-4)).div(wSum.add(1e-4)));
   });
   const sunCol = vec3(wxTslUniforms.tint).mul(wxTslUniforms.light.y).mul(1.35);
   const skyCol = vec3(wxTslUniforms.amb).mul(wxTslUniforms.light.y).mul(0.62);
@@ -139,7 +141,7 @@ export class AirLight {
   private readonly marchMat: NodeMaterial;
   private readonly blurMat: NodeMaterial;
   private raw: RenderTarget | null = null;
-  private readonly tRaw = texture(blank);
+  private readonly tRaw = uniformTexture(blank);
   private bakedDraws = -1;
   private bakedDir = new Vector2(9, 9);
   private mapE = 0;
@@ -151,7 +153,7 @@ export class AirLight {
     this.mapTarget = new RenderTarget(AIR_MAP, AIR_MAP, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false, generateMipmaps: false });
     this.mapTarget.texture.minFilter = LinearFilter;
     this.mapTarget.texture.magFilter = LinearFilter;
-    this.tHeights = texture(blank);
+    this.tHeights = uniformTexture(blank);
     this.tMap = texture(this.mapTarget.texture);
     this.marchMat = this.makeMarch();
     this.blurMat = this.makeBlur();
@@ -325,7 +327,7 @@ export class AirLight {
       const at = viewportUV.toVar();
       const depth = this.tDepth.sample(at).r.toVar();
       const posV = getViewPosition(at, depth, this.uProjInv).toVar();
-      const isSky = depth.greaterThan(0.99999);
+      const isSky = isFarDepth(depth);
       const posLen = length(posV).toVar();
       const dist = isSky.select(float(MAX_STORED_DIST), min(finiteRange(posLen, 0.0, MAX_STORED_DIST, MAX_STORED_DIST), float(MAX_STORED_DIST))).toVar();
       const dir = this.uRot.mul(vec4(posV.div(max(posLen, 1e-4)), 0.0)).xyz.toVar();

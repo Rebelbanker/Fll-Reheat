@@ -23,7 +23,7 @@ The repository includes project-specific skills under **`.agents/skills/`** that
 | Skill | File | What it does |
 |---|---|---|
 | **`add-aircraft`** | [`.agents/skills/add-aircraft/SKILL.md`](.agents/skills/add-aircraft/SKILL.md) | Step-by-step workflow for adding a new Stage-1 AI/expansion aircraft, creating sub-variants (`F-14B`, `F-14D`, `MiG-23ML`), converting *Strike Fighters 2* `.INI` aircraft, calibrating flight performance, and preparing Stage-2 flyable promotions. |
-| **`add-expansion-pack`** | [`.agents/skills/add-expansion-pack/SKILL.md`](.agents/skills/add-expansion-pack/SKILL.md) | Recipe for adding a new theater, scenario package doctrine (`ScenarioPackageDoctrine`), squadrons, airfields, and campaign OOB without touching engine `.ts` code. |
+| **`add-campaign`** | [`.agents/skills/add-campaign/SKILL.md`](.agents/skills/add-campaign/SKILL.md) | Makes a campaign with its own date, forces and words, as a mod or for the game, without touching engine `.ts` code. Template: [`content/campaigns/_template/`](content/campaigns/_template/README.md). |
 | **`visual-qa`** | [`.agents/skills/visual-qa/SKILL.md`](.agents/skills/visual-qa/SKILL.md) | Captures headless Chromium screenshots (ramp, cockpit, rain, exterior PBR, tower, clouds) via `npm run visual-qa` and inspects them for visual regressions. |
 
 ### Ready-to-use prompts for your AI assistant
@@ -38,8 +38,8 @@ You do not need special syntax — name the skill or ask directly in the reposit
   > *"Use the `add-aircraft` skill to create a flyable mod in `mods/my-f16/` based on `f-16a` with custom stores in `loadouts.json`, and verify it loads cleanly."*
 - **Convert a Strike Fighters 2 aircraft pack**:
   > *"Use `add-aircraft` to convert this SF2 `.INI` aircraft folder into modular JSON under `content/aircraft/<id>/` and audit its turn rate, climb, and Mach envelope."*
-- **Add a new theater pack using existing expansion fighters**:
-  > *"Use `add-expansion-pack` (and `add-aircraft` for any missing jets) to register a new `ScenarioPackageDoctrine` and squadron OOB."*
+- **Make a campaign**:
+  > *"Use `add-campaign` to make a mod with a war over Norway in June 1984, and check it with `campaign-audit.ts`."*
 
 ---
 
@@ -49,7 +49,7 @@ Full Reheat separates each aircraft folder into modular JSON files modeled after
 
 | File | SF2 Equivalent | Purpose |
 |---|---|---|
-| `aircraft.json` | `<Name>.INI` + `_DATA.INI` | Identity, `flyable` (Stage 2 only), `role` (`category`, `commandBranch`, `defaultCallsign`, `blurb`, `carrierBased`, `lowLevelStrike`, etc.), optional cross-variant `modules`, mass, aero, propulsion, gear, controls, assist, limits, signatures, damage, countermeasures, `visual` (`.glb` or `procedural`), `provenance` |
+| `aircraft.json` | `<Name>.INI` + `_DATA.INI` | Identity, `flyable` (Stage 2 only), `role` (`category`, `commandBranch`, `defaultCallsign`, `blurb`, `carrierBased`, `lowLevelStrike`, etc.), optional cross-variant `modules`, mass, aero, propulsion, gear, controls, assist, limits, `signatures` (including `radar.shaping` for automatic X/S/VHF 3D RCS synthesis via `tools/lab/rcs-bake.ts` / `tools/rcs/rcs_po.py`), damage, countermeasures, `visual` (`.glb` or `procedural`), `provenance` |
 | `avionics.json` | `_AVIONICS.INI` + `[DetectSystem]` | `hasRwr`, `hasTfr`, `jammerDb`, `standoffJammerDb`, `gciRelayTracks`, `crewCount`, `gun`, unified `radar` (+ optional `player` tuning), `irst`, `searchEmitter`, `backseat` (WSO/RIO/GCI), `provenance` |
 | `loadouts.json` | `_LOADOUT.INI` + `[WeaponStation]` | Hardpoint `stations` and named `loadouts` presets referencing `content/weapons/`, `provenance` |
 | `ai.json` | AI intercept & sight tables | `fighter` limits/doctrine/cockpit blind cones/missiles/gun, `style` (`turn`/`slash`/`standoff`, break-away, preferences), `qraGroundTypeId`, `provenance` |
@@ -86,10 +86,11 @@ npx vite-node tools/lab/aircraft-audit.ts f-14a    # audit one or more specific 
 ```
 
 The audit verifies:
-1. All schemas (`content/schemas/aircraft*.schema.json`), mandatory `"cited"` / `"estimated"` `provenance[]` labels, weapon references, and Stage-1 vs. Stage-2 readiness.
+1. All schemas (`content/schemas/aircraft*.schema.json`), mandatory `"cited"` / `"estimated"` `provenance[]` labels, weapon references, `signatures.radar.shaping`, and Stage-1 vs. Stage-2 readiness.
 2. **ADR-004**: Soviet aircraft never use NATO countermeasures (`mju-7`, `rr-170`) and NATO aircraft never use Soviet countermeasures (`app-50-*`).
 3. **ADR-107**: Only approved Stage-2 aircraft set `"flyable": true`.
-4. Live 6-DOF performance metrics (`SL Max`, `SL Dry`, `High M`, `Climb SL`, `STR SL`, `STR 15k ft`, `Range Hi`) side-by-side against published manual curves in [`content/reference/expansion-fighters.json`](content/reference/expansion-fighters.json).
+4. Live 6-DOF performance metrics (`SL Max`, `SL Dry`, `High M`, `Climb SL`, `STR SL`, `STR 15k ft`, `Range Hi`) side-by-side against published manual curves in [`content/reference/expansion-fighters.json`](content/reference/expansion-fighters.json), plus clean vs. heaviest-loadout X/VHF Radar Cross Section and detection-range multiplier (`×det`).
+5. Drop-in *Strike Fighters 2* `.INI` aircraft automatically synthesize multi-band 3D RCS tables from `[Wing]` sweep, `[VerticalTail]`, and `[Engine]` shaping hints, while external weapon classes (`aam-ir`, `aam-sarh`, `agm-tv`, `lgb`, `ashm`, `jp233`, TER/BRU-3/A MER racks) dynamically raise frontal and ventral SAM-aspect RCS.
 
 ---
 

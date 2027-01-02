@@ -85,6 +85,9 @@ export interface TransmissionResult {
 
 const toDb = (t: number) => (t > 0 ? -10 * Math.log10(t) : 300);
 
+/** Optical depth from which nothing at all comes through. */
+const OPAQUE = 16;
+
 /** One-way transmission from A to B (x east, y north, z up, metres) in a band. */
 export function transmission(air: AtmosphereField | null, a: Vec3, b: Vec3, band: Band): TransmissionResult {
   const res: TransmissionResult = { t: 1, cloudPathM: 0, cloudDepth: 0, cloudDb: 0, rainDb: 0, hazeDb: 0, vapourDb: 0, samples: 0 };
@@ -162,7 +165,8 @@ export function transmission(air: AtmosphereField | null, a: Vec3, b: Vec3, band
   }
 
   // ---- Rain (below the highest cloud that can rain) ----
-  const rs = span(-1000, air.rainTopM());
+  // No rain to work out for eyes and infrared when the cloud alone already hides everything.
+  const rs = !radar && tau > OPAQUE ? null : span(-1000, air.rainTopM());
   if (rs) {
     const segM = (rs[1] - rs[0]) * L;
     const n = Math.max(1, Math.min(60, Math.ceil(segM / 250)));

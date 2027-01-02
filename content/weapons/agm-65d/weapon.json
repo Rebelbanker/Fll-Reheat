@@ -61,6 +61,11 @@
     "type": "impact",
     "armingS": 1.2
   },
+  "labels": {"tag": "MAV-D", "call": "Maverick", "hud": "MAVERICK"},
+  "side": "nato",
+  "supply": {"pool": "maverick", "label": "AGM-65D", "order": 4, "start": 48, "warStock": 144, "airlift": {"cap": 56, "add": 16}, "lowAt": 12},
+  "employment": {"minRangeM": 1200, "maxRangeM": 16000, "maxOffNoseDeg": 30, "minIrClearness": 0.08, "smokeRangeM": 4500, "smokeHoldRangeM": 1500},
+  "looks": {"model": "agm-65d.glb", "shape": "maverick", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],
@@ -71,6 +76,7 @@
       "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.*", "motor.*", "aero.*", "guidance.*", "warhead.type", "warhead.explosiveKgTnt", "warhead.fragments.*", "fuze.*"],
       "status": "estimated",
       "note": "Imaging IR seeker lock range, solid rocket motor, aerodynamic drag and anti-armor warhead lethality estimated."
-    }
+    },
+    { "fields": ["supply.*", "employment.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

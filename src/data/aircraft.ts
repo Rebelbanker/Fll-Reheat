@@ -1,10 +1,12 @@
 import type { AircraftSpec } from '../sim/aircraft';
+import { registerCasProfile, unregisterCasProfile } from '../sim/combat/aiCas';
 import { registerAircraftSpec, unregisterAircraftSpec } from '../sim/aircraftRegistry';
 import { registerFighterStyle, unregisterFighterStyle } from '../sim/ai/doctrine';
 import { playerRadarProfileFromSpec, registerPlayerRadarProfile, unregisterPlayerRadarProfile } from '../sim/avionics/radar';
 import { fighterAiSpecFromAircraft, registerFighterAiSpec, unregisterFighterAiSpec } from '../sim/combat/fighterAi';
 import { registerQraGroundType, unregisterQraGroundType } from '../sim/combat/qraDirector';
 import { composeAircraftFolder, parseAircraft } from './aircraftLoader';
+import { weaponLibrary } from './weapons';
 
 // Every modular aircraft folder in content/aircraft/<id>/ (aircraft.json + optional avionics.json,
 // loadouts.json, ai.json, cockpit.json), checked once at startup, plus optional .glb hulls beside them.
@@ -31,6 +33,7 @@ export function syncAircraftRuntime(spec: AircraftSpec): void {
   if (aiSpec) registerFighterAiSpec(aiSpec);
   if (spec.ai?.style) registerFighterStyle(spec.id, spec.ai.style);
   if (spec.ai?.qraGroundTypeId) registerQraGroundType(spec.id, spec.ai.qraGroundTypeId);
+  if (spec.ai?.cas) registerCasProfile(spec.id, spec.ai.cas);
   if (spec.avionics?.radar) registerPlayerRadarProfile(playerRadarProfileFromSpec(spec.id, spec.avionics.radar));
 }
 
@@ -39,6 +42,7 @@ export function unsyncAircraftRuntime(id: string): void {
   unregisterFighterAiSpec(id);
   unregisterFighterStyle(id);
   unregisterQraGroundType(id);
+  unregisterCasProfile(id);
   unregisterPlayerRadarProfile(id);
 }
 
@@ -47,6 +51,7 @@ let library: Map<string, AircraftSpec> | null = null;
 /** All validated aircraft flight models, keyed by id (matching folder name). */
 export function aircraftLibrary(): Map<string, AircraftSpec> {
   if (library) return library;
+  weaponLibrary();
   const out = new Map<string, AircraftSpec>();
   for (const [path, raw] of Object.entries(jsonFiles)) {
     if (!path.endsWith('/aircraft.json')) continue;

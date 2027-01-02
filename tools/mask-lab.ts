@@ -1,5 +1,6 @@
 // Compares what each radar in the campaign can see with the game's height data (fine tiles only near the player) and with the full fine map.
 // WORLD=<world folder> npx vite-node tools/mask-lab.ts
+import '../src/data/aircraft'; // the weapons, guns and missiles too
 import { readFileSync, readdirSync } from 'node:fs';
 import { groundContent } from '../src/data/ground';
 import { createCampaignAtStage, spawnCampaignWorldTargets } from '../src/campaign/engine';

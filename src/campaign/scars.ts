@@ -1,5 +1,5 @@
 import { routeAdvanceBearing } from '../sim';
-import { NORTH_ROUTE, SOUTH_ROUTE } from './routes';
+import { frontDef, theaterPackById } from './theaterPacks';
 import type { BattleScar, CampaignState } from './types';
 
 // What the fighting leaves on the ground (ADR-078): bomb craters, burnt-out vehicles and buildings, ships sunk in shallow water, crash sites.
@@ -56,7 +56,7 @@ export function stepScars(c: CampaignState, before: ReadonlyMap<string, { x: num
       const at = u.destroyed ? before.get(u.uid) : undefined;
       if (!at || leavesNothing(u.typeId)) continue;
       const route = c.fronts.find((x) => x.id === f.frontId)?.route;
-      const road = route && route.length >= 2 ? route : f.frontId === 'north' ? NORTH_ROUTE : SOUTH_ROUTE;
+      const road = route && route.length >= 2 ? route : frontDef(c, f.frontId).route;
       const a = onRoad ? routeAdvanceBearing(at.x, at.y, road, f.faction === 'nato').headingRad : (u.headingDeg * Math.PI) / 180;
       const p = onRoad ? roadside(at.x, at.y, a, u.uid) : at;
       add.push({

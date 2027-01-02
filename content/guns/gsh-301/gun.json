@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "gsh-301",
+  "name": "30mm GSh-301",
+  "caliberMm": 30,
+  "aircraft": { "muzzleMs": 860, "stepS": 0.04, "roundsPerBurst": 1, "damage": 68, "dispersionRad": 0.007, "muzzleSideM": 0.48 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

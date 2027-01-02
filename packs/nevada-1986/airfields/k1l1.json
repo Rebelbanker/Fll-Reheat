@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "K1L1",
+  "name": "Lincoln County Airport",
+  "referencePoint": {
+    "lat": 37.787402,
+    "lon": -114.419916,
+    "elevationM": 1467.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 18,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1393,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 37.793669,
+          "lon": -114.419573,
+          "xM": 54150.2,
+          "yM": 173029.7,
+          "elevationM": 1472.3
+        },
+        {
+          "id": "35",
+          "lat": 37.781134,
+          "lon": -114.42026,
+          "xM": 54098.7,
+          "yM": 171638.0,
+          "elevationM": 1462.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -35,6 +35,10 @@
     "sprayHalfAngleDeg": 22
   },
   "fuze": { "type": "proximity-rf", "armingS": 1.5, "proximityM": 12 },
+  "labels": {"tag": "AIM-7M", "call": "Sparrow"},
+  "side": "nato",
+  "ai": {"shot": {"baseMaxRangeM": 34000}},
+  "looks": {"model": "aim-7m.glb", "shape": "sparrow", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "warhead.type", "inServiceYear"],
@@ -52,6 +56,7 @@
       "status": "estimated",
       "note": "Explosive share, fragmentation, fuze, carriage drag, radar cross section and launcher estimated."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

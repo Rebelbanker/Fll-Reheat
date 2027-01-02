@@ -14,8 +14,8 @@
   "mass": {
     "emptyKg": 6500,
     "crewKg": 300,
-    "fuelCapacityKg": 2600,
-    "defaultFuelKg": 2000,
+    "fuelCapacityKg": 2300,
+    "defaultFuelKg": 1900,
     "referenceMassKg": 8800,
     "inertiaKgM2": {
       "ixx": 43605,
@@ -451,31 +451,31 @@
           ],
           "m2": [
             [
-              9,
-              11.7,
-              19.8,
-              22,
-              16.2,
-              10.8,
-              9.9
-            ],
-            [
-              10,
-              13,
-              22,
-              22,
-              18,
               12,
-              11
+              14.4,
+              23.4,
+              29.6,
+              23.4,
+              14.8,
+              12.4
             ],
             [
-              11,
-              14.3,
-              24.2,
-              22,
-              19.8,
-              13.2,
-              12.1
+              10.1,
+              14.2,
+              34.4,
+              48.5,
+              33.7,
+              13.3,
+              8.87
+            ],
+            [
+              13.7,
+              15.8,
+              24,
+              29.6,
+              23.4,
+              14.8,
+              12.4
             ]
           ]
         },
@@ -497,31 +497,31 @@
           ],
           "m2": [
             [
-              9,
-              11.7,
-              19.8,
-              22,
-              16.2,
-              10.8,
-              9.9
+              12.9,
+              15.5,
+              25,
+              31.5,
+              25,
+              15.9,
+              13.4
             ],
             [
-              10,
-              13,
-              22,
-              22,
-              18,
-              12,
-              11
-            ],
-            [
-              11,
+              10.5,
+              15,
+              36.4,
+              51.3,
+              35.8,
               14.3,
-              24.2,
-              22,
-              19.8,
-              13.2,
-              12.1
+              9.59
+            ],
+            [
+              14.4,
+              16.7,
+              25.5,
+              31.5,
+              25,
+              15.9,
+              13.4
             ]
           ]
         },
@@ -543,38 +543,46 @@
           ],
           "m2": [
             [
-              9,
-              11.7,
-              19.8,
-              22,
-              16.2,
-              10.8,
-              9.9
+              16.6,
+              20.4,
+              33.9,
+              43.1,
+              33.9,
+              20.9,
+              17.2
             ],
             [
-              10,
-              13,
-              22,
-              22,
-              18,
-              12,
-              11
+              11.8,
+              18.7,
+              49.2,
+              70.2,
+              48.8,
+              18.7,
+              11.8
             ],
             [
-              11,
-              14.3,
-              24.2,
-              22,
-              19.8,
-              13.2,
-              12.1
+              17.4,
+              21,
+              34.2,
+              43.1,
+              33.9,
+              20.9,
+              17.2
             ]
           ]
         }
       ],
       "gearDownM2": 2.5,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "turboshaft",
+        "leadingEdgeSweepDeg": 0,
+        "canopy": "framed-bomber",
+        "fins": "twin-upright",
+        "skin": "metal",
+        "rotors": "helo-rotor"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -931,6 +939,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): turboshaft, 0 deg LE sweep, framed-bomber canopy, twin-upright tail, X/S/VHF tables."
     }
   ]
 }

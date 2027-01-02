@@ -2,17 +2,10 @@ import { computeSovietCapZones } from './capZones';
 import { natoPosition } from './intel';
 import { selectSecondaryMissionTarget } from './missions';
 import { liveCount, squadronCanFlyWingman } from './state';
+import { theaterPackById } from './theaterPacks';
 import type { CampaignState, GeneratedMission, TargetAssignment } from './types';
 
-// Pluggable Scenario / Expansion-Pack Coordinated Strike Package & Time-On-Target (TOT) Engine.
-//
-// Operation Northern Watch (Iceland 1986):
-//   Britain rushed to defend Iceland during a surprise Soviet invasion while main NATO forces are tied down in Europe.
-//   Packages therefore pair RAF TSR-2s (both Strike & BAe ALARM SEAD) with RAF BAC Lightning F.6 high-cover escorts.
-//
-// Future Strike Fighters 2 Expansion Packs:
-//   Any new campaign/theater pack simply registers its own `ScenarioPackageDoctrine` via `registerPackageDoctrine()`
-//   (e.g. F-4J + F-4G Wild Weasel + F-15C, or Sea Harrier + Vulcan, etc.) with zero core engine changes.
+// The coordinated strike package and its times on target. Who flies which job is in the campaign's forces.json (`strikePackage`).
 
 export type PackageRole = 'strike' | 'sead' | 'escort' | 'recon' | 'sweep';
 
@@ -31,7 +24,6 @@ export interface PackageRoleSlot {
 }
 
 export interface ScenarioPackageDoctrine {
-  packId: string;
   packName: string;
   factionName: string;
   description: string;
@@ -106,86 +98,6 @@ export interface StrikePackagePlan {
   flights: PackageFlightPlan[];
 }
 
-/**
- * Built-in 1986 Iceland Defense Package Doctrine:
- * RAF TSR-2 (Strike + ALARM SEAD) & RAF BAC Lightning F.6 (High-Cover Escort/Sweep).
- */
-export const OPERATION_NORTHERN_WATCH_DOCTRINE: ScenarioPackageDoctrine = {
-  packId: 'iceland-1986-raf',
-  packName: 'Operation Northern Watch — RAF Iceland Defence Force',
-  factionName: 'Royal Air Force (Emergency Iceland Deployment)',
-  description: 'RAF TSR-2 handles both deep Strike and ALARM SEAD while RAF BAC Lightning F.6 provides supersonic high-cover fighter escort.',
-  roles: {
-    strike: {
-      aircraftId: 'tsr2',
-      aircraftLabel: 'BAC TSR-2',
-      loadoutId: 'maritime-strike',
-      loadoutLabel: 'Assigned Strike Loadout',
-      callsignPrefix: 'VULCAN',
-      cruiseKt: 480,
-      cruiseAltFt: 15_000,
-      totOffsetS: 0,
-      aircraftCount: 2,
-    },
-    sead: {
-      aircraftId: 'tsr2',
-      aircraftLabel: 'BAC TSR-2 (SEAD)',
-      loadoutId: 'sead-alarm',
-      loadoutLabel: '4× BAe ALARM + Sky Shadow ECM',
-      callsignPrefix: 'BANSHEE',
-      cruiseKt: 500,
-      cruiseAltFt: 500,
-      totOffsetS: -75,
-      aircraftCount: 2,
-    },
-    escort: {
-      aircraftId: 'lightning-f6',
-      aircraftLabel: 'BAC Lightning F.6',
-      loadoutId: 'aim-9l',
-      loadoutLabel: '2× AIM-9L + Twin 30mm ADEN',
-      callsignPrefix: 'SWORD',
-      cruiseKt: 460,
-      cruiseAltFt: 22_000,
-      totOffsetS: -45,
-      aircraftCount: 2,
-    },
-    recon: {
-      aircraftId: 'tsr2',
-      aircraftLabel: 'BAC TSR-2 (Recon)',
-      loadoutId: 'bvr-skyflash',
-      loadoutLabel: 'SLAR / Optical Recon + Skyflash',
-      callsignPrefix: 'VULCAN',
-      cruiseKt: 490,
-      cruiseAltFt: 28_000,
-      totOffsetS: 0,
-      aircraftCount: 1,
-    },
-  },
-};
-
-const DOCTRINE_REGISTRY = new Map<string, ScenarioPackageDoctrine>([
-  [OPERATION_NORTHERN_WATCH_DOCTRINE.packId, OPERATION_NORTHERN_WATCH_DOCTRINE],
-]);
-
-/** Register a future SF2 expansion-pack package doctrine (aircraft/squadron assignments per role). */
-export function registerPackageDoctrine(doctrine: ScenarioPackageDoctrine): void {
-  DOCTRINE_REGISTRY.set(doctrine.packId, doctrine);
-}
-
-/** Retrieve a registered scenario package doctrine, falling back to Operation Northern Watch (RAF Iceland). */
-export function getPackageDoctrine(packId?: string): ScenarioPackageDoctrine {
-  if (packId) {
-    const found = DOCTRINE_REGISTRY.get(packId);
-    if (found) return found;
-  }
-  return OPERATION_NORTHERN_WATCH_DOCTRINE;
-}
-
-/** List all registered scenario package doctrines (useful for future expansion-pack selection UI). */
-export function listPackageDoctrines(): ScenarioPackageDoctrine[] {
-  return [...DOCTRINE_REGISTRY.values()];
-}
-
 const NM_M = 1852;
 
 /** Compute realistic Strike TOT (seconds from sortie start) for a given outbound distance and start mode. */
@@ -196,13 +108,12 @@ export function computeStrikeTotSeconds(outboundNm: number, cruiseKt: number, st
     const ipNm = Math.max(14, Math.min(35, outboundNm));
     return Math.round(Math.max(115, Math.min(220, (ipNm / safeKt) * 3600 + 25)));
   }
-  // Full Keflavik departure: takeoff/climb allowance (95 s) + outbound transit time at planned cruise speed.
+  // From the home runway: takeoff/climb allowance (95 s) + outbound transit time at planned cruise speed.
   return Math.round(95 + (Math.max(20, outboundNm) / safeKt) * 3600);
 }
 
 export interface BuildStrikePackageOptions {
-  /** Override scenario doctrine (defaults to Operation Northern Watch RAF Iceland pack). */
-  packId?: string;
+  /** Instead of the campaign's own. */
   doctrine?: ScenarioPackageDoctrine;
   /** Outbound route distance in nautical miles (from route planner or direct range). */
   outboundNm?: number;
@@ -220,12 +131,12 @@ export interface BuildStrikePackageOptions {
 }
 
 type PackageCampaignContext = Pick<CampaignState, 'turn' | 'hostilitiesOpen'>
-  & Partial<Pick<CampaignState, 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct' | 'natoAir' | 'squadron'>>;
+  & Partial<Pick<CampaignState, 'packId' | 'taskForces' | 'formations' | 'airfields' | 'fronts' | 'sovietAir' | 'natoAirSuperiorityPct' | 'natoAir' | 'squadron'>>;
 
 type PackageMissionContext = Pick<
   GeneratedMission,
   'kind' | 'title' | 'targetName' | 'targetX' | 'targetY' | 'ipX' | 'ipY' | 'transitAltFt' | 'recommendedLoadout'
-> & Partial<Pick<GeneratedMission, 'focusId' | 'primaryTarget' | 'secondaryTarget' | 'dmpiUid' | 'dmpiName'>>;
+> & Partial<Pick<GeneratedMission, 'focusId' | 'primaryTarget' | 'secondaryTarget' | 'dmpiUid' | 'dmpiName' | 'with'>>;
 
 function hasFullTheaterData(c: PackageCampaignContext): c is CampaignState {
   return Array.isArray(c.taskForces) && Array.isArray(c.formations) && Array.isArray(c.airfields) && Array.isArray(c.fronts);
@@ -320,7 +231,7 @@ function selectSeadTargets(
   if (!secondary) {
     secondary = {
       kind: 'SEAD',
-      name: 'East Iceland Popup SAM / EWR Emitters',
+      name: `${theaterPackById(c.packId).words.coverArea} Popup SAM / EWR Emitters`,
       x: m.targetX,
       y: m.targetY,
       detail: 'Residual ALARM loiter over ingress/egress radar corridor',
@@ -334,12 +245,13 @@ function selectEscortTargets(
   c: PackageCampaignContext,
   m: PackageMissionContext,
 ): { primary: TargetAssignment; secondary: TargetAssignment | null } {
+  const { words } = theaterPackById(c.packId);
   if (!c.hostilitiesOpen) {
     const kpug = c.taskForces?.find((tf) => tf.role === 'carrier' && liveCount(tf.ships) > 0);
     return {
       primary: {
         kind: 'CAP-SWEEP',
-        name: 'Northern Fleet Peacetime Shadowing Screen',
+        name: `${words.fleet} Peacetime Shadowing Screen`,
         x: m.targetX,
         y: m.targetY,
         focusId: m.focusId,
@@ -354,10 +266,10 @@ function selectEscortTargets(
         detail: 'Monitor Kiev Forger launches & hold clear under peacetime ROE',
       } : {
         kind: 'CAP-SWEEP',
-        name: 'Kola Maritime Patrol Approaches (Tu-95RTs)',
+        name: `${words.bomberHome} Maritime Patrol Approaches (Tu-95RTs)`,
         x: m.targetX,
         y: m.targetY,
-        detail: 'Track inbound AV-MF shadowing aircraft east of Iceland',
+        detail: `Track inbound AV-MF shadowing aircraft ${words.offshore}`,
       },
     };
   }
@@ -413,12 +325,12 @@ function selectEscortTargets(
     const backfires = c.sovietAir?.['tu-22m3']?.available ?? 0;
     secondary = {
       kind: 'INTERCEPT',
-      name: backfires > 0 ? `Kola Tu-22M3 Backfire-C Approach (${backfires} live)` : 'Egress Corridor Rear-Guard Sweep',
+      name: backfires > 0 ? `${words.bomberHome} Tu-22M3 Backfire-C Approach (${backfires} live)` : 'Egress Corridor Rear-Guard Sweep',
       x: m.targetX,
       y: m.targetY,
       detail: backfires > 0
-        ? 'Intercept inbound Kola Backfire maritime raiders & screen TSR-2 egress'
-        : 'Cover Strike & SEAD flights during post-target egress to Keflavík',
+        ? `Intercept inbound ${words.bomberHome} Backfire maritime raiders & screen TSR-2 egress`
+        : `Cover Strike & SEAD flights during post-target egress to ${words.homeName}`,
     };
   }
 
@@ -427,18 +339,18 @@ function selectEscortTargets(
 
 /**
  * Generate a Falcon 4.0–style Coordinated Multi-Flight Strike Package & TOT Schedule for a campaign mission.
- * Uses the active scenario's `ScenarioPackageDoctrine` so Operation Northern Watch runs strictly RAF TSR-2 + Lightning F.6
- * while future SF2 expansion packs plug in seamlessly.
+ * The campaign's `strikePackage` says which aircraft fly which job.
  */
 export function buildStrikePackage(
   campaign: PackageCampaignContext,
   mission: PackageMissionContext,
   opts: BuildStrikePackageOptions = {},
 ): StrikePackagePlan {
-  const doctrine = opts.doctrine ?? getPackageDoctrine(opts.packId);
+  const pack = theaterPackById(campaign.packId);
+  const doctrine = opts.doctrine ?? pack.forces.strikePackage;
   const startAtIp = Boolean(opts.startAtIp);
-  const homeX = opts.homePos?.x ?? -886;
-  const homeY = opts.homePos?.y ?? 1;
+  const homeX = opts.homePos?.x ?? pack.forces.airfields[pack.homeBase]!.x;
+  const homeY = opts.homePos?.y ?? pack.forces.airfields[pack.homeBase]!.y;
 
   const directNm = startAtIp
     ? Math.max(15, Math.hypot(mission.targetX - mission.ipX, mission.targetY - mission.ipY) / NM_M)
@@ -460,7 +372,9 @@ export function buildStrikePackage(
 
   const strikeTotS = computeStrikeTotSeconds(outboundNm, basePlayerSlot.cruiseKt, startAtIp);
   const packageNumber = 100 + campaign.turn * 10 + (mission.kind === 'ANTI-SHIP' ? 1 : mission.kind === 'AIRFIELD-STRIKE' ? 2 : mission.kind === 'SEAD' ? 3 : 4);
-  const ov = opts.overrides;
+  // Who comes along on a flight with a briefing of its own, unless the player has changed it.
+  const ask = mission.with && { includeSead: mission.with.includes('sead'), includeEscort: mission.with.includes('escort'), includeWingman: mission.with.includes('wingman') };
+  const ov = ask ? { ...ask, ...opts.overrides } : opts.overrides;
   const sandboxUnlimited = Boolean(ov?.sandboxUnlimited);
 
   const flights: PackageFlightPlan[] = [];
@@ -554,7 +468,7 @@ export function buildStrikePackage(
       : playerRole === 'recon'
         ? 'Primary long-range reconnaissance overflight'
         : playerRole === 'sweep'
-          ? 'Clear the Soviet patrol over East Iceland'
+          ? `Clear the Soviet patrol over ${pack.words.coverArea}`
           : `Primary strike objective (${mission.kind})`,
   };
   const playerSecondary: TargetAssignment | null = mission.secondaryTarget !== undefined
@@ -593,7 +507,7 @@ export function buildStrikePackage(
 
   return {
     packageNumber,
-    packId: doctrine.packId,
+    packId: pack.id,
     packName: doctrine.packName,
     factionName: doctrine.factionName,
     strikeTotS,

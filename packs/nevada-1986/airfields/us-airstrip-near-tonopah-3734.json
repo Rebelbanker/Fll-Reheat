@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "us-airstrip-near-tonopah-3734",
+  "name": "Airstrip near Tonopah",
+  "referencePoint": {
+    "lat": 37.337475,
+    "lon": -116.523763,
+    "elevationM": 1700.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "17/35",
+      "widthM": 21,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 451,
+      "ends": [
+        {
+          "id": "17",
+          "lat": 37.339509,
+          "lon": -116.523763,
+          "xM": -131990.6,
+          "yM": 123472.4,
+          "elevationM": 1692.7
+        },
+        {
+          "id": "35",
+          "lat": 37.335441,
+          "lon": -116.523762,
+          "xM": -131997.6,
+          "yM": 123021.0,
+          "elevationM": 1709.0
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,4 +1,6 @@
 import type { AeroPart, AircraftGunSpec, AircraftSpec, Vec3Tuple } from '../../sim/aircraft';
+import type { RadarShapingSpec } from '../../sim/signatures';
+import { synthesizeRadarSignature } from '../../sim/rcsModel';
 import { maxRackCountFor, type LoadoutSpec, type LoadoutStoreEntry, type StationSpec, type WeaponSpec } from '../../sim/weapons';
 import { computeAero } from '../../sim/aero';
 import { atmosphere } from '../../sim/atmosphere';
@@ -403,6 +405,26 @@ export function convertSf2Aircraft(src: Sf2Source, base: AircraftSpec, weapons: 
     exhaustRadiusM: 0.42,
     ...(pilot.length === 3 ? { cockpitEyeM: tuple(place(pilot)) } : {}),
   };
+
+  // ---- Signatures (3D multi-band RCS from SF2 geometry + sweep) ----
+  const wingSection = all.find((p) => /wing/i.test(p.name) && !/outer/i.test(p.name));
+  const finCount = all.filter((p) => /vertical|fin|rudder/i.test(p.name)).length;
+  const leadingSweepDeg = Math.max(0, Math.min(72, Math.round(wingSection?.num('SweepAngle') ?? (machMax >= 1.8 ? 48 : machMax >= 1.1 ? 35 : 18))));
+  const isProp = engines.some((e) => /PROP/i.test(e.text('EngineType') ?? ''));
+  const shaping: RadarShapingSpec = {
+    intake: isProp ? 'turboprop' : machMax >= 2.0 ? 'shock-cone' : category === 'supersonic-bomber' ? 'curved-duct' : 'straight-duct',
+    leadingEdgeSweepDeg: leadingSweepDeg,
+    canopy: category === 'transport' || category === 'bomber' ? 'framed-bomber' : 'standard',
+    fins: finCount >= 2 ? 'twin-upright' : 'single',
+    skin: 'metal',
+    rotors: isProp ? 'prop' : 'none',
+  };
+  if (spec.signatures) {
+    spec.signatures = {
+      ...spec.signatures,
+      radar: synthesizeRadarSignature(spec, shaping),
+    };
+  }
 
   spec.provenance = [
     { fields: ['role.*', 'aero.*', 'mass.*', 'geometry.*', 'propulsion.*', 'limits.*', 'controls.*', 'assist.*', 'stations.*', 'loadouts.*', 'avionics.*', 'ai.*', 'cockpit.*', 'visual.*'], status: 'estimated', note: 'Read from the Strike Fighters 2 files of this mod.' },

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "s-8",
+  "name": "S-8 80mm Rocket",
+  "class": "rocket",
+  "inServiceYear": 1984,
+  "physical": { "massKg": 11.3, "lengthM": 1.57, "diameterM": 0.08, "spanM": 0.38, "carriageDragAreaM2": 0, "rcsM2": 0, "drawing": "none" },
+  "carriage": { "stations": ["rocket-pod"], "launcherMassKg": 0, "launcherDragAreaM2": 0 },
+  "warhead": { "type": "blast-frag", "totalMassKg": 3.6, "explosiveKgTnt": 0.9, "fragments": { "count": 420, "massG": 4, "speedMs": 1700 } },
+  "labels": { "tag": "S-8", "call": "rockets", "short": "S-8 Rockets" },
+  "side": "soviet",
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "Warhead moved here unchanged from the program code (2027-01). Size and weight are rough published figures, not checked. Only aircraft flown by the computer fire it, from pods that are not modelled." }
+  ]
+}

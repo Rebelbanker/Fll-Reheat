@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "30mm Oerlikon KCA",
-    "caliberMm": 30,
-    "maxRounds": 150,
-    "muzzleMs": 1050,
-    "stepS": 0.045,
-    "roundsPerBurst": 2,
-    "damage": 65
-  },
+  "gun": { "type": "kca", "maxRounds": 150 },
   "radar": {
     "name": "Ericsson PS-46/A",
     "rwrSymbol": "37",

@@ -3,8 +3,8 @@ import {
 } from 'three';
 import { NodeMaterial } from 'three/webgpu';
 import {
-  abs, clamp, cos, Discard, dot, exp, float, Fn, fract, frontFacing, If, length, Loop, max, min, mix,
-  positionLocal, pow, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4, viewportCoordinate,
+  abs, clamp, Discard, dot, exp, float, Fn, fract, frontFacing, If, length, Loop, max, min, mix,
+  positionLocal, pow, select, sin, smoothstep, sqrt, uniform, vec3, vec4, viewportCoordinate,
 } from 'three/tsl';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { fbm3Node, ignNode, srgbToLinearNode, type TslVal } from './tsl/noiseNodes';

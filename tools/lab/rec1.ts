@@ -1,3 +1,4 @@
+import '../../src/data/aircraft'; // the weapons, guns and missiles too
 import { advanceCampaignRest, generateMissions, liveCount, newCampaign, resolveCampaignTurn, bridgeAhead, type CampaignState, type GeneratedMission, type SortieReport } from '../../src/campaign/engine';
 import { GroundWarSystem, Rng, type GroundTarget } from '../../src/sim';
 import { LiveWar } from '../../src/app/liveWar';

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-4675",
+  "name": "Nordin Ranch Airport",
+  "referencePoint": {
+    "lat": 37.32289,
+    "lon": -113.956539,
+    "elevationM": 1280.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 15.0,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 794,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 37.320143,
+          "lon": -113.959403,
+          "xM": 95279.4,
+          "yM": 120832.9,
+          "elevationM": 1266.4
+        },
+        {
+          "id": "21",
+          "lat": 37.325637,
+          "lon": -113.953674,
+          "xM": 95780.3,
+          "yM": 121448.4,
+          "elevationM": 1295.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

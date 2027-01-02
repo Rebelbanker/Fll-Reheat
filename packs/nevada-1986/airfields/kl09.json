@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "KL09",
+  "name": "Stovepipe Wells Airport",
+  "referencePoint": {
+    "lat": 36.603882,
+    "lon": -117.159199,
+    "elevationM": 37.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "05/23",
+      "widthM": 20,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 995,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 36.601183,
+          "lon": -117.163636,
+          "xM": -190506.9,
+          "yM": 42611.0,
+          "elevationM": 39.4
+        },
+        {
+          "id": "23",
+          "lat": 36.606577,
+          "lon": -117.15476,
+          "xM": -189699.7,
+          "yM": 43192.0,
+          "elevationM": 35.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

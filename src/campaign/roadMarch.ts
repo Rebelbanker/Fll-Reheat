@@ -1,11 +1,12 @@
 import { Rng, isAirDefence } from '../sim';
+import { frontDef, theaterPackById } from './theaterPacks';
+import type { ColumnOrder } from './columnOrders';
 import type { CampaignState, GroundFormation, GroundFront, PersistentUnit } from './types';
 
 // How a Soviet column gets along the ring road of 1986 (ADR-064), after the drive on Kyiv in 2022: one road, groups strung out over kilometres,
 // vehicles that break down and are left behind, and trucks that take longer the farther the column has gone. Dropped bridges are in bridges.ts,
 // the dark in daylight.ts, and what a wreck on the road does during a flight in sim/combat/groundWar.ts.
 
-type FrontId = 'north' | 'south';
 
 /**
  * The road in March 1986 from east to west: up to which percent of the way, and how fast it drives against an ordinary gravel road. Paving had
@@ -15,16 +16,17 @@ type FrontId = 'north' | 'south';
 const PAVED = 1.25;
 const GRAVEL = 1;
 const MOUNTAIN = 0.75;
-const ROAD: Record<FrontId, ReadonlyArray<readonly [toPct: number, pace: number]>> = {
+const ROAD: Record<'north' | 'south', ReadonlyArray<readonly [toPct: number, pace: number]>> = {
   // Möðrudalur highlands, Mývatn, Víkurskarð, Akureyri, Öxnadalsheiði, Blönduós, Holtavörðuheiði, Borgarfjörður, Hvalfjörður.
   north: [[4, GRAVEL], [24, MOUNTAIN], [33, GRAVEL], [38, MOUNTAIN], [43, PAVED], [50, MOUNTAIN], [72, GRAVEL], [79, MOUNTAIN], [88, GRAVEL], [100, PAVED]],
   // The sands and Mýrdalur, then from the Markarfljót to Selfoss, Hellisheiði, Reykjavík.
   south: [[72, GRAVEL], [87, PAVED], [93, GRAVEL], [100, PAVED]],
 };
 
-export function roadPace(c: Pick<CampaignState, 'packId'>, frontId: FrontId, pct: number): number {
-  if (c.packId === 'oslo-1986') return 1;
-  return (ROAD[frontId].find(([to]) => pct < to) ?? ROAD[frontId][ROAD[frontId].length - 1]!)[1];
+export function roadPace(c: Pick<CampaignState, 'packId'>, frontId: string, pct: number): number {
+  const road = theaterPackById(c.packId).isIceland ? frontDef(c, frontId).mapRoad : null;
+  if (!road) return 1;
+  return (ROAD[road].find(([to]) => pct < to) ?? ROAD[road][ROAD[road].length - 1]!)[1];
 }
 
 export const roadWords = (pace: number): string | null => (pace > 1 ? 'Paved road (+25%)' : pace < 1 ? 'Mountain gravel (-25%)' : null);
@@ -56,8 +58,16 @@ function spreadAirDefence(body: PersistentUnit[]): PersistentUnit[] {
   return [...out, ...guns, ...rest];
 }
 
+/** How much room the vehicles of a group, and the groups, leave against the usual (ADR-136). */
+const ROOM: Record<ColumnOrder, { inGroup: number; between: number }> = {
+  'push-on': { inGroup: 1, between: 1 },
+  'open-out': { inGroup: 2, between: 1.5 },
+  'close-up': { inGroup: 1, between: 0.4 },
+};
+
 /** Metres behind the head of the column for every vehicle on the march: two scouts, the main body in groups of four, the trucks last. */
-export function marchOffsets(units: ReadonlyArray<PersistentUnit>): Map<string, number> {
+export function marchOffsets(units: ReadonlyArray<PersistentUnit>, order: ColumnOrder = 'push-on'): Map<string, number> {
+  const room = ROOM[order];
   const live = units.filter((u) => !u.destroyed && !u.brokenDown);
   const scouts = live.filter((u) => SCOUTS.has(u.typeId)).slice(0, 2);
   const train = live.filter((u) => TRAIN.has(u.typeId));
@@ -66,9 +76,9 @@ export function marchOffsets(units: ReadonlyArray<PersistentUnit>): Map<string, 
   let at = 0;
   const place = (list: PersistentUnit[], gapBefore: number): void => {
     if (list.length === 0) return;
-    if (out.size > 0) at += gapBefore;
+    if (out.size > 0) at += gapBefore * room.between;
     list.forEach((u, i) => {
-      if (i > 0) at += i % GROUP === 0 ? BETWEEN_GROUPS_M : IN_GROUP_M;
+      if (i > 0) at += i % GROUP === 0 ? BETWEEN_GROUPS_M * room.between : IN_GROUP_M * room.inGroup;
       out.set(u.uid, at);
     });
   };
@@ -90,9 +100,9 @@ const CATCH_UP_KMH = 15;
 
 /** Vehicles that fail on this turn's march stay behind by the road; the ones that are fixed catch up. */
 export function breakDowns(c: CampaignState, front: GroundFront, kmDriven: number, totalKm: number, events: string[]): void {
-  if (c.packId === 'oslo-1986') return;
+  if (!theaterPackById(c.packId).isIceland) return;
   // Dice of its own, so that the rest of the turn rolls as before.
-  const rng = new Rng((c.seed * 31 + c.turn * 977 + (front.id === 'north' ? 1 : 2)) >>> 0 || 1);
+  const rng = new Rng((c.seed * 31 + c.turn * 977 + frontDef(c, front.id).dice) >>> 0 || 1);
   const columns: GroundFormation[] = c.formations.filter((f) => f.faction === 'soviet' && f.kind === 'armour-column' && f.frontId === front.id);
   const units = columns.flatMap((f) => f.units).filter((u) => !u.destroyed);
   let left = 0;
@@ -114,7 +124,7 @@ export function breakDowns(c: CampaignState, front: GroundFront, kmDriven: numbe
     room--;
     failed++;
   }
-  const road = front.id === 'north' ? 'north' : 'south';
+  const road = frontDef(c, front.id).short.toLowerCase();
   if (failed > 0) events.push(`Locals on the ${road} road report ${failed === 1 ? 'a Soviet vehicle' : 'Soviet vehicles'} broken down by the roadside.`);
   if (left > 0) events.push(`Locals on the ${road} road have found ${left === 1 ? 'a Soviet vehicle' : 'Soviet vehicles'} abandoned by the crew.`);
 }

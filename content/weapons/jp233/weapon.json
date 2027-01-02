@@ -15,7 +15,11 @@
     "fragments": { "count": 300, "massG": 8, "speedMs": 1200 }
   },
   "fuze": { "type": "impact", "armingS": 1.4 },
-  "runwayDispenser": { "bomblets": 5, "bombletKg": 26, "mines": 36 },
+  "runwayDispenser": { "bomblets": 5, "bombletKg": 26, "mines": 36, "sixEmptyInS": 5, "sideMs": 6, "surestBelowM": 100, "failsAboveM": 300, "duds": 0.1, "runFromM": 9000, "runAglM": 62 },
+  "labels": {"tag": "JP233", "call": "JP233"},
+  "side": "nato",
+  "supply": {"pool": "jp233", "label": "JP233", "order": 6, "start": 12, "warStock": 36, "airlift": {"cap": 24, "add": 6}},
+  "looks": {"model": "jp233.glb"},
   "provenance": [
     {
       "fields": ["runwayDispenser.*", "physical.massKg", "class"],
@@ -27,6 +31,7 @@
       "fields": ["inServiceYear", "physical.lengthM", "physical.diameterM", "physical.spanM", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
       "status": "estimated",
       "note": "Sources give 1985 to 1987 for its entry into service. Fitting it in the TSR-2's bay is a what-if. Parachute drag and bomblet warhead estimated."
-    }
+    },
+    { "fields": ["supply.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

@@ -21,11 +21,24 @@ const PER_ROW = 16;
 /** Room for the heights of 8,192 lamps; all of Reykjavik within reach of the eye has about 3,000. */
 const ROWS = 512;
 
-/** How far the ground at each corner of a pool lies above its middle (m), in the order of PlaneGeometry's corners: from the north-west, row by row. */
+/** Where the corner at (e, n) of a square grid (-1 to 1) goes when the square is drawn as a disc: the light ends in a circle, so a square's corners would be drawn for nothing. */
+export const onDisc = (e: number, n: number): [number, number] => [e * Math.sqrt(1 - (n * n) / 2), n * Math.sqrt(1 - (e * e) / 2)];
+
+/** The disc a pool is drawn as, half a metre in radius like a PlaneGeometry(1, 1) is wide, with its corners in the same order: from the north-west, row by row. */
+function discGeometry(): PlaneGeometry {
+  const g = new PlaneGeometry(1, 1, POOL_GRID - 1, POOL_GRID - 1);
+  const at = g.getAttribute('position');
+  for (let i = 0; i < at.count; i++) {
+    const [e, n] = onDisc(at.getX(i) * 2, at.getY(i) * 2);
+    at.setXY(i, e / 2, n / 2);
+  }
+  return g;
+}
+
+/** How far the ground at each corner of a pool lies above its middle (m), in the order of discGeometry's corners. */
 export function poolRise(heightAt: (x: number, north: number) => number, x: number, north: number, h: number): number[] {
   return Array.from({ length: CORNERS }, (_, i) => {
-    const e = ((i % POOL_GRID) / (POOL_GRID - 1)) * 2 - 1;
-    const n = 1 - (Math.floor(i / POOL_GRID) / (POOL_GRID - 1)) * 2;
+    const [e, n] = onDisc(((i % POOL_GRID) / (POOL_GRID - 1)) * 2 - 1, 1 - (Math.floor(i / POOL_GRID) / (POOL_GRID - 1)) * 2);
     return heightAt(x + e * POOL_M, north + n * POOL_M) - h;
   });
 }
@@ -82,7 +95,7 @@ export class LampGlow {
       const l = fall.mul(fall).add(fall.mul(0.10)).mul(float(1).sub(smoothstep(0.45, 1.0, r2)));
       return vec4(sodium.mul(l).mul(POOL_GAIN).mul(vSeen), 1.0);
     })() as never;
-    this.pools = new InstancedPool(new PlaneGeometry(1, 1, POOL_GRID - 1, POOL_GRID - 1), pool, GLOW_FLOATS, 1024);
+    this.pools = new InstancedPool(discGeometry(), pool, GLOW_FLOATS, 1024);
     this.pools.mesh.renderOrder = 1;
 
     const head = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, fog: false });

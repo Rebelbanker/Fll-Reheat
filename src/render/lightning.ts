@@ -102,7 +102,7 @@ export class LightningSystem {
       side: DoubleSide,
     });
     this.mat.colorNode = vec3(0.86, 0.94, 1.05).mul(float(6.5).mul(this.uGain));
-    this.mat.opacityNode = this.uGain;
+    this.mat.opacityNode = this.uGain as never;
 
     this.boltMesh = new Mesh(this.geo, this.mat);
     this.boltMesh.frustumCulled = false;

@@ -2,10 +2,11 @@
 // regains its target. Plan: claude/WEAPONS-PLAN.md sections 3, 4, 4b and 4c. Synthetic hills and clouds keep the answers exact.
 import { describe, expect, it } from 'vitest';
 import {
-  AirborneRadar, CLOUD_SIGMA, attitudeFromEuler, MaxPyramid, blankObject, lineOfSight,
-  observeHeat, transmission,
+  AirborneRadar, CLOUD_SIGMA, attitudeFromEuler, MaxPyramid, blankObject, entityRcsAt, lineOfSight,
+  observeHeat, resolveLoadout, storesEffect, storesRcsAt, transmission,
   type AtmosphereField, type LosTerrain,
 } from '../src/sim';
+import { evaluateLoadoutPerformance } from '../src/mission/loadoutBuilder';
 import { aircraftById } from '../src/data/aircraft';
 import { flyableById } from '../src/data/flyable';
 import { groundContent } from '../src/data/ground';
@@ -22,6 +23,7 @@ import { EXPANSION_FIGHTER_RADARS } from '../src/sim/combat/expansionSensors';
 import { expansionCatalog } from '../src/data/expansionCatalog';
 import type { GroundTarget } from '../src/sim/combat/groundTargets';
 import { observeRadar } from '../src/sim/sensors/observe';
+import { PadlockEyes, padlockBlockedBy, type PadlockTarget } from '../src/sim/sensors/padlock';
 import { weaponLibrary } from '../src/data/weapons';
 import { loadSpec } from './helpers';
 
@@ -234,7 +236,7 @@ describe('what seekers see of real geometry', () => {
       entity: { id: 'fox-1', name: 'MiG-31', pos: { x: 0, y: 0, z: 10_000 }, vel: { x: 0, y: 300, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 }, engine: { power: 0.9, reheat: 0 } },
       fighterAi: ai,
     } as never;
-    const playerEnt = { id: 'me', name: 'Player', pos: { x: 0, y: 55_000, z: 10_000 }, vel: { x: 0, y: -250, z: 0 }, signatures: mig23.signatures } as never;
+    const playerEnt = { id: 'me', name: 'Player', pos: { x: 0, y: 55_000, z: 10_000 }, vel: { x: 0, y: -250, z: 0 }, q: { x: 0, y: 0, z: 0, w: 1 }, gearDown: 0, bayOpen: 0, storesRcsM2: 0, signatures: mig23.signatures } as never;
     const blueTargets = Array.from({ length: 11 }, (_, i) => ({
       id: `b-${i}`,
       team: 'blue',
@@ -259,7 +261,79 @@ describe('what seekers see of real geometry', () => {
     expect(navalRadar.tracks.size).toBe(10);
     expect(iads.tracksForBranch('pvo', 1.5).length).toBe(10);
   });
+
+  it('models clean/bay TSR-2 stealth, weapon-class & MER external RCS, ventral masking, and aspect-aware radar detection', () => {
+    const tsr2 = flyableById('tsr2');
+    const weapons = weaponLibrary();
+    const stations = tsr2.stations!;
+    const pylon = stations.find((s) => s.kind === 'pylon')!;
+    const bay = stations.find((s) => s.kind === 'bay')!;
+
+    // 1. Clean & internal-bay-only loadouts keep TSR-2 frontal X-band RCS low (< 3.2 m²) with zero store penalty
+    const clean = evaluateLoadoutPerformance(tsr2, [], weapons);
+    const bayOnly = evaluateLoadoutPerformance(tsr2, [{ station: bay.id, weapon: 'mc-1000' }], weapons);
+    expect(clean.cleanFrontalRcsM2).toBeLessThan(3.2);
+    expect(bayOnly.internalCount).toBeGreaterThan(0);
+    expect(bayOnly.externalCount).toBe(0);
+    expect(bayOnly.loadedFrontalRcsM2).toBeCloseTo(clean.cleanFrontalRcsM2, 4);
+
+    // 2. Heavy 24× AGM-65D MER loadout sharply increases frontal/ventral RCS & detection range
+    const merLo = tsr2.loadouts!.find((l) => l.id === 'mer-tankbuster')!;
+    const merPerf = evaluateLoadoutPerformance(tsr2, merLo.stores, weapons);
+    expect(merPerf.loadedFrontalRcsM2).toBeGreaterThan(clean.cleanFrontalRcsM2 * 4);
+    expect(merPerf.loadedVentralRcsM2).toBeGreaterThan(merPerf.loadedFrontalRcsM2 * 0.8);
+    expect(merPerf.radarRangeFactor).toBeGreaterThan(1.45);
+
+    // 3. External weapon classes differ distinctly & underwing stores mask more in steep look-down than ventral SAM geometry
+    const effFor = (wid: string, st = pylon) =>
+      storesEffect(resolveLoadout({ id: 't', name: 't', blurb: '', stores: [{ station: st.id, weapon: wid }] }, stations, weapons), 0);
+    const ir = effFor('aim-9l');
+    const sarh = effFor('skyflash');
+    const lgb = effFor('paveway-ii-1000');
+    const ashm = effFor('sea-eagle');
+    const bayJp233 = effFor('jp233', bay);
+    expect(bayJp233.rcsM2).toBe(0);
+    expect(ir.rcsM2).toBeLessThan(sarh.rcsM2);
+    expect(sarh.rcsM2).toBeLessThan(lgb.rcsM2);
+    expect(lgb.rcsM2).toBeLessThan(ashm.rcsM2);
+    const ventralStore = storesRcsAt(ashm.rcsProfile!, { x: 0.707, y: 0.383, z: 0.591 }, 'x'); // radar below
+    const lookDownStore = storesRcsAt(ashm.rcsProfile!, { x: 0.707, y: 0.383, z: -0.591 }, 'x'); // radar above
+    expect(ventralStore).toBeGreaterThan(lookDownStore);
+
+    // 4. Aspect-aware entityRcsAt gives beam aspect much larger RCS and radar SNR than clean nose-on
+    const ent = { pos: { x: 0, y: 0, z: 8_000 }, q: qFlying({ x: 0, y: 1, z: 0 }), signatures: tsr2.signatures!, gearDown: 0, bayOpen: 0, storesRcsM2: 0 };
+    const rcsNose = entityRcsAt(ent, { x: 0, y: 40_000, z: 8_000 }, 'x');
+    const rcsBeam = entityRcsAt(ent, { x: 40_000, y: 0, z: 8_000 }, 'x');
+    expect(rcsBeam).toBeGreaterThan(rcsNose * 10);
+    const radar = fighterAiSpecFor('mig-23mld')!.radar!;
+    const hitNose = evaluateFighterRadar(radar, { x: 0, y: 50_000, z: 8_000 }, { x: 0, y: -250, z: 0 }, { x: 0, y: -1, z: 0 }, ent.pos, { x: 0, y: 250, z: 0 }, { targetRcsM2: rcsNose, los: null, groundAt: () => 0 });
+    const hitBeam = evaluateFighterRadar(radar, { x: 50_000, y: 0, z: 8_000 }, { x: -250, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }, ent.pos, { x: 0, y: 250, z: 0 }, { targetRcsM2: rcsBeam, los: null, groundAt: () => 0 });
+    expect(hitBeam.snr).toBeGreaterThan(hitNose.snr);
+  });
 });
 
 /** Body-to-world rotation for a level jet flying along a horizontal unit vector. */
 const qFlying = (dir: { x: number; y: number; z: number }) => attitudeFromEuler(Math.atan2(dir.x, dir.y), 0, 0);
+
+describe('the padlock sees only what the pilot could (ADR-114)', () => {
+  it('follows a jet behind a ridge for a few seconds, then lets go, and never holds what is too far, in cloud or behind us', () => {
+    const me = { pos: { x: 0, y: 0, z: 1000 }, q: attitudeFromEuler(0, 0, 0) };
+    const jet = (y: number, x = 0): PadlockTarget => ({ id: 'mig', pos: { x, y, z: 1000 }, vel: { x: 200, y: 0, z: 0 } });
+    const ridge: LosTerrain = { heightAt: (x, y) => (x > 400 && y > 3000 && y < 4000 ? 2500 : 0) };
+    const scene = { los: ridge, air: null, sunDir: { x: 0, y: -0.7, z: 0.7 } };
+    expect(padlockBlockedBy(me, jet(6000), scene)).toBeNull();
+    expect(padlockBlockedBy(me, jet(-6000), scene)).toBe('airframe');
+    expect(padlockBlockedBy(me, jet(40_000), { ...scene, los: null })).toBe('range');
+    const murk: AtmosphereField = { cloudBands: () => [{ baseM: 0, topM: 3000 }], cloudExtinctionAt: () => CLOUD_SIGMA, rainMmH: () => 0, rainTopM: () => 0, hazeDensity: () => 0 };
+    expect(padlockBlockedBy(me, jet(6000), { ...scene, air: murk })).toBe('cloud');
+
+    const eyes = new PadlockEyes();
+    expect(eyes.step(0.1, me, jet(6000), scene).state).toBe('held');
+    let heldOnS = 0;
+    let end = eyes.step(0.1, me, jet(6000, 2000), scene);
+    for (; end.state !== 'lost' && heldOnS < 20; heldOnS += 0.1) end = eyes.step(0.1, me, jet(6000, 2000), scene);
+    expect(end).toEqual({ state: 'lost', why: 'terrain', seen: true });
+    expect(heldOnS).toBeGreaterThan(6);
+    expect(heldOnS).toBeLessThan(10);
+  });
+});

@@ -11,7 +11,7 @@
     "spanM": 0.908,
     "carriageDragAreaM2": 0.068,
     "rcsM2": 0.09,
-    "drawing": "aim-9l"
+    "drawing": "sidewinder"
   },
   "carriage": {
     "stations": ["pylon", "wingtip"],
@@ -69,6 +69,11 @@
     "armingS": 0.65,
     "proximityM": 14
   },
+  "labels": {"tag": "REDTOP", "call": "Red Top"},
+  "side": "nato",
+  "supply": {"pool": "redTop", "label": "Red Top", "order": 10, "start": 18, "warStock": 40, "airlift": {"cap": 24, "add": 6}},
+  "ai": {"shot": {"rearRangeM": 6500, "frontReheatRangeM": 4800, "frontDryRangeM": 3000, "maxOffNoseDeg": 22}},
+  "looks": {"model": "red-top.glb", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],
@@ -85,6 +90,7 @@
       "status": "estimated",
       "note": "Calibrated 2026-12-30 with refRangeM 7,500 m: dry fighter IR lock (~4.3 km front-quarter / ~5.0 km beam / ~11.3 km rear) stays properly below 1977 AIM-9L while supersonic Mach 1.6 Tu-22M3 bomber locks reach 16.8 km head-on / 20 km rear via kinetic skin heating."
     },
-    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."}
+    {"fields": ["guidance.reliability", "guidance.maxTargetG", "seeker.ir.flareProofChance"], "status": "estimated", "note": "Share of shots that work, the hardest turn it follows, and how often it ignores flares: estimated for game balance from 1980s combat records (claim far lower hit rates than brochures)."},
+    { "fields": ["supply.*", "ai.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

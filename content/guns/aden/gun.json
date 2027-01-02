@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "aden",
+  "name": "30mm ADEN",
+  "caliberMm": 30,
+  "aircraft": { "muzzleMs": 790, "stepS": 0.05, "roundsPerBurst": 2, "damage": 68, "dispersionRad": 0.007, "muzzleSideM": 0.48 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

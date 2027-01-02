@@ -4,7 +4,7 @@
 export interface WindXY { x: number; y: number }
 
 const CELL_M = 400;
-const CELL_UP_M = 40;
+export const WIND_LAYER_M = 40;
 /** The wind changes slowly: each answer is kept this long. */
 const KEEP_MS = 15_000;
 
@@ -21,7 +21,7 @@ export class SmokeWind {
       this.known.clear();
       this.since = now;
     }
-    const key = (Math.round(x / CELL_M) + 4096) * 8192 * 1024 + (Math.round(y / CELL_M) + 4096) * 1024 + Math.min(1023, Math.max(0, Math.round(z / CELL_UP_M)));
+    const key = (Math.round(x / CELL_M) + 4096) * 8192 * 1024 + (Math.round(y / CELL_M) + 4096) * 1024 + Math.min(1023, Math.max(0, Math.round(z / WIND_LAYER_M)));
     let w = this.known.get(key);
     if (!w) {
       w = this.ask(x, y, z);

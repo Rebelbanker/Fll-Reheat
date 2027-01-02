@@ -5,7 +5,6 @@ import {
   DoubleSide,
   FrontSide,
   Group,
-  IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedMesh,
   Vector3,
@@ -98,7 +97,7 @@ const ROCK_PHOTO_M = 2.6;
 const ROCK_BUMP = 0.9;
 const NEAR_KINDS: readonly CoverKind[] = [KIND.stone, KIND.tuft];
 /** Rock photo layers of the ground materials. */
-const PHOTO = { rock: MATERIAL_LAYERS.indexOf('basalt'), ledge: MATERIAL_LAYERS.indexOf('cliff'), moss: MATERIAL_LAYERS.indexOf('moss-lava') } as const;
+const PHOTO = { rock: MATERIAL_LAYERS.indexOf('basalt'), ledge: MATERIAL_LAYERS.indexOf('cliff'), moss: MATERIAL_LAYERS.indexOf('moss-lava') };
 
 /** The ground's own photo materials, so a rock is made of the same stone as the ground it stands on. */
 export interface CoverMaterials {
@@ -431,6 +430,9 @@ const COVER_PALETTE = {
   scrub: [new Color('#27351b'), new Color('#444f29')] as const,
   tussock: [new Color('#3c3e24'), new Color('#554f30')] as const,
   twigs: [new Color('#4a3a33'), new Color('#6b5344')] as const,
+  /** Desert: weathered tan and brown stone; sagebrush and creosote. */
+  desertRock: [new Color('#5d4a39'), new Color('#9a826a')] as const,
+  sage: [new Color('#4a4e33'), new Color('#7f8266')] as const,
   straw: [new Color('#6a5a3a'), new Color('#9a8455')] as const,
 };
 
@@ -588,7 +590,9 @@ export class WorldGroundCover {
     _weatherUniforms?: WeatherUniforms,
     private airfieldMask?: AirfieldSurfaceMask,
     private snowlineM?: number,
+    private desert = false,
   ) {
+    if (desert) PHOTO.rock = MATERIAL_LAYERS.indexOf('pahoehoe');
     void _weatherUniforms;
     let rangeNear: number;
     let rangeSmall = 0; // loose stones and grass tufts: not on Low
@@ -627,13 +631,13 @@ export class WorldGroundCover {
     const solid = (fade: { value: Vector3 }, p: ReturnType<typeof photo>) => makeCoverMaterial(this.sway, fade, false, false, p);
     const add = (kind: CoverKind, geo: BufferGeometry, mat: MeshStandardNodeMaterial, cap: number) =>
       this.pools.set(kind, this.createPool(kind, geo, mat, cap));
-    const rockMat = solid(fadeMain, photo(PHOTO.rock, PHOTO.rock, 2.4));
+    const rockMat = solid(fadeMain, photo(PHOTO.rock, PHOTO.rock, desert ? 1.0 : 2.4));
     add(KIND.block, rock(0, rich ? undefined : 1), rockMat, 6144);
     add(KIND.lava, rock(2, rich ? undefined : 1), rockMat, 6144);
     add(KIND.slab, rock(1, rich ? undefined : 1), rich ? solid(fadeMain, photo(PHOTO.ledge, PHOTO.rock, 1.1)) : rockMat, 6144);
     add(KIND.mound, buildLavaMoundGeometry(), solid(fadeMain, photo(PHOTO.rock, PHOTO.moss, 1.5)), 12288);
     // With snow on low ground it is winter: the birches are bare.
-    this.winter = (snowlineM ?? 690) < 450;
+    this.winter = desert || (snowlineM ?? 690) < 450;
     add(KIND.scrub, this.winter ? buildBareScrubGeometry() : buildScrubGeometry(), makeCoverMaterial(this.sway, fadeMain, profile.treeSway, !this.winter, null, this.winter), 12288);
     const straw = this.winter && rich;
     add(KIND.tussock, straw ? buildTuftGeometry(0.007) : buildTussockGeometry(), makeCoverMaterial(this.sway, fadeTussock, profile.treeSway, false, null, straw), 12288);
@@ -651,7 +655,7 @@ export class WorldGroundCover {
     }
     this.rings.push({ patchM: COVER_PATCH_M, rangeM: this.rangeFar, simpleM: rich ? SIMPLE_M : 0, kinds: WIDE_KINDS, patches: new Map(), shade: rich ? new GroundShade(this.rangeFar * 0.55, 8192) : null, fill: (px, py) => this.fillWide(px, py) });
     if (rich) {
-      add(KIND.stone, rock(0, 1), solid(fadeSmall, photo(PHOTO.rock, PHOTO.rock, 2.4)), 8192);
+      add(KIND.stone, rock(0, 1), solid(fadeSmall, photo(PHOTO.rock, PHOTO.rock, desert ? 1.0 : 2.4)), 8192);
       add(KIND.tuft, buildTuftGeometry(), makeCoverMaterial(this.sway, fadeSmall, profile.treeSway, false, null, true), 8192);
       const near = this.pools.get(KIND.tuft)!;
       this.simple.set(KIND.tuft, this.createPool(KIND.tuft, buildTuftGeometry(0.032, 8), near.mat, near.cap));
@@ -665,6 +669,7 @@ export class WorldGroundCover {
   /** The same kinds in fewer triangles, for patches that are far away. */
   private simple = new Map<CoverKind, CoverPool>();
   private companions = false;
+  /** Bare bushes and dry grass: winter in the north, always in a desert. */
   private winter = false;
 
   /** The ground's photo materials, once they have loaded; off when the player turns them off. */
@@ -790,6 +795,7 @@ export class WorldGroundCover {
       landByteAt: g && fMap ? (x, y) => sampleLandByte(x, y, g, fMap) : undefined,
       density: this.density,
       companions: this.companions,
+      desert: this.desert,
       snowlineM: this.snowlineM,
       exclusions: this.airfieldMask ? undefined : this.exclusions,
       isExcluded: this.airfieldMask || this.onRoad ? (x, y) => (this.airfieldMask?.isClearedForObstacles(x, y) ?? false) || (this.onRoad?.(x, y) ?? false) : undefined,
@@ -800,11 +806,11 @@ export class WorldGroundCover {
     const plan = generateGroundCoverPatch(this.patchInput(px * COVER_PATCH_M, py * COVER_PATCH_M));
     const [block, slab, lava] = splitRocks(plan.rock, plan.nRock);
     return [
-      this.buildKindData(KIND.block, block!, block!.length / COVER_STRIDE, COVER_PALETTE.rock),
-      this.buildKindData(KIND.slab, slab!, slab!.length / COVER_STRIDE, COVER_PALETTE.rock),
-      this.buildKindData(KIND.lava, lava!, lava!.length / COVER_STRIDE, COVER_PALETTE.rock),
+      this.buildKindData(KIND.block, block!, block!.length / COVER_STRIDE, this.desert ? COVER_PALETTE.desertRock : COVER_PALETTE.rock),
+      this.buildKindData(KIND.slab, slab!, slab!.length / COVER_STRIDE, this.desert ? COVER_PALETTE.desertRock : COVER_PALETTE.rock),
+      this.buildKindData(KIND.lava, lava!, lava!.length / COVER_STRIDE, this.desert ? COVER_PALETTE.desertRock : COVER_PALETTE.rock),
       this.buildKindData(KIND.mound, plan.lavaMound, plan.nLavaMound, COVER_PALETTE.lavaMound),
-      this.buildKindData(KIND.scrub, plan.scrub, plan.nScrub, this.winter ? COVER_PALETTE.twigs : COVER_PALETTE.scrub),
+      this.buildKindData(KIND.scrub, plan.scrub, plan.nScrub, this.desert ? COVER_PALETTE.sage : this.winter ? COVER_PALETTE.twigs : COVER_PALETTE.scrub),
       this.buildKindData(KIND.tussock, plan.tussock, plan.nTussock, this.winter && this.companions ? COVER_PALETTE.straw : COVER_PALETTE.tussock),
     ];
   }
@@ -812,7 +818,7 @@ export class WorldGroundCover {
   private fillNear(px: number, py: number): Array<CoverKindData | null> {
     const plan = generateNearCoverPatch(this.patchInput(px * NEAR_PATCH_M, py * NEAR_PATCH_M));
     return [
-      this.buildKindData(KIND.stone, plan.stone, plan.nStone, COVER_PALETTE.rock),
+      this.buildKindData(KIND.stone, plan.stone, plan.nStone, this.desert ? COVER_PALETTE.desertRock : COVER_PALETTE.rock),
       this.buildKindData(KIND.tuft, plan.tuft, plan.nTuft, COVER_PALETTE.straw),
     ];
   }

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "about": "What a weapon file may leave out, by class. A weapon's own file wins over this, field by field. 'run' is how the computer's pilots fly an attack with it; 'targets' says what it is worth using on (0: never; 'other' for every kind not named).",
+  "classes": {
+    "aam-ir": {
+      "employment": { "maxRangeM": 12000 },
+      "ai": {
+        "shot": { "rearRangeM": 3800, "frontReheatRangeM": 2800, "frontDryRangeM": 1800, "maxOffNoseDeg": 17 },
+        "run": { "minRangeM": 550, "maxRangeM": 5800, "releaseRangeM": 4800, "approachAglM": 1500, "approachSpeedMs": 330, "tfrApproach": false, "maxOffNoseDeg": 32 }
+      },
+      "looks": { "motor": "light", "rail": "rail-wingtip" }
+    },
+    "aam-sarh": {
+      "employment": { "maxRangeM": 38000 },
+      "ai": {
+        "shot": { "baseMaxRangeM": 24000, "minRangeM": 3200, "blindMinRangeM": 4500 },
+        "run": { "minRangeM": 3000, "maxRangeM": 28000, "releaseRangeM": 24000, "approachAglM": 2500, "approachSpeedMs": 340, "tfrApproach": false, "maxOffNoseDeg": 38 }
+      },
+      "looks": { "motor": "medium" }
+    },
+    "ashm": {
+      "labels": { "brevity": "Bruiser" },
+      "employment": { "minRangeM": 2000, "maxRangeM": 110000, "designateRangeM": 115000 },
+      "profile": { "seaSkim": { "cruiseM": 22, "floorM": 18, "terminalFloorM": 6.5, "terminalRangeM": 2500, "reacquireM": 22000, "gunDefenceRangeM": 1850 } },
+      "ai": {
+        "run": { "minRangeM": 7000, "maxRangeM": 62000, "releaseRangeM": 54000, "approachAglM": 75, "approachSpeedMs": 285, "tfrApproach": true, "maxOffNoseDeg": 35 },
+        "targets": { "ship": 120, "other": 0 },
+        "minShipLengthM": 55
+      },
+      "looks": { "motor": "medium" }
+    },
+    "agm-arm": {
+      "labels": { "brevity": "Magnum" },
+      "employment": { "minRangeM": 2000, "maxRangeM": 93000 },
+      "profile": { "antiRadiation": { "reacquireM": 8000, "loftBeyondM": 10000, "loftSlope": 0.14, "loftMaxAltM": 5200, "loiterS": 95, "loiterSpeedMs": 35, "loiterSinkMs": 22 } },
+      "ai": {
+        "run": { "minRangeM": 5000, "maxRangeM": 40000, "releaseRangeM": 34000, "approachAglM": 480, "approachSpeedMs": 280, "tfrApproach": false, "maxOffNoseDeg": 32, "popUpRangeM": 34500 },
+        "targets": { "sam": 115, "radar": 115, "spaag": 85, "ship": 70, "other": 0 }
+      },
+      "looks": { "motor": "medium" }
+    },
+    "agm-tv": {
+      "labels": { "brevity": "Rifle" },
+      "employment": { "minRangeM": 1200, "maxRangeM": 16000, "maxOffNoseDeg": 30, "minIrClearness": 0.08, "smokeRangeM": 4500, "smokeHoldRangeM": 1500 },
+      "ai": {
+        "run": { "minRangeM": 2200, "maxRangeM": 14500, "releaseRangeM": 11500, "approachAglM": 440, "approachSpeedMs": 260, "tfrApproach": false, "maxOffNoseDeg": 28, "popUpRangeM": 15500 },
+        "targets": { "bridge": 10, "armour": 95, "sam": 95, "spaag": 95, "vehicle": 82, "radar": 82, "bunker": 82, "ship": 45, "other": 55 }
+      },
+      "looks": { "motor": "medium" }
+    },
+    "lgb": {
+      "ai": {
+        "run": { "minRangeM": 1800, "maxRangeM": 7200, "releaseRangeM": 6000, "approachAglM": 1650, "approachSpeedMs": 235, "tfrApproach": false, "maxOffNoseDeg": 22, "popUpRangeM": 14000, "stick": 1, "sightCrossM": 250 },
+        "targets": { "bridge": 105, "bunker": 105, "hangar": 105, "runway": 105, "sam": 88, "radar": 88, "armour": 88, "ship": 68, "other": 65 }
+      }
+    },
+    "cluster": {
+      "labels": { "brevity": "Bombs away" },
+      "ai": {
+        "run": { "minRangeM": 400, "maxRangeM": 2300, "releaseRangeM": 1900, "approachAglM": 230, "approachSpeedMs": 285, "tfrApproach": true, "maxOffNoseDeg": 22, "stick": 2, "sightCrossM": 60 },
+        "targets": { "bridge": 0, "armour": 105, "vehicle": 105, "sam": 90, "spaag": 90, "radar": 90, "runway": 60, "ship": 15, "other": 50 }
+      }
+    },
+    "bomb-retarded": {
+      "labels": { "brevity": "Bombs away" },
+      "ai": {
+        "run": { "minRangeM": 350, "maxRangeM": 2100, "releaseRangeM": 1750, "approachAglM": 125, "approachSpeedMs": 300, "tfrApproach": true, "maxOffNoseDeg": 20, "stick": 4, "sightCrossM": 30 },
+        "targets": { "bunker": 95, "hangar": 95, "runway": 95, "infrastructure": 95, "bridge": 95, "armour": 80, "vehicle": 80, "sam": 80, "radar": 80, "spaag": 80, "ship": 62, "other": 60 }
+      }
+    },
+    "bomb": {
+      "labels": { "brevity": "Bombs away" },
+      "ai": {
+        "run": { "minRangeM": 450, "maxRangeM": 2600, "releaseRangeM": 2100, "approachAglM": 320, "approachSpeedMs": 285, "tfrApproach": false, "maxOffNoseDeg": 20, "stick": 4, "sightCrossM": 30 },
+        "targets": { "bunker": 95, "hangar": 95, "runway": 95, "infrastructure": 95, "bridge": 95, "armour": 80, "vehicle": 80, "sam": 80, "radar": 80, "spaag": 80, "ship": 62, "other": 60 }
+      }
+    },
+    "pod": {},
+    "rocket": {}
+  },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "Game figures, moved here unchanged from the program code (2027-01)." }
+  ]
+}

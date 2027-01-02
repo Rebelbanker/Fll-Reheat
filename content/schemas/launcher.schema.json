@@ -1,0 +1,95 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/launcher.schema.json",
+  "title": "Rack for several stores on one pylon (schemaVersion 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "label",
+    "kind",
+    "massKg",
+    "dragAreaM2",
+    "slotsM",
+    "allowedClasses",
+    "provenance"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "looks": {"type": "object", "additionalProperties": false, "properties": {"model": {"type": "string", "pattern": "\\.glb$", "description": "A 3D model beside this file, with markers at_mount and at_slot_1 and on. Read for the game's own racks; a mod's rack is drawn as a beam."}}},
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8
+    },
+    "kind": {
+      "enum": [
+        "rack"
+      ]
+    },
+    "massKg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "dragAreaM2": {
+      "type": "number",
+      "minimum": 0
+    },
+    "slotsM": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[2-6]$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "description": "For each number of stores, where each hangs: [forward, right, down] metres from the pylon's own place."
+    },
+    "beamLengthM": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "maxStoreKg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "maxStoreLengthM": {
+      "type": "number",
+      "minimum": 0
+    },
+    "allowedClasses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1
+    }
+  }
+}

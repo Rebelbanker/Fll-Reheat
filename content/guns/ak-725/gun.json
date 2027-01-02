@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "ak-725",
+  "name": "AK-725",
+  "caliberMm": 57,
+  "antiAir": {
+    "kind": "dp-flak",
+    "muzzleVelMs": 1020,
+    "maxRangeM": 6500,
+    "minRangeM": 350,
+    "maxAltM": 5500,
+    "radarGuided": true,
+    "salvoIntervalS": 0.42,
+    "burstDurationS": 4,
+    "cooldownS": 3.2,
+    "spreadRad": 0.021,
+    "flakRadiusM": 8,
+    "antiOrdnance": false,
+    "damagePoints": 14,
+    "maxSlewDegS": 40,
+    "trackRateDegS": 26,
+    "reactionTimeS": 12,
+    "acquireTimeS": 1.8,
+    "surpriseDelayS": 3
+  },
+  "shell": {
+    "totalMassKg": 2.8,
+    "explosiveKgTnt": 0.35,
+    "fragments": { "count": 180, "massG": 6, "speedMs": 1200 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Radar fire control: MR-103 Bars Muff Cob."
+    }
+  ]
+}

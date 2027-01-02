@@ -1,3 +1,4 @@
+import type { RoutePoint } from '../campaign/campaignFile';
 import type { AirfieldStatus, GeneratedMission } from '../campaign/engine';
 import type { FriendlyDivertCandidate } from '../campaign/fuelPlan';
 
@@ -110,7 +111,14 @@ export function buildDefaultMissionRoute(
     },
   ];
 
-  if (preset === 'north-flank') {
+  const along = (at: readonly RoutePoint[], id: string, kind: 'steer' | 'egress'): void => at.forEach(([x, y, label, altitudeFt], i) => wps.push({
+    id: `${id}-${i + 1}`, code: kind === 'steer' ? 'ING' : 'EGR', label, kind, x, y, altitudeFt, movable: true, removable: true,
+  }));
+  // A flight with a briefing of its own can say how to go.
+  const briefed = preset === 'default';
+
+  if (briefed && mission.via) along(mission.via, 'ing', 'steer');
+  else if (preset === 'north-flank') {
     // Dogleg ~75 km north over northern highlands / north of southern SAM cover, attacking from NW/N
     const mid = clampRoutePoint(home.x + dx * 0.48 + nx * northSign * 78_000, home.y + dy * 0.48 + ny * northSign * 78_000);
     const ipPt = clampRoutePoint(mission.targetX - dx / totalDist * 22_000 + nx * northSign * 26_000, mission.targetY - dy / totalDist * 22_000 + ny * northSign * 26_000);
@@ -188,7 +196,8 @@ export function buildDefaultMissionRoute(
   });
 
   // Optional Egress Steerpoint (on non-direct routes > 90 km so pilot can plan an escape vector)
-  if (preset !== 'direct' && totalDist > 90_000) {
+  if (briefed && mission.home) along(mission.home, 'egr', 'egress');
+  else if (preset !== 'direct' && totalDist > 90_000) {
     const egrOff = preset === 'north-flank' ? -40_000 : preset === 'south-coast' ? 45_000 : -26_000;
     const egr = clampRoutePoint(home.x + dx * 0.56 + nx * northSign * egrOff, home.y + dy * 0.56 + ny * northSign * egrOff);
     wps.push({

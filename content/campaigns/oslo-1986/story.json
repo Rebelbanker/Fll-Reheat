@@ -1,0 +1,94 @@
+{
+  "$schema": "../../schemas/campaign-story.schema.json",
+  "events": [
+    {
+      "id": "oslo-skagerrak-minelaying",
+      "title": "RNoN Submarine Kobben Strikes Skagerrak Convoy",
+      "once": true,
+      "priority": 86,
+      "condition": { "minTurn": 3, "hostilitiesOpen": true, "maxMaxFrontPct": 60, "forbiddenFlags": ["kobbenMinelaying"], "chance": 0.6 },
+      "effect": {
+        "category": "intel",
+        "setFlags": { "kobbenMinelaying": true },
+        "reliefEtaDeltaHours": -3,
+        "reliefReason": "submarines mined the Skagerrak",
+        "theaterEvent": "FLASH DISPATCH [KOBBEN / SKAGERRAK]: Royal Norwegian Navy Type-207 submarines laid acoustic mines across the Færder narrows (-3h NATO Brigade ETA).",
+        "strategicImpact": "Skagerrak submarine ambush accelerated NORTHAG Brigade arrival (-3h ETA)."
+      }
+    },
+    {
+      "id": "oslo-ukmf-bergen-airlift",
+      "title": "UKMF & Bergen F-16 Detachment Ferries East",
+      "once": true,
+      "priority": 82,
+      "condition": { "minTurn": 4, "hostilitiesOpen": true, "maxSquadronAirframes": 12, "forbiddenFlags": ["bergenBridgeOpen"], "chance": 0.65 },
+      "effect": {
+        "category": "reinforcement",
+        "setFlags": { "bergenBridgeOpen": true },
+        "airframesDelta": 1,
+        "natoAirDelta": { "lightning-f6": 2 },
+        "theaterEvent": "FLASH DISPATCH [BERGEN AIR BRIDGE]: Sola & Flesland tankers ferried +1 reserve TSR-2 and +2× interceptor escorts across Hardangervidda to Gardermoen (ENGM).",
+        "strategicImpact": "Gardermoen air wing reinforced → +1× BAC TSR-2 & +2× Lightning F.6."
+      }
+    },
+    {
+      "id": "oslo-northsea-ordnance-shuttle",
+      "title": "RAF Lossiemouth Urgent Ordnance Airlift",
+      "once": true,
+      "priority": 80,
+      "condition": { "minTurn": 4, "hostilitiesOpen": true, "minLowDepotWeapon": true, "forbiddenFlags": ["lossiemouthAirlift"], "chance": 0.72 },
+      "effect": {
+        "category": "reinforcement",
+        "setFlags": { "lossiemouthAirlift": true },
+        "depotDelta": { "seaEagle": 4, "alarm": 6, "paveway": 6, "aim9l": 8 },
+        "theaterEvent": "FLASH DISPATCH [RAF LOSSIEMOUTH]: Low-level C-130K Hercules flight dodged Skagerrak radar to land Sea Eagles (+4), ALARMs (+6), Paveway IIs (+6) & AIM-9Ls (+8) at ENGM.",
+        "strategicImpact": "Gardermoen ordnance stocks topped up → +4 Sea Eagle, +6 ALARM, +6 Paveway II, +8 AIM-9L."
+      }
+    },
+    {
+      "id": "oslo-drammen-bridge-blown",
+      "title": "Norwegian Engineers Blow Glomma & Drammen Bridges",
+      "once": true,
+      "priority": 78,
+      "condition": { "minTurn": 5, "hostilitiesOpen": true, "minMaxFrontPct": 45, "maxMaxFrontPct": 85, "forbiddenFlags": ["drammenBridgesBlown"], "chance": 0.65 },
+      "effect": {
+        "category": "intel",
+        "setFlags": { "drammenBridgesBlown": true },
+        "frontPushDeltaPct": -4,
+        "theaterEvent": "FLASH DISPATCH [HV-02 ENGINEERS]: Norwegian Home Guard dropped key E6 & Drammenselva highway spans ahead of Soviet armour (-4% advance)!",
+        "strategicImpact": "Highway bridges demolished → Soviet E6/E18 spearheads held up awaiting PMP pontoons."
+      }
+    },
+    {
+      "id": "oslo-tartu-backfire-raid",
+      "title": "Tartu Backfire EW Surge Across Skagerrak",
+      "once": true,
+      "priority": 75,
+      "condition": { "minTurn": 5, "hostilitiesOpen": true, "tempos": ["hard", "onslaught"], "forbiddenFlags": ["tartuEcmBarrage"], "chance": 0.45 },
+      "effect": {
+        "category": "crisis",
+        "setFlags": { "tartuEcmBarrage": true },
+        "reliefEtaDeltaHours": 3,
+        "reliefReason": "jamming broke up the relief’s radio links",
+        "airheadRepairDeltaHours": -3,
+        "theaterEvent": "FLASH DISPATCH [BALTIC ECM]: Baltic Tu-22M3 / Tu-16P barrage jammed Skagerrak IADS datalinks (+3h NATO Relief ETA, -3h ENRY/ENTO repair time).",
+        "strategicImpact": "Heavy Baltic EW jamming accelerated Soviet airhead repairs (-3h)."
+      }
+    },
+    {
+      "id": "oslo-fjord-fortress-batteries",
+      "title": "Oscarsborg & Coastal Torpedo Batteries Opened Fire",
+      "once": true,
+      "priority": 89,
+      "condition": { "minTurn": 4, "hostilitiesOpen": true, "natoReliefArrived": true, "forbiddenFlags": ["oscarsborgBatteryReady"], "chance": 0.78 },
+      "effect": {
+        "category": "reinforcement",
+        "setFlags": { "oscarsborgBatteryReady": true },
+        "natoStrengthDelta": 10,
+        "frontPushDeltaPct": -4,
+        "theaterEvent": "FLASH DISPATCH [OSCARSBORG / DRØBAK]: Coastal fortress gun/torpedo batteries & NATO MLRS locked down Oslofjord narrows (+10% NATO ground strength, -4% push)!",
+        "strategicImpact": "Drøbak coastal defenses & NATO artillery slowed Soviet fjord logistics (-4% push)."
+      }
+    }
+  ]
+}

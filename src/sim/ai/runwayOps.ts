@@ -6,6 +6,7 @@ import type { Simulation } from '../sim';
 import { DEG, clamp, type Quat, type Vec3 } from '../vec';
 import { runwayCoords, runwayFrame, type RunwayFrame, type RunwaySpec } from '../world';
 import { windFavouredDirection } from '../scenario';
+import { stepHelo, type HeloState, type rotorOf } from '../combat/heloFlight';
 import { flyHands, newHands, stallSpeedMs, type GroundFn, type HandsState } from './hands';
 
 export const VISUAL_BASE_OPS_RANGE_M = 30_000;
@@ -96,16 +97,17 @@ export function createWingmanTakeoffController(
   runway: RunwaySpec,
   opts: { reverse?: boolean; rotateSpeedMs: number; releaseAtS?: number; climbAltAglM?: number } = { rotateSpeedMs: 78 },
 ): WingmanTakeoffController {
+  const handoverAgl = opts.climbAltAglM ?? 150;
   const { controller, log } = makeTakeoffPilot(runway, {
     reverse: opts.reverse,
+    levelOffAglM: handoverAgl + 60,
     rotateSpeedMs: opts.rotateSpeedMs,
     climbPitchDeg: 11,
     gearUpAglM: 55,
-    flapsUpSpeedMs: Math.max(102, opts.rotateSpeedMs * 1.32),
+    flapsUpSpeedMs: Math.max(102, opts.rotateSpeedMs * 1.2),
     throttle: 1,
   });
   let releasedAt: number | null = opts.releaseAtS ?? null;
-  const handoverAgl = opts.climbAltAglM ?? 150;
 
   return {
     log,
@@ -126,7 +128,9 @@ export function createWingmanTakeoffController(
     },
     isHandoverReady(sim: Simulation): boolean {
       const d = sim.state.data;
-      return !d.weightOnWheels && d.altitudeAgl >= handoverAgl && d.tas >= Math.max(110, opts.rotateSpeedMs * 1.35);
+      if (d.weightOnWheels || d.tas < 110) return false;
+      // A very heavy load gains speed slowly: well clear of the ground will do.
+      return d.altitudeAgl >= 600 || (d.altitudeAgl >= handoverAgl && d.tas >= opts.rotateSpeedMs * 1.35);
     },
   };
 }
@@ -291,7 +295,7 @@ export function stepAiLanding(
         st.goAroundS = 0;
         return stepAiLanding(sim, st, atc, actorId, timeS, groundAt, dt, extraTrafficPos);
       }
-      if (d.altitudeAgl <= 15 && distToAim < 900) {
+      if (d.altitudeAgl <= Math.max(15, -s.vel.z * 3.5) && distToAim < 900) {
         st.phase = 'flare';
       } else {
         // Localizer: signedAcross > 0 = left of course -> intercept heading slightly right (+ headingErr)
@@ -302,9 +306,10 @@ export function stepAiLanding(
         const roll = clamp((bankDes - d.roll) * 2.2 - s.omega.x * 0.45, -1, 1);
 
         // 3-degree glideslope flight-path control via nzCommand
-        const gammaDes = clamp(-3 * DEG + (altDes - s.pos.z) * 0.0065, -8.5 * DEG, 4 * DEG);
+        const gammaDes = clamp(-3 * DEG + (altDes - s.pos.z) * 0.004, -7 * DEG, 3 * DEG);
         const holdNz = holdLoadFactor(d.roll, d.gamma);
-        const nzCommand = clamp(holdNz + (gammaDes - d.gamma) * 5.2, 0.55, 2.2);
+        // The pull already being made counts too: a heavy aircraft answers slowly, and without it the nose hunts up and down all the way in.
+        const nzCommand = clamp(holdNz + (gammaDes - d.gamma) * 5.2 - (d.nz - holdNz) * 0.9, 0.55, 2.2);
 
         const vErr = vFinal - d.tas;
         st.speedI = clamp(st.speedI + 0.015 * vErr * dt, 0.05, 0.92);
@@ -441,6 +446,8 @@ export interface AiBaseTrafficState {
   rwHeading: number;
   runwayId: string;
   gearLiftM: number;
+  /** Size of its circuit against that of a jet (1). */
+  circuit: number;
   vApproachMs: number;
   vRotateMs: number;
   vClimbMs: number;
@@ -468,8 +475,13 @@ export function baseTrafficSpeeds(aircraftId: string): { vApproachMs: number; vR
   if (cat === 'turboprop-transport') {
     return { vApproachMs: 62, vRotateMs: 66, vClimbMs: 102 };
   }
+  if (isHelo(aircraftId)) {
+    return { vApproachMs: 32, vRotateMs: 26, vClimbMs: 45 };
+  }
   return { vApproachMs: 70, vRotateMs: 74, vClimbMs: 115 };
 }
+
+const isHelo = (aircraftId: string): boolean => registeredAircraftSpec(aircraftId)?.role?.category?.endsWith('-helo') ?? false;
 
 /** Construct a visual-range kinematic arrival/departure state machine for non-fighter transport/airlift aircraft. */
 export function createAiBaseTrafficState(
@@ -494,6 +506,7 @@ export function createAiBaseTrafficState(
     rwHeading,
     runwayId,
     gearLiftM: gearLiftMForAircraft(aircraftId),
+    circuit: isHelo(aircraftId) ? 0.35 : 1,
     ...speeds,
     phase: isDep ? 'hold-short' : 'cruise',
     phaseTimeS: 0,
@@ -563,8 +576,11 @@ function steerHorizPose(
   const newHdg = wrapPi(curHdg + clamp(diff, -maxTurn, maxTurn));
   const turnRate = dt > 1e-4 ? clamp(diff, -maxTurn, maxTurn) / dt : 0;
   const bankRad = clamp(Math.atan((Math.max(curSpd, targetSpeedMs) * turnRate) / 9.81), -28 * DEG, 28 * DEG);
-  const spd = curSpd > 5 ? curSpd + (targetSpeedMs - curSpd) * clamp(dt * 0.65, 0, 1) : targetSpeedMs;
-  const dz = clamp((goal.z - pos.z) * 0.45, -18, 18);
+  // With the sink in it: judged by the ground speed alone, an aircraft that came down steeply crept along at 20 m/s, nose down.
+  const airSpd = Math.hypot(vel.x, vel.y, vel.z);
+  const spd = airSpd > 5 ? airSpd + (targetSpeedMs - airSpd) * clamp(dt * 0.65, 0, 1) : targetSpeedMs;
+  const steepest = Math.min(18, spd * 0.14);
+  const dz = clamp((goal.z - pos.z) * 0.45, -steepest, steepest);
   const hSpd = Math.sqrt(Math.max(400, spd * spd - dz * dz));
   const nextVel = { x: Math.sin(newHdg) * hSpd, y: Math.cos(newHdg) * hSpd, z: dz };
   const nextPos = {
@@ -593,6 +609,14 @@ export interface AiBaseTrafficStepResult {
   takeoffNow?: boolean;
 }
 
+/** Where a helicopter comes down: on the grass or apron beside the runway, a little way in. */
+const HELO_PAD_ALONG_M = 400;
+const HELO_PAD_ACROSS_M = 75;
+const HELO_HOVER_M = 6;
+
+/** How fast a transport taxis back to the start of the runway, m/s. */
+const TAXI_BACK_MS = 11;
+
 /**
  * Step a non-fighter AI transport/airlift aircraft through visual-range arrival, flare, rollout, turnaround,
  * hold-short, lineup, takeoff roll, and climbout; returns `active: false` when outside visual range in cruise.
@@ -609,6 +633,10 @@ export function stepAiBaseTraffic(
     viewerPos?: Vec3 | null;
     extraTrafficPos?: Vec3 | null;
     runwayCratered?: boolean;
+    /** A helicopter's rotor, weight and share of engine power: he comes down beside the runway and goes up from there. */
+    helo?: { state: HeloState; massKg: number; engines: number; rotor: ReturnType<typeof rotorOf> };
+    /** Still far out: he keeps flying home on his own. */
+    farOut?: boolean;
   },
 ): AiBaseTrafficStepResult {
   const { rw, dirSign, rwHeading } = st;
@@ -630,7 +658,7 @@ export function stepAiBaseTraffic(
   };
 
   if (st.phase === 'cruise') {
-    if (distViewerM > VISUAL_BASE_OPS_RANGE_M || ctx.runwayCratered || ctx.timeS < st.startDelayS) {
+    if (distViewerM > VISUAL_BASE_OPS_RANGE_M || ctx.runwayCratered || ctx.farOut || ctx.timeS < st.startDelayS) {
       return {
         active: false,
         pos: pose.pos,
@@ -659,6 +687,64 @@ export function stepAiBaseTraffic(
         reheat: 0,
       };
     }
+    if (ctx.helo) st.alongM = HELO_PAD_ALONG_M;
+  }
+
+  if (ctx.helo) {
+    const { state, rotor, massKg, engines } = ctx.helo;
+    const pad = baseTrafficWorldPoint(st, st.alongM, HELO_PAD_ACROSS_M, ctx.groundAt);
+    st.acrossM = HELO_PAD_ACROSS_M;
+    const fly = (cmd: Parameters<typeof stepHelo>[4]): AiBaseTrafficStepResult => {
+      const p = stepHelo(state, rotor, massKg, pose, cmd, ctx.groundAt, ctx.dt, engines);
+      st.headingRad = state.headingRad;
+      st.speedMs = Math.hypot(p.vel.x, p.vel.y);
+      return { active: true, ...p, reheat: 0 };
+    };
+    const parked = (power: number): AiBaseTrafficStepResult => ({
+      active: true, pos: pad, vel: { x: Math.sin(st.headingRad) * 0.05, y: Math.cos(st.headingRad) * 0.05, z: 0 }, q: attitudeFromEuler(st.headingRad, 0, 0), power, reheat: 0,
+    });
+    const away = Math.hypot(pad.x - pose.pos.x, pad.y - pose.pos.y);
+    if (st.phase === 'approach') {
+      // Down a gentle slope, slower and slower, to a hover over his spot.
+      if (away < 4 && st.speedMs < 1.5) setPhase('final');
+      const slope = pad.z + HELO_HOVER_M + clamp(away - 60, 0, 2_500) * 0.09;
+      return fly({ goal: { ...pad, z: slope }, speedMs: Math.min(rotor.kmh / 3.6, 12 + away * 0.03), clearM: 5, stop: true, headingRad: rwHeading });
+    }
+    if (st.phase === 'final' || st.phase === 'flare' || st.phase === 'rollout') {
+      if (pose.pos.z <= pad.z + 0.15) {
+        setPhase('turnaround');
+        return { ...parked(0.25), landedNow: true };
+      }
+      const low = pose.pos.z - pad.z < 2.5;
+      return fly({ goal: { ...pad, z: pose.pos.z - (low ? 1.6 : 4) }, speedMs: 4, clearM: st.gearLiftM, stop: true, land: true, headingRad: rwHeading });
+    }
+    if (st.phase === 'turnaround' || st.phase === 'hold-short') {
+      const ready = st.phase === 'turnaround' ? st.phaseTimeS >= st.turnaroundDurS : ctx.timeS >= st.startDelayS;
+      if (!ready || distViewerM > VISUAL_BASE_OPS_RANGE_M) {
+        if (st.phase === 'hold-short' && ctx.timeS > st.startDelayS + 180) {
+          setPhase('cruise');
+          return { ...parked(0.75), active: false };
+        }
+        return parked(0.2);
+      }
+      setPhase('climbout');
+      return { ...fly({ goal: { ...pad, z: pad.z + HELO_HOVER_M }, speedMs: 4, clearM: st.gearLiftM, stop: true, land: true, headingRad: rwHeading }), takeoffNow: true };
+    }
+    // Up to a hover, nose into the wind, then forwards and up.
+    const up = pose.pos.z - pad.z;
+    if (st.phaseTimeS < 12 && up < HELO_HOVER_M - 1 && away < 30) {
+      return fly({ goal: { ...pad, z: pad.z + HELO_HOVER_M + 1 }, speedMs: 3, clearM: st.gearLiftM, stop: true, land: true, headingRad: rwHeading });
+    }
+    if (up > 150 || st.phaseTimeS > 75) {
+      st.startDelayS = ctx.timeS + 240;
+      st.initialMode = 'arrival';
+      setPhase('cruise');
+    }
+    return fly({ goal: { x: pad.x + ux * 20_000, y: pad.y + uy * 20_000, z: pad.z + 10 + clamp(st.speedMs - 12, 0, 20) * 12 }, speedMs: rotor.kmh / 3.6, clearM: 4, headingRad: rwHeading });
+  }
+
+  if (st.phase === 'approach') {
+    const k = st.circuit;
     const here = runwayCoords(rw, pose.pos.x, pose.pos.y);
     const aimAlong = st.reverse ? rw.length - 300 : 300;
     const distToAim = (aimAlong - here.along) * dirSign;
@@ -666,12 +752,12 @@ export function stepAiBaseTraffic(
     const curSpd = Math.hypot(pose.vel.x, pose.vel.y);
     const curHdg = curSpd > 1 ? Math.atan2(pose.vel.x, pose.vel.y) : st.headingRad;
     const hdgErr = wrapPi(rwHeading - curHdg);
-    const iafX = thr.x - ux * 9_000;
-    const iafY = thr.y - uy * 9_000;
-    const iafZ = thr.z + 9_000 * Math.tan(3 * DEG) + st.gearLiftM + 20;
+    const iafX = thr.x - ux * 9_000 * k;
+    const iafY = thr.y - uy * 9_000 * k;
+    const iafZ = thr.z + 9_000 * k * Math.tan(3 * DEG) + st.gearLiftM + 20;
     const clear = ctx.atc.isRunwayClear(st.ref.airfieldId, ctx.actorId, ctx.timeS, ctx.extraTrafficPos, rw);
 
-    if (distToAim > 3_200 && distToAim < 11_500 && Math.abs(signedAcross) < 1_300 && Math.abs(hdgErr) < 38 * DEG) {
+    if (distToAim > 3_200 * k && distToAim < 11_500 * k && Math.abs(signedAcross) < 1_300 * k && Math.abs(hdgErr) < 38 * DEG) {
       if (ctx.runwayCratered) {
         ctx.atc.release(ctx.actorId);
         st.startDelayS = ctx.timeS + 180;
@@ -697,22 +783,22 @@ export function stepAiBaseTraffic(
       }
       // Hold abeam IAF until active runway clears.
       const sideSign = signedAcross >= 0 ? 1 : -1;
-      const holdGoal = { x: iafX + lx * 3_200 * sideSign, y: iafY + ly * 3_200 * sideSign, z: iafZ + 120 };
-      const floorZ = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y)) + 160;
+      const holdGoal = { x: iafX + lx * 3_200 * k * sideSign, y: iafY + ly * 3_200 * k * sideSign, z: iafZ + 120 };
+      const floorZ = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y)) + 160 * k;
       const stepRes = steerHorizPose(pose.pos, pose.vel, holdGoal, st.vApproachMs * 1.15, 14 * DEG, ctx.dt, floorZ);
       st.headingRad = stepRes.headingRad;
       st.speedMs = Math.hypot(stepRes.vel.x, stepRes.vel.y);
       return { active: true, ...stepRes, power: 0.68, reheat: 0 };
     }
 
-    const sideSign = Math.abs(signedAcross) < 350 ? 1 : (signedAcross >= 0 ? 1 : -1);
-    const onDownwind = distToAim < 3_500 || (distToAim < 7_200 && (Math.abs(hdgErr) > 70 * DEG || Math.abs(signedAcross) > 1_500));
-    const leadBack = clamp(distToAim - 2_600, 4_200, 8_000);
+    const sideSign = Math.abs(signedAcross) < 350 * k ? 1 : (signedAcross >= 0 ? 1 : -1);
+    const onDownwind = distToAim < 3_500 * k || (distToAim < 7_200 * k && (Math.abs(hdgErr) > 70 * DEG || Math.abs(signedAcross) > 1_500 * k));
+    const leadBack = clamp(distToAim - 2_600 * k, 4_200 * k, 8_000 * k);
     const aim = onDownwind
-      ? { x: thr.x + lx * 2_400 * sideSign - ux * 8_800, y: thr.y + ly * 2_400 * sideSign - uy * 8_800, z: iafZ + 90 }
+      ? { x: thr.x + (lx * 2_400 * sideSign - ux * 8_800) * k, y: thr.y + (ly * 2_400 * sideSign - uy * 8_800) * k, z: iafZ + 90 }
       : { x: thr.x - ux * leadBack, y: thr.y - uy * leadBack, z: thr.z + leadBack * Math.tan(3 * DEG) + st.gearLiftM + 20 };
     const approachSpd = onDownwind ? Math.max(st.vApproachMs * 1.25, st.vClimbMs * 0.92) : st.vApproachMs * 1.12;
-    const floorZ = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y)) + 150;
+    const floorZ = Math.max(0, ctx.groundAt(pose.pos.x, pose.pos.y)) + 150 * k;
     const stepRes = steerHorizPose(pose.pos, pose.vel, aim, approachSpd, 14 * DEG, ctx.dt, floorZ);
     st.headingRad = stepRes.headingRad;
     st.speedMs = Math.hypot(stepRes.vel.x, stepRes.vel.y);
@@ -726,7 +812,7 @@ export function stepAiBaseTraffic(
     const signedAcross = here.across * dirSign;
     const clear = ctx.atc.isRunwayClear(st.ref.airfieldId, ctx.actorId, ctx.timeS, ctx.extraTrafficPos, rw);
 
-    if (ctx.runwayCratered || (distToAim < 2_500 && !clear)) {
+    if (ctx.runwayCratered || (distToAim < 2_500 * st.circuit && !clear)) {
       ctx.atc.release(ctx.actorId);
       setPhase('go-around');
       const atcNotice = st.lastAtcNoticePhase === 'go-around' ? undefined : 'go-around';
@@ -753,7 +839,8 @@ export function stepAiBaseTraffic(
       const curHdg = curSpd > 1 ? Math.atan2(pose.vel.x, pose.vel.y) : wantHdg;
       const diff = wrapPi(wantHdg - curHdg);
       const newHdg = wrapPi(curHdg + clamp(diff, -14 * DEG * ctx.dt, 14 * DEG * ctx.dt));
-      const spd = curSpd > 5 ? curSpd + (st.vApproachMs - curSpd) * clamp(ctx.dt * 0.9, 0, 1) : st.vApproachMs;
+      const airSpd = Math.hypot(pose.vel.x, pose.vel.y, pose.vel.z);
+      const spd = airSpd > 5 ? airSpd + (st.vApproachMs - airSpd) * clamp(ctx.dt * 0.9, 0, 1) : st.vApproachMs;
       const gsAlt = tdPt.z + Math.max(0, distToAim) * Math.tan(3 * DEG);
       const dz = clamp((gsAlt - pose.pos.z) * 1.1 - spd * Math.tan(3 * DEG) * 0.35, -9, 4);
       const hSpd = Math.sqrt(Math.max(400, spd * spd - dz * dz));
@@ -853,10 +940,22 @@ export function stepAiBaseTraffic(
     }
     const pos = baseTrafficWorldPoint(st, st.alongM, st.acrossM, ctx.groundAt);
     if (st.phaseTimeS >= st.turnaroundDurS && !ctx.runwayCratered) {
-      st.alongM = 45;
-      st.acrossM = 58;
-      st.startDelayS = ctx.timeS;
-      setPhase('hold-short');
+      // Unloaded: taxi back beside the runway to where the take-off starts.
+      const taxiMs = Math.min(TAXI_BACK_MS, (st.phaseTimeS - st.turnaroundDurS) * 0.8 + 0.5);
+      st.alongM = Math.max(45, st.alongM - taxiMs * ctx.dt);
+      st.headingRad = wrapPi(rwHeading + Math.PI);
+      if (st.alongM <= 45) {
+        st.startDelayS = ctx.timeS;
+        setPhase('hold-short');
+      }
+      return {
+        active: true,
+        pos: baseTrafficWorldPoint(st, st.alongM, st.acrossM, ctx.groundAt),
+        vel: { x: -ux * taxiMs, y: -uy * taxiMs, z: 0 },
+        q: attitudeFromEuler(st.headingRad, 0, 0),
+        power: 0.24,
+        reheat: 0,
+      };
     }
     return {
       active: true,

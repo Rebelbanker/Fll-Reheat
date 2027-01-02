@@ -7,10 +7,10 @@ import {
 import { DETAIL_REACH as R, FAR_DETAIL, MAT_VARY } from '../world/detailReach';
 import { LC_CELLS } from '../world/landcover';
 import { MATERIAL_LAYERS, MATERIAL_SLOT_COUNT, VARIANT_SLOT_BY_BASE } from './materialArray';
-import { HUMP_METRES, HUMP_SETS, RELIEF_METRES, humpsNode, patchIdNode, patchShift, reliefLod, reliefNode } from './groundRelief';
+import { DESERT_RELIEF_METRES, HUMP_METRES, HUMP_SETS, RELIEF_METRES, humpsNode, patchIdNode, patchShift, reliefLod, reliefNode } from './groundRelief';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { climateTslUniforms } from './tsl/climateNodes';
-import { gnoise2Node, hash21Node, hash22Node, texArrayGrad, texArrayLevel, texSampleGrad, texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { gnoise2Node, hash22Node, texArrayGrad, texArrayLevel, texSampleGrad, texSampleLod, type TslVal } from './tsl/noiseNodes';
 import { wxTslUniforms } from './tsl/weatherNodes';
 
 // Build C4c: `?gdbg=layer` paints each pixel with the colour of the ground material layer that wins there (magenta: no material), `?gdbg=weights`
@@ -336,6 +336,8 @@ export interface GroundDetailBindings {
   uSnowline?: TslVal;
   /** Build C4: how drab snow-free ground looks, 0 = the summer photo .. 1 = deep winter. Omitted: 0. */
   uDrab?: TslVal;
+  /** Desert ground (settled when the shader is built, so the northern maps' shader is the same as without it): no lava, moss or lawns, dry lakes, tan stone. */
+  desert?: boolean;
   /** Signed geomorphology & D8 hydraulic erosion index (-1 sharp ridge .. +1 concave gully/talus). Omitted: 0. */
   vErosion?: TslVal;
   /** Uniform-control-flow tile coordinate screen derivatives so callers can invoke ground detail inside `If(needLand)`. */
@@ -395,6 +397,15 @@ function texHexNode(texNode: TslTexNode, uv: TslVal, ddx: TslVal, ddy: TslVal): 
   return s0.mul(w.x).add(s1.mul(w.y)).add(s2.mul(w.z));
 }
 
+/** Satellite photos are measured under white light with the sky's blue taken out as grey; a desert seen by eye or camera is warmer and a little richer. */
+export const desertWarm = (c: TslVal): TslVal => mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.25).mul(vec3(1.17, 1.07, 0.84));
+
+/** What the end of the ground shader makes of a colour. Desert photos are stored the other way round (build_imagery_s2.py), so they come out as the ground really is. */
+export const desertTone = (c: TslVal): TslVal => {
+  const k = pow(max(desertWarm(c), vec3(0.001)), vec3(1.13)).mul(1.75);
+  return k.div(k.mul(0.82).add(1.0)).mul(1.24);
+};
+
 const GroundDetailStruct = struct(
   {
     albedo: 'vec3',
@@ -416,6 +427,7 @@ export function createGroundDetailNode(
   b: GroundDetailBindings,
 ): (photo: TslVal, tile: TslVal, depth: TslVal, coastalWet: TslVal, worldY: TslVal) => GroundDetailResult {
   const cellM = tileM / LC_CELLS;
+  const desert = b.desert ?? false;
 
   const evalGroundDetail = Fn(
     ([photo, tile, depth, coastalWet, worldY]: [TslVal, TslVal, TslVal, TslVal, TslVal]) => {
@@ -526,20 +538,22 @@ export function createGroundDetailNode(
         fr.x.mul(fr.y),
       ).toVar();
       const share = (k: number): TslVal => dot(wt, step(abs(cls.sub(k)), vec4(0.5)));
-      wGrass.assign(share(1).add(share(6).add(share(7)).mul(0.9)));
-      wMoss.assign(share(0).add(share(2)));
+      // In a desert, moss is the litter under pinyon and juniper, and wet ground the clay of a dry lake.
+      wGrass.assign(desert ? share(1).add(share(6).mul(0.9)) : share(1).add(share(6).add(share(7)).mul(0.9)));
+      wMoss.assign(desert ? share(7).mul(0.9) : share(0).add(share(2)));
       wRock.assign(share(3));
       wSnow.assign(share(4));
       // Build C4c: water cells that are not drawn as a lake (braided river beds, ponds) used to get no weight at all, so no material, and showed
       // as dark 20 m blocks with hard edges; they now count as wet ground.
-      wWet.assign(share(5).add(share(10).mul(0.7)));
+      wWet.assign(desert ? share(11).add(share(10).mul(0.7)) : share(5).add(share(10).mul(0.7)));
+      if (desert) wGrass.addAssign(share(5));
       wField.assign(share(8));
       wBuilt.assign(share(9));
     }).Else(() => {
       const hi = smoothstep(140.0, 460.0, worldY.add(macroA.sub(0.5).mul(140.0)));
       const glacier = smoothstep(760.0, 1080.0, worldY.add(macroA.sub(0.5).mul(160.0))).mul(float(1.0).sub(steepBroad));
       const lowland = float(1.0).sub(hi);
-      wSnow.assign(glacier);
+      wSnow.assign(desert ? float(0.0) : glacier);
       wRock.assign(clamp(hi.mul(0.85).add(steep.mul(0.90)), 0.0, 1.0).mul(float(1.0).sub(glacier)));
       wMoss.assign(lowland.mul(smoothstep(0.32, 0.68, macroB)).mul(float(1.0).sub(steep.mul(0.8))));
       wGrass.assign(lowland.mul(float(1.0).sub(smoothstep(0.38, 0.72, macroB))).mul(float(1.0).sub(steep.mul(0.85))));
@@ -585,7 +599,8 @@ export function createGroundDetailNode(
     const bedK = float(0.0).toVar();
     const bedRed = float(0.0).toVar();
     const bedAlong = float(0.0).toVar();
-    If(slopeBroad.greaterThan(0.05).and(worldY.greaterThan(25.0)), () => {
+    // Desert hills are tilted beds and not piles of lava.
+    if (!desert) If(slopeBroad.greaterThan(0.05).and(worldY.greaterThan(25.0)), () => {
       // The pile leans a few degrees and sags, and no flow is quite as thick as the next.
       const wM = wKm.mul(1000.0);
       // Metres along the hillside, by whichever map axis runs along it more (a turning axis would swing far-off points about).
@@ -666,7 +681,8 @@ export function createGroundDetailNode(
         // (a patchy share of the rock) the pahoehoe layer instead of the rougher basalt.
         const grassOnly = max(grassWeight.sub(fieldWeight), 0.0);
         const lowRockBase = rockLow.mul(float(1.0).sub(gravelPatch.mul(0.9))).mul(float(1.0).sub(sandW));
-        const smoothLava = smoothstep(0.42, 0.62, macroB).mul(float(1.0).sub(smoothstep(140.0, 460.0, worldY)));
+        // Desert: pavement of small stones on the flats, broken rock (the pahoehoe slot) as soon as it slopes.
+        const smoothLava = desert ? smoothstep(0.015, 0.07, slope.add(mesoW.sub(0.5).mul(0.03))) : smoothstep(0.42, 0.62, macroB).mul(float(1.0).sub(smoothstep(140.0, 460.0, worldY)));
         const weightOf: Array<[string, TslVal]> = [
           ['basalt', lowRockBase.mul(float(1.0).sub(smoothLava))],
           ['black-sand', sandW],
@@ -702,7 +718,7 @@ export function createGroundDetailNode(
           const cover = smoothstep(mix(float(0.14), float(0.16), lowFlat), mix(float(0.84), float(0.36), lowFlat), alpineBase).toVar();
           const isSnow = step(0.5, cover).toVar();
           const metresOf = (i: TslVal): TslVal =>
-            MATERIAL_LAYERS.reduce<TslVal>((sum, name, k) => sum.add(step(k - 0.5, i).mul(step(i, k + 0.5)).mul(RELIEF_METRES[name])), float(0.0));
+            MATERIAL_LAYERS.reduce<TslVal>((sum, name, k) => sum.add(step(k - 0.5, i).mul(step(i, k + 0.5)).mul((desert ? DESERT_RELIEF_METRES : RELIEF_METRES)[name])), float(0.0));
           const bareAmp = metresOf(i1).mul(smoothstep(0.0, 0.07, w1.sub(w2))).mul(smoothstep(0.05, 0.22, w1)).mul(float(1.0).sub(smoothstep(0.15, 0.5, cover)));
           const snowAmp = float(RELIEF_METRES.snow).mul(smoothstep(0.5, 0.9, cover));
           const amp = mix(bareAmp, snowAmp, isSnow).mul(reliefFade).mul(float(1.0).sub(cliff)).mul(float(1.0).sub(builtWeight.mul(0.8))).mul(float(1.0).sub(glacierWeight.mul(bareIce))).toVar();
@@ -732,7 +748,7 @@ export function createGroundDetailNode(
             reliefHigh.assign(hit.w.sub(0.5).mul(strength));
           });
         });
-        If(reach.greaterThan(0.5).and(snowSolid.not()).and(depth.lessThan(HUMP_SETS[0].far)), () => {
+        if (!desert) If(reach.greaterThan(0.5).and(snowSolid.not()).and(depth.lessThan(HUMP_SETS[0].far)), () => {
           // Only some of the ground is hummocky, in fields a few hundred metres to a kilometre across; snow fills the clefts and levels it.
           const humpOf = (i: TslVal): TslVal =>
             MATERIAL_LAYERS.reduce<TslVal>((sum, name, k) => sum.add(step(k - 0.5, i).mul(step(i, k + 0.5)).mul(HUMP_METRES[name])), float(0.0));
@@ -787,7 +803,7 @@ export function createGroundDetailNode(
     const rawPhotoLum = dot(photo, vec3(0.299, 0.587, 0.114));
     const maxPhotoRG = max(photo.r, photo.g);
     const blueExcess = max(photo.b.sub(maxPhotoRG.mul(1.02)), 0.0);
-    const darkVolcanic = float(1.0).sub(smoothstep(0.03, 0.135, rawPhotoLum)).mul(float(1.0).sub(glacierWeight));
+    const darkVolcanic = desert ? float(0.0) : float(1.0).sub(smoothstep(0.03, 0.135, rawPhotoLum)).mul(float(1.0).sub(glacierWeight));
     const photoClean = vec3(photo.r, photo.g, photo.b.sub(blueExcess.mul(darkVolcanic).mul(0.85))).toVar();
 
     const amp = grassWeight.mul(1.05)
@@ -812,7 +828,7 @@ export function createGroundDetailNode(
         .add(mossWeight.mul(0.09))
         .add(rockWeight.mul(0.19))
         .add(glacierWeight.mul(0.52))
-        .add(wetWeight.mul(0.56))
+        .add(wetWeight.mul(desert ? 0.07 : 0.56))
         .add(builtWeight.mul(0.22)),
       0.04,
       0.72,
@@ -899,10 +915,10 @@ export function createGroundDetailNode(
         detailVal.addAssign(furrow.mul(0.16).mul(fieldWeight).mul(near));
       });
 
-      const vegTint = mix(vec3(1.08, 0.99, 0.83), vec3(0.88, 1.05, 0.85), clamp(macroB.mul(0.8).add(gb.r.sub(0.5).mul(0.6)).add(0.1), 0.0, 1.0)).toVar();
+      const vegTint = mix(desert ? vec3(1.04, 1.0, 0.94) : vec3(1.08, 0.99, 0.83), desert ? vec3(0.97, 1.01, 0.96) : vec3(0.88, 1.05, 0.85), clamp(macroB.mul(0.8).add(gb.r.sub(0.5).mul(0.6)).add(0.1), 0.0, 1.0)).toVar();
       const mossTint = mix(vec3(1.06, 1.07, 0.72), vec3(0.82, 1.03, 0.76), clamp(ga.a.mul(0.7).add(mesoW.mul(0.4)), 0.0, 1.0)).toVar();
       const biomeTint = mix(vec3(1.0), vegTint, grassWeight.mul(0.68).mul(detClamp)).toVar();
-      biomeTint.assign(mix(biomeTint, mossTint, mossWeight.mul(0.82).mul(detClamp)));
+      if (!desert) biomeTint.assign(mix(biomeTint, mossTint, mossWeight.mul(0.82).mul(detClamp)));
       const rockShift = mesoW.sub(0.5).mul(1.6).add(macroB.sub(0.5).mul(0.8)).mul(rockWeight).mul(detClamp).mul(float(Math.min(MAT_VARY, 2.0) * 0.5)).toVar();
       biomeTint.mulAssign(vec3(float(1.0).add(rockShift.mul(0.16)), float(1.0).add(rockShift.mul(0.03)), float(1.0).sub(rockShift.mul(0.16))));
       biomeTint.mulAssign(vec3(float(1.0).add(farTone.mul(0.30)), float(1.0).add(farTone.mul(0.10)), float(1.0).sub(farTone.mul(0.28))));
@@ -997,7 +1013,7 @@ export function createGroundDetailNode(
         // Detail transfer: the material's own variation around its average, painted onto the photo's colour; a third of its own colour on top.
         const detailOnPhoto = colour.mul(clamp(albedo.div(max(avgLin, vec3(0.01))), vec3(0.3), vec3(3.0)));
         // Warm dark volcanic stand-ins slightly toward neutral charcoal so basalt/pahoehoe/black-sand never read navy-blue.
-        const sandTint = mix(
+        const sandTint = desert ? vec3(1.0) : mix(
           vec3(1.0),
           vec3(1.18, 1.03, 0.80),
           mixv(isLayer(i1, 'black-sand'), isLayer(i2, 'black-sand')),
@@ -1031,7 +1047,7 @@ export function createGroundDetailNode(
             const sn = Math.sin(DETAIL_SCALES[6].angle);
             const gu = g.x;
             const gv = g.y.negate();
-            matSlope.addAssign(vec2(gu.mul(c).add(gv.mul(sn)), gv.mul(c).sub(gu.mul(sn))).mul(broadW).mul(1.25));
+            matSlope.addAssign(vec2(gu.mul(c).add(gv.mul(sn)), gv.mul(c).sub(gu.mul(sn))).mul(broadW).mul(desert ? 0.5 : 1.25));
           });
         }
         matGloss.assign(float(1.0).sub(rough));
@@ -1049,7 +1065,7 @@ export function createGroundDetailNode(
       colour.addAssign(grainLift.mul(crest.mul(near).mul(detClamp).mul(bareLandVis)));
     });
 
-    If(bareLandVis.greaterThan(0.02).and(steep.greaterThan(0.02).or(rockWeight.greaterThan(0.25))), () => {
+    if (!desert) If(bareLandVis.greaterThan(0.02).and(steep.greaterThan(0.02).or(rockWeight.greaterThan(0.25))), () => {
       const benchStep = mix(float(0.5), float(1.0).sub(bedWall), bedK).toVar();
       const photoLum = clamp(dot(colour, vec3(0.299, 0.587, 0.114)), 0.08, 0.65).toVar();
       const basaltBase = mix(vec3(0.085, 0.088, 0.096), vec3(0.165, 0.158, 0.148), benchStep)
@@ -1235,7 +1251,7 @@ export function createGroundDetailNode(
       const s1 = nr1.rg.mul(2.0).sub(1.0);
       const s2r = nr2.rg.mul(2.0).sub(1.0);
       const s2 = vec2(s2r.x.mul(0.7986).add(s2r.y.mul(0.6018)), s2r.x.mul(-0.6018).add(s2r.y.mul(0.7986)));
-      fracSlope.assign(s1.mul(0.62).add(s2.mul(0.38)).mul(1.35).mul(midRockVis));
+      fracSlope.assign(s1.mul(0.62).add(s2.mul(0.38)).mul(desert ? 0.4 : 1.35).mul(midRockVis));
       const f0 = nr1.b.mul(0.62).add(nr2.b.mul(0.38));
       colour.mulAssign(mix(float(1.0), mix(float(0.84), float(1.14), f0), midRockVis.mul(0.45)));
     });
@@ -1257,7 +1273,7 @@ export function createGroundDetailNode(
       const rUv = vec2(along.div(260.0), across.add(warpR).div(68.0));
       const rNrm = texSampleLod(b.uGroundNrmTex, rUv, rillLod);
       const rSlope = rNrm.rg.mul(2.0).sub(1.0);
-      const dAc = rSlope.y.mul(1.25).mul(rillVis);
+      const dAc = rSlope.y.mul(desert ? 0.6 : 1.25).mul(rillVis);
       const dAl = rSlope.x.mul(0.45).mul(rillVis);
       // Horizontal flood-basalt trap bench normal ledge tilt on steep cliffs
       const strataTilt = float(0.5).sub(bedWall).mul(0.95).mul(bedK).mul(max(cliff, steep.mul(0.6))).mul(rillVis);
@@ -1323,8 +1339,9 @@ export function createGroundDetailNode(
     // Ground urban aerial photography: damp blown-out white Sentinel-2 roof blobs and add realistic Nordic suburban lawns, dark asphalt driveways, and weathered concrete pads.
     // It fades out with the snow and with the built-up share: cut off at a fixed 85% snow it darkened thin snow almost to black right beside untouched
     // white, a hard stair-stepped edge round every airfield and town in winter.
-    const roofAmt = float(1.0).sub(smoothstep(0.0, 0.7, snowMask)).mul(smoothstep(0.05, 0.25, builtWeight)).toVar();
-    If(roofAmt.greaterThan(0.0), () => {
+    // A desert town is pale roofs, yards of gravel and grey streets: the photo is right as it is.
+    const roofAmt = desert ? float(0.0).toVar() : float(1.0).sub(smoothstep(0.0, 0.7, snowMask)).mul(smoothstep(0.05, 0.25, builtWeight)).toVar();
+    if (!desert) If(roofAmt.greaterThan(0.0), () => {
       const wM = wKm.mul(1000.0);
       const lumBuilt = dot(colour, vec3(0.299, 0.587, 0.114));
       const excess = smoothstep(0.085, 0.26, lumBuilt);
@@ -1343,7 +1360,7 @@ export function createGroundDetailNode(
     });
 
     // Compress blown-out low-altitude Sentinel-2 highlights (white roofs, aprons, parking lots) outside snow/glacier zones
-    const lowNonSnow = float(1.0).sub(smoothstep(180.0, 320.0, worldY)).mul(float(1.0).sub(snowMask)).toVar();
+    const lowNonSnow = desert ? float(0.0).toVar() : float(1.0).sub(smoothstep(180.0, 320.0, worldY)).mul(float(1.0).sub(snowMask)).toVar();
     const lowLum = dot(colour, vec3(0.299, 0.587, 0.114)).toVar();
     const hiCompress = smoothstep(0.075, 0.24, lowLum).mul(lowNonSnow).mul(0.92).toVar();
     const targetLowLum = float(0.076).add(max(lowLum.sub(0.076), float(0.0)).mul(0.14));

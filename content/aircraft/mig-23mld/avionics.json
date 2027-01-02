@@ -2,15 +2,7 @@
   "schemaVersion": 1,
   "hasRwr": true,
   "crewCount": 1,
-  "gun": {
-    "name": "23mm GSh-23L",
-    "caliberMm": 23,
-    "maxRounds": 200,
-    "muzzleMs": 715,
-    "stepS": 0.04,
-    "roundsPerBurst": 2,
-    "damage": 34
-  },
+  "gun": { "type": "gsh-23l", "maxRounds": 200 },
   "radar": {
     "name": "Sapfir-23MLA-2 (N008)",
     "rwrSymbol": "23",

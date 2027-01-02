@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "m61a1",
+  "name": "20mm M61A1 Vulcan",
+  "caliberMm": 20,
+  "aircraft": { "muzzleMs": 1030, "stepS": 0.04, "roundsPerBurst": 4, "damage": 42, "dispersionRad": 0.009, "muzzleSideM": 0 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

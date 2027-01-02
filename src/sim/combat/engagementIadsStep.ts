@@ -5,6 +5,7 @@ import type { CountermeasureFit } from '../countermeasures';
 import type { BattleEntity, BattleEnvironment } from '../battle/battlespace';
 import type { Rng } from '../battle/rng';
 import type { SensedObject } from '../sensors/observe';
+import { entityRcsAt } from '../signatures';
 import { length, sub, type Vec3 } from '../vec';
 import type { CombatEvent, CombatTarget } from './engagementTypes';
 import { evaluateFighterRadar } from './fighterAi';
@@ -133,14 +134,13 @@ export function stepFoxhoundRelay(
   >,
 ): void {
   const { time, localPilotId, playerEnt, playerAlive, env, groundAt, targets, isAlive, iads, navalRadar } = input;
-  const contacts: Array<{ id: string; name: string; isPlayer: boolean; ent: BattleEntity; rcsM2: number; ecmDb: number }> = [];
+  const contacts: Array<{ id: string; name: string; isPlayer: boolean; ent: BattleEntity; ecmDb: number }> = [];
   if (playerAlive) {
     contacts.push({
       id: localPilotId,
       name: playerEnt.name,
       isPlayer: true,
       ent: playerEnt,
-      rcsM2: (playerEnt.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (playerEnt.storesRcsM2 ?? 0),
       ecmDb: playerEnt.ecmDb ?? 0,
     });
   }
@@ -151,7 +151,6 @@ export function stepFoxhoundRelay(
       name: o.data.name,
       isPlayer: false,
       ent: o.entity,
-      rcsM2: (o.entity.signatures?.radar?.tables?.[0]?.m2?.[1]?.[0] ?? 5.5) + (o.entity.storesRcsM2 ?? 0),
       ecmDb: o.entity.ecmDb ?? 0,
     });
   }
@@ -169,7 +168,7 @@ export function stepFoxhoundRelay(
     const hits: Array<{ c: (typeof contacts)[number]; locked: boolean; rangeM: number; snr: number }> = [];
     for (const c of contacts) {
       const check = evaluateFighterRadar(radar, t.entity.pos, t.entity.vel, fwd, c.ent.pos, c.ent.vel, {
-        targetRcsM2: c.rcsM2,
+        targetRcsM2: entityRcsAt(c.ent, t.entity.pos, 'x', 5.5),
         targetEcmDb: c.ecmDb,
         los: env.los,
         groundAt,

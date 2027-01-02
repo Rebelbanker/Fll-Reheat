@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "KVGT",
+  "name": "North Las Vegas Airport",
+  "iata": "VGT",
+  "referencePoint": {
+    "lat": 36.210645,
+    "lon": -115.194361,
+    "elevationM": 664.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1518,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 36.213299,
+          "lon": -115.203325,
+          "xM": -15198.8,
+          "yM": -2516.8,
+          "elevationM": 671.2
+        },
+        {
+          "id": "25",
+          "lat": 36.213624,
+          "lon": -115.186453,
+          "xM": -13681.5,
+          "yM": -2483.3,
+          "elevationM": 661.3
+        }
+      ]
+    },
+    {
+      "id": "12R/30L",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1512,
+      "ends": [
+        {
+          "id": "12R",
+          "lat": 36.214638,
+          "lon": -115.202629,
+          "xM": -15135.9,
+          "yM": -2368.3,
+          "elevationM": 671.5
+        },
+        {
+          "id": "30L",
+          "lat": 36.205119,
+          "lon": -115.190598,
+          "xM": -14055.9,
+          "yM": -3426.4,
+          "elevationM": 659.0
+        }
+      ]
+    },
+    {
+      "id": "12L/30R",
+      "widthM": 23,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1212,
+      "ends": [
+        {
+          "id": "12L",
+          "lat": 36.212408,
+          "lon": -115.196403,
+          "xM": -14576.5,
+          "yM": -2616.7,
+          "elevationM": 667.2
+        },
+        {
+          "id": "30R",
+          "lat": 36.204783,
+          "lon": -115.186758,
+          "xM": -13710.5,
+          "yM": -3464.2,
+          "elevationM": 655.1
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

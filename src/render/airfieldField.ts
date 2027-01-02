@@ -3,7 +3,7 @@ import type { WebGPURenderer } from 'three/webgpu';
 import type { Airfield } from '../data/airfieldLoader';
 import { runwayFrame, type World } from '../sim';
 import type { LoadedWorld } from '../world/loadWorld';
-import { buildAirfield } from './airfield';
+import { buildAirfield, runwaySamples } from './airfield';
 import type { AirfieldLayout } from '../world/airfieldLayout';
 import { buildAirfieldBuildings, updateAirfieldBuildings } from './airfieldBuildings';
 import { buildAirfieldGround } from './airfieldGround';
@@ -145,6 +145,16 @@ export class AirfieldField {
     e.fineReady = this.hasFineHeights(af);
     this.group.add(g);
     this.opts.onBuilt?.(g, af);
+  }
+
+  /** Surfaces to prepare shaders with (prepareShaders.ts). Give them back to `dropSamples`. */
+  samples(): Group {
+    return runwaySamples(this.entries.filter((e) => !e.group).map((e) => e.airfield), this.world, this.renderer, this.opts.loadedWorld?.grid ?? null);
+  }
+
+  dropSamples(samples: Group): void {
+    samples.removeFromParent();
+    disposeAirfieldGroup(samples);
   }
 
   /** Build every airfield within `rangeM` of a point now (used at the start, so the runway is there on the first frame). */

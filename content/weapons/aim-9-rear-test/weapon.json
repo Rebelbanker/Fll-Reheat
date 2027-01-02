@@ -4,7 +4,7 @@
   "name": "Rear-aspect Sidewinder (test missile)",
   "class": "aam-ir",
   "inServiceYear": 1970,
-  "physical": { "massKg": 87, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.56, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "aim-9l" },
+  "physical": { "massKg": 87, "lengthM": 2.87, "diameterM": 0.127, "spanM": 0.56, "carriageDragAreaM2": 0.035, "rcsM2": 0.05, "drawing": "sidewinder" },
   "carriage": { "stations": ["wingtip", "pylon"], "launcherMassKg": 10, "launcherDragAreaM2": 0.008 },
   "seeker": {
     "kind": "ir",
@@ -42,6 +42,10 @@
     "sprayHalfAngleDeg": 15
   },
   "fuze": { "type": "proximity-ir", "armingS": 0.5, "proximityM": 6 },
+  "labels": {"tag": "REAR-AS", "call": "Sidewinder"},
+  "side": "nato",
+  "testOnly": true,
+  "looks": {"model": "aim-9-rear-test.glb", "motor": "light"},
   "provenance": [
     {
       "fields": ["physical.*", "carriage.*", "seeker.*", "inServiceYear"],

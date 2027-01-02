@@ -27,7 +27,10 @@
             "muzzleMs": { "type": "number", "exclusiveMinimum": 0 },
             "stepS": { "type": "number", "exclusiveMinimum": 0 },
             "roundsPerBurst": { "type": "integer", "minimum": 1 },
-            "damage": { "type": "number", "exclusiveMinimum": 0 }
+            "damage": { "type": "number", "exclusiveMinimum": 0 },
+            "dispersionRad": { "type": "number", "minimum": 0 },
+            "muzzleSideM": { "type": "number", "minimum": 0 },
+            "type": { "type": "string", "minLength": 1, "description": "A gun in content/guns/ or in the mod; every other field but maxRounds then comes from its file unless given here." }
           }
         }
       ]
@@ -119,14 +122,14 @@
     "backseat": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["callsign", "accent", "menuTitle", "radarName", "ecmName", "tialdLabel", "hasBombBay", "primaryRole"],
+      "required": ["callsign", "accent", "menuTitle", "radarName", "ecmName", "hasBombBay", "primaryRole"],
       "properties": {
         "callsign": { "enum": ["WSO", "RIO", "GCI"] },
         "accent": { "enum": ["en-GB", "en-US"] },
         "menuTitle": { "type": "string", "minLength": 1 },
         "radarName": { "type": "string", "minLength": 1 },
         "ecmName": { "type": "string", "minLength": 1 },
-        "tialdLabel": { "type": "string", "minLength": 1 },
+        "tialdLabel": { "type": "string", "description": "Not used any more: a pod is called what its weapon file says." },
         "hasBombBay": { "type": "boolean" },
         "primaryRole": { "enum": ["strike", "intercept"] },
         "rearVisualCapM": { "type": "number", "exclusiveMinimum": 0 }

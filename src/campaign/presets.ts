@@ -1,16 +1,16 @@
 import type { DifficultyId } from './theater';
 import {
-  alignColumnAlongRoute, computeNatoAirSuperiorityPct, ensureCampaignAccounting, ensureSovietSupplyConvoys, formatCampaignClock, frontPosition, newCampaign, withoutRoutePoints,
-  offloadAmphibiousWave, spawnCapturedAirfieldFacilities, spawnVdvAirhead, stageAirheadAircraft,
+  alignColumnAlongRoute, computeNatoAirSuperiorityPct, ensureCampaignAccounting, ensureSovietSupplyConvoys, formatCampaignClock, newCampaign, withoutRoutePoints,
+  offloadAmphibiousWave, spawnCapturedAirfieldFacilities, stageAirheadAircraft,
 } from './state';
 import { landAirheadSams } from './samSites';
 import { resolveCampaignTurn } from './turnResolver';
 import {
-  CAMPAIGN_STORAGE_KEY, EAST_COAST_X_M, LANDING_SHIP_IDS, TERRITORIAL_12NM_M,
+  LANDING_SHIP_IDS,
   type CampaignState, type DevCampaignStageId, type DevCampaignStagePreset, type TheaterPackId,
 } from './types';
 import { refreshCampaignWeather } from './campaignWeather';
-import { packStorageKey } from './theaterPacks';
+import { campaignIdOf, packStorageKey, theaterPackById } from './theaterPacks';
 
 // Developer campaign stage presets and localStorage save/load persistence.
 
@@ -150,13 +150,19 @@ export function loadSavedCampaign(packId: TheaterPackId = 'iceland-1986'): Campa
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CampaignState;
     if (!parsed || parsed.version !== 4) return null;
-    if ((parsed.packId ?? 'iceland-1986') !== packId && packId !== 'iceland-1986') return null;
+    if (campaignIdOf(parsed.packId) !== campaignIdOf(packId) && packId !== 'iceland-1986') return null;
     const c = ensureCampaignAccounting(parsed);
     refreshCampaignWeather(c);
     return c;
   } catch {
     return null;
   }
+}
+
+/** The player's own war in the campaign that this one carries on from: its crews come along. */
+export function campaignBefore(packId: TheaterPackId): CampaignState | null {
+  const before = theaterPackById(packId).follows?.campaign;
+  return before ? loadSavedCampaign(before) : null;
 }
 
 export function saveCampaign(c: CampaignState): void {
@@ -166,12 +172,3 @@ export function saveCampaign(c: CampaignState): void {
     /* ignore storage errors in private windows */
   }
 }
-
-export function clearSavedCampaign(packId: TheaterPackId = 'iceland-1986'): void {
-  try {
-    localStorage.removeItem(packStorageKey(packId));
-  } catch {
-    /* ignore */
-  }
-}
-

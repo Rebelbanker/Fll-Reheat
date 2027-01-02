@@ -1,3 +1,4 @@
+import { samReachM } from '../sim/combat/samCatalog';
 import { computeSovietCapZones, natoPosition, type CampaignState } from '../campaign/engine';
 import { clampRoutePoint, type PlannedWaypoint } from './routePlan';
 
@@ -95,8 +96,7 @@ export function extractCampaignThreatRings(c: CampaignState): ThreatRing[] {
 
   for (const fm of c.formations) {
     if (fm.faction !== 'soviet' || fm.kind !== 'sam-battery' || !fm.units.some((u) => !u.destroyed)) continue;
-    const live = (prefix: string): boolean => fm.units.some((u) => !u.destroyed && u.typeId.startsWith(prefix));
-    const radiusM = live('sa-10') ? 64_000 : live('sa-11') ? 32_000 : live('sa-6') ? 24_000 : live('sa-8') ? 12_000 : 5_000;
+    const radiusM = Math.max(0, ...fm.units.map((u) => (u.destroyed ? 0 : samReachM(u.typeId)))) || 5_000;
     const at = natoPosition(c, fm);
     rings.push({
       id: `fm-${fm.id}`,

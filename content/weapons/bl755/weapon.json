@@ -34,6 +34,10 @@
     "type": "impact",
     "armingS": 1.8
   },
+  "labels": {"tag": "BL755", "call": "BL755", "short": "BL755 Cluster"},
+  "side": "nato",
+  "supply": {"pool": "bl755", "label": "BL755", "order": 5, "start": 48, "warStock": 144, "airlift": {"cap": 64, "add": 16}},
+  "looks": {"model": "bl755.glb", "shape": "bl755"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "inServiceYear"],
@@ -44,6 +48,7 @@
       "fields": ["class", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "aero.*", "warhead.*", "fuze.*"],
       "status": "estimated",
       "note": "Bomblet pattern modelled as high-density fragmentation burst over an area target footprint."
-    }
+    },
+    { "fields": ["supply.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

@@ -1,0 +1,85 @@
+{
+  "$schema": "../../../../content/schemas/campaign-war.schema.json",
+  "landing": false,
+  "startsAtHour": 0,
+  "endsAtHour": 96,
+  "atTheEnd": "defeat",
+  "fronts": [],
+  "airfields": {
+    "BIEG": {
+      "side": "enemy",
+      "stage": "fighter-ops"
+    }
+  },
+  "units": [
+    {
+      "id": "radar",
+      "name": "Early warning radars on the east coast",
+      "side": "enemy",
+      "kind": "site",
+      "at": [
+        395000,
+        140000
+      ],
+      "units": [
+        "ewr-bar-lock",
+        "ewr-spoon-rest",
+        "bunker"
+      ]
+    },
+    {
+      "id": "fuel",
+      "name": "Fuel store at Egilsstaðir",
+      "side": "enemy",
+      "kind": "site",
+      "airfield": "BIEG",
+      "units": [
+        "fuel-tank",
+        "fuel-tank",
+        "fuel-tank",
+        "ammo-dump"
+      ]
+    },
+    {
+      "id": "sam",
+      "name": "SA-11 battery at Egilsstaðir",
+      "side": "enemy",
+      "kind": "sam",
+      "at": [
+        378000,
+        166000
+      ],
+      "units": [
+        "sa-11-radar",
+        "sa-11-telar",
+        "sa-11-telar",
+        "sa-11-telar"
+      ]
+    }
+  ],
+  "goals": {
+    "win": [
+      {
+        "text": "Destroy the early warning radars",
+        "destroy": "radar",
+        "share": 0.6
+      },
+      {
+        "text": "Burn the fuel store",
+        "destroy": "fuel",
+        "share": 0.75
+      },
+      {
+        "text": "Destroy the SA-11 battery",
+        "destroy": "sam"
+      }
+    ],
+    "lose": [
+      {
+        "text": "The squadron has fewer than four aircraft left",
+        "airframesBelow": 4
+      }
+    ],
+    "ended": "The enemy has had the time he needed and is stronger than ever."
+  }
+}

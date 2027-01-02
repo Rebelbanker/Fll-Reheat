@@ -2,7 +2,7 @@ import { atmosphere } from '../atmosphere';
 import { bodyAxes } from '../attitude';
 import type { Rng } from '../battle/rng';
 import { clamp, dot, length, normalize, scale, sub, type Quat, type Vec3 } from '../vec';
-import type { CarriedStore, WeaponClass, WeaponSpec } from '../weapons';
+import { weaponTag, type CarriedStore, type WeaponClass, type WeaponSpec } from '../weapons';
 import { DELAY_FUZE_S, forecastImpact, stepBomb, type BombInFlight, type FuzeSetting, type ImpactForecast } from './bombs';
 import { blastKpa, poisson } from './damage';
 import { alongBridgeM, bridgeGap, bridgeLengthM, isIdleBridge } from './bridges';
@@ -61,14 +61,6 @@ const SELF_REACH_M = 500;
 
 const MAX_BOMB_FLIGHT_S = 240;
 
-/** A JP233 pass empties the bay in this time, whatever the ripple is set to: 1,200 m of runway at 240 m/s. */
-export const DISPENSE_S = 5;
-/** Bomblets are thrown out to both sides, up to this fast (m/s), which spreads them over some 25 m by the time they land. */
-const BOMBLET_SIDE_MS = 6;
-/** Their parachutes want a low drop. Above the first height some fail, above the second nearly all do. */
-const BOMBLET_LOW_M = 100;
-const BOMBLET_HIGH_M = 300;
-const BOMBLET_DUDS = 0.1;
 /** With a runway picked and this close, Enter arms the dispenser and it starts by itself. */
 const AUTO_DISPENSE_FROM_M = 15_000;
 const AUTO_DISPENSE_CROSS_M = 60;
@@ -289,7 +281,7 @@ export class Strike {
     if (this.pending > 0 && this.waitingFor) {
       this.pending = 0;
       this.waitingFor = null;
-      return { ok: true, message: 'JP233 run called off' };
+      return { ok: true, message: 'Runway run called off' };
     }
     if (this.pending > 0) return { ok: false, message: 'Release already running' };
     const allOfType = this.h.stores().filter((c) => c.weapon.id === this.selectedId);
@@ -317,10 +309,10 @@ export class Strike {
         this.bayCommand = 'open';
         this.autoDoors = true;
       }
-      if (this.waitingFor) return { ok: true, message: 'JP233 armed: hold her low and straight down the runway' };
+      if (this.waitingFor) return { ok: true, message: `${weaponTag(mine[0]!.weapon)} armed: hold her low and straight down the runway` };
       return { ok: true, message: `${mine[0]!.weapon.name}: bay doors opening, ${n} to go` };
     }
-    if (this.waitingFor) return { ok: true, message: 'JP233 armed: hold her low and straight down the runway' };
+    if (this.waitingFor) return { ok: true, message: `${weaponTag(mine[0]!.weapon)} armed: hold her low and straight down the runway` };
     return { ok: true, message: `${mine[0]!.weapon.name} away${n > 1 && !dispenser ? `: ripple of ${n}` : ''}` };
   }
 
@@ -435,7 +427,7 @@ export class Strike {
   /** One module of a runway dispenser starts throwing out its bomblets, `inS` from now, from wherever its aircraft is by then. */
   dispense(weapon: WeaponSpec, from: () => { pos: Vec3; vel: Vec3 } | null, inS: number, ownerId?: string): void {
     const n = weapon.runwayDispenser!.bomblets;
-    this.dispensing.push({ weapon, left: n, every: DISPENSE_S / 6 / n, nextAt: this.time + inS, from, ...(ownerId ? { ownerId } : {}) });
+    this.dispensing.push({ weapon, left: n, every: weapon.runwayDispenser!.sixEmptyInS / 6 / n, nextAt: this.time + inS, from, ...(ownerId ? { ownerId } : {}) });
   }
 
   private stepDispensers(): void {
@@ -448,9 +440,10 @@ export class Strike {
         if (!jet) { d.left = 0; break; } // shot down in the middle of the run
         const { pos, vel } = jet;
         const h = Math.max(1, Math.hypot(vel.x, vel.y));
-        const side = (this.h.rng.next() * 2 - 1) * BOMBLET_SIDE_MS;
+        const side = (this.h.rng.next() * 2 - 1) * d.weapon.runwayDispenser!.sideMs;
         const agl = pos.z - Math.max(0, this.h.groundAt(pos.x, pos.y));
-        const fails = BOMBLET_DUDS + (1 - BOMBLET_DUDS) * clamp((agl - BOMBLET_LOW_M) / (BOMBLET_HIGH_M - BOMBLET_LOW_M), 0, 0.97);
+        const { duds, surestBelowM, failsAboveM } = d.weapon.runwayDispenser!;
+        const fails = duds + (1 - duds) * clamp((agl - surestBelowM) / (failsAboveM - surestBelowM), 0, 0.97);
         this.bombs.push({
           id: `bomb-${this.nextBomb++}`, weapon: d.weapon, fuze: 'instant', stationId: d.ownerId ? 'ai' : 'bay', safe: false, armed: false, buriedLeftS: null,
           st: { pos: { x: pos.x, y: pos.y, z: pos.z - 2 }, vel: { x: vel.x + (vel.y / h) * side, y: vel.y - (vel.x / h) * side, z: vel.z - 3 }, age: 0 },
@@ -467,7 +460,7 @@ export class Strike {
     const at = forecastImpact(w, p.pos, p.vel, this.h.groundAt, this.h.windAt, this.time, 0.05, 120, this.h.deltaT ?? 0)?.pos ?? p.pos;
     const dx = g.pos.x - at.x;
     const dy = g.pos.y - at.y;
-    return { inS: (dx * p.vel.x + dy * p.vel.y) / (v * v) - (DISPENSE_S * modules) / 12, crossM: Math.abs(dx * p.vel.y - dy * p.vel.x) / v };
+    return { inS: (dx * p.vel.x + dy * p.vel.y) / (v * v) - (w.runwayDispenser!.sixEmptyInS * modules) / 12, crossM: Math.abs(dx * p.vel.y - dy * p.vel.x) / v };
   }
 
   /** What an aircraft needs to know for a pass with a dispenser: seconds until it starts, and how far to the side the bomblets would fall. */
@@ -501,7 +494,6 @@ export class Strike {
   step(dt: number, p: StrikePlayer): void {
     this.time += dt;
     this.player = p;
-    this.stepShips(dt);
     this.stepGroundTactics(dt);
     this.stepDoors(dt);
     this.stepToss(p);
@@ -602,39 +594,6 @@ export class Strike {
     this.reactGroundUnitsToBlast(pos, 150);
   }
   private nextGunScareS = 0;
-
-  /** Advance live warships and transports underway along their heading (15–23 kt, slowing when damaged; burning ships turn NE to withdraw). */
-  private stepShips(dt: number): void {
-    const withdrawHdg = (48 * Math.PI) / 180; // NE toward Murmansk / Kola Peninsula
-    for (const gt of this.ground) {
-      if (gt.destroyed || gt.type.kind !== 'ship' || gt.anchored) continue;
-      if (gt.withdrawing) {
-        let dh = withdrawHdg - gt.headingRad;
-        while (dh > Math.PI) dh -= Math.PI * 2;
-        while (dh < -Math.PI) dh += Math.PI * 2;
-        gt.headingRad += clamp(dh, -0.035 * dt, 0.035 * dt);
-      }
-      const id = gt.type.id;
-      const baseSpeed = (id === 'ship-kirov' || id === 'ship-slava' || id === 'ship-sovremenny' || id === 'ship-udaloy' || id === 'ship-kashin' || id === 'ship-krivak')
-        ? 12.0
-        : (id === 'ship-kiev' || id === 'ship-kresta2' || id === 'ship-sverdlov')
-          ? 10.5
-          : (id === 'ship-alligator' || id === 'ship-ropucha')
-            ? 8.8
-            : 7.8;
-      const speed = baseSpeed * Math.max(0.32, 1 - gt.damage * 0.55);
-      const sx = Math.sin(gt.headingRad);
-      const sy = Math.cos(gt.headingRad);
-      const nx = gt.pos.x + sx * speed * dt;
-      const ny = gt.pos.y + sy * speed * dt;
-      // Keep ships in open sea (never run aground onto coastal terrain).
-      if (this.h.groundAt(nx + sx * 260, ny + sy * 260) <= 0.1) {
-        gt.pos.x = nx;
-        gt.pos.y = ny;
-        gt.pos.z = 0;
-      }
-    }
-  }
 
   private doorState(): 'opening' | 'open' | 'closing' | 'closed' {
     if (this.bayDoor >= 0.999 && this.bayCommand === 'open') return 'open';
@@ -756,7 +715,7 @@ export class Strike {
       this.waitingFor = null;
       if (!cue || cue.crossM > AUTO_DISPENSE_CROSS_M) {
         this.pending = 0;
-        this.h.emit({ kind: 'bombDud', time: this.time, pos: { ...p.pos }, weapon: w?.name ?? 'JP233', why: 'not over the runway, so nothing was dropped' });
+        this.h.emit({ kind: 'bombDud', time: this.time, pos: { ...p.pos }, weapon: w?.name ?? 'Runway dispenser', why: 'not over the runway, so nothing was dropped' });
         return;
       }
     }
@@ -775,7 +734,7 @@ export class Strike {
     this.waitS = 0;
     this.release(c, p, this.pendingSafe);
     this.pending--;
-    this.nextAt = this.time + (this.pendingSafe ? 0.15 : dispenser ? DISPENSE_S / 6 : this.rippleIntervalS);
+    this.nextAt = this.time + (this.pendingSafe ? 0.15 : dispenser ? (c.weapon.runwayDispenser?.sixEmptyInS ?? 0) / 6 : this.rippleIntervalS);
   }
 
   private stepBombs(dt: number, p: StrikePlayer): void {

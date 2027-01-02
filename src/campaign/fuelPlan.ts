@@ -80,7 +80,6 @@ export interface MissionFuelPlan {
 }
 
 const NM_M = 1852;
-const TSR2_BAY_AUX_FUEL_KG = 2200;
 
 /** True if the aircraft has bomb-bay stations and the chosen loadout (or custom store list) leaves all of them unoccupied. */
 export function hasEmptyBombBay(spec: AircraftSpec, loadoutId: string, customStores?: CustomStoreList): boolean {

@@ -1,4 +1,5 @@
-import type { WsoCallout, WsoProfile } from '../sim';
+import { RadioNet, heardInSilence, type WsoCallout, type WsoProfile } from '../sim';
+import { sideWords } from './sideNames';
 import type { Sound } from './sound';
 
 // Cockpit 4-Channel Radio & ICS Intercom System with Nationality-Matched Accents.
@@ -76,6 +77,8 @@ export function classifyCallsignChannel(cs: string): RadioChannel {
 export function isRafFlightCallsign(cs: string): boolean {
   const u = cs.trim().toUpperCase();
   return u.startsWith('VULCAN')
+    || u.startsWith('LIMEY')
+    || u.startsWith('SABRE')
     || u.startsWith('BANSHEE')
     || u.startsWith('SWORD')
     || u.startsWith('LIGHTNING')
@@ -163,6 +166,7 @@ export function resolveCallsignNationality(
  */
 export function polishRadioSpeech(raw: string): string {
   return raw
+    .replace(/\s*\([^)]*\)/g, '')
     .replace(/\bBIKF\b/g, 'Keflavik')
     .replace(/\bBIRK\b/g, 'Reykjavik')
     .replace(/\bBIEG\b/g, 'Egilsstadir')
@@ -257,6 +261,11 @@ function pickLocaleVoice(
     ?? null;
 }
 
+/** Longest time a sentence can take to say. */
+function speechLimitMs(text: string): number {
+  return Math.max(4500, Math.min(14_000, text.split(/\s+/).length * 520 + 2000));
+}
+
 export class CrewComms {
   readonly root: HTMLDivElement;
   private lines: ActiveLine[] = [];
@@ -267,15 +276,18 @@ export class CrewComms {
   private icelandAtcVoice: SpeechSynthesisVoice | null = null;
   private auVoice: SpeechSynthesisVoice | null = null;
   private caVoice: SpeechSynthesisVoice | null = null;
-  private pendingSpeech: WsoCallout[] = [];
+  private readonly net = new RadioNet();
   private speaking = false;
+  /** Which sentence is being spoken: the end of one that was cut off no longer counts. */
+  private voiceId = 0;
   private speechWatchdog: number | null = null;
   private unlocked = false;
   private lastSquelchMs = -1000;
-  private recentTexts = new Map<string, number>();
   private history: CommsLogEntry[] = [];
   private topOffsetPx = 46;
   getSimTimeS?: () => number;
+  /** Under radio silence only the crew, answers and warnings are heard (sim/avionics/radioSilence.ts). */
+  radioSilent: () => boolean = () => false;
   onLogEntry?: (entry: CommsLogEntry) => void;
   voiceMode: VoiceTrafficMode = loadVoiceTrafficMode();
 
@@ -334,14 +346,8 @@ export class CrewComms {
   setVoiceMode(mode: VoiceTrafficMode): void {
     this.voiceMode = mode;
     saveVoiceTrafficMode(mode);
-    if (mode !== 'all') {
-      this.pendingSpeech.length = 0;
-      if (mode === 'muted' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try { window.speechSynthesis.cancel(); } catch {}
-        this.clearWatchdog();
-        this.speaking = false;
-      }
-    }
+    if (mode !== 'all') this.net.hush();
+    if (mode === 'muted') this.stopVoice();
   }
 
   cycleVoiceMode(): VoiceTrafficMode {
@@ -350,57 +356,49 @@ export class CrewComms {
     return next;
   }
 
-  /** Emit a WSO/RIO, Wingman, Package, AWACS/GCI, ATC, or NATO tactical callout respecting Voice Traffic filter. */
+  /** Somebody wants to say something. Who is heard, and when, is for the radio net to decide (sim/avionics/radioNet.ts); `update` puts it on the air. */
   emit(callout: WsoCallout, nowMs = performance.now()): void {
-    const cat = callout.category ?? (callout.priority === 'urgent' ? 'critical' : 'tactical');
-    const isUnnecessary = cat === 'chatter' || cat === 'atc';
+    if (this.voiceMode !== 'all' && (callout.category === 'chatter' || callout.category === 'atc')) return;
+    if (this.radioSilent() && !heardInSilence(callout)) return;
+    this.net.call(callout, nowMs / 1000);
+  }
 
-    if (this.voiceMode !== 'all' && isUnnecessary) return;
+  /** Is this call spoken, or only shown? */
+  private voiced(callout: WsoCallout): boolean {
+    if (!this.audioEnabled || !this.unlocked || this.voiceMode === 'muted' || typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+    return this.voiceMode === 'all' || callout.priority === 'urgent' || callout.category === 'critical';
+  }
 
-    const dedupKey = `${callout.callsign}:${callout.text}`;
-    const prevAt = this.recentTexts.get(dedupKey);
-    if (prevAt !== undefined && nowMs - prevAt < 3000) return;
-    this.recentTexts.set(dedupKey, nowMs);
-    if (this.recentTexts.size > 48) {
-      for (const [k, ts] of this.recentTexts) if (nowMs - ts > 8000) this.recentTexts.delete(k);
-    }
-
-    this.showPopup(callout, nowMs);
+  /** It is this call's turn: show it, log it and say it. */
+  private onAir(callout: WsoCallout, nowMs: number): void {
+    this.stopVoice();
     const ch = classifyCallsignChannel(callout.callsign);
-    const nat = resolveCallsignNationality(callout.callsign, this.profile.accent, callout.text);
-    const entry: CommsLogEntry = {
-      timeS: this.getSimTimeS?.() ?? 0,
-      callsign: callout.callsign,
-      channel: ch,
-      serviceTag: nat.serviceTag,
-      text: callout.text,
-      urgent: callout.priority === 'urgent',
-    };
-    this.history.push(entry);
-    if (this.history.length > 24) this.history.shift();
-    this.onLogEntry?.(entry);
-
-    if (!this.audioEnabled) return;
-
-    if (this.voiceMode === 'muted') {
-      if (callout.priority === 'urgent') this.playSquelch('ics', true, nowMs);
-      return;
+    const urgent = callout.priority === 'urgent';
+    // Words without a line of text already stand elsewhere on the screen.
+    if (callout.text) {
+      this.showPopup(callout, nowMs);
+      const entry: CommsLogEntry = {
+        timeS: this.getSimTimeS?.() ?? 0,
+        callsign: callout.callsign,
+        channel: ch,
+        serviceTag: resolveCallsignNationality(callout.callsign, this.profile.accent, callout.text).serviceTag,
+        text: callout.text,
+        urgent,
+      };
+      this.history.push(entry);
+      if (this.history.length > 24) this.history.shift();
+      this.onLogEntry?.(entry);
     }
-
-    if (this.voiceMode === 'essential' && callout.priority !== 'urgent' && cat !== 'critical') {
-      return;
-    }
-
-    this.playSquelch(ch, callout.priority === 'urgent', nowMs);
-    this.enqueueSpeech(callout);
+    if (this.voiced(callout)) {
+      this.playSquelch(ch, urgent, nowMs);
+      this.speakNow(callout);
+    } else if (this.audioEnabled && urgent && this.voiceMode !== 'all') this.playSquelch('ics', true, nowMs);
   }
 
   /** Say something on the intercom without a line of text, for words that already stand elsewhere on the screen. Silent unless all voices are on. */
   speakOnly(callsign: string, spoken: string, nowMs: number): void {
     if (!this.audioEnabled || this.voiceMode !== 'all') return;
-    const callout: WsoCallout = { callsign, text: '', spoken, priority: 'normal' };
-    this.playSquelch(classifyCallsignChannel(callsign), false, nowMs);
-    this.enqueueSpeech(callout);
+    this.net.call({ callsign, text: '', spoken, priority: 'normal', asked: true }, nowMs / 1000);
   }
 
   private playSquelch(ch: RadioChannel, urgent: boolean, nowMs: number): void {
@@ -484,29 +482,13 @@ export class CrewComms {
     }
   }
 
-  private enqueueSpeech(callout: WsoCallout): void {
-    if (!this.unlocked || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const synth = window.speechSynthesis;
-    if (callout.priority === 'urgent') {
-      this.pendingSpeech.length = 0;
-      this.clearWatchdog();
-      try { synth.cancel(); } catch {}
-      this.speaking = false;
-      this.speakNow(callout);
-      return;
-    }
-    if (this.pendingSpeech.length >= 2) this.pendingSpeech.shift();
-    this.pendingSpeech.push(callout);
-    if (!this.speaking) this.flushSpeech();
-  }
-
-  private flushSpeech(): void {
-    const next = this.pendingSpeech.shift();
-    if (!next) {
-      this.speaking = false;
-      return;
-    }
-    this.speakNow(next);
+  private stopVoice(): void {
+    this.clearWatchdog();
+    this.voiceId++;
+    if (!this.speaking) return;
+    this.speaking = false;
+    this.sound.talking(false);
+    try { window.speechSynthesis.cancel(); } catch {}
   }
 
   private clearWatchdog(): void {
@@ -537,7 +519,7 @@ export class CrewComms {
     try {
       const ch = classifyCallsignChannel(callout.callsign);
       const nat = resolveCallsignNationality(callout.callsign, this.profile.accent, callout.text);
-      const spokenText = polishRadioSpeech(callout.spoken || callout.text);
+      const spokenText = polishRadioSpeech(sideWords(callout.spoken || callout.text));
       const u = new SpeechSynthesisUtterance(spokenText);
 
       const chosenVoice = this.voiceFor(ch, nat);
@@ -561,34 +543,38 @@ export class CrewComms {
       }
 
       this.speaking = true;
+      this.sound.talking(true);
       let finished = false;
+      const id = this.voiceId;
       const done = (withTail: boolean) => {
-        if (finished) return;
+        if (finished || id !== this.voiceId) return;
         finished = true;
         this.clearWatchdog();
         if (withTail && ch !== 'ics' && this.audioEnabled) {
           this.sound.radioSquelch(false, true);
         }
         this.speaking = false;
-        this.flushSpeech();
+        this.sound.talking(false);
+        this.net.ended(performance.now() / 1000);
       };
 
-      const words = spokenText.split(/\s+/).length;
-      const timeoutMs = Math.max(4500, Math.min(14_000, words * 520 + 2000));
       this.clearWatchdog();
-      this.speechWatchdog = window.setTimeout(() => done(false), timeoutMs);
+      this.speechWatchdog = window.setTimeout(() => done(false), speechLimitMs(spokenText));
 
       u.onend = () => done(true);
       u.onerror = () => done(false);
       window.speechSynthesis.speak(u);
     } catch {
-      this.clearWatchdog();
-      this.speaking = false;
+      this.stopVoice();
+      this.net.ended(performance.now() / 1000);
     }
   }
 
-  /** Expire faded popup banners (call once per animation frame). */
-  update(nowMs: number): void {
+  /** Put the next call on the air, and expire faded popup banners (call once per animation frame). */
+  update(nowMs: number, threat = false): void {
+    // What is only shown stays alone for a moment; what is spoken, until the voice is done (`ended`), with a limit in case that is never told.
+    const next = this.net.next(nowMs / 1000, threat, (c) => (this.voiced(c) ? speechLimitMs(c.spoken || c.text) / 1000 : 1.5));
+    if (next) this.onAir(next, nowMs);
     const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(nowMs * 0.014));
     for (let i = this.lines.length - 1; i >= 0; i--) {
       const item = this.lines[i]!;
@@ -608,13 +594,9 @@ export class CrewComms {
 
   /** Clear queued speech & popups when restarting a flight. */
   clear(): void {
-    this.pendingSpeech.length = 0;
+    this.net.reset();
     this.history.length = 0;
-    this.clearWatchdog();
-    this.speaking = false;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
-    }
+    this.stopVoice();
     for (const item of this.lines) item.el.remove();
     this.lines.length = 0;
   }
@@ -622,11 +604,7 @@ export class CrewComms {
   /** Silence in-progress TTS while the sim is paused (keeps visible banner text readable). */
   setPaused(isPaused: boolean): void {
     if (!isPaused) return;
-    this.pendingSpeech.length = 0;
-    this.clearWatchdog();
-    this.speaking = false;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
-    }
+    this.net.hush();
+    this.stopVoice();
   }
 }

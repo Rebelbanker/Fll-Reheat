@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "KDRA",
+  "name": "Desert Rock Airport",
+  "iata": "DRA",
+  "referencePoint": {
+    "lat": 36.619743,
+    "lon": -116.032384,
+    "elevationM": 982.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "02/20",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 2282,
+      "ends": [
+        {
+          "id": "02",
+          "lat": 36.611224,
+          "lon": -116.039523,
+          "xM": -89929.1,
+          "yM": 42094.0,
+          "elevationM": 957.1
+        },
+        {
+          "id": "20",
+          "lat": 36.628263,
+          "lon": -116.025244,
+          "xM": -88632.3,
+          "yM": 43971.6,
+          "elevationM": 1007.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

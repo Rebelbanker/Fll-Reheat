@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7197",
+  "name": "Gold Flat target airfield",
+  "referencePoint": {
+    "lat": 37.424564,
+    "lon": -116.65509,
+    "elevationM": 1606.7
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 2134,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 37.42231,
+          "lon": -116.668236,
+          "xM": -144634.3,
+          "yM": 132869.6,
+          "elevationM": 1609.4
+        },
+        {
+          "id": "26",
+          "lat": 37.423064,
+          "lon": -116.644151,
+          "xM": -142501.1,
+          "yM": 132917.3,
+          "elevationM": 1603.1
+        }
+      ]
+    },
+    {
+      "id": "05/23",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 2085,
+      "ends": [
+        {
+          "id": "05",
+          "lat": 37.422758,
+          "lon": -116.667485,
+          "xM": -144567.0,
+          "yM": 132918.2,
+          "elevationM": 1609.8
+        },
+        {
+          "id": "23",
+          "lat": 37.430434,
+          "lon": -116.645985,
+          "xM": -142649.6,
+          "yM": 133737.9,
+          "elevationM": 1605.9
+        }
+      ]
+    },
+    {
+      "id": "03/21",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1768,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 37.418544,
+          "lon": -116.659097,
+          "xM": -143832.5,
+          "yM": 132438.0,
+          "elevationM": 1606.2
+        },
+        {
+          "id": "21",
+          "lat": 37.43027,
+          "lon": -116.645584,
+          "xM": -142614.5,
+          "yM": 133719.1,
+          "elevationM": 1604.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

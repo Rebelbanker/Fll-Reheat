@@ -1,0 +1,5 @@
+{
+  "name": "Example 25 mm Cannon",
+  "caliberMm": 25,
+  "aircraft": { "muzzleMs": 1000, "stepS": 0.04, "roundsPerBurst": 1, "damage": 50, "dispersionRad": 0.006, "muzzleSideM": 0 }
+}

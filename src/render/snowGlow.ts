@@ -1,5 +1,5 @@
 import { DataTexture, HalfFloatType, DataUtils, NearestFilter, RGBAFormat, Vector4 } from 'three';
-import { clamp, float, max, mix, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { clamp, float, max, mix, uniformTexture, uniform, vec2, vec3 } from 'three/tsl';
 import { groundBrightness, makeGroundBrightnessMap, readGroundBrightness, type GroundBrightnessMap } from '../world/groundBrightness';
 import { multiScatterTable } from './skyModel';
 import { SKY_VIEW_ALBEDO } from './sky';
@@ -13,7 +13,7 @@ import { texBilinearLod0Rect, type TslVal } from './tsl/noiseNodes';
 const N = 128;
 const blank = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType);
 blank.needsUpdate = true;
-const mapNode = texture(blank);
+const mapNode = uniformTexture(blank);
 /** xy = the camera's place on the map (0..1), zw = 1 / the map's size in metres. */
 const place = uniform(new Vector4(0.5, 0.5, 0, 0));
 const on = uniform(0);

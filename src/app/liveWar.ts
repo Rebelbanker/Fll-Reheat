@@ -1,9 +1,9 @@
 import {
-  STEP_MIN, aboutCount, advanceWar, columnLoads, frontPosition, isNatoInContactWithFront, ensureCampaignAccounting, spawnCampaignWorldTargets, takeOverLiveFronts, warOf,
-  type CampaignState, type PersistentUnit, type SortieReport, type WarNews,
+  DUG_IN_S, STEP_MIN, aboutCount, advanceWar, columnLoads, isBridgeDown, frontPosition, isNatoInContactWithFront, ensureCampaignAccounting, spawnCampaignWorldTargets, takeOverLiveFronts, warOf,
+  type CampaignState, type PersistentUnit, type WarNews,
 } from '../campaign/engine';
-import type { GroundTarget, GroundTargetType } from '../sim';
-import { liveRoadProgress, type RoutePair } from './debriefCollector';
+import type { GroundTarget, GroundTargetType, RouteSet } from '../sim';
+import { liveRoadProgress } from './debriefCollector';
 
 // The war during the player's flight (ADR-066). The campaign is copied at take-off and its clock runs on with the flight, five minutes at a
 // time. Before each step the copy hears what the flight has changed; after it, what the war has changed far from the player is put into the
@@ -19,7 +19,7 @@ const OUT_OF_FUEL_S = 1e6;
 export interface LiveWarScene {
   ground: ReadonlyArray<GroundTarget>;
   player: { x: number; y: number };
-  routes: RoutePair;
+  routes: RouteSet;
 }
 
 export interface LiveWarChange {
@@ -100,9 +100,12 @@ export class LiveWar {
     const c = this.campaign;
     const state = new Map(units(c).map((u) => [u.uid, u]));
     const present = new Set<string>();
+    const orders = new Map(c.formations.filter((f) => f.faction === 'nato' && f.kind === 'armour-column').map((f) => [f.id, f.riverLine]));
     for (const g of scene.ground) {
       present.add(g.uid);
       if (g.destroyed) continue;
+      // Blown by NATO engineers. Nobody's kill, like one that was down at take-off.
+      if (g.bridge) { if (isBridgeDown(c, g.bridge.site.id)) { g.destroyed = true; g.damage = 1; } continue; }
       if (state.get(g.uid)?.destroyed) {
         if (Math.hypot(g.pos.x - scene.player.x, g.pos.y - scene.player.y) < APPEAR_BEYOND_M) continue;
         g.destroyed = true;
@@ -111,7 +114,16 @@ export class LiveWar {
       } else if (g.type.faction === 'soviet' && g.mobile && g.frontId && !g.supplyShuttle && !g.brokenDown) {
         const dry = columnLoads(c, g.frontId) <= 0;
         if (dry && (g.haltedRemainingS ?? 0) <= 0) g.haltedRemainingS = OUT_OF_FUEL_S;
-        else if (!dry && (g.haltedRemainingS ?? 0) > OUT_OF_FUEL_S / 2) g.haltedRemainingS = 0;
+        else if (!dry && (g.haltedRemainingS ?? 0) > OUT_OF_FUEL_S / 2) {
+          g.haltedRemainingS = 0;
+          if (g.roadTrack?.mode === 'evade-air') g.roadTrack.evadeTimerS = 0;
+        }
+      } else if (g.roadTrack && g.formationId && orders.has(g.formationId)) {
+        const line = orders.get(g.formationId);
+        g.roadTrack.direction = line && !line.reached ? 1 : -1;
+        g.breakingAway = line !== undefined && !line.reached;
+        if (line?.reached) g.haltedRemainingS = DUG_IN_S;
+        else if ((g.haltedRemainingS ?? 0) > DUG_IN_S / 2) g.haltedRemainingS = 0;
       }
     }
     return spawnCampaignWorldTargets(c, this.groundAt, this.types)

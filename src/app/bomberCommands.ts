@@ -74,7 +74,7 @@ function hostileReach(eng: Engagement): { missiles: ReachCircle[]; fighters: Rea
   return {
     missiles: missileReach(eng.strike.ground),
     fighters: eng.targets
-      .filter((t) => t.team === 'red' && Boolean(t.fighterAi) && !t.down && !t.fall && !t.landed)
+      .filter((t) => t.team === 'red' && Boolean(t.fighterAi) && !t.calledDead && !t.down && !t.fall && !t.landed)
       .map((t) => ({ x: t.entity.pos.x, y: t.entity.pos.y, radiusM: FIGHTER_REACH_M })),
   };
 }
@@ -125,9 +125,9 @@ function skipOutbound(mission: GeneratedMission, now: number, ctx: BomberCommand
     ctx.autopilot.reset();
     const wm = ctx.getWingman();
     if (wm) {
-      wm.spawnInFormation(nextSim.state);
-      wm.syncRouteIndex(nextSim.state.pos, false);
+      wm.skipAlong(nextSim.state, eng, false);
     }
+    eng.forgetMissilesAtFlight();
     eng.advancePackageForSkip(arrival, target);
     ctx.setDemoActive(false);
     tfr.setSwitch(false);
@@ -136,7 +136,7 @@ function skipOutbound(mission: GeneratedMission, now: number, ctx: BomberCommand
       tfr.clearanceIdx = TFR_CLEARANCES_FT.indexOf(LOW_ARRIVAL_FT);
       tfr.setSwitch(true, true);
     }
-    eng.syncPlayer(nextSim.state, nextSim.stores.rcsM2);
+    eng.syncPlayer(nextSim.state, nextSim.stores.rcsM2, nextSim.stores.rcsProfile);
     ctx.captureAndSnapPose();
     ctx.preloadWorldAt(arrival.x, arrival.y);
     const how = useTfr ? `Terrain following ON at ${LOW_ARRIVAL_FT} ft. ` : '';
@@ -302,7 +302,7 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
         return true;
       }
       if (activeMission.kind === 'EVACUATION') {
-        flash('EVACUATION: Take off from BIKF runway and turn West out to sea — sortie ends automatically feet-wet!', now, 5500);
+        flash('EVACUATION: Take off and turn West — the sortie ends by itself once you are clear!', now, 5500);
         return true;
       }
       if (sim.state.crashed) return true;
@@ -310,7 +310,7 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
       const anyKills = eng.strike.ground.some((g) => g.destroyed && (!g.bridge || Boolean(g.killedBy)));
       const sweepDone = activeMission.kind === 'FIGHTER-SWEEP'
         && sweepBandits(activeMission, { airTargets: eng.targets, playerPos: sim.state.pos, designatedAirId: eng.designatedId }).length === 0
-        && eng.targets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (t.down || Boolean(t.fall)));
+        && eng.targets.some((t) => t.team === 'red' && Boolean(t.fighterAi) && (Boolean(t.calledDead) || t.down || Boolean(t.fall)));
       if (!ctx.getReconConfirmed() && !anyKills && !sweepDone && distToTgt > 65_000) {
         skipOutbound(activeMission, now, ctx);
       } else {
@@ -341,13 +341,12 @@ export function dispatchBomberCommand(ev: KeyEvent | string, now: number, ctx: B
         ctx.autopilot.reset();
         const wm = ctx.getWingman();
         if (wm) {
-          wm.spawnInFormation(nextSim.state);
-          wm.syncRouteIndex(nextSim.state.pos, true);
+          wm.skipAlong(nextSim.state, eng, true);
         }
         ctx.setDemoActive(false);
         tfr.setSwitch(false);
         tfr.reset();
-        eng.syncPlayer(nextSim.state, nextSim.stores.rcsM2);
+        eng.syncPlayer(nextSim.state, nextSim.stores.rcsM2, nextSim.stores.rcsProfile);
         ctx.captureAndSnapPose();
         ctx.preloadWorldAt(rtbX, rtbY);
         const fuelNote = nextFuelKg <= 250 ? '⚠ FUMES — DEAD-STICK APPROACH!' : `${Math.round(nextFuelKg)} kg left`;

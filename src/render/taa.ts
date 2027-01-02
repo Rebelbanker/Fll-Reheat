@@ -2,9 +2,12 @@ import { DataTexture, HalfFloatType, LinearFilter, Matrix4, NoBlending, RGBAForm
 import { PLANET_RADIUS_M } from './tsl/atmosphereNodes';
 import { retireTarget } from './retireTargets';
 import { NodeMaterial, RenderTarget } from 'three/webgpu';
-import { clamp, dot, exp, float, floor, Fn, getScreenPosition, getViewPosition, length, max, min, mix, sqrt, texture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
+import { clamp, dot, exp, float, floor, Fn, getScreenPosition, getViewPosition, length, max, min, mix, sqrt, texture, uniformTexture, uniform, vec2, vec3, vec4, viewportUV } from 'three/tsl';
 import { airOverNode } from './airLight';
+import { CLOUD_DEPTH_SCALE } from './cloudShader';
+import { renderScaleUniforms } from './tsl/renderScale';
 import { texSampleLod, type TslVal } from './tsl/noiseNodes';
+import { farthestDepth, isFarDepth, nearerDepth } from './depthDir';
 
 // Temporal anti-aliasing for the main picture (Build G1, "image stability").
 //
@@ -50,6 +53,8 @@ const FEEDBACK_MOVING = 0.72;
 const CUT_M = 600;
 
 const DUMMY = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
+// Render targets are upside down in the WebGL fallback, and three.js looks at the texture in the slot when it builds the shader.
+(DUMMY as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true;
 DUMMY.needsUpdate = true;
 
 const safeRgb = (c: TslVal): TslVal =>
@@ -77,10 +82,13 @@ export class TemporalAA {
   private readonly nudge = new Vector2();
   private jittered = false;
 
-  private readonly tCur = texture(DUMMY);
-  private readonly tHist = texture(DUMMY);
+  private readonly tCur = uniformTexture(DUMMY);
+  private readonly tHist = uniformTexture(DUMMY);
   private readonly tDepth: ReturnType<typeof texture>;
-  private readonly tOut = texture(DUMMY);
+  private readonly tOut = uniformTexture(DUMMY);
+  /** This frame's cloud distances (red, in CLOUD_DEPTH_SCALE) and cover (green); `uCloudOn` 0 when no cloud is drawn. */
+  private readonly tCloud = uniformTexture(DUMMY);
+  private readonly uCloudOn = uniform(0);
   private readonly uProjInv = uniform(new Matrix4());
   private readonly uProjPrev = uniform(new Matrix4());
   private readonly uRotCur = uniform(new Matrix4());
@@ -109,6 +117,12 @@ export class TemporalAA {
   /** Frames resolved so far (for the check tools). */
   get frames(): number {
     return this.frame;
+  }
+
+  /** The distances of the clouds in the world picture, or null without clouds. Clouds leave no depth, and taken for sky they would not move as the aircraft flies past. */
+  setClouds(distances: Texture | null): void {
+    this.uCloudOn.value = distances ? 1 : 0;
+    if (distances) this.tCloud.value = distances;
   }
 
   /** Forget the history (after a camera cut or a resize). */
@@ -151,6 +165,7 @@ export class TemporalAA {
     e[8] = e[8]! - (2 * (hx - 0.5)) / this.size.x;
     e[9] = e[9]! - (2 * (hy - 0.5)) / this.size.y;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    renderScaleUniforms.nudge.value.set(this.nudge.x / this.size.x, this.nudge.y / this.size.y);
     this.jittered = true;
   }
 
@@ -158,6 +173,7 @@ export class TemporalAA {
     if (!this.jittered) return;
     camera.projectionMatrix.copy(this.cleanProj);
     camera.projectionMatrixInverse.copy(this.cleanProjInv);
+    renderScaleUniforms.nudge.value.set(0, 0);
     this.jittered = false;
   }
 
@@ -207,15 +223,24 @@ export class TemporalAA {
   /**
    * Where a pixel was in the last frame, seen from the camera (world axes). The sea writes no depth, so it comes in as sky; taken for something
    * infinitely far away it would smear in fast flight. A line of sight that points down at the sea is therefore cut off at the water.
+   * Where cloud is what shows, its own distance counts: over the sky a wisp is enough (the sky has nothing to smear), over land and sea it must hide them.
    */
-  private lastPlace(posV: TslVal, depth: TslVal): TslVal {
+  private lastPlace(posV: TslVal, depth: TslVal, uv: TslVal): TslVal {
     const world = this.uRotCur.mul(vec4(posV, 0.0)).xyz.toVar();
     const bend = dot(world.xz, world.xz).div(2 * PLANET_RADIUS_M);
     const disc = world.y.mul(world.y).sub(bend.mul(this.uEyeH).mul(4.0)).toVar();
     const reach = this.uEyeH.mul(2.0).div(max(world.y.negate().add(sqrt(max(disc, 0.0))), 1.0e-6));
-    const sky = depth.greaterThan(0.99999);
+    const sky = isFarDepth(depth);
     const sea = sky.and(world.y.lessThan(0.0)).and(disc.greaterThan(0.0)).and(this.uEyeH.greaterThan(0.0));
-    return sea.select(world.mul(reach).add(this.uDelta), world.add(this.uDelta.mul(sky.select(float(0.0), float(1.0)))));
+    const cloud = texSampleLod(this.tCloud, uv, 0.0).toVar();
+    const cloudM = cloud.r.mul(CLOUD_DEPTH_SCALE);
+    const far = length(world).toVar();
+    const behindM = sea.select(far.mul(reach), sky.select(float(1.0e9), far));
+    const isCloud = this.uCloudOn.greaterThan(0.5).and(cloudM.lessThan(behindM)).and(cloud.g.greaterThan(sky.and(sea.not()).select(float(0.03), float(0.5))));
+    return isCloud.select(
+      world.mul(cloudM.div(max(far, 1.0e-3))).add(this.uDelta),
+      sea.select(world.mul(reach).add(this.uDelta), world.add(this.uDelta.mul(sky.select(float(0.0), float(1.0))))),
+    );
   }
 
   private makeResolve(): NodeMaterial {
@@ -238,12 +263,12 @@ export class TemporalAA {
 
       // Where this pixel's bit of the world was on the screen in the last frame.
       const posV = getViewPosition(uv, depth, this.uProjInv).toVar();
-      const worldPrev = this.lastPlace(posV, depth).toVar();
+      const worldPrev = this.lastPlace(posV, depth, uv).toVar();
       const viewPrev = this.uRotPrevT.mul(vec4(worldPrev, 0.0)).xyz.toVar();
       const prevUv = getScreenPosition(viewPrev, this.uProjPrev).toVar();
       const inside = prevUv.x.greaterThan(0.0).and(prevUv.x.lessThan(1.0)).and(prevUv.y.greaterThan(0.0)).and(prevUv.y.lessThan(1.0));
       // Sun shafts, mist and blowing snow go over the new picture here, so the blending smooths them too (airLight.ts).
-      const sky = depth.greaterThan(0.99999);
+      const sky = isFarDepth(depth);
       const air = airOverNode(uv, sky.select(float(1.0e5), length(posV)));
 
       // The colours around this pixel in the new picture: their average and spread give the range the old picture may have.
@@ -303,7 +328,7 @@ export class TemporalAA {
       const texUv = (p: TslVal): TslVal => clamp(p, vec2(0.5), this.uRes.sub(0.5)).div(this.uRes);
 
       const depthHere = this.tDepth.sample(texUv(centre)).r.toVar();
-      const distHere = depthHere.greaterThan(0.99999).select(float(1.0e5), length(getViewPosition(uv, depthHere, this.uProjInv)));
+      const distHere = isFarDepth(depthHere).select(float(1.0e5), length(getViewPosition(uv, depthHere, this.uProjInv)));
       // Sun shafts, mist and blowing snow go over the new picture here, so the blending smooths them too (airLight.ts).
       const air = airOverNode(uv, distHere);
 
@@ -315,7 +340,7 @@ export class TemporalAA {
       const crisp = vec4(0.0).toVar();
       const softW = float(0.0).toVar();
       const crispW = float(0.0).toVar();
-      const depth = float(1.0).toVar();
+      const depth = farthestDepth().toVar();
       const alpha = float(0.0).toVar();
       const perOut = float(2.29).div(scale.mul(scale)).toVar();
       for (let oy = -1; oy <= 1; oy++) {
@@ -334,7 +359,7 @@ export class TemporalAA {
           softW.addAssign(w);
           crisp.addAssign(vec4(s, raw.a).mul(wc));
           crispW.addAssign(wc);
-          depth.assign(min(depth, this.tDepth.sample(tUv).r));
+          depth.assign(nearerDepth(depth, this.tDepth.sample(tUv).r));
         }
       }
       // How well this frame's points cover the output pixel: 1 when one lies right on it.
@@ -344,7 +369,7 @@ export class TemporalAA {
       alpha.assign(curA.a);
 
       const posV = getViewPosition(uv, depth, this.uProjInv).toVar();
-      const worldPrev = this.lastPlace(posV, depth).toVar();
+      const worldPrev = this.lastPlace(posV, depth, uv).toVar();
       const viewPrev = this.uRotPrevT.mul(vec4(worldPrev, 0.0)).xyz.toVar();
       const prevUv = getScreenPosition(viewPrev, this.uProjPrev).toVar();
       const inside = prevUv.x.greaterThan(0.0).and(prevUv.x.lessThan(1.0)).and(prevUv.y.greaterThan(0.0)).and(prevUv.y.lessThan(1.0));

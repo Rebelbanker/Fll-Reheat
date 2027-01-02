@@ -1,0 +1,28 @@
+{
+  "homeName": "Keflavík",
+  "country": "Iceland",
+  "area": "Iceland",
+  "coverArea": "East Iceland",
+  "offshore": "east of Iceland",
+  "openWater": "the GIUK Gap",
+  "ridges": "Icelandic ridges",
+  "fleet": "Northern Fleet",
+  "bomberHome": "Kola",
+  "marines": "61st",
+  "northRoad": "Route 1",
+  "southRoad": "Route 1",
+  "evacuateTo": "Greenland",
+  "theatre": "North Atlantic",
+  "carrierTag": "CARRIER KIEV",
+  "opening": "Exercise Able Archer 83 has begun in Europe, and Moscow is not sure that it is an exercise. The Soviet Northern Fleet has put to sea and is heading for Iceland.",
+  "peacetimeHeadline": "Able Archer 83: the Northern Fleet is closing on Iceland.",
+  "chapters": {
+    "peacetime": {
+      "title": "Chapter I · Able Archer",
+      "text": [
+        "NATO is practising the last days before a war, and somebody in Moscow believes it. A large Soviet naval force with landing ships is on its way towards {country}. Your {aircraft} at {home} is to look at the decks of the landing ships and find out what they carry.",
+        "WEAPONS HOLD. The ships will not fire during this flight. Photograph them from low overhead and come home to {home}."
+      ]
+    }
+  }
+}

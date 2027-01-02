@@ -8,7 +8,9 @@ import type { AirbaseAtmosphere, BasePropPlacement, CampaignAtmospherePlan, Park
 import { registeredAircraftSpec, type AmbientBurst, type AmbientTracer, type BattleZone } from '../sim';
 import { toThree } from './frames';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
+import { standingAircraft } from './unitModels';
 import type { EffectSink } from './strikeView';
+import { offsetUnits } from './depthDir';
 
 // 3D Renderer for the Living Ground War & Stage-Appropriate Airbase Atmosphere.
 //
@@ -46,7 +48,7 @@ const MAT = {
     side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetUnits: offsetUnits(-2),
   }),
   beaconGreen: new MeshBasicMaterial({ color: '#45ff98', toneMapped: false }),
   beaconWhite: new MeshBasicMaterial({ color: '#f5fbff', toneMapped: false }),
@@ -89,6 +91,12 @@ export function addParkedGear(root: Group, gearH: number): void {
 }
 
 function buildParkedAircraft(p: ParkedAircraftPlacement): Group | null {
+  const root = p.damaged ? buildPlainParked(p) : standingAircraft(p.aircraftId, true, () => buildPlainParked(p));
+  if (root) root.rotation.y = -(p.headingDeg * Math.PI) / 180;
+  return root;
+}
+
+function buildPlainParked(p: ParkedAircraftPlacement): Group | null {
   const built = buildSimpleAircraftMesh(p.aircraftId);
   if (!built) return null;
   const root = new Group();
@@ -105,7 +113,6 @@ function buildParkedAircraft(p: ParkedAircraftPlacement): Group | null {
   }
   root.add(built.group);
   joinParts(root);
-  root.rotation.y = -(p.headingDeg * Math.PI) / 180;
   return root;
 }
 

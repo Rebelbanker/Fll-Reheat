@@ -5,10 +5,10 @@ import type { TargetSpec } from '../data/targetLoader';
 import { evaluateMissionFuel, type CustomStoreList } from '../campaign/fuelPlan';
 import {
   createQuickCombatTheatre, friendlyNatoAirfields, generateMissions, generateQuickCombatMissions, isQuickCombatMissionId,
-  loadSavedCampaign, markOsloUnlocked, mergePackAirfields, newCampaign, newCampaignForPack, saveCampaign, theaterPackById,
+  campaignBefore, isTheaterPackId, loadSavedCampaign, mergePackAirfields, newCampaignForPack, saveCampaign, sequelOf, theaterPackById,
   type GeneratedMission, type StrikePackagePlan, type TheaterPackId,
 } from '../campaign/engine';
-import { DEFAULT_PACK_ID, applyChoice, applyGraphicsParam, choiceFromParams, isTheaterPackId, showsMissionScreen, type LoadoutCard, type TargetCard } from '../mission/mission';
+import { DEFAULT_PACK_ID, applyChoice, applyGraphicsParam, choiceFromParams, showsMissionScreen, type LoadoutCard, type TargetCard } from '../mission/mission';
 import type { PlannedWaypoint } from '../mission/routePlan';
 import { loadoutEffect, type LoadoutSpec, type WeaponSpec } from '../sim';
 import { showMissionBriefing } from '../ui/missionBriefing';
@@ -23,6 +23,8 @@ export interface PreFlightFlowOptions {
   mods?: ModListing | null;
   address: URLSearchParams;
   worldLoad: Promise<LoadedWorld | null>;
+  /** The map whose scenery that is. */
+  bootWorldUrl: string;
   weapons: ReadonlyMap<string, WeaponSpec>;
   targets: ReadonlyMap<string, TargetSpec>;
   targetCards: TargetCard[];
@@ -43,7 +45,7 @@ export interface PreFlightFlowResult {
 
 /** Run the pre-flight Mission Screen and Campaign Briefing Room loop, returning finalized launch parameters, waypoints & custom loadout. */
 export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreFlightFlowResult> {
-  const { address, worldLoad, weapons, targets, targetCards, loadoutsFor, mods } = opts;
+  const { address, worldLoad, bootWorldUrl, weapons, targets, targetCards, loadoutsFor, mods } = opts;
 
   const evaluateCampaignFuel = (
     acId: string,
@@ -92,17 +94,17 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
   const bootPackId: TheaterPackId = isTheaterPackId(urlPackParam)
     ? urlPackParam
     : (initialChoice.pack ?? DEFAULT_PACK_ID);
-  const packWorldCache = new Map<TheaterPackId, Promise<LoadedWorld | null>>();
-  packWorldCache.set(bootPackId, worldLoad);
+  // Campaigns on the same map share its scenery.
+  const packWorldCache = new Map<string, Promise<LoadedWorld | null>>([[bootWorldUrl, worldLoad]]);
 
   const getPackWorld = (packId: TheaterPackId): Promise<LoadedWorld | null> => {
-    const existing = packWorldCache.get(packId);
-    if (existing) return existing;
     const tp = theaterPackById(packId);
+    const existing = packWorldCache.get(tp.worldBaseUrl);
+    if (existing) return existing;
     const p = address.get('world') === '0'
       ? Promise.resolve(null)
       : loadWorld(new ScriptBlobSource(tp.worldBaseUrl)).catch(() => null);
-    packWorldCache.set(packId, p);
+    packWorldCache.set(tp.worldBaseUrl, p);
     return p;
   };
 
@@ -150,13 +152,12 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
       params = applyChoice(address, choice);
       break;
     }
-    const prevIc = pickedPackId === 'oslo-1986' ? loadSavedCampaign('iceland-1986') : null;
     const cmp = quick
       ? createQuickCombatTheatre({ difficulty: picked.difficulty, weather: picked.weather, timeOfDay: picked.timeOfDay })
       : loadSavedCampaign(pickedPackId) ?? newCampaignForPack(pickedPackId, {
           difficulty: picked.difficulty ?? 'normal',
           tempo: picked.campaignTempo,
-          prevCampaign: prevIc,
+          prevCampaign: campaignBefore(pickedPackId),
         });
     const gen = quick ? generateQuickCombatMissions(cmp) : generateMissions(cmp);
     const gm = (!quick && fraggedMission && fraggedMission.id === picked.campaign)
@@ -203,16 +204,16 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
       params = applyChoice(address, picked);
       break;
     }
-    if (res.action === 'deploy-oslo') {
-      const osloCmp = newCampaignForPack('oslo-1986', {
+    const sequel = res.action === 'deploy-next' ? sequelOf(pickedPackId) : null;
+    if (sequel) {
+      const next = newCampaignForPack(sequel.id, {
         difficulty: cmp.difficulty,
         tempo: cmp.campaignTempo ?? picked.campaignTempo,
         prevCampaign: cmp,
       });
-      saveCampaign(osloCmp);
-      markOsloUnlocked();
-      void getPackWorld('oslo-1986');
-      initialChoice = { ...picked, pack: 'oslo-1986', airfield: 'ENGM', campaign: undefined };
+      saveCampaign(next);
+      void getPackWorld(sequel.id);
+      initialChoice = { ...picked, pack: sequel.id, airfield: sequel.homeBase, campaign: undefined };
       continue;
     }
     if (res.action === 'new-campaign' && !quick) {
@@ -220,7 +221,7 @@ export async function runPreFlightFlow(opts: PreFlightFlowOptions): Promise<PreF
         difficulty: cmp.difficulty,
         seed: Math.floor(Date.now() % 100000),
         tempo: cmp.campaignTempo ?? picked.campaignTempo,
-        prevCampaign: prevIc,
+        prevCampaign: campaignBefore(pickedPackId),
       });
       saveCampaign(fresh);
     }

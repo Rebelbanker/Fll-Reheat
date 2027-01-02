@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "ter",
+  "name": "Triple Ejection Rack",
+  "label": "TER",
+  "kind": "rack",
+  "massKg": 65,
+  "dragAreaM2": 0.0374,
+  "slotsM": {
+    "2": [[0.35, -0.34, 0.12], [0.35, 0.34, 0.12]],
+    "3": [[0.35, -0.38, 0.10], [0.35, 0, 0.46], [0.35, 0.38, 0.10]]
+  },
+  "beamLengthM": { "2": 1.75, "3": 1.75 },
+  "allowedClasses": ["bomb", "bomb-retarded", "lgb", "cluster", "agm-tv", "agm-arm"],
+  "looks": { "model": "ter.glb" },
+  "provenance": [
+    { "fields": ["*"], "status": "estimated", "note": "For two or three stores side by side. Weight, drag and places moved here unchanged from the program code (2027-01)." }
+  ]
+}

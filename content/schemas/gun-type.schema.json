@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/gun-type.schema.json",
+  "title": "A kind of gun (content/guns/<id>/gun.json)",
+  "description": "One file per gun, as Strike Fighters 2 has one folder per gun. Aircraft name it in avionics.json (\"gun\": { \"type\": \"gsh-301\", \"maxRounds\": 150 }), ships and vehicles in content/ground/armament.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "caliberMm", "provenance"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+    "name": {"type": "string", "minLength": 1},
+    "caliberMm": {"type": "number", "exclusiveMinimum": 0},
+    "aircraft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["muzzleMs", "stepS", "roundsPerBurst", "damage", "dispersionRad", "muzzleSideM"],
+      "properties": {
+        "muzzleMs": {"type": "number", "exclusiveMinimum": 0},
+        "stepS": {"type": "number", "exclusiveMinimum": 0},
+        "roundsPerBurst": {"type": "integer", "minimum": 1},
+        "damage": {"type": "number", "exclusiveMinimum": 0},
+        "dispersionRad": {"type": "number", "minimum": 0, "description": "Full width of the scatter."},
+        "muzzleSideM": {"type": "number", "minimum": 0, "description": "Muzzles this far either side of the middle; 0 for one in the middle."}
+      }
+    },
+    "antiAir": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "muzzleVelMs",
+        "maxRangeM",
+        "minRangeM",
+        "maxAltM",
+        "radarGuided",
+        "salvoIntervalS",
+        "burstDurationS",
+        "cooldownS",
+        "spreadRad",
+        "flakRadiusM",
+        "antiOrdnance",
+        "damagePoints",
+        "maxSlewDegS",
+        "trackRateDegS",
+        "reactionTimeS",
+        "acquireTimeS",
+        "surpriseDelayS"
+      ],
+      "properties": {
+        "kind": {"enum": ["dp-flak", "autocannon", "ciws"]},
+        "muzzleVelMs": {"type": "number", "exclusiveMinimum": 0},
+        "maxRangeM": {"type": "number", "exclusiveMinimum": 0},
+        "minRangeM": {"type": "number", "minimum": 0},
+        "maxAltM": {"type": "number", "exclusiveMinimum": 0},
+        "radarGuided": {"type": "boolean"},
+        "salvoIntervalS": {"type": "number", "exclusiveMinimum": 0},
+        "burstDurationS": {"type": "number", "exclusiveMinimum": 0},
+        "cooldownS": {"type": "number", "minimum": 0},
+        "spreadRad": {"type": "number", "minimum": 0},
+        "flakRadiusM": {"type": "number", "minimum": 0},
+        "antiOrdnance": {"type": "boolean"},
+        "damagePoints": {"type": "number", "exclusiveMinimum": 0},
+        "maxSlewDegS": {"type": "number", "exclusiveMinimum": 0},
+        "trackRateDegS": {"type": "number", "exclusiveMinimum": 0},
+        "reactionTimeS": {"type": "number", "minimum": 0},
+        "acquireTimeS": {"type": "number", "minimum": 0},
+        "surpriseDelayS": {"type": "number", "minimum": 0}
+      },
+      "description": "On a ship or vehicle, firing at aircraft: reach, rhythm of fire, scatter and how fast its crew and director work."
+    },
+    "ground": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["armour", "soft"],
+      "properties": {"armour": {"type": "number", "minimum": 0, "maximum": 1}, "soft": {"type": "number", "minimum": 0, "maximum": 1}},
+      "description": "Share of a vehicle's strength that one burst takes off."
+    },
+    "shell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["totalMassKg", "explosiveKgTnt", "fragments"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "totalMassKg": {"type": "number", "exclusiveMinimum": 0},
+        "explosiveKgTnt": {"type": "number", "minimum": 0},
+        "fragments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "massG", "speedMs"],
+          "properties": {
+            "count": {"type": "integer", "minimum": 0},
+            "massG": {"type": "number", "minimum": 0},
+            "speedMs": {"type": "number", "minimum": 0}
+          }
+        },
+        "sprayHalfAngleDeg": {"type": "number", "minimum": 0},
+        "internal": {"type": "boolean"}
+      },
+      "description": "What a proximity-fuzed shell bursts with. Needed when antiAir.flakRadiusM is above 0."
+    },
+    "provenance": {"$ref": "https://full-reheat.example/schemas/weapon.schema.json#/properties/provenance"}
+  }
+}

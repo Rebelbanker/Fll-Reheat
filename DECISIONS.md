@@ -881,3 +881,273 @@ This log documents *why* key architectural, historical, and gameplay decisions e
   3. Delete half-finished `f-4j`, `sea-harrier`, and `su-24m` along with `src/render/cockpit/f4jCockpit.ts` and `src/render/models/f4jMesh.ts`, leaving **30 active/expansion aircraft** (25 Iceland/Oslo campaign types + 5 expansion fighters calibrated via `tools/lab/aircraft-audit.ts`), with `tsr2` remaining the sole `"flyable": true` aircraft per **ADR-107**.
 - **Consequences**: New expansion aircraft and sub-variants (`F-14B`/`F-14D` sharing `loadouts.json`/`cockpit.json` via `modules` or `basedOn`) plug into data files only, and `tools/lab/aircraft-audit.ts` verifies both Stage-1 AI completeness and Stage-2 ADR-107 flyable readiness. Note that callers of `buildSimpleAircraftMesh(id)` without a `spec` argument rely on `src/data/aircraft.ts` having hydrated `aircraftRegistry`.
 
+## ADR-112: Aspect-, Band- & Weapon-Class-Aware 3D Radar Cross Section Model
+- **Date**: 2027-01-02
+- **Context**: Procedural aircraft lacked calibrated multi-band RCS tables, `tsr2` inherited `DEFAULT_EXTRAS` direct-intake scatter (`12 m²` nose-on instead of reflecting its curved half-cone S-ducts, 60° swept wings, and coated canopy), external weapons added a flat scalar regardless of weapon class or multi-rack geometry, and AI fighter/Foxhound relay acquisition read static `m2[1][0]` values instead of aspect-aware RCS.
+- **Decision**:
+  1. Add optional `signatures.radar.shaping` (`RadarShapingSpec`: `intake`, `leadingEdgeSweepDeg`, `canopy`, `fins`, `skin`, `rotors`) to `content/schemas/signatures.schema.json` and pure-sim `src/sim/rcsModel.ts` (6-scatterer X/S/VHF synthesizer with optional `.glb` Physical Optics hull fusion via `tools/lab/rcs-bake.ts` and shaping-derived extras in `tools/rcs/rcs_po.py`), plus automatic shaping inference in `src/mods/sf2/aircraft.ts`.
+  2. Model external stores as a 3D `StoresRcsProfile` (`src/sim/signatures.ts`, `src/sim/rcsModel.ts`) differentiating all 10 `WeaponClass` types (`aam-ir` through `lgb`/`ashm`/heavy `cluster` dispensers), station mounting (`bay` = `0`, `wingtip`, `cheek`, `pylon`), TER/BRU-3/A MER corner-reflector gain, empty-pylon residual scatter, ventral SAM-aspect boost vs. steep look-down underwing masking, and VHF long-wave scaling via `storesRcsAt()`.
+  3. Propagate `storesRcs` through `Battlespace`, `sensorCheck`, `observe`, `navalRadar`, `sovietIads`, `natoIads`, `engagement`, `engagementIadsStep`, `wingman`, `frameLoop`, `bomberCommands`, and `main.ts`; switch AI fighter & MiG-31 relay acquisition to aspect-aware `entityRcsAt()`; and surface live `RADAR RCS (X-BAND)` / `Clean` / `SAM` / `×det` metrics in `loadoutBuilder.ts` and `loadoutMaker.ts`.
+- **Consequences**: Clean/internal-bay TSR-2 retains low frontal X-band RCS (`~2.8 m²`, PO-fused), whereas heavy external loads (e.g. 24× AGM-65D Mavericks on 4× BRU-3/A MERs) sharply raise frontal and ventral SAM-aspect RCS and radar detection range. All 30 core aircraft now carry shaping metadata and multi-band X/S/VHF tables.
+
+## ADR-112: Known Sticks Get a Ready-Made Layout
+- **Date**: 2027-01-01
+- **Context**: Alex flies with a Thrustmaster T.Flight HOTAS X. The one automatic layout put its throttle lever on the rudder and ignored its twist grip.
+- **Decision**: `src/input/stickLayouts.ts` holds layouts by device name: the standard one and the HOTAS X. A layout gives the axis for each job, the buttons and the second set. What the player chooses on the Joystick page still wins.
+- **Consequences**: Add another stick there, not in `gamepad.ts`. Chrome and Edge leave gaps when they number axes and other browsers may not, so a layout is told how many axes the device shows.
+
+## ADR-113: One Place Moves a Ship
+- **Date**: 2027-01-01
+- **Context**: `strike.ts` and `groundWar.ts` both moved every ship under way each step, so ships in flight sailed at about twice their speed (Kirov 37 kt, landing craft 30 kt). A burning or damaged ship slowed in one of the two only.
+- **Decision**: `src/sim/combat/shipMotion.ts` (`moveShip`) is the only code that moves a ship, and `GroundWarSystem.step` calls it. A landing craft follows its own shuttle there and is not moved again.
+- **Consequences**: An engagement stepped without a ground war has ships at rest; labs that need them under way call `moveShip` themselves. The war map was never affected: it moves task forces on its own clock.
+
+## ADR-114: The Padlock Sees Only What the Pilot Could
+- **Date**: 2027-01-01
+- **Context**: The padlock followed the designated target through hills, cloud and the jet's own floor, at any range, so it was a better sensor than the radar.
+- **Decision**: `src/sim/sensors/padlock.ts` looks at the target five times a second. Terrain, cloud, range (by aircraft size, light and contrail), the airframe (a blind cone behind and below) and the glare of the sun each hide it. A target that is hidden is followed where it was heading for 8 s (`CONTACT_MEMORY_S`), then the padlock lets go and the head-up display says why. On the setting where the crew sees everything, only terrain counts.
+- **Consequences**: Ask `padlockBlockedBy` for anything else that should depend on the pilot's own eyes. It reads the line of sight and air of the engagement, so new weather or terrain needs nothing here.
+
+## ADR-115: The Player Tells the Other TSR-2 Crews What to Attack
+- **Date**: 2027-01-01
+- **Context**: The squadron's other crews always attacked the first armoured column, whatever the player was doing.
+- **Decision**: `src/campaign/squadronOrders.ts` holds one standing order, saved as `squadron.orders`: columns, supply trucks, missile sites, parked aircraft, ships, or stay on the ground. The Campaign page shows it as six buttons with the target each would mean now. With no order, or none of the ordered targets left, the crews attack columns, with the same dice as before. Missile sites count only once NATO has found them. Dangerous work costs crews (sites 4%, ramps 5%, ships 8% of sorties).
+- **Consequences**: In a flight the other crews are seen attacking columns, trucks and sites; ramp and ship attacks are worked out by the war clock. In automated wars no order wins or loses the war alone. A new kind of target needs a line in `SQUADRON_ORDERS`, a case in `orderTarget` and one in `flySquadronSortie`.
+
+## ADR-116: Soviet Fighters Change Their Plan as the War Goes
+- **Date**: 2027-01-01
+- **Status**: Replaced by ADR-126 the same day. It ran on an invented "nerve" score.
+
+## ADR-117: Water Mirrors the Sky From a Picture of Its Own, and Clouds Tell the Blending of Frames How Far Away They Are
+- **Date**: 2027-01-01
+- **Context**: Water took its clouds from last frame's picture, which turns with the camera, so the sea under a cloud changed as the aircraft rolled. Clouds shimmered because their picture ignored the sub-pixel nudge of each frame and they left no distance for temporal anti-aliasing.
+- **Decision**: Sky and cloud in water come from `src/render/skyMirror.ts`: 512 x 96 by compass direction, marched from below the sea, an eighth a frame, with a smeared copy for the open sea. Last frame's picture gives only solid things (ships, land, aircraft). The cloud composite reads its picture shifted by `renderScaleUniforms.nudge`, temporal anti-aliasing gets cloud distances through `PostFx.setClouds`, and the cloud denoiser keeps history within 2.5 sigma.
+- **Consequences**: Nothing of the sky in water may come from the screen. Any ready-made picture laid into the world must use the nudge, and whatever leaves no depth must give temporal anti-aliasing its distance. Never switch hard between the mirrored and the painted sky: waves on the limit turn into speckles. three.js r180 ignores `scissorTest` on a render target; use `renderer.setScissorTest`. It costs 0.4 to 0.8 ms a frame on High. The sea is greyer than before; `uSlope.mul(0.5)` in `skyMirror.ts` sets how much (1.6 = greyer, smaller = sharper).
+
+## ADR-118: The Glow Cut-off Follows the Eye
+- **Date**: 2027-01-01
+- **Context**: The glow (bloom) started at a fixed brightness of the raw picture, before eye adaptation. Sunlit snow is 0.8 to 1.3 there, so all of it glowed: midday snow came out 5 to 8% too bright and milky. A fixed higher cut-off cured the snow but dulled the evening sun and the reheat.
+- **Decision**: `BLOOM_THRESHOLD` (0.81) and `BLOOM_KNEE` (0.15) in `postfx.ts` are brightness on screen; the first glow pass divides both by the gain of `autoExposure.ts` (0.6 on bright snow, 1.8 at night). With eye adaptation off it assumes 0.6.
+- **Consequences**: Snow no longer glows, the low sun does, and lamps at night get a faint halo. Anything that should glow must look white on screen. A change to the limits of the gain also moves the glow.
+
+## ADR-121: Five Faults Found by Automated Flights
+- **Date**: 2027-01-01
+- **Context**: 243 automated missions showed freezes after a hit, a fast-growing cost when MiG-31s relay their picture, wingmen flying into ridges, fighters running out of fuel and formation aircraft flying inside each other.
+- **Decision**:
+  1. Damage marks look only at the blocks of skin near the hit (`damageDecals.ts`), at most six new marks a frame, and a mark that finds no surface is not tried again.
+  2. The MiG-31 relay runs once per naval radar scan (`NavalRadar.scans`), not every step.
+  3. AI aircraft look ahead at closer points and over the line-of-sight map too (`highestAt`), because the ground map far from the player shaves sharp ridges. New code that looks ahead at the ground must do the same.
+  4. Fighters turn home on the fuel the way home needs (`fighterHomeFuelKg`), not only on a fixed figure.
+  5. Each aircraft of a formation has a `slot` that gives it its own side and height.
+- **Consequences**: 38 flights flown again on the same seeds showed none of the five. Six flights still had one frame over 0.8 s without a hit; the cause is not known.
+
+## ADR-120: Sea Foam Breaks in Lines and Runs with the Wind (Build foam1)
+- **Date**: 2027-01-01
+- **Decision**: Whitecaps break in lines across the wind (the squeeze of the waves is averaged along the crests in the spectrum, `crestGatherM` in `oceanFftMath.ts`), old foam drifts downwind and tears into threads (`oceanFft.ts`, second channel of `foamPicture.ts`), and far whitecaps run downwind while they break (`ocean.ts`). Low draws every whitecap the far way.
+- **Why**: Alex: "Foam should move with the wind direction like real waves". Foam used to be round dots that stayed where they were, and the small chop slid along one fixed compass direction.
+- **Rule**: Anything that moves on the open sea moves with `Ocean.wind` through `uWater` or `uDrift`, never with time times a fixed vector.
+- **Cost on the Mac**: High and Low about 0.1 ms a frame. The share of white at each Beaufort force stays about the same.
+- **Credit**: ideas from beautiful-water (MIT), see `ATTRIBUTION.md`.
+
+## ADR-122: A Campaign Is Data With a Date
+- **Date**: 2027-01-01
+- **Context**: Alex: "Let's add the date to the scenario file - we will need to separate our Iceland scenario into a Mod file and build out a Campaign template and skill the way we did for aircraft". Iceland and Oslo were written into some 40 source files, March 1986 was fixed in the code for the moon and the season, and Oslo's briefings spoke of Keflavík and Reykjavík.
+- **Decision**: A campaign is a folder: `campaign.json` (with `date`), `forces.json`, `words.json`, `story.json`. Iceland and Oslo live in `content/campaigns/`, a mod's in `mods/<mod>/campaigns/`, in the same format and through the same checks. What belongs to the ground stays with the map (`src/campaign/theaterMaps.ts`), so several campaigns can share one. The moon, the northern lights, the calendar and, unless a climate is named, the season follow the date. Every sentence has a plain version in `src/campaign/words.ts`, so a campaign that says nothing still reads correctly.
+- **Consequences**: Iceland plays as before: 12 whole wars by script gave the same results and the same state, turn for turn, apart from briefing distances up to 1 NM longer, because they are now measured from Keflavík's runway and not from the map's origin 0.9 km away. A save of a campaign whose mod is missing is refused, and never lands on another's. Still fixed: a Soviet landing against NATO in three ship groups and two roads, the lists of aircraft types on each side, two maps, and the machines of the 1980s in any year. Seasons other than March are estimates, and no month is snowier than March.
+
+## ADR-123: AI Fighters Plan Their Fuel (Build fuel1)
+- **Date**: 2027-01-01
+- **Context**: Alex asked for smart bingo fuel, and for AI aircraft to head home at an efficient speed when they have to. Fighters left at a fixed figure (or the fuel for home), turned their back on an enemy behind them, and cruised home at patrol speed.
+- **Decision**:
+  1. `homeTrip()` (`src/sim/ai/fuelPlan.ts`) works out the cheapest height and speed home for each type from its own drag and engines, and the fuel for it with a landing reserve. New aircraft need no figures. The fixed `bingoFuelKg` now only counts for jump jets going to a ship and for fighters with nowhere to land.
+  2. Bingo is that fuel, plus 40 s of full power when an enemy fighter is within 25 km. Joker is 60 s of full power earlier: he finishes his fight but starts none beyond 20 km.
+  3. At bingo with an enemy's nose on him inside 5 km he waits for an opening, as long as he can still get home. Leaving, he uses reheat only while an enemy fighter is near and only above the fuel for home.
+  4. Out of reach of his own base, he goes to the nearest field of his side. A leaking tank counts.
+  5. The wingman at bingo flies the same trip. ALARM TSR-2s climb and come out of reheat once 15 km outside every known missile site.
+- **Consequences**: Flown with `tools/lab/fuel-home.ts`, 100 and 250 km from home: mostly 5 to 25 % less fuel, about the same for the Yak-38 and MiG-31. Fighters land with less fuel than before because they stay longer. `tools/lab/fuel-fight.ts` shows no clear change in who survives. Aircraft on set tracks (bombers, transports, AWACS, attack jets, helicopters) still have no fuel. The seconds and distances are estimates.
+
+## ADR-124: AI Fighters Glance at the Radar (Build glance1)
+- **Date**: 2027-01-01
+- **Context**: Alex: "Pilots aren't staring at their radar screen all the time." AI fighters, friendly and enemy, used their radar at every look round, up to ten times a second.
+- **Decision**: A pilot looks at the radar screen every 5 s on patrol, and every 1 s when he intercepts, dogfights, defends himself or has a radar warning (`RADAR_GLANCE_S`, `glanceDue` in `src/sim/combat/fighterAi.ts`). Better pilots look more often. What he saw stands until the next look. A target he has locked, his eyes, infrared search and missile warnings work as before.
+- **Consequences**: 240 paired fights gave almost the same losses. Without a ground controller, Su-27s found Lightnings about 50 s later in roughly half the fights. It saves no measurable time.
+
+## ADR-125: Test Flight Faults 6 to 15, and What the New Flights Found (Build faults2)
+- **Date**: 2027-01-01
+- **Context**: Alex: "What other test flight bugs can you find and fix". Ten faults were left from the automated test flights, five were uncertain, and new flights on that day's version, Oslo included for the first time, found more.
+- **Decision**:
+  1. The debrief credits the flight only with its own and the wingman's kills, says what hit the target and who hit something else, counts a bridge as hit only by new damage, and gives a reason whenever the NATO relief moves (`ReliefShift`).
+  2. The navigator and the Lightnings repeat a ready or tally call about the same target after two minutes at the earliest. "The crew has seen your missile" is only said of the player's missile.
+  3. AI landings hold a steadier glideslope and flare by sink rate (`stepAiLanding`); transports taxi back instead of jumping. Airlifted missile launchers get parking places of their own. Standing vehicles and NATO radar domes are set on the ground again every 3 s.
+  4. Shift+N removes the missiles that were chasing the flight. Sea Eagle is never offered a swimming tank. A full timeline drops an old radio call before it drops a kill or the landing.
+  5. An ejection ends the flight after 30 s under the canopy. Ending the mission after an ejection or a crash books the aircraft as lost.
+  6. What runs in flight takes its roads and its landing beach from the map (`activePack.routes`, `landingBeach` in `theaterMaps.ts`, else `nearestShore`). In the Oslo campaign the columns on the move used Iceland's roads and the landing craft Iceland's beach.
+- **Consequences**: In Oslo the columns now advance while the player flies, so that campaign gets a little harder; it was already lost much sooner than Iceland by an average scripted pilot. Saves from before keep overlapping launchers. The loadout page shows "NaN m²" in the source until the radar signature work is finished.
+
+## ADR-126: Soviet Fighters Get Their Jobs From the War, and the Other Crews Fly Escorted Strikes
+- **Date**: 2027-01-01
+- **Context**: ADR-116 moved Soviet fighters by an invented nerve score, and the other TSR-2 crews only flew in the player's sky when no Soviet fighter was up. Neither is how it went. Over Afghanistan MiG-23 pairs stood between the strike and the threat while the strike lasted, each base kept an alert flight, and the ground command post decided; no case was found of fighters grounded for hours after losses. Sources: Markovsky (militera.lib.ru/h/markovsky), combatavia.info/index9afg1.html, RAND MR-623. Alex: replace both, and no A-50 in the Iceland scenario.
+- **Decision**:
+  1. `src/campaign/fighterTasking.ts`: `fighterJobs` lists what needs cover now, in this order: a landing or unloading supply ships, the airlift, attack jets, a column on the move by day. `fighterProgramme` puts a pair 25 km in front of each job, towards NATO's home base and clear of HAWK sites, for as many pairs as `pairsUp` allows (jets fit to fly, and fuel, which comes in by air). With fewer jets the last job on the list goes first. No dice, no stored state.
+  2. All other fighters wait on the ground. Each field has a pair ready and, if it has the jets, a second that needs three minutes more (`laterS`). Both take off when the radar network or the gunners report somebody (`qraDirector.ts`).
+  3. `src/campaign/squadronStrike.ts`: two TSR-2s, and two Lightnings in front if there are any beyond the alert pair and the player's. They go whether or not Soviet fighters are up. `strikeRisk` adds up patrols near the target, alert pairs in reach, batteries around it and the target's own defence; an escort cuts the fighters' part to 40%. `SkyTimetable.startStrike` flies the same strike for real.
+  4. Iceland has no A-50 (`count` 0 in forces.json; older saves lose theirs). Oslo keeps two.
+- **Consequences**: The player can take patrols out of the sky by what he attacks: no transports means no airlift to cover and less fuel. Map rings are now the pairs that are up, 70 km each. The loss figures (2.5% per jet and patrol, 0.4 to 7% for the target) are estimates. Scripted wars: doing nothing still loses 8 of 8, an average pilot with sense wins 8 of 8, as before.
+
+## ADR-127: Sea Repairs: Whitecaps, Sea Bed and Film Grain (Build foam3)
+- **Date**: 2027-01-01
+- **Decision**: (1) High breaks broad breakers into bent, uneven streaks along the crests; Low draws two grids of whitecaps with a ragged front and lace behind (`ocean.ts`). (2) From 9 m off the shore the sea bed is the same dark sand everywhere (`worldTerrain.ts`). (3) The film grain and the dither shrink with the light before the picture is brightened, and the grain is random (`postfx.ts`).
+- **Why**: Alex: "Fix it all". Whitecaps looked like round clumps on High and scraps of paper on Low; the seams of the land picture showed through the shallows as straight edges; the grain drew a weave of dots over everything dark.
+- **Rule**: Anything added to the picture in the final pass is added before the brightening for the screen, so scale it with the light (`evenOut`), or it is many times too strong in the dark.
+
+## ADR-128: Engine Smoke Is a Number in the Aircraft File (Build smoke1)
+- **Date**: 2027-01-01
+- **Context**: `visual.smokyExhaust` was on or off for seven Soviet types and drew loose puffs 11 m apart, more of them in reheat. Crews of smoky jets (J79 Phantom) report the opposite: reheat cuts the smoke.
+- **Decision**: `visual.engineSmoke: { gPerKg, reheatShare }` for any aircraft, NATO and mods too (0.8 a faint haze, 2.5 plainly smoky, 6 notorious). `src/sim/engineSmoke.ts` turns it into light stopped per metre of trail from thrust, power, height and speed. It is laid by `trailMakers.ts` in the contrail field and drawn by `contrailView.ts` (size below zero = soot), with no draw calls of its own. Engines out on the wings leave one trail each. `smokyExhaust: true` is still read (as 2.5).
+- **Consequences**: Only for the eye: no AI pilot uses the smoke to spot a jet. The order MiG-29 above MiG-21 is documented; the amounts are estimates, set by eye.
+
+## ADR-129: One Voice at a Time, and the Navigator Flies the Route (Build radio1)
+- **Date**: 2027-01-01
+- **Context**: Alex: "a lot of the chatter is really annoying", and the navigator should give the heading and speed for each leg. Every caller spoke whenever it liked, most wingman calls were "urgent" and cut everybody off, and the navigator only knew the route when the pilot stepped through it with W.
+- **Decision**: (1) Every call goes through `RadioNet` (`src/sim/avionics/radioNet.ts`): ranks, one voice, cutting in only for urgent calls of our own crew, a longest wait and a shortest time before a repeat for each rank, gaps between radio calls, other people's traffic only after silence and never under threat. The idea is from Sortie (MIT). Text and voice appear together. (2) Without W, `followRoute` (`src/mission/waypoints.ts`) leads along the corners of the briefed plan, the target, and the way out; the marker, the autopilot and the navigator follow it. The first flight (tutorial) still goes straight to the fleet. (3) Each leg is called with heading, speed on the speed tape, height when the plan changes it, miles and minutes. `legSpeed` takes the speed from the time on target.
+- **Rule**: New callers use `crewComms.emit`; never speak directly. Give `category: 'chatter'` to anything that is not about the player, `asked: true` to answers, and `prompt: true` only to what is useless a few seconds later. "Urgent" from outside the aircraft does not interrupt.
+
+## ADR-130: Ejected Crews Are Simulated Flyers With Blender Models (Build eject1)
+- **Date**: 2027-01-01
+- **Context**: Only the player could eject, as boxes under a half ball that always drifted the same way. Crews of other aircraft never got out.
+- **Decision**: One flyer (`src/sim/crewEscape.ts`) for everybody. Seat, canopy and clothing per aircraft type are in its `FITS` table; aircraft without ejection seats let nobody out. A crew leaves a falling aircraft after 0.6 to 3.2 s, with dice of its own, so a fight runs exactly as before. Who lives follows from the hits (`crewDeathChance`, Alex's rule): what the fragments did to the cockpit and how hard the blast was there, each man apart, plus 8 in 100 bad luck. A MiG-31's R-33 from ahead kills about 85 in 100, a Sidewinder-sized warhead in the tail about 20. The player's own pilot and navigator follow the same rule; a dead pilot can't eject. Descent: GQ aeroconical 6 m/s, Irvin 24 ft 6.5 m/s and swinging (RAF AP3456); the Soviet canopy, colours, blast limits and bad luck are estimates.
+- **Consequences**: Only for the eye: no rescue, no scoring, nobody shoots at them. New aircraft need a line in `FITS`; a mod's fighter gets its side's usual seat. The player's debrief still opens 30 s after an ejection from high up, or 4 s after landing.
+
+## ADR-119: Wrecks and Ships Burn With Baked Flames
+- **Date**: 2027-01-01
+- **Context**: What burned was a round orange glow. Alex asked for a trial of Fire Pro, saw old against new and chose "Yes, finish it".
+- **Decision**: One fire is worked out ahead of time with Fire Pro and kept as a 64-frame loop (`content/fx/fires.bin`), because solving fire while flying would cost far too much. `src/render/wreckFires.ts` draws the nearest 16 fires in one draw call: wrecks of earlier flights (`ScarView`), and what this flight destroys or sets alight, ships included (`StrikeView`). Flames lean with `SmokeWind`. After dark the nearest fires light the ground with the three lights that wait for the next explosion (`ExplosionManager.lightFires`), so no light is added. `?fire=0` gives the older glow.
+- **Consequences**: After dark, gas that only just glows is drawn darker, here and in `blastPictures.ts`, or it shows as flat red. 10.7 MB of graphics memory (a quarter of that on Low) and an 8.5 MB file. An explosion takes a light away from a fire for a moment. A new thing that burns hands its fires to `WreckFires.set`. Send whole frame numbers to the shader, with the share of the next frame apart, or grains show. Sizes, burning times and brightness are judgements.
+
+## ADR-131: Fire on Aircraft Streams Along Their Path
+- **Date**: 2027-01-01
+- **Context**: Round puffs of fire were left behind a fast aircraft with gaps between them. Alex: "Just build it", cheap far away, real at night, and sized by the aircraft and by what burns.
+- **Decision**: `src/render/airFires.ts` lays two strips for each fire along the way the burning part came: flames from a baked loop (`content/fx/jetfire.bin`, `tools/fx/jetfire/`) and the smoke they leave. All flames are one draw call and all smoke another. Size comes from the aircraft's length and the kind of fire (`KINDS`): engine, other part, fuel, wreck. Below 28 m/s the fire stands up and `wreckFires.ts` draws it. `?fire=0` gives the older puffs.
+- **Consequences**: 5.3 MB of graphics memory, on Low too (at half size the flames showed squares). At most 20 fires, the nearest. The strips keep the time of the flight, not of the clock. Sizes and burning times are judgements.
+
+## ADR-132: Radio Silence on Wartime Strikes, and a Two-Step Command Menu (Build radio2)
+- **Date**: 2027-01-01
+- **Context**: Alex asked whether there would be more radio silence in a war, said yes to building it, and asked for "an easy Strike Fighters 2 style menu for quick/easy commands". RAF Tornado crews in 1991 taxied out in silence, kept radios "as silent as possible" at low level, and one formation broke silence briefly off target with a code word.
+- **Decision**: (1) `RadioSilence` (`src/sim/avionics/radioSilence.ts`) runs from take-off on wartime flights except fighter sweeps and evacuations. `CrewComms.emit` drops what others say. Off target the wingman checks in once; the radio opens 40 km from the target after 30 quiet seconds, or 40 km from home. War news waits. (2) Tab opens a plain list (`src/ui/wsoMenu.ts`, `commandMenuPage`): who, then what. It works with digits, mouse and the thumb hat. While it is open no digit reaches the throttle.
+- **Rule**: `breaksSilence: true` only for danger to the player, a lost aircraft, or a request to the player. Anything that boot's reset calls (`startRadioSilence`) must be defined before the reset.
+
+## ADR-133: Helicopters, Attack Jets and Large Aircraft Have Fuel (Build fuel2)
+- **Date**: 2027-01-01
+- **Context**: Fighters planned their fuel (ADR-123), but everything that flies a script had none. Alex: "We need to fix those too - especially helicopters and ground attack jets."
+- **Decision**: `src/sim/combat/scriptedFuel.ts` gives each scripted aircraft tanks (`CombatTarget.tanks`), stepped by `Engagement.stepTanks()`. Burn comes from the type's own engines and drag at its height, speed and throttle, plus leaks, looked at every 4 s. Helicopters use a power curve (most in the hover and flat out, least at 0.6 of cruise speed) scaled to their published range, because the solver only knows wings. Bingo is the cheapest trip home with a landing reserve of 13 %. An attack jet or helicopter starts no new attack without fuel for one more (150 s), and finishes a run it has begun. Everybody goes home through `Engagement.flyHome()`: to the field, Kiev for the Ka-27, or off the map for long-range bombers and the A-50 (1,500 km counted). The nearest field takes those who cannot reach their own. The Su-25 stays below 7,000 m. Empty tanks stop the engines. The fixed stay of 35 to 45 minutes for the Su-25, Mi-24 and TSR-2 in `skyTimetable.ts` is gone.
+- **Also fixed**: a scripted aircraft that came down steeply lost its forward speed and crept along at 20 m/s, nose down, on its way to land (`steerHorizPose`); it began its slow approach from any distance as soon as the player was near the runway; helicopters flew a jet's wide circuit at 90 m/s.
+- **Consequences**: Start fuel in the air is 50 to 90 % by a hash of the id and place, so it uses no shared dice. Weapon drag (0.6 m2), the 150 s and the economical helicopter speeds are estimates. New helicopters need a line in `ROTOR_CRUISE` (else 600 km at 220 km/h). Measure with `tools/lab/fuel-scripted.ts`.
+
+## ADR-134: Helicopters get a flight model, scripted aircraft turn within their limits, flight figures checked
+- **Date**: 2027-01-01
+- **Context**: Alex: "What flight model are helicopters even using?!" (none: a script that turned a Hind at 36 deg/s), then "Yes, and double check all the aircraft models" and "Systematically check all the current in game aircraft flight models for accuracy vs published spec".
+- **Decision**: `src/sim/combat/heloFlight.ts` flies every helicopter: one rotor force square to the disc, momentum theory for the lift power, blade drag, body drag, and engine power that falls with height. The pilot only asks for a place, a speed and a height; `stepHelo()` gives what the rotor can. `ROTORS` holds the figures per type, set so that top speed, climb and hover height match the published ones. Burn follows from the power, scaled to the published range. Used on patrol, when evading, in `aiCas.ts` and in `stepAiBaseTraffic` (hover beside the runway, down, and straight up again; no runway claim).
+- **Hind attacks** (US Army monograph ADA167200): along the ground at 22 m on the heading, within 80 degrees of the direct one, where the ground hides the start; climb to 80 m from 2.7 km; nose over at 1.7 km; fire from 1,500 m; sharp break back down. No firing from the hover: not a Soviet habit.
+- **Scripted jets**: `bankedTurn.ts` rolls in before turning and holds them to 85 % of their g limit and lift. An Su-25 used to evade at 9.5 g, a TSR-2 at 11 g. Climb rate builds up over a moment too. The Su-25 holds its height and dives at the target from 1.9 km; before, it slid along at 95 m and mostly did not fire.
+- **Aircraft figures**: 12 `aircraft.json` files corrected (drag, induced drag, thrust table, weights, fuel in kg that had been litres). Flight manuals rank above published figures. TSR-2 unchanged (ADR-003, 007, 008).
+- **Moratorium** (Alex): no new aircraft in the game.
+- **Consequences**: nMax, the economical speeds and the Hind's pop-up distances are estimates. Measure with `tools/lab/helo.ts`, `helo-attack.ts` and `all-aircraft.ts`. A new helicopter needs a line in `ROTORS` (else it is sized from the Mi-8).
+
+## ADR-135: The Cockpit Sounds Like a Cockpit, the World Like the World (Build snd1)
+- **Status**: Accepted (2027-01-01). Alex: "make the sounds amazing... but realistic. You don't hear much through headphones and earplugs when flying a fast jet."
+- **Decision**: Every sound goes through one of five ways to the ear (`src/ui/soundMix.ts`) and the view decides what each lets through. In the cockpit a helmet and earplugs take the high notes; what is left is the air over the canopy, the cabin conditioning, the engines behind (clearly heard only in reheat), thuds through the airframe and, in the headset, voices, warnings and the pilot's own breath. Other aircraft, distant bombs and ships' guns are not heard in the cockpit. Outside everything is open, and bangs, guns, missiles and other jets arrive late, duller and fainter with distance.
+- **Rules**: A new sound connects to a `SoundMix` way, never to the speakers. Something that happens somewhere gives its position to `sound.explosion`, `motor`, `cannon` or `gunRound`, and never plays at once. No sonic boom in the cockpit: the crew flies ahead of it. An enemy missile launch makes no sound for the crew; the warning receiver and the navigator tell them.
+
+## ADR-136: Columns Decide for Themselves (Build col1)
+- **Date**: 2027-01-01
+- **Context**: Alex approved smarter columns. Until now both sides only drove on: NATO was shoved back along the road until its strength reached zero and every vehicle was gone at once, a Soviet column kept one order of march whatever happened to it, and the north column always drew fuel first. Alex's rules: Soviet losses never make them hold back, and no made-up behaviour.
+- **Sources**: DTIC ADA066227 (Soviet air defence on the march: without concealment the march goes on with more room between vehicles); reports on the column north of Kyiv, 2022 (nose to tail while stalled, later dispersed); DTIC ADA383295 (fuel and ammunition go first to the main axis) and FM 100-2-1 (reinforce success, not failure); FM 71-123 ch. 5 (a delay: leave before being pinned down, successive positions, demolitions fired as units move back) and FM 90-13 ch. 6 (delay at a river).
+- **Decision**:
+  1. `columnOrders.ts`, `sovietOrder`: a column opens out for 12 h after losing vehicles to the air, closes up when in contact, and otherwise pushes on. It never stops or turns back for losses. Vehicles that stand without fuel or at a dropped bridge, and have been bombed there, wait 25 to 72 m off the road.
+  2. NATO (`riverLine`): met by more than it can stop, it fights once, then falls back to the next river at least 45 m wide, blows the bridge behind it and holds the far bank. Only guns reach it there. Vehicles that swim need 3 h to prepare an assault crossing. With help from the second brigade it goes forward again. It cannot get past a bridge that is already down, and makes its last stand when no river is left (97 % of the road).
+  3. `supplyOrder`: fuel and trucks go first to a column about to stop, then to the one nearest the capital, last to one waiting at a dropped bridge. Trucks of a destroyed column go to the other. Trucks also reach a main body that waits at the near bank while swimmers are ahead.
+- **Consequences**: NATO lasts longer. Scripted wars, 8 each, before and after: doing nothing loses 8 of 8 both times, median hour 77 and 100; average play with sense wins 8 of 8 both times; a novice picking at random loses 4 and then 2. A player who drops a bridge behind NATO troops traps them. Oslo is unchanged, checked step by step. Estimates: 12 h, 3 h, the off-road distances.
+
+## ADR-137: Hit and Loss Calls Break Radio Silence (Build radio3)
+- **Date**: 2027-01-01
+- **Context**: Alex asked whether wingmen and escorts announce a hit. The Lightnings never did, and ADR-132 had silenced the wingman's own "I am hit".
+- **Decision**: A Lightning that leaves the fight damaged says so once (`callHit` in `engagement.ts`), and a mate within 20 km, or else AWACS or LOKI, reports one that is lost (`callLost`). These and the wingman's damage calls carry `casualty`: each aircraft is its own news in `RadioNet`, and the call does not wait for the 15 s between radio calls. They are heard under radio silence. Lightnings other than the player's escort count only within 40 km.
+- **Consequences**: A Lightning that is damaged but fights on still says nothing. The 20 and 40 km are estimates.
+
+## ADR-138: A Weapon Is a File (Build weapons1)
+- **Date**: 2027-01-01
+- **Context**: Alex: "We need an in game weapons format so make sure that's done and nothing is hard coded. Use strike fighters 2 as a template". Weapon files existed, but stocks, racks, guns, anti-aircraft missiles, names on displays, how crews use a weapon and what they pick by default were written into some forty program files.
+- **Decision**: The layout of Strike Fighters 2, none of its files: a folder for each weapon, gun, rack and launcher, and stations that say what they take. Field names stay ours, in SI units; `content/weapons/README.md` maps them. The program knows weapon classes, never an id. What a file leaves out comes from `class-defaults.json`. `standard-loads.json` names the weapon for every case where the game must pick one. Mods use the same files and may add guns and racks.
+- **Checked**: Every figure moved unchanged: all catalogues, all loads, and every station with every weapon compared before and after; then the same missile trials, ship trials, dogfight tracks and a scripted campaign, identical.
+- **Consequences**: `loadoutBuilder.ts` and `src/mods/sf2/aircraft.ts` still name weapons: they hold Alex's unfinished radar signature work, and follow when that is done. Two kinds of new thing still need code: a new class, and a new drawing in `weaponModels.ts` (a `.glb` needs none). Briefing texts that name a weapon stay as prose.
+
+## ADR-139: Blender Models With Versions by Size (Build models1)
+- **Date**: 2027-01-01
+- **Context**: Alex asked for a better outside model of every aircraft, ship, ground vehicle and weapon, made in Blender from three-view drawings. The old shapes were built from boxes in code, and the TSR-2's body sat about 4 m too far back on its wheels.
+- **Decision**:
+  1. `unitModels.ts` loads all of them. One file per type holds lod0 to lod3, and the size on screen picks one. Places (nozzles, seats, wingtips, stations) are nodes in the file, not numbers in code. A type without a file keeps its old shape.
+  2. AI aircraft load when they first come near. Three pictures take about 64 MB of graphics memory at 2048 px and 16 MB at 1024, so Ultra keeps 2048, Medium and High 1024 and Low 512. The player's own aircraft always keeps 2048.
+  3. Files are packed with meshopt and gzip (`tools/pack-models.mjs`), to about a third for aircraft.
+  4. TSR-2: `noseToCgM` is 16.2, and exhaust, eye, wingtips, crash points, damage boxes and store stations move with the body. Legs, doors and pylons come from the file.
+  5. The TSR-2's outer pylons sit 1 m further forward than before (-2.15), clear of the flaps. In the cockpit view the model's glass and seats (node `inside`) are hidden.
+- **Consequences**: The bomb bay is now ahead of the centre of gravity and the pylons are nearer to it, so loads trim slightly differently. Fourteen aircraft have a file, as stand-ins until better hand-made ones are found (Alex, 2027-01-02); the other sixteen keep their plain shape. Ships and ground vehicles use the same loader and follow later.
+- **Ships and ground vehicles** (builds ships1 and vehicles1, 2027-01-02): 20 ship types and 36 vehicle types have a file too. Each family shares one set of pictures (`content/skins`), which keeps 2048 on Medium and High. Thin rods carry their radius in the fourth colour number, so that the game can keep them a pixel wide (`shipMeshes.ts`).
+
+## ADR-140: Second Bug Hunt by Automated Flights (Build hunt1)
+- **Date**: 2027-01-01
+- **Context**: Alex asked for a few hundred automated missions on everything added today and for what breaks to be fixed. 208 flights, 30 whole wars and 940 random button presses in the menus: no crash of the program. The faults were in what people do and say.
+- **Decision** (rules worth keeping):
+  1. A story event that delays a column never moves it back. It sets `front.delayPct`, which `marchFronts` makes good before the column gains ground again. The debrief measures a column's progress along the road, not by distance to the capital.
+  2. Every AI take-off and landing asks `Engagement.windOver(runway)` for the end to use, as the player does, and AWACS names that end.
+  3. `skipAlong` in `wingman.ts` is for Shift+N, `spawnInFormation` only for joining. A wingman on his way home has landed after the skip, one with you keeps his orders.
+  4. An order that the wingman cannot carry out leaves him where he was (`carryOn`).
+  5. The take-off pilot takes the stick as soon as the jet is off the ground, even below the rotation speed, and lowers the nose above the handover height to gain speed.
+  6. "Tally" is only for what a pilot can see (10 miles). Beyond that he is "committing". Spoken words never use waypoint codes such as EGR or RTB.
+  7. Cloud and rain along a line of sight are worked out at most four times a second for each pair.
+- **Consequences**: The Sea Eagle still goes off if it hits a hill a few seconds after launch.
+
+## ADR-141: Three.js r188, Shaders Built Behind the Loading Screen (Build three188)
+- **Date**: 2027-01-01
+- **Context**: Alex asked whether to move on from three.js r180 and to take any speed or visual gain along the way. On the M2 Max, old against new in the same views: loading 74 s to 9 s, 12 to 23% less time a frame on High, the freeze when new ground appears 1.5 s to 0.05 s, same picture.
+- **Decision** (replaces "stay in three@0.180.0"; rules worth keeping):
+  1. What r188 changed and the game was tuned without is put back in one file, `render/threeCompat.ts` (instance matrix after `positionNode`, no hemisphere reflections, the old ambient occlusion). `?newlight=1` shows r188's own light.
+  2. Depth is reversed (near 1, far 0). Never compare stored depth with a number except through `render/depthDir.ts`, and pass polygon offsets through `offsetUnits()`. `?revz=0` turns it off.
+  3. `render/prepareShaders.ts` builds every program behind the loading screen and keeps it when its objects go. A new kind of object in the scene must exist, or be named there, before the first shown frame. `?pipes=1` lists late builds in `window.__pipes`, `?prep=0` turns it off.
+  4. Numbers that differ from object to object go into a shader as `uniform()`, never as constants, or each object gets its own program and a freeze.
+  5. A render target's own `scissorTest` counts, `renderer.setScissorTest` only for the screen (r180 had it the other way round). An `int` divided by a float keeps its fraction.
+  6. Loading is now quick, so nothing may rely on "15 seconds since the start" being over when the game appears.
+  7. A picture slot that starts on a shared blank picture is made with `uniformTexture()`, never `texture()`: three.js merges slots that hold the same picture when the shader is built, for good (the sky turned red after Low to Medium: cloud distance drawn as cloud colour).
+- **Consequences**: A new function from `three/tsl` needs its name in `src/types/three-tsl.d.ts`. Wet ground on Low reflects the sky a little less. Letting the graphics chip choose the detail of trees and towns was measured and dropped: all of either cost under 2 ms.
+
+## ADR-142: Less Graphics Memory on Low (Build sweep1)
+- **Status**: Accepted (2027-01-02, Alex: "Yes, install")
+- **Context**: Low loaded the same full-size tree, building and cockpit pictures as High, kept copies the graphics chip already had, and painted roads into an 81 MB picture.
+- **Decision**: Low uses half-size pictures made ahead of time (tools/assets/make_half_atlases.py); the full ones load when the level is raised in flight, and the cockpit's lettering stays full size. The road map is 30 MB on Low and 68 MB above it, and copies go once the chip has the picture (gpuOnly.ts). Street lamps glow only within reach.
+- **Consequences**: Low takes 300 to 400 MB less graphics memory on the M2 Max at the same speed and with the same look. After changing one of the four big pictures, run make_half_atlases.py again. A picture dropped with dropAfterUpload cannot be sent to the chip a second time.
+
+## ADR-143: Cameras and Drawing Share One Moment (Build chase1)
+- **Status**: Accepted (2027-01-02, Alex: "Yes, install it")
+- **Context**: The simulation takes 100 steps a second and the screen shows 60. Aircraft, missiles and bombs were drawn at the moment between two steps, but the cameras that follow them used the place of the last step, so a jet jumped back and forth by up to 2.5 m against its own camera.
+- **Decision**: Everything drawn moving, and every camera on it, takes its place from `toThreeAt(pos, vel, ahead)` (`render/frames.ts`) with the frame's one `ahead` in `main.ts`. Other aircraft also turn between steps (`CombatView.rememberAttitudes`), as the player's jet always did.
+- **Consequences**: A new camera that follows something must never use its plain `pos`. Things that are drawn at their plain place (ships, vehicles, parachutists) are followed at their plain place.
+
+## ADR-144: A Campaign Says What Kind of War It Is (Build flex1)
+- **Status**: Accepted (2027-01-02, Alex: "Yes, install everything"; before that: "completely flexible. We want the framework to be able to do virtually any scenario", and "Yes, you can." to building it)
+- **Context**: Every campaign was a Soviet landing against NATO on two roads. Alex wants any scenario, campaigns that are always open and can be replayed, and a choice of squadron when there is more than one. Red Flag 1986 comes first.
+- **Decision**: An optional `war.json` beside the other files (`WarFile` in `campaignFile.ts`, schema `campaign-war.schema.json`): war or exercise, the names of the sides, when it starts and ends, fronts, who holds which airfield, groups of units and when they come, goals, flights with a briefing of their own, squadrons. `warPlan.ts` carries it out inside `advanceWar`. Without the file a campaign is a landing, as before. Fronts are a list (`pack.fronts`, `frontDef`), nowhere "north" and "south". A squadron is part of the campaign's id (`training-week@27`); all squadrons share one save. Other names for the sides are put in just before the player sees the text (`ui/sideNames.ts`). The "sequel unlocked" mark is gone.
+- **Consequences**: 24 whole Iceland and Oslo wars play exactly as before. New code asks `pack.war`, never a campaign's id. Aircraft types on the enemy's list are still fixed, and a new map still needs scenery.
+
+## ADR-145: A Desert Map, Nevada 1986 (Build nevada1)
+- **Status**: Accepted (2027-01-02, Alex: "Yes, install everything"; before that: "You can go ahead and make the F5 and download the scenery")
+- **Context**: Red Flag 1986 is flown from Nellis. The two maps so far are green, wet, northern and end in the sea. Nevada is dry and brown, has no coast, and parts of it lie below sea level.
+- **Decision**: A third map, `nevada`, in `packs/nevada-1986`, made by the same builders as Oslo plus `tools/world/nevada_*.py`. What makes it different are fields of the map, never a question about its name: `desert` (ground materials, sagebrush, dry lakes, warm photo colour, fixed when the shader is built, so the northern maps' shader is unchanged), `photoSun`, `airHaze`, `gravelTint`, `airfieldIds`, `chart`. The photo is Sentinel-2 turned back to 1986 with Landsat 5: Las Vegas, Lake Mead, later mines and solar plants. `apron.js` and `apron_i.js` carry coarse land 192 km past the edge in place of the sea. Height 0 stays "sea" in the whole game, so land below sea level is pressed into 2 to 60 m: Death Valley's floor stands at about 2 m.
+- **Consequences**: A desert elsewhere needs only a pack and these fields. The 20 m heights (`world/d`, 207 MB) are optional: without them the ground uses the 64 m heights. The map has no campaign of its own; a campaign names it with `"map": "nevada"`.
+
+## ADR-146: Shot Down on Paper, Red Flag 1986 (Build redflag1)
+- **Status**: Accepted (2027-01-02, Alex: "Yes, install everything"; before that: "When shot down, they should follow the same procedures as real Red Flag pilots, with their backseater helping to talk them through what to do")
+- **Context**: Red Flag is a campaign of its own before Iceland: ten flights on the ranges of Nevada, where nobody dies.
+- **Decision**: 1. In an exercise with a `range` in war.json the engagement keeps a second damage state for the player, on paper. Enemy weapons count there; his own bombs and the ground stay real. Part lost, fire or engine out is dead. 2. `src/sim/exercise.ts` is range control and the navigator: dead, switches safe, full reheat, nose up and roll, off the range at height, back alive once at Student Gap if the fuel allows. Until then nobody fights him and nothing of his fires. 3. Computer aircraft that are dead on paper are made whole and go home; they count as kills. 4. Campaign files can set the enemy's aircraft day by day and where they wait, a route, who comes along, a time over target and targets that stand elsewhere each time. 5. Groom Lake is a keep-out circle.
+- **Changed for everybody**: crews carry on into the next campaign only from one that has ended; the northern lights are left out south of 55 degrees north.
+- **Check**: 24 whole Iceland and Oslo wars play exactly as before.
+- **Sources**: in `content/campaigns/red-flag-1986/campaign.json`. Crews' stories are retold, never quoted. The dates are ours.
+- **Checked against real crews** (build redflag2, 2027-01-02, Alex: "Research British Buccaneer and Tornado crew expériences at Red Flag and make sure the missions match"). Changed: everybody flies out at medium height to Student Gap and goes down there; the convoy is attacked with cluster bombs (loadout `cluster-bay`); on flights 6, 7 and 10 a second pair (`"with": ["pair"]`, `SkyTimetable.startPair`) bombs the same target from another side just after the player; the navigator calls "knickers" when a fighter sits close behind, and in an exercise a bomb of the player's that bursts within 250 m of an enemy aircraft counts as a kill; signals without radio, heights, speeds, the night flight and the way home are as the crews tell them. Sources: 208 Squadron's nine pages on 1977 (naval8-208-association.com), RAF Historical Society Journal 20 (Vulcans by night, 1978), Aircrew Interview "Eagles over Nevada", Wally Grout's Tornado at Tonopah in 1990 (from *Tornado Boys*), Michael Napier on Hush-Kit. The Tornado is a source only: it is not in our world. Known difference: the long flight goes west and not to Utah, which is outside the map, and no Prowler comes along.

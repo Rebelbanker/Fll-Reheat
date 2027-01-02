@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-6727",
+  "name": "Forest Moon Ranch Airport",
+  "referencePoint": {
+    "lat": 38.373642,
+    "lon": -115.170643,
+    "elevationM": 1590.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "03/21",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 1513,
+      "ends": [
+        {
+          "id": "03",
+          "lat": 38.368312,
+          "lon": -115.176032,
+          "xM": -12389.0,
+          "yM": 236649.2,
+          "elevationM": 1594.5
+        },
+        {
+          "id": "21",
+          "lat": 38.378973,
+          "lon": -115.165253,
+          "xM": -11445.2,
+          "yM": 237831.3,
+          "elevationM": 1587.2
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

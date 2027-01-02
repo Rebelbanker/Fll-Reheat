@@ -47,6 +47,7 @@
         "mixedSalvoDoctrine": { "type": "boolean" },
         "preferSternConversion": { "type": "boolean" },
         "missiles": { "type": "integer", "minimum": 0 },
+        "campaignMissileWeaponId": { "type": "string", "description": "Carried instead of missileWeaponId in the campaign and in quick combat." },
         "missileWeaponId": { "type": "string", "minLength": 1 },
         "bvrMissiles": { "type": "integer", "minimum": 0 },
         "bvrWeaponId": { "type": "string", "minLength": 1 },
@@ -83,6 +84,28 @@
         "dashBurnKgS": { "type": "number", "exclusiveMinimum": 0 },
         "sweeps": { "type": "boolean" },
         "snapUp": { "type": "boolean" }
+      }
+    },
+    "cas": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How it attacks troops and vehicles: with bombs if it has a \"bombs\" block, otherwise with rockets and its gun.",
+      "required": ["passes", "attackSpeedMs", "ingressAltM", "runInDistM", "releaseMinM", "releaseMaxM", "maxTurnDegS"],
+      "properties": {
+        "attackSpeedMs": { "type": "number", "exclusiveMinimum": 0 },
+        "ingressAltM": { "type": "number", "exclusiveMinimum": 0 },
+        "runInDistM": { "type": "number", "exclusiveMinimum": 0 },
+        "releaseMinM": { "type": "number", "exclusiveMinimum": 0 },
+        "releaseMaxM": { "type": "number", "exclusiveMinimum": 0 },
+        "maxTurnDegS": { "type": "number", "exclusiveMinimum": 0 },
+        "burstDurS": { "type": "number", "exclusiveMinimum": 0 },
+        "fireIntervalS": { "type": "number", "exclusiveMinimum": 0 },
+        "dispersionMrad": { "type": "number", "exclusiveMinimum": 0 },
+        "passes": { "type": "integer", "minimum": 1 },
+        "bombs": { "type": "object", "additionalProperties": false, "required": ["weapon", "count", "stick", "gapS", "runAglM"], "properties": { "weapon": { "type": "string", "minLength": 1 }, "count": { "type": "integer", "minimum": 1 }, "stick": { "type": "integer", "minimum": 1 }, "gapS": { "type": "number", "exclusiveMinimum": 0 }, "runAglM": { "type": "number", "exclusiveMinimum": 0 } } },
+        "rockets": { "type": "object", "additionalProperties": false, "required": ["weapon", "count", "speedMs"], "properties": { "weapon": { "type": "string", "minLength": 1 }, "count": { "type": "integer", "minimum": 1 }, "speedMs": { "type": "number", "exclusiveMinimum": 0 } } },
+        "gun": { "type": "object", "additionalProperties": false, "required": ["type", "rounds", "roundsPerPulse", "muzzleMs"], "properties": { "type": { "type": "string", "minLength": 1 }, "rounds": { "type": "integer", "minimum": 1 }, "roundsPerPulse": { "type": "integer", "minimum": 1 }, "muzzleMs": { "type": "number", "exclusiveMinimum": 0 } } },
+        "defaultFor": { "enum": ["fixed-wing", "gunship"] }
       }
     },
     "qraGroundTypeId": { "type": "string", "minLength": 1 },

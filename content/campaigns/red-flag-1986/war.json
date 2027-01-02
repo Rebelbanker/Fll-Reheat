@@ -1,0 +1,402 @@
+{
+  "$schema": "../../schemas/campaign-war.schema.json",
+  "kind": "exercise",
+  "sides": {"enemy": {"name": "Red", "people": "Red force"}, "own": {"name": "Blue"}},
+  "landing": false,
+  "startsAtHour": 0,
+  "endsAtHour": 282,
+  "atTheEnd": "ceasefire",
+  "alliesFromHour": 264,
+  "resetsAtZulu": 12,
+  "fronts": [],
+  "airfields": {"KTPH": {"side": "enemy", "stage": "fighter-ops"}},
+  "range": {
+    "callsign": "Limey One",
+    "control": "Range Control",
+    "backAt": {"at": [3000, 153400], "name": "Student Gap"},
+    "keepOut": [{"at": [-68925, 111129], "radiusKm": 15, "name": "Dreamland"}]
+  },
+  "enemyAir": [
+    {"fromHour": 0, "aircraft": {}},
+    {"fromHour": 72, "aircraft": {"f-5e": 6}, "over": [[-122000, 149000], [-103000, 150000]]},
+    {"fromHour": 168, "aircraft": {"f-5e": 8}, "over": [[-103000, 150000], [-132000, 170000], [-122000, 149000]]},
+    {"fromHour": 192, "aircraft": {"f-15c": 4, "f-5e": 6}, "over": [[-103000, 150000], [-84000, 188000], [-132000, 170000]]},
+    {"fromHour": 216, "aircraft": {"f-5e": 4}, "over": [[-132000, 170000], [-103000, 150000]]},
+    {"fromHour": 240, "aircraft": {"f-5e": 8, "f-15c": 2}, "over": [[-103000, 150000], [-132000, 170000], [-172000, 120000]]},
+    {"fromHour": 264, "aircraft": {"f-15c": 4, "f-5e": 10}, "over": [[-122000, 149000], [-132000, 170000], [-172000, 120000]]}
+  ],
+  "units": [
+    {
+      "id": "kawich",
+      "name": "Kawich mock airfield",
+      "side": "enemy",
+      "kind": "site",
+      "at": [-106400, 130700],
+      "units": [
+        {"type": "hangar", "at": [0, 0], "headingDeg": 50},
+        {"type": "bunker", "at": [140, 110], "headingDeg": 50},
+        {"type": "fuel-tank", "at": [-120, 90], "headingDeg": 90},
+        {"type": "qra-mig23", "at": [70, -60], "headingDeg": 50},
+        {"type": "qra-mig23", "at": [120, -20], "headingDeg": 50},
+        {"type": "kamaz-fuel", "at": [20, -110], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "cedar",
+      "name": "Cedar Gate practice target",
+      "side": "enemy",
+      "kind": "site",
+      "at": [-107700, 171700],
+      "units": [
+        {"type": "bunker", "at": [0, 0], "headingDeg": 90},
+        {"type": "ammo-dump", "at": [90, 60], "headingDeg": 90},
+        {"type": "ammo-dump", "at": [-90, -50], "headingDeg": 90},
+        {"type": "ural-4320", "at": [40, -90], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "convoy",
+      "name": "Target convoy",
+      "side": "enemy",
+      "kind": "site",
+      "fromHour": 37,
+      "oneOf": [[-103457, 147001], [-67931, 164002], [-120436, 140524], [-128621, 140763]],
+      "units": [
+        {"type": "ural-4320", "at": [0, 0], "headingDeg": 90},
+        {"type": "ural-4320", "at": [55, 8], "headingDeg": 90},
+        {"type": "kamaz-fuel", "at": [110, 16], "headingDeg": 90},
+        {"type": "ural-4320", "at": [165, 22], "headingDeg": 90},
+        {"type": "kamaz-fuel", "at": [220, 30], "headingDeg": 90},
+        {"type": "btr-60pb", "at": [275, 36], "headingDeg": 90},
+        {"type": "zsu-23-4", "at": [-60, -8], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "convoy-sam",
+      "name": "SA-8 with the convoy",
+      "side": "enemy",
+      "kind": "sam",
+      "fromHour": 48,
+      "untilHour": 72,
+      "oneOf": [[-100500, 149500], [-70900, 166500], [-118500, 143500], [-126000, 142500]],
+      "units": ["sa-8-telar", "sa-8-telar"]
+    },
+    {
+      "id": "post",
+      "name": "Red command post on Gold Flat",
+      "side": "enemy",
+      "kind": "site",
+      "at": [-143900, 132700],
+      "units": [
+        {"type": "bunker", "at": [0, 0], "headingDeg": 90},
+        {"type": "bunker", "at": [160, 20], "headingDeg": 90},
+        {"type": "btr-60pb", "at": [70, 90], "headingDeg": 90},
+        {"type": "btr-60pb", "at": [-60, 80], "headingDeg": 90},
+        {"type": "ural-4320", "at": [-90, -70], "headingDeg": 90},
+        {"type": "hangar", "at": [90, -120], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "ewr",
+      "name": "Red early warning radar",
+      "side": "enemy",
+      "kind": "site",
+      "oneOf": [[-145134, 162992], [-84944, 195153], [-175266, 114225]],
+      "units": [
+        {"type": "ewr-spoon-rest", "at": [0, 0], "headingDeg": 90},
+        {"type": "bunker", "at": [120, 40], "headingDeg": 90},
+        {"type": "ural-4320", "at": [-70, 60], "headingDeg": 90},
+        {"type": "kamaz-fuel", "at": [-90, 20], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "tolicha-sa6",
+      "name": "SA-6 battery at Tolicha Peak",
+      "side": "enemy",
+      "kind": "sam",
+      "fromHour": 132,
+      "oneOf": [[-153800, 127800], [-155200, 131900], [-161800, 131500]],
+      "units": ["sa-6-radar", "sa-6-tel", "sa-6-tel", "sa-6-tel"]
+    },
+    {
+      "id": "kawich-sa8",
+      "name": "SA-8s in Kawich Valley",
+      "side": "enemy",
+      "kind": "sam",
+      "fromHour": 180,
+      "oneOf": [[-109500, 136500], [-102500, 139500]],
+      "units": ["sa-8-telar", "sa-8-telar"]
+    },
+    {
+      "id": "tanks",
+      "name": "Tank park on Cactus Flat",
+      "side": "enemy",
+      "kind": "site",
+      "oneOf": [[-145900, 160300], [-138200, 158700]],
+      "units": [
+        {"type": "t-55a", "at": [0, 0], "headingDeg": 90},
+        {"type": "t-55a", "at": [50, 0], "headingDeg": 90},
+        {"type": "t-55a", "at": [100, 0], "headingDeg": 90},
+        {"type": "t-72b", "at": [0, 70], "headingDeg": 90},
+        {"type": "t-72b", "at": [50, 70], "headingDeg": 90},
+        {"type": "t-72b", "at": [100, 70], "headingDeg": 90},
+        {"type": "kamaz-fuel", "at": [170, 30], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "depot",
+      "name": "Red supply depot in the west",
+      "side": "enemy",
+      "kind": "site",
+      "oneOf": [[-223689, 172406], [-183197, 149356]],
+      "units": [
+        {"type": "ammo-dump", "at": [0, 0], "headingDeg": 90},
+        {"type": "ammo-dump", "at": [120, 0], "headingDeg": 90},
+        {"type": "fuel-tank", "at": [0, 120], "headingDeg": 90},
+        {"type": "fuel-tank", "at": [120, 120], "headingDeg": 90},
+        {"type": "bunker", "at": [240, 60], "headingDeg": 90},
+        {"type": "ural-4320", "at": [-90, 40], "headingDeg": 90},
+        {"type": "ural-4320", "at": [-90, 80], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "tolicha",
+      "name": "Tolicha Peak mock airfield",
+      "side": "enemy",
+      "kind": "site",
+      "at": [-158900, 127000],
+      "units": [
+        {"type": "hangar", "at": [0, 0], "headingDeg": 70},
+        {"type": "hangar", "at": [120, 40], "headingDeg": 70},
+        {"type": "bunker", "at": [-180, -20], "headingDeg": 90},
+        {"type": "fuel-tank", "at": [250, 90], "headingDeg": 90},
+        {"type": "fuel-tank", "at": [300, 110], "headingDeg": 90},
+        {"type": "qra-mig23", "at": [-60, -110], "headingDeg": 70},
+        {"type": "qra-mig23", "at": [0, -95], "headingDeg": 70},
+        {"type": "qra-mig23", "at": [60, -80], "headingDeg": 70},
+        {"type": "parked-su25", "at": [130, -60], "headingDeg": 70},
+        {"type": "parked-su25", "at": [190, -40], "headingDeg": 70},
+        {"type": "zsu-23-4", "at": [-380, 120], "headingDeg": 90},
+        {"type": "zsu-23-4", "at": [480, -160], "headingDeg": 90}
+      ]
+    },
+    {
+      "id": "tolicha-sa8",
+      "name": "SA-8s at Tolicha Peak",
+      "side": "enemy",
+      "kind": "sam",
+      "fromHour": 264,
+      "at": [-157200, 128600],
+      "units": ["sa-8-telar", "sa-8-telar"]
+    },
+    {
+      "id": "hunters",
+      "name": "Red search party",
+      "side": "enemy",
+      "kind": "site",
+      "oneOf": [[-103457, 147001], [-67931, 164002], [-85716, 173410]],
+      "units": [
+        {"type": "btr-60pb", "at": [0, 0], "headingDeg": 90},
+        {"type": "btr-60pb", "at": [70, 40], "headingDeg": 90},
+        {"type": "ural-4320", "at": [140, 80], "headingDeg": 90},
+        {"type": "zsu-23-4", "at": [-80, -40], "headingDeg": 90}
+      ]
+    }
+  ],
+  "flights": [
+    {
+      "id": "learn",
+      "kind": "RECON",
+      "title": "Flight 1: Learn the range",
+      "summary": "Fly low through Student Gap to the mock airfield in Kawich Valley, photograph it and come home.",
+      "briefing": "Today nobody shoots. Get used to the heights: this desert stands a mile above the sea, and the jet feels it. Everybody goes out at fifteen thousand feet as far as Student Gap. That is where the war begins, and there you go down. Turn west past Rachel and run down Kawich Valley. You may fly at 100 feet: think of it as a bubble that nothing may touch, rock or jet. Keep to the side of a valley, because a wing that flashes over the flat middle of a dry lake can be seen from a long way off. Cross every ridge on a slant, roll over the top and pull down the far side, so that you show yourself for two seconds and not ten. Fly over the mock airfield and have a good look. One rule stands above all the others. South of Rachel is a box that crews call Dreamland. Nobody flies in there for any reason.",
+      "target": "kawich",
+      "targetName": "Kawich mock airfield",
+      "loadout": "clean",
+      "ip": [-103000, 149000],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500]],
+      "home": [[-84000, 172500, "Queen City Summit", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": [],
+      "fromHour": 12,
+      "untilHour": 17
+    },
+    {
+      "id": "time",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 2: On time",
+      "summary": "Bomb the practice target at Cedar Gate within ten seconds of the time in the plan.",
+      "briefing": "The whole of Red Flag runs on one clock. Forty aircraft go through the same valley, and the one who is half a minute late flies into somebody else's bombs. So today the clock is the enemy. Plan for 480 knots as far as the last corner and 540 from there to the target: nine miles a minute, which makes the sums easy. Your navigator reads out how early or late you are. Put the first bomb on Cedar Gate within ten seconds of the time over target. If you are early, do not slow down over the target area: take a wider corner on the way.",
+      "target": "cedar",
+      "loadout": "strike-bay",
+      "ip": [-87500, 178500],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500]],
+      "home": [[-60000, 176000, "Sand Spring Valley", 500], [3000, 153400, "Student Gap", 15000]],
+      "onTimeS": 10,
+      "transitAltFt": 500,
+      "with": ["wingman"],
+      "fromHour": 36,
+      "untilHour": 41
+    },
+    {
+      "id": "convoy",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 3: The convoy",
+      "summary": "Find the trucks on the valley road and stop them. The missile radars are switched on today.",
+      "briefing": "A convoy of real trucks stands somewhere on the valley roads, and two SA-8s travel with it. Their crews have been doing this for years. They fire little smoky rockets, so look for the trail. When the warning sounds, turn thirty degrees away, go down and drop chaff. Do not turn your belly to it. Then come back to your line. You carry six cluster bombs: fly low along the line of trucks and let them go in one pass. The crews who come round again to see what they hit are the ones in the debriefing film.",
+      "target": "convoy",
+      "loadout": "cluster-bay",
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500]],
+      "home": [[-84000, 172500, "Queen City Summit", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman"],
+      "fromHour": 60,
+      "untilHour": 65
+    },
+    {
+      "id": "aggressors",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 4: The aggressors",
+      "summary": "Get through the F-5s to the command post on Gold Flat, and get home again. You do not have to fight.",
+      "briefing": "From today the aggressors fly. They have small F-5s that you will not see until they want you to, and they fly them the way Soviet pilots are taught. At low level they do not find you on radar. They look for your shadow running over the sand, and for dust if you are really low. So fly on the dark side of the valley. If one gets behind you, go faster and lower: an F-5 cannot stay with a TSR-2 on the deck. And there is the trick that the Buccaneer crews brought here in 1977, when they had nothing else to shoot with. If a fighter sits close behind you, drop a retarded thousand-pounder in his face. The word on the radio is KNICKERS, and when your navigator shouts it he means now. You do not have to win a fight today. You have to bomb the command post and bring the jet back.",
+      "target": "post",
+      "loadout": "low-level",
+      "ip": [-131500, 148500],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500], [-84000, 172500, "Queen City Summit", 500]],
+      "home": [[-118000, 172000, "Cedar Pass", 500], [-60000, 176000, "Sand Spring Valley", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman"],
+      "fromHour": 84,
+      "untilHour": 89
+    },
+    {
+      "id": "silent",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 5: Silent strike",
+      "summary": "Put out the early warning radar without a word on the radio and with your own radar off.",
+      "briefing": "Red listens. Every word on the radio and every sweep of your radar tells them where you are, so today you use neither. Two jets, a mile or more apart, and nobody speaks. If one of you turns hard, that is the signal and the other turns too. A puff of smoke from an engine means: look at me. Leave the radar off, fly by the map and the valleys, and let your navigator call the turns. The target is the big early warning radar that feeds the fighters. It looks over the ridges, not through them: stay behind the rock until the last ten miles. When the warning receiver hears it, go lower. If you see an aggressor who has not seen you, leave him alone.",
+      "target": "ewr",
+      "loadout": "strike-bay",
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500]],
+      "home": [[-84000, 172500, "Queen City Summit", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman"],
+      "fromHour": 108,
+      "untilHour": 113
+    },
+    {
+      "id": "defences",
+      "kind": "SEAD",
+      "title": "Flight 6: Airfield defences",
+      "summary": "Two pairs from two sides at once: break the SA-6 battery that guards Tolicha Peak.",
+      "briefing": "Second week. The mock airfield at Tolicha Peak is ringed with missiles, and somebody has to open the door for the big day. Banshee goes in with you and fires at any radar that looks up. Limey 3 and 4 come from another side and bomb just behind you, so the missile crews have to look two ways. Keep to your time, or their bombs fall on you. You toss your thousand-pounders from three miles. Run in fast and low, pull up when the navigator calls it, let them go and roll away downhill. You never see the target and the target never gets a good look at you. Watch the climb afterwards. More crews are shot down leaving, when they think it is over, than going in.",
+      "target": "tolicha-sa6",
+      "loadout": "strike-full",
+      "ip": [-139500, 146500],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500], [-84000, 172500, "Queen City Summit", 500]],
+      "home": [[-118000, 172000, "Cedar Pass", 500], [-60000, 176000, "Sand Spring Valley", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman", "sead", "pair"],
+      "fromHour": 180,
+      "untilHour": 185
+    },
+    {
+      "id": "eagles",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 7: The rules change",
+      "summary": "Yesterday's escort flies for Red today: get to Kawich Valley past F-15s that look down.",
+      "briefing": "The exercise staff think that it has become too easy. From today F-15s fly with Red, and their radar sees down into the valleys. The Lightnings go in front of you to keep them busy, but there are not enough Lightnings. An F-15 loses you when you fly across his nose, not towards or away from him: put him on your wingtip and stay there. Put a ridge between you as soon as you can. The target is the mock airfield in Kawich Valley. Limey 3 and 4 cross it from another side right after you. Bomb and be gone.",
+      "target": "kawich",
+      "loadout": "low-level",
+      "ip": [-103000, 149000],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-20000, 178000, "Coal Valley", 500], [-67000, 186000, "Railroad Valley", 500]],
+      "home": [[-84000, 172500, "Queen City Summit", 500], [-60000, 176000, "Sand Spring Valley", 500], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman", "escort", "pair"],
+      "fromHour": 204,
+      "untilHour": 209
+    },
+    {
+      "id": "night",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 8: Night",
+      "summary": "On your own in the dark, with the terrain radar flying the jet, to the tanks on Cactus Flat.",
+      "briefing": "The Vulcans did this here in 1978, at a thousand feet by night, and the F-111 crews do it every year. Now the staff want to see how low a TSR-2 goes. You go alone, at night, at two hundred feet, with the terrain-following radar doing the flying. Trust it. Your eyes will tell you that the ridge is too close, and your eyes are wrong. The navigator watches where you really are, and if he has a doubt he says so and you climb. There are SA-8s in Kawich Valley, so go round by the north. The tanks on Cactus Flat are parked in two rows. The fighters are up, but at night they have to be very lucky. Some nights the missile crews come out of their vans just to watch the flame go by.",
+      "target": "tanks",
+      "loadout": "strike-bay",
+      "ip": [-122500, 178500],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-20000, 178000, "Coal Valley", 1000], [-85000, 196000, "Railroad Valley", 1000]],
+      "home": [[-122500, 182000, "Stone Cabin Valley", 1000], [-20000, 178000, "Coal Valley", 5000], [3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 1000,
+      "with": [],
+      "fromHour": 238,
+      "untilHour": 243
+    },
+    {
+      "id": "far",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 9: The long way round",
+      "summary": "High to the north, low to a depot in the far west, high again home. Watch the fuel.",
+      "briefing": "Red has put a supply depot where nobody can reach it at low level, so they think. Go out high round the north of the range, where the air is thin and the fuel lasts. Go down in front of Tonopah, before the fighters there see you, and hit the depot from the side they do not watch. Then up again as soon as you are clear. The sum is simple: every minute of reheat at low level costs you ten minutes on the way home. Nobody fills you up. In 1977 six Buccaneers flew one like this all the way to Utah. They were low for so long that the fuel ran short, and F-15s were waiting for them after the target. If the navigator says go home, go home. There is a long runway on the range south-east of Tonopah that is on nobody's chart. Land there only if you must. The people there are not friendly and they will not say why.",
+      "target": "depot",
+      "loadout": "strike-full",
+      "via": [[3000, 153400, "Student Gap", 20000], [-70000, 226000, "Hot Creek Valley, high", 25000], [-150000, 226000, "North of Tonopah, go down", 5000]],
+      "home": [[-205000, 92000, "Scotty's Castle, go up", 15000], [-120000, 20000, "Amargosa Desert", 25000]],
+      "transitAltFt": 25000,
+      "with": ["wingman"],
+      "fromHour": 252,
+      "untilHour": 257
+    },
+    {
+      "id": "everyone",
+      "kind": "GROUND-ATTACK",
+      "title": "Flight 10: Everyone goes",
+      "summary": "The last day: the whole of Blue against the mock Soviet airfield at Tolicha Peak. Home through Death Valley.",
+      "briefing": "This is what the two weeks were for. Everybody who can fly goes to Tolicha Peak: radar killers first, Lightnings above, allied jets on both sides, and you with the heavy bombs at the second in the plan. Everything that Red has will be up, and every missile crew is awake. Hit the airfield, turn left and keep going west. Limey 3 and 4 bomb from another side just after you. Nobody guards Death Valley. You drop off the edge of the mountains and the ground falls away to below the level of the sea. Fly down it as low as you like, all the way to Badwater, and turn for Nellis there. Eight Buccaneers went home that way in one formation, all of them below sea level. Keep your eyes open to the last mile. One of those crews slowed down to join the others, looked away for a moment and took a telephone wire with them at 37 feet. They were very lucky.",
+      "target": "tolicha",
+      "loadout": "strike-full",
+      "ip": [-139500, 146500],
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-62600, 158500, "Rachel, and keep north of it", 500], [-84000, 172500, "Queen City Summit", 500]],
+      "home": [
+        [-190000, 112000, "Sarcobatus Flat", 500],
+        [-204000, 72000, "Death Valley", 500],
+        [-186500, 44600, "Stovepipe Wells", 300],
+        [-165400, 26400, "Furnace Creek", 300],
+        [-158900, -8100, "Badwater", 300],
+        [-87000, -14600, "Pahrump", 5000]
+      ],
+      "onTimeS": 20,
+      "transitAltFt": 500,
+      "with": ["wingman", "sead", "escort", "pair"],
+      "fromHour": 276,
+      "untilHour": 281
+    },
+    {
+      "id": "rescue",
+      "kind": "GROUND-ATTACK",
+      "title": "Extra: cover the rescue",
+      "summary": "You were shot down, so this afternoon you are somebody's wingman on the other side of it: keep the search party away from a downed crew.",
+      "briefing": "Everybody who is shot down has lunch and then finds out what happens next. Two airmen sit under a bush out there with a radio, playing the crew who did not come back. A rescue helicopter is on its way to them, and so is a Red search party with guns. You go first. Find the search party and stop it. The gun is the one that matters to the helicopter, so start with that. This flight counts for none of your goals. It is here because one day it might be you under the bush. To leave it out, rest until tomorrow.",
+      "target": "hunters",
+      "loadout": "cas-maverick",
+      "via": [[3000, 153400, "Student Gap, go down", 15000], [-30000, 165000, "Coal Valley", 500]],
+      "home": [[3000, 153400, "Student Gap", 15000]],
+      "transitAltFt": 500,
+      "with": ["wingman"],
+      "when": "shot-down"
+    }
+  ],
+  "onlyFlights": true,
+  "jumpToFlights": true,
+  "goals": {
+    "win": [
+      {"text": "Fly eight of the ten flights", "flights": 8},
+      {"text": "Come home five times without being shot down", "survived": 5},
+      {"text": "Hit the target on six flights", "successes": 6},
+      {"text": "Stay to the last day", "hour": 282}
+    ],
+    "lose": [],
+    "won": "RED FLAG IS OVER, AND YOU DID WELL. Nine of your jets fly over Nellis in one diamond, as the Buccaneers did, and the detachment packs. The jets go home by way of Keflavík, and nobody knows yet how long they will stay there.",
+    "ended": "RED FLAG IS OVER. Not every goal was met, which is what the exercise is for: it is better to find out here. The jets go home by way of Keflavík, and nobody knows yet how long they will stay there."
+  }
+}

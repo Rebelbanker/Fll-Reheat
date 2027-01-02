@@ -1,0 +1,138 @@
+{
+  "$schema": "../../../../content/schemas/campaign-war.schema.json",
+  "kind": "exercise",
+  "sides": {
+    "enemy": {
+      "name": "Red",
+      "people": "Red force"
+    },
+    "own": {
+      "name": "Blue"
+    }
+  },
+  "landing": false,
+  "startsAtHour": 0,
+  "endsAtHour": 72,
+  "atTheEnd": "victory",
+  "fronts": [],
+  "airfields": {
+    "BIEG": {
+      "side": "enemy",
+      "stage": "fighter-ops"
+    }
+  },
+  "units": [
+    {
+      "id": "convoy",
+      "name": "Target convoy",
+      "side": "enemy",
+      "kind": "site",
+      "at": [
+        300000,
+        110000
+      ],
+      "units": [
+        {
+          "type": "ural-4320",
+          "at": [
+            0,
+            0
+          ]
+        },
+        {
+          "type": "ural-4320",
+          "at": [
+            40,
+            15
+          ]
+        },
+        {
+          "type": "ural-4320",
+          "at": [
+            80,
+            30
+          ]
+        },
+        {
+          "type": "zsu-23-4",
+          "at": [
+            120,
+            45
+          ]
+        }
+      ]
+    },
+    {
+      "id": "red-sam",
+      "name": "Red SA-8 site",
+      "side": "enemy",
+      "kind": "sam",
+      "at": [
+        330000,
+        120000
+      ],
+      "units": [
+        "sa-8-telar",
+        "sa-8-telar"
+      ]
+    }
+  ],
+  "flights": [
+    {
+      "id": "look",
+      "kind": "RECON",
+      "title": "Learn the range",
+      "summary": "Fly over the target convoy and come home.",
+      "briefing": "First day. Stay low, find the convoy, look at it and come home. Nobody shoots at you today.",
+      "target": "convoy"
+    },
+    {
+      "id": "convoy",
+      "kind": "GROUND-ATTACK",
+      "title": "Hit the convoy",
+      "summary": "Bomb the convoy before Red fighters find you.",
+      "briefing": "Same convoy as yesterday, but now with Red force in the air. One pass and go home.",
+      "target": "convoy",
+      "after": [
+        "look"
+      ]
+    },
+    {
+      "id": "airfield",
+      "kind": "AIRFIELD-STRIKE",
+      "title": "Everybody on the airfield",
+      "summary": "The last day: a strike on the Red airfield.",
+      "briefing": "All of Blue goes to the Red airfield together. Be on time.",
+      "target": "BIEG",
+      "after": [
+        "convoy"
+      ],
+      "fromHour": 24
+    }
+  ],
+  "onlyFlights": true,
+  "squadrons": [
+    {
+      "id": "617",
+      "name": "RAF No. 617 Squadron",
+      "base": "BIKF",
+      "note": "The detachment at Keflavík"
+    },
+    {
+      "id": "27",
+      "name": "RAF No. 27 Squadron",
+      "base": "BIAR",
+      "note": "Smaller, and in the north",
+      "airframes": 8
+    }
+  ],
+  "goals": {
+    "win": [
+      {
+        "text": "Fly all three flights",
+        "flights": "all"
+      }
+    ],
+    "won": "END OF THE EXERCISE. You flew every flight."
+  }
+}

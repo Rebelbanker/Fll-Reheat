@@ -26,6 +26,8 @@ export interface SynopticModel {
   /** High ground that shelters its lee side: centre and half-axes in theatre metres. */
   readonly highland: { x: number; y: number; ax: number; ay: number };
   readonly polarLows: readonly PolarLowEvent[];
+  /** How much of the cloud and rain of the Atlantic reaches this country, 0..1: a desert behind high mountains gets little. */
+  readonly moisture: number;
 }
 
 /** One low at one moment. `u` points the way it moves, `v` to the right of that. */
@@ -67,10 +69,12 @@ export interface SynopticSample {
 }
 
 export const ICELAND_HIGHLAND = { x: 200_000, y: 95_000, ax: 210_000, ay: 115_000 };
+/** The Sierra Nevada, west of the Nellis ranges: weather from the Pacific rains out on it. */
+export const SIERRA_HIGHLAND = { x: -330_000, y: 90_000, ax: 120_000, ay: 260_000 };
 export const NORWAY_HIGHLAND = { x: -150_000, y: 60_000, ax: 120_000, ay: 260_000 };
 
 export function makeSynopticModel(opts: {
-  seed: number; origin: GeoOrigin; meanTempC?: number; highland?: SynopticModel['highland']; polarLows?: readonly PolarLowEvent[];
+  seed: number; origin: GeoOrigin; meanTempC?: number; highland?: SynopticModel['highland']; polarLows?: readonly PolarLowEvent[]; moisture?: number;
 }): SynopticModel {
   return {
     seed: opts.seed | 0,
@@ -78,6 +82,7 @@ export function makeSynopticModel(opts: {
     meanTempC: opts.meanTempC ?? 0.5,
     highland: opts.highland ?? ICELAND_HIGHLAND,
     polarLows: opts.polarLows ?? [],
+    moisture: opts.moisture ?? 1,
   };
 }
 
@@ -393,7 +398,7 @@ export function sampleSynoptic(scene: SynopticScene, x: number, y: number): Syno
   const northerly = clamp(-wind.n / 14, -1, 1);
   let tempC = model.meanTempC + 2.1 - 4.2 * Math.tanh(y / 700_000) - 2.6 * smoothstep(100_000, 900_000, -x) * smoothstep(-200_000, 400_000, y)
     + 4.8 * warmAir - 2.6 * coldAir - 2.8 * northerly;
-  tempC = clamp(tempC, -16, 11);
+  tempC = clamp(tempC, -16, Math.max(11, model.meanTempC + 8));
 
   // Showers form where cold air runs over the open sea and the pressure is not high; highs dry the air out.
   const dry = smoothstep(1010, 1026, pressureHpa);
@@ -416,6 +421,11 @@ export function sampleSynoptic(scene: SynopticScene, x: number, y: number): Syno
     const wet = smoothstep(0.15, 0.9, -down) * force;
     cover = clamp(cover * (1 - 0.66 * lee) + wet * 0.2, 0, 1);
     precip = clamp(precip * (1 - 0.72 * lee) * (1 + 0.35 * wet) + wet * 0.12 * smoothstep(0.5, 0.8, cover), 0, 1);
+  }
+
+  if (model.moisture < 1) {
+    cover *= model.moisture;
+    precip *= model.moisture * smoothstep(0.35, 0.6, cover);
   }
 
   const layered = clamp(Math.max(sheet, warmAir * 0.9), 0, 1);

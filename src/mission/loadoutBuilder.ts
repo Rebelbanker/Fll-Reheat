@@ -6,9 +6,11 @@ import {
   dragCoefficient,
   maxRackCountFor,
   newEngine,
+  rcsAt,
   resolveLoadout,
   storeDragFactor,
   storesEffect,
+  ZERO_STORES_RCS,
   type AircraftSpec,
   type CarriedStore,
   type LoadoutSpec,
@@ -52,6 +54,16 @@ export interface LoadoutPerformanceSummary {
   cgLateralM: number;
   /** True when lateral asymmetry exceeds comfortable low-speed trim authority (|cg.y| > 0.08 m or |moment.y| > 2,200 kg·m). */
   asymmetricWarning: boolean;
+  /** Clean airframe nose-on X-band RCS (m2). */
+  cleanFrontalRcsM2: number;
+  /** Loaded nose-on X-band RCS (m2) including external weapons/racks. */
+  loadedFrontalRcsM2: number;
+  /** Loaded ventral/quartering-below X-band RCS (m2) seen by SAM radars. */
+  loadedVentralRcsM2: number;
+  /** Loaded broadside (az ~90 deg) X-band RCS (m2). */
+  loadedBeamRcsM2: number;
+  /** Fourth-root detection range multiplier relative to clean nose-on RCS. */
+  radarRangeFactor: number;
   /** Highest Mach sustainable on dry military power at 11,000 m, or null if subsonic only. */
   drySupercruiseMach: number | null;
   /** Highest Mach sustainable in full reheat at 11,000 m (capped by airframe machMax). */
@@ -279,6 +291,18 @@ export function evaluateLoadoutPerformance(
     }
   }
 
+  // Radar Cross Section (X-band aspect + external stores & racks; clean bay adds 0)
+  const radSig = spec.signatures?.radar;
+  const storesProf = effect.rcsProfile ?? ZERO_STORES_RCS;
+  const dirNose = { x: 1, y: 0, z: 0 };
+  const dirVentral = { x: 0.707, y: 0.383, z: 0.591 }; // ~36 deg below horizon, ~28 deg off nose (typical SAM engagement geometry)
+  const dirBeam = { x: 0, y: 1, z: 0 };
+  const cleanFrontalRcsM2 = radSig ? rcsAt(radSig, 'x', dirNose, { gearDown: 0, bayOpen: 0, storesM2: 0, storesProfile: ZERO_STORES_RCS }) : 5.0;
+  const loadedFrontalRcsM2 = radSig ? rcsAt(radSig, 'x', dirNose, { gearDown: 0, bayOpen: 0, storesM2: effect.rcsM2, storesProfile: storesProf }) : cleanFrontalRcsM2 + effect.rcsM2;
+  const loadedVentralRcsM2 = radSig ? rcsAt(radSig, 'x', dirVentral, { gearDown: 0, bayOpen: 0, storesM2: effect.rcsM2, storesProfile: storesProf }) : cleanFrontalRcsM2 + effect.rcsM2;
+  const loadedBeamRcsM2 = radSig ? rcsAt(radSig, 'x', dirBeam, { gearDown: 0, bayOpen: 0, storesM2: effect.rcsM2, storesProfile: storesProf }) : cleanFrontalRcsM2 + effect.rcsM2;
+  const radarRangeFactor = cleanFrontalRcsM2 > 0 ? Math.pow(loadedFrontalRcsM2 / cleanFrontalRcsM2, 0.25) : 1;
+
   return {
     effect,
     internalCount,
@@ -293,6 +317,11 @@ export function evaluateLoadoutPerformance(
     totalFuelKg,
     cgLateralM: cg.y,
     asymmetricWarning: Math.abs(cg.y) > 0.08 || Math.abs(effect.momentKgM.y) > 2200,
+    cleanFrontalRcsM2,
+    loadedFrontalRcsM2,
+    loadedVentralRcsM2,
+    loadedBeamRcsM2,
+    radarRangeFactor,
     drySupercruiseMach: dryMax >= 1.02 ? dryMax : null,
     maxDashMach: Math.max(wetMax, dryMax),
     depotShortfalls,

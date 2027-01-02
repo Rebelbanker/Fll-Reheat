@@ -62,6 +62,12 @@
     "armingS": 2.0,
     "proximityM": 10
   },
+  "labels": {"tag": "ALARM", "call": "ALARM", "hud": "ALARM"},
+  "side": "nato",
+  "supply": {"pool": "alarm", "label": "BAe ALARM", "order": 2, "start": 24, "warStock": 72, "airlift": {"cap": 32, "add": 8}, "lowAt": 6},
+  "employment": {"minRangeM": 2000, "maxRangeM": 93000},
+  "profile": {"antiRadiation": {"reacquireM": 8000, "loftBeyondM": 10000, "loftSlope": 0.14, "loftMaxAltM": 5200, "loiterS": 95, "loiterSpeedMs": 35, "loiterSinkMs": 22}},
+  "looks": {"model": "alarm.glb", "shape": "alarm", "motor": "medium"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "seeker.radar.maxRangeM"],
@@ -72,6 +78,7 @@
       "fields": ["class", "inServiceYear", "physical.carriageDragAreaM2", "physical.rcsM2", "physical.drawing", "carriage.*", "seeker.kind", "seeker.band", "seeker.fovDeg", "seeker.gimbalDeg", "seeker.trackRateDegS", "seeker.memoryS", "seeker.settleS", "seeker.acquireSnr", "seeker.loseSnr", "seeker.noiseDeg", "seeker.refRangeM", "seeker.radar.notchMs", "seeker.radar.clutterElevDeg", "motor.*", "aero.*", "guidance.*", "warhead.*", "fuze.*"],
       "status": "estimated",
       "note": "Passive RF homing seeker with 12 s emitter-shutdown memory, dual-stage motor, drag and fragmentation warhead estimated."
-    }
+    },
+    { "fields": ["supply.*", "employment.*", "profile.*"], "status": "estimated", "note": "Game figures: depot stocks, when the crews shoot and how the missile flies its run in. Moved here unchanged from the program code (2027-01)." }
   ]
 }

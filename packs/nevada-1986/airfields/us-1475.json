@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-1475",
+  "name": "Pakoon Springs Airstrip",
+  "referencePoint": {
+    "lat": 36.415872,
+    "lon": -113.964505,
+    "elevationM": 712.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "12/30",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 471,
+      "ends": [
+        {
+          "id": "12",
+          "lat": 36.417351,
+          "lon": -113.96639,
+          "xM": 95775.1,
+          "yM": 20640.9,
+          "elevationM": 718.0
+        },
+        {
+          "id": "30",
+          "lat": 36.414393,
+          "lon": -113.962621,
+          "xM": 96116.6,
+          "yM": 20316.4,
+          "elevationM": 707.5
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

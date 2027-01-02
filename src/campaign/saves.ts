@@ -1,6 +1,6 @@
 import { ensureCampaignAccounting, formatCampaignClockForState, withoutRoutePoints, type CampaignState } from './engine';
 import { refreshCampaignWeather } from './campaignWeather';
-import { theaterPackById } from './theaterPacks';
+import { isTheaterPackId } from './theaterPacks';
 
 // Campaign Save & Snapshot Manager for Operation Northern Watch (1986).
 // Supports three complementary persistence layers so progress never gets lost in a browser-based sim:
@@ -98,6 +98,9 @@ export function isValidCampaignState(v: unknown): v is CampaignState {
 
 /** Upgrade a legacy v3 CampaignState snapshot in-place to v4 defaults so old saved files remain loadable. */
 function normalizeCampaignState(raw: CampaignState): CampaignState {
+  if (raw.packId && !isTheaterPackId(raw.packId)) {
+    throw new Error(`This save is from the campaign "${raw.packId}", which the game does not have now. Add or switch on the mod it came with, and load it again.`);
+  }
   const c = cloneCampaignState(raw) as CampaignState & Record<string, unknown>;
   if ((c.version as number) !== 4) {
     c.version = 4;
@@ -130,8 +133,6 @@ function normalizeCampaignState(raw: CampaignState): CampaignState {
     }
   }
   if (!c.campaignTempo) c.campaignTempo = 'standard';
-  const pack = theaterPackById(c.packId);
-  if (c.packId) c.packId = pack.id;
   for (const af of c.airfields) {
     if (af.siegeAttackerFaction === undefined) af.siegeAttackerFaction = af.owner === 'contested' ? 'soviet' : null;
   }

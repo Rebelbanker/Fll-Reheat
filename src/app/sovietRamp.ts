@@ -1,5 +1,5 @@
 import {
-  AIRHEAD_TYPES, RampPlaces, TRANSPORT_TYPES, aircraftLabelOf, parkedTarget, spawnCampaignRampAircraft, stationAircraft,
+  AIRHEAD_TYPES, RampPlaces, airheadTypes, isGuest, TRANSPORT_TYPES, aircraftLabelOf, parkedTarget, spawnCampaignRampAircraft, stationAircraft,
   type CampaignState, type RampField, type RampSite, type SovietAirTypeId, type TheaterAtoPlan,
 } from '../campaign/engine';
 import { isClearOfAirfieldRunways } from '../campaign/atmospherePlan';
@@ -17,8 +17,9 @@ const REST_S = 90 * 60;
 /** A transport that has been unloaded flies home after this. */
 const UNLOAD_S = 40 * 60;
 
-const LIVES_HERE: ReadonlySet<string> = new Set(AIRHEAD_TYPES);
-const LANDS_HERE: ReadonlySet<string> = new Set([...AIRHEAD_TYPES, ...TRANSPORT_TYPES]);
+const AIRHEAD: ReadonlySet<string> = new Set(AIRHEAD_TYPES);
+const LIVES_HERE = { has: (id: string): boolean => AIRHEAD.has(id) || isGuest(id) };
+const LANDS_HERE = { has: (id: string): boolean => LIVES_HERE.has(id) || TRANSPORT_TYPES.includes(id) };
 
 type Pos = { x: number; y: number };
 
@@ -53,7 +54,7 @@ export class SovietRamp {
   sync(war: CampaignState, player: Pos | null): void {
     if (!war.hostilitiesOpen) return;
     const stationed = stationAircraft(war);
-    for (const id of AIRHEAD_TYPES) {
+    for (const id of airheadTypes(war)) {
       const wanted = [...stationed.values()].reduce((n, f) => n + (f[id] ?? 0), 0);
       const here = this.eng.strike.ground.filter((g) => g.qraAircraftId === id && g.type.faction === 'soviet');
       // Those shot down or bombed in this flight still count: the campaign books them at landing.

@@ -1,6 +1,9 @@
+import { registeredAircraftSpec } from '../aircraftRegistry';
 import { attitudeFromEuler } from '../attitude';
 import { DEG, clamp, type Quat, type Vec3 } from '../vec';
+import { bankedTurn } from './bankedTurn';
 import { isCivilShip, type GroundTarget } from './groundTargets';
+import { isSilentSam } from './samCatalog';
 import { NAVAL_RADAR_SPECS } from './navalRadar';
 import { avoidSamThreatRings, type SamThreatZone } from './samSite';
 
@@ -38,6 +41,8 @@ export interface AiSeadState {
   nextDecoyS?: number;
   breakSign?: 1 | -1;
   rtbHandedOff?: boolean;
+  /** Bank now (rad). */
+  rollRad?: number;
 }
 
 export interface AiSeadStepResult {
@@ -88,7 +93,7 @@ function findEmitter(
   let bestScore = Infinity;
   for (const g of ground) {
     if (g.destroyed || g.burning || g.withdrawing || g.type.faction === 'nato') continue;
-    if (g.type.id === 'sa-13-telar') continue;
+    if (isSilentSam(g.type.id)) continue;
     const valid = g.type.kind === 'radar'
       || g.type.kind === 'sam'
       || (g.type.kind === 'ship' && !isCivilShip(g) && Boolean(NAVAL_RADAR_SPECS[g.type.id]));
@@ -118,7 +123,13 @@ function resolveLockTarget(samLock: { uid: string; pos: Vec3 }, ground: Readonly
   return fcr ?? locked;
 }
 
+/** He counts as clear this far outside every known missile site's reach (estimated). */
+const SAM_CLEAR_M = 15_000;
+/** Cruising height above the ground on the way home, m. */
+const HOME_CRUISE_AGL_M = 6_000;
+
 function steerSeadFlight(
+  st: AiSeadState,
   pos: Vec3,
   vel: Vec3,
   goalXY: { x: number; y: number },
@@ -133,12 +144,11 @@ function steerSeadFlight(
   const wantHdg = Math.hypot(dx, dy) > 1 ? Math.atan2(dx, dy) : Math.atan2(vel.x, Math.max(1e-6, vel.y));
   const curSpd = Math.hypot(vel.x, vel.y);
   const curHdg = curSpd > 1 ? Math.atan2(vel.x, vel.y) : wantHdg;
-  const diff = wrapPi(wantHdg - curHdg);
+  const spec = registeredAircraftSpec('tsr2');
   const maxTurn = maxTurnDegS * DEG * dt;
-  const stepTurn = clamp(diff, -maxTurn, maxTurn);
-  const newHdg = wrapPi(curHdg + stepTurn);
-  const turnRate = dt > 1e-4 ? stepTurn / dt : 0;
-  const bankRad = clamp(Math.atan((Math.max(curSpd, targetSpeedMs) * turnRate) / 9.81), -38 * DEG, 38 * DEG);
+  const newHdg = wrapPi(spec
+    ? bankedTurn(st, spec, Math.max(curSpd, 60), pos.z, curHdg, wantHdg, maxTurnDegS, dt)
+    : curHdg + clamp(wrapPi(wantHdg - curHdg), -maxTurn, maxTurn));
 
   const ux = Math.sin(newHdg);
   const uy = Math.cos(newHdg);
@@ -149,7 +159,7 @@ function steerSeadFlight(
 
   const airSpd = Math.hypot(vel.x, vel.y, vel.z);
   const spd = airSpd > 5 ? airSpd + (targetSpeedMs - airSpd) * clamp(dt * 0.9, 0, 1) : targetSpeedMs;
-  const dz = clamp((goalZ - pos.z) * 0.75, -28, 32);
+  const dz = clamp(clamp((goalZ - pos.z) * 0.75, -28, 32), vel.z - 12 * dt, vel.z + 32 * dt);
   const hSpd = Math.sqrt(Math.max(225, spd * spd - dz * dz));
   const nextVel = { x: ux * hSpd, y: uy * hSpd, z: dz };
   const rawX = pos.x + nextVel.x * dt;
@@ -157,7 +167,7 @@ function steerSeadFlight(
   const floorZ = Math.max(0, groundAt(rawX, rawY)) + Math.min(200, clearanceM);
   const nextPos = { x: rawX, y: rawY, z: Math.max(floorZ, pos.z + nextVel.z * dt) };
   const pitchRad = Math.atan2(nextVel.z, hSpd);
-  return { pos: nextPos, vel: nextVel, q: attitudeFromEuler(newHdg, pitchRad, bankRad) };
+  return { pos: nextPos, vel: nextVel, q: attitudeFromEuler(newHdg, pitchRad, st.rollRad ?? 0) };
 }
 
 /** Step a physical AI SEAD aircraft launching real BAe ALARM anti-radiation missiles into the target SAM belt. */
@@ -200,7 +210,7 @@ export function stepAiSead(
     const toThreatHdg = Math.atan2(threatPos.x - pose.pos.x, threatPos.y - pose.pos.y);
     const evadeHdg = wrapPi(toThreatHdg + st.breakSign * (Math.PI * 0.55));
     const goalXY = { x: pose.pos.x + Math.sin(evadeHdg) * 6_000, y: pose.pos.y + Math.cos(evadeHdg) * 6_000 };
-    const res = steerSeadFlight(pose.pos, pose.vel, goalXY, 320, 155, ctx.groundAt, ctx.dt, 20);
+    const res = steerSeadFlight(st, pose.pos, pose.vel, goalXY, 320, 155, ctx.groundAt, ctx.dt, 20);
     st.nextDecoyS = Math.max(0, (st.nextDecoyS ?? 0) - ctx.dt);
     let dispenseDecoy: 'chaff' | 'flare' | null = null;
     if (st.nextDecoyS <= 0) {
@@ -227,7 +237,7 @@ export function stepAiSead(
       st.phase = 'engage';
       st.phaseTimeS = 0;
     } else {
-      const res = steerSeadFlight(pose.pos, pose.vel, st.targetPos, st.cruiseMs, st.ingressAglM, ctx.groundAt, ctx.dt);
+      const res = steerSeadFlight(st, pose.pos, pose.vel, st.targetPos, st.cruiseMs, st.ingressAglM, ctx.groundAt, ctx.dt);
       return { active: true, ...res, power: 0.88, reheat: 0 };
     }
   }
@@ -238,7 +248,7 @@ export function stepAiSead(
       ? spikeTarget
       : findEmitter(pose.pos, st, ctx.ground, ctx.isGroundSuppressed, ctx.activeArmTargetUids);
     const goalXY = cand ? { x: cand.pos.x, y: cand.pos.y } : st.targetPos;
-    const res = steerSeadFlight(pose.pos, pose.vel, goalXY, st.cruiseMs, st.ingressAglM, ctx.groundAt, ctx.dt);
+    const res = steerSeadFlight(st, pose.pos, pose.vel, goalXY, st.cruiseMs, st.ingressAglM, ctx.groundAt, ctx.dt);
 
     let launchAlarm: { targetUid: string; targetName: string } | undefined;
     let dispenseDecoy: 'chaff' | 'flare' | null = null;
@@ -295,12 +305,15 @@ export function stepAiSead(
     );
     homeGoalXY = { x: routed.x, y: routed.y };
   }
+  // Low and fast until he is clear of every missile site, then up to cruising height on dry power: reheat all the way home would empty the tanks.
+  const clear = (threats?.samZones ?? []).every((z) => Math.hypot(z.pos.x - pose.pos.x, z.pos.y - pose.pos.y) > z.maxRangeM + SAM_CLEAR_M);
+  const toHomeM = Math.hypot(st.homePos.x - pose.pos.x, st.homePos.y - pose.pos.y);
   const res = steerSeadFlight(
-    pose.pos,
+    st, pose.pos,
     pose.vel,
     homeGoalXY,
-    Math.max(st.cruiseMs * 1.15, 270),
-    260,
+    clear ? st.cruiseMs : Math.max(st.cruiseMs * 1.15, 270),
+    clear ? clamp((toHomeM - 20_000) * 0.08, 260, HOME_CRUISE_AGL_M) : 260,
     ctx.groundAt,
     ctx.dt,
   );
@@ -308,8 +321,8 @@ export function stepAiSead(
   return {
     active: true,
     ...res,
-    power: 1.0,
-    reheat: 0.35,
+    power: clear ? 0.8 : 1.0,
+    reheat: clear ? 0 : 0.35,
     ...(distHome <= 18_000 && !st.rtbHandedOff ? { arrivedHome: true } : {}),
   };
 }

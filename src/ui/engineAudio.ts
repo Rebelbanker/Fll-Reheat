@@ -1,4 +1,4 @@
-import type { Matrix4, Object3D } from 'three';
+import { Object3D, type Matrix4 } from 'three';
 import type { AircraftSpec } from '../sim';
 import { Flight } from '../vendor/aeronautic/core/index';
 import { EngineSound, resolveEngineSound, type EngineSoundParams } from '../vendor/aeronautic/engine-sound/index';
@@ -6,6 +6,7 @@ import { createEngineRun, runEngine } from '../vendor/aeronautic/engine-sound/ex
 import { createFanNoise, fanNoise } from '../vendor/aeronautic/engine-sound/noise/fanNoise';
 import { createJetNoise, jetNoise } from '../vendor/aeronautic/engine-sound/noise/jetNoise';
 import { EngineVoice } from '../vendor/aeronautic/engine-sound/voice/EngineVoice';
+import type { SoundMix } from './soundMix';
 
 // The player's engines, heard. Outside, the aeronautic library (src/vendor/aeronautic) works out the roar, the crackle of reheat, the shocks and the
 // fan from what each engine is doing, and sends them to the camera at the speed of sound: late, bent in pitch as the jet goes by, and with its sonic
@@ -13,10 +14,13 @@ import { EngineVoice } from '../vendor/aeronautic/engine-sound/voice/EngineVoice
 
 /** How loud the engines play, of what the library asks for. */
 const OUTSIDE_VOLUME = 1;
-/** And through the airframe. */
-const CABIN_VOLUME = 0.36;
+/** And through the airframe, before the helmet takes its share (soundMix.ts). Behind the crew and outrun by the jet, the engines come second to the air. */
+const CABIN_VOLUME = 0.42;
+const ALONG_VOLUME = 0.13;
 /** What full reheat adds. The library already gives it the deeper, crackling sound; close by, its loudness stops at what an ear can take. */
 const REHEAT_GAIN = 0.4;
+/** In the seat it is the one time the engines are heard over the air. */
+const REHEAT_IN_CABIN = 0.9;
 /** What the airframe lets through, hertz. */
 const CABIN_CUTOFF_HZ = 1100;
 /** The loudest the ear is given in the cabin, decibels, and how much closer quiet and loud are brought. */
@@ -69,20 +73,24 @@ export function engineFor(spec: AircraftSpec): EngineSoundParams {
 const gainOf = (db: number): number => (Number.isFinite(db) ? 10 ** (db / 20) : 0);
 
 export class EngineAudio {
+  private readonly ctx: BaseAudioContext;
   private readonly flight = new Flight();
   private readonly cabinFlight = new Flight();
   private readonly outside: EngineSound;
   private readonly nozzles: { on: boolean; throttle: unknown }[] = [];
   private readonly params: EngineSoundParams;
   private readonly cabinOut: GainNode;
+  /** The same in outside views that outrun the sound. */
+  private readonly alongOut: GainNode;
   private readonly outsideOut: GainNode;
   private readonly cabin: { voice: EngineVoice; run: ReturnType<typeof createEngineRun>; jet: ReturnType<typeof createJetNoise>; fan: ReturnType<typeof createFanNoise> }[] = [];
 
-  constructor(private readonly ctx: BaseAudioContext, out: AudioNode, spec: AircraftSpec, private readonly jet: Object3D, private readonly ears: { matrixWorld: Matrix4 }, onBoom: () => void) {
+  constructor(mix: SoundMix, spec: AircraftSpec, private readonly jet: Object3D, private readonly ears: { matrixWorld: Matrix4 }, onBoom: () => void) {
+    const ctx = this.ctx = mix.ctx;
     this.params = engineFor(spec);
     this.outsideOut = ctx.createGain();
     this.outsideOut.gain.value = 0;
-    this.outsideOut.connect(out);
+    this.outsideOut.connect(mix.own);
     const at = spec.visual?.exhaustM ?? [[-spec.geometry.lengthM / 2, 0, 0]];
     this.outside = new EngineSound({
       object: jet,
@@ -104,7 +112,10 @@ export class EngineAudio {
     soft.Q.value = -5;
     this.cabinOut = ctx.createGain();
     this.cabinOut.gain.value = 0;
-    soft.connect(this.cabinOut).connect(out);
+    this.alongOut = ctx.createGain();
+    this.alongOut.gain.value = 0;
+    soft.connect(this.cabinOut).connect(mix.cabin);
+    soft.connect(this.alongOut).connect(mix.own);
     for (let i = 0; i < Math.min(engines, 2); i++) {
       this.cabin.push({ voice: new EngineVoice(soft, this.params.fanBlades, i), run: createEngineRun(), jet: createJetNoise(), fan: createFanNoise() });
     }
@@ -140,10 +151,12 @@ export class EngineAudio {
     // Faster than sound, a camera that flies ahead of or beside the jet meets no sound at all. That is right, and dull: some of the airframe's stays.
     const silent = f.cameraAlong && this.outside.delaySeconds < 0;
     const lit = 1 + REHEAT_GAIN * e.reduce((most, s) => Math.max(most, s.reheat), 0);
-    const cabin = !run ? 0 : f.inCockpit ? CABIN_VOLUME : silent ? CABIN_VOLUME * 0.7 : 0;
+    const along = run && !f.inCockpit && silent ? ALONG_VOLUME * lit : 0;
+    const cabin = run && f.inCockpit ? CABIN_VOLUME * (1 + ((lit - 1) * REHEAT_IN_CABIN) / REHEAT_GAIN) : 0;
     this.outsideOut.gain.setTargetAtTime(run && !f.inCockpit ? OUTSIDE_VOLUME * lit : 0, now, 0.05);
-    this.cabinOut.gain.setTargetAtTime(cabin * lit, now, silent && !f.inCockpit ? 0.4 : 0.05);
-    if (cabin > 0) this.playCabin(e);
+    this.alongOut.gain.setTargetAtTime(along, now, along ? 0.4 : 0.05);
+    this.cabinOut.gain.setTargetAtTime(cabin, now, 0.05);
+    if (cabin + along > 0) this.playCabin(e);
   }
 
   private playCabin(engines: readonly { n: number; reheat: number }[]): void {
@@ -197,5 +210,84 @@ export class EngineAudio {
   /** For the check tools. */
   get state(): { decibels: number; delaySeconds: number } {
     return { decibels: this.outside.soundPressureDecibels, delaySeconds: this.outside.delaySeconds };
+  }
+}
+
+/** Another aircraft near the camera, in outside views. */
+export interface OtherJet {
+  id: string;
+  spec: AircraftSpec;
+  /** Where it is, and which way its nose points, in the picture's axes. */
+  pos: { x: number; y: number; z: number };
+  nose: { x: number; y: number; z: number };
+  speedMs: number;
+  power: number;
+  reheat: number;
+}
+
+/** Jets farther away than this are not worth a voice of their own, m. */
+const OTHERS_REACH_M = 6000;
+
+/** The one or two jets nearest the camera, heard with the same library as our own: late, bent in pitch, with their sonic booms. None in the cockpit. */
+export class OtherJets {
+  private readonly slots: { id: string; flight: Flight; at: Object3D; sound: EngineSound; nozzle: { on: boolean; throttle: unknown }; wet: boolean }[] = [];
+  private readonly out: GainNode;
+
+  constructor(private readonly mix: SoundMix, private readonly ears: { matrixWorld: Matrix4 }, private readonly onBoom: () => void, private readonly most = 2) {
+    this.out = mix.ctx.createGain();
+    this.out.connect(mix.own);
+  }
+
+  reset(): void {
+    for (const s of this.slots.splice(0)) s.sound.dispose();
+  }
+
+  update(jets: Iterable<OtherJet>, f: EngineAudioFrame): void {
+    if (f.inCockpit || !f.dt) {
+      if (f.inCockpit && this.slots.length) this.reset();
+      else for (const s of this.slots) s.sound.update(0);
+      return;
+    }
+    const m = this.ears.matrixWorld.elements;
+    const near: { jet: OtherJet; d: number }[] = [];
+    for (const jet of jets) {
+      const d = Math.hypot(jet.pos.x - m[12]!, jet.pos.y - m[13]!, jet.pos.z - m[14]!);
+      // One that has a voice keeps it until another is clearly nearer.
+      if (d < OTHERS_REACH_M) near.push({ jet, d: this.slots.some((s) => s.id === jet.id) ? d * 0.7 : d });
+    }
+    near.sort((a, b) => a.d - b.d).splice(this.most);
+    for (let i = this.slots.length - 1; i >= 0; i--) {
+      if (!near.some((n) => n.jet.id === this.slots[i]!.id)) this.slots.splice(i, 1)[0]!.sound.dispose();
+    }
+    for (const { jet } of near) {
+      const s = this.slots.find((x) => x.id === jet.id) ?? this.add(jet);
+      s.at.position.set(jet.pos.x, jet.pos.y, jet.pos.z);
+      s.at.lookAt(jet.pos.x - jet.nose.x, jet.pos.y - jet.nose.y, jet.pos.z - jet.nose.z);
+      s.at.updateMatrixWorld(true);
+      s.flight.set({ altitudeMeters: Math.max(jet.pos.y, 0), relativeHumidity: f.humidity, airspeedMetersPerSecond: jet.speedMs });
+      s.nozzle.on = jet.power > 0.02 || jet.reheat > 0.02;
+      s.nozzle.throttle = s.wet && jet.reheat > 0.05 ? 1 + 0.1 * Math.min(jet.reheat, 1) : Math.min(Math.max(jet.power, 0), 1);
+      s.sound.update(f.dt);
+    }
+  }
+
+  private add(jet: OtherJet): (typeof this.slots)[number] {
+    const { spec } = jet;
+    const flight = new Flight();
+    const at = new Object3D();
+    const sound = new EngineSound({
+      object: at,
+      flight,
+      listener: { context: this.mix.ctx, getInput: () => this.out, matrixWorld: this.ears.matrixWorld } as never,
+      volume: 1,
+      boom: { lengthMeters: spec.geometry.lengthM, crossSectionSquareMeters: 0.0085 * spec.geometry.lengthM ** 2, massKilograms: spec.mass.referenceMassKg, onBoom: this.onBoom },
+    });
+    // One voice for all its engines: as loud as they are together.
+    const one = engineFor(spec);
+    const n = Math.sqrt(Math.max(spec.propulsion.engineCount, 1));
+    const nozzle = sound.addNozzle({ at: [0, 0, spec.geometry.lengthM / 2], ...one, nozzleRadiusMeters: one.nozzleRadiusMeters * n, throttle: 0 });
+    const slot = { id: jet.id, flight, at, sound, nozzle, wet: spec.propulsion.reheatThrustSeaLevelN > spec.propulsion.dryThrustSeaLevelN * 1.05 };
+    this.slots.push(slot);
+    return slot;
   }
 }

@@ -17,6 +17,9 @@ export interface PlayerGunRuntime {
   firing: boolean;
   acc: number;
   readonly caliberMm: number;
+  /** How far either side of the middle the barrels are (m), and the full angle the shots scatter over (rad). */
+  readonly muzzleSideM: number;
+  readonly dispersionRad: number;
   readonly name: string;
   readonly muzzleMs: number;
   readonly stepS: number;
@@ -93,10 +96,10 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
     while (playerGun.acc >= stepS && playerGun.rounds > 0) {
       playerGun.acc -= stepS;
       playerGun.rounds = Math.max(0, playerGun.rounds - playerGun.roundsPerBurst);
-      const sideY = playerGun.caliberMm === 30 ? ((playerGun.rounds % 4 === 0 ? 1 : -1) * 0.48) : 0;
+      const sideY = (playerGun.rounds % 4 === 0 ? 1 : -1) * playerGun.muzzleSideM;
       const muzzleOff = qRotate(player.q, { x: 2.4, y: sideY, z: 1.05 });
       const muzzlePos = { x: player.pos.x + muzzleOff.x, y: player.pos.y + muzzleOff.y, z: player.pos.z + muzzleOff.z };
-      const disp = playerGun.caliberMm === 30 ? 0.007 : 0.009;
+      const disp = playerGun.dispersionRad;
       const dispY = (b.rng.next() - 0.5) * disp;
       const dispZ = (b.rng.next() - 0.5) * disp;
       const dirW = qRotate(player.q, normalize({ x: 1, y: dispY, z: dispZ }));
@@ -113,7 +116,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
 
   for (const t of targets) {
     const gun = t.data.gun;
-    if (!gun || !t.gun || !t.damage || t.fall || t.down) continue;
+    if (!gun || !t.gun || !t.damage || t.fall || t.down || t.calledDead) continue;
     const crew = t.damage.parts[gun.crewPart];
     const e = t.entity;
     const muzzle = muzzleWorld(gun, e.pos, e.q);
@@ -146,7 +149,7 @@ export function stepCombatGuns(ctx: StepCombatGunsContext): void {
         tryPick(PLAYER, now.pos, now.vel, b.entity(PLAYER)?.ecmDb ?? 0);
       }
       for (const other of targets) {
-        if (other.down || other.fall || other.team === t.team || other.damage?.destroyed) continue;
+        if (other.down || other.fall || other.calledDead || other.team === t.team || other.damage?.destroyed) continue;
         tryPick(other.id, other.entity.pos, other.entity.vel, other.entity.ecmDb ?? 0);
       }
       if (!losOk) {

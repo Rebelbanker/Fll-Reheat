@@ -6,6 +6,7 @@
 import { airfieldById } from '../data/airfields';
 import { flyableAircraft } from '../data/aircraft';
 import { CAMPAIGN_TEMPO_PRESETS, DIFFICULTY_PRESETS, type CampaignTempoId, type DifficultyId } from '../campaign/theater';
+import { DEFAULT_CAMPAIGN_ID, isTheaterPackId, theaterPackById } from '../campaign/theaterPacks';
 import type { TheaterPackId } from '../campaign/types';
 import { DEFAULT_TIME_OF_DAY_ID, timeOfDayPreset } from '../sim/timeOfDay';
 import { DEFAULT_SEASON_ID } from '../sim/season';
@@ -15,7 +16,7 @@ import {
   type RealismSettings,
 } from './realism';
 import {
-  GRAPHICS_TIER_HINTS, graphicsProfileToParams, normalizeGraphicsTier, resolveGraphicsProfile, sanitizeGraphicsOverrides,
+  graphicsProfileToParams, normalizeGraphicsTier, resolveGraphicsProfile, sanitizeGraphicsOverrides,
   type GraphicsOverrides, type GraphicsTier,
 } from './graphics';
 
@@ -59,8 +60,12 @@ export const inCampaign = (id: string): boolean => AIRCRAFT_CHOICES.some((a) => 
 export type StartMode = string;
 /** The airfield a flight starts from unless the choice says another (Keflavik). */
 export const DEFAULT_AIRFIELD = 'BIKF';
-export const DEFAULT_PACK_ID: TheaterPackId = 'iceland-1986';
-export const isTheaterPackId = (v: unknown): v is TheaterPackId => v === 'iceland-1986' || v === 'oslo-1986';
+export const DEFAULT_PACK_ID: TheaterPackId = DEFAULT_CAMPAIGN_ID;
+
+/** An airfield that only the scenery of another map knows, which may not have been loaded yet. */
+const isOutsideAirfield = (pack: unknown, id: string): boolean =>
+  isTheaterPackId(pack) && (theaterPackById(pack).airfieldIds?.test(id) ?? false);
+const isOutsideIceland = (pack: unknown): boolean => isTheaterPackId(pack) && !theaterPackById(pack).isIceland;
 export type FuelChoice = 'light' | 'standard' | 'full';
 export type GraphicsChoice = GraphicsTier;
 
@@ -90,7 +95,7 @@ export interface MissionChoice {
   loadout: string;
   /** Something to shoot at (W3): 'none', or a target id and its height in feet, 'tu-95@10000'. */
   target: string;
-  /** Optional campaign theater pack id ('iceland-1986' | 'oslo-1986'). */
+  /** The campaign, when it is not the default one: a folder name in content/campaigns/ or in a mod. */
   pack?: TheaterPackId;
   /** Optional Operation Northern Watch / sequel campaign sortie id (when launched from the Campaign tab). */
   campaign?: string;
@@ -256,19 +261,6 @@ export function fuelKgFor(choice: FuelChoice, mass: { fuelCapacityKg: number; de
 
 // ---- Graphics ----
 
-/**
- * The three graphics levels, as the game options they set. `balanced` sets nothing: it is the game's own default. A level only fills in options
- * the web address does not already name, so `?clouds=low` still works on top of any level.
- */
-export const GRAPHICS_PRESETS: Record<GraphicsChoice, Record<string, string>> = {
-  low: graphicsProfileToParams('low'),
-  medium: graphicsProfileToParams('medium'),
-  high: graphicsProfileToParams('high'),
-  ultra: graphicsProfileToParams('ultra'),
-};
-
-export const GRAPHICS_HINTS: Record<GraphicsChoice, string> = GRAPHICS_TIER_HINTS;
-
 export const FUEL_HINTS: Record<FuelChoice, string> = {
   light: 'About 5,200 kg. A quick take-off and a short flight.',
   standard: '10,150 kg, the weight the TSR-2 performance figures use.',
@@ -327,12 +319,12 @@ export function sanitizeChoice(raw: unknown, base: MissionChoice = defaultChoice
     else out.pack = r.pack;
   }
   const allowPackAirfield = (id: unknown): id is string =>
-    typeof id === 'string' && (Boolean(airfieldById(id)) || (out.pack === 'oslo-1986' && /^(EN|ES)[A-Z0-9]{2}$|^(no|se)-[a-z0-9-]+$/i.test(id)));
+    typeof id === 'string' && (Boolean(airfieldById(id)) || isOutsideAirfield(out.pack, id));
   if (typeof r.aircraft === 'string' && AIRCRAFT_CHOICES.some((a) => a.id === r.aircraft)) out.aircraft = r.aircraft;
   if (typeof r.weather === 'string' && WEATHER_PRESETS.some((w) => w.id === r.weather)) out.weather = r.weather;
   if (isStart(r.start)) out.start = r.start;
   if (allowPackAirfield(r.airfield)) out.airfield = r.airfield;
-  if (typeof r.place === 'string' && (placeById(r.place) || out.pack === 'oslo-1986')) out.place = r.place;
+  if (typeof r.place === 'string' && (placeById(r.place) || isOutsideIceland(out.pack))) out.place = r.place;
   if (typeof r.altitudeFt === 'number' && (START_ALTITUDES_FT as readonly number[]).includes(r.altitudeFt)) out.altitudeFt = r.altitudeFt;
   if (isFuel(r.fuel)) out.fuel = r.fuel;
   const gNorm = normalizeGraphicsTier(r.graphics);
@@ -375,11 +367,11 @@ export function choiceFromParams(params: URLSearchParams, base: MissionChoice = 
   const end = params.get('end');
   if (isRunwayEndId(end)) raw.start = end;
   const apt = params.get('apt');
-  if (apt && (airfieldById(apt) || (raw.pack === 'oslo-1986' && /^(EN|ES)[A-Z0-9]{2}$|^(no|se)-[a-z0-9-]+$/i.test(apt)))) raw.airfield = apt;
+  if (apt && (airfieldById(apt) || isOutsideAirfield(raw.pack, apt))) raw.airfield = apt;
   const at = params.get('at');
   if (at === 'ip') {
     raw.start = 'ip';
-  } else if (at && (placeById(at) || raw.pack === 'oslo-1986')) {
+  } else if (at && (placeById(at) || isOutsideIceland(raw.pack))) {
     raw.start = 'air';
     raw.place = at;
   }

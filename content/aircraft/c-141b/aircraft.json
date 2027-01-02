@@ -477,31 +477,31 @@
           ],
           "m2": [
             [
-              54,
-              70.2,
-              118.8,
-              190,
-              97.2,
-              64.8,
-              59.4
+              46.4,
+              59.9,
+              104.9,
+              133,
+              102.5,
+              56.9,
+              42.5
             ],
             [
-              60,
-              78,
-              132,
-              190,
-              108,
-              72,
-              66
+              21.6,
+              43,
+              144.5,
+              209.7,
+              138.9,
+              36.2,
+              12.9
             ],
             [
-              66,
-              85.8,
-              145.2,
-              190,
-              118.8,
-              79.2,
-              72.6
+              48.1,
+              61.2,
+              105.4,
+              133,
+              102.5,
+              56.9,
+              42.5
             ]
           ]
         },
@@ -523,31 +523,31 @@
           ],
           "m2": [
             [
-              54,
-              70.2,
-              118.8,
-              190,
-              97.2,
-              64.8,
-              59.4
+              46.8,
+              61.4,
+              109.5,
+              139.5,
+              107.4,
+              59.3,
+              44
             ],
             [
-              60,
-              78,
-              132,
-              190,
-              108,
-              72,
-              66
+              19.5,
+              42.8,
+              150.5,
+              219.9,
+              145.6,
+              37.4,
+              12.7
             ],
             [
-              66,
-              85.8,
-              145.2,
-              190,
-              118.8,
-              79.2,
-              72.6
+              48.3,
+              62.6,
+              110,
+              139.5,
+              107.4,
+              59.3,
+              44
             ]
           ]
         },
@@ -569,38 +569,46 @@
           ],
           "m2": [
             [
-              54,
-              70.2,
-              118.8,
-              190,
-              97.2,
-              64.8,
-              59.4
+              53.8,
+              75.4,
+              143.5,
+              185.4,
+              141.7,
+              75.5,
+              54.4
             ],
             [
-              60,
-              78,
-              132,
-              190,
-              108,
-              72,
-              66
+              12.8,
+              47.4,
+              198.2,
+              293.9,
+              193.4,
+              46.3,
+              12.1
             ],
             [
-              66,
-              85.8,
-              145.2,
-              190,
-              118.8,
-              79.2,
-              72.6
+              54.6,
+              76,
+              143.8,
+              185.4,
+              141.7,
+              75.5,
+              54.4
             ]
           ]
         }
       ],
       "gearDownM2": 15,
       "bayOpenM2": 0,
-      "flickerCorrelationDeg": 3
+      "flickerCorrelationDeg": 3,
+      "shaping": {
+        "intake": "straight-duct",
+        "leadingEdgeSweepDeg": 25,
+        "canopy": "framed-bomber",
+        "fins": "single",
+        "skin": "metal",
+        "rotors": "none"
+      }
     },
     "infrared": {
       "tailpipe": {
@@ -987,6 +995,9 @@
       ]
     ],
     "exhaustRadiusM": 0.55,
+    "engineSmoke": {
+      "gPerKg": 3
+    },
     "cockpitEyeM": [
       14.36,
       0,
@@ -1055,6 +1066,13 @@
       ],
       "status": "estimated",
       "note": "Modular SF2-style role, mission-doctrine, and procedural PBR visual silhouette metadata for 1986 Cold War theater operations."
+    },
+    {
+      "fields": [
+        "signatures.radar.*"
+      ],
+      "status": "estimated",
+      "note": "6-scatterer parametric multi-band RCS (tools/lab/rcs-bake.ts): straight-duct, 25 deg LE sweep, framed-bomber canopy, single tail, X/S/VHF tables."
     }
   ]
 }

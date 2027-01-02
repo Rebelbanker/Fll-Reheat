@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-3728",
+  "name": "Oxborrow Ranch Landing Field",
+  "referencePoint": {
+    "lat": 37.671067,
+    "lon": -114.458549,
+    "elevationM": 1400.3
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "08/26",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 628,
+      "ends": [
+        {
+          "id": "08",
+          "lat": 37.671049,
+          "lon": -114.462108,
+          "xM": 50485.7,
+          "yM": 159396.7,
+          "elevationM": 1394.3
+        },
+        {
+          "id": "26",
+          "lat": 37.671086,
+          "lon": -114.454991,
+          "xM": 51113.5,
+          "yM": 159404.6,
+          "elevationM": 1406.3
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

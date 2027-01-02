@@ -106,7 +106,9 @@ export function provenanceFor(spec: { provenance: ProvenanceEntry[] }, path: str
     for (const pattern of entry.fields) {
       let hit = false;
       let len = 0;
-      if (pattern.endsWith('.*')) {
+      if (pattern === '*') {
+        hit = true; // the whole file; any narrower entry wins
+      } else if (pattern.endsWith('.*')) {
         const stem = pattern.slice(0, -2);
         hit = target === stem || target.startsWith(stem + '.');
         len = stem.length;

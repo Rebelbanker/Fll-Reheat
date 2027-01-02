@@ -1,9 +1,7 @@
-import { runwayFrame, type BattleZone, type RouteWaypoint, type RunwaySpec } from '../sim';
+import { runwayFrame, type BattleZone, type RunwaySpec } from '../sim';
 import {
   frontPosition,
   isNatoInContactWithFront,
-  NORTH_ROUTE,
-  SOUTH_ROUTE,
   type AirfieldStatus,
   type AirheadStage,
   type CampaignState,
@@ -90,10 +88,6 @@ export interface CampaignAtmospherePlan {
   hostilitiesOpen: boolean;
   airbases: AirbaseAtmosphere[];
   battleZones: BattleZone[];
-  routes: {
-    north: ReadonlyArray<RouteWaypoint>;
-    south: ReadonlyArray<RouteWaypoint>;
-  };
 }
 
 /** Distance (m) from map point (x, y) to the nearest point on a runway strip (including 90 m overruns). */
@@ -761,7 +755,6 @@ export function buildCampaignAtmospherePlan(
     hostilitiesOpen: c.hostilitiesOpen,
     airbases,
     battleZones: buildCampaignBattleZones(c),
-    routes: { north: NORTH_ROUTE, south: SOUTH_ROUTE },
   };
 }
 
@@ -784,7 +777,6 @@ export function buildFreeFlightAtmospherePlan(
     hostilitiesOpen: false,
     airbases,
     battleZones: [],
-    routes: { north: NORTH_ROUTE, south: SOUTH_ROUTE },
   };
 }
 

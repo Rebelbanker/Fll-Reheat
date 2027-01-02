@@ -1,22 +1,26 @@
 import { joinParts } from './joinParts';
 import { SmokeColumns, type Fire } from './smokeColumns';
 import type { SmokeWind } from './smokeWind';
+import type { WreckFire, WreckFires } from './wreckFires';
 import { GunTracers, hasTracer } from './gunTracers';
 import { GROUND_LOD, chooseUnitTier, makeLowMesh, objectSizeM, pixelsAcross, type UnitLodTier } from './unitLod';
 import {
-  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type Object3D, Quaternion, RingGeometry, Vector3,
+  BoxGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, type Material, type MeshStandardMaterial, type Object3D, Quaternion, RingGeometry, Vector3,
 } from 'three';
 import type { BombInFlight, CombatEvent, FlakBurstEvent, GroundTarget, GroundTargetType, NavalProjectile, Strike, Vec3 } from '../sim';
 import { toThree } from './frames';
 import { makeBomb, type BombMesh } from './bombModel';
+import { cloneWeaponModel, openParts } from './weaponModels';
 import { PAVED_UP_M, drape, makeCrater, makeDrapedCrater } from './craterMesh';
 import { DamageView } from './damageView';
 import type { ExplosionPreset } from './explosionFx';
 import { makeDetailedGroundMesh } from './models/groundMeshes';
+import { loadUnitModel, makeUnitModel, type UnitModel, unitModelUnread } from './unitModels';
 import { makeDetailedShipMesh } from './models/shipMeshes';
 import { updateShipWakes } from './shipWake';
 import { SKY_LIGHT } from './sky';
 import { atmoUniforms, planetCurvatureDropM } from './tsl/atmosphereNodes';
+import { offsetUnits } from './depthDir';
 
 // What the bombing looks like (build W1): the things on the weapons range, bombs in flight, craters, and the fireballs and smoke. Everything here
 // only draws what src/sim/combat/strike.ts decides. Ground targets are boxes and a few simple shapes (they are not supposed to be pretty; they
@@ -43,11 +47,28 @@ const BLACK = mat('#111111');
 const CHAR = mat('#1b1a19');
 const ASPHALT = mat('#2d2f33');
 const SAND = mat('#9b8b63');
-const WHITE = new MeshBasicMaterial({ color: '#f1f1ea', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-const RED = new MeshBasicMaterial({ color: '#c9372c', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+const WHITE = new MeshBasicMaterial({ color: '#f1f1ea', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: offsetUnits(-2) });
+const RED = new MeshBasicMaterial({ color: '#c9372c', side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: offsetUnits(-3) });
 
 const HEADLAMP = new MeshBasicMaterial({ color: '#ffe9b8', toneMapped: false });
 const TAIL_LAMP = new MeshBasicMaterial({ color: '#ff2a1c', toneMapped: false });
+
+/** The same paint after a fire: nearly black, with the picture's detail still in it. One for each paint, shared by all that burn. */
+const burntPaint = new Map<Material, Material>();
+function burnt(paint: Material, ship: boolean): Material {
+  let b = burntPaint.get(paint);
+  if (!b) {
+    b = paint.clone();
+    // A ship is scorched, not burnt out: most of her steel is still painted as she goes down.
+    if (ship) (b as MeshStandardMaterial).color?.setRGB(0.4, 0.37, 0.35);
+    else (b as MeshStandardMaterial).color?.setRGB(0.16, 0.14, 0.13);
+    burntPaint.set(paint, b);
+  }
+  return b;
+}
+
+/** The Blender model of a ground vehicle, if it has one (ships have a way of their own). */
+const vehicleModel = (t: GroundTargetType): UnitModel | null => (t.kind === 'ship' ? null : makeUnitModel('targets', t.id));
 
 const box = (w: number, h: number, l: number, m: Material, x = 0, y = 0, z = 0): Mesh => {
   const b = new Mesh(new BoxGeometry(w, h, l), m);
@@ -74,6 +95,11 @@ function addDrivingLights(g: Group, t: GroundTargetType): Group {
 export function makeGroundTarget(t: GroundTargetType): Group {
   const ship = makeDetailedShipMesh(t);
   if (ship) return ship;
+  const model = vehicleModel(t);
+  if (model) {
+    model.show(1);
+    return model.group;
+  }
   const detailed = makeDetailedGroundMesh(t);
   if (detailed) return detailed;
   const [L, W, H] = t.sizeM;
@@ -186,6 +212,8 @@ interface TargetDraw {
   /** lodRoot's own parts (the full model), hidden while the merged low mesh shows. */
   fullParts: Object3D[];
   low: Mesh | null;
+  /** The Blender model, where this type has one: it picks its own version by size and turns its own aerial. */
+  model: UnitModel | null;
   sizeM: number;
   tier: UnitLodTier;
   hull: Object3D | null;
@@ -261,6 +289,8 @@ export class StrikeView {
   private readonly boom: DamageView;
 
   private columns: SmokeColumns | null = null;
+  /** Flames as pictures; null: glowing puffs. */
+  flames: WreckFires | null = null;
   private readonly fires: Fire[] = [];
   private laidAt = -1e9;
 
@@ -277,6 +307,20 @@ export class StrikeView {
   setSmokeWind(wind: SmokeWind, groundAt: (x: number, y: number) => number): void {
     this.columns = new SmokeColumns(MAX_COLUMNS, wind, groundAt);
     this.group.add(this.columns.mesh);
+  }
+
+  /** A fire on deck: it heels, trims and goes down with the hull. */
+  private deckFire(d: TargetDraw, gt: GroundTarget, heat: number, size: number): WreckFire {
+    const at = this.onShip(d, 'at_fire', 0, Math.max(8, gt.type.sizeM[2] * 0.36));
+    return { key: d.swellPhase, x: at.x, y: Math.max(at.y, d.group.position.y), z: at.z, size, heat };
+  }
+
+  /** A place on a ship's model (fire n, a funnel), moved with the hull; `plainH` above the middle for a ship without one. */
+  private onShip(d: TargetDraw, marker: string, n: number, plainH: number): Vector3 {
+    const places = d.model?.at(marker) ?? [];
+    const at = places.length > 0 ? this.tmp.copy(places[n % places.length]!.at) : this.tmp.set(0, plainH, 0);
+    if (d.hull) at.applyEuler(d.hull.rotation).add(d.hull.position);
+    return at.applyEuler(d.group.rotation).add(d.group.position);
   }
 
   /** The nearest fires get their columns; laid again twice a second, as the smoke of a new one still has to spread. */
@@ -322,9 +366,22 @@ export class StrikeView {
     for (const gt of strike.ground) if (!gt.bridge) this.addTarget(gt); // bridges: bridgeView.ts
   }
 
+  private turnedAt = 0;
+
   private addTarget(gt: GroundTarget): void {
-    const group = makeGroundTarget(gt.type);
-    joinParts(group);
+    if (unitModelUnread('targets', gt.type.id)) {
+      // Somebody who joins during the flight: the plain shape is drawn until the model has been read.
+      void loadUnitModel('targets', gt.type.id).then((file) => {
+        const d = this.targets.get(gt.uid);
+        if (!file || !d || d.model || d.dead) return;
+        this.group.remove(d.group);
+        this.addTarget(gt);
+      });
+    }
+    const vehicle = vehicleModel(gt.type);
+    const group = vehicle?.group ?? makeGroundTarget(gt.type);
+    const model = vehicle ?? (group.getObjectByName('ship-hull')?.userData.unitModel as UnitModel | undefined) ?? null;
+    if (!model) joinParts(group);
     toThree(gt.pos, group.position);
     group.rotation.y = -gt.headingRad;
     this.group.add(group);
@@ -339,9 +396,9 @@ export class StrikeView {
     const hull = group.getObjectByName('ship-hull') ?? null;
     const lodRoot = hull ?? group;
     const nightLights = group.getObjectByName('ship-night-lights') ?? (gt.roadTrack && gt.type.faction === 'soviet' && gt.type.id !== 'naval-infantry' ? addDrivingLights(group, gt.type) : null);
-    const fullParts = lodRoot.children.filter((o) => o !== nightLights && o !== wake);
+    const fullParts = model ? [] : lodRoot.children.filter((o) => o !== nightLights && o !== wake);
     const lodOn = gt.type.kind !== 'runway' && gt.type.kind !== 'marker';
-    const low = lodOn
+    const low = lodOn && !model
       ? makeLowMesh(`ground:${gt.type.id}`, lodRoot, (o) => o === nightLights || o === wake || Boolean(o.userData?.isWake) || Boolean(o.userData?.isNightLight))
       : null;
     if (low) lodRoot.add(low);
@@ -350,7 +407,8 @@ export class StrikeView {
       lodRoot,
       fullParts,
       low,
-      sizeM: lodOn ? objectSizeM(lodRoot) : 0,
+      model,
+      sizeM: model ? Math.max(...gt.type.sizeM) : lodOn ? objectSizeM(lodRoot) : 0,
       tier: 'full',
       hull,
       wake,
@@ -374,7 +432,7 @@ export class StrikeView {
     if (d.wake) d.wake.visible = false;
     if (d.nightLights) d.nightLights.visible = false;
     d.group.traverse((o) => {
-      if ((o as Mesh).isMesh && !o.userData?.isWake && !o.userData?.isNightLight && type.kind !== 'runway') (o as Mesh).material = CHAR;
+      if ((o as Mesh).isMesh && !o.userData?.isWake && !o.userData?.isNightLight && type.kind !== 'runway') (o as Mesh).material = d.model ? burnt((o as Mesh).material as Material, type.kind === 'ship') : CHAR;
     });
     if (type.kind === 'hangar') d.group.scale.set(1.05, 0.28, 1.05);
     else if (type.kind === 'bunker') d.group.scale.set(1, 0.7, 1);
@@ -386,7 +444,7 @@ export class StrikeView {
       d.hull.rotation.z = (d.tilt >= 0 ? 1 : -1) * 0.12;
       d.nextSteam = nowS + 0.15;
     } else {
-      d.group.scale.set(1, 0.6, 1);
+      d.group.scale.set(1, d.model ? 0.9 : 0.6, 1); // a model's wheels would turn oval
       d.group.rotation.z = d.tilt;
     }
   }
@@ -427,7 +485,7 @@ export class StrikeView {
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetUnits: offsetUnits(-2),
     });
     const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
     mesh.position.set(p.x, p.y + 0.28, p.z);
@@ -516,7 +574,7 @@ export class StrikeView {
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetUnits: offsetUnits(-2),
     });
     const mesh = new Mesh(new RingGeometry(2.5, 6.0, 28).rotateX(-Math.PI / 2), mat);
     mesh.position.set(p.x, p.y + 0.28, p.z);
@@ -531,8 +589,11 @@ export class StrikeView {
     this.lastCamZ = camZ;
     const st = this.strike;
     if (!st) return;
+    const turnS = Math.min(0.1, Math.max(0, nowS - this.turnedAt));
+    this.turnedAt = nowS;
     updateShipWakes(nowS);
     this.fires.length = 0;
+    const burning: WreckFire[] = [];
     // Prune any ground objects removed dynamically (e.g., scrambled QRA aircraft vacating the apron)
     const liveGround = new Set<string>(st.ground.map((g) => g.uid));
     for (const [uid, d] of this.targets) {
@@ -639,7 +700,7 @@ export class StrikeView {
         if (!gt.anchored && nowS >= d.nextSpray) {
           d.nextSpray = nowS + 0.55 + Math.random() * 0.65;
           const pos = d.group.position;
-          const bowDist = L * 0.47;
+          const bowDist = d.model?.at('at_stem')[0] ? -d.model.at('at_stem')[0]!.at.z : L * 0.47;
           const sinH = Math.sin(gt.headingRad);
           const cosH = Math.cos(gt.headingRad);
           const sideOff = (Math.random() < 0.5 ? -1 : 1) * (gt.type.sizeM[1] * 0.24);
@@ -670,6 +731,7 @@ export class StrikeView {
         }
       }
       // Animate live rotating ground, SAM, and shipboard Top Pair/Top Steer radar dishes (stops immediately when destroyed!)
+      if (!d.dead) d.model?.turn(turnS);
       if (!d.dead && d.spinners.length > 0) {
         for (const sp of d.spinners) {
           const spin = sp.userData.spinRadS as number;
@@ -704,7 +766,11 @@ export class StrikeView {
             heat, footM: large ? 4 : 2.8, ageS: age,
           });
         }
-        if (age < 44 && nowS >= d.nextSmoke) {
+        // Flames take hold in a few seconds. On a ship they ride down with the hull and the water puts them out; on land they die down as in ScarView.
+        const flame = Math.min(1, age / 3) * (isShip ? Math.min(1, (46 - age) / 16) : 1 - age / 5760);
+        if (this.flames && flame > 0) {
+          burning.push(isShip ? this.deckFire(d, gt, flame, 3) : { key: gt.pos.x * 7 + gt.pos.y, x: p.x, y: p.y, z: p.z, size: large ? 1.9 : 1, heat: flame });
+        } else if (!this.flames && age < 44 && nowS >= d.nextSmoke) {
           d.nextSmoke = nowS + 0.24;
           const big = gt.type.kind === 'hangar' || isShip ? 2.8 : 1;
           const spread = isShip ? Math.min(24, gt.type.sizeM[0] * 0.16) : 3;
@@ -714,6 +780,7 @@ export class StrikeView {
       // Live burning or heavily damaged crippled warship: continuous heavy black oil smoke, deck fires & occasional secondary pops!
       if (!d.dead && gt.type.kind === 'ship' && (gt.burning || gt.damage >= 0.35)) {
         const heavy = gt.burning || gt.damage >= 0.55;
+        if (heavy && this.flames) burning.push(this.deckFire(d, gt, 0.55 + 0.45 * Math.min(1, gt.damage), 3));
         if (nowS >= d.nextSmoke) {
           d.nextSmoke = nowS + (heavy ? 0.22 : 0.42);
           const p = d.group.position;
@@ -727,7 +794,7 @@ export class StrikeView {
             heavy ? 0.07 + Math.random() * 0.07 : 0.16 + Math.random() * 0.08,
             heavy ? 5 : 3.5,
           );
-          if (heavy) {
+          if (heavy && !this.flames) {
             this.fx.glow(
               this.tmp.set(p.x + (Math.random() - 0.5) * (spread * 0.6), p.y + deckH * 0.85, p.z + (Math.random() - 0.5) * (spread * 0.6)),
               nowS,
@@ -751,23 +818,25 @@ export class StrikeView {
       } else if (!d.dead && gt.type.kind === 'ship' && gt.type.id !== 'ship-kirov' && nowS >= d.nextSmoke) {
         // Iconic Soviet fossil-fuel warship bunker-oil funnel exhaust plumes while steaming (nuclear Kirov stays clean!).
         d.nextSmoke = nowS + 0.65 + Math.random() * 0.35;
-        const p = d.group.position;
-        const funnelH = Math.max(12, gt.type.sizeM[2] * 0.62);
+        const p = this.onShip(d, 'at_funnel', Math.floor(Math.random() * 4), Math.max(12, gt.type.sizeM[2] * 0.62));
         const shade = gt.type.id === 'ship-kiev' || gt.type.id === 'ship-sverdlov' || gt.type.id === 'ship-roro' ? 0.26 : 0.38;
-        this.fx.smoke(this.tmp.set(p.x + (Math.random() - 0.5) * 2, p.y + funnelH, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade, 2.5);
+        this.fx.smoke(p.set(p.x + (Math.random() - 0.5) * 2, p.y, p.z + (Math.random() - 0.5) * 2), nowS, 8.5, 7.5, shade, 2.5);
       }
     }
     this.layColumns(nowS);
+    this.flames?.set('now', burning);
     // Distance levels (build U1): full model up close, one merged mesh further out, nothing once it is under a pixel or two.
     // Hidden units stay in the simulation (radar, SAM fire, the ground war); only the drawing stops.
     if (cam) {
       for (const d of this.targets.values()) {
-        if (!d.low) continue;
+        if (!d.low && !d.model) continue;
         const distM = d.group.position.distanceTo(cam.pos);
-        d.tier = chooseUnitTier(d.tier, pixelsAcross(d.sizeM, distM, cam.pxScale), distM, d.sizeM, GROUND_LOD);
+        const px = pixelsAcross(d.sizeM, distM, cam.pxScale);
+        d.tier = chooseUnitTier(d.tier, px, distM, d.sizeM, GROUND_LOD);
+        d.model?.showAt(px);
         const full = d.tier === 'full';
         for (const p of d.fullParts) p.visible = full;
-        d.low.visible = d.tier === 'low';
+        if (d.low) d.low.visible = d.tier === 'low';
         d.group.visible = d.tier !== 'hidden';
       }
     }
@@ -778,9 +847,11 @@ export class StrikeView {
       let d = this.bombs.get(b.id);
       if (!d) {
         const ph = b.weapon.physical;
-        const m = makeBomb(ph.lengthM, ph.diameterM, b.weapon.class === 'bomb-retarded');
+        const retarded = b.weapon.class === 'bomb-retarded';
+        const file = cloneWeaponModel(b.weapon.id, undefined, ph.lengthM, !retarded); // a tail brake opens a moment later
+        const m: BombMesh = file ? { group: new Group().add(file), setTail: (o) => openParts(file, o > 0.3) } : makeBomb(ph.lengthM, ph.diameterM, retarded);
         this.group.add(m.group);
-        d = { group: m.group, bomb: m, retarded: b.weapon.class === 'bomb-retarded', deployS: b.weapon.aero?.retardDeployS ?? 0.4 };
+        d = { group: m.group, bomb: m, retarded, deployS: b.weapon.aero?.retardDeployS ?? 0.4 };
         this.bombs.set(b.id, d);
       }
       this.place(b, d, ahead);

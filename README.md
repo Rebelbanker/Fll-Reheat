@@ -2,7 +2,7 @@
 
 A freeware, open-source, browser-based modern sim of 1986 Cold War air combat with an RAF fast-jets "what if" theme — the **BAC TSR-2** entered RAF service, and the North Atlantic turned hot. It is built to take drop-in Strike Fighters 2 aircraft mods (see [`mods/README.md`](mods/README.md)).
 
-- **FAQ, modding & AI aircraft skills**: See [`FAQ.md`](FAQ.md) and [`mods/README.md`](mods/README.md) for using the built-in `add-aircraft` / `add-expansion-pack` skills, modular SF2-inspired aircraft files, variant sharing, and drop-in mods.
+- **FAQ, modding & AI aircraft skills**: See [`FAQ.md`](FAQ.md) and [`mods/README.md`](mods/README.md) for using the built-in `add-aircraft` / `add-campaign` skills, modular SF2-inspired aircraft files, variant sharing, and drop-in mods.
 - **Aircrew manual**: Open [`tsr2manual.html`](tsr2manual.html) for the interactive TSR-2 GR.4 manual (systems, switch-by-switch cockpit diagrams, and key caps).
 - **Full key map**: See [`CONTROLS.md`](CONTROLS.md) for all 153 commands, browser remaps, and notes.
 
@@ -63,7 +63,7 @@ Full 153-command layout: [`CONTROLS.md`](CONTROLS.md). Clickable cockpit control
 | `D`, `Shift+D`, `]` / `[` | Bomb bay doors, fuze (instant/delay), ripple count & interval |
 | `T` / `Q`, `E` / `Shift+Q` | Next / closest air target; next / closest ground target |
 | `PgUp` / `PgDn` / `Home` / `End` | Radar mode, range, target cycle, STT lock (`Del` unlocks, `Shift+End` off) |
-| `X`, `C`, `Z`, `Tab` | Flare, chaff, jammer, WSO / radio tasking menu |
+| `X`, `C`, `Z`, `Tab` | Flare, chaff, jammer, command menu (wingman, navigator, radar controller, tower) |
 | `1`–`3`, `4`–`7`, `L`, `Shift+V` | Cockpit views, chase / orbit / weapon / HUD-only, tower, target padlock |
 | `Shift+M`, `Shift+N`, `Shift+P`, `O` / `Shift+O` | In-flight theater map, skip ahead, pause, time compression (`x2–x8` / `x1`) |
 | `H`, `Esc` | Controls / Joystick mapper / Settings (pauses), end sortie / debrief |
@@ -77,7 +77,7 @@ See [`FAQ.md`](FAQ.md) for the full FAQ, SF2-inspired modular file table, and mo
 - **Drop-in mods & SF2 `.INI` imports**: Put a JSON mod (`basedOn` + overrides) or a *Strike Fighters 2* `Objects/Aircraft/<Name>/` folder into `mods/` and load it from the start screen's **Mods** button — no build required ([`mods/README.md`](mods/README.md)).
 - **Built-in AI workflow skills (`.agents/skills/`)**:
   - **Add or tune aircraft** ([`.agents/skills/add-aircraft/SKILL.md`](.agents/skills/add-aircraft/SKILL.md)): Ask your AI assistant *"Use `add-aircraft` to add `<aircraft>` from `content/reference/expansion-fighters.json`"* or *"Use `add-aircraft` to create an `<variant>` using `modules` / `basedOn`."* Zero engine `.ts` edits are required for Stage-1 AI/expansion aircraft.
-  - **Add theater expansion packs** ([`.agents/skills/add-expansion-pack/SKILL.md`](.agents/skills/add-expansion-pack/SKILL.md)): Plug in new theaters, `ScenarioPackageDoctrine` flight packages, and squadrons.
+  - **Make a campaign** ([`.agents/skills/add-campaign/SKILL.md`](.agents/skills/add-campaign/SKILL.md)): a folder of data with a date, forces and words, as a mod or for the game. Check it with `npx vite-node tools/lab/campaign-audit.ts <id or mods/folder>`.
   - **Verify visually** ([`.agents/skills/visual-qa/SKILL.md`](.agents/skills/visual-qa/SKILL.md)): Capture and inspect headless Chrome screenshots via `npm run visual-qa`.
 - **Audit flight performance & schemas**: Run `npx vite-node tools/lab/aircraft-audit.ts [id]` to check modular files, `provenance`, **ADR-004** countermeasures, **ADR-107** `"flyable"` rules, and flight-manual benchmarks (`SL Max`, `High M`, climb, sustained turn, range).
 

@@ -1,6 +1,6 @@
 import { Color, DataTexture, DataUtils, HalfFloatType, NearestFilter, RGBAFormat, Vector3, Vector4 } from 'three';
 import {
-  abs, acos, asin, cameraPosition, clamp, dot, exp, float, floor, Fn, If, int, length, max, min, mix, modelWorldMatrix, normalize, pow,
+  abs, acos, asin, cameraPosition, clamp, dot, exp, float, floor, Fn, If, int, length, max, mix, modelWorldMatrix, normalize, pow,
   smoothstep, sqrt, step, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import { ANCHOR_SUN_ELEVATION_DEG, fillSkyViewLut, SKY_LUT_H, SKY_LUT_W } from '../skyModel';

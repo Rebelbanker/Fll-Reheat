@@ -1,0 +1,131 @@
+{
+  "$schema": "../../../../content/schemas/campaign-war.schema.json",
+  "landing": false,
+  "startsAtHour": 0,
+  "endsAtHour": 144,
+  "fronts": [
+    {
+      "id": "coast",
+      "name": "South Coast Road",
+      "short": "Coast",
+      "long": "South Coast",
+      "road": "south",
+      "startPct": 70,
+      "enemy": "holds",
+      "base": "BIHN",
+      "ownTakes": [
+        "BIHN"
+      ]
+    }
+  ],
+  "airfields": {
+    "BIEG": {
+      "side": "enemy",
+      "stage": "fighter-ops"
+    },
+    "BIHN": {
+      "side": "enemy",
+      "stage": "supplying"
+    }
+  },
+  "units": [
+    {
+      "id": "guards",
+      "name": "Motor rifle regiment on the coast road",
+      "side": "enemy",
+      "kind": "column",
+      "front": "coast",
+      "units": [
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "t-80bv",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "bmp-2",
+        "btr-80",
+        "btr-80",
+        "btr-80",
+        "btr-80",
+        "zsu-23-4",
+        "zsu-23-4",
+        "sa-8-telar",
+        "sa-8-telar",
+        "spg-2s3",
+        "spg-2s3",
+        "spg-2s3",
+        "spg-2s3"
+      ]
+    },
+    {
+      "id": "marines",
+      "name": "US Marine brigade",
+      "side": "own",
+      "kind": "column",
+      "front": "coast",
+      "strength": 60,
+      "units": [
+        "lav-25",
+        "lav-25",
+        "lav-25",
+        "m113",
+        "m113",
+        "m109"
+      ]
+    },
+    {
+      "id": "hofn-sam",
+      "name": "SA-11 battery at Höfn",
+      "side": "enemy",
+      "kind": "sam",
+      "airfield": "BIHN",
+      "units": [
+        "sa-11-radar",
+        "sa-11-telar",
+        "sa-11-telar"
+      ]
+    },
+    {
+      "id": "second-brigade",
+      "name": "Canadian brigade",
+      "side": "own",
+      "kind": "column",
+      "front": "coast",
+      "fromHour": 36,
+      "strength": 25,
+      "units": [
+        "m113",
+        "m113",
+        "scorpion",
+        "scorpion"
+      ],
+      "news": "A Canadian brigade has joined the attack on the coast road."
+    }
+  ],
+  "goals": {
+    "win": [
+      {
+        "text": "Drive them back to Höfn",
+        "front": {
+          "id": "coast",
+          "atMost": 5
+        }
+      }
+    ],
+    "lose": [
+      {
+        "text": "The squadron has fewer than four aircraft left",
+        "airframesBelow": 4
+      }
+    ]
+  }
+}

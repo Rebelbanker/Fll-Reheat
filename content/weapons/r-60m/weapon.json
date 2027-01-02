@@ -11,7 +11,7 @@
     "spanM": 0.39,
     "carriageDragAreaM2": 0.022,
     "rcsM2": 0.03,
-    "drawing": "aim-9l"
+    "drawing": "sidewinder"
   },
   "carriage": {
     "stations": ["pylon", "wingtip"],
@@ -69,6 +69,9 @@
     "armingS": 0.45,
     "proximityM": 5.5
   },
+  "labels": {"tag": "R-60M", "call": "R-60M"},
+  "side": "soviet",
+  "looks": {"model": "r-60m.glb", "motor": "light-smoky"},
   "provenance": [
     {
       "fields": ["physical.massKg", "physical.lengthM", "physical.diameterM", "physical.spanM", "warhead.totalMassKg", "inServiceYear"],

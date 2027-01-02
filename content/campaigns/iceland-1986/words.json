@@ -1,0 +1,174 @@
+{
+  "homeName": "Keflavík",
+  "country": "Iceland",
+  "area": "Iceland",
+  "coverArea": "East Iceland",
+  "offshore": "east of Iceland",
+  "openWater": "the GIUK Gap",
+  "ridges": "Icelandic ridges",
+  "fleet": "Northern Fleet",
+  "bomberHome": "Kola",
+  "marines": "61st",
+  "landingUnit": "Soviet 37th LSD",
+  "supplyConvoy": "Murmansk Supply Convoy",
+  "gunfireGroup": "Murmansk Gunfire Group",
+  "northRoad": "Route 1",
+  "southRoad": "Route 1",
+  "beachRoad": "Hornafjörður Route 1",
+  "northAxis": "Northern Ring Road Axis",
+  "southAxis": "Southern Coast Axis",
+  "northPlace": "Egilsstaðir / North Axis",
+  "southPlace": "Hornafjörður / South Axis",
+  "theatre": "North Atlantic",
+  "welcome": "Fly the BAC TSR-2 GR.4 in a dynamic Cold War campaign defending Iceland against a Soviet Northern Fleet amphibious invasion, or pick Quick Start for free flight, or Quick Start · Combat for a single wartime sortie.",
+  "modeBlurb": "Dynamic Cold War campaign: 200 NM maritime recon, anti-ship strikes, Soviet landing on East Iceland, SEAD & ground war in the TSR-2.",
+  "pickerNote": "Default campaign · Atlantic GIUK defense",
+  "chartTitle": "ICELAND TACTICAL THEATER CHART · GIUK GAP",
+  "carrierTag": "CARRIER KIEV",
+  "opening": "SOSUS & maritime patrol plot a major Soviet Northern Fleet deployment ~200 NM east of Iceland. Intentions unconfirmed (SPRINGEX-86 exercise or invasion?). NATO has ZERO ground forces on Iceland; TSR-2 tasked for long-range Weapons Hold shadowing overflight.",
+  "reconSummary": "Long-range Weapons Hold overflight ~200 NM off Iceland to determine if the Soviet fleet is on exercise or preparing an invasion.",
+  "reconBriefing": "PEACETIME ROE — WEAPONS HOLD. Soviet Northern Fleet warships (Kiev, Kirov, Marshal Ustinov, Murmansk) and 37th Landing Ship Division LSTs are steaming west {nm} NM off East Iceland (~435 NM from Keflavík, no air-to-air tankers). NATO cannot yet confirm if this is exercise SPRINGEX-86 or an invasion. Soviet vessels hold fire — overfly the flagship visually to inspect their decks for loaded invasion armour, then RTB Keflavík (BIKF).",
+  "reconPriority": "Confirm Northern Fleet Intentions (200 NM)",
+  "peacetimeHeadline": "Peacetime 200 NM shadowing — Northern Fleet approaching Icelandic waters.",
+  "peacetimeForecast": "Peacetime shadowing: Soviet fleet 200 NM offshore; NATO has zero standing ground forces on Iceland.",
+  "peacetimeMilestone": "Soviet Northern Fleet steaming west at 200 NM — approaching 12 NM territorial waters limit in ~12h.",
+  "hot": "SCENARIO HOT — 12 NM BREACHED & EGILSSTAÐIR TAKEN! The Soviet Northern Fleet did NOT turn around at 12 NM and entered Icelandic waters while VDV troops seized Egilsstaðir (BIEG)! NATO scrambles TSR-2s at high tempo — ANTI-SHIP STRIKES AUTHORIZED! Anchored Soviet warships are projecting naval air cover and carrier Kiev is launching Yak-38M air support. NATO has ZERO ground forces on Iceland!",
+  "luckPictures": "Pictures from the early overflight warned SACLANT of loaded LST decks — high-tempo TSR-2 Sea Eagle scramble ready immediately, delaying the first beach offload wave by 3 hours!",
+  "luckNoPictures": "Without pictures of the loaded decks, NATO was caught on the back foot as the Northern Fleet crossed 12 NM and seized Egilsstaðir (BIEG) — Soviet beach landing craft are already forming up for offload!",
+  "fleetOffshore": "~{nm} NM E of Iceland (North Atlantic)",
+  "fleetAnchored": "Anchored ~{nm} NM off Hornafjörður (inside 12 NM)",
+  "fleetSeaward": "Seaward ~{nm} NM SE of Hornafjörður",
+  "carrierAirTitle": "TAKR Kiev Carrier Air Group",
+  "longRangeTitle": "Kola Long-Range Maritime Aviation (AV-MF)",
+  "longRangeStatus": "Operating from Kola Peninsula (~1,100 NM)",
+  "withdrawing": "withdrawing NE toward Kola",
+  "clearedTheater": "cleared the Iceland theater NE toward Murmansk",
+  "shipLeaves": "{hull} crippled & burning NE → Removed from active Icelandic waters.",
+  "reliefPort": "Reykjavík Port",
+  "reliefHere": "ON ISLAND",
+  "airlift": "TRANSATLANTIC",
+  "squalls": "North Atlantic squalls",
+  "barrierCap": "57th FIS Western GIUK Barrier CAP",
+  "approachCap": "Western approach defensive CAP",
+  "awacsTask": "Greenland-staged GIUK radar surveillance & fighter control",
+  "patrolArea": "East Iceland Sea Approaches",
+  "patrolSea": "GIUK",
+  "victoryPatrol": "Victory Patrol — GIUK Gap Maritime Sweep",
+  "capitalLost": "Soviet troops and armour captured Reykjavík (BIRK). Operation Last Watch ordered — take off from Keflavík and head West to Greenland!",
+  "counterOffensiveWon": "NATO COUNTER-OFFENSIVE VICTORY! The Marines have retaken Egilsstaðir (BIEG) and Hornafjörður (BIHN), and no more Soviet troops can land.",
+  "evacLog": "Cleared Keflavík westbound — feet wet over Denmark Strait bound for Greenland",
+  "evacFlash": "FEET WET WESTBOUND — COURSE SET FOR GREENLAND. GOODBYE ICELAND.",
+  "fleetLeaves": " The Northern Fleet is withdrawing northeast.",
+  "liberated": "EAST ICELAND LIBERATED",
+  "evacPriority": "Execute Operation Last Watch Evacuation",
+  "evacuateTo": "Greenland",
+  "evacHeadline": "REYKJAVÍK CAPTURED — Execute Operation Last Watch west to Greenland.",
+  "evacMissionTitle": "Operation Last Watch — Evacuation West to Greenland",
+  "evacDone": "Cleared Keflavík runway and turned West out to sea — course set for Greenland. Aircrew escaped safely as Iceland fell.",
+  "evacShort": "Evacuation sortie ended before clearing Icelandic airspace westbound.",
+  "evacDoneStory": "FEET WET WESTBOUND — GOODBYE ICELAND. Behind you, low cloud swallows Reykjanes and burning Reykjavík. Your airframe climbs out across the Denmark Strait toward Greenland to fight another day.",
+  "evacShortStory": "EVACUATION OF ICELAND. With Reykjavík in Soviet hands, NATO operations on Iceland have ceased.",
+  "evacDoneEvent": "Last RAF No. 617 Sqn detachment jet cleared BIKF westbound over the Denmark Strait toward Greenland.",
+  "groundNone": "NATO has NO ground forces on the island yet — high-tempo TSR-2 air strikes are the only force stopping the march on Reykjavík.",
+  "groundSome": "Emergency air-landed NATO Marines ({natoGround}) are holding blocking positions while your TSR-2s hammer Soviet armour and landing ships.",
+  "lastStandNone": "NATO still has ZERO ground forces blocking the Ring Road — every TSR-2 sortie stands directly between Soviet tanks and downtown Reykjavík!",
+  "lastStandSome": "Emergency air-landed NATO Marine blocking teams ({natoGround} strength) are fighting desperately on the outskirts of Reykjavík and urgently need close air interdiction.",
+  "noAirheads": "With Soviet airheads cratered, Kola tactical fighters (1,100 NM away) cannot reach Iceland — leaving only carrier Kiev Yak-38Ms and ground SAMs.",
+  "noAirheadsThreat": "No operational Soviet airheads on Iceland; Kola tactical fighters (1,100 NM away) are out of combat radius.",
+  "navaid": "TACAN KEF 51X",
+  "evacRoute": ["Feet-Wet Westbound — Denmark Strait (~10 NM West)", "Kulusuk / East Greenland (Ferry Destination)"],
+  "evacRouteNotes": ["Turn West (heading 225°–315°) out to sea — mission completes automatically once feet-wet westbound!", "One-way evacuation across the Denmark Strait (no tankers)."],
+  "evacThreat": [
+    "Reykjavík Captured — Soviet Forces Advancing on Reykjanes",
+    "Avoid flying east toward Reykjavík; climb out westbound over the Denmark Strait immediately after takeoff."
+  ],
+  "evacTips": [
+    "Start on Keflavík (BIKF) runway, retract gear promptly, climb through low cloud, and bank onto a WEST heading (225°–315°).",
+    "Stay westbound out over the Denmark Strait — once ~10 NM west of Keflavík over open sea, the evacuation completes automatically in-flight."
+  ],
+  "peacetimeThreat": [
+    "1986 Soviet Northern Fleet (PEACETIME / HOLD FIRE)",
+    "Kirov, Marshal Ustinov, Kiev, Kresta II, Sovremenny, Murmansk, Udaloy, Kashin, Krivak & 37th LSD landing ships/craft. Radars sweeping in SEARCH mode only — ships are NOT firing yet."
+  ],
+  "antiShipTips": [
+    "Drop to 200 ft (60 m) TFR at the IP: Kiev, Kresta II (SA-N-3), and Kashin (SA-N-1) have a 100 m min-alt floor — sea-skimming under-flies them!",
+    "Anchored Kirov & Marshal Ustinov (S-300F Fort, 25 m floor) and Sovremenny (SA-N-7, 18 m floor) shield the landing craft: switch on the jammer (Z) and fire 2+ Sea Eagle salvos to overwhelm AK-630 CIWS.",
+    "Sinking Alligator/Ropucha/Aist/Ondatra landing craft stops follow-on troops & tanks; sinking Kiev eliminates Yak-38M carrier air support!"
+  ],
+  "standingArmy": "NATO has no standing army on Iceland — every vehicle & platoon destroyed directly stalls the advance on Reykjavík!",
+  "eagles": "USAF 57th FIS F-15C Eagles — air patrol, arrived with NATO relief",
+  "awacsOn": "E-3A Sentry MAGIC 01 — on station from Greenland",
+  "awacsOff": "E-3A lost — Rockville ground radar (LOKI) only",
+  "chapters": {
+    "peacetime": {
+      "badge": "PEACETIME SHADOWING — WEAPONS HOLD",
+      "title": "Chapter I · 200 NM Offshore — Exercise or Invasion?",
+      "headline": "Soviet Northern Fleet armada detected ~200 NM east of Iceland — intentions unconfirmed.",
+      "text": [
+        "At 04:30Z, SOSUS arrays and GIUK maritime patrol plots detected a major Soviet Red Banner Northern Fleet task group steaming southwest out of the Norwegian Sea ~200 NM off Iceland’s east shore: heavy aviation cruiser Kiev, nuclear battlecruiser Kirov, missile cruiser Marshal Ustinov, gun cruiser Murmansk, and landing ships of the 37th Landing Ship Division.",
+        "Moscow announced a spring naval exercise (SPRINGEX-86), and Soviet warships are holding fire in strict peacetime posture. NATO has NO standing ground army on Iceland and NO air-to-air tankers on station — your {aircraft} has been tasked from Keflavík for a long-range (~435 NM one-way) photo overflight to inspect the landing ships’ decks and verify whether this is an exercise or an invasion.",
+        "ROE IS WEAPONS HOLD. Soviet vessels will NOT fire during this overflight. Fly visually overhead to photograph the flagship and loaded tank decks, then RTB Keflavík (or divert to a NATO-held eastern airfield if short on fuel)."
+      ]
+    },
+    "hot": {
+      "badge": "SCENARIO HOT — ANTI-SHIP AUTHORIZED",
+      "title": "Chapter II · 12 NM Breached & Egilsstaðir Taken!",
+      "headline": "Soviet fleet ignored the 12 NM limit & VDV seized Egilsstaðir (BIEG) — TSR-2 Anti-Ship strikes unlocked!",
+      "text": [
+        "The Soviet Northern Fleet DID NOT turn around at the 12 NM territorial waters boundary. Under low Atlantic cloud, Kirov, Marshal Ustinov, Sovremenny, and Krivak escorts pushed inside 12 NM and ANCHORED off East/SE Iceland to erect a dense naval SAM air-cover umbrella, while carrier Kiev took station seaward launching Yak-38M Forger air support — and 76th Guards VDV paratroopers seized Egilsstaðir (BIEG)!",
+        "With Egilsstaðir in Soviet hands, the scenario is HOT and NATO has switched Keflavík to HIGH-TEMPO operations. NATO has ZERO ground forces on Iceland: your TSR-2s are immediately authorized for Sea Eagle Anti-Ship strikes against the invasion fleet, plus OCA strikes on BIEG before VTA Il-76MD/An-22 airlifts finish staging MiGs onto the island!"
+      ]
+    },
+    "beaches": {
+      "badge": "HIGH-TEMPO SURGE — WEAPONS FREE",
+      "title": "Chapter III · Battle for the Beaches & Airheads",
+      "headline": "Anchored Soviet fleet inside 12 NM ({landingShips} landing craft left) while Soviet columns form up for Reykjavík.",
+      "text": [
+        "Inside the 12 NM line, anchored Soviet cruisers project a heavy SAM umbrella{carrierNote}. {landingNote}",
+        "Remember: if damaged or low on fuel (no tankers!), you can safely divert and land at any NATO-held airfield ({fields})."
+      ]
+    },
+    "march": {
+      "badge": "HIGH-TEMPO SURGE — WEAPONS FREE",
+      "title": "Chapter IV · Battle Along the Ring Road to Reykjavík",
+      "headline": "Invasion raging across Iceland ({front}% to Reykjavík; {ships} Soviet vessels afloat; NATO ground forces: {natoGround}).",
+      "text": ["Soviet troops and armour offloaded from landing craft and Egilsstaðir are driving relentlessly toward Reykjavík. {airheadNote}", "{groundNote}"]
+    },
+    "lastStand": {
+      "badge": "CRITICAL — REYKJAVÍK IN DANGER",
+      "title": "Chapter V · Last Stand Before Reykjavík",
+      "headline": "Soviet forces at {front}% — closing on Selfoss, Borgarnes & Hellisheiði Pass outside Reykjavík!",
+      "text": [
+        "The fate of Reykjavík hangs by a thread. Soviet mechanized columns and Naval Infantry are pushing through the final passes guarding the capital. If they enter Reykjavík (100%), Operation Last Watch evacuation West to Greenland will be triggered immediately.",
+        "{groundNote}"
+      ]
+    },
+    "victory": {
+      "badge": "OPERATION COMPLETE — VICTORY",
+      "title": "Epilogue · Reykjavík Saved & The GIUK Line Held",
+      "headline": "Soviet invasion shattered — the Northern Fleet is withdrawing northeast into the Norwegian Sea.",
+      "text": [
+        "After {days} days ({hours}h) and {sorties} high-tempo Keflavík combat sorties, the Soviet gamble for Iceland has collapsed. With their landing craft sunk ({shipsSunk} vessels destroyed), East Iceland airheads hammered ({fieldsClosed} cratered), and mechanized columns broken before reaching Reykjavík, Moscow has ordered the surviving Northern Fleet back toward Severomorsk.",
+        "Reykjavík (BIRK) and Keflavík (BIKF) remain firmly in NATO hands. SOSUS hydrophones across the GIUK Gap are online and the Atlantic bridge to Europe is secure. You may fly a victory sweep or reset the theater for a new campaign."
+      ]
+    },
+    "ceasefire": {
+      "badge": "CEASEFIRE — OPERATION SUSPENDED",
+      "title": "Epilogue · The Guns Stop",
+      "headline": "{reason}",
+      "text": [
+        "After {days} days and {sorties} sorties the fighting has stopped without a winner. Your squadron kept the Soviets out of the capital, but did not throw them off the island.",
+        "To win outright, sink the landing ships before they unload, break the columns on the ring road and keep the captured airfields cratered. You may fly a last patrol or start a new campaign."
+      ]
+    },
+    "defeat": {
+      "badge": "OPERATION LAST WATCH — EVACUATE TO GREENLAND",
+      "title": "Final Mission · Evacuation of Iceland",
+      "headline": "Reykjavík has been captured. Take off from Keflavík and head West out to sea toward Greenland.",
+      "text": [
+        "Despite {sorties} desperate high-tempo sorties from Keflavík, Soviet troops and armour broke through the Ring Road and entered Reykjavík (BIRK). With the capital fallen and Soviet vanguard units turning down the Reykjanes road toward Keflavík, SACLANT has executed Operation Last Watch.",
+        "Your {aircraft} is fuelled for a one-way ferry escape across the Denmark Strait to Kulusuk / East Greenland. Launch from the Keflavík runway, climb out, and turn WEST out to sea — once airborne and ~10 NM feet-wet westbound, the sortie concludes automatically."
+      ]
+    }
+  }
+}

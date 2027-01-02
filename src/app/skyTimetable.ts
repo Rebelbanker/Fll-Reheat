@@ -1,16 +1,16 @@
-import { sovietFightersUp, sovietAirLiveCounts, natoAirLiveCounts, liveCount, frontPosition, type CampaignState, type WarNews } from '../campaign/engine';
+import { flownInFlight, orderTarget, strikeForce, workingOrder, sovietAirLiveCounts, natoAirLiveCounts, type CampaignState, type WarNews } from '../campaign/engine';
 import {
-  Rng, createAiBaseTrafficState, registeredAircraftSpec, targetDataFromAircraft,
+  JOB_CAP, Rng, registeredAircraftSpec, targetDataFromAircraft,
   type AiFlightSpawn, type AircraftSpec, type CombatTarget, type Engagement,
 } from '../sim';
 import type { SovietRamp } from './sovietRamp';
 
 // The sky on a timetable (ADR-066). Flights do their job, go home and are followed by the next one, as long as the campaign has jets for it.
-// A new flight takes off from its runway, or comes in from far outside the player's radar. One more crew of the squadron flies a strike of
-// its own, and a pair of Backfires may go for the home runway.
+// A new flight takes off from its runway, or comes in from far outside the player's radar. Two more crews of the squadron fly a strike of
+// their own behind a pair of Lightnings, and a pair of Backfires may go for the home runway.
 
-/** How long a flight without a fuel gauge of its own stays (minutes). Types left out stay on station, or go round by themselves. */
-const STAY_MIN: Readonly<Record<string, number>> = { 'tu-22m3': 30, 'tu-16k': 50, 'su-25': 35, 'mi-24v': 45, tsr2: 45 };
+/** How long a flight's job takes (minutes). Types left out stay until they are out of weapons or low on fuel (ADR-133). */
+const STAY_MIN: Readonly<Record<string, number>> = { 'tu-22m3': 30, 'tu-16k': 50 };
 /** Minutes before the next flight takes the place of one that went home, or of one that was lost. */
 const NEXT_MIN = 10;
 const NEXT_AFTER_LOSS_MIN = 25;
@@ -19,8 +19,22 @@ const OUT_OF_SIGHT_M = 160_000;
 const COME_FROM_M = 150_000;
 /** More aircraft than this at once cost too much time per frame. */
 const MOST_IN_THE_AIR = 32;
-/** The jets the squadron keeps back: the player's and the wingman's. */
-const PLAYERS_JETS = 2;
+/** The Lightnings wait this far in front of the other crews' target, and take off this long after the order to go. */
+const ESCORT_SHORT_M = 20_000;
+const ESCORT_ALT_M = 6500;
+const ESCORT = 'Strike escort CAP';
+/** They let everything go by that is farther than this from the place they make for, or they would burn their fuel chasing it on the way. */
+const ESCORT_MINDS_M = 45_000;
+
+/** A fighter far from its place turns for home, so one on its way there is given a place this far ahead of it at a time. */
+const STEP_AHEAD_M = 40_000;
+
+/** A second pair of the player's formation comes in when he is this near the target: from another side, this far round, and a little farther out, so that their bombs fall after his. */
+const PAIR_FROM_M = 60_000;
+const PAIR_ROUND_RAD = (75 * Math.PI) / 180;
+const PAIR_LATER_M = 7_000;
+const PAIR_LOW_M = 150;
+const PAIR_TARGET_M = 1_500;
 
 const RAID_CHANCE = 0.12;
 /** The Backfires let go this far from the runway, and the missiles take this long. */
@@ -37,6 +51,9 @@ interface Slot {
   lost: boolean;
   goingHome: boolean;
   once: boolean;
+  told?: boolean;
+  /** Where a fighter is to wait, until it is near enough. */
+  station?: { x: number; y: number };
   home?: string;
 }
 
@@ -46,6 +63,8 @@ export interface SkyContext {
   player: { x: number; y: number };
   /** The flights the war as it stands would have up. */
   wanted: () => AiFlightSpawn[];
+  /** Two more jets attack the player's target with him. They keep away from `avoid`. */
+  pair?: { x: number; y: number; callsigns: readonly [string, string]; avoid: ReadonlyArray<{ x: number; y: number }>; groundAt: (x: number, y: number) => number };
 }
 
 export interface SkyReport {
@@ -59,7 +78,7 @@ export class SkyTimetable {
   private readonly rng: Rng;
   private readonly strikeAtS: number;
   private readonly raidAtS: number;
-  private strike: { slot: Slot; uids: Set<string>; told: boolean } | null = null;
+  private strike: { jets: Slot[]; escort: Slot[]; uids: Set<string>; ordered: Set<string>; told: boolean } | null = null;
   private raid: { slots: Slot[]; hitsAtS: number | null; told: boolean } | null = null;
 
   constructor(
@@ -93,9 +112,10 @@ export class SkyTimetable {
         s.lost = !t || !t.landed;
         continue;
       }
-      if (!s.goingHome && (ctx.timeS - s.sinceS > (STAY_MIN[s.type] ?? Infinity) * 60 || Boolean(t.cas?.rtbHandedOff))) this.sendHome(s, t);
+      if (!s.goingHome && (ctx.timeS - s.sinceS > (STAY_MIN[s.type] ?? Infinity) * 60 || Boolean(t.cas?.rtbHandedOff) || Boolean(t.tanks?.goingHome))) this.sendHome(s, t);
       if (s.goingHome) this.checkHome(s, t, ctx);
     }
+    for (const s of this.slots.values()) this.bringToStation(s);
     this.stepStrike(ctx, out);
     this.stepRaid(ctx, out);
     return out;
@@ -105,7 +125,14 @@ export class SkyTimetable {
   refill(ctx: SkyContext): void {
     const left = this.jetsLeft(ctx.war);
     let up = this.eng.targets.filter((t) => !t.landed && !t.down && !t.fall).length;
-    for (const f of ctx.wanted()) {
+    const wanted = ctx.wanted();
+    // A pair whose job is over goes home and lands.
+    const jobs = new Set(wanted.map(slotName));
+    for (const [name, s] of this.slots) {
+      const t = this.eng.target(s.id);
+      if (name.startsWith(JOB_CAP) && !jobs.has(name) && s.goneAtS === null && !s.goingHome && t) this.sendHome(s, t);
+    }
+    for (const f of wanted) {
       const name = slotName(f);
       const old = this.slots.get(name);
       if (f.escortPlayer || f.role.startsWith('Package') || up >= MOST_IN_THE_AIR) continue;
@@ -116,10 +143,26 @@ export class SkyTimetable {
       const t = this.launch(parked ? { ...f, rtbAirfieldId: parked.qraAirfieldId } : f, ctx);
       if (!t) continue;
       if (parked) this.ramp!.remove(parked);
-      this.enter(name, t, ctx.timeS);
+      this.toStation(this.enter(name, t, ctx.timeS), f);
       if (n !== undefined) left.set(f.data.id, n - 1);
       up++;
     }
+  }
+
+  private toStation(s: Slot, f: AiFlightSpawn): Slot {
+    s.station = { x: f.track.px, y: f.track.py };
+    this.bringToStation(s);
+    return s;
+  }
+
+  private bringToStation(s: Slot): void {
+    const t = s.station && s.goneAtS === null && !s.goingHome ? this.eng.target(s.id) : undefined;
+    if (!s.station || !t?.fighterAi || t.fighterAi.carrierTethered) return;
+    const { pos } = t.entity;
+    const d = Math.hypot(s.station.x - pos.x, s.station.y - pos.y);
+    const k = Math.min(1, STEP_AHEAD_M / Math.max(1, d));
+    t.fighterAi.homePos = { ...t.fighterAi.homePos, x: pos.x + (s.station.x - pos.x) * k, y: pos.y + (s.station.y - pos.y) * k };
+    if (k === 1) delete s.station;
   }
 
   /** Jets by type that are neither up, lost, nor just back from a flight. */
@@ -162,16 +205,8 @@ export class SkyTimetable {
   private sendHome(s: Slot, t: CombatTarget): void {
     s.goingHome = true;
     t.cas = null;
-    if (t.baseTraffic?.initialMode === 'arrival') return;
-    const ref = this.eng.runwayOf(s.home, t.team);
-    const field = ref && (s.type === 'tsr2' || s.type === 'su-25' || s.type === 'mi-24v') ? ref : null;
-    if (field) {
-      const [a, b] = field.runway.ends;
-      t.track = { ...t.track, px: (a.xM + b.xM) / 2, py: (a.yM + b.yM) / 2, legM: 8000 };
-      t.baseTraffic = createAiBaseTrafficState(field, t.data.id, { mode: 'arrival', turnaroundDurS: Infinity });
-    } else {
-      t.track = { ...t.track, px: t.entity.pos.x + (t.team === 'red' ? 600_000 : -600_000), py: t.entity.pos.y };
-    }
+    if (t.fighterAi) { t.fighterAi.leaving = 'passes'; return; }
+    if (!t.tanks?.goingHome) this.eng.flyHome(t);
   }
 
   /** Out of everybody's sight a flight that goes home is home, or gone from the map. */
@@ -183,48 +218,117 @@ export class SkyTimetable {
     else if (t.baseTraffic?.phase === 'turnaround') s.goneAtS = ctx.timeS;
   }
 
-  // ---- The other crew ----
+  // ---- The other crews ----
 
   private stepStrike(ctx: SkyContext, out: SkyReport): void {
     const c = ctx.war;
     if (!this.strike) {
-      if (ctx.timeS < this.strikeAtS || !otherCrewCanGo(c)) return;
-      const col = c.formations.filter((f) => f.faction === 'soviet' && f.kind === 'armour-column' && liveCount(f.units) > 0);
-      const front = c.fronts.find((f) => col.some((x) => x.frontId === f.id));
-      const spec = this.aircraft('tsr2');
-      const ref = this.eng.runwayOf(this.home.id, 'blue');
-      if (!front || !spec || !ref || this.slots.size === 0) return;
-      const at = frontPosition(front);
-      const crew = c.squadron.roster?.filter((p) => !p.isPlayer && p.status === 'active').at(-1);
-      const name = crew?.callsign ?? 'VULCAN 6';
-      const track = { px: at.x - 12_000, py: at.y, headingRad: Math.PI / 2, legM: 24_000, turnRadiusM: 4500, z: 700, right: true };
-      const t = this.eng.addTarget(targetDataFromAircraft(spec, 420, name), track, 0, 'blue', {
-        rtbAirfieldId: this.home.id, casRole: 'fixed-wing', baseOps: { airfieldId: ref.airfieldId, mode: 'departure', startDelayS: ctx.timeS + 10 },
-      });
-      const slot = this.enter(name, t, ctx.timeS);
-      slot.once = true;
-      this.strike = { slot, uids: new Set(), told: false };
-      out.news.push(news(c, `${name} is taking off for a strike on the ${front.id} road.`));
+      if (ctx.pair) this.startPair(ctx, ctx.pair, out);
+      else if (ctx.timeS >= this.strikeAtS) this.startStrike(ctx, out);
       return;
     }
-    const { slot, uids } = this.strike;
-    const t = this.eng.target(slot.id);
-    if (this.strike.told || !t) return;
-    if (slot.goneAtS !== null && slot.lost) {
-      this.strike.told = true;
-      out.news.push(news(c, `${slot.name} has been lost.`, true, t.entity.pos));
-      return;
+    const s = this.strike;
+    if (s.told) return;
+    let busy = 0;
+    for (const slot of s.jets) {
+      const t = this.eng.target(slot.id);
+      if (slot.goneAtS !== null && slot.lost) {
+        if (slot.told) continue;
+        slot.told = true;
+        out.news.push(news(c, `${slot.name} has been lost.`, true, t?.entity.pos));
+        continue;
+      }
+      if (slot.goneAtS !== null || !t) continue;
+      // Once it is on its way it no longer belongs to the traffic round the field.
+      if (t.baseTraffic?.phase === 'cruise' && !slot.goingHome) t.baseTraffic = null;
+      if (t.cas?.phase === 'search' && !t.baseTraffic && t.cas.passesLeft > 0) this.pointAt(t, s.ordered);
+      const aim = t.cas?.phase === 'attack-run' ? t.cas.targetUid : null;
+      if (aim) s.uids.add(aim);
+      if (!slot.goingHome && t.cas && t.cas.passesLeft <= 0) this.sendHome(slot, t);
+      if (!slot.goingHome || this.eng.strike.bombs.some((b) => b.ownerId === slot.id)) busy++;
     }
-    // Once it is on its way it no longer belongs to the traffic round the field.
-    if (t.baseTraffic?.phase === 'cruise' && !slot.goingHome) t.baseTraffic = null;
-    const aim = t.cas?.phase === 'attack-run' ? t.cas.targetUid : null;
-    if (aim) uids.add(aim);
-    if (((t.cas && t.cas.passesLeft <= 0) || slot.goingHome) && !this.eng.strike.bombs.some((b) => b.ownerId === slot.id)) {
-      this.strike.told = true;
-      const hit = this.eng.strike.ground.filter((g) => uids.has(g.uid) && g.destroyed).length;
-      out.news.push(news(c, `${slot.name} is off target${hit > 0 ? `, ${hit} vehicle${hit > 1 ? 's' : ''} destroyed` : ', no hits seen'}.`, false, t.entity.pos));
-      if (!slot.goingHome) this.sendHome(slot, t);
+    if (busy > 0) return;
+    s.told = true;
+    for (const e of s.escort) {
+      const t = this.eng.target(e.id);
+      if (t && e.goneAtS === null && !e.goingHome) this.sendHome(e, t);
     }
+    const back = s.jets.filter((j) => !j.lost);
+    if (back.length === 0) return;
+    const hit = this.eng.strike.ground.filter((g) => s.uids.has(g.uid) && g.destroyed).length;
+    out.news.push(news(c, `${back.map((j) => j.name).join(' and ')} ${back.length > 1 ? 'are' : 'is'} off target${hit > 0 ? `, ${hit} ${ctx.pair ? 'target' : 'vehicle'}${hit > 1 ? 's' : ''} destroyed` : ', no hits seen'}.`, false, this.eng.target(back[0]!.id)?.entity.pos));
+  }
+
+  private startStrike(ctx: SkyContext, out: SkyReport): void {
+    const c = ctx.war;
+    const order = workingOrder(c);
+    const goal = c.hostilitiesOpen && c.sovietsKnowTsr2 !== undefined && flownInFlight(order) ? orderTarget(c, order) : null;
+    const spec = this.aircraft('tsr2');
+    const ref = this.eng.runwayOf(this.home.id, 'blue');
+    const force = strikeForce(c, true);
+    if (!goal || !spec || !ref || force.crews.length === 0 || this.slots.size === 0) return;
+    const once = (name: string, t: CombatTarget): Slot => Object.assign(this.enter(name, t, ctx.timeS), { once: true });
+    const jets = force.crews.map(({ callsign }, i) => {
+      const track = { px: goal.x - 12_000 - i * 1500, py: goal.y - i * 1000, headingRad: Math.PI / 2, legM: 24_000, turnRadiusM: 4500, z: 700 + i * 120, right: true };
+      return once(callsign, this.eng.addTarget(targetDataFromAircraft(spec, 420, callsign), track, 0, 'blue', {
+        rtbAirfieldId: this.home.id, casRole: 'fixed-wing', baseOps: { airfieldId: ref.airfieldId, mode: 'departure', startDelayS: ctx.timeS + 10 + i * 40 },
+      }));
+    });
+    const escort: Slot[] = [];
+    const lightning = this.aircraft('lightning-f6');
+    if (force.escort >= 2 && lightning && (this.jetsLeft(c).get('lightning-f6') ?? 0) >= 2) {
+      const d = Math.max(1, Math.hypot(goal.x - this.home.x, goal.y - this.home.y));
+      const k = Math.max(0, d - ESCORT_SHORT_M) / d;
+      for (const i of [0, 1]) {
+        const name = `SABRE ${i + 1}`;
+        const track = {
+          px: this.home.x + (goal.x - this.home.x) * k - i * 900, py: this.home.y + (goal.y - this.home.y) * k - i * 700,
+          headingRad: Math.PI / 2, legM: 40_000, turnRadiusM: 5000, z: ESCORT_ALT_M + i * 150, right: true,
+        };
+        const f: AiFlightSpawn = { team: 'blue', role: i ? `${ESCORT} Wing` : ESCORT, data: targetDataFromAircraft(lightning, 420, name), track, s0: 0, weaponIdOverride: lightning.ai?.fighter?.campaignMissileWeaponId, rtbAirfieldId: this.home.id };
+        const t = this.launch(f, ctx);
+        if (t?.fighterAi) t.fighterAi.spec = { ...t.fighterAi.spec, gciAlertRadiusM: ESCORT_MINDS_M };
+        if (t) escort.push(this.toStation(once(name, t), f));
+      }
+    }
+    this.strike = { jets, escort, uids: new Set(), ordered: new Set(goal.units.map((u) => u.uid)), told: false };
+    const names = jets.map((j) => j.name).join(' and ');
+    out.news.push(news(c, `${names} ${jets.length > 1 ? 'are' : 'is'} taking off for a strike on ${goal.name}${escort.length > 0 ? ', with two Lightnings in front' : ''}.`));
+  }
+
+  /** The other half of the player's formation. They are put in far to his side, so nobody has to fly with him all the way, and a skip of the way out changes nothing. */
+  private startPair(ctx: SkyContext, at: NonNullable<SkyContext['pair']>, out: SkyReport): void {
+    const dx = ctx.player.x - at.x, dy = ctx.player.y - at.y, d = Math.hypot(dx, dy);
+    const spec = this.aircraft('tsr2');
+    if (d > PAIR_FROM_M || d < PAIR_LATER_M || !spec) return;
+    const from = [1, -1].map((side) => {
+      const way = Math.atan2(dx, dy) + side * PAIR_ROUND_RAD, r = d + PAIR_LATER_M;
+      const p = { x: at.x + Math.sin(way) * r, y: at.y + Math.cos(way) * r, way };
+      // How near their way in comes to a place nobody may fly over.
+      const clear = Math.min(Infinity, ...at.avoid.flatMap((a) => [0, 0.33, 0.67, 1].map((k) => Math.hypot(at.x + (p.x - at.x) * k - a.x, at.y + (p.y - at.y) * k - a.y))));
+      return { ...p, clear };
+    }).reduce((a, b) => (b.clear > a.clear ? b : a));
+    const ordered = new Set(this.eng.strike.ground.filter((g) => !g.destroyed && Math.hypot(g.pos.x - at.x, g.pos.y - at.y) < PAIR_TARGET_M).map((g) => g.uid));
+    const jets = at.callsigns.map((name, i) => {
+      const back = i * 1_200, x = from.x + Math.sin(from.way) * back, y = from.y + Math.cos(from.way) * back;
+      const z = Math.max(0, at.groundAt(x, y)) + PAIR_LOW_M + i * 40;
+      const track = { px: at.x, py: at.y, headingRad: from.way + Math.PI, legM: 24_000, turnRadiusM: 4500, z, right: true };
+      const t = this.eng.addTarget(targetDataFromAircraft(spec, 480, name), track, 0, 'blue', { rtbAirfieldId: this.home.id, casRole: 'fixed-wing' });
+      this.eng.moveTo(t, { x, y, z });
+      return Object.assign(this.enter(name, t, ctx.timeS), { once: true });
+    });
+    this.strike = { jets, escort: [], uids: new Set(), ordered, told: false };
+    const side = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round((((from.way / (2 * Math.PI)) % 1) + 1) * 8) % 8]!;
+    out.news.push(news(ctx.war, `${at.callsigns[0]} and ${at.callsigns[1]} run in from the ${side}, just behind your bombs.`));
+  }
+
+  /** They look for what they were ordered to hit before they take whatever is nearest. */
+  private pointAt(t: CombatTarget, ordered: ReadonlySet<string>): void {
+    const p = t.entity.pos;
+    const near = this.eng.strike.ground.filter((g) => !g.destroyed && ordered.has(g.uid) && Math.hypot(g.pos.x - p.x, g.pos.y - p.y) < 45_000);
+    if (near.length === 0) return;
+    const g = near.reduce((a, b) => (Math.hypot(a.pos.x - p.x, a.pos.y - p.y) <= Math.hypot(b.pos.x - p.x, b.pos.y - p.y) ? a : b));
+    Object.assign(t.cas!, { targetUid: g.uid, phase: 'ingress', phaseTimeS: 0, attackHeadingRad: Math.atan2(g.pos.x - p.x, g.pos.y - p.y) });
   }
 
   // ---- The Backfires ----
@@ -275,14 +379,8 @@ export class SkyTimetable {
   }
 }
 
-/** Two pairs can share a callsign, so the job is part of the place on the timetable. */
-export const slotName = (f: Pick<AiFlightSpawn, 'data' | 'role'>): string => `${f.data.name}|${f.role}`;
+/** Two pairs can share a callsign, so the job is part of the place on the timetable; a pair that covers something is known by that alone. */
+export const slotName = (f: Pick<AiFlightSpawn, 'data' | 'role'>): string => (f.role.startsWith(JOB_CAP) ? f.role : `${f.data.name}|${f.role}`);
 
 const news = (c: CampaignState, text: string, big = false, at?: { x: number; y: number }): WarNews =>
   ({ hour: c.elapsedHours, text, ...(big ? { big } : {}), ...(at ? { x: Math.round(at.x), y: Math.round(at.y) } : {}) });
-
-/** The same rule as the dice in the war clock: no Soviet fighters over the coast, and a jet and a crew to spare. */
-function otherCrewCanGo(c: CampaignState): boolean {
-  return c.hostilitiesOpen && c.sovietsKnowTsr2 !== undefined && !sovietFightersUp(c) && c.squadron.airframesAvailable > PLAYERS_JETS
-    && (c.squadron.roster?.filter((p) => !p.isPlayer && p.status === 'active').length ?? 0) >= 2;
-}

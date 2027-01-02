@@ -166,8 +166,9 @@ ${p.shot('toss', 'Toss bombing: the countdown to the pull-up.')}
 <h3>What he tells you</h3>
 <p>The order comes first, then the reason. When he says nothing, there is nothing you need to do.</p>
 <table class="facts"><thead><tr><th>He says</th><th>It means</th></tr></thead><tbody>
-<tr><td>"Come right, heading 085"</td><td>The way to the next point, with miles and minutes. After the attack: the way home.</td></tr>
-<tr><td>"One minute, next turn right 30 degrees"</td><td>A corner of your route is near. At "turn now" he sets the next point himself. This is for a route you follow with ${K('W')}.</td></tr>
+<tr><td>"Come right, heading 085, 480 knots, up to 15,000 feet. 46 miles, 6 minutes"</td><td>The next leg of the route you planned in the briefing. The speed is what your speed display should show. On a strike it brings you over the target on time.</td></tr>
+<tr><td>"We're 30 seconds late. Push it up to 510 knots"</td><td>Change speed to be over the target on time.</td></tr>
+<tr><td>"One minute, next turn right 30 degrees"</td><td>A corner of your route is near. At "turn now" he sets the next point himself. ${K('W')} picks another point if you want to go a different way.</td></tr>
 <tr><td>"SA-6 ahead, 20 miles. Come right 30 degrees"</td><td>A known missile site is on your way, and this turn goes round it.</td></tr>
 <tr><td>"SA-6 locked on. Get low"</td><td>A missile radar follows you. Low, or behind a hill, it loses you.</td></tr>
 <tr><td>"Spike"</td><td>A fighter's radar is locked on to you.</td></tr>
@@ -178,8 +179,18 @@ ${p.shot('toss', 'Toss bombing: the countdown to the pull-up.')}
 <tr><td>"Contrail, 2 o'clock high, 40 miles"</td><td>He sees the white trail of an enemy aircraft, long before the aircraft itself. Your wingman calls them too, and what any NATO crew sees goes on your map. Enemy pilots use trails the same way.</td></tr>
 <tr><td>"We're leaving a trail. Go below 24,000 feet to lose it"</td><td>Your own trail shows the enemy where you are. The weather briefing gives the heights where trails form.</td></tr>
 <tr><td>"Bingo fuel"</td><td>Go home now. He works it out from the distance home and what is in the tanks.</td></tr></tbody></table>
+<p>Only one voice speaks at a time. A missile warning cuts everybody else off, a call that comes too late is dropped, and other people's radio traffic is heard only when it is quiet.</p>
 <p>He also counts the chaff and flares, says when the last weapon has gone and looks at the three green gear lights before you land.</p>
-<p>${K('Tab')} opens his menu: targets, radar, orders for your wingman, and the radio to the radar controller. ${K('Shift+C')} points him at what you are looking at. ${K('Shift+N')} skips the quiet part of a flight: on the way out you come back about 40 nautical miles or more from the target, outside the reach of the missiles there, at 200 ft with terrain following on.</p>` },
+<h3 id="s-menu">Giving orders: the command menu</h3>
+<p>${K('Tab')}, then a number for who, then a number for what. So ${K('Tab')} ${K('1')} ${K('1')} sends your wingman at your target. ${K('0')} goes back and ${K('Tab')} closes it. You can click the lines too. On a stick, push the thumb hat up or down to pick a line, right to choose it and left to go back.</p>
+<table class="facts"><tbody><tr><th scope="row">1 Wingman</th><td>Attack my target, cover me, rejoin, fly the route and attack, go home.</td></tr>
+<tr><th scope="row">2 Navigator</th><td>Say heading and speed, next ground target, nearest missile site, lock the nearest fighter, what the radar looks for, report systems.</td></tr>
+<tr><th scope="row">3 Radar controller</th><td>Nearest enemy, the whole picture, who is my target, the way home, stop routine calls.</td></tr>
+<tr><th scope="row">4 Tower</th><td>Request landing, wind and runway.</td></tr>
+<tr><th scope="row">5 Radio silence</th><td>On or off.</td></tr><tr><th scope="row">6 Voices</th><td>All, essential only, or off.</td></tr></tbody></table>
+<h3 id="s-silence">Radio silence</h3>
+<p>Once the war has started, strike and reconnaissance flights go out in radio silence. You hear your navigator, and nobody else unless a fighter comes for you, one of ours is hit or lost, or troops ask you for help. You can still call anyone and get an answer. When you are off the target your wingman checks in once, and the radio comes back when you are clear of the enemy or near home. ${K('Tab')} ${K('5')} switches it by hand.</p>
+<p>${K('Shift+C')} points him at what you are looking at. ${K('Shift+N')} skips the quiet part of a flight: on the way out you come back about 40 nautical miles or more from the target, outside the reach of the missiles there, at 200 ft with terrain following on.</p>` },
 
   { id: 'damage', title: 'When you are hit', html: (p) => `
 <p>Look at the warning panel, right of the main panel. Listen to the navigator. Most things can be lived with.</p>
@@ -216,6 +227,9 @@ ${[['FIRE', 'r'], ['RWR LOCK', 'r'], ['TFR OFF', 'a'], ['L ENGINE', 'r'], ['R EN
 <li>Choose "Set up step by step" and move each lever as asked. A stick without a twist grip or pedals: choose Skip for the rudder.</li>
 <li>Press a button on the stick. Its line lights up; pick what it should do.</li></ol>
 <p>Dead zone is how far the stick can move before anything happens: raise it if the aircraft wanders with your hand off the stick. "Soft around the centre" makes small movements gentler. The thumb hat looks around. Your choices are remembered in this browser.</p>
+<h3 id="s-hotasx">Thrustmaster T.Flight HOTAS X</h3>
+<p>The game knows this one and sets it up by itself. Put the small switch on the base to PC before you plug it in, and leave the stick and throttle in the middle while you do. Press the HOME button until its light is red: the rocker on the throttle then works the rudder, as twisting the stick does.</p>
+<table class="list"><thead><tr><th>Button</th><th>Does</th><th>With button 10 held</th></tr></thead><tbody><tr><td>1 (trigger)</td><td>Gun</td><td>Gun</td></tr><tr><td>2</td><td>Drop or fire the chosen weapon</td><td>Same</td></tr><tr><td>3</td><td>Next ground target</td><td>Attack mode (master mode)</td></tr><tr><td>4</td><td>Next air target</td><td>Ask the navigator</td></tr><tr><td>5</td><td>Next air-to-ground weapon</td><td>Next air-to-air weapon</td></tr><tr><td>6</td><td>Landing gear</td><td>Parking brake</td></tr><tr><td>7</td><td>Flaps up a step</td><td>Head-up display night picture</td></tr><tr><td>8</td><td>Flaps down a step</td><td>Brake parachute</td></tr><tr><td>9</td><td>Flare and chaff</td><td>Put out a fire</td></tr><tr><td>10</td><td>Airbrakes, on letting go</td><td>Hold this for the second set</td></tr><tr><td>11 (SE)</td><td>Cockpit view</td><td>Keep the target in sight</td></tr><tr><td>12 (ST)</td><td>Pause</td><td>Command menu</td></tr></tbody></table>
 <h3 id="s-limits">How hard you can pull</h3>
 <p>The aircraft starts to shake as you near the stall. A little shaking is fine; heavy shaking means ease off. Ice on the wings brings it on earlier.</p>
 <p>On the keyboard the flight computer is guarded: pull and roll as you like, she will not spin. On a joystick you get the full envelope: a little more pull, but if you roll or use the rudder while pulling hard, the nose slices sideways and she spins. A straight pull only makes her sink.</p>

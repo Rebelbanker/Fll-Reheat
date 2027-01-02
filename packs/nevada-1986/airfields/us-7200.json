@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-7200",
+  "name": "Tolicha Peak mock airfield (Eastman)",
+  "referencePoint": {
+    "lat": 37.362314,
+    "lon": -116.829326,
+    "elevationM": 1612.2
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "07/25",
+      "widthM": 55,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 2271,
+      "ends": [
+        {
+          "id": "07",
+          "lat": 37.361016,
+          "lon": -116.842041,
+          "xM": -160146.8,
+          "yM": 126343.2,
+          "elevationM": 1606.0
+        },
+        {
+          "id": "25",
+          "lat": 37.363611,
+          "lon": -116.816611,
+          "xM": -157888.8,
+          "yM": 126589.0,
+          "elevationM": 1618.4
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "US-5454",
+  "name": "Lida Airport",
+  "referencePoint": {
+    "lat": 37.456654,
+    "lon": -117.506859,
+    "elevationM": 1923.8
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "10/28",
+      "widthM": 18,
+      "surface": "gravel",
+      "lit": false,
+      "lengthM": 759,
+      "ends": [
+        {
+          "id": "10",
+          "lat": 37.457931,
+          "lon": -117.510839,
+          "xM": -219103.8,
+          "yM": 138419.1,
+          "elevationM": 1949.7
+        },
+        {
+          "id": "28",
+          "lat": 37.455377,
+          "lon": -117.502879,
+          "xM": -218407.1,
+          "yM": 138117.6,
+          "elevationM": 1897.8
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

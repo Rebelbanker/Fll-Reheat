@@ -29,7 +29,7 @@ import type { WorldTrees } from '../render/worldTrees';
 import { SUN_DIRECTION } from '../render/sky';
 import {
   attitudeFromEuler, bomberStatus, routeAdvanceBearing, trailAirAt, trailBands,
-  type Battlespace, type ContrailField, type ControlInput, type Engagement, type RouteWaypoint, type Simulation, type TerrainFollower, type Vec3,
+  type Battlespace, type ContrailField, type ControlInput, type Engagement, type Jumper, type RouteSet, type Simulation, type TerrainFollower, type Vec3,
 } from '../sim';
 import { clockText } from '../sim/timeOfDay';
 import type { SceneryLevel } from '../world/scenery';
@@ -75,7 +75,7 @@ export interface DebugBridgeContext {
   getTraffic: () => SkyTimetable | null;
   getRamp: () => SovietRamp | null;
   getSortieLog: () => SortieLog;
-  roadRoutes: { north: ReadonlyArray<RouteWaypoint>; south: ReadonlyArray<RouteWaypoint> };
+  roadRoutes: RouteSet;
   smokeWind: SmokeWind;
   applyLiveGraphics: (tier: GraphicsTier) => void;
   groundAt: (x: number, y: number) => number;
@@ -108,6 +108,7 @@ export interface DebugBridgeContext {
   groundHaze: boolean;
   loadedWorld: LoadedWorld | null;
   blast: (x: number, y: number, z: number, radiusM: number, water: boolean, onGround: boolean) => void;
+  crews: () => ReadonlyArray<Jumper>;
 }
 
 /** Install the `window.__sf2` inspection and automation handle and return it. */
@@ -136,6 +137,8 @@ export function installDebugBridge(ctx: DebugBridgeContext) {
     tod: () => ({ hour: ctx.getTodHour(), clock: clockText(ctx.getTodHour()), sunElevationDeg: Math.asin(SUN_DIRECTION.y) * (180 / Math.PI), post: post !== null }),
     /** Sets off an explosion (map east, north, height above sea; radius in metres), for tools. */
     blast: ctx.blast,
+    /** Everybody who has left an aircraft, the player's crew first (for tools). */
+    crews: ctx.crews,
     ready: false,
     get frames() { return ctx.getFrames(); },
     buildId: ctx.buildId,
@@ -180,8 +183,8 @@ export function installDebugBridge(ctx: DebugBridgeContext) {
     war: () => ({ live: ctx.getLiveWar(), traffic: ctx.getTraffic(), ramp: ctx.getRamp(), log: ctx.getSortieLog() }),
     /** `n` places along the road nearest to here, `gapM` apart, with the compass heading of the road. */
     scarRoad: (x: number, y: number, n: number, gapM: number) => {
-      const near = [...ctx.roadRoutes.north, ...ctx.roadRoutes.south].reduce((a, b) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b));
-      const route = ctx.roadRoutes.north.includes(near) ? ctx.roadRoutes.north : ctx.roadRoutes.south;
+      const near = Object.values(ctx.roadRoutes).flat().reduce((a, b) => (Math.hypot(a.x - x, a.y - y) <= Math.hypot(b.x - x, b.y - y) ? a : b));
+      const route = Object.values(ctx.roadRoutes).find((r) => r.includes(near)) ?? [];
       const out: Array<{ x: number; y: number; a: number }> = [];
       for (let p: { x: number; y: number } = near; out.length < n;) {
         const b = routeAdvanceBearing(p.x, p.y, route);

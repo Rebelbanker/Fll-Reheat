@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "gsh-6-23",
+  "name": "23mm GSh-6-23",
+  "caliberMm": 23,
+  "aircraft": { "muzzleMs": 860, "stepS": 0.03, "roundsPerBurst": 4, "damage": 34, "dispersionRad": 0.009, "muzzleSideM": 0 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

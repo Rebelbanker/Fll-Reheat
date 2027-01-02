@@ -5,7 +5,7 @@ import { aircraftById } from '../src/data/aircraft';
 import { groundContent } from '../src/data/ground';
 import { fitFor } from '../src/data/countermeasures';
 import { weaponLibrary } from '../src/data/weapons';
-import { Engagement, NavalGunSystem, SIM_DT, attitudeFromEuler, flatWorld, resolveLoadout, startAirborne, trimThrottle, type GroundTarget } from '../src/sim';
+import { Engagement, NavalGunSystem, moveShip, SIM_DT, attitudeFromEuler, flatWorld, resolveLoadout, startAirborne, trimThrottle, type GroundTarget } from '../src/sim';
 const GROUPS: Record<string, Array<[string, number, number]>> = {
   kug: [['kirov', 0, 0], ['slava', 1200, -950], ['sovremenny', -1400, 800], ['sovremenny', -1400, -800], ['kashin', -3600, 0]],
   kpug: [['kiev', 0, 0], ['kresta2', -1400, 900], ['kresta2', -1400, -900], ['udaloy', 1350, 1050], ['udaloy', 1350, -1050], ['balzam', -2600, -1600]],
@@ -44,7 +44,7 @@ function trial(p: P, seed: number) {
     if (p.def !== 'none' && p.def !== 'auto' && t >= nextCm && eng.samDefense.missiles.some((m) => !m.done && Math.hypot(m.st.pos.x - pos.x, m.st.pos.y - pos.y, m.st.pos.z - p.alt) < 7500)) { eng.dispense('me', 'chaff'); eng.dispense('me', 'chaff'); nextCm = t + 1.4; }
     pos.x += Math.sin(h) * p.v * SIM_DT; pos.y += Math.cos(h) * p.v * SIM_DT;
     s.pos = { x: pos.x, y: pos.y, z: p.alt }; s.vel = { x: Math.sin(h) * p.v, y: Math.cos(h) * p.v, z: 0 }; s.q = attitudeFromEuler(h, 0, bank); s.data.nz = nz; s.data.mach = p.v / a; s.time = t; s.crashed = false;
-    eng.syncPlayer(s, 2); eng.step(SIM_DT);
+    eng.syncPlayer(s, 2); eng.step(SIM_DT); for (const q of ships) moveShip(q, SIM_DT, () => 0);
     for (const e of eng.events as any[]) if (!e._c) { e._c = 1; if (e.kind === 'samLaunch') { sams++; if (t1 < 0) { t1 = t; r1 = R; } } if (e.kind === 'samHit') hits++; if (E.LOG && /^sam/.test(e.kind)) { const m = e.kind === 'samLaunch' ? null : 0; console.log(`   ${t.toFixed(0)}s jet ${(R/1000).toFixed(0)}km ${e.kind} ${e.systemName} ${e.missileId} ${e.reason ?? ''} msl at ${(Math.hypot(e.pos.x,e.pos.y)/1000).toFixed(0)}km/${e.pos.z.toFixed(0)}m`); } }
     const dead = () => eng.playerDamage!.destroyed || eng.playerDamage!.crippled;
     if (!cause && dead()) cause = 'sam';

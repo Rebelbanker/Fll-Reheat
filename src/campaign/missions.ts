@@ -1,17 +1,19 @@
+import { plannedFlights } from './warPlan';
 import { isDarkAt } from './daylight';
 import type { DisembarkQueueItem, GroundTarget, GroundTargetType } from '../sim';
 import { aboutCount, batteryReport, fuelReport, isLocated, knownVehicles, natoPosition } from './intel';
 import { columnLoads, convoyPosition, isSupplyTruck } from './supply';
 import { bridgeStrengthKg, bridgeUid, makeBridgeTargets, routeAdvanceBearing, routeProgressFraction } from '../sim';
+import { DUG_IN_S, fallingBack } from './columnOrders';
 import { bridgeAhead, bridgeRepairHours, campaignBridges, isBridgeDown } from './bridges';
 import { computeSovietCapZones } from './capZones';
 import { ensureDryLandPosition, ensureOpenWaterPosition, isFlatTestTerrain } from './placement';
 import {
-  activeSovietAirhead, ensureCampaignAccounting, frontDistanceToCapitalKm, frontPosition, isKievAlive, liveCount,
+  frontDistanceToCapitalKm, frontPosition, liveCount,
 } from './state';
-import { OSLO_TERRITORIAL_LIMIT_Y_M } from './osloTheater';
-import { theaterPackById, type TheaterPackDescriptor } from './theaterPacks';
-import { EAST_COAST_X_M, LANDING_SHIP_IDS, NORTH_ROUTE, REYKJAVIK_PORT_FEEDER, SOUTH_ROUTE, routeLengthKm, type CampaignState, type GeneratedMission, type MissionKind, type PersistentUnit, type TargetAssignment } from './types';
+import { seaFront, frontDef, nmOffshore, theaterPackById, type TheaterPackDescriptor } from './theaterPacks';
+import { fill } from './words';
+import { LANDING_SHIP_IDS, REYKJAVIK_PORT_FEEDER, routeLengthKm, type CampaignState, type GeneratedMission, type MissionKind, type PersistentUnit, type TargetAssignment } from './types';
 
 /** Emits something an anti-radar missile can home on. */
 const hasRadar = (typeId: string): boolean => /^(sa-(6|8|10|11)|ewr|zsu)/.test(typeId);
@@ -22,16 +24,16 @@ function ipRelativeToHome(
   homeY: number,
   tx: number,
   ty: number,
-  icelandOffsetX: number,
-  osloBackM: number,
+  offsetX: number,
+  backM: number,
 ): { ipX: number; ipY: number } {
-  if (pack.isIceland) {
-    return { ipX: tx + icelandOffsetX, ipY: ty };
+  if (pack.seaSide === 'east') {
+    return { ipX: tx + offsetX, ipY: ty };
   }
   const dx = homeX - tx;
   const dy = homeY - ty;
   const d = Math.max(1, Math.hypot(dx, dy));
-  const step = Math.min(osloBackM, d * 0.48);
+  const step = Math.min(backM, d * 0.48);
   return {
     ipX: Math.round(tx + (dx / d) * step),
     ipY: Math.round(ty + (dy / d) * step),
@@ -173,14 +175,14 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
   const pack = theaterPackById(c.packId);
   const home = pack.homeBase;
   const homeAf = c.airfields.find((a) => a.id === home);
-  const homeX = homeAf?.x ?? (pack.isIceland ? -886 : 27_000);
-  const homeY = homeAf?.y ?? (pack.isIceland ? 1 : 33_210);
+  const homeX = homeAf?.x ?? pack.forces.airfields[pack.homeBase]!.x;
+  const homeY = homeAf?.y ?? pack.forces.airfields[pack.homeBase]!.y;
   const ipOffsetM = 52_000;
 
   // 0. DEFEAT EPILOGUE — PLAYABLE EVACUATION!
-  if (c.status === 'defeat') {
+  if (c.status === 'defeat' && pack.evacId) {
     out.push({
-      id: `t${c.turn}-evac-${pack.isIceland ? 'greenland' : 'bergen'}`,
+      id: `t${c.turn}-${pack.evacId}`,
       turn: c.turn,
       kind: 'EVACUATION',
       title: pack.evacTitle,
@@ -197,43 +199,39 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       ipX: Math.round(pack.evacTargetX * 0.5),
       ipY: Math.round(pack.evacTargetY * 0.5),
       transitAltFt: 15_000,
-      focusId: pack.isIceland ? 'evac-greenland' : 'evac-bergen',
+      focusId: pack.evacId,
       oneWay: true,
       primaryTarget: {
         kind: 'EVACUATION',
         name: pack.evacTargetName,
         x: pack.evacTargetX,
         y: pack.evacTargetY,
-        focusId: pack.isIceland ? 'evac-greenland' : 'evac-bergen',
-        detail: `One-way ferry departure westbound out of ${pack.shortTitle.split(' ')[0]} airspace.`,
+        focusId: pack.evacId,
+        detail: `One-way ferry departure westbound out of ${pack.words.country} airspace.`,
       },
       secondaryTarget: null,
     });
     return out;
   }
 
+  const planned = c.status === 'active' ? plannedFlights(c) : [];
+  if (planned.length > 0 && pack.war.onlyFlights) return planned.map((m) => markApproximate(c, m));
+  out.push(...planned);
+
   const deso = c.taskForces.find((t) => t.id === 'tf-deso');
-  const kug = c.taskForces.find((t) => t.id === 'tf-kug');
-  const kpug = c.taskForces.find((t) => t.id === 'tf-kpug');
 
   // 1. TURN 1 — PEACETIME SHADOWING OVERFLIGHT
   if (!c.hostilitiesOpen && deso) {
-    const nmStandoff = pack.isIceland
-      ? Math.round((deso.x - EAST_COAST_X_M) / 1852)
-      : Math.max(10, Math.round((OSLO_TERRITORIAL_LIMIT_Y_M - deso.y) / 1852));
-    const dirLbl = pack.isIceland ? 'East' : 'South';
+    const nmStandoff = nmOffshore(pack, deso.x, deso.y);
+    const dirLbl = pack.seaSide === 'east' ? 'East' : 'South';
     const ip = ipRelativeToHome(pack, homeX, homeY, deso.x, deso.y, -ipOffsetM, 42_000);
     out.push({
       id: `t${c.turn}-recon-shadow`,
       turn: c.turn,
       kind: 'RECON',
-      title: `Cold War Shadowing Overflight — ${pack.isIceland ? 'Northern' : 'Baltic'} Fleet (${nmStandoff} NM ${dirLbl})`,
-      summary: pack.isIceland
-        ? 'Long-range Weapons Hold overflight ~200 NM off Iceland to determine if the Soviet fleet is on exercise or preparing an invasion.'
-        : `Weapons Hold reconnaissance over Skagerrak (${nmStandoff} NM S of Færder) to confirm Baltic amphibious deck loads.`,
-      briefing: pack.isIceland
-        ? `PEACETIME ROE — WEAPONS HOLD. Soviet Northern Fleet warships (Kiev, Kirov, Marshal Ustinov, Murmansk) and 37th Landing Ship Division LSTs are steaming west ${nmStandoff} NM off East Iceland (~435 NM from Keflavík, no air-to-air tankers). NATO cannot yet confirm if this is exercise SPRINGEX-86 or an invasion. Soviet vessels hold fire — overfly the flagship visually to inspect their decks for loaded invasion armour, then RTB Keflavík (BIKF).`
-        : `PEACETIME ROE — WEAPONS HOLD. Soviet Baltic Fleet warships and 76th Landing Brigade LSTs are steaming north across Skagerrak ${nmStandoff} NM south of Oslofjord narrows. Fly south from Gardermoen (ENGM) under Weapons Hold, visually inspect their decks for embarked armour/infantry, and RTB Gardermoen.`,
+      title: `Cold War Shadowing Overflight — ${pack.words.fleet} (${nmStandoff} NM ${dirLbl})`,
+      summary: fill(pack.words.reconSummary, { nm: nmStandoff }),
+      briefing: fill(pack.words.reconBriefing, { nm: nmStandoff }),
       aircraft: 'tsr2',
       recommendedLoadout: 'bvr-skyflash',
       homeAirfield: home,
@@ -260,22 +258,22 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
   }
 
   // The war is over: only the epilogue patrol is left.
-  const over = c.status !== 'active';
+  const over = c.status !== 'active' || !c.hostilitiesOpen;
 
   // 2. ONCE SCENARIO TURNS HOT: ANTI-SHIP STRIKES IMMEDIATELY AT TOP PRIORITY!
   const refBeachAf = c.airfields.find((a) => a.id === pack.beachheadBase);
   const supplyTf = c.taskForces.find((t) => t.role === 'supply' && !t.landed);
-  for (const tf of [deso, kug, kpug, supplyTf]) {
+  for (const tf of [...c.taskForces.filter((t) => t.role !== 'supply'), supplyTf]) {
     if (over || !tf || liveCount(tf.ships) === 0) continue;
-    const nmOffshore = Math.max(4, Math.round(Math.hypot(tf.x - (refBeachAf?.x ?? 356_404), tf.y - (refBeachAf?.y ?? 55_334)) / 1852));
+    const nmOff = Math.max(4, Math.round(Math.hypot(tf.x - (refBeachAf?.x ?? 0), tf.y - (refBeachAf?.y ?? 0)) / 1852));
     const lstLeft = tf.ships.filter((s) => !s.destroyed && LANDING_SHIP_IDS.has(s.typeId)).length;
     const kievStillAfloat = tf.ships.some((s) => s.typeId === 'ship-kiev' && !s.destroyed);
     const statusTag = tf.role === 'supply'
       ? (tf.anchored ? 'UNLOADING' : 'INBOUND')
       : tf.anchored
-      ? `ANCHORED · ${pack.isIceland ? 'INSIDE 12 NM' : 'OSLOFJORD'}`
+      ? `ANCHORED · ${pack.words.anchoredTag}`
       : tf.role === 'carrier'
-        ? (pack.isIceland ? (kievStillAfloat ? 'OFFSHORE CARRIER BOX' : 'ESCORT GROUP · KIEV SUNK') : 'SKAGERRAK SCREEN')
+        ? (pack.hasCarrier ? (kievStillAfloat ? 'OFFSHORE CARRIER BOX' : 'ESCORT GROUP · KIEV SUNK') : pack.words.offshoreTag)
         : 'INSIDE 12 NM';
     const summary = tf.role === 'supply'
       ? `Sink the supply ships before they unload fuel and ammunition for the Soviet columns. Two frigates are the only escort.`
@@ -285,19 +283,19 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       ? `Sink landing ships & craft (${lstLeft} Alligator/Ropucha/Aist/Ondatra left), Ro-Ro & oiler before more troops reach the beach!`
       : tf.role === 'kug'
         ? `Break the anchored SAM air-cover screen (${liveCount(tf.ships)} ships live) guarding the landing zone!`
-        : pack.isIceland
+        : pack.hasCarrier
           ? (kievStillAfloat
             ? `Strike Soviet carrier Kiev & escorts (${liveCount(tf.ships)} ships) to rid the theater of the Yak-38M jets & Ka-27 helicopters aboard for good!`
             : `Mop up surviving KPUG escorts (${liveCount(tf.ships)} ships left — carrier Kiev already SUNK & carrier air eliminated).`)
-          : `Break the Baltic ASW/EW screen (${liveCount(tf.ships)} ships) in outer Skagerrak!`;
+          : fill(pack.words.screenSummary, { n: liveCount(tf.ships) });
     const tfIp = ipRelativeToHome(pack, homeX, homeY, tf.x, tf.y, -ipOffsetM, 42_000);
     out.push({
       id: `t${c.turn}-ashm-${tf.id}`,
       turn: c.turn,
       kind: 'ANTI-SHIP',
-      title: `Anti-Ship Strike — ${tf.role === 'carrier' && pack.isIceland && !kievStillAfloat ? 'Northern Fleet KPUG Escorts' : tf.name} (${statusTag})`,
+      title: `Anti-Ship Strike — ${tf.role === 'carrier' && pack.hasCarrier && !kievStillAfloat ? `${pack.words.fleet} KPUG Escorts` : tf.name} (${statusTag})`,
       summary,
-      briefing: `SCENARIO HOT — WEAPONS FREE. ${tf.name} is ${tf.anchored ? 'anchored ~' + nmOffshore + ' NM off shore projecting heavy air cover' : 'operating ~' + nmOffshore + ' NM seaward'} (${liveCount(tf.ships)} vessels live). ${tf.role === 'supply'
+      briefing: `SCENARIO HOT — WEAPONS FREE. ${tf.name} is ${tf.anchored ? 'anchored ~' + nmOff + ' NM off shore projecting heavy air cover' : 'operating ~' + nmOff + ' NM seaward'} (${liveCount(tf.ships)} vessels live). ${tf.role === 'supply'
         ? 'The cargo ships cannot shoot back; the Krivak frigates can, with short-range SA-N-4. Stay low, launch Sea Eagles at the cargo ships from outside 10 NM, and turn away.'
         : 'Drop below 200 ft TFR to under-fly SA-N-3 (100 m floor), switch on the jammer (Z), and ripple Sea Eagle salvos (2+ missiles) to punch through AK-630 CIWS and PK-2 chaff.'}`,
       aircraft: 'tsr2',
@@ -380,8 +378,10 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       turn: c.turn,
       kind: 'GROUND-ATTACK',
       title: `High-Tempo Interdiction — ${fm.name} (${pos.sectorName})`,
-      summary: `Stop advancing Soviet troops & armour (${knownVehicles(c, fm)}, ${distRvk} km from ${pack.capitalName}) — ${natoNote}`,
-      briefing: `${fm.name} is pushing through ${pos.sectorName} (${Math.round(front.progressPct)}% toward capturing ${pack.capitalName}, ${distRvk} km away). ${natoNote} Fly low-level TFR interdiction, use GMTI radar and TIALD with your WSO to pick off mobile SA-8/SA-13/ZSU-23-4 escorts with AGM-65D Mavericks or Paveway II, then shred tanks, BM-21 Grads, and Naval Infantry with BL755 clusters.`,
+      summary: frontDef(c, front.id).holds
+        ? `Open the road for NATO: Soviet troops & armour are dug in here (${knownVehicles(c, fm)}).`
+        : `Stop advancing Soviet troops & armour (${knownVehicles(c, fm)}, ${distRvk} km from ${pack.capitalName}) — ${natoNote}`,
+      briefing: `${frontDef(c, front.id).holds ? `${fm.name} is dug in at ${pos.sectorName} and NATO's column cannot get past.` : `${fm.name} is pushing through ${pos.sectorName} (${Math.round(front.progressPct)}% toward capturing ${pack.capitalName}, ${distRvk} km away). ${natoNote}`} Fly low-level TFR interdiction, use GMTI radar and TIALD with your WSO to pick off mobile SA-8/SA-13/ZSU-23-4 escorts with AGM-65D Mavericks or Paveway II, then shred tanks, BM-21 Grads, and Naval Infantry with BL755 clusters.`,
       aircraft: 'tsr2',
       recommendedLoadout: c.timeOfDay === 'dusk' ? 'strike-lgb' : 'cas-maverick',
       homeAirfield: home,
@@ -416,8 +416,8 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       id: `t${c.turn}-log-${fm.id}`,
       turn: c.turn,
       kind: 'GROUND-ATTACK',
-      title: `Supply Truck Strike — ${fm.frontId === 'north' ? 'North' : 'South'} Road`,
-      summary: `Burn the trucks and the ${fm.frontId === 'north' ? 'northern' : 'southern'} column stops when its fuel runs out. ${detail}`,
+      title: `Supply Truck Strike — ${frontDef(c, fm.frontId).short} Road`,
+      summary: `Burn the trucks and the ${frontDef(c, fm.frontId).long.toLowerCase()} column stops when its fuel runs out. ${detail}`,
       briefing: `${fm.name}: ${detail} Soft targets with one BTR for company, well behind the front. BL755s and the gun are enough.`,
       aircraft: 'tsr2',
       recommendedLoadout: 'cas-maverick',
@@ -438,7 +438,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
 
   // 3b. BRIDGE STRIKE: drop the river crossing in front of a spearhead.
   for (const front of c.fronts) {
-    if (over || !front.active || !c.formations.some((f) => f.faction === 'soviet' && f.kind === 'armour-column' && f.frontId === front.id && liveCount(f.units) > 0)) continue;
+    if (over || !front.active || frontDef(c, front.id).holds || !c.formations.some((f) => f.faction === 'soviet' && f.kind === 'armour-column' && f.frontId === front.id && liveCount(f.units) > 0)) continue;
     const next = bridgeAhead(c, front);
     if (!next) continue;
     const { site } = next;
@@ -454,7 +454,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       id: `t${c.turn}-${uid}`,
       turn: c.turn,
       kind: 'GROUND-ATTACK',
-      title: `Bridge Strike — ${name} (Route 1, ${front.id === 'north' ? 'north' : 'south'})`,
+      title: `Bridge Strike — ${name} (Route 1, ${frontDef(c, front.id).short.toLowerCase()})`,
       summary: `Drop the ${Math.round(next.lengthM)} m bridge ${km} km ahead of the Soviet spearhead. Tanks, guns and trucks stop at the bank; only amphibious vehicles go on.`,
       briefing: `The Soviet column has to cross the ${site.river} ${km} km ahead of it. Put ${bombs} on the deck: near misses, cluster bombs, Mavericks and guns will not drop it. Tanks, howitzers, Grads and trucks will queue at the bank for the ${bridgeRepairHours(next.lengthM)} hours or so that engineers need once they get there, a good target for the next sortie. PT-76s, BTRs and other swimmers will cross beside the ruin and go on alone.`,
       aircraft: 'tsr2',
@@ -518,6 +518,21 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
     });
   }
 
+  // 4b. What stands on the ground to be bombed (war.json)
+  for (const fm of c.formations) {
+    if (over || fm.faction !== 'soviet' || fm.kind !== 'site' || liveCount(fm.units) === 0) continue;
+    const left = `${liveCount(fm.units)} of ${fm.units.length} targets are left.`;
+    const ip = ipRelativeToHome(pack, homeX, homeY, fm.x, fm.y, -36_000, 36_000);
+    out.push({
+      id: `t${c.turn}-site-${fm.id}`, turn: c.turn, kind: 'GROUND-ATTACK', title: `Strike — ${fm.name}`, summary: `Bomb ${fm.name}. ${left}`,
+      briefing: `${fm.name}: ${left} Go in low, and look for the guns around it on the radar warning receiver.`,
+      aircraft: 'tsr2', recommendedLoadout: 'strike-lgb', homeAirfield: home, weather: c.weather, timeOfDay: c.timeOfDay,
+      targetX: fm.x, targetY: fm.y, targetName: fm.name, ipX: ip.ipX, ipY: ip.ipY, transitAltFt: 15_000, focusId: fm.id,
+      primaryTarget: { kind: 'GROUND-ATTACK', name: fm.name, x: fm.x, y: fm.y, focusId: fm.id, detail: left },
+      secondaryTarget: selectSecondaryMissionTarget(c, fm.id, fm.x, fm.y, 'GROUND-ATTACK'),
+    });
+  }
+
   // 5. SEAD IRON HAND — SUPPRESS SOVIET LAND SAM BATTERIES
   for (const fm of c.formations) {
     if (over || fm.faction !== 'soviet' || fm.kind !== 'sam-battery' || !fm.units.some((u) => !u.destroyed && hasRadar(u.typeId))) continue;
@@ -556,15 +571,14 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
 
   // Victory / fallback patrol
   if (out.length === 0) {
-    const patrolX = pack.isIceland ? EAST_COAST_X_M + 40_000 : 0;
-    const patrolY = pack.isIceland ? 120_000 : -88_000;
-    const patrolName = pack.isIceland ? 'East Iceland Sea Approaches' : 'Skagerrak & Oslofjord Sea Lanes';
+    const { x: patrolX, y: patrolY, ipX, ipY } = pack.patrol;
+    const patrolName = pack.words.patrolArea;
     out.push({
       id: `t${c.turn}-patrol-${c.status}`,
       turn: c.turn,
       kind: 'RECON',
       title: c.status === 'victory'
-        ? (pack.isIceland ? 'Victory Patrol — GIUK Gap Maritime Sweep' : 'Victory Patrol — Skagerrak & Oslofjord Sweep')
+        ? pack.words.victoryPatrol
         : `${c.status === 'stalemate' ? 'Ceasefire Patrol' : 'Maritime Patrol'} — ${patrolName}`,
       summary: c.status === 'victory'
         ? `${pack.capitalName} is safe and Soviet invasion forces have withdrawn. Fly a victory sweep or start a new campaign.`
@@ -580,8 +594,8 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
       targetX: patrolX,
       targetY: patrolY,
       targetName: patrolName,
-      ipX: pack.isIceland ? EAST_COAST_X_M - 15_000 : 0,
-      ipY: pack.isIceland ? 120_000 : -45_000,
+      ipX,
+      ipY,
       transitAltFt: 20_000,
       focusId: 'epilogue',
       primaryTarget: {
@@ -590,7 +604,7 @@ export function generateMissions(c: CampaignState): GeneratedMission[] {
         x: patrolX,
         y: patrolY,
         focusId: 'epilogue',
-        detail: `${pack.isIceland ? 'GIUK' : 'Skagerrak'} maritime patrol & withdrawal verification.`,
+        detail: `${pack.words.patrolSea} maritime patrol & withdrawal verification.`,
       },
       secondaryTarget: null,
     });
@@ -689,17 +703,17 @@ export function listFraggableTargets(c: CampaignState): FragTargetCandidate[] {
         y: at.y,
         detail: batteryReport(c, fm),
       });
-    } else if (fm.kind === 'armour-column' || fm.kind === 'logistics') {
+    } else if (fm.kind === 'armour-column' || fm.kind === 'logistics' || fm.kind === 'site') {
       const allowedKinds: MissionKind[] = c.hostilitiesOpen ? ['GROUND-ATTACK', 'RECON'] : ['RECON'];
       out.push({
         focusId: fm.id,
         label: fm.name,
-        category: fm.kind,
+        category: fm.kind === 'site' ? 'airfield' : fm.kind,
         defaultKind: allowedKinds[0]!,
         allowedKinds,
         x: fm.x,
         y: fm.y,
-        detail: fm.kind === 'logistics'
+        detail: fm.kind === 'site' ? `${alive} targets left` : fm.kind === 'logistics'
           ? `Route 1 supply convoy (${knownVehicles(c, fm)})`
           : `Advancing mechanised column (${knownVehicles(c, fm)})`,
       });
@@ -748,8 +762,8 @@ export function fragCustomCampaignMission(
 
   const pack = theaterPackById(c.packId);
   const homeAf = c.airfields.find((a) => a.id === pack.homeBase);
-  const homeX = homeAf?.x ?? (pack.isIceland ? -886 : 27_000);
-  const homeY = homeAf?.y ?? (pack.isIceland ? 1 : 33_210);
+  const homeX = homeAf?.x ?? pack.forces.airfields[pack.homeBase]!.x;
+  const homeY = homeAf?.y ?? pack.forces.airfields[pack.homeBase]!.y;
   const dx = cand.x - homeX;
   const dy = cand.y - homeY;
   const distM = Math.max(1, Math.hypot(dx, dy));
@@ -934,6 +948,26 @@ export function applyDmpiToMission(mission: GeneratedMission, dmpi: DmpiCandidat
   };
 }
 
+/** The last open water before the shore nearest to `goal` that a boat reaches from `from` in a straight line. */
+export function nearestShore(from: { x: number; y: number }, goal: { x: number; y: number }, groundAt: (x: number, y: number) => number): { x: number; y: number } {
+  const STEP_M = 200;
+  const range = Math.hypot(goal.x - from.x, goal.y - from.y);
+  const course = Math.atan2(goal.y - from.y, goal.x - from.x);
+  let best = { x: from.x, y: from.y };
+  let bestM = Infinity;
+  for (let k = -18; k <= 18; k++) {
+    const a = course + (k * 4 * Math.PI) / 180;
+    for (let d = STEP_M; d <= range * 1.2; d += STEP_M) {
+      const x = from.x + Math.cos(a) * d;
+      const y = from.y + Math.sin(a) * d;
+      if (groundAt(x, y) > 0.1) break;
+      const leftM = Math.hypot(goal.x - x, goal.y - y);
+      if (leftM < bestM) { bestM = leftM; best = { x, y }; }
+    }
+  }
+  return best;
+}
+
 /** Instantiate all live campaign ships (honoring anchored state!) and ground units into the 3D world for a sortie. */
 export function spawnCampaignWorldTargets(
   c: CampaignState,
@@ -944,6 +978,7 @@ export function spawnCampaignWorldTargets(
   const out: GroundTarget[] = [];
 
   let shuttleLaneIdx = 0;
+  let landAt: { x: number; y: number } | null = null;
   for (const tf of c.taskForces) {
     for (const s of tf.ships) {
       if (s.destroyed) continue;
@@ -972,7 +1007,9 @@ export function spawnCampaignWorldTargets(
 
       if (isShuttleCraft) {
         const lane = shuttleLaneIdx++;
-        const beachPt = ensureOpenWaterPosition(357_200 + lane * 240, 50_200 + (lane % 2) * 320, groundAt, {
+        const map = theaterPackById(c.packId);
+        landAt ??= map.landingBeach ?? nearestShore(tf, frontDef(c, seaFront(map)).route[0] ?? tf, groundAt);
+        const beachPt = ensureOpenWaterPosition(landAt.x + lane * 240, landAt.y + (lane % 2) * 320, groundAt, {
           maxElevationM: 0.1,
           maxRadiusM: 9_000,
         });
@@ -1061,9 +1098,9 @@ export function spawnCampaignWorldTargets(
     const frontObj = c.fronts.find((fr) => fr.id === fm.frontId);
     const route = frontObj?.route && frontObj.route.length >= 2
       ? frontObj.route
-      : (fm.frontId === 'north' ? NORTH_ROUTE : SOUTH_ROUTE);
+      : frontDef(c, fm.frontId).route;
     const totalRouteM = Math.max(1000, routeLengthKm(route) * 1000);
-    const direction: 1 | -1 = isNatoBlocking ? -1 : 1;
+    const direction: 1 | -1 = isNatoBlocking && !fallingBack(fm) ? -1 : 1;
     const natoAtPort = pack.isIceland && isNatoBlocking && (fm.routeProgressPct ?? 98.5) >= 97.5 && REYKJAVIK_PORT_FEEDER.length >= 2;
     let liveRoadIdx = 0;
 
@@ -1108,6 +1145,15 @@ export function spawnCampaignWorldTargets(
         else if (u.heldAtBridge) { const side = liveRoadIdx % 2 === 0 ? 2.2 : -2.2; rawX += Math.cos(hdg) * side; rawY -= Math.sin(hdg) * side; }
       }
 
+      // Under cover beside the road, where there is ground to stand on.
+      let offRoad = false;
+      if (isRoadMobile && u.offRoadM) {
+        const ox = rawX + Math.cos(hdg) * u.offRoadM;
+        const oy = rawY - Math.sin(hdg) * u.offRoadM;
+        offRoad = flatTest || groundAt(ox, oy) >= 0.5;
+        if (offRoad) { rawX = ox; rawY = oy; }
+      }
+
       const safe = baseType.kind === 'runway'
         ? { x: rawX, y: rawY, z: Math.max(0, groundAt(rawX, rawY)) }
         : isRoadMobile
@@ -1135,9 +1181,11 @@ export function spawnCampaignWorldTargets(
               frontId: fm.frontId,
               formationId: fm.id,
               moving: false,
-              offroad: false,
+              offroad: offRoad,
               // Out of fuel: it can fight where it stands, but not drive on.
               ...(fm.faction === 'soviet' && fm.kind === 'armour-column' && columnLoads(c, fm.frontId) <= 0 ? { haltedRemainingS: 1e6 } : {}),
+              ...(fallingBack(fm) ? { breakingAway: true } : {}),
+              ...(fm.riverLine?.reached ? { haltedRemainingS: DUG_IN_S } : {}),
               ...(u.brokenDown ? { haltedRemainingS: 1e6, brokenDown: true } : {}),
               roadTrack: {
                 routeId: fm.frontId,
@@ -1145,7 +1193,9 @@ export function spawnCampaignWorldTargets(
                 distM,
                 // By the roadside when broken down; two abreast in the queue at a dropped bridge.
                 laneOffsetM: u.brokenDown ? 5.5 : u.heldAtBridge && liveRoadIdx % 2 === 0 ? -2.2 : 2.2,
-                mode: natoAtPort ? ('disembarking' as const) : ('road-march' as const),
+                mode: natoAtPort ? ('disembarking' as const) : offRoad ? ('evade-air' as const) : ('road-march' as const),
+                // Until the bridge is open; a dry one moves when it has fuel again.
+                ...(offRoad ? { offroadX: safe.x, offroadY: safe.y, evadeTimerS: u.heldAtBridge ? (c.bridges?.[u.heldAtBridge]?.workLeftH ?? 0) * 3600 : DUG_IN_S } : {}),
                 ...(feederPts ? { feederPts, feederIdx } : {}),
               },
             }
@@ -1201,7 +1251,7 @@ export function buildSortieDisembarkQueues(
         item: {
           uid: eu.uid,
           type,
-          frontId: 'south',
+          frontId: seaFront(theaterPackById(c.packId)),
           formationId: 'amp-south-armour',
           hullName: eu.label,
         },

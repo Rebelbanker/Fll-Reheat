@@ -1,0 +1,18 @@
+{
+  "sovietAir": { "a-50": { "count": 0 } },
+  "fleet": {
+    "tf-kug": {
+      "ships": [
+        { "uid": "kug-kirov", "type": "ship-kirov", "name": "Kirov", "at": [0, 0] },
+        { "uid": "kug-sovremenny", "type": "ship-sovremenny", "name": "Sovremenny", "at": [-1400, 800] },
+        { "uid": "kug-otchayanny", "type": "ship-sovremenny", "name": "Otchayanny", "at": [-1400, -800] },
+        { "uid": "kug-kashin", "type": "ship-kashin", "name": "Soobrazitelny (Radar Picket)", "at": [-3600, 0] }
+      ]
+    }
+  },
+  "airheadAir": {
+    "fighterOps": [["mig-31", 6]],
+    "limits": { "su-27s": null },
+    "fighterText": "MiG-31"
+  }
+}

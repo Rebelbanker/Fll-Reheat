@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "KL23",
+  "name": "Pahute Mesa Airstrip",
+  "referencePoint": {
+    "lat": 37.102098,
+    "lon": -116.312862,
+    "elevationM": 1532.1
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1768,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 37.109831,
+          "lon": -116.310488,
+          "xM": -113433.1,
+          "yM": 97711.3,
+          "elevationM": 1546.6
+        },
+        {
+          "id": "36",
+          "lat": 37.094364,
+          "lon": -116.315236,
+          "xM": -113878.0,
+          "yM": 96000.3,
+          "elevationM": 1517.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

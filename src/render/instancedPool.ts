@@ -38,7 +38,11 @@ export class InstancedPool {
         }
       }
     }
-    for (const a of attrs) a.needsUpdate = true;
+    for (const a of attrs) {
+      a.clearUpdateRanges();
+      if (n > 0) a.addUpdateRange(0, n * 4);
+      a.needsUpdate = true;
+    }
     this.geo.instanceCount = n;
     this.mesh.position.set(ox, 0, oz);
     this.mesh.visible = n > 0;

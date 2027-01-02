@@ -1,0 +1,8 @@
+{
+  "basedOn": "aim-9l",
+  "name": "Example Heat-seeker",
+  "labels": { "tag": "EX-HEAT", "call": "Example" },
+  "motor": { "boostThrustN": 12500 },
+  "ai": { "shot": { "rearRangeM": 9000 } },
+  "looks": { "motor": "light-smoky" }
+}

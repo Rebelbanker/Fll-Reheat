@@ -1,0 +1,1 @@
+export default { root:'/tmp/fp', build:{ lib:{entry:'/tmp/fp/eng/entry.ts',formats:['es'],fileName:'engine'}, outDir:'/tmp/fp/dawn/lib', emptyOutDir:true, minify:false, rollupOptions:{external:[/^three/]} } };

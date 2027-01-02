@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "kca",
+  "name": "30mm Oerlikon KCA",
+  "caliberMm": 30,
+  "aircraft": { "muzzleMs": 1050, "stepS": 0.045, "roundsPerBurst": 2, "damage": 65, "dispersionRad": 0.007, "muzzleSideM": 0.48 },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre and muzzle speed from published figures; rounds per burst, scatter and damage points are estimates."
+    }
+  ]
+}

@@ -25,6 +25,9 @@
     "laserRangeM": 15000,
     "daylightOnly": true
   },
+  "labels": {"tag": "SPIKE", "call": "Pave Spike", "hud": "PAVE SPIKE"},
+  "side": "nato",
+  "looks": {"model": "pave-spike.glb", "shape": "pave-spike"},
   "provenance": [
     {
       "fields": ["physical.massKg", "pod.daylightOnly", "inServiceYear"],

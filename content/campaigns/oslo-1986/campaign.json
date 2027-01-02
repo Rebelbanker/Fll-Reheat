@@ -1,0 +1,37 @@
+{
+  "$schema": "../../schemas/campaign.schema.json",
+  "id": "oslo-1986",
+  "name": "Operation Skagerrak Shield",
+  "shortName": "Oslo 1986",
+  "subtitle": "RAF No. 617 Sqn Forward Deployment · Gardermoen (ENGM)",
+  "blurb": "Sequel to Iceland Victory: stop the Soviet Baltic Fleet & VDV push up Oslofjord toward Oslo.",
+  "date": "1986-03-20",
+  "map": "oslo",
+  "climate": "march-oslo",
+  "order": 2,
+  "capitalName": "Oslo",
+  "squadron": "RAF No. 617 Sqn Forward Detachment (Oslo Gardermoen)",
+  "bases": { "home": "ENGM", "capital": "ENFB", "airhead": "ENRY", "beachhead": "ENTO", "siege": "ENKJ", "reserve": "ENNO" },
+  "fronts": { "north": "Eastern E6 Axis (Moss Rygge ENRY → Kjeller ENKJ → Oslo)", "south": "Western E18 Axis (Sandefjord ENTO → Drammen → Oslo)" },
+  "evacuation": {
+    "id": "evac-bergen",
+    "title": "Operation Westward Fold — Evacuate Gardermoen NW to Flesland / UK",
+    "summary": "Oslo Fornebu has fallen. Take off from Gardermoen (ENGM) and turn West-Northwest over the mountains — mission completes once clear westbound.",
+    "briefing": "FINAL EVACUATION ORDER — OPERATION WESTWARD FOLD. Soviet armour has broken into Oslo Fornebu. Launch from Gardermoen (ENGM) in clean ferry trim and steer WEST-NORTHWEST over Hallingdal toward Bergen Flesland / RAF Lossiemouth. Once ~15 NM clear west of the valley approaches, the sortie concludes automatically.",
+    "targetName": "Hallingdal / Hardangervidda — Course West to Bergen",
+    "target": [-48000, 36000],
+    "then": { "bearingDeg": 273, "distanceNm": 175 }
+  },
+  "awacsBase": "BODØ / SOLA",
+  "bullseye": { "label": "DRAMMEN", "lat": 59.74, "lon": 10.2 },
+  "radarSites": [
+    { "label": "MÅGERØ", "lat": 59.15, "lon": 10.44 },
+    { "label": "GARDER", "lat": 60.2, "lon": 11.1 },
+    { "label": "KONGS", "lat": 60.19, "lon": 12 },
+    { "label": "NOTOD", "lat": 59.56, "lon": 9.21 }
+  ],
+  "supplyFrom": [30000, -330000],
+  "deliveriesEveryHours": 12,
+  "follows": { "campaign": "iceland-1986", "medal": "Iceland Star (1986)" },
+  "sources": ["Airhead aircraft: all within reach of the Baltic coast and East Germany."]
+}

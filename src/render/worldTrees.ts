@@ -145,7 +145,7 @@ export class WorldTrees {
     this.range = newTreeRange(profile.treeNearM, profile.treeFarM);
     // The models grown with EZ-Tree, if this theme has them and they came: full trees round the aircraft, lighter ones behind those.
     const grown = this.theme.baked && profile.treeMidM > 0 && getEnvTexture('tree-atlas') && bakedTree('spruce', 'near') ? this.theme.baked : null;
-    this.handover = grown ? newTreeHandover(profile.treeCloseM, profile.treeMidM, this.theme.id.endsWith('-winter')) : null;
+    this.handover = grown ? newTreeHandover(profile.treeCloseM, profile.treeMidM, (this.theme.bare?.length ?? 0) > 0) : null;
     this.materials = [treeMaterial(0, this.sway, this.range, profile.treeSway), treeMaterial(1, this.sway, this.range)];
     if (grown) {
       const rung = (r: TreeRung) => {
@@ -217,7 +217,7 @@ export class WorldTrees {
     const { tx, ty } = batch;
     const west = g.west(tx);
     const north = g.north(ty);
-    const plan: TreePlan = plantTrees(field, tx, ty, batch.c0, batch.r0, TREE_BATCH_CELLS, level, this.profile.treeDensity);
+    const plan: TreePlan = plantTrees(field, tx, ty, batch.c0, batch.r0, TREE_BATCH_CELLS, level, this.profile.treeDensity, this.theme.shape);
     const smooth = (x: number, y: number) => this.sim.groundHeight(x, y);
     const bySpeciesOut: SpeciesBatchData[] = [];
     const poseParts: Float32Array[] = [];

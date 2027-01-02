@@ -21,6 +21,7 @@ import { gnoise2Node, type TslVal } from './tsl/noiseNodes';
 import { wetGroundReflection } from './wetReflection';
 import { wxGroundSunVisNode, wxTslUniforms } from './tsl/weatherNodes';
 import type { WeatherUniforms } from './weatherUniforms';
+import { offsetUnits } from './depthDir';
 
 // Real roads. Every road line from the map (OpenStreetMap via Overture) becomes a ribbon that lies on the ground: an asphalt or
 // gravel surface with edge lines and a dashed centre line on the main roads, and a soft verge that fades into the satellite photo,
@@ -334,7 +335,7 @@ export class WorldRoads {
         envMapIntensity: paved ? 1.05 : 0.35,
         polygonOffset: true,
         polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
+        polygonOffsetUnits: offsetUnits(-3),
       });
       const mapNode = texture(texSet.map);
       const roughTex = texture(texSet.roughnessMap).sample(uv()).r;

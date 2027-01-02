@@ -6,11 +6,13 @@ import { dot, float, positionGeometry, smoothstep, uniform, vec3, vec4 } from 't
 import { runwayFrame, type RunwaySpec, type World } from '../sim';
 import { joinParts } from './joinParts';
 import { buildSimpleAircraftMesh } from './models/aircraftMeshes';
+import { standingAircraft } from './unitModels';
 import { addParkedGear } from './theaterAtmosphere';
 import { bearingVector, type AirfieldLayout } from '../world/airfieldLayout';
 import { SKY_LIGHT } from './sky';
 import { getEnvTexture } from './textureLoader';
 import type { TslVal } from './tsl/noiseNodes';
+import { offsetUnits } from './depthDir';
 
 // Living 1986 NAS Keflavik Cold War NATO Air Base Scenery & Ambient Pattern Traffic.
 // Populates Keflavik (BIKF) with:
@@ -171,7 +173,7 @@ const POOL_R_M = 26;
 
 /** A pool of floodlight. It multiplies the picture (as in lampGlow.ts), so pale concrete lights up and black asphalt hardly does. */
 function floodPoolMaterial(on: TslVal): MeshBasicNodeMaterial {
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16 });
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: offsetUnits(-16) });
   m.blending = CustomBlending;
   m.blendEquation = AddEquation;
   m.blendSrc = DstColorFactor;
@@ -187,6 +189,10 @@ function floodPoolMaterial(on: TslVal): MeshBasicNodeMaterial {
 
 /** Build a parked PBR static NATO aircraft standing cleanly on its undercarriage height. */
 function buildStaticAircraft(id: string, wheelLiftM: number): Group | null {
+  return standingAircraft(id, true, () => buildPlainStatic(id, wheelLiftM));
+}
+
+function buildPlainStatic(id: string, wheelLiftM: number): Group | null {
   const built = buildSimpleAircraftMesh(id);
   if (!built) return null;
   const g = new Group();
@@ -199,6 +205,10 @@ function buildStaticAircraft(id: string, wheelLiftM: number): Group | null {
 
 /** Build a lightweight ambient NATO traffic aircraft. It flies dark, as every aircraft does in this war. */
 function buildTrafficAircraft(id: string): Group | null {
+  return standingAircraft(id, false, () => buildPlainTraffic(id));
+}
+
+function buildPlainTraffic(id: string): Group | null {
   const built = buildSimpleAircraftMesh(id);
   if (!built) return null;
   const root = new Group();

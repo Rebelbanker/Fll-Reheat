@@ -1,7 +1,7 @@
 import {
   SIM_DT, WINGMAN, neutralInput, sovietBranchForGroundType, storesEffect, syncPlayer,
   type AaaThreatCue, type AircraftSpec, type AutopilotTarget, type AwacsController, type AwacsStepInput, type Battlespace, type CarriedStore,
-  type ControlInput, type CruiseAutopilot, type EjectionSequence, type PathHold, type Engagement, type GroundWarSystem,
+  type ControlInput, type CrewEscape, type CruiseAutopilot, type EjectionSequence, type PathHold, type Engagement, type GroundWarSystem,
   type NavalGunSystem, type PackageTotSnapshot, type Simulation, type StrikePackageDirector,
   type TerrainFollower, type Vec3, type WingmanDirector,
 } from '../sim';
@@ -107,6 +107,8 @@ export interface SimulationTickContext {
   packageDirector: StrikePackageDirector | null;
   awacs: AwacsController;
   ejection: EjectionSequence;
+  /** The crews of all other aircraft, when they have to get out. */
+  crews?: CrewEscape;
   battle: Battlespace | null;
   sortieLog: SortieLog;
   tacview: TacviewRecorder;
@@ -165,8 +167,9 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     state.lastAirborneSinkFpm = -sim.state.vel.z / 0.00508;
   }
   sortieLog.sampleFlight(sim.state.data.tas / KT_MS);
-  eng.syncPlayer(sim.state, sim.stores.rcsM2);
+  eng.syncPlayer(sim.state, sim.stores.rcsM2, sim.stores.rcsProfile);
   eng.step(SIM_DT);
+  ctx.crews?.step(SIM_DT, eng, groundAt);
 
   groundWar.step(SIM_DT, eng.strike.ground, sim.state.pos, groundAt, {
     air: eng.b.env.air,
@@ -209,7 +212,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     })),
   ];
   const aiGunThreatTargets = eng.targets
-    .filter((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false))
+    .filter((t) => !t.down && !t.fall && !t.calledDead && !(t.damage?.destroyed ?? false))
     .map((t) => ({
       id: t.id,
       pos: t.entity.pos,
@@ -246,7 +249,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
       pos: sim.state.pos,
       vel: sim.state.vel,
       nz: sim.state.data.nz,
-      alive: !sim.state.crashed && !ejection.active,
+      alive: !sim.state.crashed && !ejection.active && !eng.playerOut,
       q: sim.state.q,
       team: 'blue',
       damageSpec: eng.playerSpec ?? undefined,
@@ -288,7 +291,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
         const b = eng.strike.bombs[idx]!;
         tacview.recordFlash({ t: sim.state.time, x: b.st.pos.x, y: b.st.pos.y, kind: 'ciws', label: 'CIWS INT' });
         eng.strike.bombs.splice(idx, 1);
-        sortieLog.add(sim.state.time, 'THREAT', `Soviet AK-630 CIWS intercepted ${b.weapon.name} in flight!`);
+        sortieLog.add(sim.state.time, 'THREAT', `Soviet close-in guns intercepted ${b.weapon.name} in flight!`);
       }
     } else if (ordId.startsWith('msl:')) {
       const mid = ordId.slice(4);
@@ -296,7 +299,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
       if (m) {
         m.done = true;
         tacview.recordFlash({ t: sim.state.time, x: m.st.pos.x, y: m.st.pos.y, kind: 'ciws', label: 'CIWS INT' });
-        sortieLog.add(sim.state.time, 'THREAT', `Soviet AK-630 CIWS intercepted ${m.weapon.name} in flight!`);
+        sortieLog.add(sim.state.time, 'THREAT', `Soviet close-in guns intercepted ${m.weapon.name} in flight!`);
       }
     }
   }
@@ -312,8 +315,8 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
     const escPrefix = packageDirector.cfg.escortFlight?.callsign.split(' ')[0]?.toUpperCase();
     const seadMembers = seadPrefix ? eng.targets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && t.data.name.toUpperCase().startsWith(seadPrefix)) : [];
     const escMembers = escPrefix ? eng.targets.filter((t) => t.team === 'blue' && t.id !== WINGMAN && t.data.name.toUpperCase().startsWith(escPrefix)) : [];
-    const seadAlive = seadMembers.length === 0 || seadMembers.some((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false));
-    const escortAlive = escMembers.length === 0 || escMembers.some((t) => !t.down && !t.fall && !(t.damage?.destroyed ?? false));
+    const seadAlive = seadMembers.length === 0 || seadMembers.some((t) => !t.down && !t.fall && !t.calledDead && !(t.damage?.destroyed ?? false));
+    const escortAlive = escMembers.length === 0 || escMembers.some((t) => !t.down && !t.fall && !t.calledDead && !(t.damage?.destroyed ?? false));
     const pkgStep = packageDirector.step(sim.state.time, sim.state.pos, sim.state.data.groundSpeed, eng, eng.b.rng, { seadAlive, escortAlive });
     state.latestPackageTot = pkgStep.snapshot;
     if (pkgStep.callouts.length > 0) state.pendingPackageCallouts.push(...pkgStep.callouts);
@@ -322,7 +325,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
 
   awacs.step(buildAwacsInput(SIM_DT));
   if (ejection.active) {
-    ejection.step(SIM_DT, groundAt);
+    ejection.step(SIM_DT, groundAt, eng.b.env.windAt, sim.state.time);
   }
 
   const door = eng.strike.bayDoor;
@@ -336,7 +339,7 @@ export function stepSimulationTick(ctx: SimulationTickContext): void {
   }
 
   if (battle) {
-    syncPlayer(battle, sim.state, sim.stores.rcsM2);
+    syncPlayer(battle, sim.state, sim.stores.rcsM2, sim.stores.rcsProfile);
     battle.step(SIM_DT);
   }
   ctx.sampleTacview?.(false);

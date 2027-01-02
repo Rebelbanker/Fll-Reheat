@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "KU30",
+  "name": "Temple Bar Airport",
+  "referencePoint": {
+    "lat": 36.020419,
+    "lon": -114.33493,
+    "elevationM": 449.5
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "18/36",
+      "widthM": 18,
+      "surface": "asphalt",
+      "lit": false,
+      "lengthM": 1066,
+      "ends": [
+        {
+          "id": "18",
+          "lat": 36.025114,
+          "lon": -114.333693,
+          "xM": 63148.9,
+          "yM": -23183.5,
+          "elevationM": 431.4
+        },
+        {
+          "id": "36",
+          "lat": 36.015723,
+          "lon": -114.336167,
+          "xM": 62933.4,
+          "yM": -24227.0,
+          "elevationM": 467.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

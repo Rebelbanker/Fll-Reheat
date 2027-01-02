@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/campaign.schema.json",
+  "title": "Campaign",
+  "description": "campaign.json of a campaign folder: what, where and when. Beside it may be forces.json, words.json and story.json. See .agents/skills/add-campaign/SKILL.md.",
+  "$defs": {
+    "place": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "Metres east and north of the map's origin."},
+    "beacon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "lat", "lon"],
+      "properties": {"label": {"type": "string", "minLength": 1}, "lat": {"type": "number"}, "lon": {"type": "number"}}
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "shortName",
+    "subtitle",
+    "blurb",
+    "date",
+    "map",
+    "capitalName",
+    "squadron",
+    "bases",
+    "fronts",
+    "evacuation",
+    "awacsBase",
+    "bullseye",
+    "radarSites",
+    "supplyFrom",
+    "deliveriesEveryHours",
+    "forces",
+    "words",
+    "story"
+  ],
+  "properties": {
+    "$schema": {"type": "string", "minLength": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+    "name": {"type": "string", "minLength": 1, "description": "The operation: \"Operation Northern Watch\"."},
+    "shortName": {"type": "string", "minLength": 1, "description": "Place and year: \"Iceland 1986\"."},
+    "subtitle": {"type": "string", "minLength": 1, "description": "Squadron and base. The first day is put after it by the game."},
+    "blurb": {"type": "string", "minLength": 1, "description": "One line for the card on the start screen."},
+    "date": {"type": "string", "description": "The first day, year-month-day: \"1986-03-14\". The war clock, season, sun and moon go by it."},
+    "map": {"enum": ["iceland", "oslo", "nevada"], "description": "A map the game has."},
+    "climate": {"type": "string", "minLength": 1, "description": "A climate by name. Leave it out to have it worked out from the map and the date."},
+    "order": {"type": "number", "description": "Place in the list on the start screen."},
+    "capitalName": {"type": "string", "minLength": 1},
+    "squadron": {"type": "string", "minLength": 1},
+    "bases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["home", "capital"],
+      "properties": {
+        "home": {"type": "string", "minLength": 1},
+        "capital": {"type": "string", "minLength": 1},
+        "airhead": {"type": "string"},
+        "beachhead": {"type": "string"},
+        "siege": {"type": "string"},
+        "reserve": {"type": "string"}
+      },
+      "description": "Airfields by id, each listed in forces.json. airhead: where the paratroops land. beachhead: where the landing ships unload. siege: on the northern road. reserve: the last one in the west. Only a landing needs these last four."
+    },
+    "fronts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["north", "south"],
+      "properties": {"north": {"type": "string"}, "south": {"type": "string"}},
+      "description": "What the two roads of a landing are called. Other wars have their fronts in war.json."
+    },
+    "evacuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "summary", "briefing", "targetName", "target", "then"],
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "briefing": {"type": "string"},
+        "targetName": {"type": "string"},
+        "target": {"$ref": "#/$defs/place"},
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bearingDeg", "distanceNm"],
+          "properties": {"bearingDeg": {"type": "number"}, "distanceNm": {"type": "number"}},
+          "description": "The rest of the way, for the briefing."
+        }
+      }
+    },
+    "awacsBase": {"type": "string", "minLength": 1},
+    "bullseye": {"$ref": "#/$defs/beacon"},
+    "radarSites": {"type": "array", "items": {"$ref": "#/$defs/beacon"}},
+    "supplyFrom": {"$ref": "#/$defs/place", "description": "Where the Soviet supply ships come onto the map."},
+    "reliefSeaRoute": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/place"}, "description": "The NATO relief convoys' way to port. Left out, the relief comes on the clock."},
+    "deliveriesEveryHours": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "New weapons and aircraft every so many hours. null: everything is there from the start."},
+    "follows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["campaign", "medal"],
+      "properties": {"campaign": {"type": "string", "minLength": 1}, "medal": {"type": "string", "minLength": 1}},
+      "description": "The campaign this one carries on from, whose crews come along, and the medal they wear for it."
+    },
+    "sources": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "forces": {},
+    "words": {},
+    "story": {},
+    "war": {}
+  }
+}

@@ -4,14 +4,16 @@ import {
 } from 'three';
 import { NodeMaterial } from 'three/webgpu';
 import {
-  abs, clamp, Discard, dot, exp, float, Fn, max, mix, normalView, positionView, pow, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  abs, clamp, Discard, dot, exp, float, Fn, max, mix, normalView, positionView, pow, sin, smoothstep, uniform, uv, vec2, vec4,
 } from 'three/tsl';
 import type { CrashDebrisPiece } from '../sim';
 import type { BlastPictures } from './blastPictures';
 import { toThree } from './frames';
 import { armorMaps } from './pbrTextures';
+import { SKY_LIGHT } from './sky';
 import { atmoUniforms } from './tsl/atmosphereNodes';
 import { vnoise2Node } from './tsl/noiseNodes';
+import type { WreckFire } from './wreckFires';
 
 // Reusable high-craft combat & crash VFX:
 //  1. Procedural GLSL supersonic rocket-motor exhaust plume (Mach shock cells + turbulent outer envelope + HDR core)
@@ -44,57 +46,6 @@ export interface SparkEmitter {
 }
 
 export type ExplosionPreset = 'airburst' | 'aircraftKill' | 'groundBlast' | 'waterSplash' | 'shipCookoff';
-
-const ROCKET_PLUME_VERT = /* glsl */ `
-varying vec2 vUv;
-varying vec3 vNormalV;
-varying vec3 vViewPos;
-void main() {
-  vUv = uv;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vViewPos = -mv.xyz;
-  vNormalV = normalize(normalMatrix * normal);
-  gl_Position = projectionMatrix * mv;
-}`;
-
-// CylinderGeometry UV.y runs 0 (aft tip) to 1 (nozzle exit) after rotation; we map axial t = 0 at nozzle -> 1 at tail tip.
-const ROCKET_PLUME_FRAG = /* glsl */ `
-uniform float uTime;
-uniform float uHdrGain;
-uniform vec3 uCoreCol;
-uniform vec3 uOuterCol;
-uniform float uSeed;
-varying vec2 vUv;
-varying vec3 vNormalV;
-varying vec3 vViewPos;
-float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float n2(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-void main() {
-  float t = 1.0 - vUv.y; // 0 right at nozzle exit, 1 at aft plume tip
-  vec3 N = normalize(vNormalV);
-  vec3 V = normalize(vViewPos);
-  // Soft cylindrical volume thickness: brightest along centerline, smooth feathered edge (never looks like a hard polygon cone!)
-  float rim = pow(abs(dot(N, V)), 1.35);
-  // High-frequency supersonic exhaust turbulence rushing aft
-  float flow = n2(vec2(vUv.x * 6.0 + uSeed, t * 8.5 - uTime * 36.0)) * 0.65
-             + n2(vec2(vUv.x * 14.0, t * 18.0 - uTime * 62.0)) * 0.35;
-  // Supersonic Mach shock diamonds pulsing down the first 60% of the plume
-  float diamondWave = pow(max(0.0, sin(t * 28.0 - uTime * 22.0 + uSeed)), 4.0);
-  float diamonds = diamondWave * exp(-t * 3.4) * smoothstep(0.0, 0.06, t);
-  // Axial decay: intense white-hot throat at nozzle, ragged flickering flame tail
-  float axial = smoothstep(0.0, 0.05, t) * pow(max(1.0 - t, 0.0), 1.35);
-  float edgeBreak = mix(1.0, 0.45 + 0.95 * flow, smoothstep(0.18, 0.9, t));
-  float intensity = (axial * rim * edgeBreak + diamonds * rim * 0.95);
-  if (intensity < 0.01) discard;
-  float coreMask = clamp(exp(-t * 3.8) * rim * 1.45 + diamonds * 0.85, 0.0, 1.0);
-  vec3 col = mix(uOuterCol, uCoreCol, coreMask);
-  float hdr = mix(1.2, uHdrGain * 1.65, coreMask);
-  gl_FragColor = vec4(col * hdr, clamp(intensity * 1.25, 0.0, 1.0));
-}`;
 
 export interface RocketMotorMesh {
   group: Group;
@@ -191,6 +142,9 @@ interface ActiveBlastLight {
   bornS: number;
   lifeS: number;
   peakIntensity: number;
+  /** The burning wreck it shines for while no explosion needs it, and how far it has come up (0..1). */
+  fire: number | null;
+  up: number;
 }
 
 interface DebrisDraw {
@@ -212,6 +166,8 @@ const SCORCH_METAL_MAT = new MeshStandardMaterial({
   bumpMap: armorMaps().bumpMap,
   bumpScale: 0.03,
 });
+/** Strength of the light of a burning lorry on a dark night. */
+const FIRE_LIGHT = 140;
 const SHOCK_GEO = new SphereGeometry(1, 24, 16);
 
 export class ExplosionManager {
@@ -222,6 +178,7 @@ export class ExplosionManager {
   private readonly lights: ActiveBlastLight[] = [];
   private readonly debrisMeshes = new Map<number, DebrisDraw>();
   private readonly tmp = new Vector3();
+  private firesAt = 0;
 
   constructor() {
     // Pool of 3 dynamic blast PointLights kept permanently visible=true (parked underground at intensity=0 when idle)
@@ -231,7 +188,7 @@ export class ExplosionManager {
       light.position.set(0, -99999, 0);
       light.visible = true;
       this.group.add(light);
-      this.lights.push({ light, active: false, bornS: -1e9, lifeS: 0.5, peakIntensity: 0 });
+      this.lights.push({ light, active: false, bornS: -1e9, lifeS: 0.5, peakIntensity: 0, fire: null, up: 0 });
     }
   }
 
@@ -297,7 +254,10 @@ export class ExplosionManager {
     for (const l of this.lights) if (l.bornS < slot.bornS) slot = l;
     slot.light.position.set(pos.x, pos.y + Math.max(2, R * 0.25), pos.z);
     slot.light.distance = Math.max(120, R * 14);
+    slot.light.color.set('#ffaa4c');
     slot.active = true;
+    slot.fire = null;
+    slot.up = 0;
     slot.bornS = nowS;
     slot.lifeS = Math.min(0.55, 0.16 + R * 0.01);
     slot.peakIntensity = Math.min(9000, 1400 + R * 180);
@@ -457,6 +417,7 @@ export class ExplosionManager {
     nowS: number,
     smoke: VelocityPuffEmitter,
     glow: VelocityPuffEmitter,
+    fire: ((id: number, p: CrashDebrisPiece, at: Vector3) => void) | null = null,
   ): void {
     const alive = new Set<number>();
     for (const p of pieces) {
@@ -476,6 +437,10 @@ export class ExplosionManager {
       draw.mesh.rotation.set(p.rot.x, p.rot.y, p.rot.z);
       draw.mesh.visible = !p.inWater;
 
+      if (fire && p.onFire && !p.inWater) {
+        fire(p.id, p, draw.mesh.position);
+        continue;
+      }
       const trailInterval = p.settled ? 0.28 : 0.055;
       if (!p.inWater && (p.onFire || !p.settled) && nowS - draw.lastTrailS >= trailInterval) {
         draw.lastTrailS = nowS;
@@ -500,6 +465,45 @@ export class ExplosionManager {
       draw.mesh.geometry.dispose();
     }
     this.debrisMeshes.clear();
+  }
+
+  /**
+   * After dark the nearest burning wrecks light up what is around them, with the lights that wait here for the next explosion (so no light is added).
+   * `fires`: nearest last. Wrecks close together share a light.
+   */
+  lightFires(fires: readonly WreckFire[], nowS: number): void {
+    const dark = Math.min(1, SKY_LIGHT.night + SKY_LIGHT.twilight * 0.35);
+    const dt = Math.min(0.1, Math.max(0, nowS - this.firesAt));
+    this.firesAt = nowS;
+    const want: WreckFire[] = [];
+    for (let i = fires.length - 1; i >= 0 && dark > 0.03 && want.length < this.lights.length; i--) {
+      const f = fires[i]!;
+      if (want.every((w) => Math.hypot(w.x - f.x, w.z - f.z) > 35)) want.push(f);
+    }
+    for (const l of this.lights) {
+      if (l.active) continue;
+      let f = want.find((w) => w.key === l.fire);
+      if (!f && l.up === 0) {
+        f = want.find((w) => this.lights.every((o) => o.fire !== w.key));
+        l.fire = f?.key ?? null;
+        if (f) {
+          l.light.color.set('#ff8433');
+          l.light.distance = 260 * f.size;
+        }
+      }
+      l.up = Math.min(1, Math.max(0, l.up + (f ? dt : -dt) * 2));
+      if (f) {
+        const t = nowS * 2 + f.key;
+        const flicker = 0.84 + 0.1 * Math.sin(t * 3.1) * Math.sin(t * 1.27) + 0.06 * Math.sin(t * 7.3 + 1);
+        l.light.position.set(f.x, f.y + 4.5 * f.size, f.z);
+        l.peakIntensity = FIRE_LIGHT * f.size ** 2 * f.heat * dark * flicker;
+      }
+      l.light.intensity = l.peakIntensity * l.up;
+      if (l.up === 0) {
+        l.fire = null;
+        l.light.intensity = 0;
+      }
+    }
   }
 
   /** Step active shockwave shells and dynamic blast flash lights every frame. */

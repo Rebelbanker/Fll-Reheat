@@ -1,0 +1,63 @@
+{
+  "id": "nevada-1986",
+  "title": "Red Flag — Nellis ranges, Nevada 1986",
+  "origin": {
+    "lat": 36.2361,
+    "lon": -115.0343
+  },
+  "grid": {
+    "tileM": 12800,
+    "x0": -230400,
+    "y1": 256000,
+    "nx": 26,
+    "ny": 23
+  },
+  "heightQuant": {
+    "offsetM": 100,
+    "stepM": 0.06
+  },
+  "bboxLatLon": {
+    "xmin": -117.7,
+    "xmax": -113.83,
+    "ymin": 35.85,
+    "ymax": 38.56
+  },
+  "keepExistingAirfields": [],
+  "worldDir": "packs/nevada-1986/world",
+  "climateId": "winter-nevada",
+  "treeThemeId": "great-basin",
+  "defaultAirfield": "KLSV",
+  "airfieldFallback": {
+    "country": "US",
+    "region": "Nevada"
+  },
+  "airfieldNames": {
+    "KINS": "Indian Springs Air Force Auxiliary Field",
+    "KLAS": "McCarran International Airport",
+    "KXTA": "Groom Lake (keep out)",
+    "US-7200": "Tolicha Peak mock airfield (Eastman)",
+    "US-7204": "Kawich Valley mock airfield",
+    "US-7197": "Gold Flat target airfield",
+    "KHND": "Sky Harbor Airport, Henderson",
+    "KTNX": "Tonopah Test Range",
+    "KLSV": "Nellis Air Force Base",
+    "US-7652": "Cedar Gate target airstrip"
+  },
+  "unlitAirfields": [
+    "US-7200",
+    "US-7204",
+    "US-7197",
+    "US-7652",
+    "US-7194",
+    "KXTA"
+  ],
+  "credits": [
+    "Terrain: USGS 3D Elevation Program, 1/3 arc-second, United States Geological Survey, public domain.",
+    "Satellite imagery: contains modified Copernicus Sentinel-2 data 2024 and 2026 (free and open licence).",
+    "Las Vegas, Lake Mead, Groom Lake and Tolicha Peak of 1986: Landsat 5, 6 and 13 June 1986, NASA / USGS, public domain.",
+    "Buildings and roads: Overture Maps Foundation (OpenStreetMap contributors, Microsoft, Google Open Buildings and others), ODbL; thinned to 1986.",
+    "Ground cover: ESA WorldCover 10 m 2021 v200, CC BY 4.0 (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.",
+    "Land beyond the map's edge: ESA WorldCover 2021 Sentinel-2 composites, CC BY 4.0 (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021).",
+    "Airfield names and codes: OurAirports, public domain."
+  ]
+}

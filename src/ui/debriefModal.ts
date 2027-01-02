@@ -1,4 +1,4 @@
-import { theaterPackById, type CampaignState, type DebriefWingman, type SortieResult, type TurnDebrief } from '../campaign/engine';
+import { sequelOf, theaterPackById, type CampaignState, type DebriefWingman, type SortieResult, type TurnDebrief } from '../campaign/engine';
 import { createCampaignSave, exportSaveToFile, upsertBrowserSave, warTime } from '../campaign/saves';
 import { formatMissionTime, type LandingGrade, type SortieSummaryStats, type TimelineTag } from '../mission/debrief';
 import type { TacviewTape } from '../mission/tacviewTape';
@@ -34,7 +34,7 @@ const TAG_COLORS: Record<TimelineTag, string> = {
 };
 const LANDING_WORDS: Partial<Record<LandingGrade, string>> = { GREASER: 'Perfect landing.', GOOD: 'Good landing.', FIRM: 'Firm landing.', HARD: 'Hard landing.' };
 
-export type DebriefChoice = 'continue' | 'fly-again' | 'deploy-oslo';
+export type DebriefChoice = 'continue' | 'fly-again' | 'deploy-next';
 
 export interface DebriefModalOptions {
   stats: SortieSummaryStats;
@@ -64,8 +64,9 @@ export function debriefHeadline(stats: SortieSummaryStats, outcome: TurnDebrief[
     const kills = stats.playerAirKills + stats.playerNavalKills + stats.playerGroundKills;
     return { text: kills > 0 ? `Flight over: ${kills} target${kills === 1 ? '' : 's'} destroyed` : 'Flight over', tone: 'good' };
   }
-  const main = result.civilians?.length ? 'Civilian ship sunk' : outcome === 'SUCCESS' ? 'Mission done' : result.done ? 'Target hit, but not enough' : outcome === 'PARTIAL' ? 'Target missed, something else hit' : recon ? 'No pictures of the target' : 'Target not hit';
-  return { text: lost ? `${main}, aircraft lost` : main, tone: result.civilians?.length ? 'bad' : outcome === 'SUCCESS' ? (lost ? 'amb' : 'good') : outcome === 'PARTIAL' ? 'amb' : 'bad' };
+  const main = result.civilians?.length ? 'Civilian ship sunk' : outcome === 'SUCCESS' ? 'Mission done' : result.done ? 'Target hit, but not enough' : outcome === 'PARTIAL' ? (stats.playerHits.length === 0 && stats.wingmanHits.length > 0 ? 'Target missed, your wingman hit something else' : result.bonus.length > 0 ? 'Target missed, something else hit' : 'Target missed') : recon ? 'No pictures of the target' : 'Target not hit';
+  const hurt = lost || Boolean(result.paperDeath);
+  return { text: lost ? `${main}, aircraft lost` : hurt ? `${main}, shot down on paper` : main, tone: result.civilians?.length ? 'bad' : outcome === 'SUCCESS' ? (hurt ? 'amb' : 'good') : outcome === 'PARTIAL' ? 'amb' : 'bad' };
 }
 
 /** Who came home, in one sentence, with the flight time and how the weapons did. */
@@ -105,6 +106,8 @@ function resultPage(opts: DebriefModalOptions): HTMLElement {
     right.push(heading('What your mission changed'), el('table', {}, ...debrief.changes.map((r) =>
       el('tr', {}, el('td', {}, r.label), el('td', { class: 'n' }, el('span', { class: 'was' }, `${r.before} → `), el('b', { class: r.tone }, r.after))))));
   }
+  if (result?.paperDeath) right.push(heading('On paper'), el('p', { class: 'bad' }, `${result.paperDeath}.`));
+  if (result?.trespass) right.push(heading('Forbidden airspace'), el('p', { class: 'bad' }, result.trespass));
   if (result?.civilians?.length) right.push(heading('Civilian ships'), el('p', { class: 'bad' }, `You sank the ${result.civilians.join(' and the ')}. This mission does not count as a success.`));
   if (result?.bonus.length) right.push(heading('Bonus'), el('p', {}, `${result.bonus.join('. ')}.`));
 
@@ -117,17 +120,18 @@ function resultPage(opts: DebriefModalOptions): HTMLElement {
   };
   const lost = result?.aircraftLost ?? (stats.endReason === 'crashed' || stats.endReason === 'ejected');
   const landing = LANDING_WORDS[stats.landingGrade] ?? '';
-  const did = (hits: ReadonlyArray<string>): string => (hits.length > 0 ? `${countNames(hits)}.` : 'Hit nothing.');
+  const unused = stats.missilesFired + stats.bombsReleased + stats.gunRoundsFired === 0;
+  const did = (hits: ReadonlyArray<string>, hurt = false, silent = false): string => (hits.length > 0 ? `${countNames(hits)}.` : hurt ? 'Hit something, but destroyed nothing.' : silent ? '' : 'Hit nothing.');
   right.push(heading('Your flight'), crew(
     lead ? `You, ${lead.rank} ${lead.name.replace(/\s*\([^)]*\)$/, '')}` : `You, ${stats.aircraftName}`,
-    stats.endReason === 'ejected' ? 'Ejected' : lost ? 'Aircraft lost' : stats.landedAirfield ? 'Home' : 'On the way home', lost ? 'bad' : 'good',
-    `${did(stats.playerHits)} ${landing}`.trim(), medals(lead?.name),
+    stats.endReason === 'ejected' ? 'Ejected' : lost ? 'Aircraft lost' : stats.landedAirfield ? 'Home' : campaign?.nextState.evacuationFlown ? 'Away safely' : 'On the way home', lost ? 'bad' : 'good',
+    `${did(stats.playerHits, stats.weaponHits > 0, unused)} ${landing}`.trim(), medals(lead?.name),
   ));
   if (wing) {
     right.push(crew(
       `${titleCase(wing.callsign)}, ${wing.name}`,
       wing.status === 'missing' ? 'Missing' : wing.status === 'damaged' ? 'Home, damaged' : 'Home', wing.status === 'missing' ? 'bad' : wing.status === 'damaged' ? 'amb' : 'good',
-      `${did(stats.wingmanHits)}${campaign ? ` ${wing.sorties === 1 ? 'First mission' : `${ordinal(wing.sorties)} mission`} with you.` : ''}`, medals(wing.name.split(' ').slice(-1)[0]),
+      `${did(stats.wingmanHits, stats.wingmanDamaged)}${campaign ? ` ${wing.sorties === 1 ? 'First mission' : `${ordinal(wing.sorties)} mission`} with you.` : ''}`, medals(wing.name.split(' ').slice(-1)[0]),
     ));
   }
   if (stats.hitsTaken.length) right.push(heading('What hit you, and from where'), ...stats.hitsTaken.map((line) => el('p', {}, line)));
@@ -138,8 +142,12 @@ function resultPage(opts: DebriefModalOptions): HTMLElement {
 
 function endingWords(s: CampaignState): string {
   const pack = theaterPackById(s.packId);
-  const what = s.status === 'victory' ? 'The war is won' : s.status === 'stalemate' ? 'Ceasefire' : s.evacuationFlown ? `${pack.isIceland ? 'Iceland' : 'Oslo'} evacuated` : `${pack.capitalName} has fallen: one last flight, the evacuation`;
-  return `${what}. ${s.statusReason ?? ''}`;
+  // The file of an exercise has its own last words.
+  if (pack.war.kind === 'exercise') return s.statusReason ?? 'The exercise is over.';
+  const what = s.status === 'victory' ? 'The war is won' : s.status === 'stalemate' ? 'Ceasefire' : s.evacuationFlown ? `${pack.words.area} evacuated` : `${pack.capitalName} has fallen: one last flight, the evacuation`;
+  // Once the evacuation is flown, the order to fly it is old news.
+  const why = s.evacuationFlown ? (s.statusReason ?? '').split(/(?<=[.!]) /)[0]! : s.statusReason ?? '';
+  return `${what}. ${why}`;
 }
 
 export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<DebriefChoice> {
@@ -207,10 +215,10 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<Deb
   const contBtn = el('button', { type: 'button', class: 'fly small' }, !next ? 'Back to the menu'
     : next.status === 'victory' ? 'View victory briefing'
       : next.status === 'stalemate' ? 'View ceasefire briefing'
-        : next.status === 'defeat' ? (next.evacuationFlown ? 'Back to the campaign' : `Fly out to ${theaterPackById(next.packId).isIceland ? 'Greenland' : 'Bergen'}`)
+        : next.status === 'defeat' ? (next.evacuationFlown || !theaterPackById(next.packId).evacId ? 'Back to the campaign' : `Fly out to ${theaterPackById(next.packId).words.evacuateTo}`)
           : 'Next mission');
-  const deployBtn = next?.status === 'victory' && (!next.packId || next.packId === 'iceland-1986')
-    ? el('button', { type: 'button', class: 'card' }, 'Deploy to Norway') : null;
+  const sequel = next?.status === 'victory' ? sequelOf(next.packId) : null;
+  const deployBtn = sequel ? el('button', { type: 'button', class: 'card' }, `Deploy to ${sequel.words.country}`) : null;
   const againBtn = !campaign ? el('button', { type: 'button', class: 'card' }, 'Fly again') : null;
   const note = el('span', { class: 'debrief-note' });
   let saveBtn: HTMLButtonElement | null = null;
@@ -267,7 +275,7 @@ export function showDetailedDebriefModal(opts: DebriefModalOptions): Promise<Deb
     };
     window.addEventListener('keydown', onKey, true);
     contBtn.addEventListener('click', () => done('continue'));
-    deployBtn?.addEventListener('click', () => done('deploy-oslo'));
+    deployBtn?.addEventListener('click', () => done('deploy-next'));
     againBtn?.addEventListener('click', () => done('fly-again'));
   });
 }

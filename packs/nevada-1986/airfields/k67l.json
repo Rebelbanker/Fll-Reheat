@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "K67L",
+  "name": "Mesquite Airport",
+  "iata": "MFH",
+  "referencePoint": {
+    "lat": 36.833141,
+    "lon": -114.055945,
+    "elevationM": 586.4
+  },
+  "frame": "local tangent plane at 36.2361, -115.0343 (Red Flag — Nellis ranges, Nevada 1986, tools/world/common.py): x east, y north (true), z up, metres (the same as the world tiles)",
+  "runways": [
+    {
+      "id": "01/19",
+      "widthM": 30,
+      "surface": "asphalt",
+      "lit": true,
+      "lengthM": 1559,
+      "ends": [
+        {
+          "id": "01",
+          "lat": 36.827036,
+          "lon": -114.060268,
+          "xM": 86896.3,
+          "yM": 66014.2,
+          "elevationM": 570.2
+        },
+        {
+          "id": "19",
+          "lat": 36.839246,
+          "lon": -114.051622,
+          "xM": 87653.6,
+          "yM": 67377.0,
+          "elevationM": 602.6
+        }
+      ]
+    }
+  ],
+  "notes": "Runway lines from OpenStreetMap through Overture Maps; elevations fitted to the world's height tiles along each runway. Present-day layout.",
+  "sources": [
+    "https://overturemaps.org (base theme, infrastructure; OpenStreetMap contributors, ODbL)",
+    "https://ourairports.com (names and codes, public domain)"
+  ]
+}

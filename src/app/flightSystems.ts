@@ -161,7 +161,7 @@ export class FlightSystems {
     const far = (f: { x: number; y: number }): number => Math.hypot(f.x - s.pos.x, f.y - s.pos.y);
     const names = new Map(eng.strike.ground.map((g) => [g.uid, g.type.name]));
     nav.step({
-      timeS: s.time, onGround: s.data.weightOnWheels, casMs: s.data.cas, aglM: s.data.altitudeAgl, pos: s.pos, vel: s.vel, gearDown: s.gearPos > 0.99,
+      timeS: s.time, onGround: s.data.weightOnWheels, casMs: s.data.cas, aglM: s.data.altitudeAgl, altM: s.pos.z, pos: s.pos, vel: s.vel, gearDown: s.gearPos > 0.99,
       steer: this.d.getSteer(), home, nearest: this.d.friendlyFields().reduce((a, b) => (far(b) < far(a) ? b : a), home),
       fuelKg: s.fuelKg, fuelCapacityKg: spec.mass.fuelCapacityKg,
       cruiseKgPerM: dryCruiseKgPerM(spec, spec.mass.emptyKg + spec.mass.crewKg + s.fuelKg, sim.stores.dragAreaM2),
@@ -194,6 +194,12 @@ export class FlightSystems {
     this.trailsNow = { trail: { show, belowFt }, trailsSeen };
     return this.trailsNow;
   }
+
+  /** The pilot asks the navigator for the heading and speed. */
+  askLeg(): void { this.navigator?.askLeg(); }
+
+  /** Inside the reach of a missile site we know of. */
+  get inMissileReach(): boolean { return this.d.hostilitiesOpen() && this.threats.some((t) => t.inside); }
 
   drainCallouts(): WsoCallout[] { return this.callouts.splice(0); }
 

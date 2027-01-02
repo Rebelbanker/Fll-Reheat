@@ -123,6 +123,8 @@
       #mission .group.loadouts { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
       #mission .group.row { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
       #mission .group.row.small { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+      #mission .squadron-orders { cursor: default; margin-top: 8px; }
+      #mission .squadron-orders .group { margin-top: 6px; }
       #mission .group.wide { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
       #mission .card { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px 11px; cursor: pointer; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; background: rgba(255,255,255,0.04); font: inherit; color: inherit; transition: border-color 0.12s, background 0.12s, transform 0.12s; }
       #mission .card:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.3); }
@@ -153,7 +155,6 @@
       #mission .cmp-badge.live { border-color: rgba(124,196,255,0.55); color: #8ad4ff; background: rgba(124,196,255,0.16); }
       #mission .cmp-badge.done { border-color: rgba(125,255,142,0.55); color: #8cff9b; background: rgba(125,255,142,0.16); }
       #mission .cmp-badge.fail { border-color: rgba(255,107,99,0.55); color: #ff9a93; background: rgba(255,107,99,0.16); }
-      #mission .cmp-badge.sequel { border-color: rgba(255,210,74,0.55); color: #ffd96a; background: rgba(255,210,74,0.16); }
       #mission .cmp-op { font-size: 18px; font-weight: 700; color: #f2f7fa; letter-spacing: 0.01em; }
       #mission .cmp-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,0.09); font-size: 11px; color: #9ab4c4; }
       #mission .aptblock h3 { margin: 4px 0 8px; font-size: 13px; font-weight: 600; color: #9fb4c2; }
@@ -460,7 +461,7 @@
       #mission .lm-wpn-btn.oos { border-color: rgba(255,107,99,0.45); opacity: 0.78; }
       #mission .lm-wpn-name { font-size: 12px; font-weight: 600; color: #ebf4fa; }
       #mission .lm-wpn-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: #9db6c7; white-space: nowrap; }
-      #mission .lm-perf { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      #mission .lm-perf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
       #mission .lm-kpi { background: rgba(8,16,24,0.78); border: 1px solid rgba(124,196,255,0.2); border-radius: 8px; padding: 7px 10px; }
       #mission .lm-kpi-l { font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: #8ea7b8; }
       #mission .lm-kpi-v { font-size: 16px; font-weight: 700; margin: 2px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

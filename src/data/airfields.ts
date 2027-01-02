@@ -31,11 +31,6 @@ function buildDefaultAirfields(): Airfield[] {
   return defaultCache;
 }
 
-/** Built-in Iceland 1986 airfield list (from content/airfields/*.json). */
-export function defaultAirfields(): Airfield[] {
-  return buildDefaultAirfields();
-}
-
 /** Swap the active runtime airfield catalog for a theater pack (or reset to Iceland defaults when omitted/null). */
 export function setActiveAirfields(next?: readonly Airfield[] | null): Airfield[] {
   if (!next || next.length === 0) {

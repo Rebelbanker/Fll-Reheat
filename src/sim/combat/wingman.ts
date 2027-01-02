@@ -1,5 +1,4 @@
 import type { RunwayState } from './runwayCuts';
-import { DISPENSE_S } from './strike';
 import type { AircraftSpec } from '../aircraft';
 import { registeredAircraftSpec } from '../aircraftRegistry';
 import {
@@ -12,8 +11,9 @@ import {
   type AiAirframe,
   type AirframeView,
 } from '../ai/airframe';
-import { computeBingoJokerKg } from '../ai/fuelPlan';
-import { stallSpeedMs, type FlightIntent } from '../ai/hands';
+import { computeBingoJokerKg, homeAim, homeTrip } from '../ai/fuelPlan';
+import type { LosTerrain } from '../sensors/lineOfSight';
+import { stallSpeedMs, type FlightIntent, type GroundFn } from '../ai/hands';
 import {
   createAiLandingState,
   createWingmanTakeoffController,
@@ -35,8 +35,9 @@ import { jammerAboardDb } from '../sensors/jamming';
 import { transmission } from '../sensors/transmission';
 import type { SimState } from '../sim';
 import { clamp, DEG, dot, length, qRotate, sub, type Vec3 } from '../vec';
-import { storesEffect, type CarriedStore, type StationSpec, type StoresEffect, type WeaponClass, type WeaponSpec } from '../weapons';
-import type { RunwaySpec } from '../world';
+import { storesEffect, type CarriedStore, type StationSpec, type StoresEffect, weaponCall, type AiRunSpec, type WeaponClass, type WeaponSpec } from '../weapons';
+import { registeredWeapon, standardLoads } from '../weaponRegistry';
+import { runwayFrame, type RunwaySpec } from '../world';
 import { aircraftHasRwr } from './aiCrewCm';
 import { liftFraction } from './airframeFx';
 import { targetDataFromAircraft } from './aiTraffic';
@@ -45,7 +46,7 @@ import { WINGMAN, type TargetData } from './engagementTypes';
 import type { GroundTarget } from './groundTargets';
 import { isTargetObscuredBySmoke } from './groundTargets';
 import type { AaaThreatCue } from './navalGuns';
-import { SAM_CATALOG, avoidSamThreatRings } from './samSite';
+import { isSilentSam, avoidSamThreatRings } from './samSite';
 
 // Pure AI Wingman flight & tactical director (VULCAN 2 for TSR-2 GR.4/GR.3A, DEVIL 2 for F-4J Phantom II, LIGHTNING 2 for Lightning F.6).
 // - He is a real aircraft: the same flight model as the player's (ai/airframe.ts), the same fuel, and the stores he carries weigh
@@ -66,6 +67,8 @@ export interface WingmanKit {
   spec: AircraftSpec;
   weapons: ReadonlyMap<string, WeaponSpec>;
   countermeasures?: CountermeasureFit;
+  /** "VULCAN 1": he is number 2 of that flight. Left out, the aircraft's own. */
+  leadCallsign?: string;
 }
 
 export type WingmanCondition = 'ok' | 'damaged' | 'lost';
@@ -130,18 +133,6 @@ export interface WingmanState extends AirframeView {
   rtbAirfieldName: string | null;
 }
 
-interface WeaponProfile {
-  minRangeM: number;
-  maxRangeM: number;
-  /** Preferred missile launch range (bombs are released by where they would land instead). */
-  releaseRangeM: number;
-  approachAglM: number;
-  approachSpeedMs: number;
-  tfrApproach: boolean;
-  /** Forward cone half-angle in radians for release alignment. */
-  maxOffBoresightRad: number;
-}
-
 /** What the pilot is trying to do this moment; turned into stick and throttle by the flight model's "hands". */
 interface Goal {
   pos: Vec3;
@@ -200,24 +191,16 @@ const LOW_LOCK_AGL_M = 180;
 const LOW_LOCK_M = 15_000;
 /** A bridge this near the target waypoint is what the strike was sent to drop (m). */
 const BRIEFED_BRIDGE_M = 500;
-const POP_LGB_M = 14_000;
-const POP_TV_M = 15_500;
 /** Fastest he follows a leader low down: about 780 knots, inside the TSR-2's 900 knot limit. */
 const LOW_DASH_MS = 400;
-/** The smallest ship worth a Sea Eagle, by length (m). */
-const SEA_EAGLE_MIN_SHIP_M = 55;
 /** After his first attack he takes a second target only if it lies this near his nose and this little beyond his weapon's reach. */
 const SECOND_PASS_NOSE_RAD = 75 * DEG;
 const SECOND_PASS_EXTRA_M = 10_000;
-/** Sea Eagles leave in pairs at one ship, this far apart (s). */
+/** Anti-ship missiles leave in pairs at one ship, this far apart (s). */
 const PAIR_GAP_S = 2;
 
-/** Bombs in one stick, and the time between them (s). */
-const STICK_BOMBS: Partial<Record<WeaponClass, number>> = { bomb: 4, 'bomb-retarded': 4, cluster: 2, lgb: 1 };
+/** Time between the bombs of one stick (s). */
 const STICK_GAP_S = 0.08;
-/** A JP233 run: how far out it starts, and how low it is flown (m). */
-const RUNWAY_RUN_M = 9_000;
-const RUNWAY_RUN_AGL_M = 62;
 /** Height he counts on gaining per metre flown when reading the ground ahead in terrain following (about 5 degrees). */
 const CLIMB_CREDIT = 0.09;
 /** How far ahead he reads the ground (s), and how far round into a turn. */
@@ -225,8 +208,6 @@ const TFR_LOOK_S = [0.8, 1.8, 3.2, 5.0, 7.2, 10, 13];
 const TFR_TURN_LOOK_RAD = 35 * DEG;
 /** In terrain following he will still push over until this far above his floor (m). */
 const TFR_PUSH_BAND_M = 60;
-/** How far off to the side the sight may be when he lets a bomb go (m). */
-const STICK_CROSS_M: Partial<Record<WeaponClass, number>> = { bomb: 30, 'bomb-retarded': 30, cluster: 60, lgb: 250 };
 
 function wrapRad(a: number): number {
   let x = a;
@@ -247,83 +228,24 @@ function isBombClass(c: WeaponClass): boolean {
   return c === 'bomb' || c === 'bomb-retarded' || c === 'cluster' || c === 'lgb';
 }
 
-function weaponProfileFor(cls: WeaponClass): WeaponProfile {
-  switch (cls) {
-    case 'ashm':
-      return { minRangeM: 7_000, maxRangeM: 62_000, releaseRangeM: 54_000, approachAglM: 75, approachSpeedMs: 285, tfrApproach: true, maxOffBoresightRad: 35 * DEG };
-    case 'agm-arm':
-      return { minRangeM: 5_000, maxRangeM: 40_000, releaseRangeM: 34_000, approachAglM: 480, approachSpeedMs: 280, tfrApproach: false, maxOffBoresightRad: 32 * DEG };
-    case 'agm-tv':
-      return { minRangeM: 2_200, maxRangeM: 14_500, releaseRangeM: 11_500, approachAglM: 440, approachSpeedMs: 260, tfrApproach: false, maxOffBoresightRad: 28 * DEG };
-    case 'lgb':
-      return { minRangeM: 1_800, maxRangeM: 7_200, releaseRangeM: 6_000, approachAglM: 1_650, approachSpeedMs: 235, tfrApproach: false, maxOffBoresightRad: 22 * DEG };
-    case 'cluster':
-      // High enough that he is clear of his own bursts as he passes over them.
-      return { minRangeM: 400, maxRangeM: 2_300, releaseRangeM: 1_900, approachAglM: 230, approachSpeedMs: 285, tfrApproach: true, maxOffBoresightRad: 22 * DEG };
-    case 'bomb-retarded':
-      return { minRangeM: 350, maxRangeM: 2_100, releaseRangeM: 1_750, approachAglM: 125, approachSpeedMs: 300, tfrApproach: true, maxOffBoresightRad: 20 * DEG };
-    case 'bomb':
-      return { minRangeM: 450, maxRangeM: 2_600, releaseRangeM: 2_100, approachAglM: 320, approachSpeedMs: 285, tfrApproach: false, maxOffBoresightRad: 20 * DEG };
-    case 'aam-sarh':
-      return { minRangeM: 3_000, maxRangeM: 28_000, releaseRangeM: 24_000, approachAglM: 2_500, approachSpeedMs: 340, tfrApproach: false, maxOffBoresightRad: 38 * DEG };
-    case 'aam-ir':
-    default:
-      return { minRangeM: 550, maxRangeM: 5_800, releaseRangeM: 4_800, approachAglM: 1_500, approachSpeedMs: 330, tfrApproach: false, maxOffBoresightRad: 32 * DEG };
-  }
-}
+/** For a weapon whose file says nothing: he keeps close and hopes. */
+const NO_RUN: AiRunSpec = { minRangeM: 550, maxRangeM: 5_800, releaseRangeM: 4_800, approachAglM: 1_500, approachSpeedMs: 330, tfrApproach: false, maxOffNoseDeg: 32 };
 
-/** Doctrinal suitability score (<= 0 means weapon should NOT be wasted on this ground/ship target). */
-function weaponSuitability(cls: WeaponClass, gt: GroundTarget): number {
-  const k = gt.type.kind;
-  switch (cls) {
-    case 'ashm':
-      // Strictly anti-ship, and not to be wasted on boats and landing craft.
-      return k === 'ship' && Math.max(...gt.type.sizeM) >= SEA_EAGLE_MIN_SHIP_M ? 120 : 0;
-    case 'agm-arm':
-      if (k === 'sam' && SAM_CATALOG[gt.type.id]?.guidanceMode === 'ir') return 0; // no radar to home on
-      if (k === 'sam' || k === 'radar') return 115;
-      if (k === 'spaag') return 85;
-      if (k === 'ship') return 70; // Soviet warships carry heavy search/SAM radars
-      return 0; // Never waste ALARM on un-emitting trucks/tanks/hangars
-    case 'agm-tv':
-      if (k === 'bridge') return 10; // 38 kg of explosive only chips it
-      if (k === 'armour' || k === 'sam' || k === 'spaag') return 95;
-      if (k === 'vehicle' || k === 'radar' || k === 'bunker') return 82;
-      if (k === 'ship') return 45;
-      return 55;
-    case 'lgb':
-      if (k === 'bridge') return 105;
-      if (k === 'bunker' || k === 'hangar' || k === 'runway') return 105;
-      if (k === 'sam' || k === 'radar' || k === 'armour') return 88;
-      if (k === 'ship') return 68;
-      return 65;
-    case 'cluster':
-      if (k === 'bridge') return 0; // bomblets do not drop a bridge
-      if (k === 'armour' || k === 'vehicle') return 105;
-      if (k === 'sam' || k === 'spaag' || k === 'radar') return 90;
-      if (k === 'runway') return 60;
-      if (k === 'ship') return 15; // Poor vs steel warships
-      return 50;
-    case 'bomb':
-    case 'bomb-retarded':
-      if (k === 'bunker' || k === 'hangar' || k === 'runway' || k === 'infrastructure' || k === 'bridge') return 95;
-      if (k === 'armour' || k === 'vehicle' || k === 'sam' || k === 'radar' || k === 'spaag') return 80;
-      if (k === 'ship') return 62;
-      return 60;
-    default:
-      return 0;
-  }
+const runOf = (stock: WingmanWeaponStock): AiRunSpec => registeredWeapon(stock.weaponId)?.ai?.run ?? NO_RUN;
+
+/** How well a weapon suits this target, by its file (<= 0: not to be wasted on it). */
+function weaponSuitability(w: WeaponSpec, gt: GroundTarget): number {
+  if (w.class === 'agm-arm' && isSilentSam(gt.type.id)) return 0; // no radar to home on
+  if (gt.type.kind === 'ship' && Math.max(...gt.type.sizeM) < (w.ai?.minShipLengthM ?? 0)) return 0;
+  return w.ai?.targets?.[gt.type.kind] ?? w.ai?.targets?.other ?? 0;
 }
 
 /** The fit assumed if nobody says what he is carrying. */
 function defaultWeaponsFor(spec: AircraftSpec): WingmanWeaponStock[] {
-  if (spec.role?.category === 'fighter') {
-    return [{ weaponId: 'aim-9l', name: 'AIM-9L Sidewinder', weaponClass: 'aam-ir', count: 2 }];
-  }
-  return [
-    { weaponId: 'agm-65d', name: 'AGM-65D Maverick', weaponClass: 'agm-tv', count: 4 },
-    { weaponId: 'aim-9l', name: 'AIM-9L Sidewinder', weaponClass: 'aam-ir', count: 2 },
-  ];
+  return standardLoads().wingman[spec.role?.category === 'fighter' ? 'fighter' : 'attack'].flatMap(({ weapon, count }) => {
+    const w = registeredWeapon(weapon);
+    return w ? [{ weaponId: w.id, name: w.name, weaponClass: w.class, count }] : [];
+  });
 }
 
 /** The wingman works out his fuel for home this often. */
@@ -349,7 +271,11 @@ export class WingmanDirector {
   private jamming = false;
   /** The engagement he is one of the aircraft in. */
   private attached: Engagement | null = null;
+  private los: LosTerrain | null = null;
+  /** The highest ground near a point, as the line-of-sight map has it: the far map he flies over smooths off sharp ridges. */
+  private highestAt: GroundFn | undefined;
   private goingHome: 'damage' | 'bingo' | 'ordered' | null = null;
+  private saidDead = false;
   private justSpawned = false;
   private saidLimp = false;
   private saidCrippled = false;
@@ -404,7 +330,7 @@ export class WingmanDirector {
   constructor(kit: WingmanKit) {
     this.kit = kit;
     const aircraftId = kit.spec.id;
-    const leadCallsign = (kit.spec.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase();
+    const leadCallsign = (kit.leadCallsign ?? kit.spec.role?.defaultCallsign ?? 'VULCAN 1').toUpperCase();
     const callsign = leadCallsign.replace(/\s*1$/, ' 2');
     const data = targetDataFromAircraft(kit.spec, 450, callsign);
     // His flares and chaff go out when this director says, not by the engagement's crew drill.
@@ -570,6 +496,7 @@ export class WingmanDirector {
     this.applyStores();
     this.justSpawned = true;
     this.goingHome = null;
+    this.saidDead = false;
     this.rtbField = null;
     this.takeoffCtrl = null;
     this.landing = null;
@@ -601,13 +528,46 @@ export class WingmanDirector {
       this.state.order = 'fly-route';
       const wp = this.route[this.state.waypointIndex];
       this.pushCallout(
-        `Airborne on your right wing — briefed route loaded, next steerpoint ${wp?.code ?? 'IP'}.`,
+        `Airborne on your right wing — briefed route loaded, ${wp?.kind === 'target' ? 'straight to the target' : `next steerpoint ${wp?.code ?? 'IP'}`}.`,
         'normal',
       );
     } else {
       this.state.order = 'rejoin';
       this.pushCallout('Airborne on your right wing, ready for tasking.', 'normal');
     }
+  }
+
+  /**
+   * Shift+N took the player ahead in time. A wingman who was with him comes along and keeps his orders;
+   * one who was on his way home has landed there by now, and one who had landed stays where he is.
+   */
+  skipAlong(player: SimState, eng: Engagement, homebound: boolean): void {
+    if (this.state.condition === 'lost' || this.state.landed) return;
+    if (this.goingHome && this.state.active && this.airframe) {
+      const field = this.rtbField ?? this.runways.find((r) => r.airfieldId === this.preferredHomeId) ?? this.runways[0];
+      if (field) {
+        const rw = runwayFrame(field.runway);
+        // Off the runway, half way along it.
+        const x = rw.x0 + (rw.ux * rw.length) / 2 + rw.uy * 90;
+        const y = rw.y0 + (rw.uy * rw.length) / 2 - rw.ux * 90;
+        this.state.pos = { x, y, z: Math.max(0, this.lastGroundAt(x, y)) + 2 };
+        this.state.vel = { x: 0, y: 0, z: 0 };
+        this.state.speedMs = 0;
+        this.state.landed = true;
+        this.state.landedAt = field.airfieldId;
+        eng.atc.release(WINGMAN);
+        this.syncToEngagement(eng, this.airframe, true);
+        return;
+      }
+    }
+    const order = this.state.order;
+    const joining = !this.state.active;
+    const said = this.callouts.length;
+    this.spawnInFormation(player);
+    if (joining) return;
+    this.callouts.length = said;
+    this.syncRouteIndex(player.pos, homebound);
+    if (order === 'cover-me' || order === 'rejoin') this.state.order = order;
   }
 
   /** Provide operational friendly runways for 6-DOF takeoff, distance-based fuel planning, and RTB landings. */
@@ -650,6 +610,7 @@ export class WingmanDirector {
     this.state.targetKind = null;
     this.state.targetName = null;
     this.goingHome = null;
+    this.saidDead = false;
     this.rtbField = null;
     this.landing = null;
     this.saidFinal = false;
@@ -700,6 +661,7 @@ export class WingmanDirector {
     if (this.goingHome && order !== 'rtb') {
       if (this.goingHome === 'ordered' && order === 'rejoin') {
         this.goingHome = null;
+    this.saidDead = false;
         this.rtbField = null;
         this.state.rtbAirfieldName = null;
         this.landing = null;
@@ -732,6 +694,9 @@ export class WingmanDirector {
     this.breakawayUntilS = -100;
     this.laseTargetUid = null;
     eng.strike.setAiLaserSpot(WINGMAN, null);
+    // What he goes back to when an order cannot be carried out: with the leader if he was there, else the route.
+    const withLeader = this.state.order === 'cover-me' || this.state.order === 'rejoin';
+    const carryOn: WingmanOrder = withLeader ? this.state.order : this.route.length > 0 ? 'fly-route' : 'cover-me';
 
     if (order === 'rtb') {
       const est = computeBingoJokerKg(
@@ -771,7 +736,9 @@ export class WingmanDirector {
       }
       this.state.order = 'fly-route';
       const wp = this.route[clamp(this.state.waypointIndex, 0, this.route.length - 1)]!;
-      const msg = `Copy, proceeding on briefed route via ${wp.code} (${Math.round(wp.altitudeFt)} ft) — will prosecute Soviet targets along track.`;
+      const msg = wp.kind === 'rtb' ? 'Copy, back on the briefed route, heading home.'
+        : /^EGR/.test(wp.code) ? 'Copy, back on the briefed route, on the way out.'
+          : `Copy, proceeding on briefed route via ${wp.code} (${Math.round(wp.altitudeFt)} ft) — will prosecute Soviet targets along track.`;
       this.pushCallout(msg, 'normal');
       return `${cs}: ${msg}`;
     }
@@ -799,8 +766,8 @@ export class WingmanDirector {
     }
 
     if (!weaponsFree) {
-      const msg = 'Negative, ROE is Weapons Hold — staying on route and holding fire.';
-      this.state.order = this.route.length > 0 ? 'fly-route' : 'rejoin';
+      const msg = `Negative, ROE is Weapons Hold — ${carryOn === 'fly-route' ? 'staying on route' : 'staying with you'} and holding fire.`;
+      this.state.order = carryOn;
       this.pushCallout(msg, 'normal');
       return `${cs}: ${msg}`;
     }
@@ -808,7 +775,7 @@ export class WingmanDirector {
     if (order === 'engage-air') {
       // TSR-2 cannot turn with Soviet interceptors — refuse dogfight orders and stay fast/low!
       if (this.isStrikeJet()) {
-        this.state.order = this.route.length > 0 ? 'fly-route' : 'cover-me';
+        this.state.order = carryOn;
         const msg = 'Negative — TSR-2 cannot turn with MiGs! Staying low and fast; I will snap an AIM-9L if one crosses my nose.';
         this.pushCallout(msg, 'urgent');
         return `${cs}: ${msg}`;
@@ -834,7 +801,7 @@ export class WingmanDirector {
     this.state.order = 'attack-target';
     this.extending = false;
     if (eng.trigger === 'air' && eng.designatedId && !this.isStrikeJet()) {
-      const air = eng.targets.find((t) => t.id === eng.designatedId && !t.down && !t.fall && t.team === 'red');
+      const air = eng.targets.find((t) => t.id === eng.designatedId && !t.down && !t.fall && !t.calledDead && t.team === 'red');
       if (air && this.state.aamLeft > 0) {
         this.state.targetId = air.id;
         this.state.targetKind = 'air';
@@ -869,10 +836,11 @@ export class WingmanDirector {
       this.pushCallout(msg, 'urgent');
       return `${cs}: ${msg}`;
     }
-    this.state.order = this.route.length > 0 ? 'fly-route' : 'cover-me';
+    this.state.order = carryOn;
+    const where = carryOn === 'fly-route' ? 'staying on route' : 'staying on your wing';
     const msg = this.state.agmLeft === 0
-      ? 'Winchester air-to-ground ordnance — staying on route.'
-      : 'No suitable Soviet target in range — staying on your wing.';
+      ? `Winchester air-to-ground ordnance — ${where}.`
+      : `No suitable Soviet target in range — ${where}.`;
     this.pushCallout(msg, 'normal');
     return `${cs}: ${msg}`;
   }
@@ -888,6 +856,11 @@ export class WingmanDirector {
   ): void {
     this.time += dt;
     this.lastGroundAt = groundAt;
+    const los = eng.b.env.los;
+    if (los !== this.los) {
+      this.los = los;
+      this.highestAt = los ? (x, y) => los.heightAt(x, y) : undefined;
+    }
     this.leaderDistM = Math.hypot(player.pos.x - this.state.pos.x, player.pos.y - this.state.pos.y);
     if (!player.data.weightOnWheels && player.data.altitudeAgl > 60) {
       this.playerHasBeenAirborne = true;
@@ -917,6 +890,12 @@ export class WingmanDirector {
     if (me.down || me.fall || me.damage?.destroyed) {
       this.markLost(eng, 'Ejecting! Ejecting!');
       return;
+    }
+    // An exercise: counted out, he goes home.
+    if (me.calledDead && !this.saidDead) {
+      this.saidDead = true;
+      this.pushCallout('Two is dead. Switches safe, going home.', 'urgent');
+      this.issueOrder('rtb', eng, false);
     }
 
     // Real 6-DOF takeoff roll in trail behind player on runway starts.
@@ -981,8 +960,8 @@ export class WingmanDirector {
         this.spottedIds.add(bogey.target.id);
         this.nextSpottedCallS = this.time + 18;
         const nm = Math.max(1, Math.round(Math.hypot(bogey.target.entity.pos.x - player.pos.x, bogey.target.entity.pos.y - player.pos.y) / 1852));
-        const tag = bogey.by === 'visual' ? 'Visual' : bogey.by === 'radar' ? 'Radar contact' : 'AWACS/IADS';
-        this.pushCallout(`${tag} ${bogey.target.data.name}, ${nm} NM!`, 'urgent');
+        // What the controller sees he tells us himself.
+        if (bogey.by === 'visual' || bogey.by === 'radar') this.pushCallout(`${bogey.by === 'visual' ? 'Visual' : 'Radar contact'} ${bogey.target.data.name}, ${nm} NM!`, 'urgent');
       }
     }
 
@@ -1097,10 +1076,11 @@ export class WingmanDirector {
       const [e0, e1] = this.rtbField.runway.ends;
       const rwMidX = 0.5 * (e0.xM + e1.xM);
       const rwMidY = 0.5 * (e0.yM + e1.yM);
-      const rtbZ = Math.max(Math.max(e0.elevationM, e1.elevationM) + 600, this.goingHome === 'bingo' ? 6_800 : 2_600);
+      const trip = this.goingHome === 'bingo' ? homeTrip(this.kit.spec, Math.hypot(rwMidX - this.state.pos.x, rwMidY - this.state.pos.y), this.state.pos.z) : null;
+      const rtbZ = Math.max(Math.max(e0.elevationM, e1.elevationM) + 600, trip ? trip.altM : 2_600);
       goal = {
-        pos: { x: rwMidX, y: rwMidY, z: rtbZ },
-        speedMs: this.goingHome === 'damage' ? 210 : 245,
+        pos: trip ? homeAim(this.state.pos, { x: rwMidX, y: rwMidY }, rtbZ) : { x: rwMidX, y: rwMidY, z: rtbZ },
+        speedMs: trip ? trip.mach * atmosphere(Math.max(0, this.state.pos.z)).soundSpeed : this.goingHome === 'damage' ? 210 : 245,
         tfr: false,
         clearanceM: 300,
         maxG: 2.5,
@@ -1156,6 +1136,7 @@ export class WingmanDirector {
       illuminatingId: this.illuminatingId,
       attackingId: this.state.targetKind === 'air' ? this.state.targetId : null,
       storesRcsM2: this.storesNow().rcsM2,
+      storesRcs: this.storesNow().rcsProfile,
       ecmDb: this.jamming ? this.jammerDb() : 0,
       landed,
     });
@@ -1274,10 +1255,10 @@ export class WingmanDirector {
     this.breakawayUntilS = -100;
     eng.strike.setAiLaserSpot(WINGMAN, null);
     eng.atc.release(WINGMAN);
-    if (lastWords) this.pushCallout(lastWords, 'urgent');
+    if (lastWords) this.pushCallout(lastWords, 'urgent', undefined, 'casualty');
     else {
       const awacs = eng.targets.some((o) => o.team === 'blue' && !o.down && !o.fall && (o.data.airframe ?? registeredAircraftSpec(o.data.id))?.role?.category === 'awacs');
-      this.pushCallout(`${this.state.callsign} is down.`, 'urgent', awacs ? 'MAGIC' : 'LOKI');
+      this.pushCallout(`${this.state.callsign} is down.`, 'urgent', awacs ? 'MAGIC' : 'LOKI', 'casualty');
     }
   }
 
@@ -1286,13 +1267,13 @@ export class WingmanDirector {
       this.saidCrippled = true;
       this.state.condition = 'damaged';
       if (this.goingHome !== 'damage') this.headHome('damage', 'I am badly hit — she will not last. Getting as far as I can.');
-      else this.pushCallout('She is coming apart — I will be ejecting soon.', 'urgent');
+      else this.pushCallout('She is coming apart — I will be ejecting soon.', 'urgent', undefined, 'casualty');
       return;
     }
     if (me.limp && !this.saidLimp) {
       this.saidLimp = true;
       this.state.condition = 'damaged';
-      this.pushCallout('I have lost control — I cannot hold her!', 'urgent');
+      this.pushCallout('I have lost control — I cannot hold her!', 'urgent', undefined, 'casualty');
       return;
     }
     const fx = me.fx;
@@ -1357,7 +1338,7 @@ export class WingmanDirector {
     } else {
       this.state.order = 'rejoin';
     }
-    this.pushCallout(call, 'urgent');
+    this.pushCallout(call, 'urgent', undefined, why === 'damage' ? 'casualty' : false);
   }
 
   private readReports(eng: Engagement): void {
@@ -1376,16 +1357,18 @@ export class WingmanDirector {
     const dx = goal.pos.x - s.pos.x;
     const dy = goal.pos.y - s.pos.y;
     const horiz = Math.hypot(dx, dy);
-    const pwr = goal.power ?? 2;
+    // Short of fuel, reheat is only for a missile on its way to him: a few minutes of it is the whole way home.
+    const missileInbound = s.evading && (this.lastThreat?.kind.endsWith('missile') ?? false);
+    const pwr = s.fuelKg <= s.bingoKg && !missileInbound ? Math.min(1, goal.power ?? 2) : goal.power ?? 2;
     let intent: FlightIntent;
     if (goal.tfr) {
       const hdg = horiz > 25 ? Math.atan2(dx, dy) : s.headingRad;
       const ahead = clamp(s.speedMs * 4, 900, 2_000);
       const aim = { x: s.pos.x + Math.sin(hdg) * ahead, y: s.pos.y + Math.cos(hdg) * ahead, z: this.sampleTerrainEnvelope(groundAt, goal.clearanceM, hdg) };
-      intent = { aim, maxG: goal.maxG, speedMs: goal.speedMs, power: pwr, hard: true, floorM: Math.max(45, goal.clearanceM * 0.75), pushBandM: TFR_PUSH_BAND_M };
+      intent = { aim, maxG: goal.maxG, speedMs: goal.speedMs, power: pwr, hard: true, floorM: Math.max(45, goal.clearanceM * 0.75), pushBandM: TFR_PUSH_BAND_M, highestAt: this.highestAt };
     } else {
       const floorZ = Math.max(0, groundAt(goal.pos.x, goal.pos.y)) + 90;
-      intent = { aim: { x: goal.pos.x, y: goal.pos.y, z: Math.max(goal.pos.z, floorZ) }, maxG: goal.maxG, speedMs: goal.speedMs, power: pwr, hard: goal.hard, floorM: 100 };
+      intent = { aim: { x: goal.pos.x, y: goal.pos.y, z: Math.max(goal.pos.z, floorZ) }, maxG: goal.maxG, speedMs: goal.speedMs, power: pwr, hard: goal.hard, floorM: 100, highestAt: this.highestAt };
     }
     flyAiAirframe(this.airframe!, s, intent, me.fx, groundAt, dt);
     s.rollRad = s.bankRad;
@@ -1529,7 +1512,7 @@ export class WingmanDirector {
         this.state.targetId = bandit.id;
         this.state.targetKind = 'air';
         this.state.targetName = bandit.data.name;
-        this.pushCallout(found!.by === 'trail' ? 'Bandit by his contrail, engaging!' : `Bandit closing on you — engaging ${bandit.data.name}!`, 'urgent');
+        this.pushCallout(found!.by === 'trail' ? 'Bandit by his contrail, engaging!' : `Bandit closing on you — engaging ${bandit.data.name}!`, 'urgent', undefined, true);
       }
     }
     if (this.state.targetId && this.state.targetKind === 'air' && !this.isStrikeJet()) {
@@ -1683,7 +1666,7 @@ export class WingmanDirector {
           this.extending = false;
           this.attackPhase = 'ingress';
           this.pushCallout(
-            `Tally Soviet ${picked.target.type.name} near ${tgtWp.code} — prosecuting with ${picked.weapon.name}!`,
+            `Tally ${picked.target.bridge || picked.target.runway ? '' : 'Soviet '}${picked.target.type.name} — prosecuting with ${picked.weapon.name}!`,
             'urgent',
           );
           return this.steerGroundAttack(eng, player, groundAt, weaponsFree, dt);
@@ -1700,13 +1683,13 @@ export class WingmanDirector {
         this.announcedWaypoints.add(idx);
         const nextWp = this.route[idx + 1]!;
         if (wp.kind === 'target' && !weaponsFree) {
-          this.pushCallout(`Over target area ${wp.code}, ROE Weapons Hold — visual plots recorded, turning for ${nextWp.code}!`, 'normal');
+          this.pushCallout(`Over the target, ROE Weapons Hold — visual plots recorded, on the way out.`, 'normal');
         } else if (wp.kind === 'ip') {
-          this.pushCallout(`Passing ${wp.code} — switches hot, inbound ${nextWp.code}!`, 'normal');
+          this.pushCallout(`Passing ${wp.code} — ${weaponsFree ? 'switches hot' : 'holding fire'}, inbound to the target!`, 'normal');
         } else if (wp.kind === 'target') {
-          this.pushCallout(`Target area clear — turning egress for ${nextWp.code}!`, 'normal');
+          this.pushCallout('Clear of the target area — on the way out.', 'normal');
         } else if (nextWp.kind === 'rtb') {
-          this.pushCallout(`Passing ${wp.code} — proceeding RTB ${nextWp.code}.`, 'normal');
+          this.pushCallout('On the way home.', 'normal');
         }
       }
       this.state.waypointIndex = idx + 1;
@@ -1768,7 +1751,7 @@ export class WingmanDirector {
 
     if (spec.runwayDispenser && gt.runway) return this.steerRunwayRun(eng, spec, stock, gt, gt.runway, groundAt);
 
-    const prof = weaponProfileFor(stock.weaponClass);
+    const prof = runOf(stock);
     const dx = gt.pos.x - this.state.pos.x;
     const dy = gt.pos.y - this.state.pos.y;
     const d = Math.hypot(dx, dy);
@@ -1813,18 +1796,18 @@ export class WingmanDirector {
       }
     } else if (stock.weaponClass === 'lgb' || stock.weaponClass === 'agm-tv') {
       // Both need height to see the target, and height is where the missiles are: come in low and climb only at the end.
-      if (d > (stock.weaponClass === 'lgb' ? POP_LGB_M : POP_TV_M)) {
+      if (d > (prof.popUpRangeM ?? 0)) {
         approachAglM = LOW_RUN_M;
         approachSpeedMs = 285;
         tfrApproach = true;
       }
     } else if (stock.weaponClass === 'agm-arm') {
-      // ALARM SEAD: skim TFR outside 35 km, then pop-up climb inside 34 km for loft energy before standoff launch
-      if (d > 34_500) {
+      // Radar hunting: stay low, then climb just before the launch so that the missile starts high
+      if (d > (prof.popUpRangeM ?? 0)) {
         approachAglM = LOW_RUN_M;
         tfrApproach = true;
       } else {
-        approachAglM = 480;
+        approachAglM = prof.approachAglM;
         tfrApproach = false;
       }
     }
@@ -1845,7 +1828,7 @@ export class WingmanDirector {
             released = true;
           }
         }
-      } else if (d <= prof.releaseRangeM && d >= prof.minRangeM * 0.65 && offBore <= prof.maxOffBoresightRad) {
+      } else if (d <= prof.releaseRangeM && d >= prof.minRangeM * 0.65 && offBore <= prof.maxOffNoseDeg * DEG) {
         if (spec.motor && spec.seeker && eng.launchAgFrom(WINGMAN, spec, gt.uid)) {
           this.consumeWeapon(stock.weaponId);
           released = true;
@@ -1856,7 +1839,7 @@ export class WingmanDirector {
     if (released && stock.weaponClass === 'ashm' && this.state.agmLeft > 0 && this.inFlightAt(eng, gt.uid) < 2) {
       // The second of the pair: hold the run a moment longer, a lone missile is easily shot down.
       this.nextWeaponS = this.time + PAIR_GAP_S;
-      this.pushCallout(this.groundLaunchBrevity(stock.weaponClass, stock.name, gt.type.name), 'urgent');
+      this.pushCallout(this.groundLaunchBrevity(stock, gt.type.name), 'urgent');
       released = false;
     }
     if (released) {
@@ -1870,14 +1853,14 @@ export class WingmanDirector {
         this.attackPhase = 'lase-orbit';
         this.laseOrbitDir = this.pickBestTurnSide(gt.pos, eng);
         eng.strike.setAiLaserSpot(WINGMAN, gtSpot);
-        this.pushCallout(`Paveway away — cranking and lasing ${gt.type.name}!`, 'urgent');
+        this.pushCallout(`${weaponCall(spec)} away — cranking and lasing ${gt.type.name}!`, 'urgent');
         return this.steerLaseOrbit(eng, player, groundAt, weaponsFree);
       }
 
       if (stock.weaponClass === 'lgb' && isBuddyLase) {
-        this.pushCallout(`Paveway away — buddy-lasing on your spot, breaking off!`, 'urgent');
+        this.pushCallout(`${weaponCall(spec)} away — buddy-lasing on your spot, breaking off!`, 'urgent');
       } else {
-        this.pushCallout(this.groundLaunchBrevity(stock.weaponClass, stock.name, gt.type.name), 'urgent');
+        this.pushCallout(this.groundLaunchBrevity(stock, gt.type.name), 'urgent');
       }
 
       // Defensive post-release breakaway so we never fly straight through the target's SAM/AAA envelope
@@ -1903,9 +1886,10 @@ export class WingmanDirector {
     };
   }
 
-  /** The low run along a runway with JP233: line up from one end, stay down, and fly straight until the last module is empty. */
+  /** The low run along a runway with a dispenser: line up from one end, stay down, and fly straight until the last module is empty. */
   private steerRunwayRun(eng: Engagement, spec: WeaponSpec, stock: WingmanWeaponStock, gt: GroundTarget, r: RunwayState, groundAt: (x: number, y: number) => number): Goal {
     const s = this.state;
+    const run = spec.runwayDispenser!;
     const dx = s.pos.x - gt.pos.x;
     const dy = s.pos.y - gt.pos.y;
     // Come in from whichever end he is nearer to; once on the run he keeps to it.
@@ -1915,14 +1899,14 @@ export class WingmanDirector {
     const toGo = -(dx * ux + dy * uy);
     const off = dx * uy - dy * ux;
     const offHdg = Math.abs(wrapRad(Math.atan2(ux, uy) - s.headingRad));
-    if (this.attackPhase !== 'delivery' && toGo > RUNWAY_RUN_M * 0.6 && Math.abs(off) < toGo * 0.12 && offHdg < 40 * DEG) this.attackPhase = 'delivery';
+    if (this.attackPhase !== 'delivery' && toGo > run.runFromM * 0.6 && Math.abs(off) < toGo * 0.12 && offHdg < 40 * DEG) this.attackPhase = 'delivery';
     if (this.attackPhase === 'delivery') {
       const due = eng.strike.untilDispense(gt, s, spec, stock.count);
       if (due.inS <= 0 && due.crossM < r.widthM / 2 + 15 && offHdg < 8 * DEG) {
         const n = stock.count;
         const from = () => (s.alive ? { pos: s.pos, vel: s.vel } : null);
         for (let i = 0; i < n; i++) {
-          eng.strike.dispense(spec, from, (i * DISPENSE_S) / 6, WINGMAN);
+          eng.strike.dispense(spec, from, (i * run.sixEmptyInS) / 6, WINGMAN);
           this.consumeWeapon(stock.weaponId);
         }
         this.pushCallout(`${stock.name} running on ${gt.type.name}!`, 'urgent');
@@ -1930,7 +1914,7 @@ export class WingmanDirector {
         this.targetPassesDone += 1;
         // Straight on until they are all gone, then home.
         this.breakawayHdgRad = Math.atan2(ux, uy);
-        this.breakawayUntilS = this.time + (n * DISPENSE_S) / 6 + 1;
+        this.breakawayUntilS = this.time + (n * run.sixEmptyInS) / 6 + 1;
         this.breakawayLow = true;
         this.attackPhase = 'breakaway';
         this.finishGroundAttack();
@@ -1947,10 +1931,10 @@ export class WingmanDirector {
       }
     }
     // On the run he chases a point ahead on the centreline; before it, the gate where the run starts.
-    const at = this.attackPhase === 'delivery' ? toGo - 1_500 : RUNWAY_RUN_M;
+    const at = this.attackPhase === 'delivery' ? toGo - 1_500 : run.runFromM;
     const x = gt.pos.x - ux * at;
     const y = gt.pos.y - uy * at;
-    return { pos: { x, y, z: Math.max(0, groundAt(x, y)) + RUNWAY_RUN_AGL_M }, speedMs: 285, tfr: true, clearanceM: RUNWAY_RUN_AGL_M, maxG: 4.2, hard: true };
+    return { pos: { x, y, z: Math.max(0, groundAt(x, y)) + run.runAglM }, speedMs: 285, tfr: true, clearanceM: run.runAglM, maxG: 4.2, hard: true };
   }
 
   /**
@@ -1978,7 +1962,7 @@ export class WingmanDirector {
     const ey = hit.pos.y - gt.pos.y;
     const along = ex * ux + ey * uy; // negative: it would fall short
     const cross = ex * uy - ey * ux;
-    const lined = Math.abs(cross) <= (STICK_CROSS_M[spec.class] ?? 40);
+    const lined = Math.abs(cross) <= (spec.ai?.run?.sightCrossM ?? 40);
     const early = spec.class === 'lgb' ? 120 : 0; // a guided bomb can make up a little
     const due = along >= -(hs * dt + early) && along <= 120;
     return {
@@ -1990,7 +1974,7 @@ export class WingmanDirector {
 
   /** Let go a stick centred on the target: the same bombs as the player's, from where he is, with his speed. */
   private dropStick(eng: Engagement, spec: WeaponSpec, stock: WingmanWeaponStock, gt: GroundTarget, inS: number, buddyLase = false): void {
-    const n = Math.max(1, Math.min(stock.count, STICK_BOMBS[stock.weaponClass] ?? 1));
+    const n = Math.max(1, Math.min(stock.count, spec.ai?.run?.stick ?? 1));
     const s = this.state;
     for (let i = 0; i < n; i++) {
       const t = inS + (i - (n - 1) / 2) * STICK_GAP_S;
@@ -2043,7 +2027,7 @@ export class WingmanDirector {
     if (egrIdx < 0) return false;
     this.state.waypointIndex = egrIdx;
     this.state.activeWaypointCode = this.route[egrIdx]!.code;
-    this.pushCallout(`${why} — turning egress via ${this.route[egrIdx]!.code}!`, 'normal');
+    this.pushCallout(`${why} — ${this.route[egrIdx]!.kind === 'rtb' ? 'heading home' : 'on the way out'}.`, 'normal');
     return true;
   }
 
@@ -2067,7 +2051,7 @@ export class WingmanDirector {
   }
 
   private steerAirAttack(eng: Engagement, player: SimState, groundAt: (x: number, y: number) => number, weaponsFree: boolean): Goal {
-    const air = eng.targets.find((t) => t.id === this.state.targetId && !t.down && !t.fall && !t.damage?.destroyed);
+    const air = eng.targets.find((t) => t.id === this.state.targetId && !t.down && !t.fall && !t.calledDead && !t.damage?.destroyed);
     if (!air) {
       this.state.targetId = null;
       this.state.targetKind = null;
@@ -2080,10 +2064,10 @@ export class WingmanDirector {
     const d = length(sub(tp, this.state.pos));
     const stock = this.pickBestAirWeapon(d);
     if (weaponsFree && stock && this.time >= this.nextWeaponS) {
-      const prof = weaponProfileFor(stock.weaponClass);
+      const prof = runOf(stock);
       const brg = Math.atan2(tp.x - this.state.pos.x, tp.y - this.state.pos.y);
       const offBore = Math.abs(wrapRad(brg - this.state.headingRad));
-      if (d <= prof.releaseRangeM && d >= prof.minRangeM && offBore <= prof.maxOffBoresightRad && this.fireAam(eng, player, air, stock)) {
+      if (d <= prof.releaseRangeM && d >= prof.minRangeM && offBore <= prof.maxOffNoseDeg * DEG && this.fireAam(eng, player, air, stock)) {
         this.nextWeaponS = this.time + 12;
         if (stock.weaponClass === 'aam-sarh') {
           this.sarhCrankDir = Math.sin(wrapRad(this.state.headingRad - brg)) >= 0 ? 1 : -1;
@@ -2154,7 +2138,7 @@ export class WingmanDirector {
     if (!id) return;
     const t = eng.target(id);
     const flying = eng.missiles.some((m) => !m.done && m.shooterId === WINGMAN && m.weapon.class === 'aam-sarh' && m.seeker.targetId === id);
-    if (!t || t.down || t.fall || !flying || this.state.evading) {
+    if (!t || t.down || t.fall || t.calledDead || !flying || this.state.evading) {
       this.illuminatingId = null;
       return;
     }
@@ -2206,7 +2190,7 @@ export class WingmanDirector {
     let bestFighter: { t: CombatTarget; d: number; closingMs: number; spiked: boolean } | null = null;
     const natoTrackedIds = new Set(eng.natoIads.tracks(eng.time).map((tr) => tr.targetId));
     for (const t of eng.targets) {
-      if (t.down || t.fall || t.team !== 'red' || !t.fighterAi) continue;
+      if (t.down || t.fall || t.calledDead || t.team !== 'red' || !t.fighterAi) continue;
       if (t.damage?.destroyed) continue;
       const dx = this.state.pos.x - t.entity.pos.x;
       const dy = this.state.pos.y - t.entity.pos.y;
@@ -2616,7 +2600,9 @@ export class WingmanDirector {
       const ch = Math.cos(this.state.headingRad + off);
       for (const t of TFR_LOOK_S) {
         const dist = spd * t;
-        const g = groundAt(this.state.pos.x + sh * dist, this.state.pos.y + ch * dist);
+        const x = this.state.pos.x + sh * dist;
+        const y = this.state.pos.y + ch * dist;
+        const g = Math.max(groundAt(x, y), this.highestAt ? this.highestAt(x, y) : 0);
         // Slightly tighter margin on far lookahead so we start climbing smoothly ahead of steep ridges
         const need = g + clearanceM + (t >= 3.0 ? 18 : 6) - spd * Math.max(0, t - 2.5) * climb;
         if (need > requiredZ) requiredZ = need;
@@ -2630,7 +2616,7 @@ export class WingmanDirector {
     const ir = this.state.weapons.find((w) => w.weaponClass === 'aam-ir' && w.count > 0);
     if (!ir) return;
     for (const t of eng.targets) {
-      if (t.down || t.fall || t.team !== 'red' || t.damage?.destroyed) continue;
+      if (t.down || t.fall || t.calledDead || t.team !== 'red' || t.damage?.destroyed) continue;
       const dx = t.entity.pos.x - this.state.pos.x;
       const dy = t.entity.pos.y - this.state.pos.y;
       const dz = t.entity.pos.z - this.state.pos.z;
@@ -2718,8 +2704,10 @@ export class WingmanDirector {
 
   /** A runway dispenser is for runways and nothing else. */
   private suitability(w: WingmanWeaponStock, gt: GroundTarget): number {
-    if (this.weaponSpec(w)?.runwayDispenser) return gt.runway && !this.onePassDone ? 130 : 0;
-    return weaponSuitability(w.weaponClass, gt);
+    const spec = this.weaponSpec(w);
+    if (!spec) return 0;
+    if (spec.runwayDispenser) return gt.runway && !this.onePassDone ? 130 : 0;
+    return weaponSuitability(spec, gt);
   }
 
   private pickBestWeaponForGround(gt: GroundTarget, allowFallback = false): WingmanWeaponStock | null {
@@ -2773,7 +2761,7 @@ export class WingmanDirector {
       // Turning round over the defences for one more is how attackers are lost: take what lies ahead, or go home.
       if (secondPass) {
         const off = Math.abs(wrapRad(Math.atan2(gt.pos.x - this.state.pos.x, gt.pos.y - this.state.pos.y) - this.state.headingRad));
-        if (off > SECOND_PASS_NOSE_RAD || dSelf > weaponProfileFor(w.weaponClass).maxRangeM + SECOND_PASS_EXTRA_M) continue;
+        if (off > SECOND_PASS_NOSE_RAD || dSelf > runOf(w).maxRangeM + SECOND_PASS_EXTRA_M) continue;
       }
       let score = this.suitability(w, gt) * 2.0 - dSelf / 900;
       // Strongly prefer combat-effective (non-burning, non-withdrawing) warships & actively emitting SAM sites!
@@ -2799,7 +2787,7 @@ export class WingmanDirector {
     let maxR = 0;
     for (const w of this.state.weapons) {
       if (w.count > 0 && isGroundClass(w.weaponClass)) {
-        maxR = Math.max(maxR, weaponProfileFor(w.weaponClass).maxRangeM);
+        maxR = Math.max(maxR, runOf(w).maxRangeM);
       }
     }
     return maxR;
@@ -2829,19 +2817,9 @@ export class WingmanDirector {
     this.state.agmLeft = agm;
   }
 
-  private groundLaunchBrevity(cls: WeaponClass, weaponName: string, targetName: string): string {
-    switch (cls) {
-      case 'ashm': return `Bruiser — ${weaponName} away on ${targetName}!`;
-      case 'agm-arm': return `Magnum — ${weaponName} away on ${targetName}!`;
-      case 'agm-tv': return `Rifle — ${weaponName} away on ${targetName}!`;
-      case 'lgb': return `Paveway away — lasing ${targetName}!`;
-      case 'cluster':
-      case 'bomb':
-      case 'bomb-retarded':
-        return `Bombs away — ${weaponName} on ${targetName}!`;
-      default:
-        return `Weapons away on ${targetName}!`;
-    }
+  private groundLaunchBrevity(stock: WingmanWeaponStock, targetName: string): string {
+    const w = this.weaponSpec(stock);
+    return `${w?.labels?.brevity ?? 'Weapon away'} — ${stock.name} ${w && isBombClass(w.class) ? '' : 'away '}on ${targetName}!`;
   }
 
   private isStrikeJet(): boolean {
@@ -2856,6 +2834,9 @@ export class WingmanDirector {
       z: Math.max(150, player.pos.z + off.z),
     };
   }
+
+  /** How clear the air is towards each bandit: slow to work out in cloud, and it changes little in a quarter of a second. */
+  private readonly clearTo = new Map<string, { atS: number; t: number }>();
 
   /** Has this sensor had the bandit long enough to call it? The difficulty sets how much of the full time he needs. */
   private pickedUp(eng: Engagement, id: string, by: 'visual' | 'radar' | 'trail', fullS: number): boolean {
@@ -2889,7 +2870,11 @@ export class WingmanDirector {
     // 1. Cockpit visual (14 km baseline, daylight/reheat, target size, look-down ground camo, cloud transmission & optical LOS)
     const losOpt = !eng.b.env.los || lineOfSight(eng.b.env.los, this.state.pos, t.entity.pos, { k: K_OPTICAL }).clear;
     if (losOpt) {
-      const visT = transmission(eng.b.env.air, this.state.pos, t.entity.pos, 'visible').t;
+      let clear = this.clearTo.get(t.id);
+      if (immediate || !clear || Math.abs(this.time - clear.atS) >= 0.25) {
+        this.clearTo.set(t.id, (clear = { atS: this.time, t: transmission(eng.b.env.air, this.state.pos, t.entity.pos, 'visible').t }));
+      }
+      const visT = clear.t;
       if (visT >= 0.12) {
         const inReheat = (t.entity.engine?.reheat ?? 0) > 0.15;
         const dayF = daylightVisualFactor(eng.b.env.sunDir.z, inReheat);
@@ -2930,7 +2915,7 @@ export class WingmanDirector {
     const natoTrackedIds = new Set(eng.natoIads.tracks(eng.time).map((tr) => tr.targetId));
     let best: { target: CombatTarget; by: 'visual' | 'radar' | 'trail' | 'iads'; d: number } | null = null;
     for (const t of eng.targets) {
-      if (t.down || t.fall || t.team !== 'red' || t.damage?.destroyed) continue;
+      if (t.down || t.fall || t.calledDead || t.team !== 'red' || t.damage?.destroyed) continue;
       if (opts?.excludeIds?.has(t.id)) continue;
       const d = Math.hypot(t.entity.pos.x - from.x, t.entity.pos.y - from.y);
       if (d >= maxRangeM) continue;
@@ -2943,7 +2928,11 @@ export class WingmanDirector {
     return best ? { target: best.target, by: best.by } : null;
   }
 
-  private pushCallout(text: string, priority: WsoCallout['priority'], callsign: string = this.state.callsign): void {
-    this.callouts.push({ callsign, text, spoken: `${callsign}, ${text}`, priority });
+  /** `breaksSilence`: danger to the leader or a lost aircraft, said even under radio silence. */
+  private pushCallout(text: string, priority: WsoCallout['priority'], callsign: string = this.state.callsign, breaksSilence: boolean | 'casualty' = false): void {
+    this.callouts.push({
+      callsign, text, spoken: `${callsign}, ${text}`, priority,
+      ...(breaksSilence ? { breaksSilence: true } : {}), ...(breaksSilence === 'casualty' ? { casualty: true } : {}),
+    });
   }
 }

@@ -1,0 +1,519 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://full-reheat.example/schemas/campaign-forces.schema.json",
+  "title": "Campaign forces",
+  "description": "forces.json of a campaign folder: who is there on the first day, with what, and where.",
+  "$defs": {
+    "place": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "Metres east and north of the map's origin."},
+    "beacon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "lat", "lon"],
+      "properties": {"label": {"type": "string", "minLength": 1}, "lat": {"type": "number"}, "lon": {"type": "number"}}
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "airfields",
+    "airSuperiorityPct",
+    "natoAir",
+    "natoSams",
+    "sovietAir",
+    "sovietsReactToTsr2",
+    "fleet",
+    "supplyShips",
+    "paratroops",
+    "truckEscort",
+    "airheadAir",
+    "sams",
+    "strikePackage"
+  ],
+  "properties": {
+    "$schema": {"type": "string", "minLength": 1},
+    "airfields": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "x", "y"],
+        "properties": {"name": {"type": "string", "minLength": 1}, "x": {"type": "number"}, "y": {"type": "number"}}
+      },
+      "description": "The airfields that are fought over, by id."
+    },
+    "airSuperiorityPct": {"type": "number", "minimum": 0, "maximum": 100},
+    "natoAir": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lightning-f6", "e-3a", "c-141b", "c-130h", "vc10-c1"],
+      "properties": {
+        "lightning-f6": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "count"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}
+        },
+        "e-3a": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "count"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}
+        },
+        "c-141b": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "count"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}
+        },
+        "c-130h": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "count"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}
+        },
+        "vc10-c1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "count"],
+          "properties": {"name": {"type": "string", "minLength": 1}, "count": {"type": "integer", "minimum": 0}}
+        }
+      }
+    },
+    "natoSams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "front", "airfield", "x", "y", "units"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "name": {"type": "string", "minLength": 1},
+          "front": {"type": "string", "minLength": 1},
+          "airfield": {"type": "string", "minLength": 1},
+          "x": {"type": "number"},
+          "y": {"type": "number"},
+          "units": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["uid", "type", "name", "at", "headingDeg"],
+              "properties": {
+                "uid": {"type": "string", "minLength": 1},
+                "type": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1},
+                "at": {"$ref": "#/$defs/place"},
+                "headingDeg": {"type": "number"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "sovietAir": {
+      "type": "object",
+      "description": "The enemy's aircraft. Any fighter of the game can be added by its id, such as \"f-5e\".",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "group", "base", "count"],
+        "properties": {
+          "label": {"type": "string", "minLength": 1},
+          "group": {"enum": ["airhead"]},
+          "base": {"type": "string", "minLength": 1},
+          "count": {"type": "integer", "minimum": 0}
+        }
+      },
+      "required": ["yak-38", "ka-27", "tu-95", "tu-22m3", "tu-16k", "a-50", "il-76md", "an-22", "an-12", "su-25", "mi-24v", "mig-23mld", "mig-29", "su-27s", "mig-31"],
+      "properties": {
+        "yak-38": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "ka-27": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "tu-95": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "tu-22m3": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "tu-16k": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "a-50": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "il-76md": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "an-22": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "an-12": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "su-25": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "mi-24v": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "mig-23mld": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "mig-29": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "su-27s": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "mig-31": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "group", "base", "count"],
+          "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "group": {"enum": ["kiev", "kola", "vta", "airhead"]},
+            "base": {"type": "string", "minLength": 1},
+            "count": {"type": "integer", "minimum": 0}
+          }
+        }
+      },
+      "description": "group: aboard the ships (kiev), long range (kola), transports (vta), or flying from captured airfields (airhead)."
+    },
+    "sovietsReactToTsr2": {"type": "boolean", "description": "true: the first TSR-2s over the fleet are a surprise, and the Soviets change their plans after it."},
+    "fleet": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "role", "speedKt", "start", "atWar", "station", "ships"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "role": {"enum": ["amphibious", "kug", "carrier"]},
+          "speedKt": {"type": "number", "exclusiveMinimum": 0},
+          "start": {"$ref": "#/$defs/place", "description": "On the first day."},
+          "atWar": {"$ref": "#/$defs/place", "description": "When the shooting starts, 12 hours later."},
+          "station": {"$ref": "#/$defs/place", "description": "Where it ends up."},
+          "whenWary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "station"],
+            "properties": {"at": {"$ref": "#/$defs/place"}, "station": {"$ref": "#/$defs/place"}, "picket": {"$ref": "#/$defs/place"}},
+            "description": "Where it goes instead once the Soviets know about the TSR-2s."
+          },
+          "ships": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["uid", "type", "name", "at"],
+              "properties": {
+                "uid": {"type": "string", "minLength": 1},
+                "type": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1},
+                "at": {"$ref": "#/$defs/place", "description": "Metres east and north of the middle of the group."},
+                "cargo": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["uid", "type", "wave"],
+                    "properties": {
+                      "uid": {"type": "string", "minLength": 1},
+                      "type": {"type": "string", "minLength": 1},
+                      "label": {"type": "string", "minLength": 1},
+                      "wave": {"enum": [1, 2, 3]}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "description": "Groups of ships by id. A landing has tf-deso (landing ships), tf-kug (missile ships) and tf-kpug (carrier or escorts). A war without a landing has the groups it likes, or none."
+    },
+    "supplyShips": {"type": "array", "maxItems": 6, "items": {"type": "string", "minLength": 1}, "description": "Names: three cargo ships, an oiler, two frigates."},
+    "paratroops": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["column", "airfieldGun"],
+      "properties": {
+        "column": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "description": "Vehicles in order of march."},
+        "airfieldGun": {"type": "string", "minLength": 1}
+      }
+    },
+    "truckEscort": {"type": "string", "minLength": 1},
+    "airheadAir": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["supplying", "fighterOps", "siege", "limits", "fightersAfterH", "supplyingText", "fighterText"],
+      "properties": {
+        "supplying": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": [
+              {
+                "type": "string", "minLength": 1
+              },
+              {"type": "integer", "minimum": 1}
+            ]
+          },
+          "description": "[type, how many] that come with the first airlift."
+        },
+        "fighterOps": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": [
+              {
+                "type": "string", "minLength": 1
+              },
+              {"type": "integer", "minimum": 1}
+            ]
+          },
+          "description": "Once the field can take fighters."
+        },
+        "siege": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": [
+              {
+                "type": "string", "minLength": 1
+              },
+              {"type": "integer", "minimum": 1}
+            ]
+          },
+          "description": "Added at the siege airfield."
+        },
+        "limits": {
+          "type": "object",
+          "propertyNames": {"type": "string", "minLength": 1},
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "fightersAfterH": {"type": "number", "minimum": 0, "description": "Hours from the capture of a field to its first fighters."},
+        "supplyingText": {"type": "string", "minLength": 1},
+        "fighterText": {"type": "string", "minLength": 1}
+      }
+    },
+    "sams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dropped", "airlifted", "beach", "beachSecond", "followOn", "shipped"],
+      "properties": {
+        "dropped": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "airlifted": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "beach": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "beachSecond": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "followOn": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "shipped": {"type": "integer", "minimum": 0}
+      }
+    },
+    "strikePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packName", "factionName", "description", "roles"],
+      "properties": {
+        "packName": {"type": "string", "minLength": 1},
+        "factionName": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strike", "sead", "escort"],
+          "properties": {
+            "strike": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["aircraftId", "aircraftLabel", "loadoutId", "loadoutLabel", "callsignPrefix", "cruiseKt", "cruiseAltFt", "totOffsetS", "aircraftCount"],
+              "properties": {
+                "aircraftId": {"type": "string", "minLength": 1},
+                "aircraftLabel": {"type": "string", "minLength": 1},
+                "loadoutId": {"type": "string", "minLength": 1},
+                "loadoutLabel": {"type": "string", "minLength": 1},
+                "callsignPrefix": {"type": "string", "minLength": 1},
+                "cruiseKt": {"type": "number"},
+                "cruiseAltFt": {"type": "number"},
+                "totOffsetS": {"type": "number", "description": "Seconds before (-) or after the strike is over the target."},
+                "aircraftCount": {"enum": [1, 2]}
+              }
+            },
+            "sead": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["aircraftId", "aircraftLabel", "loadoutId", "loadoutLabel", "callsignPrefix", "cruiseKt", "cruiseAltFt", "totOffsetS", "aircraftCount"],
+              "properties": {
+                "aircraftId": {"type": "string", "minLength": 1},
+                "aircraftLabel": {"type": "string", "minLength": 1},
+                "loadoutId": {"type": "string", "minLength": 1},
+                "loadoutLabel": {"type": "string", "minLength": 1},
+                "callsignPrefix": {"type": "string", "minLength": 1},
+                "cruiseKt": {"type": "number"},
+                "cruiseAltFt": {"type": "number"},
+                "totOffsetS": {"type": "number", "description": "Seconds before (-) or after the strike is over the target."},
+                "aircraftCount": {"enum": [1, 2]}
+              }
+            },
+            "escort": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["aircraftId", "aircraftLabel", "loadoutId", "loadoutLabel", "callsignPrefix", "cruiseKt", "cruiseAltFt", "totOffsetS", "aircraftCount"],
+              "properties": {
+                "aircraftId": {"type": "string", "minLength": 1},
+                "aircraftLabel": {"type": "string", "minLength": 1},
+                "loadoutId": {"type": "string", "minLength": 1},
+                "loadoutLabel": {"type": "string", "minLength": 1},
+                "callsignPrefix": {"type": "string", "minLength": 1},
+                "cruiseKt": {"type": "number"},
+                "cruiseAltFt": {"type": "number"},
+                "totOffsetS": {"type": "number", "description": "Seconds before (-) or after the strike is over the target."},
+                "aircraftCount": {"enum": [1, 2]}
+              }
+            },
+            "recon": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["aircraftId", "aircraftLabel", "loadoutId", "loadoutLabel", "callsignPrefix", "cruiseKt", "cruiseAltFt", "totOffsetS", "aircraftCount"],
+              "properties": {
+                "aircraftId": {"type": "string", "minLength": 1},
+                "aircraftLabel": {"type": "string", "minLength": 1},
+                "loadoutId": {"type": "string", "minLength": 1},
+                "loadoutLabel": {"type": "string", "minLength": 1},
+                "callsignPrefix": {"type": "string", "minLength": 1},
+                "cruiseKt": {"type": "number"},
+                "cruiseAltFt": {"type": "number"},
+                "totOffsetS": {"type": "number", "description": "Seconds before (-) or after the strike is over the target."},
+                "aircraftCount": {"enum": [1, 2]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

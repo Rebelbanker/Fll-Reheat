@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "zif-31b",
+  "name": "ZIF-31B",
+  "caliberMm": 57,
+  "antiAir": {
+    "kind": "autocannon",
+    "muzzleVelMs": 1000,
+    "maxRangeM": 5500,
+    "minRangeM": 300,
+    "maxAltM": 4500,
+    "radarGuided": false,
+    "salvoIntervalS": 0.55,
+    "burstDurationS": 3.8,
+    "cooldownS": 3.5,
+    "spreadRad": 0.032,
+    "flakRadiusM": 6,
+    "antiOrdnance": false,
+    "damagePoints": 13,
+    "maxSlewDegS": 28,
+    "trackRateDegS": 16,
+    "reactionTimeS": 12,
+    "acquireTimeS": 3.2,
+    "surpriseDelayS": 4.5
+  },
+  "shell": {
+    "totalMassKg": 2.8,
+    "explosiveKgTnt": 0.35,
+    "fragments": { "count": 180, "massG": 6, "speedMs": 1200 },
+    "sprayHalfAngleDeg": 55
+  },
+  "provenance": [
+    {
+      "fields": ["*"],
+      "status": "estimated",
+      "note": "Calibre, muzzle speed and reach from published figures; scatter, times and damage are estimates. Optical sight only on the Project 1171 Alligator."
+    }
+  ]
+}
